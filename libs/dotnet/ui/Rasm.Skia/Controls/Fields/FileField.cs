@@ -7,6 +7,7 @@ using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Styling;
 using SkiaSharp;
+using Wacton.Unicolour;
 
 namespace Rasm.Skia.Controls.Fields;
 
@@ -34,10 +35,10 @@ public sealed record FileField<T>(Bound<T> Value) : View.Component where T : not
                 with { Key = new Key.Named(nameof(Interaction.Browse)).Under(Value.Key) }] : [],
             Behavior = Behavior.None with {
                 Drop = Value.Settable ? Some(new Drop((transfer, _, _) => (transfer switch {
-                    DataTransfer.Files { Entries: [var entry, ..] } => Admitted(entry.FullName),
-                    DataTransfer.Text { Value: var text } => Admitted(text.Trim()),
-                    DataTransfer.Files files => Fault.Of(SkiaReason.Missing, files),
-                    DataTransfer.Keys or DataTransfer.Color => Fault.Of(SkiaReason.Unfit, transfer),
+                    Seq<FileSystemInfo> and [var entry, ..] => Admitted(entry.FullName),
+                    string text => Admitted(text.Trim()),
+                    null or Seq<FileSystemInfo> => Fault.Of(SkiaReason.Missing, transfer),
+                    Seq<Seq<Key>> or Unicolour => Fault.Of(SkiaReason.Unfit, transfer),
                 }).Map(Write))) : None,
             },
         };

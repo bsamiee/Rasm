@@ -21,17 +21,14 @@ public static class JsonCases {
 
     // --- [CASES]
 
-    private static Seq<(string Identifier, Type Type)> Cases(Type root) {
-        Seq<Type> cases = ClosedRecord.Below(root) switch {
+    private static Seq<(string Identifier, Type Type)> Cases(Type root)
+        => (ClosedRecord.Below(root) switch {
             { IsEmpty: true } => toSeq(root.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
                 .Filter(held => held.GetGenericArguments().Length == root.GenericTypeArguments.Length)
                 .Map(held => held.IsGenericTypeDefinition ? held.MakeGenericType(root.GenericTypeArguments) : held)
                 .Filter(held => held is { IsClass: true, IsSealed: true } && held.IsAssignableTo(root)),
             var below => below.Filter(static held => !held.IsAbstract),
-        };
-        return cases.Map(static held => held.Name).Distinct().Count == cases.Count
-            ? cases.Map(static held => (held.Name, held)).Strict() : cases.Map(static held => (held.FullName ?? held.Name, held)).Strict();
-    }
+        }).Map(held => (ClosedRecord.Identifier(root, held), held)).Strict();
 
     private static void Cased(JsonTypeInfo info) {
         Seq<(string Identifier, Type Type)> cases = info is { Kind: JsonTypeInfoKind.Object, Type: { IsAbstract: true, IsValueType: false }, PolymorphismOptions: null } ? Cases(info.Type) : [];

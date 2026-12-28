@@ -8,7 +8,7 @@ import OpenImageIO
 import PyOpenColorIO
 import pytest
 
-from rasm.rasters.camera.apertures import Aperture, Pupil
+from rasm.rasters.camera.lenses import Aperture, Pupil
 from rasm.rasters.frames import Raster, Rectangle
 from rasm.rasters.sampling import noise
 from rasm.rasters.sampling.integration import footprint, integrated, Population, Precision, Splats, transmitted

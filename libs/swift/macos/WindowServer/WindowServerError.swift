@@ -89,6 +89,8 @@ extension WindowServerError {
         }
     }
 
+    var afterSubmission: Self { errors.contains(.unansweredMayHaveRun) ? self : Self.unansweredMayHaveRun.adding([self]) }
+
     package var isUnanswered: Bool {
         switch cause {
         case .unanswered, .unansweredMayHaveRun, .unresponsive, .circuitOpen: true

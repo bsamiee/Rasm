@@ -59,6 +59,7 @@ public sealed class DepthReading {
     public IO<Option<ReadOnlyMemory2D<float>>> BufferDepths { get; }
     public IO<ReadOnlyMemory2D<double>> Depths { get; }
     public IO<Option<ReadOnlyMemory2D<uint>>> Ids { get; }
+    public IO<Option<ReadOnlyMemory2D<uint>>> Triangles { get; private init; } = IO.pure(Option<ReadOnlyMemory2D<uint>>.None);
     public IO<Option<Bitmap>> Picture { get; }
     public IO<Bitmap> Grayscale { get; }
 
@@ -105,12 +106,13 @@ public sealed class DepthReading {
         return new DepthReading(registration, grid.Map(Some), depths, extrema, Shade(grid, extrema, DrawnHit), None, picture, samples);
     }
 
-    internal static DepthReading Computed(DepthRegistration registration, ReadOnlyMemory2D<double> pixels, DepthProjection project, Option<ReadOnlyMemory2D<uint>> ids) {
+    internal static DepthReading Computed(DepthRegistration registration, ReadOnlyMemory2D<double> pixels, DepthProjection project, Option<ReadOnlyMemory2D<uint>> ids,
+        Option<ReadOnlyMemory2D<uint>> triangles) {
         Lazy<Option<(int Hits, double Near, double Far)>> range = new(() => Measure(pixels, double.IsFinite));
         IO<Option<(int Hits, double Near, double Far)>> extrema = IO.lift(() => range.Value);
         IO<ReadOnlyMemory2D<double>> grid = IO.pure(pixels);
         return new DepthReading(registration, IO.pure(Option<ReadOnlyMemory2D<float>>.None), grid, extrema, Shade(grid, extrema, double.IsFinite), ids, None,
-            points => Sampled(points, pixel => pixels.Span[pixel.Y - registration.Area.Y, pixel.X - registration.Area.X], double.IsFinite, project.At));
+            points => Sampled(points, pixel => pixels.Span[pixel.Y - registration.Area.Y, pixel.X - registration.Area.X], double.IsFinite, project.At)) { Triangles = IO.pure(triangles) };
     }
 
     private static ReadOnlyMemory2D<float> CapturedPixels(ZBufferCapture capture, Rectangle area) {
@@ -177,7 +179,7 @@ public sealed class DepthReading {
 
     private static unsafe IO<Option<(double Depth, Point3d World)>> Hit(RhinoViewport viewport, System.Drawing.Point pixel)
         => IO.lift(() => Native.Value<rhino_depth_hit>(pixel,
-            hit => HostNative.rhino_depth_client_read((void*)Interop.NativeNonConstPointer(viewport), pixel, hit), viewport)
+            hit => HostNative.rhino_depth_client_read((CRhinoViewport*)Interop.NativeNonConstPointer(viewport), pixel, hit), viewport)
             .Map(static hit => Conversions.Present(DrawnHit(hit.depth), (Depth: (double)hit.depth, World: hit.world)))).OnMainThread;
 
     internal static bool DrawnHit(double depth) => depth is >= 0d and < 1d;

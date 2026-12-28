@@ -1,6 +1,6 @@
 import { Instance } from '@rasm/macos-automation/application/instance';
 import type { Instances } from '@rasm/macos-automation/application/instances';
-import { Array, Context, Effect, Equal, HashMap, HashSet, Option, Result, Schema } from 'effect';
+import { Array, Context, Effect, Equal, HashMap, HashSet, Option, Result, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -10,7 +10,7 @@ const Id = Instance.fields.instance;
 const Bundles = Schema.HashMap(Id, Schema.String);
 const Selection = Schema.Struct({ instance: Id, bundle: Schema.String });
 const Opening = Schema.Struct({ revision: Schema.Natural, candidate: Schema.optionalKey(Selection) });
-const InstanceLease = Schema.TaggedUnion({ using: { instance: Id }, launching: { instance: Id, name: Schema.String }, quitting: { instance: Id } });
+const InstanceLease = Schema.TaggedUnion({ using: { instance: Id }, ...Struct.Record(['launching', 'quitting'], { instance: Id, name: Schema.String }) });
 
 class TargetState extends Schema.Class<TargetState, { readonly brand: unique symbol }>('@rasm/automation-tools/target-state/TargetState')({
     target: Schema.OptionFromOptionalKey(Selection),
@@ -92,7 +92,7 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
     removeInstances(removed: Iterable<Id>) {
         const instances = HashSet.fromIterable(removed);
         const ended = Option.filter(this.target, ({ instance }) => HashSet.has(instances, instance));
-        const candidate = this.opening.candidate;
+        const { candidate } = this.opening;
         return this.with({
             target: Option.isSome(ended) ? Option.none() : this.target,
             opening: candidate !== undefined && HashSet.has(instances, candidate.instance) ? { revision: this.opening.revision } : this.opening,

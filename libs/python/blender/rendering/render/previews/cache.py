@@ -1,7 +1,8 @@
-"""Keep the current preview for each source and discard outdated renders."""
+"""The current preview of each source, outdated renders discarded, and what each Image Editor asks for."""
 
 from collections.abc import Callable, Generator, Hashable
 from contextlib import contextmanager
+from functools import partial
 from operator import eq
 
 import bpy
@@ -9,12 +10,17 @@ from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 
 from rasm.addons.addon import Addon
+from rasm.addons.drawing.overlays import RedrawSignal
+from rasm.addons.drawing.plots import Plot
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declarations
+from rasm.addons.screens.areas import AreaQuery, AreaRef, EditorArea
 from rasm.datablocks.evaluation.updates import when_updated
-from rasm.records.faults import Outcome
-from rasm.render.capture.results import INTERMEDIATES
+from rasm.datablocks.rna.structs import context_member
+from rasm.records.faults import accumulated, Outcome
+from rasm.render.capture.results import RENDERS
+from rasm.render.previews.queue import PreviewJob, PreviewPriority
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -88,10 +94,34 @@ class PreviewCache[K: Hashable, R, V]:
 
             yield (
                 resource,
-                INTERMEDIATES,
+                RENDERS,
                 *(Handler(handlers, lambda: cleared(lambda _request: True)) for handlers in (bpy.app.handlers.load_post, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)),
-                Handler(bpy.app.handlers.depsgraph_update_post, when_updated(ids, lambda scene, _updates: Ok(None) if INTERMEDIATES[addon] else cleared(lambda request: stale(request, scene)))),
+                Handler(bpy.app.handlers.depsgraph_update_post, when_updated(ids, lambda scene, _updates: Ok(None) if RENDERS[addon].private else cleared(lambda request: stale(request, scene)))),
             )
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def visible_editors(context: bpy.types.Context, editors: AreaQuery, enabled: Callable[[bpy.types.Screen], Outcome[bool]], /) -> Outcome[tuple[EditorArea, ...]]:
+    """Locates matching editors on screens with the scope enabled."""
+    windows = (window for manager in context_member(context, bpy.types.WindowManager).to_option().to_list() for window in manager.windows)
+    located = editors.areas(windows)
+    screens = tuple(dict.fromkeys(at.window.screen for at in located))
+
+    def selected(shown: tuple[bool, ...]) -> tuple[EditorArea, ...]:
+        active = dict(zip(screens, shown, strict=True))
+        return tuple(at for at in located if active[at.window.screen])
+
+    return accumulated(map(enabled, screens)).map(selected)
+
+
+def scheduled[K: int | AreaRef, R](
+    latest: PreviewCache[K, R, Plot], signal: RedrawSignal, slot: K, request: R, run: Callable[[object], Outcome[None]], *, same: Callable[[R, R], bool] = eq
+) -> Outcome[tuple[PreviewJob, ...]]:
+    """Requests one chart and schedules the generation only while its plot is missing."""
+    changed, token, value = latest.wanting(slot, request, same=same)
+    return signal.fired(changed=changed).map(lambda _: () if value.is_some() else (PreviewJob(place=slot, key=token, rank=PreviewPriority.SHOWN, run=partial(run, token)),))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

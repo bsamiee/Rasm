@@ -44,26 +44,11 @@ public sealed record LaidChart(
 public sealed record LaidObject {
     private const int Largest = 1 << 14;
     private const int Margin = 3;
-    private const float Steps = 1 << 9;
 
     [Description("Properties a design reads from the object. Measure at least these")]
     public static Seq<material_property> Reads { get; } = [material_property.convexity, material_property.visibility, material_property.rain];
 
-    private readonly record struct Lay(Vector2 Origin, Vector2 Across, Vector2 Down) {
-        internal Vector2 At(Vector2 share) => Origin + (share.X * Across) + (share.Y * Down);
-
-        internal static Lay Of(ReadOnlySpan<Vector2> shares, ReadOnlySpan<Vector2> places) {
-            (Vector2 along, Vector2 beside) = (shares[1] - shares[0], shares[2] - shares[0]);
-            (Vector2 first, Vector2 second) = (places[1] - places[0], places[2] - places[0]);
-            float turn = (along.X * beside.Y) - (beside.X * along.Y);
-            (Vector2 across, Vector2 down) = (((first * beside.Y) - (second * along.Y)) / turn, ((second * along.X) - (first * beside.X)) / turn);
-            return new(places[0] - (shares[0].X * across) - (shares[0].Y * down), across, down);
-        }
-    }
-
-    private sealed record Raster(MeshAtlas Atlas, PixelExtent Extent, int Finer);
-
-    private sealed record Ground(Lay[] Lays, ReadOnlyMemory<mesh_site> Sites, PixelExtent Extent, Seq<ReadOnlyMemory2D<float>> Planes);
+    private sealed record Ground(Vector2[] Shares, Seq<ReadOnlyMemory2D<float>> Planes);
 
     private readonly MeshBody _body;
     private readonly double _meters;
@@ -148,10 +133,11 @@ public sealed record LaidObject {
 
     // --- [CHARTS]
 
-    [Description("Picture in which one texel covers this much of the object or a little less, as far as a picture reaches")]
-    public Fin<PixelExtent> Extent(UnitsNet.Length texel) {
+    [Description("Largest picture with no side longer than this, at the size it was measured or larger. A texel keeps it from getting finer than that width on the object")]
+    public Fin<PixelExtent> Extent(int side, Option<UnitsNet.Length> texel = default) {
         PixelExtent measured = Measured.Surface.Coverage.Extent;
-        int finer = int.Clamp(int.CreateSaturating(double.Ceiling((Measured.Surface.Texel.Meters / texel.Meters).ToDouble() - 1e-6d)), 1, int.Max(1, Largest / int.Max(measured.Width, measured.Height)));
+        int finest = int.Max(1, int.Min(side, Largest) / int.Max(measured.Width, measured.Height));
+        int finer = texel.Map(width => int.Clamp(int.CreateSaturating(double.Ceiling((Measured.Surface.Texel.Meters / width.Meters).ToDouble() - 1e-6d)), 1, finest)).IfNone(finest);
         return PixelExtent.Validated(finer * measured.Width, finer * measured.Height);
     }
 
@@ -165,17 +151,18 @@ public sealed record LaidObject {
         int finer = extent.Width / measured.Width;
         return (from whole in IO.lift(Fault.Unless(finer > 0 && (extent.Width, extent.Height) == (finer * measured.Width, finer * measured.Height), RhinoReason.Mismatched, (extent, measured)))
                 from shapes in Scopes.Acquired(MeshShape.Prepared([_body]), static made => IO.lift(() => made.Iter(static shape => shape.Dispose())))
-                from coarse in Scopes.Acquired(shapes[0].Atlas(new() { slot = uint.MaxValue, width = (uint)measured.Width, height = (uint)measured.Height }))
-                from fine in Scopes.Acquired(shapes[0].Atlas(new() { slot = uint.MaxValue, width = (uint)extent.Width, height = (uint)extent.Height }))
+                from coarse in Scopes.Acquired(shapes[0].Atlas(new() { slot = uint.MaxValue, width = (uint)measured.Width, height = (uint)measured.Height, reach = Margin }))
+                from fine in Scopes.Acquired(shapes[0].Atlas(new() { slot = uint.MaxValue, width = (uint)extent.Width, height = (uint)extent.Height, reach = (uint)(finer * Margin) }))
                 from read in coarse.Sites(0)
-                from ground in IO.lift(() => Reading(read.Sites, measured))
+                from ground in IO.lift(() => Reading(measured))
                 from parts in Windows(read.Charts, measured).MapM(window =>
-                    from open in IO.lift(() => Open(ground, read.Charts, window))
-                    from seen in Rows(ground, new Raster(coarse, measured, 1), window.Window, open)
-                    let place = new Rectangle(finer * window.Window.X, finer * window.Window.Y, finer * window.Window.Width, finer * window.Window.Height)
+                    from faces in IO.lift(() => Faces(ground, window))
+                    let open = Open(ground, faces)
+                    from seen in Rows(ground, coarse, 1, window, open)
+                    let place = new Rectangle(finer * window.X, finer * window.Y, finer * window.Width, finer * window.Height)
                     from size in IO.lift(PixelExtent.Validated(place.Width, place.Height))
-                    from maps in form(new LaidChart(Identity(seen, size), place, size, Rows(ground, new Raster(fine, extent, finer), window.Window, open)) {
-                        Strokes = Strokes.Rows.IsEmpty ? [] : Strokes.On(Placing(Faces(ground, read.Charts, window))),
+                    from maps in form(new LaidChart(Identity(seen, size), place, size, Rows(ground, fine, finer, window, open)) {
+                        Strokes = Strokes.Rows.IsEmpty ? [] : Strokes.On(Placing(faces)),
                     })
                     select (place, maps))
                 from laid in IO.lift(() => MaterialMaps.Laid(extent, new MapPlacement.Unwrapped(Pitch: Some(Texel(extent))), parts))
@@ -186,19 +173,20 @@ public sealed record LaidObject {
         => ContentKeys.Of(nameof(LaidChart), hash => Stated(hash).Integer(size.Width).Integer(size.Height).Bytes(MemoryMarshal.AsBytes(seen.Points.Span))
             .Bytes(MemoryMarshal.AsBytes(seen.Shape.Span)).Bytes(MemoryMarshal.AsBytes(seen.Supply.Span)));
 
-    private static Seq<(uint Chart, Rectangle Window)> Windows(ReadOnlyMemory<uint> charts, PixelExtent extent)
+    private static Seq<Rectangle> Windows(ReadOnlyMemory<uint> charts, PixelExtent extent)
         => toSeq(Enumerable.Range(0, charts.Length).Where(index => charts.Span[index] > 0u)
             .AggregateBy(index => charts.Span[index], static _ => Rectangle.Empty, (held, index) => {
                 Rectangle texel = new(index % extent.Width, index / extent.Width, 1, 1);
                 return held.IsEmpty ? texel : Rectangle.Union(held, texel);
-            }).Select(row => (row.Key, Rectangle.Intersect(Rectangle.Inflate(row.Value, Margin, Margin), new Rectangle(0, 0, extent.Width, extent.Height))))).Strict();
+            }).Select(row => Rectangle.Intersect(Rectangle.Inflate(row.Value, Margin, Margin), new Rectangle(0, 0, extent.Width, extent.Height)))).Strict();
+
+    private static int[] Faces(Ground ground, Rectangle window)
+        => [.. Enumerable.Range(0, ground.Shares.Length / 3).Where(face => {
+            Vector2 middle = (ground.Shares[3 * face] + ground.Shares[(3 * face) + 1] + ground.Shares[(3 * face) + 2]) / 3f;
+            return window.Contains((int)middle.X, (int)middle.Y);
+        })];
 
     // --- [STROKES]
-
-    private static int[] Faces(Ground ground, ReadOnlyMemory<uint> charts, (uint Chart, Rectangle Window) window)
-        => [.. Enumerable.Range(window.Window.Top, window.Window.Height)
-            .SelectMany(row => Enumerable.Range((row * ground.Extent.Width) + window.Window.Left, window.Window.Width))
-            .Where(index => charts.Span[index] == window.Chart).Select(index => (int)ground.Sites.Span[index].triangle).Distinct()];
 
     [Description("Takes a point of the model to the material by the nearest triangle of a chart, as if that triangle went on without end")]
     private Func<Point3d, Vector3> Placing(int[] faces) {
@@ -225,54 +213,49 @@ public sealed record LaidObject {
 
     // --- [ROWS]
 
-    private Fin<Ground> Reading(ReadOnlyMemory<mesh_site> sites, PixelExtent extent) {
+    private Fin<Ground> Reading(PixelExtent extent) {
         ReadOnlyMemory<Vector2> coordinates = _body.Coordinates.Corners;
-        Vector2[] shares = [.. Enumerable.Range(0, coordinates.Length).Select(corner => new Vector2(coordinates.Span[corner].X, 1f - coordinates.Span[corner].Y))];
+        Vector2 size = new(extent.Width, extent.Height);
+        Vector2[] shares = [.. Enumerable.Range(0, coordinates.Length).Select(corner => size * new Vector2(coordinates.Span[corner].X, 1f - coordinates.Span[corner].Y))];
         float finest = Measured.Surface.Planes.Filter(static plane => plane.Property is material_property.convexity).Map(static plane => plane.Radius).Min(float.MaxValue);
         return Seq((Property: material_property.convexity, Lane: 0, Radius: finest), (Property: material_property.convexity, Lane: 1, Radius: finest),
                 (Property: material_property.visibility, Lane: 0, Radius: 0f), (Property: material_property.rain, Lane: 0, Radius: 0f))
-            .Traverse(row => Measured.Surface.Lane(row.Property, row.Lane, row.Radius, Margin + 1).ToFin(Fault.Of(RhinoReason.Missing, row.Property))).As()
-            .Map(planes => new Ground([.. Enumerable.Range(0, shares.Length / 3).Select(face => Lay.Of(shares.AsSpan(3 * face, 3), _places.AsSpan(3 * face, 3)))], sites, extent, planes.Strict()));
+            .Traverse(row => Measured.Surface.Lane(row.Property, row.Lane, row.Radius, margin: 2).ToFin(Fault.Of(RhinoReason.Missing, row.Property))).As()
+            .Map(planes => new Ground(shares, planes.Strict()));
     }
 
-    [Description("Rain the chart would get with nothing around it, by the mean of the ways its texels face")]
-    private float Open(Ground ground, ReadOnlyMemory<uint> charts, (uint Chart, Rectangle Window) window) {
-        ReadOnlySpan<mesh_site> sites = ground.Sites.Span;
-        Vector3 facing = Vector3.Zero;
-        for (int row = window.Window.Top; row < window.Window.Bottom; row++)
-            for (int index = (row * ground.Extent.Width) + window.Window.Left; index < (row * ground.Extent.Width) + window.Window.Right; index++)
-                facing += charts.Span[index] == window.Chart ? _facings[(int)sites[index].triangle] : Vector3.Zero;
+    [Description("Rain the chart would get with nothing around it, by the mean of the ways its faces look")]
+    private float Open(Ground ground, int[] faces) {
+        Vector3 facing = faces.Aggregate(Vector3.Zero, (held, face) => {
+            (Vector2 along, Vector2 beside) = (ground.Shares[(3 * face) + 1] - ground.Shares[3 * face], ground.Shares[(3 * face) + 2] - ground.Shares[3 * face]);
+            return held + (float.Abs((along.X * beside.Y) - (beside.X * along.Y)) * _facings[face]);
+        });
         return facing.LengthSquared() > 0f ? _measures.OpenRain(Vector3.Normalize(facing)) : 0f;
     }
 
-    private static IO<ChartRows> Rows(Ground ground, Raster raster, Rectangle window, float open) {
-        (int width, int height) = (raster.Finer * window.Width, raster.Finer * window.Height);
-        mesh_window part = new() { x = (uint)(raster.Finer * window.X), y = (uint)(raster.Finer * window.Y), width = (uint)width, height = (uint)height };
-        return from read in raster.Atlas.Sites(0, part)
-               from onward in raster.Atlas.Continuations(raster.Finer * Margin, part)
+    private IO<ChartRows> Rows(Ground ground, MeshAtlas atlas, int finer, Rectangle window, float open) {
+        (int width, int height) = (finer * window.Width, finer * window.Height);
+        return from read in atlas.Sites(0, new mesh_window { x = (uint)(finer * window.X), y = (uint)(finer * window.Y), width = (uint)width, height = (uint)height })
                from rows in IO.lift(environment => {
                    (Vector4[] points, Vector4[] shape, Vector2[] supply) = (new Vector4[width * height], new Vector4[width * height], new Vector2[width * height]);
                    _ = Parallel.For(0, height, new ParallelOptions { CancellationToken = environment.Token }, row => {
-                       ReadOnlySpan<mesh_site> sites = read.Sites.Span.Slice(row * width, width);
-                       ReadOnlySpan<mesh_continuation> next = onward.Span.Slice(row * width, width);
-                       for (int column = 0; column < width; column++) {
-                           Vector2 texel = new(part.x + column + 0.5f, part.y + row + 0.5f);
-                           (int index, Vector2 at) = ((row * width) + column, texel / raster.Finer);
-                           points[index] = sites[column].coverage > 0f ? new(ground.Lays[(int)sites[column].triangle].At(texel / new Vector2(raster.Extent.Width, raster.Extent.Height)), 0f, sites[column].coverage)
-                               : Onward(ground, next[column].texel / new Vector2(raster.Extent.Width, raster.Extent.Height));
-                           shape[index] = new(Sampled(ground.Planes[0].Span, at, 0f), Sampled(ground.Planes[1].Span, at, 0f), Sampled(ground.Planes[2].Span, at, 1f), 0f);
-                           supply[index] = new(open > 0f ? float.Round(Steps * Sampled(ground.Planes[3].Span, at, open) / open) / Steps : 0f, 1f);
-                       }
+                       ReadOnlySpan<mesh_site> sites = read.Sites.Span;
+                       for (int index = row * width; index < (row + 1) * width; index++)
+                           if (sites[index].coverage is not 0f) {
+                               Vector2 at = On(ground.Shares, sites[index]);
+                               points[index] = new(On(_places.AsSpan(), sites[index]), 0f, sites[index].coverage);
+                               shape[index] = new(Sampled(ground.Planes[0].Span, at, 0f), Sampled(ground.Planes[1].Span, at, 0f), Sampled(ground.Planes[2].Span, at, 1f), 0f);
+                               supply[index] = new(open > 0f ? Sampled(ground.Planes[3].Span, at, open) / open : 0f, 1f);
+                           }
                    });
                    return new ChartRows(points, shape, supply);
                })
                select rows;
     }
 
-    private static Vector4 Onward(Ground ground, Vector2 share) {
-        bool lies = share is { X: >= 0f and < 1f, Y: >= 0f and < 1f };
-        mesh_site site = lies ? ground.Sites.Span[((int)(share.Y * ground.Extent.Height) * ground.Extent.Width) + (int)(share.X * ground.Extent.Width)] : default;
-        return site.coverage > 0f ? new(ground.Lays[(int)site.triangle].At(share), 0f, -1f) : Vector4.Zero;
+    private static Vector2 On(ReadOnlySpan<Vector2> corners, mesh_site site) {
+        ReadOnlySpan<Vector2> face = corners.Slice(3 * (int)site.triangle, 3);
+        return face[0] + (site.weights.X * (face[1] - face[0])) + (site.weights.Y * (face[2] - face[0]));
     }
 
     private static float Sampled(ReadOnlySpan2D<float> plane, Vector2 at, float absent) {

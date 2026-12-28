@@ -84,7 +84,7 @@ const fixtures: Record.ReadonlyRecord<
         },
     },
     '@rasm/nx-blender': {
-        options: { testSupport: 'libs/session', suites: { 'libs/overlay': { manifest: 'apps/marker/blender_manifest.toml', ui: true } } },
+        options: { testSupport: 'libs/session', suites: { 'libs/overlay': 'apps/marker/blender_manifest.toml' } },
         files: {
             'pyproject.toml': `${uvMember('workspace')}\n[tool.uv.workspace]\nmembers = ["libs/*", "tests/apps/*", "tests/probe"]\n`,
             'uv.lock': uvLock('workspace', ['session', 'libs/session'], ['overlay', 'libs/overlay'], ['marker-suite', 'tests/apps/marker'], ['probe', 'tests/probe']),

@@ -41,13 +41,13 @@ internal abstract unsafe class WidgetPeer : IDisposable {
         peer => raised->kind is rhino_display_event_kind.adopted ? peer.Adopted(raised->held, raised->definition) : Session.Run(peer.On(*raised)));
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    protected static rhino_status Paint(void* context, ulong definition, uint part, uint primitive, uint fill, void* pipeline)
+    protected static rhino_status Paint(void* context, ulong definition, uint part, uint primitive, uint fill, CRhinoDisplayPipeline* pipeline)
         => Native.Dispatch<WidgetPeer>(context, peer => peer.Patterned(definition, part, primitive, fill, BorrowedPipeline((nint)pipeline)));
 
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
     private static extern DisplayPipeline BorrowedPipeline(nint pipeline);
 
-    protected static Fin<TransferredShell> Transfer(ObjectTable objects, RhinoObject made, void** replacement)
+    protected static Fin<TransferredShell> Transfer(ObjectTable objects, RhinoObject made, CRhinoObject** replacement)
         => OwnedPointer(made) is not 0 and var native && *replacement is null && made.Document is null
             ? Conversions.Present(made.RuntimeSerialNumber).ToFin(Fault.Of(RhinoReason.Invalid, made.GetType()))
                 .Bind(serial => {
@@ -59,7 +59,7 @@ internal abstract unsafe class WidgetPeer : IDisposable {
                             ObjectSerial(made) = serial;
                             OwnedPointer(made) = 0;
                             GC.SuppressFinalize(made);
-                            *replacement = (void*)native;
+                            *replacement = (CRhinoObject*)native;
                             return shell;
                         },
                         Fail: error => shell.Forget().Return(error));
@@ -139,7 +139,7 @@ internal sealed unsafe class WidgetPeer<TState>(
             IsAdopting = () => _mount.Value is ( { IsSome: true } shown, var pending, _, _)
                 && (pending.IsSome || shown.Exists(static held => held.Authored.AwaitingSamples)),
             Targets = Current.Map(static held => held.Targets),
-            Presented = IO.lift(() => Presentation(_requested)),
+            Presentation = IO.lift(() => Presentation(_requested)),
             Refreshed = IO.lift(static () => new object()).Bind(request => serialize(RefreshWith(() => request)).Map(_ => Presentation(request))),
             Defined = Current.Map(static held => held.Authored),
             Edits = Some(_edits ??= new EditSamples(Sampled)),
@@ -151,7 +151,7 @@ internal sealed unsafe class WidgetPeer<TState>(
         IO.lift(() => _captures.Value.Values.Where(held => ReferenceEquals(held.Request, request)).Select(static held => held.Hold).ToArray()).Bind(active => active.MapM(Interrupted))
             .Map(static outcomes => outcomes.Exists(identity)), () => _captures.Value.Values.Any(held => ReferenceEquals(held.Request, request)));
 
-    private IO<bool> Interrupted(ulong hold) => Native.Call<Unit>(hold, (session, _) => HostNative.rhino_display_list_interrupt(session, _mount.Value.Handle, hold))
+    private IO<bool> Interrupted(ulong hold) => Native.Call<Unit>(hold, (session, _) => HostNative.rhino_display_list_cancel(session, _mount.Value.Handle, hold))
         .Map(static _ => true) | @catch(static error => error.Only(RhinoReason.Missing, RhinoReason.Declined), static _ => IO.pure(value: false));
 
     private IO<Option<bool>> PresentedIn(Guid viewport, object request)
@@ -302,12 +302,14 @@ internal sealed unsafe class WidgetPeer<TState>(
             reciprocal_w = 1d / vertex.W,
         }))];
         fixed (rhino_display_aperture* rowsAt = rows)
-        fixed (rhino_display_aperture_vertex* verticesAt = vertices)
-            return HostNative.rhino_display_list_apertures_set(session, _mount.Value.Handle, _nativeDefinition,
-                (void*)Rhino.Runtime.Interop.NativeNonConstPointer(pipeline),
-                stage == DrawFrameStages.PostDrawObjects ? rhino_pipeline_stage_flags.middleground
+        fixed (rhino_display_aperture_vertex* verticesAt = vertices) {
+            rhino_display_apertures published = new() {
+                rows = rowsAt, row_count = (nuint)rows.Length, vertices = verticesAt, vertex_count = (nuint)vertices.Length, definition = _nativeDefinition,
+                stage = stage == DrawFrameStages.PostDrawObjects ? rhino_pipeline_stage_flags.middleground
                     : stage == DrawFrameStages.DrawForeGround ? rhino_pipeline_stage_flags.foreground : rhino_pipeline_stage_flags.overlays,
-                rowsAt, (nuint)rows.Length, verticesAt, (nuint)vertices.Length);
+            };
+            return HostNative.rhino_display_list_apertures_set(session, _mount.Value.Handle, (CRhinoDisplayPipeline*)Rhino.Runtime.Interop.NativeNonConstPointer(pipeline), &published);
+        }
     }
 
     private Unit Recycled(DisplayList spent) => ignore(Interlocked.CompareExchange(ref _spare, spent.Cleared(), comparand: null));
@@ -413,15 +415,17 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     private rhino_status Hosted(rhino_session* session, uint owner, Guid viewport, rhino_handle* attached) {
         rhino_status AddHost(rhino_host host) {
-            host.flags = source.Responses.GripsDeleted.IsSome && host.kind is rhino_host_kind.grips or rhino_host_kind.widget or rhino_host_kind.phantom
-                ? rhino_host_flags.grips_deletable : rhino_host_flags.none;
-            return HostNative.rhino_host_add(session, _mount.Value.Handle, &host, attached);
+            host.grips_deletable = source.Responses.GripsDeleted.IsSome && host.kind is rhino_host_kind.grips or rhino_host_kind.widget or rhino_host_kind.phantom;
+            rhino_handle list = _mount.Value.Handle;
+            host.lists = &list;
+            host.list_count = 1;
+            return HostNative.rhino_host_add(session, &host, attached);
         }
 
         return source.Host switch {
             WidgetHost.Overlay overlay => AddHost(new() {
-                kind = rhino_host_kind.overlay, data = new() {
-                    overlay = new() { viewport = viewport, owner = overlay.Owner.IfNone(Guid.Empty), document = owner }
+                kind = rhino_host_kind.user_interface_object, data = new() {
+                    user_interface_object = new() { viewport = viewport, owner = overlay.Owner.IfNone(Guid.Empty), document = owner }
                 }
             }),
             WidgetHost.DocumentObject placed => Native.Archived(placed.Attributes, archived => {
@@ -621,7 +625,7 @@ internal sealed unsafe class WidgetPeer<TState>(
             }
         });
 
-    private IO<rhino_status> Written(ulong hold, Option<Key> target, (Seq<Sample> Changed, Seq<Sample> Held) samples, EditPhase phase, void** replacement)
+    private IO<rhino_status> Written(ulong hold, Option<Key> target, (Seq<Sample> Changed, Seq<Sample> Held) samples, EditPhase phase, CRhinoObject** replacement)
         => hold is not 0ul && !_captures.Value.ContainsKey(hold) ? IO.pure(rhino_status.declined)
             : (phase == EditPhase.Preview
                 ? _captures.Exchange(prior => prior.Find(hold).Map(active => prior.AddOrUpdate(hold, active with {
@@ -720,12 +724,12 @@ internal sealed unsafe class WidgetPeer<TState>(
            where !owner.IsDeleted && owner.RuntimeSerialNumber == revision.RuntimeSerialNumber
            select owner;
 
-    private IO<Unit> Replaced(void** replacement)
+    private IO<Unit> Replaced(CRhinoObject** replacement)
         => replacement is null || source.Responses.Replaced.IsNone ? unitIO
             : source.Source.Read.Bind(states => IO.lift(states.Head.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState)))))
                 .Bind(state => Replaced(document, state, replacement)).Map(unit);
 
-    private IO<TransferredShell> Replaced(RhinoDoc doc, TState state, void** replacement)
+    private IO<TransferredShell> Replaced(RhinoDoc doc, TState state, CRhinoObject** replacement)
         => (from construct in IO.lift(source.Responses.Replaced.ToFin(Fault.Of(RhinoReason.Unsupported, typeof(TState))))
             from made in Scopes.Acquired(construct(state, Fidelity.Final), static held => IO.lift(() => Release(held)).OnMainThread)
             from moved in IO.lift(() => Transfer(doc.Objects, made, replacement)).OnMainThread

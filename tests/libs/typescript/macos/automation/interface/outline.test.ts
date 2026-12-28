@@ -263,7 +263,7 @@ describe('InterfaceOutline.press', () => {
                 { _tag: 'press', at: 88, to: '12 mm', from: 'window' },
             ]);
             assert.deepStrictEqual(yield* Ref.get(internedLocators), [['width']]);
-            assert.deepStrictEqual(steps.map(Struct.get('proving')), [Option.some({ address: { container: 'main', control: 'preferences' }, from: 'accessibility' }), Option.some({ address: { container: 'dialog', control: 'width' }, from: 'window' })]);
+            assert.deepStrictEqual(steps.map(Struct.get('proving')), [Option.some({ address: { container: 'main', control: 'preferences' } }), Option.some({ address: { container: 'dialog', control: 'width' } })]);
         }),
     );
 

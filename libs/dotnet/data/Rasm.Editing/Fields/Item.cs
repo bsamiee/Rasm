@@ -7,7 +7,7 @@ namespace Rasm.Editing.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Item<T>(string Name) where T : notnull {
-    public static Option<Func<T, Key>> Identifier { get; } = StateShape.Of<T>() is StateShape.Record { Members: var members }
+    internal static Option<Func<T, Key>> Identifier { get; } = StateShape.Of<T>() is StateShape.Record { Members: var members }
         ? members.Find(static member => member.Identifies).Map<Func<T, Key>>(member => item => member.Held(item).Map(Item.KeyOf).IfNone(() => Item.KeyOf(item)))
         : None;
 
@@ -67,6 +67,9 @@ public static class Item {
     public static Item<T> Of<T>(T value) where T : notnull
         => StateShape.Of<T>().Named(value).Match(Some: static name => new Item<T>(name), None: () =>
             new Item<T>(string.Create(CultureInfo.InvariantCulture, $"{value}")) { Format = Some<Func<CultureInfo, string>>(culture => string.Create(culture, $"{value}")) });
+
+    [Description("How the member of a type that carries a key names its values")]
+    public static Option<Func<T, Key>> Identifier<T>() where T : notnull => Item<T>.Identifier;
 
     public static Key KeyOf(object value) => value is Key key ? key : new Key.Named(string.Create(CultureInfo.InvariantCulture, $"{value}"));
 

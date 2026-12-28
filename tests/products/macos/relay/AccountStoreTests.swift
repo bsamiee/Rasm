@@ -244,10 +244,11 @@ private actor InMemoryClient: ProviderClient {
                 var waits = pauses.makeAsyncIterator()
                 running.conditions.yield(.init(displayIsAwake: true, networkIsReachable: true, savesEnergy: false))
                 let attempt = try #require(await requests.first { @Sendable _ in true })
-                _ = try #require(await waits.next())
+                let pending = try #require(await waits.next())
+                defer { withExtendedLifetime(pending) {} }
                 attempt.refuse(AccountError.usageUnavailable(.claude))
-                let rest = try #require(await waits.next()).input
-                expectNoDifference(rest, RefreshSchedule.spacing.active)
+                let rest = try #require(await waits.next())
+                expectNoDifference(rest.input, RefreshSchedule.spacing.active)
             }
         }
     }
@@ -270,11 +271,12 @@ private actor InMemoryClient: ProviderClient {
         let (pauses, pause) = Call<Duration, Void>.held()
         try await Running.store(["ada"], active: "ada", clock: HeldClock(pause: pause), folder: TemporaryFolder.current.url) { running in
             running.conditions.yield(.init(displayIsAwake: true, networkIsReachable: true, savesEnergy: false))
-            let rest = await pauses.first { @Sendable _ in true }?.input
-            expectNoDifference(rest, RefreshSchedule.spacing.inactive)
+            let rest = await pauses.first { @Sendable _ in true }
+            defer { withExtendedLifetime(rest) {} }
+            expectNoDifference(rest?.input, RefreshSchedule.spacing.inactive)
             running.store.menuOpened()
-            let next = await Task.withDeadline(in: .seconds(3)) { await pauses.first { @Sendable _ in true }?.input }.flatMap(\.self)
-            expectNoDifference(next, RefreshSchedule.spacing.active)
+            let next = await Task.withDeadline(in: .seconds(3)) { await pauses.first { @Sendable _ in true } }.flatMap(\.self)
+            expectNoDifference(next?.input, RefreshSchedule.spacing.active)
         }
     }
 

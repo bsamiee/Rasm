@@ -23,16 +23,19 @@ pub fn worksheet(page: Page, heights: &[f64], groups: impl IntoIterator<Item = R
     let column = |col| ColNum::try_from(col).map_err(|_| XlsxError::RowColumnLimitError);
     let mut sheet = Worksheet::new();
     sheet.set_print_area(top, column(left)?, bottom, column(right)?)?;
-    (10..=400).contains(&page.scale_percent).then_some(())
-        .ok_or_else(|| XlsxError::ParameterError(format!("print scale {}% is outside Excel's 10–400% range", page.scale_percent)))?;
+    (10..=400).contains(&page.scale_percent).then_some(()).ok_or_else(|| XlsxError::ParameterError(format!("print scale {}% is outside Excel's 10–400% range", page.scale_percent)))?;
 
     let points_per_pixel = 0.75;
-    let heights = heights.iter().enumerate().map(|(offset, &points)| {
-        let stored = (points / points_per_pixel).round() * points_per_pixel;
-        ((0.0..=409.0).contains(&points) && (stored > 0.0 || points <= 0.0))
-            .then_some(stored)
-            .ok_or(PaginationError::RowHeight { row: top.saturating_add(offset.saturating_cast::<u32>()), points })
-    }).collect::<Result<Vec<_>, _>>()?;
+    let heights = heights
+        .iter()
+        .enumerate()
+        .map(|(offset, &points)| {
+            let stored = (points / points_per_pixel).round() * points_per_pixel;
+            ((0.0..=409.0).contains(&points) && (stored > 0.0 || points <= 0.0))
+                .then_some(stored)
+                .ok_or(PaginationError::RowHeight { row: top.saturating_add(offset.saturating_cast::<u32>()), points })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let pagination = Pagination::new(page, &heights, groups)?;
     sheet.set_page_breaks(pagination.breaks())?.set_print_scale(page.scale_percent);
     pagination.title_rows().map(|rows| sheet.set_repeat_rows(*rows.start(), *rows.end()).map(drop)).transpose()?;

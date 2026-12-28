@@ -64,7 +64,7 @@ public sealed class TextFieldTests(RasterFixture ui) {
 
         Seq<HostRequest> copied = selected.Receive(Pane, Act(InputAction.Copy), NodaTime.Duration.FromMilliseconds(3)).Dispatch.Lifted.Map(static lifted => lifted.Run());
 
-        Assert.Equal(expected, copied.OfType<HostRequest.Copy>().Select(static copy => Assert.IsType<DataTransfer.Text>(copy.Transfer).Value), StringComparer.Ordinal);
+        Assert.Equal(expected, copied.OfType<HostRequest.Copy>().Select(static copy => Assert.IsType<string>(copy.Transfer.Value)), StringComparer.Ordinal);
     }
 
     [Fact]

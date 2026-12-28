@@ -1,5 +1,7 @@
 import { matchesGlob } from 'node:path';
 import { assert, it } from '@effect/vitest';
+import { Instance } from '@rasm/macos-automation/application/instance';
+import { AutomationError } from '@rasm/macos-automation/errors';
 import type { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Array, Effect, Formatter, Ref, Result } from 'effect';
 import { FakeApplication } from '#/fake-application';
@@ -57,18 +59,32 @@ it.effect('reads the log of the server with its rotated files, and no report bes
     }),
 );
 
-it.effect('queries an application with its running instance and configured log folders, omitting instance when stopped', () =>
+it.effect('keeps an exact process for diagnostics after exit and retains native failures when a log folder fails', () =>
     Effect.gen(function* () {
         const requests = yield* Ref.make<readonly unknown[]>([]);
         const folders = [{ url: new URL('file:///Users/artist/Library/Logs/Sketchbook'), glob: '*.txt' }] as const;
-        const { call, list } = yield* open({ toolkit: { logFolders: ({ url }) => Effect.succeed(url.href === installation.url.href ? folders : []) }, client: { diagnostics: (query) => Ref.update(requests, Array.append(query)).pipe(Effect.as(noEntries)) } });
+        const unreadable = AutomationError.of({ _tag: 'absent' }, 'log folder');
+        const unread = AutomationError.of({ _tag: 'invalidReply' }, 'sample');
+        const stopped = yield* Ref.make(false);
+        const { call, list } = yield* open({
+            toolkit: { logFolders: () => Ref.get(stopped).pipe(Effect.flatMap((failed) => failed ? unreadable : Effect.succeed(folders))) },
+            client: { diagnostics: (query) => Ref.update(requests, Array.append(query)).pipe(Effect.as({ ...noEntries, unreadable: [unread] })) },
+        });
         const read = call('diagnostics', { application: 'Sketchbook', limit: 10, find: 'brush' });
         yield* read;
         yield* list([]);
         yield* read;
+        yield* list([Instance.Watched.make({ ...instance, instance: Instance.fields.instance.make('123@999') })]);
+        yield* Ref.set(stopped, true);
+        const { value } = yield* call('diagnostics', { application: instance.instance, limit: 10, find: 'brush' });
+        assert.deepStrictEqual(value['unreadable'], [
+            { _tag: 'AutomationError', reason: 'absent', values: [], message: 'log folder absent' },
+            { _tag: 'AutomationError', reason: 'invalidReply', values: [], message: 'sample invalid reply' },
+        ]);
         assert.deepStrictEqual(yield* Ref.get(requests), [
             { limit: 10, find: 'brush', application: { url: installation.url, instance: instance.instance }, folders },
             { limit: 10, find: 'brush', application: { url: installation.url }, folders },
+            { limit: 10, find: 'brush', application: { url: installation.url, instance: instance.instance }, folders: [] },
         ]);
     }),
 );

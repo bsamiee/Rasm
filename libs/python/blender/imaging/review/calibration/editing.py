@@ -18,8 +18,6 @@ from rasm.addons.addon import Addon
 from rasm.addons.drawing.overlays import HandlerTrigger
 from rasm.addons.gizmos import Gizmo, GizmoGroup
 from rasm.addons.icons import Icon
-from rasm.addons.image_editor.quads import Corners, HANDLE_SCALE, QuadEdit, QuadHandles
-from rasm.addons.image_editor.viewers import image_aspect, image_rect
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.items import Content, Layout, separator
 from rasm.addons.layout.properties import properties
@@ -28,6 +26,8 @@ from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Invoke, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declaration, Declarations
+from rasm.addons.screens.image_editor import image_aspect, image_rect
+from rasm.addons.screens.quads import Corners, HANDLE_SCALE, QuadEdit, QuadHandles
 from rasm.addons.settings.attachments import Attached
 from rasm.addons.settings.definitions import property_definitions
 from rasm.datablocks.ids.references import IdReference

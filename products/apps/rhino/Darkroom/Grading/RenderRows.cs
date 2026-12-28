@@ -1,6 +1,6 @@
 using System.Globalization;
 using Darkroom.Pictures;
-using Darkroom.Queue.Frames;
+using Darkroom.Queue;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using Rasm.Editing;

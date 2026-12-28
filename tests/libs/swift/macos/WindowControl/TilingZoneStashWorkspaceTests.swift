@@ -181,10 +181,14 @@ struct TilingZoneStashWorkspaceTests {
 
     @Test func theKeyOfAScratchpadShowsItWithFocusAndThenHidesIt() {
         var state = ruled(WindowRuleOutcome(workspaceSlot: 2, scratchpadName: "term"))
-        let hidden = DesktopEffect.parkWindow(windowID: 12, displayBounds: DesktopFixtures.primaryDisplay.bounds)
+        let parked = DesktopEffect.parkWindow(windowID: 12, displayBounds: DesktopFixtures.primaryDisplay.bounds)
+        let toggle = WindowCommand.workspace(.toggleScratchpad(name: "term"))
         let opened = state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: 12, bundleID: "com.example.Term")))
-        let toggled: [[DesktopEffect]] = [opened] + (1...2).map { _ in state.run(.workspace(.toggleScratchpad(name: "term"))) }
-        expectNoDifference(toggled, [[hidden], [.unparkWindow(windowID: 12, targetSpaceID: 10), .focusWindow(windowID: 12, pid: 100, sameAppHandoff: false)], [hidden]])
+        state.managed[12]?.isParked = true
+        let shown = state.run(toggle)
+        state.managed[12]?.isParked = false
+        let hidden = state.run(toggle)
+        expectNoDifference([opened, shown, hidden], [[parked], [.unparkWindow(windowID: 12, targetSpaceID: 10), .focusWindow(windowID: 12, pid: 100, sameAppHandoff: false)], [parked]])
     }
 
     // --- [VISIBILITY]
@@ -213,13 +217,12 @@ struct TilingZoneStashWorkspaceTests {
 
     // --- [STASH]
 
+    private let dragged = DesktopFixtures.makeWindow(id: 41, pid: 401, bundleID: "com.example.Finder", frame: CGRect(x: 600, y: 200, width: 400, height: 300))
+
     private func stashed(_ configure: (inout StashInteractionPolicy) -> Void = { _ in }) -> DesktopState {
         var policy = DesktopPolicy.standard
         configure(&policy.stash)
-        let windows = [
-            DesktopFixtures.makeWindow(id: 40, pid: 400, bundleID: "com.example.Notes", frame: home),
-            DesktopFixtures.makeWindow(id: 41, pid: 401, bundleID: "com.example.Finder", frame: CGRect(x: 600, y: 200, width: 400, height: 300))
-        ]
+        let windows = [DesktopFixtures.makeWindow(id: 40, pid: 400, bundleID: "com.example.Notes", frame: home), dragged]
         var state = DesktopFixtures.makeState(windows: windows, policy: policy)
         state.run(.stash(edge: .left))
         return state
@@ -227,7 +230,11 @@ struct TilingZoneStashWorkspaceTests {
 
     private func pointer(_ x: Int, at time: Int) -> DesktopEvent { .input(.pointerMoved(location: CGPoint(x: x, y: 250), timestamp: .milliseconds(time))) }
 
-    private func drag(_ x: Int, _ phase: GesturePhase) -> DesktopEvent { .input(.dragHover(DesktopFixtures.hover(41, at: CGPoint(x: x, y: 250), phase: phase))) }
+    private func drag(through steps: [(CGFloat, GesturePhase)]) -> [DesktopEvent] {
+        let origin = CGPoint(x: dragged.frame.midX, y: dragged.frame.midY)
+        let grip = DragGrip(window: WindowRecord(id: dragged.id.rawValue, ownerPID: dragged.pid, bounds: dragged.frame), origin: origin)
+        return ([(origin.x, GesturePhase.began)] + steps).map { x, phase in .input(.dragHover(DragHoverEvent(grip: grip, cursor: CGPoint(x: x, y: origin.y), phase: phase))) }
+    }
 
     private func frames(of state: DesktopState, after events: [DesktopEvent]) -> [CGRect?] {
         var state = state
@@ -258,12 +265,12 @@ struct TilingZoneStashWorkspaceTests {
     @Test func aDragBringsAStashedWindowOutWhileItIsOverIt() {
         let state = stashed()
         let hidden = state.windows[40]?.frame
-        expectNoDifference(frames(of: state, after: [drag(600, .began), drag(4, .changed), drag(800, .changed)]), [hidden, revealed, hidden])
+        expectNoDifference(frames(of: state, after: drag(through: [(4, .changed), (800, .changed)])), [hidden, revealed, hidden])
     }
 
     @Test func aWindowDroppedOnAStashedOneFocusesIt() {
         var state = stashed()
-        expectNoDifference([drag(600, .began), drag(4, .changed), drag(4, .ended)].flatMap { event in state.reduce(event) }.focused, [40])
+        expectNoDifference(drag(through: [(4, .changed), (4, .ended)]).flatMap { event in state.reduce(event) }.focused, [40])
     }
 
     @Test(arguments: [(true, [true, false]), (false, [false, false])] as [(Bool, [Bool])]) func anAppInFrontHasItsStashedWindowOutWhereAsked(follows: Bool, expected: [Bool]) {

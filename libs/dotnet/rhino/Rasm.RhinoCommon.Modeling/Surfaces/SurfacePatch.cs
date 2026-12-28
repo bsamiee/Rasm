@@ -17,11 +17,15 @@ public enum NetworkFailure {
 }
 
 public closed record SurfacePatch : IOperation<Seq<BoundaryCurve>, Shapes<Brep>> {
+    public static SurfacePatch Edges { get; } = new Plain(nameof(Edges));
+
+    private sealed record Plain(string Name) : SurfacePatch {
+        public override string ToString() => Name;
+    }
+
     public sealed record Planar : SurfacePatch {
         public Option<Plane> Frame { get; init; }
     }
-
-    public sealed record Edges : SurfacePatch;
 
     public sealed record Network : SurfacePatch {
         public Seq<BoundaryCurve> Across { get; init; }
@@ -68,7 +72,7 @@ public closed record SurfacePatch : IOperation<Seq<BoundaryCurve>, Shapes<Brep>>
             Network network => network.Across.Bind(static curve => curve.Held),
             Fitted fitted => [.. fitted.Inside, .. fitted.Start.ToSeq().Map(static start => start.Surface)],
             Variational patch => [.. patch.Inner, .. patch.Initial.ToSeq()],
-            Planar or Edges or Blend => [],
+            Planar or Plain or Blend => [],
         };
         double tolerance = conditions.Tolerances.Absolute;
         return Calls.OnGeometry(boundary.Bind(static curve => curve.Held) + guides, (this switch {
@@ -80,7 +84,7 @@ public closed record SurfacePatch : IOperation<Seq<BoundaryCurve>, Shapes<Brep>>
                 from curves in Drawn(boundary, BlendContinuity.Position)
                 from made in Shapes<Brep>.Mapped(() => (Brep.CreatePlanarBrepsWithIndexMap(curves, tolerance, out int[][] sources), sources), minimum: 1)
                 select made with { Findings = made.Unused(curves.Count) },
-            Edges => Drawn(boundary, BlendContinuity.Position).Bind(curves => curves.Count is >= 2 and <= 4
+            Plain => Drawn(boundary, BlendContinuity.Position).Bind(curves => curves.Count is >= 2 and <= 4
                 ? Calls.Of(() => Brep.CreateEdgeSurface(curves)).Map(static brep => new Shapes<Brep>(brep))
                 : IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Mismatched, (nameof(Edges), curves.Count)))),
             Network network => Networked(conditions, network, boundary),

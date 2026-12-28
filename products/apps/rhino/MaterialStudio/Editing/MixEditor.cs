@@ -5,7 +5,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Materials;
-using Rasm.Materials.Metal;
+using Rasm.Materials.Designs;
 using Rasm.RhinoCommon.Documents;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;

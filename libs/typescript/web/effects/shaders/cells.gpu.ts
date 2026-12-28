@@ -1,16 +1,16 @@
 import { d, std } from 'typegpu';
 import { ShaderInputs } from '#/shaders/inputs.gpu';
-import { Program } from '#/shaders/program.gpu';
+import { program } from '#/shaders/program.gpu';
 import { Random } from '#/shaders/random.gpu';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Cells = Program.field({
+const Cells = program({
     params: { jitter: 1, speed: 0.12, body: 1, sharpness: 1.4, variation: 0.6, lines: 0, edge: 0.05 },
     moves: ['speed'],
     domain: { scale: 5 },
     quality: 0.8,
-    draw: (p, params) => {
+    field: (p, params) => {
         'use gpu';
         const cell = std.floor(p);
         let near = d.f32(8);

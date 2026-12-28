@@ -298,7 +298,7 @@ internal sealed class WidgetInstances<TState>(
     private IO<WidgetPresentation> PositionedIn(Option<Presentation> prior, HashMap<Key, Row> rows, RhinoDoc model, Instance<TState> solve)
         => _shown.Value.Find(solve.Identity).Match(
             Some: mount => prior.Filter(view => view.Rows.Find(solve.Identity) == rows.Find(solve.Identity)).Bind(static view => view.Accepted)
-                .Bind(accepted => accepted.Receipts.Find(solve.Identity)).Match(IO.pure, mount.Value.Widget.Refresh),
+                .Bind(accepted => accepted.Receipts.Find(solve.Identity)).Match(IO.pure, () => mount.Value.Widget.Refreshed),
             None: () => Scopes.Replace(_shown, solve.Identity, Shown(solve, model)).Bind(static mount => mount.Widget.Presentation));
 
     private IO<Mount> Shown(Instance<TState> solve, RhinoDoc model)

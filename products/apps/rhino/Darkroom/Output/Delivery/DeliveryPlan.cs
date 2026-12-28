@@ -1,7 +1,7 @@
 using System.Drawing;
 using Darkroom.Looks;
 using Darkroom.Output.Formats;
-using Darkroom.Queue.Frames;
+using Darkroom.Queue;
 using Darkroom.Queue.Planning;
 using NodaTime;
 using Rasm.Imaging.Effects;

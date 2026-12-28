@@ -5,7 +5,7 @@ from math import prod
 from typing import Annotated, ClassVar, Final
 
 import bpy
-from expression import Error, NOTHING, Ok, option, Some
+from expression import Error, Ok, option, Some
 from expression.extra.result import catch
 import gpu
 import msgspec
@@ -28,11 +28,10 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member, rna_definition
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.render.errors import OutputReason
-from rasm.render.paths.templates import OutputPath, Pathed
+from rasm.render.errors import RenderReason
+from rasm.render.paths.templates import OutputPath, SAVED_FILE
 from rasm.render.resolution.regions import Framing
-from rasm.render.session_errors import SessionReason
-from rasm.render.view_layers.selection import used
+from rasm.render.view_layers.selection import rendered_layers
 from rasm.render_jobs.outputs import NumberKey, Output, TextKey
 from rasm.render_jobs.queues.inventory import Frames
 from rasm.render_jobs.workers.processes import reap, spawn
@@ -56,7 +55,7 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Audit operators and dispatch condition."""
 
     condition: ClassVar[conditions.AllOf] = (
-        Pathed.unsaved
+        SAVED_FILE
         & conditions.Count(
             collection=Descriptor(root=bpy.types.Scene, prop=bpy.types.Scene.bl_rna.properties["view_layers"]),
             where=Some(conditions.Equals(descriptor=Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties["use"]))),
@@ -158,7 +157,7 @@ def preflight_ocio() -> Outcome[None]:
     colorspace = bpy.data.colorspace
     status = ((colorspace.is_failed_opencolorio_config, "OpenColorIO configuration failed to load"), (colorspace.is_missing_opencolorio_config, "OpenColorIO colorspace, display, or view missing"))
     config = colorspace.ocio_config_path or colorspace.ocio_config_source
-    return accumulated(Error(Fault.of(SessionReason.INVALID_OCIO_CONFIG, config, member=message)) for failed, message in status if failed).map(lambda _: None)
+    return accumulated(Error(Fault.of(RenderReason.INVALID_OCIO_CONFIG, config, member=message)) for failed, message in status if failed).map(lambda _: None)
 
 
 def _movie(scene: bpy.types.Scene, /) -> Outcome[None]:
@@ -170,11 +169,11 @@ def _movie(scene: bpy.types.Scene, /) -> Outcome[None]:
         case False, _, _:
             return Ok(None)
         case True, "HARDWARE", _ if not encoder.hardware_encoder_available:
-            return Error(Fault.of(OutputReason.UNSUPPORTED_FORMAT, encoder, member="hardware FFmpeg encoder unavailable on this host"))
+            return Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, encoder, member="hardware FFmpeg encoder unavailable on this host"))
         case True, _, True if encoder.codec not in HDR_CODECS:
-            return Error(Fault.of(OutputReason.UNSUPPORTED_FORMAT, encoder.codec, member=f"HDR video requires codec in {', '.join(sorted(HDR_CODECS))}"))
+            return Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, encoder.codec, member=f"HDR video requires codec in {', '.join(sorted(HDR_CODECS))}"))
         case True, _, True if settings.color_depth not in HDR_DEPTHS:
-            return Error(Fault.of(OutputReason.UNSUPPORTED_FORMAT, settings.color_depth, member=f"HDR video requires color depth in {', '.join(sorted(HDR_DEPTHS))}"))
+            return Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, settings.color_depth, member=f"HDR video requires color depth in {', '.join(sorted(HDR_DEPTHS))}"))
         case _:
             return Ok(None)
 
@@ -217,7 +216,7 @@ def preflight(scene: bpy.types.Scene, /, *, framing: Framing | None = None, inte
 
 def templated(path: OutputPath, scene: bpy.types.Scene, frames: Frames, *, layer: str | None) -> Outcome[None]:
     """Accumulates output path faults and missing layer, pass, or frame template fields."""
-    layers = option.of_optional(layer).map(lambda layer: (layer,)).default_with(lambda: tuple(layer.name for layer in used(scene)))
+    layers = option.of_optional(layer).map(lambda layer: (layer,)).default_with(lambda: tuple(layer.name for layer in rendered_layers(scene)))
     keys = path.name.keys
     required = (
         (TextKey.LAYER, len(layers) > 1 and TextKey.LAYER not in keys),
@@ -225,7 +224,7 @@ def templated(path: OutputPath, scene: bpy.types.Scene, frames: Frames, *, layer
         (NumberKey.FRAME, len(frames.numbers) > 1 and NumberKey.FRAME not in keys),
     )
     return accumulated((
-        *(path.literal(name, output, NOTHING, frames.start) for name in layers for output in Output),
+        *(path.file(name, output, frames.start) for name in layers for output in Output),
         *(Error(Fault.of(BlenderReason.REQUIRED, f"{{{field}}} in output template to name one file per {field}")) for field, missing in required if missing),
     )).map(lambda _: None)
 

@@ -29,13 +29,13 @@ internal sealed partial class ArchReason : IFaultReason {
 
     public static readonly ArchReason NoStones = new("A line is the least, it has no stones");
     public static readonly ArchReason DepthClosed = new("Thinner and it is no stone");
+    public static readonly ArchReason OrdersDeep = new("Deeper and the inner ring is no stone");
 
     // --- [GEOMETRY]
 
     public static readonly ArchReason Degenerate = new("Span has no length or runs along its normal");
     public static readonly ArchReason ShapeChanged = new("The transformation no longer describes an editable arch profile");
     public static readonly ArchReason Line = new("This arch is a line. Pull it outward to make stones first");
-    public static readonly ArchReason JointMissed = new("A joint crosses no edge of the ring");
     public static readonly ArchReason WallMissed = new("No arch stands in the wall");
     public static readonly ArchReason WallLeavesOverlap = new("The opening crosses wall leaves that cannot be cut independently");
     public static readonly ArchReason OpeningHeld = new("Restore the wall before splitting its arch into separate stones");

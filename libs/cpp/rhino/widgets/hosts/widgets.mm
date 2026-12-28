@@ -22,11 +22,11 @@
 #include <utility>
 #include <vector>
 
-#include "attachments.h"
-#include "attachments.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "grips.hpp"
+#include "hosts.h"
+#include "hosts.hpp"
 #include "interactions.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -214,7 +214,7 @@ auto restore_added(const std::weak_ptr<Object_binding>& binding, unsigned int se
 class Object_host final : public Host {
 public:
     explicit Object_host(std::shared_ptr<Object_binding> binding) noexcept
-        : Host{binding->list}, binding_{std::move(binding)} {}
+        : Host{std::vector{binding->list}}, binding_{std::move(binding)} {}
 
     ~Object_host() override {
         values::contain([this] {

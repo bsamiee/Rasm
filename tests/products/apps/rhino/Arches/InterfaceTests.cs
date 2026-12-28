@@ -1,4 +1,3 @@
-using Arches.Commands;
 using Arches.Placement;
 using Arches.Viewport;
 using Arches.Viewport.Controls;
@@ -74,7 +73,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
             { nameof(ArchType.Depressed), 0.4, 0.399, MasonryReason.Sunk },
             { nameof(ArchType.PseudoElliptical), 5d, 5.001, MasonryReason.HalfEllipse },
             { nameof(ArchType.Tudor), 2.5, 2.499, MasonryReason.CrownLevel },
-            { nameof(ArchType.Tudor), 10d * (double.Sqrt(4.25 - 2d * double.Sqrt(2d)) - double.Sqrt(0.5)), 4.853, MasonryReason.PersianPassed },
+            { nameof(ArchType.Tudor), 5d * double.Sqrt(2d), 7.072, MasonryReason.CentersLevel },
             { nameof(ArchType.Catenary), 0.5, 0.499, MasonryReason.Sunk },
             { nameof(ArchType.Parabolic), 0.5, 0.499, MasonryReason.Sunk },
             { nameof(ArchType.Elliptical), 0.5, 0.499, MasonryReason.Sunk },
@@ -165,6 +164,20 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         ArchState state = new(new Arch(ArchShape.First(ArchType.Keel), Springings.Span) { Ring = new ArchRing(1d, 2d) }, [], 1d);
         Expect.FailedReason(ArchParameters.Ring.Written(state, 2.5), MasonryReason.HollowPassed);
         Expect.FailedReason(ArchParameters.Foot.Written(state, 2.5), MasonryReason.HollowPassed);
+    }
+
+    [Fact]
+    public void RecessedOrdersStopBeforeTheInnerRingIsTooThinWhicheverSizeIsTyped() {
+        ArchState state = new(Springings.Semicircle with { Ring = new ArchRing(1d, 2d) { Rings = 3 } }, [], 1d);
+        Expect.FailedReason(ArchParameters.RingStep.Written(state, 1d), ArchReason.OrdersDeep);
+        Assert.Equal(0.975, ArchParameters.RingStep.Domain(state).Nearest(1d).At, 1e-9);
+        Expect.FailedReason(ArchParameters.Rings.Written(state, 21), MasonryReason.RingsThin);
+
+        ArchState stepped = ArchParameters.RingStep.Written(state, 0.5).ThrowIfFail();
+        Assert.Equal(0.5, stepped.Stone.Step, 1e-9);
+        Expect.FailedReason(ArchParameters.Rings.Written(stepped, 5), ArchReason.OrdersDeep);
+        Expect.FailedReason(ArchParameters.Depth.Written(stepped, 1d), ArchReason.DepthClosed);
+        Assert.Equal(4, ArchParameters.Rings.Written(stepped, 4).ThrowIfFail().Stone.Rings);
     }
 
     [Fact]

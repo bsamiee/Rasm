@@ -20,11 +20,27 @@ public struct ThrowingStream<Element: Sendable, Failure: Error>: AsyncSequence, 
     }
 
     fileprivate final class Ending: Sendable {
-        private let state = Mutex<Result<Void, Failure>?>(nil)
+        struct State {
+            var outcome: Result<Void, Failure>?
+            var producer: Task<Void, Never>?
+            var reason: AsyncStream<Element>.Continuation.Termination?
+            var cleanup: (@Sendable (AsyncStream<Element>.Continuation.Termination) -> Void)?
+        }
 
-        var outcome: Result<Void, Failure>? { state.withLock { held in held } }
+        let state = Mutex(State())
 
-        func resolve(_ failure: Failure?) { state.withLock { held in held = held ?? failure.map(Result.failure) ?? .success(()) } }
+        var outcome: Result<Void, Failure>? { state.withLock(\.outcome) }
+
+        func resolve(_ failure: Failure?) { state.withLock { held in held.outcome = held.outcome ?? failure.map(Result.failure) ?? .success(()) } }
+
+        func terminate(_ reason: AsyncStream<Element>.Continuation.Termination) {
+            let (producer, cleanup) = state.withLock { held in
+                held.reason = reason
+                return (held.producer.take(), held.cleanup.take())
+            }
+            producer?.cancel()
+            cleanup?(reason)
+        }
     }
 
     public struct Continuation: Sendable {
@@ -32,8 +48,12 @@ public struct ThrowingStream<Element: Sendable, Failure: Error>: AsyncSequence, 
         fileprivate let ending: Ending
 
         public var onTermination: (@Sendable (AsyncStream<Element>.Continuation.Termination) -> Void)? {
-            get { elements.onTermination }
-            nonmutating set { elements.onTermination = newValue }
+            get { ending.state.withLock(\.cleanup) }
+            nonmutating set {
+                let (reason, previous) = ending.state.withLock { held in (held.reason, exchange(&held.cleanup, with: held.reason == nil ? newValue : nil)) }
+                extendLifetime(previous)
+                _ = reason.map { newValue?($0) }
+            }
         }
 
         @discardableResult public func yield(_ element: Element) -> AsyncStream<Element>.Continuation.YieldResult { elements.yield(element) }
@@ -94,13 +114,14 @@ public struct ThrowingStream<Element: Sendable, Failure: Error>: AsyncSequence, 
                 continuation.finish()
             } catch { continuation.finish(throwing: error) }
         }
-        continuation.onTermination = { _ in producer.cancel() }
+        continuation.ending.state.withLock { held in held.reason == nil ? exchange(&held.producer, with: producer) : producer }?.cancel()
         self = stream
     }
 
     public static func makeStream(bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded) -> (stream: Self, continuation: Continuation) {
         let (elements, continuation) = AsyncStream<Element>.makeStream(bufferingPolicy: bufferingPolicy)
         let ending = Ending()
+        continuation.onTermination = ending.terminate
         return (Self(elements: elements, ending: ending), Continuation(elements: continuation, ending: ending))
     }
 

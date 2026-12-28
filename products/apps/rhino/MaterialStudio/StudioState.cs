@@ -4,7 +4,7 @@ using MaterialStudio.Library;
 using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
-using Rasm.Materials.Metal;
+using Rasm.Materials.Designs;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -27,13 +27,14 @@ namespace MaterialStudio;
 
 internal sealed record MaterialEntry(Guid Id, string Name, string Kind, string Tags, uint Hash, bool Editable, Option<MaterialFinish> Finish) {
     internal int Uses { get; init; }
+    internal bool IsShared { get; private init; } = true;
 
     internal Key Key => Item.KeyOf(Id);
 
     internal static MaterialEntry Of(RenderMaterial material)
         => new(material.Id, material.Name, material.TypeName, material.Tags, material.RenderHash,
             material is DesignMaterial || material.TypeId == ContentUuids.PhysicallyBasedMaterialType,
-            Optional(material as DesignMaterial).Bind(static design => design.Binding.Read().ToOption()));
+            Optional(material as DesignMaterial).Bind(static design => design.Binding.Read().ToOption())) { IsShared = material is not FormedMaterial { Source.IsSome: true } };
 
     internal IO<RenderMaterial> Content(RhinoDoc doc) => Calls.Of(() => doc.RenderMaterials.Find(Id)).OnMainThread;
 }
@@ -41,6 +42,7 @@ internal sealed record MaterialEntry(Guid Id, string Name, string Kind, string T
 internal sealed record SelectedSurface(
     SurfaceTarget Target, HashMap<ComponentIndex, Guid> Materials, BoundingBox Bounds, Guid Layer, string LayerName, Option<string> Block) {
     internal Option<Guid> Material => Materials.Find(Target.Face);
+    internal bool IsFormed { get; private init; }
 
     internal static IO<SelectedSurface> Read(RhinoDoc doc, SurfaceTarget target)
         => (from materials in target.Materials(doc)
@@ -50,8 +52,9 @@ internal sealed record SelectedSurface(
             let whole = owner.Geometry.GetBoundingBox(accurate: false)
             let bounds = Optional(face.Geometry()).Filter(_ => target.Face.IsSet).Map(static part => part.GetBoundingBox(accurate: false))
                 .Filter(static box => box.IsValid).IfNone(whole)
-            select new SelectedSurface(target, materials, bounds, layer.Id, layer.Name,
-                Optional(owner as InstanceObject).Map(static instance => instance.InstanceDefinition.Name))).Bracket();
+            let formed = toHashMap(toSeq(materials.AsIterable()).Choose(row => Optional(doc.RenderMaterials.Find(row.Value) as FormedMaterial).Map(held => (row.Key, held))))
+            select new SelectedSurface(target, materials.Map((face, id) => formed.Find(face).Bind(static held => held.Source).Map(static design => design.Id).IfNone(id)), bounds, layer.Id, layer.Name,
+                Optional(owner as InstanceObject).Map(static instance => instance.InstanceDefinition.Name)) { IsFormed = formed.ContainsKey(target.Face) }).Bracket();
 }
 
 internal closed record Subject {
@@ -150,7 +153,7 @@ internal sealed record StudioState {
             => from scene in _kept.ValueIO.Bind(held => held.Scene.Match(Some: IO.pure, None: () => Fresh))
                from stored in s_materials.State(doc).Read
                let worn = scene.Selected.Head.Bind(static row => row.Material).Filter(id => scene.Selected.ForAll(row => row.Material == Some(id))).Bind(stored.Find)
-               select new ModelReading(scene.Units, scene.Selected, stored.Rows, worn);
+               select new ModelReading(scene.Units, scene.Selected, stored.Rows.Filter(static entry => entry.IsShared).Strict(), worn);
 
         private IO<(DocumentUnits Units, Seq<SelectedSurface> Selected)> Fresh
             => from targets in SurfaceTarget.Selected(doc)
@@ -169,7 +172,7 @@ internal sealed record StudioState {
 
         private IO<Candidate> Stored(Option<MaterialEntry> found)
             => found.Traverse(entry => from content in entry.Content(doc)
-                                       from uses in IO.lift(content.UseCount)
+                                       from uses in IO.lift(() => content.UseCount() + FormedMaterial.Of(doc, entry.Id).Sum(static formed => formed.UseCount()))
                                        from appearance in MaterialAppearance.Read(content)
                                        select (Entry: entry with { Uses = uses }, Appearance: appearance)).As()
                 .Map(static held => new Candidate(held.Map(static row => row.Entry), held.Map(static row => row.Appearance), held.Map(static row => row.Entry.Name)));
@@ -243,9 +246,10 @@ internal sealed record StudioState {
 
     internal static IO<Unit> Observe(RhinoDoc doc, StateReading<Option<SessionView>> view) {
         Session session = Mounted(doc);
+        Option<Func<RhinoDoc, IO<ISurfacePainter>>> painter = DesignMaterial.Forming.ToOption().Map<Func<RhinoDoc, IO<ISurfacePainter>>>(static forming => forming.Painter);
         return from watched in session.Watched
-               from shownFirst in MaterialPreview.Open(doc)
-               from shownBeside in MaterialPreview.Open(doc)
+               from shownFirst in MaterialPreview.Open(doc, painter)
+               from shownBeside in MaterialPreview.Open(doc, painter)
                from gallery in MaterialGallery.Follow(doc,
                    HostEvent.Of(session.Bench).Choose(static bench => Some(bench.Gallery)).Distinct(static _ => unit, static place => place))
                from guided in Building.Follow(doc)

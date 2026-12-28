@@ -15,19 +15,18 @@ import msgspec.inspect
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.items import Content, Layout
-from rasm.addons.layout.properties import properties, Property, value_cell
+from rasm.addons.layout.properties import DataPath, properties, Property, value_cell
 from rasm.addons.lists import UIList
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.dialogs import Popup
-from rasm.addons.operators.file_browser import OpenFiles
+from rasm.addons.operators.files import OpenFiles
 from rasm.addons.operators.operator import Call, Draw, Operator, OperatorType
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import EditorRegion, Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.forms import PropertyCallbacks, with_callbacks
+from rasm.addons.settings.definitions import PropertyCallbacks, with_callbacks
 from rasm.compositing.effects.entries import Named, Toward
 from rasm.compositing.effects.inputs import interface_input
 from rasm.compositing.effects.installation import CompositorEffect
@@ -41,7 +40,7 @@ from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.panels import InterfacePanel
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.sockets import interface_sockets
+from rasm.nodes.trees.links import interface_sockets
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.lenses import Lens
@@ -296,7 +295,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case bpy.types.SceneCompositorEffect(node_group=bpy.types.NodeTree() as group) as entry:
                 match self.rows.row(addon, entry):
                     case Some(offered):
-                        parts[offered.kind](layout, entry, context)
+                        parts[offered.kind](layout, context, entry, addon)
                         node_editors(layout, KeyedTree.of(group, addon.manifest.id).nodes.values())
                     case _:
                         addon.log.faults(accumulated(pinned.checked(context, entry) for pinned in self.rows.pinned if pinned.ownership.tag(addon.manifest.id, group).is_some()))

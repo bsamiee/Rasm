@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.Versioning;
-using Rasm.Materials.Metal;
+using Rasm.Materials.Designs;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -105,7 +105,7 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
             select (RenderMaterial)material).OnMainThread;
 
     public override IO<Unit> Write(RenderMaterial material)
-        => (from held in IO.lift(() => Conversions.Cast<DesignMaterial>(material, material.Id))
+        => (from held in material is FormedMaterial { DocumentOwner: { } doc } formed ? formed.Restored(doc) : IO.lift(() => Conversions.Cast<DesignMaterial>(material, material.Id))
             from filed in Filed
             from stated in held.Binding.Change(_ => filed)
             select unit).OnMainThread;

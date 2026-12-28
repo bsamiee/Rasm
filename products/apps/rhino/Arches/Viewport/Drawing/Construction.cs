@@ -1,6 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using Arches.Commands;
+using Arches.Placement;
 using Arches.Viewport.Controls;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
@@ -78,7 +78,7 @@ internal static class Construction {
         double heightLimit = top + margin;
         Seq<WidgetPart> sides = Seq(1d, -1d).Map(sign => new WidgetPart { Frame = new PartFrame.Facing(ScalarPoint.On(beside, sign * (edge + 71d * unit), 0d)) }).Strict();
         Scalar side = new Scalar.Taken(sides[0], sides[1]).Choose(-1d, 1d);
-        Readout profile = ((Readout)(held.Type.Title + "\n")).Weighted(Font.FontWeight.Semibold);
+        Readout profile = ((Readout)(held.Title + "\n")).Weighted(Font.FontWeight.Semibold);
         Readout proportions = held.Reach.IsSome ? Readout.Of($"{Readout.Of(value / span, Scale.Percent.Notation)} of span")
             : Readout.Of($"Span {Readout.Length(span)}");
         Option<Line> plumb = aids.Bind(grid => grid.Lattice(arch.Span.Frame.YAxis));
@@ -289,7 +289,7 @@ internal static class Construction {
     private static Seq<Handle> Centers(Arch arch, Bound<double> rise, Scale scale, Scalar unit, Func<Complex, ColorBinding> paint) {
         Seq<(double Rise, Complex Center)> samples = s_centers.GetOrAdd((arch.Shape, scale.Rescaled(1d / arch.Length)),
             static key => key.Shape.Centers(new RiseRange(key.Rise.Low.At, key.Rise.High.At) {
-                Proportions = key.Rise.Landmarks.Map(static mark => (mark.At, mark.Name)).Strict(),
+                Proportions = key.Rise.Landmarks.Map(static mark => new ArchName(mark.Name, mark.At)).Strict(),
             }));
         return samples.Map(static (sample, index) => (Sample: sample, Index: index))
             .Find(row => row.Sample.Rise == double.Abs(arch.Shape.Rise))

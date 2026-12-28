@@ -238,14 +238,12 @@ struct RadialMenuOverlayView: View {
         return ZStack {
             ForEach(slots.keys.sorted(), id: \.self) { slot in
                 let angle = metrics.sector(at: slot, count: state.slotCount).angle * (.pi / 180)
-                slots[slot].map { icon in symbol(icon, side: thickness) }?.foregroundStyle(
-                    selected && state.currentSlot == slot ? theme.colors.primary : theme.colors.secondary
-                ).offset(x: sin(angle) * radius, y: -cos(angle) * radius)
+                slots[slot].map { icon in symbol(icon, side: thickness) }?.foregroundStyle(selected && state.currentSlot == slot ? theme.colors.primary : theme.colors.secondary).offset(
+                    x: sin(angle) * radius, y: -cos(angle) * radius)
             }
             selected && configuration.labels == .symbolsAndTitle
-                ? Text(title).font(theme.typography.caption.weight(.medium)).foregroundStyle(theme.colors.primary).lineLimit(1).minimumScaleFactor(0.7).frame(
-                    maxWidth: 2 * radius - thickness
-                ).offset(y: actionDiameter / 2 + theme.spacing.xs) : nil
+                ? Text(title).font(theme.typography.caption.weight(.medium)).foregroundStyle(theme.colors.primary).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: 2 * radius - thickness).offset(
+                    y: actionDiameter / 2 + theme.spacing.xs) : nil
         }
     }
 

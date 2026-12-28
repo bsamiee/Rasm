@@ -1,8 +1,6 @@
-
-
 use formualizer_common::{DateSystem, ExcelError, ExcelErrorKind, LiteralValue, days_fraction_to_duration, fraction_to_time, try_serial_to_date_for, try_serial_to_datetime_subsec_for};
-use indexmap::{IndexMap, IndexSet};
-use itertools::Itertools;
+use indexmap::IndexMap;
+use itertools::Itertools as _;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -75,8 +73,8 @@ pub enum FieldKind {
     DateTime,
     Time,
     Duration,
-    Select(IndexSet<String>),
-    MultiSelect(IndexSet<String>),
+    Select(IndexMap<String, String>),
+    MultiSelect(IndexMap<String, String>),
     Link { sheet: SheetId, many: bool },
     Lookup { relation: Relation, field: FieldId },
     Count(Relation),
@@ -85,9 +83,18 @@ pub enum FieldKind {
 }
 
 impl FieldKind {
-    pub fn computed(&self) -> bool { matches!(self, Self::Lookup { .. } | Self::Count(_) | Self::Rollup { .. } | Self::Formula(_)) }
+    #[must_use]
+    pub const fn choices(&self) -> Option<&IndexMap<String, String>> {
+        match self {
+            Self::Select(choices) | Self::MultiSelect(choices) => Some(choices),
+            _ => None,
+        }
+    }
 
-    pub(super) fn relation(&self) -> Option<&Relation> {
+    #[must_use]
+    pub const fn computed(&self) -> bool { matches!(self, Self::Lookup { .. } | Self::Count(_) | Self::Rollup { .. } | Self::Formula(_)) }
+
+    pub(super) const fn relation(&self) -> Option<&Relation> {
         match self {
             Self::Lookup { relation, .. } | Self::Count(relation) | Self::Rollup { relation, .. } => Some(relation),
             _ => None,
@@ -97,17 +104,21 @@ impl FieldKind {
     pub(super) fn normalized(&self, value: LiteralValue) -> Option<LiteralValue> {
         match (self, value) {
             (_, LiteralValue::Empty) => Some(LiteralValue::Empty),
-            (Self::Integer, value @ LiteralValue::Int(_)) | (Self::Text, value @ LiteralValue::Text(_)) | (Self::Boolean, value @ LiteralValue::Boolean(_))
-            | (Self::Date, value @ LiteralValue::Date(_)) | (Self::DateTime, value @ LiteralValue::DateTime(_)) | (Self::Time, value @ LiteralValue::Time(_))
+            (Self::Integer, value @ LiteralValue::Int(_))
+            | (Self::Text, value @ LiteralValue::Text(_))
+            | (Self::Boolean, value @ LiteralValue::Boolean(_))
+            | (Self::Date, value @ LiteralValue::Date(_))
+            | (Self::DateTime, value @ LiteralValue::DateTime(_))
+            | (Self::Time, value @ LiteralValue::Time(_))
             | (Self::Duration, value @ LiteralValue::Duration(_)) => Some(value),
             (Self::Integer, LiteralValue::Number(number)) if number.fract() == 0.0 => number.to_int_checked().map(LiteralValue::Int),
             (Self::Number, LiteralValue::Int(integer)) => exact_number(integer).map(LiteralValue::Number),
             (Self::Number, LiteralValue::Number(number)) if number.is_finite() => Some(LiteralValue::Number(number)),
             (Self::Date, LiteralValue::DateTime(moment)) if moment.time() == chrono::NaiveTime::MIN => Some(LiteralValue::Date(moment.date())),
             (Self::Time, LiteralValue::Duration(elapsed)) if (chrono::TimeDelta::zero()..chrono::TimeDelta::days(1)).contains(&elapsed) => Some(LiteralValue::Time(chrono::NaiveTime::MIN + elapsed)),
-            (Self::Select(options), LiteralValue::Text(text)) if options.contains(&text) => Some(LiteralValue::Text(text)),
+            (Self::Select(options), LiteralValue::Text(text)) if options.contains_key(&text) => Some(LiteralValue::Text(text)),
             (Self::MultiSelect(options), LiteralValue::Array(rows)) => {
-                let choice = |row: &Vec<LiteralValue>| matches!(row.as_slice(), [LiteralValue::Text(text)] if options.contains(text));
+                let choice = |row: &Vec<LiteralValue>| matches!(row.as_slice(), [LiteralValue::Text(text)] if options.contains_key(text));
                 (rows.iter().all(choice) && rows.iter().all_unique()).then_some(LiteralValue::Array(rows))
             }
             _ => None,
@@ -154,7 +165,7 @@ pub struct Relation {
 }
 
 impl From<Link> for Relation {
-    fn from(link: Link) -> Self { Self { via: vec![link], filter: Filter::default(), sort: Vec::new() } }
+    fn from(value: Link) -> Self { Self { via: vec![value], filter: Filter::default(), sort: Vec::new() } }
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------

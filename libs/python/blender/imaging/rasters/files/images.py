@@ -19,7 +19,7 @@ from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.rasters.color.identifiers import interop_space, named_space
+from rasm.rasters.color.processors import interop_space, named_space
 from rasm.rasters.files.buffers import applied, by_rows, channel_indices, checked, Depth, pixels, premultiplied, rgba, srgb_curve
 from rasm.rasters.files.formats import Codec, Format, Plain, Storage
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason

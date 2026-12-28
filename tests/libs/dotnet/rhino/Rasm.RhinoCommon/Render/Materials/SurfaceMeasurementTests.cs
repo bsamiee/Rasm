@@ -1,7 +1,6 @@
 using System.Runtime.Versioning;
 using Rasm.Materials;
 using Rasm.Materials.Meshes;
-using Rasm.Materials.Surroundings;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;

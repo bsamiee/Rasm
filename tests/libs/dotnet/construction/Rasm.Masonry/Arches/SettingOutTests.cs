@@ -15,10 +15,10 @@ public sealed class SettingOutTests {
             double rise = percent / 100d;
             ArchShape ellipse = ArchShape.First(ArchType.Elliptical).Risen(rise);
             Seq<Mark> marks = ellipse.Type.Marking(ellipse.Profile);
-            Complex[] pins = [.. marks.OfType<Mark.Point>().Where(static mark => mark.Caption.IsSome).Select(static mark => mark.At)];
+            Complex[] pins = [.. marks.OfType<Mark.Point>().Where(static mark => mark.Subject.IsSome).Select(static mark => mark.At)];
             Assert.Equal(2, pins.Length);
-            Complex pencil = Assert.Single(marks.OfType<Mark.Point>(), static mark => mark.Caption.IsNone).At;
-            double length = Assert.Single(marks.OfType<Mark.Trace>(), static trace => trace.Caption.IsSome).Length.ToFin().ThrowIfFail();
+            Complex pencil = Assert.Single(marks.OfType<Mark.Point>(), static mark => mark.Subject.IsNone).At;
+            double length = Assert.Single(marks.OfType<Mark.Trace>(), static trace => trace.Subject.IsSome).Length.ToFin().ThrowIfFail();
             Assert.All(pins, pin => Assert.Contains(marks.OfType<Mark.Trace>(), trace => trace.Through.Exists(pencil.Equals) && trace.Through.Exists(pin.Equals)));
             Assert.Equal(1d, double.Pow(2d * pencil.Real, 2d) + double.Pow(pencil.Imaginary / rise, 2d), 8);
             Assert.Equal(double.Max(1d, 2d * rise), length, 10);

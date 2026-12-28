@@ -155,8 +155,8 @@ internal static class KeyboardRouting {
             }).IfNone(mount);
 
         private Option<Mount> Landed(HitMap map, Seq<Key> path, DataTransfer transfer)
-            => (transfer is DataTransfer.Text text && mount.Keys.Focused.Bind(map.Owner).Map(static owner => owner.Path) == map.Owner(path).Map(static owner => owner.Path)
-                    ? mount.Edited(map, path, new Gesture.EditText(new TextEditCommand.Paste(text.Value))) : Option<Mount>.None)
+            => (transfer is string text && mount.Keys.Focused.Bind(map.Owner).Map(static owner => owner.Path) == map.Owner(path).Map(static owner => owner.Path)
+                    ? mount.Edited(map, path, new Gesture.EditText(new TextEditCommand.Paste(text))) : Option<Mount>.None)
                 || Pointers.Accepted(path.Inits.Rev().Choose(prefix => map.Node(prefix).Bind(static layout => layout.Drop)
                        .Map(drop => (prefix, drop, Option<Key>.None, Placement.Inside))), transfer)
                    .Map(target => target.Answer.Match(

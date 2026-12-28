@@ -151,7 +151,7 @@ public sealed class ConstructionPlanes : NamedTable {
 
     internal static unsafe IO<Unit> ShowZAxis(RhinoViewport viewport, bool visible)
         => (Native.Available
-            ? IO.lift(() => Native.Value<Unit>(viewport.Id, _ => HostNative.rhino_construction_z_axis_set((void*)Interop.NativeNonConstPointer(viewport), visible), viewport))
+            ? IO.lift(() => Native.Value<Unit>(viewport.Id, _ => HostNative.rhino_construction_z_axis_set((CRhinoViewport*)Interop.NativeNonConstPointer(viewport), visible), viewport))
             : IO.lift(() => {
                 ignore(Interop.NativeNonConstPointer(viewport));
                 using ViewInfo view = new(viewport);

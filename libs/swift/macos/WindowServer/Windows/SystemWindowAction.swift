@@ -139,15 +139,17 @@ extension ServerConnection {
         switch action {
         case .close where try await access.closeButton(of: target).map({ $0.isEnabled == false && $0.isFullScreen }) == true:
             try await send(.exitFullScreen)
-            try await verification.confirm(clock: clock) { remaining async throws(WindowServerError) in
-                switch remaining?() {
-                case let time? where time <= .zero: return false
-                case let timeout: return try await access.closeButton(of: target, timeout: timeout)?.isEnabled == true
+            do throws(WindowServerError) {
+                try await verification.confirm(clock: clock) { remaining async throws(WindowServerError) in
+                    switch remaining?() {
+                    case let time? where time <= .zero: return false
+                    case let timeout: return try await access.closeButton(of: target, timeout: timeout)?.isEnabled == true
+                    }
                 }
-            }
-        default: ()
+                try await send(action)
+            } catch { throw error.afterSubmission }
+        default: try await send(action)
         }
-        try await send(action)
     }
 }
 
@@ -163,7 +165,7 @@ extension WindowAccess {
                             (isEnabled: try button.value(.enabled)?.requiredFlag(), isFullScreen: try read.value(.fullScreen)?.requiredFlag() == true)
                         }
                     }
-                    return state ?? nil
+                    return state.flatMap(\.self)
                 }
             case (nil, _), (_, nil): nil
             }

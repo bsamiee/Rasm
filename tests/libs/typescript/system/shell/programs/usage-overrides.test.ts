@@ -1,174 +1,274 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
+import { assertFailure } from '@effect/vitest/utils';
 import type { Field } from '@rasm/shell/evaluation/field';
-import { manifest } from '@rasm/shell/programs/catalog/manifest';
+import { catalog } from '@rasm/shell/programs/catalog';
 import { Shell } from '@rasm/shell/shell';
 import { Dialect } from '@rasm/shell/syntax/dialect';
-import { Array, Config, Context, Effect, FileSystem, Formatter, Layer, Option, Order, Path, Result, Struct, UndefinedOr } from 'effect';
+import { Array, Config, Context, Effect, FileSystem, Formatter, Layer, Option, Path, Result, Struct, UndefinedOr } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { processor } from 'sh-syntax/sync';
 import { InstalledDialects } from '#/installed-dialects';
 import { InstalledShell } from '#/installed-shell';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const readBeside = Effect.fnUntraced(function* (source: string, carapace?: { readonly program: string; readonly body: string; readonly version?: string | undefined; readonly groups?: readonly string[] | undefined; readonly mode?: number | undefined }) {
-    const [fs, path, spawner] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
-    const folder = yield* fs.makeTempDirectoryScoped();
-    yield* UndefinedOr.match(carapace, {
-        onUndefined: () => Effect.void,
-        onDefined: ({ program, version = 'carapace-bin 0.0.0', groups = ['common'], mode = 0o755, body }) =>
-            fs
-                .writeFileString(path.join(folder, 'carapace'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${folder}/calls'\ncase "$*" in --version) echo '${version}' ;; --list) echo '${Formatter.formatJson({ [program]: groups.map((group) => ({ group })) })}' ;; '${program} export') ${body} ;; esac\n`)
-                .pipe(Effect.andThen(fs.chmod(path.join(folder, 'carapace'), mode))),
-    });
-    const isolatedSpawner = ChildProcessSpawner.make((command) => spawner.spawn(ChildProcess.isStandardCommand(command) ? ChildProcess.setEnv(command, { PATH: folder, HOME: folder }) : command));
-    const shell = yield* Effect.provideService(Shell.make({ processor }), ChildProcessSpawner.ChildProcessSpawner, isolatedSpawner);
-    const outcome = yield* shell.parse(source, { dialect: Dialect.of('sh', { environment: {} }), cwd: '/' }).pipe(Effect.flatMap(Struct.get('invocations')), Effect.map(Array.filter(({ contexts }) => contexts.length === 0)), Effect.result);
-    const calls = yield* fs.readFileString(path.join(folder, 'calls')).pipe(Effect.orElseSucceed(() => ''));
-    return { outcome, calls: calls.split('\n').slice(0, -1).toSorted() };
-}, Effect.scoped);
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class SeededFolder extends Context.Service<SeededFolder>()('@rasm/test-shell/programs/usage-overrides.test/SeededFolder', {
     make: Effect.gen(function* () {
         const [fs, path, installedShell, searched] = yield* Effect.all([FileSystem.FileSystem, Path.Path, InstalledShell, Config.String('PATH')]);
         const template = yield* fs.makeTempDirectoryScoped();
-        const seed = `
+        const seed = String.raw`
 set -e
 mkdir -p d/e dist/old r/u s
 for file in a b d/g d/e/h dist/old/i r/x r/g; do echo "x $file" > "$file"; done
-for file in Makefile d/Makefile; do printf 'all made:\\n\\techo made > made # %s\\n' "$file" > "$file"; done
-printf 'rule r\\n  command = echo built > built\\nbuild built: r\\n' > d/build.ninja
+for file in Makefile d/Makefile; do printf 'all made:\n\techo made > made # %s\n' "$file" > "$file"; done
+printf 'rule r\n  command = echo built > built\nbuild built: r\n' > d/build.ninja
 git -C r init -q && git -C r add x g && git -C r -c user.name=a -c user.email=a@b commit -qm x
 echo changed > r/g; echo new > r/u/v
 echo archived > s/g; tar -czf s/a.tgz -C s g; echo kept > s/g
 echo 'require("node:fs").writeFileSync("a", "y")' > s/edit.cjs
-printf -- '--- g\\n+++ g\\n@@ -1 +1 @@\\n-x d/g\\n+y\\n' > s/p.diff`;
-        const { exit } = yield* installedShell.run([yield* installedShell.locate('bash'), '-c', seed], { PATH: searched }, template);
+printf -- '--- g\n+++ g\n@@ -1 +1 @@\n-x d/g\n+y\n' > s/p.diff`;
+        const bash = yield* installedShell.locate('bash');
+        const environment = { PATH: searched };
+        const dialect = Dialect.of('bash', { binary: bash, environment: { ...installedShell.environment, ...environment } });
+        const { exit } = yield* installedShell.run([bash, '-c', seed], environment, template);
         assert.strictEqual(exit, 0);
+        const read = Effect.fnUntraced(function* (folder: string) {
+            const names = (yield* fs.readDirectory(folder, { recursive: true })).filter((name) => !name.split(path.sep).includes('.git'));
+            return new Map(
+                yield* Effect.forEach(
+                    names,
+                    (name) =>
+                        fs.readFileString(path.join(folder, name)).pipe(
+                            Effect.catchReason('PlatformError', 'BadResource', () => Effect.succeed(null)),
+                            Effect.map((content) => [name, content] as const),
+                        ),
+                    { concurrency: 'unbounded' },
+                ),
+            );
+        });
+        const before = yield* read(template);
+        const originals = Map.groupBy(
+            before.keys().filter((file) => before.get(file) !== null),
+            (file) => before.get(file),
+        );
         return {
-            copy: Effect.tap(fs.makeTempDirectoryScoped(), (folder) => fs.copy(template, folder)),
-            read: Effect.fnUntraced(function* (folder: string) {
-                const names = (yield* fs.readDirectory(folder, { recursive: true })).filter((name) => !name.split(path.sep).includes('.git'));
-                const contents = yield* Effect.forEach(names, (name) => fs.readFileString(path.join(folder, name)).pipe(Effect.catchReason('PlatformError', 'BadResource', () => Effect.succeed('directory'))), { concurrency: 'unbounded' });
-                return new Map(Array.zip(names, contents).map(([name, content]) => [path.join(folder, name), content]));
-            }),
+            before,
+            originals,
+            read,
+            dialect,
+            environment,
+            copy: fs.makeTempDirectoryScoped().pipe(
+                Effect.flatMap(fs.realPath),
+                Effect.tap((folder) => fs.copy(template, folder)),
+            ),
         };
     }),
 }) {
     static readonly layer = Layer.effect(this, this.make);
 }
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const bundled = Struct.pick(catalog, ['version', 'groups']);
+const exportedSwitch = `echo '{"Name":"rm","LocalFlags":[{"Shorthand":"Z","Type":"bool"}]}'`;
+const xargsExport = (spelling: string) => `echo '{"Name":"xargs","LocalFlags":[{"Shorthand":"${spelling}","Type":"string"}]}'`;
+const readBeside = Effect.fnUntraced(function* (source: string, carapace?: { readonly program: string; readonly body: string; readonly version?: string | undefined; readonly groups?: readonly string[] | undefined; readonly mode?: number | undefined; readonly overlay?: string }) {
+    const [fs, path, spawner] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
+    const folder = yield* fs.makeTempDirectoryScoped();
+    yield* UndefinedOr.match(carapace, {
+        onUndefined: () => Effect.void,
+        onDefined: Effect.fnUntraced(function* ({ program, version = 'carapace-bin 0.0.0', groups = ['common'], mode = 0o755, body, overlay }) {
+            const definition = path.join(folder, `${program}.yaml`);
+            yield* UndefinedOr.match(overlay, { onUndefined: () => Effect.void, onDefined: (text) => fs.writeFileString(definition, text) });
+            const list = Formatter.formatJson({ [program]: groups.map((group, index) => (index === 0 && overlay !== undefined ? { group, overlay: definition } : { group })) });
+            yield* fs.writeFileString(path.join(folder, 'carapace'), `#!/bin/sh\ncase "$*" in --version) echo '${version}' ;; --list) echo '${list}' ;; '${program} export') ${body} ;; esac\n`, { mode });
+        }),
+    });
+    const isolatedSpawner = ChildProcessSpawner.make((command) => spawner.spawn(ChildProcess.isStandardCommand(command) ? ChildProcess.setEnv(command, { PATH: folder, HOME: folder }) : command));
+    const shell = yield* Effect.provideService(Shell.make({ processor }), ChildProcessSpawner.ChildProcessSpawner, isolatedSpawner);
+    return yield* shell.parse(source, { dialect: Dialect.of('sh', { environment: {} }), cwd: '/' }).pipe(
+        Effect.flatMap(Struct.get('invocations')),
+        Effect.map((calls) => {
+            const top = calls.filter(({ contexts }) => contexts.length === 0);
+            assert.lengthOf(top, 1);
+            return Option.getOrThrow(Array.head(top));
+        }),
+        Effect.result,
+    );
+}, Effect.scoped);
+
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [COMPLETERS]
 
 it.layer(layer, { excludeTestServices: true })('carapace', (suite) => {
     suite.effect.each([
-        {
-            name: 'reads the carried catalog with no carapace installed',
-            source: 'rm -R -W x; git commit -S x',
-            expected: Result.succeed([
-                [['--recursive', '-R', '-r'], ['-W'], ['--gpg-sign', '-S']],
-                ['x', 'x'],
-            ]),
-            calls: [],
-        },
-        { name: 'reads the carried catalog beside the carapace it was exported from', carapace: { program: 'rm', ...manifest, body: 'exit 3' }, source: 'rm -W x', expected: Result.succeed([[['-W']], ['x']]), calls: ['--list', '--version'] },
-        {
-            name: 'exports from a carapace of another version under the built-in signature',
-            carapace: { program: 'rm', body: `echo '{"Name":"rm","LocalFlags":[{"Shorthand":"Z","Type":"bool"}]}'` },
-            source: 'rm -Z -r x',
-            expected: Result.succeed([[['-Z'], ['--recursive', '-R', '-r']], ['x']]),
-            calls: ['--list', '--version', 'rm export'],
-        },
-        {
-            name: 'exports from a carapace of the same version with other completer groups',
-            carapace: { program: 'rm', version: manifest.version, body: `echo '{"Name":"rm","LocalFlags":[{"Shorthand":"Z","Type":"bool"}]}'` },
-            source: 'rm -Z x',
-            expected: Result.succeed([[['-Z']], ['x']]),
-            calls: ['--list', '--version', 'rm export'],
-        },
-        {
-            name: 'gives a value to each pflag type but switches, optional under NoOptDefVal',
-            carapace: { program: 'rm', body: `echo '{"Name":"rm","LocalFlags":[{"Shorthand":"Y","Type":"boolfunc","NoOptDefVal":"true"},{"Shorthand":"Z","Type":"ipNet"},{"Longhand":"mode","Type":"string","NoOptDefVal":"auto"}]}'` },
-            source: 'rm -YZ v --mode=fast --mode x',
-            expected: Result.succeed([[['-Y'], ['-Z'], ['--mode'], ['--mode']], ['x']]),
-            calls: ['--list', '--version', 'rm export'],
-        },
-        { name: 'reads the carried catalog for a program the installed carapace does not list', carapace: { program: 'mv', body: 'exit 3' }, source: 'env -C /srv rm x', expected: Result.succeed([[['--chdir', '-C']], ['rm', 'x'], ['rm', 'x']]), calls: ['--list', '--version'] },
-        { name: 'keeps the built-in signature under an empty export', carapace: { program: 'rm', body: 'echo' }, source: 'rm -r x', expected: Result.succeed([[['--recursive', '-R', '-r']], ['x']]), calls: ['--list', '--version', 'rm export'] },
-        { name: 'fails naming an export that exits nonzero', carapace: { program: 'rm', body: 'echo refused >&2; exit 3' }, source: 'rm x', expected: Result.fail('Unavailable carapace rm export'), calls: ['--list', '--version', 'rm export'] },
-        { name: 'fails naming an export of malformed JSON', carapace: { program: 'rm', body: "echo '{not json'" }, source: 'rm x', expected: Result.fail('Unavailable carapace rm export'), calls: ['--list', '--version', 'rm export'] },
-        { name: 'fails naming an export of a flag without spellings', carapace: { program: 'rm', body: `echo '{"Name":"rm","LocalFlags":[{"Type":"bool"}]}'` }, source: 'rm x', expected: Result.fail('Unavailable carapace rm export'), calls: ['--list', '--version', 'rm export'] },
-        { name: 'fails on a carapace it may not execute', carapace: { program: 'rm', mode: 0o644, body: ':' }, source: 'rm x', expected: Result.fail('Unavailable carapace --version --list'), calls: [] },
-        { name: 'reads the suffix, code and file of a clustered perl -pi.bak -e', source: 'perl -pi.bak -e s/x/y/ f', expected: Result.succeed([[['-p'], ['-i'], ['-e']], ['f']]), calls: [] },
-        { name: 'reads the empty word after a BSD sed -i as its suffix', source: "sed -i '' s/x/y/ f", expected: Result.succeed([[['--in-place', '-i']], ['s/x/y/', 'f']]), calls: [] },
-        {
-            name: 'replaces the BSD xargs -J token',
-            carapace: { program: 'xargs', body: `echo '{"Name":"xargs","LocalFlags":[{"Shorthand":"J","Type":"string"}]}'` },
-            source: 'xargs -J X rec before X after',
-            expected: Result.succeed([[['-J']], ['rec', 'before', 'X', 'after'], ['rec', 'before', '<Input>', 'after']]),
-            calls: ['--list', '--version', 'xargs export'],
-        },
-        {
-            name: 'appends input to a BSD xargs command without its -J token',
-            carapace: { program: 'xargs', body: `echo '{"Name":"xargs","LocalFlags":[{"Shorthand":"J","Type":"string"}]}'` },
-            source: 'xargs -J X rec hi',
-            expected: Result.succeed([[['-J']], ['rec', 'hi'], ['rec', 'hi', '<Input>']]),
-            calls: ['--list', '--version', 'xargs export'],
-        },
+        { name: 'without carapace', source: 'rm -d paper' },
+        { name: 'with the catalog version and groups', source: 'rm -d paper', carapace: { program: 'rm', ...bundled, body: 'exit 3' } },
+        { name: 'with carapace missing the program', source: 'rm -d paper', carapace: { program: 'mv', body: 'exit 3' } },
+        { name: 'with an empty export', source: 'rm -d paper', carapace: { program: 'rm', body: 'echo' } },
+        { name: 'with an export from another version', source: 'rm -Z paper', carapace: { program: 'rm', body: exportedSwitch } },
+        { name: 'with an export from different groups', source: 'rm -Z paper', carapace: { program: 'rm', version: catalog.version, body: exportedSwitch } },
     ])(
-        '$name',
-        Effect.fnUntraced(function* ({ source, carapace, expected, calls }) {
-            const { outcome, calls: carapaceCalls } = yield* readBeside(source, carapace);
-            assert.deepStrictEqual<unknown>(
-                [
-                    Result.mapBoth(outcome, {
-                        onFailure: ({ reason, subject }) => `${reason._tag} ${subject}`,
-                        onSuccess: (invocations) => [
-                            invocations.flatMap((invocation) => invocation.arguments.flags.map(({ spellings }) => Array.sort(spellings, Order.String))),
-                            invocations.flatMap((invocation) => invocation.arguments.operands.map(({ word }) => word.field.toString())),
-                            ...invocations.flatMap(({ inner }) => inner.map(({ words }) => words.map(({ field }) => field.toString()))),
-                        ],
-                    }),
-                    carapaceCalls,
-                ],
-                [expected, calls],
+        'recognizes the switch in $source $name',
+        Effect.fnUntraced(function* ({ source, carapace }) {
+            const call = Result.getOrThrow(yield* readBeside(source, carapace));
+            assert.isFalse(call.arguments.ambiguous);
+            assert.deepStrictEqual(call.deletes.map(String), ['/paper']);
+        }),
+    );
+
+    suite.effect.each([
+        { parsing: 'interspersed', values: ['left', 'right'], deletes: ['/paper'] },
+        { parsing: 'non-interspersed', values: ['left', 'right'], deletes: ['/paper', '/--late', '/attic'] },
+        { parsing: 'disabled', values: [], deletes: ['/-d', '/--pair', '/left', '/right', '/paper', '/--late', '/attic'] },
+    ])(
+        'retains the bundled `rm` flags while binding an overlay with $parsing parsing',
+        Effect.fnUntraced(function* ({ parsing, values, deletes }) {
+            const call = Result.getOrThrow(yield* readBeside('rm -d --pair left right paper --late attic', { program: 'rm', ...bundled, body: 'exit 3', overlay: `name: rm\nparsing: ${parsing}\nflags:\n  --pair=: {description: A pair of values, nargs: 2}\n  --late=: A value after the operand\n` }));
+            assert.isFalse(call.arguments.ambiguous);
+            assert.deepStrictEqual(
+                call.flagValues('--pair').map(({ text }) => Option.getOrThrow(text)),
+                values,
+            );
+            assert.deepStrictEqual(call.deletes.map(String), deletes);
+        }),
+    );
+
+    suite.effect.each([
+        { name: 'an export that exits nonzero', body: 'echo refused >&2; exit 3', subject: 'carapace rm export' },
+        { name: 'malformed export JSON', body: "echo '{not json'", subject: 'carapace rm export' },
+        { name: 'a pflag without a spelling', body: `echo '{"Name":"rm","LocalFlags":[{"Type":"bool"}]}'`, subject: 'carapace rm export' },
+        { name: 'a binary the filesystem refuses to execute', body: ':', mode: 0o644, subject: 'carapace --version --list' },
+    ])(
+        'names the failed operation for $name',
+        Effect.fnUntraced(function* ({ body, mode, subject }) {
+            const result = yield* readBeside('rm paper', { program: 'rm', body, mode });
+            assertFailure(
+                Result.mapError(result, (error) => ({ reason: error.reason._tag, subject: error.subject })),
+                { reason: 'Unavailable', subject },
             );
         }),
     );
 
     suite.effect(
-        'doubts an xargs -J the installed program does not declare',
+        'binds a clustered pflag switch, network, Boolean list and optional mode by their exported arity',
         Effect.fnUntraced(function* () {
-            const { outcome } = yield* readBeside('xargs -J X rec before X after', { program: 'xargs', body: `echo '{"Name":"xargs","LocalFlags":[{"Shorthand":"I","Type":"string"}]}'` });
-            assert.deepStrictEqual(
-                Result.map(
-                    outcome,
-                    Array.map(({ arguments: bound }) => [bound.ambiguous, bound.flags.map(({ spelling, values }) => [spelling, values.length])]),
-                ),
-                Result.succeed([[true, [['-J', 0]]]]),
+            const call = Result.getOrThrow(
+                yield* readBeside('rm -YZ 192.0.2.0/24 --toggles true,false --mode=fast --mode paper', {
+                    program: 'rm',
+                    body: `echo '{"Name":"rm","LocalFlags":[{"Shorthand":"Y","Type":"boolfunc","NoOptDefVal":"true"},{"Shorthand":"Z","Type":"ipNet"},{"Longhand":"toggles","Type":"boolSlice"},{"Longhand":"mode","Type":"string","NoOptDefVal":"auto"}]}'`,
+                }),
             );
+            const values = (flag: string) => call.flagValues(flag).map(({ text }) => Option.getOrThrow(text));
+            assert.isTrue(call.hasFlag('-Y'));
+            assert.deepStrictEqual(values('-Z'), ['192.0.2.0/24']);
+            assert.deepStrictEqual(values('--toggles'), ['true,false']);
+            assert.deepStrictEqual(values('--mode'), ['fast']);
+            assert.deepStrictEqual(call.deletes.map(String), ['/paper']);
+        }),
+    );
+
+    suite.effect.each([
+        { source: 'xargs -J X rec before X after', args: ['before', '<Input>', 'after'] },
+        { source: 'xargs -J X rec before after', args: ['before', 'after', '<Input>'] },
+    ])(
+        'substitutes or appends input for $source when xargs declares -J',
+        Effect.fnUntraced(function* ({ source, args }) {
+            const call = Result.getOrThrow(yield* readBeside(source, { program: 'xargs', body: xargsExport('J') }));
+            assert.deepStrictEqual(
+                call.flagValues('-J').map(({ text }) => Option.getOrThrow(text)),
+                ['X'],
+            );
+            assert.deepStrictEqual(
+                call.inner.map(({ words }) => words.slice(1).map(({ field }) => field.toString())),
+                [args],
+            );
+        }),
+    );
+
+    suite.effect(
+        'keeps -J unbound when the installed xargs declares -I',
+        Effect.fnUntraced(function* () {
+            const call = Result.getOrThrow(yield* readBeside('xargs -J X rec before X after', { program: 'xargs', body: xargsExport('I') }));
+            assert.isTrue(call.arguments.ambiguous);
+            assert.deepStrictEqual(call.flagValues('-J'), []);
+        }),
+    );
+
+    suite.effect.each([
+        { source: 'perl -pi.bak -e s/x/y/ /paper', writes: ['/paper', '/paper.bak'] },
+        { source: "sed -i '' s/x/y/ /paper", writes: ['/paper'] },
+    ])(
+        'reports the actual in-place write and backup paths for $source',
+        Effect.fnUntraced(function* ({ source, writes }) {
+            const call = Result.getOrThrow(yield* readBeside(source));
+            assert.deepStrictEqual(call.writes.map(String), writes);
         }),
     );
 });
 
+// --- [PROGRAM_EFFECTS]
+
 it.layer(InstalledDialects.layer, { excludeTestServices: true })('signatures', (suite) => {
+    suite.layer(Shell.layer({ processor, programs: [{ name: 'nx', flags: '--outputs=', values: { '--outputs': { roles: ['write'] } } }] }))('local and remote copies', (copies) => {
+        copies.effect.each([
+            { source: 'nx run a --outputs o', reads: [], writes: ['/o'] },
+            { source: 'scp h:/a user@h:b o', reads: [], writes: ['/o', '/o/**'] },
+            { source: 'scp ./a:b scp://h/path', reads: ['/a:b', '/a:b/**'], writes: [] },
+            { source: 'rsync -a a h:/o', reads: ['/a', '/a/**'], writes: [] },
+            { source: 'docker cp c:/a o', reads: [], writes: ['/o', '/o/**'] },
+            { source: 'docker cp ./a:b c:/dst', reads: ['/a:b', '/a:b/**'], writes: [] },
+            { source: 'docker container cp c:/a o', reads: [], writes: ['/o', '/o/**'] },
+            { source: 'docker container cp ./a:b c:/dst', reads: ['/a:b', '/a:b/**'], writes: [] },
+        ])(
+            'reports local reads and writes for $source',
+            Effect.fnUntraced(function* ({ source, reads, writes }) {
+                const { parse } = yield* Shell;
+                const [call] = yield* Effect.flatMap(parse(source, { dialect: Dialect.of('sh'), cwd: '/' }), Struct.get('invocations'));
+                assert.deepStrictEqual([call?.reads.map(String), call?.writes.map(String)], [reads, writes]);
+            }),
+        );
+    });
+
     suite.effect.each([
-        { source: 'nx run a --outputs o', reads: [], writes: ['/o'] },
-        { source: 'scp h:/a user@h:b o', reads: [], writes: ['/o', '/o/**'] },
-        { source: 'rsync -a a h:/o', reads: ['/a', '/a/**'], writes: [] },
-        { source: 'docker cp c:/a o', reads: [], writes: ['/o', '/o/**'] },
+        { args: ['-a', 'source.txt'], transfers: false, removes: false },
+        { args: ['-a', 'source.txt', 'target.txt'], transfers: true, removes: false },
+        { args: ['-a', '--remove-source-files', 'source.txt', 'target.txt'], transfers: true, removes: true },
+        { args: ['-an', '--remove-source-files', 'source.txt', 'target.txt'], transfers: false, removes: false },
+        { args: ['-a', '--dry-run', '--remove-source-files', 'source.txt', 'target.txt'], transfers: false, removes: false },
+        { args: ['-a', '--list-only', 'source.txt', 'target.txt'], transfers: false, removes: false },
     ])(
-        'states what $source reads and writes on this machine, by the row of the package or its caller',
-        Effect.fnUntraced(function* ({ source, reads, writes }) {
-            const { parse } = yield* Effect.provide(Shell, Shell.layer({ processor, programs: [{ name: 'nx', flags: '--outputs=', values: { '--outputs': { roles: ['write'] } } }] }));
-            const [call] = yield* Effect.flatMap(parse(source, { dialect: Dialect.of('sh'), cwd: '/' }), Struct.get('invocations'));
-            assert.deepStrictEqual([call?.reads.map(String), call?.writes.map(String)], [reads, writes]);
+        'matches the local file effects of rsync $args',
+        Effect.fnUntraced(function* ({ args, transfers, removes }) {
+            const [{ shell, installedShell }, fs, path] = yield* Effect.all([InstalledDialects, FileSystem.FileSystem, Path.Path]);
+            const folder = yield* Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath);
+            const original = path.join(folder, 'source.txt');
+            const destination = path.join(folder, 'target.txt');
+            yield* fs.writeFileString(original, 'source data');
+            const script = yield* shell.parse(`rsync ${args.join(' ')}`, { dialect: Dialect.of('sh', { environment: {} }), cwd: folder });
+            const call = yield* Effect.flatMap(script.invocations, (calls) => Effect.fromOption(Array.head(calls)));
+            const { exit } = yield* installedShell.run([yield* installedShell.locate('rsync'), ...args], {}, folder);
+            const [originalExists, destinationExists] = yield* Effect.all([fs.exists(original), fs.exists(destination)], { concurrency: 'unbounded' });
+            assert.strictEqual(exit, 0);
+            assert.deepStrictEqual({ originalExists, destinationExists }, { originalExists: !removes, destinationExists: transfers });
+            assert.isTrue(call.reads.some(({ text }) => Option.contains(text, original)));
+            assert.strictEqual(
+                call.writes.some(({ text }) => Option.contains(text, destination)),
+                destinationExists,
+            );
+            assert.strictEqual(
+                call.deletes.some(({ text }) => Option.contains(text, original)),
+                !originalExists,
+            );
+            assert.strictEqual(call.writes.length > 0, destinationExists);
+            assert.strictEqual(call.deletes.length > 0, !originalExists);
         }),
     );
 
     suite.layer(SeededFolder.layer)('in a folder', (seeded) => {
-        seeded.effect.each<{ readonly source: string; readonly opaque?: boolean; readonly stated?: boolean }>([
+        seeded.effect.each<{ readonly source: string; readonly opaque?: boolean; readonly modifiesFiles?: boolean }>([
             { source: 'rm -r d; rm a b' },
             { source: 'cp a o; cp -t d a; cp -r d dist; mv b d; mv s t' },
             { source: 'cp -a d o; cp --archive -t dist r/u d' },
@@ -187,7 +287,7 @@ it.layer(InstalledDialects.layer, { excludeTestServices: true })('signatures', (
             { source: 'make made', opaque: true },
             { source: 'gzip a', opaque: true },
             { source: 'git -C r reset -q --hard', opaque: true },
-            { source: 'git -C r status; git -C r log --oneline; git -C r diff' },
+            { source: 'git -C r status; git -C r log --oneline; git -C r diff', modifiesFiles: false },
             { source: 'unlink a; install b o; install -d n/m; install -t d b' },
             { source: '[ -f a ] && test ! -d a && rm a' },
             { source: `env -S 'rm a'` },
@@ -204,6 +304,7 @@ it.layer(InstalledDialects.layer, { excludeTestServices: true })('signatures', (
             { source: 'find d -type f -exec rm {} +' },
             { source: 'cd d && curl -sO "file://$OLDPWD/a"; curl -s "file://$OLDPWD/a" -o o' },
             { source: 'rsync -a --delete d/ dist/' },
+            { source: 'rsync -a --remove-source-files d/ dist/' },
             { source: 'rsync -a d dist; scp -q a d/k' },
             { source: 'git -C r checkout -q -- g' },
             { source: 'git -C r checkout -q g', opaque: true },
@@ -211,37 +312,42 @@ it.layer(InstalledDialects.layer, { excludeTestServices: true })('signatures', (
             { source: 'touch "f$RANDOM$SECONDS"' },
             { source: 'sort -o a a; tee o p < a; truncate -s 0 b; ln -s a l; ln b d' },
         ])(
-            'states what $source changes there',
-            Effect.fnUntraced(function* ({ source, opaque = false, stated = !opaque }) {
-                const [shell, installedShell, seed, path, searched] = yield* Effect.all([Shell, InstalledShell, SeededFolder, Path.Path, Config.String('PATH')]);
+            'predicts the filesystem changes from $source',
+            Effect.fnUntraced(function* ({ source, opaque = false, modifiesFiles = true }) {
+                const [{ shell, installedShell }, seed, path] = yield* Effect.all([InstalledDialects, SeededFolder, Path.Path]);
+                const { before, originals, dialect, environment } = seed;
                 const folder = yield* seed.copy;
-                const environment = { PATH: searched };
-                const dialect = Dialect.of('bash', { binary: yield* installedShell.locate('bash'), environment: { ...installedShell.environment, ...environment } });
+                const absolute = (name: string) => path.join(folder, name);
                 const script = yield* shell.parse(source, { dialect, cwd: folder });
                 const invocations = yield* script.invocations;
-                const before = yield* seed.read(folder);
-                yield* installedShell.run(script.argv(), environment, folder);
+                const { exit } = yield* installedShell.run(script.argv(), environment, folder);
                 const after = yield* seed.read(folder);
                 const writes = invocations.flatMap(Struct.get('writes'));
                 const deletes = invocations.flatMap(Struct.get('deletes'));
-                const isStated = (changed: string) => [...writes, ...deletes].some((field) => installedShell.covers(field, changed) || Option.exists(field.text, (text) => text !== '' && (changed.startsWith(`${text}/`) || text.startsWith(`${changed}/`))));
+                const effects = [...writes, ...deletes];
+                const isStated = (file: string) => effects.some((field) => installedShell.covers(field, file) || Option.exists(field.text, (text) => text !== '' && (file.startsWith(`${text}/`) || text.startsWith(`${file}/`))));
                 const reads = invocations.flatMap(Struct.get('reads'));
-                const originals = Map.groupBy(
-                    [...before.keys()].filter((file) => before.get(file) !== 'directory'),
-                    (file) => before.get(file),
-                );
-                const changed = Array.dedupe([...before.keys(), ...after.keys()]).filter((file) => before.get(file) !== after.get(file));
-                const pathsIn = (fields: readonly Field[]) => fields.flatMap(({ text }) => Option.toArray(text)).filter((file) => path.dirname(file).startsWith(folder));
-                assert.isNotEmpty([...changed, ...(opaque ? [] : invocations)]);
+                const changed = new Set(before.keys())
+                    .union(new Set(after.keys()))
+                    .values()
+                    .filter((file) => before.get(file) !== after.get(file))
+                    .toArray();
+                const pathsIn = (fields: readonly Field[]) =>
+                    Array.getSomes(fields.map(Struct.get('text')))
+                        .filter((file) => file.startsWith(`${folder}/`))
+                        .map((file) => path.relative(folder, file));
+                const removed = pathsIn(deletes);
+                assert.strictEqual(exit, 0);
+                assert.strictEqual(changed.length > 0, modifiesFiles);
                 assert.deepStrictEqual(
                     {
-                        unstated: changed.filter((file) => !isStated(file)),
-                        unread: changed.flatMap((file) => (before.has(file) ? [] : (originals.get(after.get(file)) ?? []))).filter((file) => !reads.some((field) => installedShell.covers(field, file))),
-                        kept: pathsIn(deletes).filter((file) => after.has(file) && before.get(file) === after.get(file)),
-                        missing: pathsIn(writes).filter((file) => !after.has(file) && !pathsIn(deletes).includes(file)),
+                        unstated: changed.filter((file) => !isStated(absolute(file))),
+                        unread: changed.flatMap((file) => (before.has(file) ? [] : (originals.get(after.get(file)) ?? []))).filter((file) => !reads.some((field) => installedShell.covers(field, absolute(file)))),
+                        kept: removed.filter((file) => after.has(file) && before.get(file) === after.get(file)),
+                        missing: pathsIn(writes).filter((file) => !after.has(file) && !removed.includes(file)),
                         opaque: invocations.some(Struct.get('opaque')),
                     },
-                    { unstated: stated ? [] : changed, unread: [], kept: [], missing: [], opaque },
+                    { unstated: opaque ? changed : [], unread: [], kept: [], missing: [], opaque },
                 );
             }),
         );
@@ -271,7 +377,7 @@ it.layer(InstalledDialects.layer, { excludeTestServices: true })('signatures', (
     ])(
         '$source runs $commands',
         Effect.fnUntraced(function* ({ source, commands }) {
-            const [shell, { standard }] = yield* Effect.all([Shell, InstalledDialects]);
+            const { shell, standard } = yield* InstalledDialects;
             const invocations = yield* Effect.flatMap(shell.parse(source, { dialect: standard.bash, cwd: '/' }), Struct.get('invocations'));
             assert.deepStrictEqual(
                 invocations.flatMap(({ inner }) => inner.map(({ words }) => words.map(({ field }) => field.toString()))),
@@ -283,8 +389,8 @@ it.layer(InstalledDialects.layer, { excludeTestServices: true })('signatures', (
     suite.effect.each(['', '-s', '-e', '--version', '--help', '-c :', 'x.sh'])(
         'bash %s reads its script from stdin exactly when the real shell does',
         Effect.fnUntraced(function* (options) {
-            const [shell, installedShell, { standard }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
-            const source = `${yield* installedShell.locate('bash')} ${options}`;
+            const { shell, installedShell, standard } = yield* InstalledDialects;
+            const source = `${standard.bash.binary} ${options}`;
             const [invocations, { records }] = yield* Effect.all([Effect.flatMap(shell.parse(source, { dialect: standard.bash, cwd: '/' }), Struct.get('invocations')), installedShell.run(['/bin/sh', '-c', `echo rec | ${source}`])]);
             assert.strictEqual(
                 invocations.some(({ arguments: bound }) => Option.isSome(bound.input)),

@@ -38,7 +38,8 @@ public sealed record TextureSet : MaterialFormat {
             .Map(property => new PropertyFidelity($"{Profile.Name} textures", property, Rule(stored, property))).Strict());
 
     private FidelityRule Rule(MaterialMaps maps, material_property property) {
-        Seq<TextureFile> files = Profile.Files.Filter(file => file.Channels.Exists(lane => lane.Channel.Property.Sources.Exists(source => source == property))).Strict();
+        Seq<TextureFile> files = Profile.Files.Filter(file => file.Channels.Exists(lane => lane.Channel.Property.Sources.Exists(source => source == property)
+            && !(lane.Channel.Property is material_property.color && TextureProfile.Haze.Contains(property)))).Strict();
         bool whole = Enumerable.Range(0, property.Channel.Lanes).All(lane => Profile.States(property, lane) || maps.Constant(property, lane) == Some(material_texel.Unformed.Values(property)[lane]));
         bool colored = files.Exists(static file => file.Channels.Exists(static lane => lane.Channel.Property is material_property.color));
         Option<string> held = Some(string.Join(", ", files.Map(static file => file.Suffix)));

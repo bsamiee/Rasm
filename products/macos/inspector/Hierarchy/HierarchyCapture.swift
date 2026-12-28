@@ -6,6 +6,11 @@ internal import Interface
 // --- [TYPES] ---------------------------------------------------------------------------
 
 nonisolated struct HierarchyCapture: Sendable {
+    enum Export: Equatable, Sendable {
+        case metadata, sample, branch
+        case value(String)
+    }
+
     struct Page: Sendable {
         let rows: [Inspection.Row.Step]
         let next: Int
@@ -20,10 +25,7 @@ nonisolated struct HierarchyCapture: Sendable {
 
         func nextRange(limit: Int) -> Range<Int>? {
             let capacity = min(limit, (reported ?? .max) - next)
-            switch capacity {
-            case let capacity where hasMore && capacity > 0: next..<(next + capacity)
-            default: nil
-            }
+            return hasMore && capacity > 0 ? next..<(next + capacity) : nil
         }
     }
 
@@ -53,8 +55,7 @@ nonisolated struct HierarchyCapture: Sendable {
         }
     }
     fileprivate var isBranch: Bool {
-        max(childCount ?? 0, page?.rows.count ?? childrenEdge?.references.count ?? 0) > 0 || page?.hasMore == true
-            || page == nil && childrenField?.countError?.isAbsent == false
+        max(childCount ?? 0, page?.rows.count ?? childrenEdge?.references.count ?? 0) > 0 || page?.hasMore == true || page == nil && childrenField?.countError?.isAbsent == false
     }
     var isIncomplete: Bool { issue != nil || page?.isIncomplete == true }
 
@@ -74,52 +75,54 @@ nonisolated struct HierarchyCapture: Sendable {
                 attributes: fields, maxDepth: 0, maxNodes: 1, maxArrayCount: max(pageSize, limit), maxBoundaryReferences: limit, arrayOffsets: [.children: offset], timeout: remaining(until: deadline),
                 excludingProtectedContent: true))
         let current = Self(graph: graph, sample: graph.rootReading, page: nil)
-        switch current.sample {
-        case .success(let snapshot) where snapshot.canDisclose && children != nil && (cached != nil || current.isBranch): break
-        default: return Reading(capture: current, previews: [element: current.sample])
+        return switch current.sample {
+        case .success(let snapshot) where snapshot.canDisclose && limit > 0 && (cached != nil || current.isBranch):
+            try await current.readPage(offset: offset, limit: limit, client: client, reusing: cached, excluding: destroyed, deadline: deadline)
+        default: Reading(capture: current, previews: [element: current.sample])
         }
-        let edge = current.childrenEdge
-        let field = current.childrenField
+    }
+
+    private func readPage(
+        offset: Int, limit: Int, client: AccessibilityClient, reusing cached: Self?, excluding destroyed: Set<Element>, deadline: ContinuousClock.Instant
+    ) async throws(AccessibilityError) -> Reading {
+        let element = graph.root
+        let edge = childrenEdge
+        let field = childrenField
         let reported = edge?.count
         let start = edge?.offset ?? offset
         let slots = edge?.references ?? []
         let next = start + slots.count
         let error: AccessibilityError? =
-            switch (field?.error ?? current.issue, slots.isEmpty) {
-            case (nil, true) where limit > 0 && reported.map({ start < $0 }) == true: .missing
+            switch (field?.error, slots.isEmpty) {
+            case (nil, true) where reported.map({ start < $0 }) == true: issue ?? .missing
+            case (nil, true) where field == nil: issue
             case (let error, _): error
             }
-        switch (cached, slots.isEmpty, error) {
-        case (.some, true, let error?) where limit > 0: throw error
+        switch (cached, slots.isEmpty, error ?? field?.countError) {
+        case (.some, true, let failure?) where !failure.isAbsent || error != nil: throw failure
         default: break
         }
         let rows = slots.enumerated().compactMap { index, child in child.map { Inspection.Row.Step(element: $0, relationship: .children, slot: start + index) } }
         let retained = cached?.page?.rows.prefix { $0.slot < start } ?? []
         let page = Page(
             rows: Array(retained) + rows, next: next, reported: reported, lastReported: reported ?? cached?.page?.lastReported ?? cached?.childCount,
-            hasMore: field?.nextOffset(after: slots.count, requesting: limit) != nil, error: error, countError: field?.countError)
-        let original = cached ?? current
+            hasMore: field?.nextOffset(requesting: limit) != nil, error: error, countError: field?.countError)
+        let original = cached ?? self
         let capture = Self(graph: original.graph, sample: original.sample, page: page)
         try AccessibilityError.checkCancellation()
-        let requests = rows.filter { !destroyed.contains($0.element) }.map { ($0.element, preview) }
+        let batch = rows.filter { ($0.element != element || cached != nil) && !destroyed.contains($0.element) }.map { ($0.element, Self.preview) }
         let previews: [Result<ElementSnapshot<Element>, AccessibilityError>] =
             switch ContinuousClock.now.duration(to: deadline) {
-            case let remaining where remaining > .zero: await client.snapshots(requests, timeout: remaining)
-            default: requests.map { _ in .failure(.unanswered) }
+            case _ where batch.isEmpty: []
+            case let remaining where remaining > .zero: await client.snapshots(batch, timeout: remaining)
+            default: batch.map { _ in .failure(.unanswered) }
             }
         try AccessibilityError.checkCancellation()
-        let latest = Dictionary(zip(requests.lazy.map(\.0), previews)) { first, next in
-            switch first {
-            case .success(let snapshot) where snapshot.canDisclose: next
-            default: first
-            }
+        let latest = Dictionary(zip(batch.lazy.map(\.0), previews)) { first, _ in first }
+        return switch cached {
+        case nil: Reading(capture: capture, previews: latest.merging([element: sample]) { child, _ in child })
+        case .some: Reading(capture: capture, previews: latest)
         }
-        let incoming =
-            switch cached {
-            case nil: latest.merging([element: current.sample]) { child, _ in child }
-            case .some: latest
-            }
-        return Reading(capture: capture, previews: incoming)
     }
 
     static func remaining(until deadline: ContinuousClock.Instant) throws(AccessibilityError) -> Duration {
@@ -131,17 +134,6 @@ nonisolated struct HierarchyCapture: Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension ElementSnapshot.Field where Reference == Element {
-    nonisolated func nextOffset(after returned: Int, requesting limit: Int) -> Int? {
-        let (next, overflow) = offset.addingReportingOverflow(returned)
-        switch (count, countError) {
-        case (let total?, _) where error == nil && returned > 0 && !overflow && next < total: return next
-        case (nil, .some) where error == nil && returned > 0 && !overflow && returned == limit: return next
-        default: return nil
-        }
-    }
-}
 
 extension Hierarchy.Node where Reference == Element {
     fileprivate nonisolated var reading: Result<ElementSnapshot<Element>, AccessibilityError> {
@@ -156,23 +148,42 @@ extension Hierarchy.Node where Reference == Element {
 extension Hierarchy where Reference == Element {
     nonisolated var rootReading: Result<ElementSnapshot<Element>, AccessibilityError> { rootNode?.reading ?? .failure(limits.first.map(AccessibilityError.incomplete) ?? .missing) }
 
-    @concurrent func branchXML() async throws(AccessibilityError) -> (
-        withheld: [Element: Result<ElementSnapshot<Element>, AccessibilityError>], xml: Result<String, AccessibilityError>, summary: String
-    ) {
+    @concurrent func export(
+        _ kind: HierarchyCapture.Export, excluding destroyed: Set<Element>, timeout: Duration
+    ) async throws(AccessibilityError) -> (withheld: [Element: Result<ElementSnapshot<Element>, AccessibilityError>], payload: Result<String, AccessibilityError>?, summary: String) {
         try AccessibilityError.checkCancellation()
-        let withheld: [Element: Result<ElementSnapshot<Element>, AccessibilityError>] =
-            switch rootNode {
-            case nil: [root: rootReading]
-            case .some: Dictionary(nodes.lazy.map { ($0.id, $0.reading) }.filter { _, reading in (try? reading.get())?.canDisclose != true }) { first, _ in first }
+        let graph: Self
+        let content: XMLContent
+        let summary: String
+        switch kind {
+        case .metadata: (graph, content, summary) = (self, .metadata, "Copied captured metadata XML.")
+        case .sample, .value:
+            let evidence = await Result { () async throws(AccessibilityError) in try await root.snapshot(.init(attributes: [], excludingProtectedContent: true), timeout: timeout) }
+            switch (evidence, kind) {
+            case (.success(let current), .value(let text)) where current.canDisclose: return ([:], .success(text), "Copied value to this Mac.")
+            case (.success(let current), .sample) where current.canDisclose: (graph, content, summary) = (self, .unprotected, "Copied the captured sample to this Mac.")
+            default: return ([root: evidence], nil, "The sample could not be disclosed.")
             }
-        let summary = ["Copied branch metadata XML", "\(visited) visited", limits.map(\.rawValue).joined(separator: ", ")].filter { !$0.isEmpty }.joined(separator: " · ")
-        return (withheld, Result { () throws(AccessibilityError) in try xml(.metadata) }, summary)
-    }
-
-    nonisolated func xml(_ content: XMLContent) throws(AccessibilityError) -> String {
-        var output = ""
-        try writeXML(to: &output, content: content)
-        return output
+        case .branch:
+            let request = Request(
+                attributes: [.role, .position, .size, .enabled, .focused, .selected, .expanded], maxDepth: 2, maxArrayCount: HierarchyCapture.pageSize, timeout: timeout,
+                excludingProtectedContent: true)
+            graph = try await root.hierarchy(request, allowing: { !destroyed.contains($0) })
+            content = .metadata
+            summary = ["Copied fresh branch metadata XML", "\(graph.visited) visited", graph.limits.map(\.rawValue).joined(separator: ", ")].filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+        let withheld: [Element: Result<ElementSnapshot<Element>, AccessibilityError>] =
+            switch graph.rootNode {
+            case nil: [root: graph.rootReading]
+            case .some: Dictionary(graph.nodes.lazy.map { ($0.id, $0.reading) }.filter { _, reading in (try? reading.get())?.canDisclose != true }) { first, _ in first }
+            }
+        try AccessibilityError.checkCancellation()
+        let xml = Result { () throws(AccessibilityError) in
+            var output = ""
+            try graph.writeXML(to: &output, content: content)
+            return output
+        }
+        return (withheld, xml, summary)
     }
 }
 
@@ -182,6 +193,14 @@ extension Inspection {
             let element: Element
             let relationship: NSAccessibility.Attribute?
             let slot: Int
+
+            var location: String {
+                switch relationship {
+                case .focusedUIElement?: NSAccessibility.Attribute.focusedUIElement.rawValue
+                case let name?: "\(name.rawValue)[\(slot)]"
+                case nil: "Root"
+                }
+            }
         }
 
         let id: [Step]
@@ -194,7 +213,7 @@ extension Inspection {
         var isLink: Bool { ancestorIndex != nil }
         var ancestor: [Step]? { ancestorIndex.map { Array(id[...$0]) } }
         var snapshot: ElementSnapshot<Element>? { try? preview?.get() }
-        var location: String { id.last.flatMap { step in step.relationship.map { "\($0.rawValue)[\(step.slot)]" } } ?? "Root" }
+        var location: String { id.map(\.location).joined(separator: " › ") }
 
         init(_ step: Step, beneath parent: [Step] = [], preview: Result<ElementSnapshot<Element>, AccessibilityError>? = nil, capture: HierarchyCapture? = nil) {
             element = step.element
@@ -209,7 +228,7 @@ extension Inspection {
 }
 
 extension Outline where Item == Inspection.Row {
-    func updating(_ previews: [Element: Result<ElementSnapshot<Element>, AccessibilityError>], replacing replacement: (id: Item.ID, capture: HierarchyCapture)?) -> Self {
+    func updating(_ previews: [Element: Result<ElementSnapshot<Element>, AccessibilityError>], replacing replacement: (id: Item.ID, capture: HierarchyCapture)? = nil, focus: Element? = nil) -> Self {
         func occurrence(_ step: Item.Step, beneath parent: Item.ID) -> Item {
             let id = parent + [step]
             let previous = self[id]?.item
@@ -219,8 +238,13 @@ extension Outline where Item == Inspection.Row {
             case (nil, _): previous ?? Item(step, beneath: parent)
             }
         }
-        let roots = rows.first?.id.first.map { [occurrence($0, beneath: [])] } ?? []
-        return Self(roots) { row in
+        let existing = children(of: nil).compactMap(\.first)
+        let roots: [Item.Step] =
+            switch focus {
+            case let target?: Array(existing.prefix(1)) + [.init(element: target, relationship: .focusedUIElement, slot: 0)]
+            case nil: existing
+            }
+        return Self(roots.map { occurrence($0, beneath: []) }) { row in
             switch row.capture {
             case _ where row.isLink || row.withheld: nil
             case let capture? where !capture.isBranch: nil

@@ -2,9 +2,7 @@ import 'effect/schema/SchemaJITCompiler/enable';
 import { fileURLToPath } from 'node:url';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { AdobeInstallation } from '@rasm/adobe-installation/installation';
-import { Target } from '@rasm/automation-tools/target';
 import { AutomationToolkit } from '@rasm/automation-tools/toolkit';
-import { AutomationClient } from '@rasm/macos-automation/client';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { InterfaceRpcs } from '@rasm/macos-automation/interface/rpcs';
 import { Cli } from '@rasm/mcp/cli.node';
@@ -15,7 +13,6 @@ import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declaratio
 import { main } from '@rasm/process/main.node';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { Array, Effect, Function, Layer, Option, Path, Predicate, Schema, Stream } from 'effect';
-import { McpSchema } from 'effect/ai';
 import { ApplicationMcpServers } from '#/application-mcp-servers';
 import { Applications } from '#/applications';
 import { Declarations } from '#/declarations';
@@ -46,22 +43,12 @@ main()(
                 const [path, { identifier }, toolSpecs, { identify, logs }] = yield* Effect.all([Path.Path, Cli, Applications.toolSpecs, AdobeInstallation]);
                 const links = yield* UxpPeer.listen({ protocols: [InterfaceRpcs, PeerTools] });
                 const plugins = yield* makeLinkedPlugins(links, identifier);
-                const pluginTools = Stream.unwrap(Effect.gen(function* () {
-                    const [{ currentOption }, { instances }] = yield* Effect.all([Target, AutomationClient]);
+                const pluginTools = Stream.unwrap(Effect.map(Applications.bind, (bind) => {
+                    const attach = Function.memoize((source: Upstream<UxpPeer>) => bind(source, plugins.owner(source.peer)));
                     return Upstream.peers(links.changes, {
                         label: ({ identity }: Effect.Success<typeof links.current>[number]) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : path.parse(fileURLToPath(identity.application)).name}`,
                         events: ({ client }) => client.events(),
-                    }).pipe(
-                        Stream.map(Array.map((source) => new Upstream({
-                            ...source,
-                            callTool: (name, args) => Effect.flatMap(Effect.all([currentOption, instances.get]), ([target, listed]) => {
-                                const [owner, ...others] = listed.running.filter(({ url, name }) => UxpPeer.runsIn({ url, name: name ?? '' })(source.peer));
-                                return owner !== undefined && Array.isReadonlyArrayEmpty(others) && !Option.exists(target, ({ application, instance }) => UxpPeer.runsIn(application)(source.peer) && instance !== owner.instance)
-                                    ? source.callTool(name, args)
-                                    : Effect.fail(McpSchema.InvalidParams.make({ message: `${source.label}: select its only running process to call this plugin` }));
-                            }),
-                        }))),
-                    );
+                    }).pipe(Stream.map(Array.map(attach)));
                 }));
                 const upstreams = Layer.unwrap(Effect.map(Applications.route, (route) => Upstream.layer([pluginTools, ApplicationMcpServers.upstreams], { route })));
                 const automation = AutomationToolkit.layer({
@@ -72,7 +59,7 @@ main()(
                         diagnostics: 'an Adobe application adds UXP log lines from its release folder to native process diagnostics',
                     },
                     script: {
-                        description: `code is a TypeScript function body returning its result. It runs in the target's linked plugin, or else via the script command as InDesign UXP, Acrobat JavaScript, or ExtendScript; failures report the body line. Only linked plugins support await and resolve(specifier). UXP scripts load their host module with require('<host>'). UXP scripts of ${Declarations.typeCheckedHosts.join(', ')} are type-checked before running, linking any broken declarations. Acrobat scripts access host objects through proxies that dismiss or refuse dialogs, while dynamic code strings (Function, indirect eval, setTimeOut, action scripts) still display dialogs`,
+                        description: `code is a TypeScript function body returning its result. It runs in the target's linked plugin, or via a supported script command as InDesign UXP, Acrobat JavaScript, or ExtendScript. Failures include the body line when available. Discovery, compilation and execution share the within budget. When delivery is uncertain, inspect the target before repeating a change. Only linked plugins support await and resolve(specifier). UXP scripts load their host module with require('<host>'). UXP scripts of ${Declarations.typeCheckedHosts.join(', ')} are type-checked before running, linking any broken declarations. Acrobat scripts access host objects through proxies that dismiss or refuse dialogs, while dynamic code strings (Function, indirect eval, setTimeOut, action scripts) still display dialogs.`,
                         run: yield* makeScriptRunner(plugins),
                     },
                     render: Effect.fnUntraced(function* (application, id) {
@@ -84,7 +71,13 @@ main()(
                     source: (application, watched) =>
                         Effect.map(
                             plugins.lookup({ application, watched }, InterfaceRpcs),
-                            ({ peer }) => Option.map(peer, ({ client }) => ({ describe: (payload) => Effect.map(Effect.all([client.describe(payload), toolSpecs(application)], { concurrency: 'unbounded' }), Function.tupled(InterfaceDescription.applyTools)), operate: client.operate })),
+                            ({ peer }) => Option.map(peer, ({ identity, client }) => {
+                                const owner = plugins.owner(identity, watched.instance);
+                                return {
+                                    describe: (payload) => Effect.andThen(owner, () => Effect.map(Effect.all([client.describe(payload), toolSpecs(application)], { concurrency: 'unbounded' }), Function.tupled(InterfaceDescription.applyTools))),
+                                    operate: (payload) => Effect.andThen(owner, () => client.operate(payload)),
+                                };
+                            }),
                         ),
                 });
                 return Layer.merge(upstreams, Declarations.resources).pipe(Layer.provideMerge(automation));

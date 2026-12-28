@@ -27,7 +27,7 @@
 #include "rhino/identities.hpp"
 #include "rhino/text.hpp"
 #include "rhino/threads.hpp"
-#include "rhino/widgets/hosts/attachments.hpp"
+#include "rhino/widgets/hosts/hosts.hpp"
 #include "rhino/widgets/interaction/constraints.hpp"
 #include "rhino/widgets/interaction/getters.hpp"
 #include "rhino/widgets/interaction/pointers.hpp"
@@ -60,7 +60,9 @@ auto configure(CRhinoGet& getter, const rhino_getter_settings& settings, rhino_g
     const auto expiring = magic_enum::enum_flags_test(flags, rhino_getter_flags_immediate_timeout) ? std::optional<CRhinoGet&>{getter} : std::nullopt;
     const bool ignores = magic_enum::enum_flags_test(flags, rhino_getter_flags_ignores_history_dependents);
     const auto lent = [&settings] {
-        return values::as<ON_Geometry>(settings.geometry).transform([](const ON_Geometry& geometry) { return std::shared_ptr<const ON_Geometry>{std::shared_ptr<void>{}, &geometry}; });
+        return values::present(settings.geometry, values::Rhino_error::invalid).transform([](const ON_Geometry& geometry) {
+            return std::shared_ptr<const ON_Geometry>{std::shared_ptr<void>{}, &geometry};
+        });
     };
     const auto guided = [&](const rhino_guide& stated) {
         return values::build_from(
@@ -147,16 +149,16 @@ auto snap_near(CRhinoView& view, const ON_3dPoint& near) -> std::expected<rhino_
 
 }
 
-extern "C" rhino_status rhino_getter_configure(void* getter, const rhino_getter_settings* settings) noexcept {
+extern "C" rhino_status rhino_getter_configure(CRhinoGet* getter, const rhino_getter_settings* settings) noexcept {
     return values::boundary(
         [](CRhinoGet& held, const rhino_getter_settings& stated) {
             return values::require_main_thread().and_then([&] { return values::flag_set_of(stated.flags); }).and_then([&](rhino_getter_flags flags) { return configure(held, stated, flags); });
         },
-        borrowed(static_cast<CRhinoGet*>(getter)),
+        borrowed(getter),
         borrowed(settings));
 }
 
-extern "C" rhino_status rhino_number_option_add(void* getter, const rhino_number_option* option, int32_t* index) noexcept {
+extern "C" rhino_status rhino_number_option_add(CRhinoGet* getter, const rhino_number_option* option, int32_t* index) noexcept {
     return values::boundary(
         borrowed(index),
         [](CRhinoGet& held, const rhino_number_option& stated) {
@@ -173,14 +175,14 @@ extern "C" rhino_status rhino_number_option_add(void* getter, const rhino_number
                     values::enumerator_of(stated.format));
             });
         },
-        borrowed(static_cast<CRhinoGet*>(getter)),
+        borrowed(getter),
         borrowed(option));
 }
 
-extern "C" rhino_status rhino_snap_read(void* _Nullable getter, uint32_t view, rhino_point point, rhino_snap* snap) noexcept {
+extern "C" rhino_status rhino_snap_read(CRhinoGetPoint* _Nullable getter, uint32_t view, rhino_point point, rhino_snap* snap) noexcept {
     return values::boundary(borrowed(snap), [=] {
         return values::require_main_thread().and_then([=] {
-            const auto held = borrowed(static_cast<CRhinoGetPoint*>(getter));
+            const auto held = borrowed(getter);
             return held ? snap_of(*held, std::bit_cast<ON_3dPoint>(point)) : values::build_from(snap_near, values::view_of(view), values::point_of(point));
         });
     });

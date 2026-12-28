@@ -13,23 +13,23 @@ namespace Rasm.RhinoCommon.UI.Views;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class HostedSection : IDisposable {
-    private sealed class Buttons(Control section, Seq<CommandItem<IO<Unit>>.Run> actions) : IHeaderButtonHandler {
+    private sealed class Buttons(Control section, Seq<CommandItem<IO<Unit>>> actions) : IHeaderButtonHandler {
         public bool ButtonDetails(int index, ref Bitmap iconOut, ref string sToolTipOut) {
             Bitmap prior = iconOut;
             (bool shown, iconOut, sToolTipOut) = actions.At(index)
                 .Map(action => (true,
                     Session.Run(action.Presentation.Drawn.Traverse(icon => Icons.Raster(icon, IconSlot.PanelButton, Some(section))).As()).ToOption().Flatten().IfNone(prior),
-                    action.Presentation.Text))
+                    action.Presentation.Tooltip(static english => LocalText.Of(english).Local).IfNone(action.Presentation.Text)))
                 .IfNone((false, prior, sToolTipOut));
             return shown;
         }
 
         public bool OnButtonClicked(int index) => Session.Run(actions.At(index).Traverse(Execute).As()).Exists(static outcome => outcome.Exists(static ran => ran));
 
-        private static IO<bool> Execute(CommandItem<IO<Unit>>.Run action)
+        private static IO<bool> Execute(CommandItem<IO<Unit>> item)
             => from doc in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
-               from enabled in Condition.Applies(action.Enabled, doc)
-               from run in when(enabled, action.Action).As()
+               from enabled in Condition.Applies(item.Enabled, doc)
+               from run in when(enabled, item.Action.IfNone(unitIO)).As()
                select enabled;
 
         public Rectangle ButtonRect(int index, Rectangle rectHeader)
@@ -52,10 +52,10 @@ public sealed class HostedSection : IDisposable {
     private bool _visible;
 
     public HostedSection(
-        EtoCollapsibleSection section, Seq<CommandItem<IO<Unit>>.Run> actions, Option<HostEvent<Unit>> data, Func<bool> excluded, bool visible, IO<Mounted> mount) {
+        EtoCollapsibleSection section, Seq<CommandItem<IO<Unit>>> actions, Option<HostEvent<Unit>> data, Func<bool> excluded, bool visible, IO<Mounted> mount) {
         (_section, _data, _excluded, _visible) = (section, data, excluded, visible);
         _hosted = new HostedView(section, () => mount);
-        Seq<CommandItem<IO<Unit>>.Run> offered = actions.Filter(static action => action.Presentation.Platforms.IsCurrent).Strict();
+        Seq<CommandItem<IO<Unit>>> offered = actions.Filter(static action => action.Presentation.Platforms.IsCurrent).Strict();
         Header = offered.IsEmpty ? None : Some<IHeaderButtonHandler>(new Buttons(section, offered));
         ignore(Session.Run(HostedView.Loaded(section, Listening).Scoped(_hosted.Scope)));
     }

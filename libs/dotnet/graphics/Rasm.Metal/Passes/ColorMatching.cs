@@ -5,8 +5,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
-using Rasm.Traversals;
-using static Rasm.Metal.Pictures.KernelRecord;
 
 namespace Rasm.Metal.Passes;
 
@@ -15,41 +13,35 @@ namespace Rasm.Metal.Passes;
 internal static class ColorMatching {
     internal static Fin<Work> Encode(Matching field, PixelExtent extent)
         => field switch {
-            Matching.Lattice lattice => Fault.Unless(
-                    extent == Matching.Lattice.Extent && !lattice.References.IsEmpty && lattice.Rounds is >= 1 and <= 256 && lattice.Smoothing is >= 0 and <= 64
-                        && lattice.Adaptation is >= 0f and <= 1f && lattice.Span > 0f, ImagingReason.Range, lattice)
-                .Map(_ => Work.Draw(lattice, extent, Matched)),
-            Matching.Apply apply =>
-                (Fault.Unless(apply.Transfer.Field is Matching.Lattice, ImagingReason.Unsupported, apply.Transfer.Field),
-                    Fault.Unless(
-                        apply.Strength is >= 0f and <= 1f && apply.Tone is >= 0f and <= 1f && apply.Color is >= 0f and <= 1f && apply.Limit > 0f
-                        && apply.NeutralProtection is >= 0f and <= 1f && apply.NeutralReach > 0f && apply.Protection is >= 0f and <= 1f && apply.ProtectedReach > 0f,
-                        ImagingReason.Range, apply))
-                .Apply(Work (_, _) => new Work.Kernel(KernelRecord.Of(apply.Parameters()).Called(ShaderFunction.ColorMatchApplied),
-                    [apply.Source, new Picture.Retained(apply.Transfer), apply.Kept.IfNone(Clear)])).As(),
+            Matching.Lattice lattice => Fault.Unless(extent == Matching.Lattice.Extent && !lattice.References.IsEmpty, ImagingReason.Range, lattice).Map(_ => Work.Draw(lattice, extent, Fitted)),
+            Matching.Apply { Transfer.Field: Matching.Lattice fit } apply => Work.Draw((Match: apply, Fit: fit), extent, Applied),
+            Matching.Apply apply => Fault.Of(ImagingReason.Unsupported, apply.Transfer.Field),
         };
 
-    private static IO<Unit> Matched(CommandScope scope, Matching.Lattice match, MPSImage destination) {
-        return (from source in scope.Image(match.Source)
-                from references in match.References.MapM(scope.Image)
-                from curveExtent in IO.lift(PixelExtent.Validated(256, 1))
-                from extent in IO.lift(PixelExtent.Validated((int)destination.Width, (int)destination.Height))
-                from curve in scope.Scratch(curveExtent, 1)
-                from first in scope.Scratch(extent)
-                from settled in toSeq(Range(0, match.Rounds)).FoldM(first, (prior, round) =>
-                    scope.Chain(extent, prior, (held, next) => Closer(round, source, references[round % references.Count], curve, held, next)))
-                from smoothed in toSeq(Range(1, match.Smoothing)).FoldM(settled, (prior, _) =>
-                    scope.Chain(extent, prior, (held, next) => scope.Dispatch(new KernelRecord(ShaderFunction.ColorMatchSmoothed), next, [held])))
-                from copied in scope.Copy(smoothed, destination, extent)
-                select copied).Bracket();
+    private static IO<Unit> Fitted(CommandScope scope, Matching.Lattice match, MPSImage destination)
+        => from source in scope.Image(match.Source)
+           from references in match.References.MapM(scope.Image)
+           from fitted in Planned(scope, match, default, source, (imaging_match_role.changes, destination),
+               references.Map(static (picture, index) => ((uint)imaging_match_role.references + (uint)index, Some(picture))))
+           select fitted;
 
-        IO<Unit> Closer(int round, MPSImage source, MPSImage reference, MPSImage curve, MPSImage held, MPSImage next) {
-            KernelRecord record = KernelRecord.Of(new Color_match_round {
-                round = (uint)round, seed = match.Seed, adaptation = match.Adaptation, span = match.Span, clipping = match.Clipping,
-            });
-            return scope.Dispatch(record.Called(ShaderFunction.ColorMatchCurve) with {
-                Grid = KernelGrid.Groups(1),
-            }, curve, [source, reference, held]).Bind(_ => scope.Dispatch(record.Called(ShaderFunction.ColorMatchDisplaced), next, [held, curve]));
-        }
-    }
+    private static IO<Unit> Applied(CommandScope scope, (Matching.Apply Match, Matching.Lattice Fit) state, MPSImage destination)
+        => from source in scope.Image(state.Match.Source)
+           from changes in scope.Image(new Picture.Retained(state.Match.Transfer))
+           from kept in state.Match.Kept.Traverse(scope.Image).As()
+           from applied in Planned(scope, state.Fit, state.Match.Parameters(), source, (imaging_match_role.picture, destination),
+               [((uint)imaging_match_role.changes, Some(changes)), ((uint)imaging_match_role.kept, kept)])
+           select applied;
+
+    private static unsafe IO<Unit> Planned(
+        CommandScope scope, Matching.Lattice fit, Color_match change, MPSImage source, (imaging_match_role Role, MPSImage Image) written, Seq<(uint Role, Option<MPSImage> Image)> read)
+        => from extent in IO.lift(source.Dimensions)
+           from matched in scope.Record(nameof(Planners.imaging_match_plan), pins => new imaging_match {
+               fit = new imaging_match_fit {
+                   rounds = (uint)fit.Rounds, side = (uint)Matching.Lattice.Extent.Height, smoothing = (uint)fit.Smoothing, seed = fit.Seed,
+                   adaptation = fit.Adaptation, span = fit.Span, clipping = fit.Clipping, peak = fit.Peak,
+               },
+               regions = pins.Of<imaging_match_region>(new[] { new imaging_match_region { change = change, references = (uint)fit.References.Count } }), region_count = 1,
+           }, extent, ((uint)written.Role, written.Image), ((uint)imaging_match_role.scene, Some(source)).Cons(read))
+           select matched;
 }

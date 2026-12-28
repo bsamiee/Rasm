@@ -31,43 +31,32 @@ namespace Darkroom.Grading.Masks;
 internal static class VariationTool {
     internal static Fin<IO<Unit>> Open(Workspace workspace, Effect effect, Key setting)
         => Varied(effect, setting).Bind(varied =>
-            (varied.By.IsNone ? varied.Driven(new VariationSource.Area(CoverageControls.DefaultRamp)) : effect).Map(next => when(next != effect, workspace.Apply(new EffectEdit.Replace(next))).As()
+            (Mode(varied).IsNone ? varied.Driven(CoverageControls.DefaultRamp) : effect).Map(next => when(next != effect, workspace.Apply(new EffectEdit.Replace(next))).As()
                     >> Workspace.Write(workspace.Document, view => view with { Tool = Some<PictureTool>(new PictureTool.Vary(effect.Id, setting)), Preview = None })));
 
     // --- [CHOICES]
 
     private static Fin<EffectVariation> Varied(Effect effect, Key setting) => EffectVariation.Of(effect, setting).ToFin(Fault.Of(FinishingReason.Missing, setting));
 
-    private static VaryBy Mode(VariationSource by)
-        => by switch {
-            VariationSource.Time => VaryBy.Frames,
-            VariationSource.Element => VaryBy.Unlike,
-            VariationSource.Area { Source: CoverageSource.Distance } => VaryBy.Distance,
-            VariationSource.Area { Source: CoverageSource.Light } => VaryBy.Light,
-            VariationSource.Area { Source: CoverageSource.Clouds } => VaryBy.Patches,
-            VariationSource.Area => VaryBy.Place,
-        };
+    private static Option<VaryBy> Mode(EffectVariation varied)
+        => varied.Moves ? Some(VaryBy.Frames) : varied.Differs ? Some(VaryBy.Unlike)
+            : varied.Layers.Head.Map(static layer => layer.Source is CoverageSource.Distance ? VaryBy.Distance
+                : layer.Source is CoverageSource.Light ? VaryBy.Light : layer.Source is CoverageSource.Clouds ? VaryBy.Patches : VaryBy.Place);
 
     private static Fin<Effect> Switched(Effect effect, Key setting, VaryBy mode, Option<UnitsNet.Length> depth, Option<NodaTime.Duration> length)
-        => from varied in Varied(effect, setting)
-           from source in mode.Map<Fin<VariationSource>>(
-               place: new VariationSource.Area(CoverageControls.DefaultRamp),
-               distance: new VariationSource.Area(depth.Filter(at => at > UnitsNet.Length.FromMeters(2d))
-                   .Map(at => new CoverageSource.Distance(at / 2d, at * 1.5d)).IfNone(CoverageSource.Distance.Default)),
-               light: new VariationSource.Area(CoverageSource.Light.Default with {
-                   Levels = new LevelRange(Metering.Light(-2d), Metering.Light(2d)),
-                   LuminanceRamp = true,
-               }),
-               patches: new VariationSource.Area(CoverageSource.Clouds.Default),
-               frames: length.Map<VariationSource>(static end => new VariationSource.Time(end)).ToFin(Fault.Of(SkiaReason.Unfit, setting)),
-               unlike: new VariationSource.Element())
-           from next in varied.By.Exists(varying => Mode(varying) == mode && (mode != VaryBy.Place || varying is VariationSource.Area { Source: CoverageSource.Ramp }))
-               ? effect : varied.Driven(source)
-           select next;
+        => Varied(effect, setting).Bind(varied => Mode(varied) == Some(mode) && (mode != VaryBy.Place || varied.Layers.Head.Exists(static layer => layer.Source is CoverageSource.Ramp))
+            ? effect : mode.Switch<Fin<Effect>>(
+                place: () => varied.Driven(CoverageControls.DefaultRamp),
+                distance: () => varied.Driven(depth.Filter(at => at > UnitsNet.Length.FromMeters(2d))
+                    .Map(at => new CoverageSource.Distance(at / 2d, at * 1.5d)).IfNone(CoverageSource.Distance.Default)),
+                light: () => varied.Driven(CoverageSource.Light.Default with { Levels = new LevelRange(Metering.Light(-2d), Metering.Light(2d)), LuminanceRamp = true }),
+                patches: () => varied.Driven(CoverageSource.Clouds.Default),
+                frames: () => length.ToFin(Fault.Of(SkiaReason.Unfit, setting)).Bind(end => varied.Driven(end)),
+                unlike: () => varied.Scattered()));
 
     internal static Seq<Row<Workspace>> Rows(Workspace workspace, PictureTool.Vary tool, Effect effect) {
         Option<EffectVariation> setting = EffectVariation.Of(effect, tool.Setting);
-        VaryBy mode = setting.Bind(static varied => varied.By).Map(Mode).IfNone(VaryBy.Place);
+        VaryBy mode = setting.Bind(Mode).IfNone(VaryBy.Place);
         QuantityFormat format = RhinoQuantities.Of(workspace.Document);
         Option<AnimationSeries> series = workspace.Chosen.Bind(static entry => entry.Series).Filter(static take => take.Count > 1 && take.Rate is > 0d and < double.PositiveInfinity);
         Option<NodaTime.Duration> length = series.Map(static take => NodaTime.Duration.FromSeconds((take.Count - 1d) / take.Rate));
@@ -111,7 +100,7 @@ internal static class VariationTool {
 
     internal static Widget Drawn(WidgetState<Workspace> workspace, GradedFrame frame, Key setting, Effect effect) {
         Rectangle3d sheet = frame.Camera.Sheet;
-        return (from varied in EffectVariation.Of(effect, setting).Filter(static held => held.By.Exists(static source => source is VariationSource.Area))
+        return (from varied in EffectVariation.Of(effect, setting).Filter(static held => !held.Moves && !held.Differs)
                 from layer in workspace.Under(setting.Under(PanelInterface.KeyOf(effect.Id)),
                     state => state.Stack.Find(effect.Id).Bind(held => EffectVariation.Of(held, setting)).Bind(static held => held.Layers.Head),
                     (state, next) => state.Edited(effect.Id, current => Varied(current, setting).Bind(held => held.WithLayers(next.Cons(held.Layers.Skip(1))))))

@@ -274,7 +274,7 @@ internal static class ArchParts {
         return RingPart(jamb, (value, arch, _, state) => {
             Point3d front = arch.Span.At((side + 1d) / 2d);
             Plane plane = new(front, arch.Inward, side * arch.Span.Frame.XAxis);
-            Point3d back = arch.Deep(state.Value.Depth, belowSpringing: true) * front;
+            Point3d back = arch.AtDepth(state.Value.Depth)(front);
             Handle Grip(Bound<double> target)
                 => Handles.Of(new Motion.Rotate(target, plane)).Drawn(new PartFrame.Model(Plane.WorldXY with { Origin = back }), new Primitive.Path(ScalarPoint.Origin))
                     .Gripped(static grip => grip with { Rank = 4, Style = Square(100d, 11d) });
@@ -466,7 +466,7 @@ internal static class ArchParts {
                         HoverInstance = new Key.Position((guide.Corner - arch.Facing.Origin) * arch.Facing.XAxis < 0d ? 0u : 1u).Under(new Key.Ordinal((uint)index)),
                     })))) with {
             Matched = Matches(static (_, other) => Caught(other.Span.Start,
-                other.Deep(other.Ring.Map(static ring => ring.Depth).IfNone(0d), belowSpringing: true) * other.Span.Start, 3d)),
+                other.AtDepth(other.Ring.Map(static ring => ring.Depth).IfNone(0d))(other.Span.Start), 3d)),
             Follows = static state => state.Arch.OutwardDepth != state.Placed.OutwardDepth ? "on the other side" : new Readout(),
         },
         Typed(ArchParameters.KeyProjection) with { Offered = static state => state.Arch.Ring.Exists(static ring => int.IsOddInteger(ring.Count)) },
@@ -489,6 +489,9 @@ internal static class ArchParts {
         Typed(ArchParameters.Lobes) with { Offered = static state => state.Type.Lobes.IsSome },
         Typed(ArchParameters.Keystone) with { Offered = static state => state.Arch.Ring.IsSome },
         Typed(ArchParameters.Joint) with { Offered = static state => state.Arch.Ring.IsSome },
+        Typed(ArchParameters.Rings) with { Offered = static state => state.Arch.Ring.IsSome },
+        Typed(ArchParameters.RingStep) with { Offered = static state => state.Arch.Ring.Exists(static ring => ring.Rings > 1) },
+        Typed(ArchParameters.WholeBricks) with { Offered = static state => state.Arch.Ring.IsSome },
         Typed(ArchParameters.Corner) with { Offered = static state => state.Arch.Ring.IsSome && state.Arch.Shape.Profile.Pointed && !state.Type.HasSkewback },
     ];
 

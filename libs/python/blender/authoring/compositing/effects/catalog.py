@@ -6,6 +6,7 @@ from functools import cached_property, partial, reduce
 from itertools import chain
 from operator import or_
 from types import MappingProxyType
+from typing import final
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -19,9 +20,8 @@ from rasm.compositing.effects.entries import EXECUTING, marked, Pinned, StackEnd
 from rasm.compositing.effects.graph_inputs import PreviewFrame
 from rasm.compositing.effects.inputs import captured, entered, entry_input, restored, valued
 from rasm.compositing.effects.installation import CompositorEffect, FromFile
-from rasm.compositing.effects.order import Phase, StageBorder
 from rasm.compositing.effects.records import CompositorRecord, Entry, Mix
-from rasm.compositing.operations.blending import BLEND, MODE, OPACITY
+from rasm.compositing.operations.blending import BLEND
 from rasm.datablocks.animation.curves import copy_animation
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag
 from rasm.datablocks.rna.values import Value
@@ -32,10 +32,41 @@ from rasm.rasters.frames import Raster
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit
-from rasm.render.cameras import settings
+from rasm.render.cameras import views
 from rasm.render.compositor_effects import add_effect, Enabled, keeping_active, move_effect, remove_effect
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+@final
+class Phase(msgspec.Struct, frozen=True, kw_only=True):
+    """Run of ranked effects in processing order under its key, each member one rank, the add menu filing them under the key's display name."""
+
+    key: Identifier
+    members: tuple[CompositorEffect | tuple[CompositorEffect, ...], ...]
+
+    @property
+    def ranked(self) -> tuple[tuple[CompositorEffect, ...], ...]:
+        """Effects of each rank in order."""
+        return tuple(member if isinstance(member, tuple) else (member,) for member in self.members)
+
+
+class StageBorder(msgspec.Struct, frozen=True, kw_only=True):
+    """Ordering invariant refusing drops or moves that place any trailing effect before any leading effect."""
+
+    leading: frozenset[Identifier]
+    trailing: frozenset[Identifier]
+    description: str = ""
+
+    def crosses(self, order: Sequence[Identifier]) -> bool:
+        """Returns whether any trailing key precedes any leading key in `order`."""
+        lead_max = max((index for index, key in enumerate(order) if key in self.leading), default=-1)
+        trail_min = min((index for index, key in enumerate(order) if key in self.trailing), default=len(order))
+        return trail_min < lead_max
+
+    def check(self, order: Sequence[Identifier], subject: object) -> Outcome[None]:
+        """Refuses `order` when a trailing effect crosses ahead of a leading effect."""
+        return Error(Fault.of(Reason.OUTSIDE, subject, tuple(order), member=self.description or "stage border")) if self.crosses(order) else Ok(None)
 
 
 class Owned(msgspec.Struct, frozen=True, kw_only=True):
@@ -127,23 +158,6 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns effects holding an entry in the scene, in declaration order."""
         kinds = frozenset(held.row.kind for held in self.owned(addon, scene))
         return tuple(row for row in self.rows if row.kind in kinds)
-
-    def pointwise(self, addon: Addon, entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[CompositorEffect, Entry, Mapping[Identifier, Value]]]:
-        """Reads an owned entry of a pointwise effect replacing its input or blending under no mask at the plain mode and full opacity."""
-
-        def plain(row: CompositorEffect, record: Entry, values: Mapping[Identifier, Value]) -> Outcome[tuple[CompositorEffect, Entry, Mapping[Identifier, Value]]]:
-            unmixed = row.mix is Mix.REPLACE or (not record.blend.masks and all(values.get(item_key(BLEND, socket.key)) == socket.default_value for socket in (MODE, OPACITY)))
-            return combined(
-                Ok(None) if row.pointwise else Error(Fault.of(Reason.OUTSIDE, entry.name, row.kind, member="pointwise effects")),
-                Ok(None) if unmixed else Error(Fault.of(Reason.OUTSIDE, entry.name, record.blend, member=f"plain {BLEND}")),
-            ).map(lambda *_: (row, record, values))
-
-        return (
-            self
-            .row(addon, entry)
-            .to_result_with(partial(Fault.of, Reason.ABSENT, entry.name, member="offered effect"))
-            .bind(lambda row: combined(row.read(addon, entry), captured(addon, entry)).bind(lambda record, capture: plain(row, record, valued(capture))))
-        )
 
     # --- [PLACEMENT]
 
@@ -271,9 +285,9 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         with ExitStack() as rollback:
             released = scene_settings.release(addon, scene, row.kind, scope=rollback)
             camera_values = (
-                released.bind(lambda _: settings.released(addon.manifest.id, scope=rollback, report=addon.log.faults)).bind(
+                released.bind(lambda _: views.released(addon.manifest.id, scope=rollback, report=addon.log.faults)).bind(
                     lambda _: accumulated(
-                        settings.required(offered.holds.cameras, target, addon.manifest.id, scope=rollback, report=addon.log.faults)
+                        views.required(offered.holds.cameras, target, addon.manifest.id, scope=rollback, report=addon.log.faults)
                         for target in bpy.data.scenes
                         for offered in self.held(addon, target)
                         if (target, offered.kind) != (scene, row.kind)
@@ -340,4 +354,4 @@ def taken_over(addon: Addon, prior: bpy.types.SceneCompositorEffect, entry: bpy.
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["EffectCatalog", "Owned"]
+__all__ = ["EffectCatalog", "Owned", "Phase", "StageBorder"]

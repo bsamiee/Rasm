@@ -30,7 +30,7 @@ from rasm.records.faults import accumulated, completed, Fault, Faults, Outcome, 
 from rasm.records.files import make_folder, move, RecordFile
 from rasm.records.hashes import content_hash
 from rasm.records.iterables import reachable
-from rasm.render_jobs.workers.exchange import run_with_files
+from rasm.render_jobs.workers.processes import run_with_files
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

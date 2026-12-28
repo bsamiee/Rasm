@@ -1,5 +1,6 @@
 using System.Numerics;
 using CsCheck;
+using Rasm.Editing.Properties;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
@@ -58,14 +59,14 @@ public sealed class CameraTests {
         Camera camera = new(Matrix4x4.Identity, new Projection.Rectilinear(extent, ViewWindow.Centered(1f, extent).ThrowIfFail()), None);
         UnitsNet.Length lensFocus = UnitsNet.Length.FromMeters(2d);
         Option<UnitsNet.Length> distance = focus is double millimeters ? Some(UnitsNet.Length.FromMillimeters(millimeters)) : None;
-        Fin<Option<Picture>> adjusted = LensFocus.Validated(UnitsNet.Length.FromMillimeters(50d), lensFocus, aperture)
-            .Bind(optics => Bokeh.Depth(new Picture.Frame(), new Picture.Frame(), new BokehShape(Iris.Create(6, 0d, 1d, 0d, 1d)), camera, new VaryingNumber(8f),
+        Fin<Option<Picture>> adjusted = new LensFocus { FocalLength = UnitsNet.Length.FromMillimeters(50d), Distance = lensFocus, FNumber = (float)aperture }.Focusing
+            .Bind(optics => Bokeh.Depth(new Picture.Frame(), new Picture.Frame(), new BokehShape(Iris.Round), camera, new VaryingNumber(8f),
                 distance, Some(optics)));
 
         double? focused = adjusted.Match<double?>(
             Succ: picture => {
                 ImageFilter.BokehGather gather = Assert.IsType<ImageFilter.BokehGather>(Assert.IsType<Picture.Filtered>(Assert.Single(picture.ToSeq())).Filter);
-                return (double)Assert.IsType<PositionalOperation.BokehDepth> (Assert.IsType<Picture.Positional>(gather.Radius).Operation).Focus.FocusDistance.Meters;
+                return (double)Assert.IsType<PositionalOperation.BokehDepth>(Assert.IsType<Picture.Positional>(gather.Radius).Operation).Focus.Distance.Meters;
             },
             Fail: _ => {
                 Expect.FailedReason(adjusted, ImagingReason.Range);
@@ -77,4 +78,55 @@ public sealed class CameraTests {
 
     [Fact]
     public void AFullTurnHasNoFiniteStereographicFrame() => Expect.FailedReason(Projection.Stereographic.Validated(PixelExtent.Reference, Angle.FromRadians(double.Tau)), ImagingReason.Range);
+}
+
+public sealed class IrisTests {
+    private static Iris Pupil(int sides, double roundness, double squeeze = 1d) => new() { Blades = sides, Roundness = (float)roundness, Squeeze = (float)squeeze };
+
+    [Fact]
+    public void ABladedIrisWithSharpCornersEnclosesTheAreaOfTheUnitCircle()
+        => Gen.Int[3, 64].Sample(static sides => {
+            double corner = Pupil(sides, 0d).Circumradius;
+
+            Assert.Equal(double.Pi, sides * corner * corner * double.SinPi(2d / sides) / 2d, 2e-6d);
+        });
+
+    [Fact]
+    public void ARoundedIrisEnclosesTheAreaOfTheUnitCircle()
+        => Gen.Int[3, 64].Select(Gen.Int[1, 9]).Sample(static sample => {
+            (int sides, int tenths) = sample;
+            double roundness = tenths / 10d;
+            double corner = Pupil(sides, roundness).Circumradius;
+            double half = double.Pi / sides;
+            double bulge = corner / roundness;
+            double center = corner * double.Cos(half) - bulge * double.Sqrt(1d - double.Pow(roundness * double.Sin(half), 2d));
+            const int Steps = 1 << 12;
+            double area = sides * Enumerable.Range(0, Steps).Sum(step => {
+                (double sine, double cosine) = double.SinCos(half * ((2d * step + 1d) / Steps - 1d));
+                double edge = center * cosine + double.Sqrt(bulge * bulge - double.Pow(center * sine, 2d));
+                return edge * edge * half / Steps;
+            });
+
+            Assert.Equal(double.Pi, area, 2e-6d);
+        });
+
+    [Theory]
+    [InlineData(0.5d, 2d)]
+    [InlineData(1d, 1d)]
+    [InlineData(2d, 1d)]
+    public void ASqueezedRoundIrisReachesAsFarAsItsLongerAxis(double squeeze, double reach)
+        => Assert.Equal(reach, Pupil(6, 1d, squeeze).Reach, 1e-6d);
+
+    [Fact]
+    public void ACompletelyRoundedPupilHasNoBladeCorners()
+        => Gen.Int[3, 64].Sample(static sides => Assert.Equal(1d, Pupil(sides, 1d).Circumradius, 1e-6d));
+
+    [Theory]
+    [InlineData(2, 0d, 0d, 1d)]
+    [InlineData(6, 1.5d, 0d, 1d)]
+    [InlineData(6, 0.5d, 1.01d, 1d)]
+    [InlineData(6, 0.5d, 0d, 0.1d)]
+    [InlineData(6, 0.5d, 0d, 8.1d)]
+    public void AnImpossibleApertureIsRefusedBeforeSampling(int blades, double roundness, double obstruction, double squeeze)
+        => Assert.True(StateLimits.Admitted(Pupil(blades, roundness, squeeze) with { Obstruction = (float)obstruction }).IsFail);
 }

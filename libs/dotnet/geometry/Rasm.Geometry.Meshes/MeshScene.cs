@@ -1,19 +1,19 @@
 using System.Buffers;
+using System.ComponentModel;
 using System.Numerics;
 
 namespace Rasm.Geometry.Meshes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly record struct MeshAxes(Vector3 U, Vector3 V, Vector3 Outward);
-
 public sealed record MeshPlacement(MeshShape Shape) {
     public Matrix4x4 Frame { get; init; } = Matrix4x4.Identity;
     public (double X, double Y, double Z) Origin { get; init; } = Shape.Origin;
     public uint Identity { get; init; }
-}
 
-public sealed record MeshDrainage(ReadOnlyMemory<Vector2> Runoff, ReadOnlyMemory<float> Arriving, ReadOnlyMemory<float> Splash);
+    [Description("Shelters the others alone, as the leaves of a tree do. No water runs over it")]
+    public bool Shelters { get; init; }
+}
 
 public sealed unsafe class MeshScene : MeshHandle {
     private delegate mesh_status SitesCall(mesh_scene* scene, mesh_site* sites, nuint count);
@@ -31,7 +31,7 @@ public sealed unsafe class MeshScene : MeshHandle {
             from scene in IO.lift(() => {
                 mesh_placement[] stated = Rows<mesh_placement>(placements.Count);
                 placements.Map((placed, index) => new mesh_placement {
-                    shape = (mesh_shape*)shapes[index], identity = placed.Identity,
+                    shape = (mesh_shape*)shapes[index], identity = placed.Identity, shelters = placed.Shelters ? 1u : 0u,
                     frame = mesh_frame.Of(placed.Frame with { Translation = placed.Frame.Translation + From(origin, placed.Origin) }),
                 }).AsSpan().CopyTo(stated);
                 nuint refused = 0;
@@ -72,31 +72,34 @@ public sealed unsafe class MeshScene : MeshHandle {
     public IO<ReadOnlyMemory<Vector4>> Positions(ReadOnlyMemory<mesh_site> sites, mesh_space space = mesh_space.scene)
         => IO.lift(() => {
             Vector4[] rows = Rows<Vector4>(sites.Length);
-            return Read(sites, space, (scene, first, count) => NativeMethods.mesh_sites_read(scene, first, count, space, First(rows), null, null)).Map(_ => (ReadOnlyMemory<Vector4>)rows);
+            return Read(sites, space, (scene, first, count) => NativeMethods.mesh_sites_read(scene, first, count, space, First(rows), null, null, null)).Map(_ => (ReadOnlyMemory<Vector4>)rows);
         });
 
-    public IO<ReadOnlyMemory<MeshAxes>> Axes(ReadOnlyMemory<mesh_site> sites, mesh_space space = mesh_space.scene)
+    [Description("Normals with coverage in the fourth lane, and tangents along rising u with the sign of the bitangent there")]
+    public IO<(ReadOnlyMemory<Vector4> Normals, ReadOnlyMemory<Vector4> Tangents)> Axes(ReadOnlyMemory<mesh_site> sites, mesh_space space = mesh_space.scene)
         => IO.lift(() => {
-            MeshAxes[] rows = Rows<MeshAxes>(sites.Length);
-            return Read(sites, space, (scene, first, count) => NativeMethods.mesh_sites_read(scene, first, count, space, null, First(rows), null)).Map(_ => (ReadOnlyMemory<MeshAxes>)rows);
+            (Vector4[] normals, Vector4[] tangents) = (Rows<Vector4>(sites.Length), Rows<Vector4>(sites.Length));
+            return Read(sites, space, (scene, first, count) => NativeMethods.mesh_sites_read(scene, first, count, space, null, First(normals), First(tangents), null))
+                .Map(_ => ((ReadOnlyMemory<Vector4>)normals, (ReadOnlyMemory<Vector4>)tangents));
         });
 
     public IO<ReadOnlyMemory<uint>> Parts(ReadOnlyMemory<mesh_site> sites)
         => IO.lift(() => {
             uint[] rows = Rows<uint>(sites.Length);
-            return Read(sites, nameof(Parts), (scene, first, count) => NativeMethods.mesh_sites_read(scene, first, count, mesh_space.scene, null, null, First(rows)))
+            return Read(sites, nameof(Parts), (scene, first, count) => NativeMethods.mesh_sites_read(scene, first, count, mesh_space.scene, null, null, null, First(rows)))
                 .Map(_ => (ReadOnlyMemory<uint>)rows);
         });
 
-    public IO<ReadOnlyMemory<Vector3>> Facing(ReadOnlyMemory<mesh_site> sites, Vector3 up)
+    [Description("Gravity to the right and down the texture, the outward normal against up, and coverage")]
+    public IO<ReadOnlyMemory<Vector4>> Facing(ReadOnlyMemory<mesh_site> sites, Vector3 up)
         => IO.lift(() => {
-            Vector3[] rows = Rows<Vector3>(sites.Length);
-            return Read(sites, up, (scene, first, count) => NativeMethods.mesh_sites_face(scene, first, count, up, First(rows))).Map(_ => (ReadOnlyMemory<Vector3>)rows);
+            Vector4[] rows = Rows<Vector4>(sites.Length);
+            return Read(sites, up, (scene, first, count) => NativeMethods.mesh_sites_face(scene, first, count, up, First(rows))).Map(_ => (ReadOnlyMemory<Vector4>)rows);
         });
 
     // --- [MEASURES]
 
-    public IO<Seq<(ReadOnlyMemory<Vector2> Bends, ReadOnlyMemory<Vector3> Directions)>> Curvature(ReadOnlyMemory<mesh_site> sites, Seq<float> radii, mesh_space space = mesh_space.texture)
+    public IO<Seq<(ReadOnlyMemory<Vector2> Bends, ReadOnlyMemory<Vector3> Directions)>> Curvature(ReadOnlyMemory<mesh_site> sites, Seq<float> radii, mesh_space space = mesh_space.raster)
         => IO.lift(() => {
             int count = sites.Length;
             (Vector2[] bends, Vector3[] directions, float[] stated) = (Rows<Vector2>(checked(count * radii.Count)), Rows<Vector3>(checked(count * radii.Count)), Rows<float>(radii.Count));
@@ -125,17 +128,22 @@ public sealed unsafe class MeshScene : MeshHandle {
             }).Map(_ => ((ReadOnlyMemory<float>)depths, (ReadOnlyMemory<mesh_site>)ends));
         });
 
-    public IO<MeshDrainage> Drainage(int body, MeshAtlas atlas, mesh_rain rain, Option<IProgress<double>> progress = default)
+    [Description("Follows rain over every body, down each face and from one body to the next. The drainage of a scene before a change gives over what no changed body stands in the way of")]
+    public IO<MeshDrainage> Drainage(mesh_rain rain, Option<MeshDrainage> before = default, Option<IProgress<double>> progress = default)
         => from token in cancelToken
-           from measured in IO.lift(() => {
-               (Vector2[] runoff, float[] arriving, float[] splash) = (Rows<Vector2>(atlas.Texels), Rows<float>(atlas.Texels), Rows<float>(atlas.Texels));
-               return Retained(scene => atlas.Retained(raster => Watched(token, progress, (cancelled, share) => {
-                   mesh_rain stated = rain;
-                   return Checked(NativeMethods.mesh_drainage_measure(
-                       (mesh_scene*)scene, (uint)body, (mesh_atlas*)raster, &stated, cancelled, share, First(runoff), First(arriving), First(splash)), rain);
-               }))).Map(_ => new MeshDrainage(runoff, arriving, splash));
-           })
-           select measured;
+           from followed in IO.lift(() => Retained(scene => {
+               return before.Match(Some: earlier => earlier.Retained(Followed), None: () => Followed(0));
+
+               Fin<MeshDrainage> Followed(nint earlier)
+                   => Watched(token, progress, (cancelled, share) => {
+                       mesh_rain stated = rain;
+                       mesh_drainage* made = null;
+                       mesh_drainage** drainage = &made;
+                       return Checked(NativeMethods.mesh_drainage_create((mesh_scene*)scene, &stated, (mesh_drainage*)earlier, cancelled, share, drainage), rain)
+                           .Map(_ => new MeshDrainage((nint)(*drainage)));
+                   });
+           }))
+           select followed;
 
     // --- [LINES]
 
@@ -154,5 +162,59 @@ public sealed unsafe class MeshScene : MeshHandle {
             mesh_line_reading[] rows = Rows<mesh_line_reading>(sites.Length);
             return lines.Retained(held => Read(sites, reach, (scene, first, count) =>
                 NativeMethods.mesh_lines_measure((mesh_lines*)held, scene, first, count, reach, up, First(rows)))).Map(_ => (ReadOnlyMemory<mesh_line_reading>)rows);
+        });
+}
+
+public sealed record MeshStroke(ReadOnlyMemory<mesh_line_point> Points) {
+    public bool Closed { get; init; }
+}
+
+public sealed unsafe class MeshLines : MeshHandle {
+    internal MeshLines(nint lines) : base(lines) { }
+
+    private protected override void Destroy(nint value) => NativeMethods.mesh_lines_destroy((mesh_lines*)value);
+
+    public static IO<MeshLines> Of(params Seq<MeshStroke> strokes)
+        => (from pinned in use(() => strokes.Map(static stroke => (Stroke: stroke, Pin: stroke.Points.Pin())).Strict(),
+                static rows => IO.lift(() => rows.Iter(static row => row.Pin.Dispose())))
+            from made in IO.lift(() => {
+                mesh_line[] stated = Rows<mesh_line>(pinned.Count);
+                pinned.Map(static row => new mesh_line {
+                    points = (mesh_line_point*)row.Pin.Pointer, count = (nuint)row.Stroke.Points.Length, closed = row.Stroke.Closed ? 1u : 0u,
+                }).AsSpan().CopyTo(stated);
+                mesh_lines* made = null;
+                mesh_lines** lines = &made;
+                Fin<Unit> created = Checked(NativeMethods.mesh_lines_create(First(stated), (nuint)stated.Length, lines), nameof(MeshStroke));
+                GC.KeepAlive(stated);
+                return created.Map(_ => new MeshLines((nint)(*lines)));
+            }).MapFail(Absent)
+            select made).Bracket();
+
+    public ReadOnlyMemory<mesh_segment> Segments
+        => Retained(static lines => {
+            mesh_segment* first = null;
+            nuint count = NativeMethods.mesh_lines_segments_read((mesh_lines*)lines, &first);
+            return (ReadOnlyMemory<mesh_segment>)new ReadOnlySpan<mesh_segment>(first, checked((int)count)).ToArray();
+        });
+}
+
+[Description("Water for rain of unit depth on open ground. Runoff is the volume that crosses a meter of width to the right and down the texture, arriving the depth that lands, and splash the depth thrown there by "
+    + "drops landing nearby")]
+public sealed record MeshWater(ReadOnlyMemory<Vector2> Runoff, ReadOnlyMemory<float> Arriving, ReadOnlyMemory<float> Splash);
+
+[Description("Rain followed over every body of a scene, for any tile of any of them")]
+public sealed unsafe class MeshDrainage : MeshHandle {
+    internal MeshDrainage(nint drainage) : base(drainage) { }
+
+    private protected override void Destroy(nint value) => NativeMethods.mesh_drainage_destroy((mesh_drainage*)value);
+
+    public IO<MeshWater> Water(ReadOnlyMemory<mesh_site> sites)
+        => IO.lift(() => {
+            (Vector2[] runoff, float[] arriving, float[] splash) = (Rows<Vector2>(sites.Length), Rows<float>(sites.Length), Rows<float>(sites.Length));
+            using MemoryHandle pinned = sites.Pin();
+            mesh_site* first = (mesh_site*)pinned.Pointer;
+            return Retained(held => Checked(
+                    NativeMethods.mesh_drainage_measure((mesh_drainage*)held, first, (nuint)sites.Length, First(runoff), First(arriving), First(splash)), nameof(MeshWater)))
+                .Map(_ => new MeshWater(runoff, arriving, splash));
         });
 }

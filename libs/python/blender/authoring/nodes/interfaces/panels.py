@@ -17,7 +17,6 @@ from rasm.records.fields import Identifier
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Side = Literal["INPUT", "OUTPUT", "PANEL"]
 type InterfaceEntry = tuple[Socket, Literal["INPUT", "OUTPUT"]] | InterfacePanel
 
 
@@ -49,10 +48,6 @@ class Interface(msgspec.Struct, frozen=True, kw_only=True):
                     yield from item.walked(Some(key))
                 case socket, _:
                     yield socket.key, item, parent, position
-
-    def addressed(self) -> Iterator[tuple[tuple[Side, Identifier], InterfaceEntry, Identifier | None]]:
-        """Walks interface items under the side and key that tell a panel, an input and an output of one key apart, each with its parent's key."""
-        return ((("PANEL" if isinstance(item, InterfacePanel) else item[1], key), item, parent.to_optional()) for key, item, parent, _ in self.walked())
 
     def socket_items(self, side: Literal["INPUT", "OUTPUT"] | None = None, /) -> Iterator[Socket]:
         """Yields socket declarations in Blender order across nested panels."""

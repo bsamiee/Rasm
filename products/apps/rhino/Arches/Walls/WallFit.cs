@@ -1,5 +1,4 @@
 using System.Numerics;
-using Arches.Modeling;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using MathNet.Numerics;

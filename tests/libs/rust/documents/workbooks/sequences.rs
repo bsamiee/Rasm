@@ -4,10 +4,9 @@ use formualizer_common::LiteralValue;
 use formualizer_common::LiteralValue::{Array, Empty, Int, Text};
 use indexmap::IndexMap;
 use proptest::collection::vec;
-use proptest::option;
 use proptest::strategy::Strategy as _;
 use proptest::test_runner::{Config, TestCaseError};
-use proptest::{prop_assert_eq, prop_oneof, property_test};
+use proptest::{option, prop_assert_eq, prop_oneof, property_test};
 use rasm_workbooks::formulas::Formula;
 use rasm_workbooks::views::{Comparison, Filter};
 use rasm_workbooks::{Changes, Edit, Field, FieldId, FieldKind, Link, ModelError, RecordId, Relation, Sheet, SheetId, Workbook, WorkbookId, Workspace};
@@ -46,14 +45,11 @@ fn inventory(selected: Relation) -> Result<Workspace, ModelError> {
         (TOTAL, Field::new("Packed units", FieldKind::Rollup { relation: selected, formula: formula("=SUM(Packed)", [("Packed", PACKED)]) })),
         (SCORE, Field::new("Handling effort", FieldKind::Formula(formula("=Total+LineCount", [("Total", TOTAL), ("LineCount", COUNT)])))),
     ]);
-    let products = Sheet::new("Products", [
-        (STOCK_BIN, Field::new("Bin", FieldKind::Link { sheet: BINS, many: false })),
-        (SKU, Field::new("Item code", FieldKind::Integer)),
-    ]);
+    let products = Sheet::new("Products", [(STOCK_BIN, Field::new("Bin", FieldKind::Link { sheet: BINS, many: false })), (SKU, Field::new("Item code", FieldKind::Integer))]);
     let lines = Sheet::new("Dispatch", [
         (SCAN, Field::new("Scanned code", FieldKind::Integer)),
         (UNITS, Field::new("Units", FieldKind::Integer)),
-        (STATUS, Field::new("Statuses", FieldKind::MultiSelect(LABELS.map(str::to_owned).into_iter().collect()))),
+        (STATUS, Field::new("Statuses", FieldKind::MultiSelect(LABELS.map(|key| (key.to_owned(), key.to_owned())).into()))),
         (PACKED, Field::new("Packed units", FieldKind::Formula(formula("=2*SUM(Units)", [("Units", UNITS)])))),
     ]);
     let mut workbook = Workspace::new([
@@ -123,44 +119,48 @@ impl Ledger {
             Step::Move(sheet, row, position) if sheet == PRODUCTS => move_row(&mut self.products, row, position),
             Step::Move(_, row, position) => move_row(&mut self.lines, row, position),
             Step::Remove(sheet, row) => match sheet == PRODUCTS {
-                true => { let _ = self.products.shift_remove(&row); }
-                false => { let _ = self.lines.shift_remove(&row); }
+                true => {
+                    let _ = self.products.shift_remove(&row);
+                }
+                false => {
+                    let _ = self.lines.shift_remove(&row);
+                }
             },
         }
         Ok(changes)
     }
 
-    fn stocked(&self, bin: u8) -> Vec<u8> {
-        ROW_IDS.filter(|row| self.products.get(row).is_some_and(|product| product.bin == Some(bin))).collect()
-    }
+    fn stocked(&self, bin: u8) -> Vec<u8> { ROW_IDS.filter(|row| self.products.get(row).is_some_and(|product| product.bin == Some(bin))).collect() }
 
-    fn scanned(&self, code: u8) -> impl Iterator<Item = (u8, &Line)> {
-        ROW_IDS.filter_map(move |row| self.lines.get(&row).filter(|line| line.scan == Some(code)).map(|line| (row, line)))
-    }
+    fn scanned(&self, code: u8) -> impl Iterator<Item = (u8, &Line)> { ROW_IDS.filter_map(move |row| self.lines.get(&row).filter(|line| line.scan == Some(code)).map(|line| (row, line))) }
 
     fn released(&self, products: &[u8]) -> Vec<(u8, i32)> {
         let mut seen = BTreeSet::new();
-        products.iter().filter_map(|row| self.products[row].sku).filter(|code| seen.insert(*code)).flat_map(|code| self.scanned(code))
-            .filter_map(|(row, line)| line.labels.is_some_and(|labels| labels & 2 != 0).then_some((row, packed(line)))).collect()
+        products
+            .iter()
+            .filter_map(|row| self.products[row].sku)
+            .filter(|code| seen.insert(*code))
+            .flat_map(|code| self.scanned(code))
+            .filter_map(|(row, line)| line.labels.is_some_and(|labels| labels & 2 != 0).then_some((row, packed(line))))
+            .collect()
     }
 }
 
-fn move_row<T>(rows: &mut IndexMap<u8, T>, row: u8, destination: usize) {
-    rows.get_index_of(&row).into_iter().for_each(|source| rows.move_index(source, destination % rows.len()));
-}
+fn move_row<T>(rows: &mut IndexMap<u8, T>, row: u8, destination: usize) { rows.get_index_of(&row).into_iter().for_each(|source| rows.move_index(source, destination % rows.len())); }
 
 fn cell(edit: &mut Edit<'_>, sheet: SheetId, row: u8, present: bool, field: FieldId, value: LiteralValue) -> Result<(), ModelError> {
     let id = record(sheet, row);
-    match present { true => edit.set(id, field, value), false => edit.insert(sheet, id, [(field, value)]) }
+    match present {
+        true => edit.set(id, field, value),
+        false => edit.insert(sheet, id, [(field, value)]),
+    }
 }
 
 fn integer(value: Option<u8>) -> LiteralValue { value.map_or(Empty, |value| Int(i64::from(value))) }
 
 fn packed(line: &Line) -> i32 { i32::from(line.units.unwrap_or_default()) * 2 }
 
-fn membership(bits: u8) -> LiteralValue {
-    Array(LABELS.iter().enumerate().filter_map(|(bit, &label)| (bits & (1 << bit) != 0).then(|| vec![Text(label.to_owned())])).collect())
-}
+fn membership(bits: u8) -> LiteralValue { Array(LABELS.iter().enumerate().filter_map(|(bit, &label)| (bits & (1 << bit) != 0).then(|| vec![Text(label.to_owned())])).collect()) }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -237,23 +237,44 @@ fn replay(initial: impl IntoIterator<Item = Step>, steps: impl IntoIterator<Item
 #[test]
 fn first_and_last_matches_recalculate_across_duplicate_paths() -> Result<(), TestCaseError> {
     replay([], [
-        Step::Link(1, Some(0)), Step::Code(1, Some(2)), Step::Link(0, Some(0)), Step::Code(0, Some(1)),
-        Step::Scan(2, Some(2)), Step::Units(2, Some(3)), Step::Membership(2, Some(2)),
-        Step::Scan(0, Some(1)), Step::Units(0, Some(7)), Step::Membership(0, Some(3)),
-        Step::Move(PRODUCTS, 0, 2), Step::Move(LINES, 0, 2),
-        Step::Code(0, Some(2)), Step::Link(1, Some(1)), Step::Remove(PRODUCTS, 0),
-        Step::Membership(2, Some(0)), Step::Membership(2, Some(2)), Step::Remove(LINES, 2),
+        Step::Link(1, Some(0)),
+        Step::Code(1, Some(2)),
+        Step::Link(0, Some(0)),
+        Step::Code(0, Some(1)),
+        Step::Scan(2, Some(2)),
+        Step::Units(2, Some(3)),
+        Step::Membership(2, Some(2)),
+        Step::Scan(0, Some(1)),
+        Step::Units(0, Some(7)),
+        Step::Membership(0, Some(3)),
+        Step::Move(PRODUCTS, 0, 2),
+        Step::Move(LINES, 0, 2),
+        Step::Code(0, Some(2)),
+        Step::Link(1, Some(1)),
+        Step::Remove(PRODUCTS, 0),
+        Step::Membership(2, Some(0)),
+        Step::Membership(2, Some(2)),
+        Step::Remove(LINES, 2),
     ])
 }
 
 #[property_test(config = Config::with_cases(48))]
-fn sparse_edits_keep_relations_and_calculations_consistent(
-    #[strategy = 1_u8..7] units: u8, #[strategy = vec(steps(), 1..14)] edits: Vec<Step>,
-) -> Result<(), TestCaseError> {
-    replay([
-        Step::Link(0, Some(0)), Step::Code(0, Some(0)), Step::Scan(0, Some(0)), Step::Units(0, Some(units)), Step::Membership(0, Some(2)),
-        Step::Link(1, Some(1)), Step::Code(1, Some(1)), Step::Scan(1, Some(1)), Step::Units(1, Some(units + 1)), Step::Membership(1, Some(3)),
-    ], edits)
+fn sparse_edits_keep_relations_and_calculations_consistent(#[strategy = 1_u8..7] units: u8, #[strategy = vec(steps(), 1..14)] edits: Vec<Step>) -> Result<(), TestCaseError> {
+    replay(
+        [
+            Step::Link(0, Some(0)),
+            Step::Code(0, Some(0)),
+            Step::Scan(0, Some(0)),
+            Step::Units(0, Some(units)),
+            Step::Membership(0, Some(2)),
+            Step::Link(1, Some(1)),
+            Step::Code(1, Some(1)),
+            Step::Scan(1, Some(1)),
+            Step::Units(1, Some(units + 1)),
+            Step::Membership(1, Some(3)),
+        ],
+        edits,
+    )
 }
 
 fn steps() -> impl proptest::strategy::Strategy<Value = Step> {

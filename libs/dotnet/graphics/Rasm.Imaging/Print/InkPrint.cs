@@ -6,6 +6,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using static Rasm.Imaging.Media.MediaTypes;
 
 namespace Rasm.Imaging.Print;

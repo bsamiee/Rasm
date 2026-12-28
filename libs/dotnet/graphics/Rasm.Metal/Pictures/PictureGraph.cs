@@ -17,6 +17,7 @@ using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Reconstruction;
 using Rasm.Metal.Textures;
+using Rasm.Storage.Digests;
 using TinyEXR;
 
 namespace Rasm.Metal.Pictures;
@@ -32,7 +33,7 @@ internal closed record Work {
     public sealed record Data(ImageSource Source) : Work;
     public sealed record Cached(IMTLTexture Texture) : Work;
     public sealed record FusedChain(Picture Source, Seq<KernelRecord> Steps) : Work;
-    public sealed record Layers(Picture Backdrop, Seq<(KernelRecord Blend, Picture Layer)> Drawn) : Work;
+    public sealed record Layers(Picture Backdrop, Seq<LaidPicture<Picture>> Laid) : Work;
     public sealed record Kernel(KernelRecord Record, Seq<KernelSource> Reads, Option<PixelExtent> Extent = default) : Work;
     public sealed record Run(KernelRun Stated, KernelRecord Record) : Work;
     public sealed record Output(UInt128 Run, int Index, bool Textured) : Work;
@@ -43,9 +44,9 @@ internal closed record Work {
         bool Stable = true, bool CacheOutput = true, bool Retain = false) : Work;
 
     internal static Work Draw<T>(
-        T state, PixelExtent extent, Func<CommandScope, T, MPSImage, IO<Unit>> encode, int channels = 4)
+        T state, PixelExtent extent, Func<CommandScope, T, MPSImage, IO<Unit>> encode, int channels = 4, bool stable = true)
         => new Render(hash => hash.Appended((new XxHash128(), []), (state, extent, channels)),
-            (scope, node) => scope.Produced(node, extent, destination => encode(scope, state, destination), channels));
+            (scope, node) => scope.Produced(node, extent, destination => encode(scope, state, destination), channels), stable, CacheOutput: stable);
 
     internal static Work Transform<T>(
         Picture input, T state, Func<CommandScope, T, MPSImage, MPSImage, IO<Unit>> encode,
@@ -77,6 +78,9 @@ internal sealed class PictureGraph {
     private readonly OrderedDictionary<UInt128, Node> _lowered = [];
     private ImmutableHashSet<UInt128> _retained = [];
     private Seq<(ImageSource Source, UInt128 Digest)> _sources;
+
+    [Description("Pictures of coded streams whose earlier ones can be drawn again, each after those it reads")]
+    internal Seq<(Picture.Generated Picture, CodedFrame Frame, UInt128 Digest)> Coded { get; private set; }
 
     private PictureGraph(Func<ImageSource, Fin<UInt128>> content, Func<PixelKernel, Fin<bool>> stitched, GpuSupport support, Option<FramePixels> supplied)
         => (_content, _stitched, _support, _supplied) = (content, stitched, support, supplied);
@@ -142,6 +146,7 @@ internal sealed class PictureGraph {
                 KernelOutput.Volume or KernelOutput.Rows => [],
             })).Filter(static read => read is Picture or KernelRows.Written or KernelVolume.Written).Map(static read => new GraphItem(read)),
             Picture.Kernel kernel => [kernel.Run],
+            Picture.Generated { Field: DrawnVectors } => [],
             KernelRows.Written rows => [rows.Run],
             KernelVolume.Written volume => [volume.Run],
             Picture pass => Optical(pass).Match(Some: static convolved => Seq<KernelResource>(convolved.Input), None: () => PictureDigest.Inputs(pass)).Map(static read => new GraphItem(read)),
@@ -183,9 +188,8 @@ internal sealed class PictureGraph {
             Work.FusedChain chain => Walked(chain.Source).Bind(source =>
                 chain.Steps.FoldM((Digest: new XxHash128().Integer(1).Integer(source).Integer(chain.Steps.Count), Edges: Seq(source)), HashRecord).As()),
             Work.Layers layers => Walked(layers.Backdrop).Bind(backdrop =>
-                layers.Drawn.FoldM((Digest: new XxHash128().Integer(3).Integer(backdrop).Integer(layers.Drawn.Count), Edges: Seq(backdrop)),
-                    (held, drawn) => HashRecord(held, drawn.Blend).Bind(written => HashRead(written, drawn.Layer))).As()),
-            Work.Kernel kernel => HashRecord((new XxHash128().Integer(2).Integer(kernel.Reads.Count).Optional(kernel.Extent, static (written, extent) => written.ExtentValue(extent)), []), kernel.Record)
+                new PictureDigest(self.Identity, HashRead, Content).Appended((new XxHash128().Integer(3).Integer(backdrop), Seq(backdrop)), layers.Laid)),
+            Work.Kernel kernel => HashRecord((new XxHash128().Integer(2).Integer(kernel.Reads.Count).Optional(kernel.Extent, static (written, extent) => written.Integer(extent.Width).Integer(extent.Height)), []), kernel.Record)
                 .Bind(record => kernel.Reads.FoldM(record, HashSource).As()),
             Work.Run run => HashRecord((new XxHash128().Integer(4).Integer(run.Stated.Kernel.Reads.Count).Integer(run.Stated.Outputs.Count), []), run.Record)
                 .Bind(record => run.Stated.Kernel.Reads.FoldM(record, HashRead).As())
@@ -198,7 +202,7 @@ internal sealed class PictureGraph {
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashRecord((XxHash128 Digest, Seq<UInt128> Edges) held, KernelRecord record)
         => record.Stated(record.Buffers).FoldM(
             (held.Digest.Integer(PictureDigest.s_library(record.Library)).Text(record.Function).Integer(record.GroupBytes)
-                .Sequence(record.Constants, static (written, constant) => written.Integer(constant.Index).Integer(constant.Value))
+                .Rows(record.Constants, static (written, constant) => written.Integer(constant.Index).Integer(constant.Value))
                 .Optional(record.Grid, static (written, grid) => written.Integer(grid.Width).Integer(grid.Height).Integer(grid.Depth).Flag(grid.Grouped).Flag(grid.Tiled)), held.Edges),
             (written, buffer) => buffer switch {
                 BoundRecord<KernelSource> rows => rows.Handles.FoldM((written.Digest.Bytes(rows.Bytes.Span).Integer(rows.Handles.Count), written.Edges),
@@ -231,9 +235,9 @@ internal sealed class PictureGraph {
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashOutput((XxHash128 Digest, Seq<UInt128> Edges) held, KernelOutput output)
         => output switch {
             KernelOutput.Picture picture => picture.Like.Fold(
-                Fin.Succ((Digest: held.Digest.Integer(0).Integer(picture.Channels).Optional(picture.Extent, static (written, extent) => written.ExtentValue(extent)), held.Edges)),
+                Fin.Succ((Digest: held.Digest.Integer(0).Integer(picture.Channels).Optional(picture.Extent, static (written, extent) => written.Integer(extent.Width).Integer(extent.Height)), held.Edges)),
                 (written, like) => written.Bind(read => HashRead(read, like))),
-            KernelOutput.Volume volume => (held.Digest.Integer(1).ExtentValue(volume.Extent).Integer(volume.Depth).Integer(volume.Channels), held.Edges),
+            KernelOutput.Volume volume => (held.Digest.Integer(1).Integer(volume.Extent.Width).Integer(volume.Extent.Height).Integer(volume.Depth).Integer(volume.Channels), held.Edges),
             KernelOutput.Rows rows => (held.Digest.Integer(2).Integer(rows.Count).Integer(rows.Stride), held.Edges),
             KernelOutput.Updated updated => HashRead((held.Digest.Integer(3), held.Edges), updated.Prior),
         };
@@ -298,10 +302,12 @@ internal sealed class PictureGraph {
             => (inner.Work, outer) switch {
                 (Work.FusedChain before, Work.FusedChain after) when before.Steps.Count + after.Steps.Count <= (int)Color_program_limit.steps && Reads(after.Source) && !after.Steps.Exists(Binds) && Told(before.Steps, after.Steps)
                     => new Work.FusedChain(before.Source, Joined(before.Steps, after.Steps)),
-                (Work.Layers below, Work.Layers above) when Reads(above.Backdrop) && !above.Drawn.Exists(drawn => Reads(drawn.Layer) || Binds(drawn.Blend))
-                    => new Work.Layers(below.Backdrop, below.Drawn + above.Drawn),
+                (Work.Layers below, Work.Layers above) when Reads(above.Backdrop) && !Named(above.Laid).Exists(Reads) && Named(below.Laid + above.Laid).Count <= Passes.Layers.Most
+                    => new Work.Layers(below.Backdrop, below.Laid + above.Laid),
                 _ => None,
             };
+
+        static Seq<Picture> Named(Seq<LaidPicture<Picture>> laid) => laid.Bind(static layer => layer.Named + layer.Followed).Strict();
 
         bool Binds(KernelRecord step) => step.Record.Handles.Exists(handle => handle.Source is Picture pass && Reads(pass));
 
@@ -322,25 +328,6 @@ internal sealed class PictureGraph {
             : steps;
 
     private static Seq<KernelRecord> ColorSteps(ColorTransform transform, Picture input) => Straight(input, ColorKernels.Encode(transform, input));
-
-    private static Work.Kernel Jpeg(QuantizationScheme.Jpeg jpeg, Picture input)
-        => KernelRecord.Dispatch(KernelRecord.Of(new imaging_jpeg_save {
-            coding = new Jpeg_parameters {
-                quality = jpeg.Codec.Quality, color = jpeg.Codec.Color.Map(
-                    luminance: Jpeg_color_code.luminance, ratio444: Jpeg_color_code.ratio444, ratio422: Jpeg_color_code.ratio422, ratio420: Jpeg_color_code.ratio420,
-                    ratio411: Jpeg_color_code.ratio411, ratio410: Jpeg_color_code.ratio410, rgb: Jpeg_color_code.rgb, cmyk: Jpeg_color_code.cmyk, ycck: Jpeg_color_code.ycck),
-            },
-        }).Called(ShaderFunction.ImagingJpegGeneration), input);
-
-    private static Picture.Point Compressed(Picture input, QuantizationScheme.Jpeg jpeg) {
-        QuantizationScheme.Jpeg generation = jpeg with { Generations = 1, Coded = None, Encoding = new Transfer.Linear() };
-        static Picture Resized(Picture pass, PixelExtent extent) => new Picture.Filtered(pass, new ImageFilter.Scale(extent, Sampling.Linear));
-        Picture signal = new Picture.Point(input, jpeg.Encoding.Encode);
-        Picture coded = Range(0, jpeg.Generations)
-            .Fold(jpeg.Coded.Map(extent => Resized(signal, extent)).IfNone(signal), (pass, _) => new Picture.Quantized(pass, generation));
-        Picture shown = jpeg.Coded.Bind(_ => jpeg.Shown).Map(extent => input.Recolored(Resized(coded, extent))).IfNone(coded);
-        return new Picture.Point(shown, jpeg.Encoding.Decode);
-    }
 
     private Fin<UInt128> Lowering(GraphItem item)
         => item switch {
@@ -398,25 +385,26 @@ internal sealed class PictureGraph {
             Picture.Generated { Field: ProceduralField.Surface { Glass: GlassSurface.Raindrops } drops } generated => Sampled(generated, _ => drops, 3),
             Picture.Generated { Field: ProceduralField.Particles motes } generated =>
                 Sampled(generated, _ => motes, motes.Shutter > 0d ? 3 : 2),
+            Picture.Generated { Field: CodedFrame coded } generated =>
+                Walked(coded.Picture).Map(read => _lowered.TryGetValue(read, out Node? given) && given.Constant).Bind(replays =>
+                    Lower(generated, Codecs.Coded(coded, generated.Extent, replays)).Map(digest => {
+                        Coded += replays ? Seq((generated, coded, digest)) : [];
+                        return digest;
+                    })),
             Picture.Generated generated => ProceduralKernels.Generated(generated).Bind(work => Lower(generated, work)),
             Picture.Convolved convolved => Optical(convolved).Match(
                 Some: optical => Scattered(optical).Bind(work => Lower(convolved, work)),
                 None: () => Lower(convolved, Work.Transform(convolved.Input, convolved, static (scope, pass, source, destination) =>
                     scope.Image(pass.Spread).Bind(spread => Filtering.Convolved(scope, spread, pass.Border, source, destination))))),
-            Picture.Composited composited => Fault.Unless(composited.Space is { White: > 0f and < float.PositiveInfinity } and (BlendingSpace.Display or BlendingSpace.Signal
-                        or BlendingSpace.SceneLinear { Grey: > 0f and < float.PositiveInfinity } or BlendingSpace.Logarithmic { Grey: > 0f and < float.PositiveInfinity, Latitude: > 1f }),
-                ImagingReason.Range, composited.Space)
-                .Bind(_ => Lower(composited, new Work.Layers(composited.Backdrop, [(PixelKernels.Composited(composited), composited.Layer)]))),
-            Picture.Masked masked => Lower(masked, ProceduralKernels.Selected(masked.Input, FieldChain.Masked(masked))),
+            Picture.Composited composited => Passes.Layers.Laid(composited).Bind(laid => Lower(composited, new Work.Layers(composited.Backdrop, [laid]))),
+            Picture.Masked masked => Selections.Plan(masked).Bind(work => Lower(masked, work)),
             Picture.Measured measured => Lower(measured, Statistics.Plan(measured)),
             Picture.Quantized owner => owner.Scheme switch {
                 QuantizationScheme.Uniform uniform => Lower(owner, Uniform(owner.Input, uniform)),
                 Posterized posterized => Lower(owner, new Work.FusedChain(owner.Input, Straight(owner.Input, [QuantizationKernels.Posterized(posterized)]))),
-                Palettized palette => Lower(owner, Work.Transform(owner.Input, (Palette: palette, Dither: QuantizationKernels.Palette(palette)),
-                    static (scope, state, source, destination) => CoreImageRendering.Palettized(scope, state.Palette, state.Dither, source, destination))),
-                QuantizationScheme.Jpeg { Generations: <= 0, Coded.IsNone: true } => Walked(owner.Input),
-                QuantizationScheme.Jpeg { Generations: 1, Coded.IsNone: true, Encoding: Transfer.Linear } jpeg => Lower(owner, Jpeg(jpeg, owner.Input)),
-                QuantizationScheme.Jpeg jpeg => Walked(Compressed(owner.Input, jpeg)),
+                Palettized palette => Lower(owner, Work.Transform(owner.Input, palette, QuantizationKernels.Painted)),
+                QuantizationScheme.Jpeg { Saves.IsEmpty: true } => Walked(owner.Input),
+                QuantizationScheme.Jpeg history => Lower(owner, Work.Transform(owner.Input, history, Codecs.Saved)),
             },
             Picture.Sorted sorted => Lower(sorted, Filtering.Plan(sorted)),
             Picture.Denoised denoised => Lower(denoised, Work.Transform(denoised.Input, denoised, DenoisedPicture.Encode,
@@ -425,10 +413,10 @@ internal sealed class PictureGraph {
             Picture.Kernel kernel => Fault.Of(ImagingReason.Unsupported, kernel.Run.Kernel.Entry),
         };
 
-    private static Work Uniform(Picture input, QuantizationScheme.Uniform uniform) {
-        KernelRecord dispatch = QuantizationKernels.Uniform(uniform);
-        return dispatch.GroupBytes > 0 ? new Work.Kernel(dispatch, [input]) : new Work.FusedChain(input, Straight(input, [dispatch]));
-    }
+    private static Work Uniform(Picture input, QuantizationScheme.Uniform uniform)
+        => uniform is { Pattern: DitherPattern.Diffusion, Amount: not 0f }
+            ? Work.Transform(input, uniform, QuantizationKernels.Diffused)
+            : new Work.FusedChain(input, Straight(input, [QuantizationKernels.Uniform(uniform)]));
 
     private Fin<UInt128> Sampled(Picture.Generated pass, Func<Matrix3x2, ProceduralField> field, int spacing = 1, double period = 1d) {
         PixelExtent extent = pass.Extent;

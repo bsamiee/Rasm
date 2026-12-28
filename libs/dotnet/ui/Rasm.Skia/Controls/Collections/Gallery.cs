@@ -14,7 +14,7 @@ namespace Rasm.Skia.Controls.Collections;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T> Rows, Arrangement.Gallery Layout) where T : notnull {
-    private sealed record Placed(OutlineRow<CollectionItem<T>> Row, int Line, int Column, CellSpan Span, int Band) {
+    private sealed record Placed(OutlineRow<CollectionItem<T>> Row, int Line, int Column, TrackSpan Span, int Band) {
         internal int End => Line + Span.Rows;
     }
 
@@ -23,7 +23,7 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
         internal bool Fixed { get; init; }
         internal bool Captioned { get; init; } = true;
 
-        internal SKSize Covered(CellSpan span) => new(Extent(Width, span.Columns), span.Rows is 1 ? HeightOf(span.Columns) : Extent(HeightOf(1), span.Rows));
+        internal SKSize Covered(TrackSpan span) => new(Extent(Width, span.Columns), span.Rows is 1 ? HeightOf(span.Columns) : Extent(HeightOf(1), span.Rows));
 
         internal float Extent(float size, int count) => count * size + (count - 1) * Gap;
     }
@@ -110,8 +110,8 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
         Tracks tracks = new(toSeq(Enumerable.Repeat(columns.Track, columns.Count)));
         bool leads = Collection.Span.IsNone && Layout.FillOdd && columns.Count >= 2 && (int.IsOddInteger(rows.Count) || !Collection.Asked.Terms.IsEmpty);
         return (Collection.Span.IsNone && !leads
-            ? toSeq(rows.AsEnumerable().Chunk(columns.Count)).Map((line, at) => toSeq(line).Map((row, column) => new Placed(row, at, column, new CellSpan(1, 1), at)).Strict())
-            : toSeq(Packed(rows.Map((row, at) => (row, Collection.Span.Map(span => span(row.Item.Item)).IfNone(() => new CellSpan(leads && at is 0 ? 2 : 1, 1)))), columns.Count)
+            ? toSeq(rows.AsEnumerable().Chunk(columns.Count)).Map((line, at) => toSeq(line).Map((row, column) => new Placed(row, at, column, new TrackSpan(1, 1), at)).Strict())
+            : toSeq(Packed(rows.Map((row, at) => (row, Collection.Span.Map(span => span(row.Item.Item)).IfNone(() => new TrackSpan(leads && at is 0 ? 2 : 1, 1)))), columns.Count)
                 .GroupAdjacent(static cell => cell.Band, static (_, cells) => toSeq(cells).Strict())))
             .Map(cells => {
                 Seq<(Placed Cell, SKSize Size)> sized = cells.Map(cell => (Cell: cell, Size: columns.Covered(cell.Span))).Strict();
@@ -129,14 +129,14 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
             });
         return (last.IsEmpty ? full : full.Add(last)).Map((line, at) => {
             float height = float.Max(1f, float.Min(tallest, Extents.WithoutGaps(room, columns.Gap, line.Count) / line.Sum(static cell => cell.Share)));
-            return new Band(line.Map((cell, column) => (new Placed(cell.Row, at, column, new CellSpan(1, 1), at), new SKSize(cell.Share * height, height))).Strict(),
+            return new Band(line.Map((cell, column) => (new Placed(cell.Row, at, column, new TrackSpan(1, 1), at), new SKSize(cell.Share * height, height))).Strict(),
                 new Tracks(line.Map<Sizing>(cell => new Sizing.Fixed(new StyleLength(cell.Share * height)))), height, Fixed: true);
         }).Strict();
     }
 
-    private static Seq<Placed> Packed(Seq<(OutlineRow<CollectionItem<T>> Row, CellSpan Span)> items, int count)
+    private static Seq<Placed> Packed(Seq<(OutlineRow<CollectionItem<T>> Row, TrackSpan Span)> items, int count)
         => items.Fold((Free: HashMap<int, int>(), Line: 0, Column: 0, Band: 0, End: 0, Cells: Seq<Placed>()), (state, entry) => {
-            CellSpan span = new(int.Clamp(entry.Span.Columns, 1, count), int.Max(1, entry.Span.Rows));
+            TrackSpan span = new(int.Clamp(entry.Span.Columns, 1, count), int.Max(1, entry.Span.Rows));
             int last = count - span.Columns;
             (int line, int column) = state.Column <= last && Available(state.Column) <= state.Line
                 ? (state.Line, state.Column)

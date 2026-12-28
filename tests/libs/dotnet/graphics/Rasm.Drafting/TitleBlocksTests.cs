@@ -1,6 +1,6 @@
-using Rasm.Drafting.Issues;
-using CsCheck;
 using NodaTime;
+using Rasm.Drafting.Annotation;
+using Rasm.Drafting.Sheets;
 using Rasm.Testing;
 using Xunit;
 
@@ -12,88 +12,100 @@ public sealed class TitleBlocksTests {
 
     // --- [REVISIONS]
 
-    [Fact]
-    public void RevisionLettersCarryPastTheLastPermittedLetterWithoutReusingAnEarlierIssue()
-        => Assert.All(Seq<(RevisionAlphabet Alphabet, string Letters)>(
-            (RevisionAlphabet.Asme, "abcdefghjklmnprtuvwy"), (RevisionAlphabet.Iso, "abcdefghjklmnpqrstuvwxyz")), static row => {
-                Gen.Int[0, row.Letters.Length - 2].Sample(index => {
-                    string previous = $"{row.Letters[index]}{row.Letters[^1]}";
-                    RevisionIndex issue = RevisionIndex.FromLetters(row.Alphabet, previous).ThrowIfFail();
-
-                    Assert.Equal((index + 2) * row.Letters.Length, issue.Ordinal);
-                    Assert.Equal($"{char.ToUpperInvariant(row.Letters[index + 1])}A", issue.Next().ThrowIfFail().ToString());
-                });
-            });
+    [Theory]
+    [InlineData("Y", "AA")]
+    [InlineData("AY", "BA")]
+    [InlineData("H", "J")]
+    [InlineData("R", "T")]
+    [InlineData("W", "Y")]
+    public void AsmeRevisionLettersSkipTheSixItOmitsAndCarryAfterY(string held, string next)
+        => Assert.Equal(next, RevisionIndex.Read(RevisionScheme.AsmeY14, held).ThrowIfFail().Next().ThrowIfFail().ToString());
 
     [Fact]
-    public void AFullThreeLetterRevisionCannotWrapBackToTheFirstIssue()
-        => Assert.Equal(20 + 20 * 20 + 20 * 20 * 20 + 1, RevisionIndex.FromLetters(RevisionAlphabet.Asme, "YYY").ThrowIfFail().Next()
-            .RequireFailure().Single<DraftingReason.RevisionOrdinal>().Ordinal);
+    public void AsmeRevisionsEndAtTwoLetters()
+        => _ = Expect.FailedReason(RevisionIndex.Read(RevisionScheme.AsmeY14, "YY").ThrowIfFail().Next(), DraftingReason.Range);
 
     [Fact]
-    public void RevisionIndicesSupportOrderingSteppingAndBoundaryGuards() {
-        RevisionIndex first = RevisionIndex.First(RevisionAlphabet.Iso).ThrowIfFail();
-        RevisionIndex third = first.Advance(2).ThrowIfFail();
+    public void APreliminaryRevisionIsDraftedSharedAndThenPublished() {
+        RevisionIndex draft = RevisionIndex.Read(RevisionScheme.Preliminary, "P01.02").ThrowIfFail();
+        RevisionIndex shared = draft.Next().ThrowIfFail();
 
-        Assert.Equal("A", first.ToString());
-        Assert.Equal("C", third.ToString());
-        Assert.True(first < third);
-        Assert.Equal(first, third.Advance(-2).ThrowIfFail());
-        Assert.Equal(0, first.Previous().RequireFailure().Single<DraftingReason.RevisionOrdinal>().Ordinal);
-        Assert.Equal(int.MaxValue, third.Advance(int.MaxValue).RequireFailure().Single<DraftingReason.RevisionOrdinal>().Ordinal);
+        Assert.Equal("P01.03", draft.NextDraft().ThrowIfFail().ToString());
+        Assert.Equal("P01", shared.ToString());
+        Assert.Equal("P02.01", shared.NextDraft().ThrowIfFail().ToString());
+        Assert.Equal("C01", shared.NextStage().ThrowIfFail().ToString());
+        Assert.True(draft < shared);
+        Assert.True(shared < shared.NextStage().ThrowIfFail());
     }
+
+    [Theory]
+    [InlineData("P1")]
+    [InlineData("P00")]
+    [InlineData("P01.1")]
+    [InlineData("X01")]
+    public void AMalformedPreliminaryRevisionIsRefused(string text) => Assert.True(RevisionIndex.Read(RevisionScheme.Preliminary, text).IsFail);
 
     // --- [ISSUES]
 
     [Fact]
-    public void ARejectedIssueIdentifiesEveryMissingOrInvalidFieldAndItsCause() {
-        TitleField title = TitleField.Iso7200.Title;
-        TitleField date = TitleField.Iso7200.DateOfIssue;
-        TitleField revision = TitleField.Iso7200.RevisionIndex;
-        HashMap<TitleField, string> entries = HashMap((title, "  "), (date, "2100-02-29"), (revision, "Q"));
+    public void ARejectedIssueIdentifiesEveryMissingOrInvalidField() {
+        TitleField title = TitleField.Title;
+        TitleField date = TitleField.DateOfIssue;
+        TitleField revision = TitleField.RevisionIndex;
 
-        Seq<DraftingReason> faults = TitleBlock.Validated([title, date, revision], RevisionAlphabet.Asme, entries).RequireFailure().Failures<DraftingReason>();
+        Error refused = TitleBlock.Validated([title, date, revision], RevisionScheme.AsmeY14, HashMap((title, "  "), (date, "2100-02-29"), (revision, "Q"))).RequireFailure();
 
-        Assert.Collection(faults,
-            missing => Assert.Equal(title, Assert.IsType<DraftingReason.TitleMissing>(missing).Field),
-            invalid => {
-                Assert.Equal(date, Assert.IsType<DraftingReason.TitleInvalid>(invalid).Field);
-                Assert.Equal("2100-02-29", invalid.Inner.IfNone(Errors.None).Single<DraftingReason.IssueDate>().Text);
-            },
-            invalid => {
-                Assert.Equal(revision, Assert.IsType<DraftingReason.TitleInvalid>(invalid).Field);
-                Assert.Equal("Q", invalid.Inner.IfNone(Errors.None).Single<DraftingReason.RevisionLetters>().Letters);
-            });
+        Assert.Equal(Some(title.Name), refused.FindFault(DraftingReason.Missing).Bind(static fault => fault.SubjectAs<string>()));
+        Assert.Equal(["2100-02-29", "Q"], refused.Faults<DraftingReason>().Filter(static fault => fault.HasReason(DraftingReason.Unreadable) && fault.Inner.IsNone)
+            .Choose(static fault => fault.SubjectAs<string>()));
     }
 
     [Fact]
     public void AnUndeclaredFieldCannotDisappearSilentlyFromAnIssue()
-        => Assert.Equal(
-            [TitleField.Custom.Checker], TitleBlock.Validated([TitleField.Iso7200.DateOfIssue], RevisionAlphabet.Iso,
-                HashMap<TitleField, string>((TitleField.Iso7200.DateOfIssue, "2000-02-29"), (TitleField.Custom.Checker, "JS")))
-                .RequireFailure().Single<DraftingReason.TitleUnknown>().Fields);
+        => Assert.Equal(Some(TitleField.Checker.Name), Expect.FailedReason(TitleBlock.Validated([TitleField.DateOfIssue], RevisionScheme.Iso7200,
+            HashMap<TitleField, string>((TitleField.DateOfIssue, "2000-02-29"), (TitleField.Checker, "JS"))), DraftingReason.Undeclared).SubjectAs<string>());
 
     [Fact]
     public void BlankOptionalEntriesAreOmittedWhenAnIssueIsDated() {
-        TitleField date = TitleField.Iso7200.DateOfIssue;
-        TitleField checker = TitleField.Custom.Checker;
-        TitleBlock block = TitleBlock.Validated([date, checker], RevisionAlphabet.Iso, HashMap((date, " 2000-02-29 "), (checker, " "))).ThrowIfFail();
+        TitleField date = TitleField.DateOfIssue;
+        TitleField checker = TitleField.Checker;
 
-        Assert.Equal(HashMap<TitleField, TitleValue>((date, new LocalDate(2000, 2, 29))), block.Values);
+        Assert.Equal(HashMap((date, "2000-02-29")),
+            TitleBlock.Validated([date, checker], RevisionScheme.Iso7200, HashMap((date, " 2000-02-29 "), (checker, " "))).ThrowIfFail().Values);
     }
 
     [Fact]
-    public void NextIssueAdvancesRevisionAndDateTogether() {
-        TitleField date = TitleField.Iso7200.DateOfIssue;
-        TitleField checker = TitleField.Custom.Checker;
-        TitleBlock initial = TitleBlock.Validated([date, TitleField.Iso7200.RevisionIndex, checker], RevisionAlphabet.Iso,
+    public void EachIssueAdvancesTheRevisionAndDateAndStaysInTheHistory() {
+        TitleField date = TitleField.DateOfIssue;
+        TitleField checker = TitleField.Checker;
+        TitleBlock initial = TitleBlock.Validated([date, TitleField.RevisionIndex, checker], RevisionScheme.Iso7200,
             HashMap((date, "2026-01-15"), (checker, "AB"))).ThrowIfFail();
-        TitleBlock revA = initial.NextIssue(new LocalDate(2026, 2, 1)).ThrowIfFail();
-        TitleBlock revB = revA.NextIssue(new LocalDate(2026, 3, 1)).ThrowIfFail();
+        TitleBlock second = initial.NextIssue(new LocalDate(2026, 2, 1), "Stair widened").Bind(static block => block.NextIssue(new LocalDate(2026, 3, 1))).ThrowIfFail();
 
-        Assert.Equal(Some("A"), revA.Text(TitleField.Iso7200.RevisionIndex));
-        Assert.Equal(Some("B"), revB.Text(TitleField.Iso7200.RevisionIndex));
-        Assert.Equal(Some(new LocalDate(2026, 3, 1)), revB.IssueDate);
-        Assert.Equal(Some("AB"), revB.Text(checker));
+        Assert.Equal((Some("B"), Some(new LocalDate(2026, 3, 1)), Some("AB")), (second.Text(TitleField.RevisionIndex), second.IssueDate, second.Text(checker)));
+        Assert.Equal([("A", "Stair widened"), ("B", "")], second.History.Map(static revision => (revision.Index.ToString(), revision.Description)));
+        _ = Expect.FailedReason(second.Issue(second.History[0]), DraftingReason.Order);
+    }
+
+    // --- [FORMS]
+
+    [Fact]
+    public void ThePublishedTitleBlocksFillTheirOutlineWithoutOverlap()
+        => Assert.All(Seq(TitleBlockForm.Iso7200Compact, TitleBlockForm.Iso7200Extended, TitleBlockForm.AsmeSmall, TitleBlockForm.AsmeLarge), static form => {
+            Assert.Equal(form.Width * form.Height, form.Cells.Fold(UnitsNet.Area.Zero, static (total, cell) => total + cell.Area.Width * cell.Area.Height));
+            Assert.All(form.Cells, cell => Assert.Single(form.Cells, other => other.Area.Contains(cell.Area.Center.X, cell.Area.Center.Y)));
+        });
+
+    [Fact]
+    public void TheRevisionTableHangsFromTheUpperRightCornerAndGrowsDownward() {
+        Sheet sheet = new(SheetSize.Standard.AnsiD, SheetOrientation.Landscape);
+        StyleMetrics style = new(SheetSize.Standard.AnsiD, DrawingScale.Full);
+        Revision first = new(RevisionIndex.Read(RevisionScheme.AsmeY14, "A").ThrowIfFail(), new LocalDate(2026, 1, 15), "Bore enlarged", Zone: "B4");
+        DrawingMarks marks = sheet.RevisionTable([first], RevisionTableForm.AsmeY14(UnitsNet.Length.FromInches(4)).ThrowIfFail(), style);
+        SheetBounds space = sheet.DrawingSpace;
+
+        Assert.Equal(new SheetBounds(space.Right - UnitsNet.Length.FromInches(7.4m), space.Top - UnitsNet.Length.FromInches(0.25m), space.Right, space.Top).Outline, marks.Strokes[0].Points);
+        Assert.Equal(space.Top - UnitsNet.Length.FromInches(0.75m), marks.Strokes[marks.Strokes.Count - 1].Points[0].Y);
+        Assert.Equal(["REVISION HISTORY", "ZONE", "REV", "DESCRIPTION", "DATE", "APPROVED", "B4", "A", "Bore enlarged", "2026-01-15"], marks.Labels.Map(static label => label.Text));
     }
 }

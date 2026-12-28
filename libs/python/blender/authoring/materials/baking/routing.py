@@ -21,9 +21,8 @@ from rasm.nodes.interfaces.socket_types import base_socket
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.editing import new_group, new_node, set_group_tree
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.links import links_of, new_link
+from rasm.nodes.trees.links import links_of, new_link, socket_index
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.nodes.trees.sockets import socket_index
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.transactions import remove_on_exit
 

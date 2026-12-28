@@ -1,15 +1,16 @@
 import { ModError } from '@rasm/claude-mods/errors';
 import { Bash } from '@rasm/claude-mods/session/bash';
 import { DetachedProcesses } from '@rasm/claude-mods/session/detached-processes';
+import { Engine } from '@rasm/claude-mods/session/engine';
 import { Store } from '@rasm/claude-mods/session/store';
 import { ToolCalls } from '@rasm/claude-mods/session/tool-calls';
 import { ProcessTable } from '@rasm/process/table';
-import { Script } from '@rasm/shell/syntax/script';
+import { Tree } from '@rasm/shell/syntax/tree';
 import type { ToolCallResult } from 'claude-code';
-import { Config, ConfigProvider, Effect, HashMap, Number, Redacted, Ref, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Config, ConfigProvider, Deferred, Effect, Fiber, HashMap, Number, Option, Record, Redacted, Ref, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const shell = Bash.use((bash) => bash.shell());
 const shellOver = Effect.fnUntraced(function* (spawn: (command: ChildProcess.Command, spawner: ChildProcessSpawner.ChildProcessSpawner['Service']) => ReturnType<ChildProcessSpawner.ChildProcessSpawner['Service']['spawn']>) {
@@ -22,6 +23,10 @@ const shellOver = Effect.fnUntraced(function* (spawn: (command: ChildProcess.Com
     return yield* bash.shell();
 });
 const program = (key: string, script: string) => ({ key, name: 'build', command: ChildProcess.make('bash', ['-c', script]) });
+const reload = DetachedProcesses.make.pipe(Effect.provide(ProcessTable.layer));
+const isModError = Schema.is(ModError);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const operations = {
     Commands: Effect.succeed({
@@ -33,8 +38,12 @@ const operations = {
         argumentsOf: Effect.fnUntraced(function* (source: string, secret: string) {
             const { command, parse } = yield* shell;
             const script = yield* parse(source);
-            const start = source.indexOf(secret);
-            const redacted = yield* command(new Script({ ...script, redacted: [{ start, end: start + secret.length, secret: Redacted.make(secret) }] }));
+            const { tree } = script;
+            const target = yield* Effect.fromOption(Array.findFirst(tree.nodes('Word'), (word) => Option.contains(Tree.literal(word), secret)));
+            const redacted = yield* Effect.flatMap(
+                script.edit((editor) => [editor.replace(target, [Redacted.make(secret)])]),
+                command,
+            );
             return { plain: (yield* command(script)).args, redacted: redacted.args.map((word) => (Redacted.isRedacted(word) ? { secret: Redacted.value(word) } : word)) };
         }),
         runIn: Effect.fnUntraced(function* (...variables: readonly string[]) {
@@ -64,23 +73,67 @@ const operations = {
             return { message, pid: yield* Ref.get(last) };
         }),
     }),
-    Programs: DetachedProcesses.useSync(({ claim, find, loadId, start, stop, wait }) => {
+    Programs: DetachedProcesses.useSync(({ claim, find, release, start, stop, wait }) => {
         const findChild = (key: string) => Effect.flatMap(find(key), Effect.fromOption);
+        const details = (child: Effect.Success<ReturnType<typeof start>>): object => ({ ...child, stdout: child.stdout, stderr: child.stderr });
         return {
-            start: (key: string, script: string) => Effect.map(start(program(key, script)), (child): object => ({ ...child, stdout: child.stdout, stderr: child.stderr })),
+            start: (key: string, script: string) => Effect.map(start(program(key, script)), details),
             startFor: Effect.fnUntraced(function* (owner: number, script: string) {
                 const [store, data] = yield* Effect.all([Store, Config.String('CLAUDE_PLUGIN_DATA')]);
-                const refusing = Store.of({ ...store, set: (key) => ModError.of({ _tag: 'Denied', event: 'store.set' }, key) });
-                const detached = yield* DetachedProcesses.make.pipe(Effect.provideService(Store, refusing), Effect.provide(ProcessTable.layer));
-                return yield* detached.start(program('worker', script)).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({ CLAUDE_PLUGIN_DATA: data, CLAUDE_PID: `${owner}` })), Effect.asVoid);
+                const deny = (key: string) => ModError.of({ _tag: 'Denied', event: 'store.set' }, key);
+                const refusing = Store.of({ ...store, set: deny, update: deny });
+                const detached = yield* Effect.provideService(reload, Store, refusing);
+                return yield* detached.start(program('denied', script)).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({ CLAUDE_PLUGIN_DATA: data, CLAUDE_PID: `${owner}` })), Effect.asVoid);
             }),
-            claim: (key: string) =>
-                findChild(key).pipe(
-                    Effect.flatMap(claim),
-                    Effect.map((child) => child.loadId === loadId),
-                ),
+            recover: Effect.fnUntraced(function* (key: string, script: string) {
+                const store = yield* Store;
+                const publishing = yield* Deferred.make<void>();
+                const pause = Effect.flatMap(Deferred.succeed(publishing, undefined), (first) => (first ? Effect.never : Effect.void));
+                const paused = Store.of({
+                    ...store,
+                    update: (entry, schema, change, backoff) =>
+                        store.get(entry, schema).pipe(
+                            Effect.tap((previous) => (Option.isSome(previous) ? pause : Effect.void)),
+                            Effect.andThen(store.update(entry, schema, change, backoff)),
+                        ),
+                });
+                const first = yield* Effect.provideService(reload, Store, paused);
+                const launch = yield* Effect.forkChild(first.start(program(key, script)));
+                yield* Effect.raceFirst(Deferred.await(publishing), Fiber.join(launch));
+                const child = yield* findChild(key);
+                yield* Fiber.interrupt(launch);
+                return details(child);
+            }),
+            claim: Effect.fnUntraced(function* (key: string) {
+                const previous = yield* findChild(key);
+                const next = yield* reload;
+                yield* next.claim(previous);
+                const stale = yield* Effect.all({ claim: Effect.flip(Effect.asVoid(claim(previous))), stop: Effect.flip(stop(previous)), release: Effect.flip(release(previous)) });
+                return { loadId: next.loadId, stale: Record.map(stale, (error) => (isModError(error) ? error.reason : error)) };
+            }),
+            replace: Effect.fnUntraced(function* (key: string, script: string) {
+                const [engine, spawner, previous] = yield* Effect.all([Engine, ChildProcessSpawner.ChildProcessSpawner, findChild(key)]);
+                const replace = engine.store.delete(`detached/${previous.session}/${key}`).pipe(Effect.andThen(start(program(key, script))), Effect.orDie);
+                const replacing = ChildProcessSpawner.make((command) => Effect.andThen(replace, spawner.spawn(command)));
+                const former = yield* DetachedProcesses.make.pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, replacing), Effect.provide(ProcessTable.layer));
+                yield* former.stop(previous);
+                return yield* Effect.map(findChild(key), details);
+            }),
+            stopWithoutSupervisor: Effect.fnUntraced(function* (key: string) {
+                const engine = yield* Engine;
+                const child = yield* findChild(key);
+                const missing = yield* Effect.provideService(reload, Engine, { ...engine, plugin: { ...engine.plugin, root: child.folder } });
+                yield* missing.stop(child);
+            }),
             stop: (key: string, seconds: number) => Effect.flatMap(findChild(key), (child) => stop(child, { forceKillAfter: `${seconds} seconds` })),
             wait: (key: string) => Effect.flatMap(findChild(key), wait),
+            interruptWait: Effect.fnUntraced(function* (key: string) {
+                const child = yield* findChild(key);
+                const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+                const interrupted = ChildProcessSpawner.make((command) => Effect.tap(spawner.spawn(command), (handle) => handle.kill({ killSignal: 'SIGKILL' })));
+                const observer = yield* Effect.provideService(reload, ChildProcessSpawner.ChildProcessSpawner, interrupted);
+                return yield* observer.wait(child);
+            }),
         };
     }),
     Calls: ToolCalls.useSync(({ track, records }) => ({

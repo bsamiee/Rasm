@@ -1,87 +1,113 @@
+using System.Drawing;
+using AppKit;
+using CoreGraphics;
+using Foundation;
+using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Painting;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Warping;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
-using Rasm.Metal.Textures;
-using static Rasm.Metal.Pictures.KernelRecord;
 
 namespace Rasm.Metal.Passes;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class Tilings {
-    private static readonly SortOrder s_byInk = SortOrder.Keyed.Validated(0, @descending: false).ThrowIfFail();
-
-    internal static Fin<Work> Encode(Tiling field, PixelExtent extent)
-        => field switch {
-            Tiling.CellMeans means => Work.Draw((Means: means, Extent: extent), extent,
-                static (scope, state, destination) => (
-                    from source in scope.Image(state.Means.Input)
-                    from size in IO.lift(source.Dimensions)
-                    from strip in IO.lift(PixelExtent.Validated(state.Extent.Width, size.Height))
-                    from rows in scope.Scratch(strip)
-                    from across in scope.Dispatch(new KernelRecord(ShaderFunction.CellMeans), rows, [source])
-                    from averaged in scope.Dispatch(new KernelRecord(ShaderFunction.CellMeans), destination, [rows])
-                    select averaged).Bracket()),
-            Tiling.MosaicCells mosaic =>
-                from means in Tiling.CellMeans.Fit(mosaic.Input, extent, mosaic.Cell, mosaic.Cell)
-                select (Work)new Work.Kernel(
-                    KernelRecord.Of(mosaic.Finish()).Called(ShaderFunction.MosaicCells),
-                    [mosaic.Input, means, ColorKernels.Table(mosaic.Encoding, mosaic.GroutColor)]),
-            Tiling.MosaicSites mosaic => Sites(mosaic, extent),
-            Tiling.GlyphTiles tiles =>
-                from aspect in tiles.Aspect.Match(
-                    Some: static ratio => ratio,
-                    None: () => GlyphFonts.Open(tiles.Atlas.Font, 1).Map(static font => {
-                        using AppKit.NSFont face = font;
-                        return (float)(face.MaximumAdvancement.Width / (face.Ascender - face.Descender + face.Leading));
-                    }))
-                from means in Tiling.CellMeans.Fit(tiles.Input, extent, tiles.Atlas.Cell * aspect, tiles.Atlas.Cell)
-                let atlas = new Picture.Generated(tiles.Atlas.Extent, tiles.Atlas)
-                from atlasMeans in Tiling.CellMeans.Fit(atlas, atlas.Extent, tiles.Atlas.Side, tiles.Atlas.Side)
-                from ranks in PixelExtent.Validated(tiles.Atlas.Elements.Count, 1)
-                let alignment = PixelKernel.Of(new Glyph_alignment {
-                    luminance = tiles.Encoding.Gamut.Luminance, follow = tiles.FollowEdges,
-                }).Drawn(means.Extent, [means])
-                select (Work)Dispatch(
-                    bind => new Glyph_tiles {
-                        luminance = tiles.Encoding.Gamut.Luminance,
-                        coloring = tiles.Coloring.Map(input: Glyph_coloring_code.input, text: Glyph_coloring_code.text, perCell: Glyph_coloring_code.per_cell),
-                        saturation = tiles.Saturation, jitter = tiles.Jitter, side = (uint)tiles.Atlas.Side,
-                        seed = tiles.Seed.Parameters(), alignment = tiles.FollowEdges > 0f ? bind(alignment) : default,
-                    },
-                    [
-                        tiles.Input, atlas, means, new Picture.Sorted(Kernel(ShaderFunction.GlyphInks).Drawn(ranks, atlasMeans), s_byInk),
-                        ColorKernels.Table(tiles.Encoding, tiles.Text, tiles.Background),
-                    ]),
-            Tiling.Glyphs glyphs => Fault.Unless(extent == glyphs.Extent, MetalReason.Mismatch, (extent, glyphs.Extent))
-                .Map(_ => Work.Draw(glyphs, glyphs.Extent, CoreImageRendering.Glyphs)),
-        };
-
-    private static Fin<Work> Sites(Tiling.MosaicSites mosaic, PixelExtent extent) {
-        Mosaic_sites parameters = new() {
-            pitch = mosaic.Pitch, cells = mosaic.Sites.Parameters(), seed = mosaic.Seed.Parameters(),
-            finish = mosaic.Finish(),
-        };
-        return (mosaic.Sites switch {
-            NoiseBasis.Voronoi { Noise: { Smoothness: 0f, Octaves.Detail: 0f } sites }
-                when mosaic.Pitch >= 1f && sites.Dimensions == NoiseDimensions.Two && sites.Feature == VoronoiFeature.F1 => SiteMeans(sites),
-            NoiseBasis.Perlin or NoiseBasis.Voronoi or NoiseBasis.Gabor or NoiseBasis.Magic or NoiseBasis.Wave or NoiseBasis.White or NoiseBasis.Shard =>
-                Tiling.CellMeans.Fit(mosaic.Input, extent, mosaic.Pitch, mosaic.Pitch).Map(static mean => (Picture)mean),
-        }).Map<Work>(averages => Dispatch(parameters, [mosaic.Input, averages, ColorKernels.Table(mosaic.Encoding, mosaic.GroutColor)]));
-
-        Fin<Picture> SiteMeans(VoronoiNoise sites) {
-            double reach = sites.NearestSiteReach;
-            int margin = (int)double.Ceiling(reach + sites.Randomness) + 1;
-            double finePitch = mosaic.Pitch / 4d;
-            return from grid in PixelExtent.Validated(Count(extent.Width), Count(extent.Height))
-                   from fine in Tiling.CellMeans.Fit(mosaic.Input, extent, finePitch, finePitch)
-                   select Kernel(parameters, ShaderFunction.MosaicSiteMeans).Drawn(grid, mosaic.Input, fine.Extent == extent ? mosaic.Input : fine);
-
-            int Count(int pixels) => (int)float.Ceiling(1f / (mosaic.Pitch / pixels)) + 2 * margin;
+public static class GlyphFonts {
+    public static Seq<string> Installed {
+        get {
+            using NSAutoreleasePool pool = new();
+            return toSeq(NSFontManager.SharedFontManager.AvailableFonts.Distinct(StringComparer.Ordinal).Order(StringComparer.CurrentCulture)).Strict();
         }
     }
+
+    internal static Fin<NSFont> Open(Option<string> font, NFloat size)
+        => font.Match(
+            Some: name => Optional(NSFont.FromFontName(name, size)).ToFin(Fault.Of(MetalReason.Missing, name)),
+            None: () => Optional(NSFont.MonospacedSystemFont(size, NSFontWeight.Regular)).ToFin(Fault.Of(MetalReason.Missing, nameof(NSFont.MonospacedSystemFont))));
+
+    // --- [SHEETS]
+
+    internal static IO<Unit> Drawn(CommandScope scope, Tiling.Glyphs field, MPSImage destination)
+        => IO.lift(() => Sheet(field)).Bind(sheet => scope.Drawn(Picture.Of(sheet), destination));
+
+    private static Fin<PixelFrame> Sheet(Tiling.Glyphs field)
+        => from space in Optional(CGColorSpace.CreateWithName(CGColorSpaceNames.ExtendedLinearSrgb)).ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CGColorSpaceNames.ExtendedLinearSrgb)))
+           from font in Open(field.Font, field.Side)
+           from sheet in Try.lift(() => new PixelFrame(default, field.Extent, field.Extent, new PixelContent.Values(), block => Fill(field, font, space, block))).Run()
+           select sheet;
+
+    private static unsafe void Fill(Tiling.Glyphs field, NSFont nominal, CGColorSpace space, Span<float> block) {
+        using NSAutoreleasePool pool = new();
+        using CGColorSpace colors = space;
+        using NSFont font = nominal;
+        int side = field.Side;
+        int rows = field.Extent.Height / side;
+        Seq<(Point Cell, NSAttributedString Text)> ink = toSeq(field.Elements.Index()).Filter(static held => !string.IsNullOrWhiteSpace(held.Item)).Map(held => (
+            new Point(held.Index % field.Columns, rows - 1 - held.Index / field.Columns),
+            new NSAttributedString(held.Item, new NSStringAttributes { Font = font, ForegroundColor = NSColor.White }))).Strict();
+        double scale = side / ink.Map(static held => held.Text.GetSize()).Fold(1d, static (most, size) => double.Max(most, double.Max(size.Width, size.Height)));
+        block.Clear();
+        fixed (float* texels = block) {
+            using CGBitmapContext context = new(
+                (nint)texels, field.Extent.Width, field.Extent.Height, 8 * sizeof(float), 4 * sizeof(float) * field.Extent.Width, colors,
+                CGBitmapFlags.PremultipliedLast | CGBitmapFlags.FloatComponents | CGBitmapFlags.ByteOrder32Little);
+            NSGraphicsContext.GlobalSaveGraphicsState();
+            NSGraphicsContext.CurrentContext = NSGraphicsContext.FromCGContext(context, initialFlippedState: false);
+            ignore(ink.Iter(held => {
+                CGSize size = held.Text.GetSize();
+                context.SaveState();
+                context.ClipToRect(new CGRect(held.Cell.X * side, held.Cell.Y * side, side, side));
+                context.TranslateCTM((NFloat)(held.Cell.X * side + Margin(size.Width)), (NFloat)(held.Cell.Y * side + Margin(size.Height)));
+                context.ScaleCTM((NFloat)scale, (NFloat)scale);
+                held.Text.DrawAtPoint(CGPoint.Empty);
+                context.RestoreState();
+            }));
+            NSGraphicsContext.GlobalRestoreGraphicsState();
+        }
+
+        double Margin(double length) => double.Round((side - scale * length) / 2d, MidpointRounding.ToEven);
+    }
+}
+
+internal static class Tilings {
+    internal static Fin<Work> Encode(Tiling field, PixelExtent extent)
+        => field switch {
+            Tiling.Laid laid => Work.Draw((Field: laid, Extent: extent), extent, static (scope, state, shown) => Laid(scope, state.Field, state.Extent, shown).Bracket()),
+            Tiling.Typeset page => Proportion(page).Map(aspect => Work.Draw((Field: page, Extent: extent, Aspect: aspect), extent,
+                static (scope, state, shown) => Typeset(scope, state.Field, state.Extent, state.Aspect, shown).Bracket())),
+            Tiling.Glyphs glyphs => Fault.Unless(extent == glyphs.Extent, MetalReason.Mismatch, (extent, glyphs.Extent)).Map(_ => Work.Draw(glyphs, glyphs.Extent, GlyphFonts.Drawn)),
+        };
+
+    private static IO<Unit> Laid(CommandScope scope, Tiling.Laid laid, PixelExtent extent, MPSImage shown)
+        => from picture in scope.Image(laid.Input)
+           from detail in laid.Detail.Traverse(scope.Image).As()
+           from glasses in laid.Glasses.Traverse(scope.Image).As()
+           from borders in laid.Borders.Traverse(scope.Image).As()
+           from drawn in scope.Record(nameof(Planners.imaging_mosaic_plan),
+               _ => laid.Mosaic.Parameters(working: laid.Working, cuts_seed: laid.Cuts.Parameters(), setting_seed: laid.Faces.Parameters(),
+                   texels: default, numbers: 0u, origin: default, whole: default), extent,
+               ((uint)imaging_mosaic_role.shown, shown), [
+                   ((uint)imaging_mosaic_role.picture, picture), ((uint)imaging_mosaic_role.detail, detail),
+                   ((uint)imaging_mosaic_role.glasses, glasses), ((uint)imaging_mosaic_role.borders, borders),
+               ])
+           select drawn;
+
+    private static IO<Unit> Typeset(CommandScope scope, Tiling.Typeset page, PixelExtent extent, float aspect, MPSImage shown)
+        => from picture in scope.Image(page.Input)
+           from sheet in scope.Image(new Picture.Generated(page.Sheet.Extent, page.Sheet))
+           from drawn in scope.Record(nameof(Planners.imaging_glyph_plan),
+               _ => page.Page.Parameters(working: page.Working, luminance: page.Working.Luminance, side: (uint)page.Sheet.Side, count: (uint)page.Sheet.Elements.Count,
+                   seed: page.Seed.Parameters(), origin: default, whole: default) with { aspect = aspect }, extent,
+               ((uint)imaging_glyph_role.shown, shown), [((uint)imaging_glyph_role.picture, picture), ((uint)imaging_glyph_role.sheet, sheet)])
+           select drawn;
+
+    private static Fin<float> Proportion(Tiling.Typeset page)
+        => page.Page.FontSpacing
+            ? GlyphFonts.Open(page.Sheet.Font, 1).Map(static font => {
+                using AppKit.NSFont face = font;
+                return (float)(face.MaximumAdvancement.Width / (face.Ascender - face.Descender + face.Leading));
+            })
+            : page.Page.Aspect;
 }

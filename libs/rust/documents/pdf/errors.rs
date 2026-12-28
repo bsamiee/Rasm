@@ -59,7 +59,7 @@ impl Subject {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display, derive_more::Error)]
 pub enum Refusal {
     #[display("raster fails to decode")]
     Decode,
@@ -79,9 +79,15 @@ pub enum Refusal {
     Usage,
 }
 
+impl Refusal {
+    pub(crate) fn named(self, name: impl Into<Arc<str>>) -> PdfError { PdfError::Named { name: name.into(), refusal: self } }
+}
+
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum PdfError {
+    #[error(transparent)]
+    Allocation(#[from] std::collections::TryReserveError),
     #[error(transparent)]
     Structure(#[from] lopdf::Error),
     #[error(transparent)]
@@ -122,7 +128,9 @@ pub enum PdfError {
     #[error(transparent)]
     Miter(#[from] rasm_drawing::strokes::MiterLimitError),
     #[error(transparent)]
-    Width(#[from] InvalidNumber),
+    Number(#[from] InvalidNumber),
+    #[error(transparent)]
+    Dashes(#[from] rasm_drawing::strokes::DashesError),
     #[error(transparent)]
     Svg(#[from] usvg::Error),
     #[error(transparent)]
@@ -171,19 +179,25 @@ pub enum PdfError {
     OutputIntentConflict { sheet: usize },
     #[error("an overlay needs at least one page pair")]
     NoPagePairs,
-    #[error("invalid document parts: {0}")]
-    Parts(&'static str),
+    #[error("review anchors must advance in both revisions, encountered pages {pages:?}")]
+    AnchorOrder { pages: [usize; 2] },
+    #[error(transparent)]
+    Parts(#[from] crate::prepress::parts::PartError),
     #[error("invalid processing-step colorant name {0:?}")]
     ProcessingColorant(Vec<u8>),
     #[error("PDF viewports require PDF 1.6, while authoring selected {}", .0.as_str())]
     ViewportVersion(krilla::configure::PdfVersion),
     #[error("rectilinear measurement cannot represent transform {0:?}")]
     MeasureGeometry(Affine),
-    #[error("rectilinear measurement requires a rectangular viewport, found a boundary within {0:?}")]
-    MeasureBoundary(Rect),
+    #[error("viewport {bounds:?} is not orthogonal at segment {segment:?}")]
+    MeasureBoundary { bounds: Rect, segment: Option<usize> },
+    #[error("dimension annotation {annotation:?} has {operands} coordinate operands")]
+    MeasurePath { annotation: ObjectId, operands: usize },
+    #[error("invalid number format or measurement factor {0:?}")]
+    MeasureFactor(crate::measurement::rectilinear::Factor),
     #[cfg(feature = "geospatial")]
     #[error("cannot project map control coordinates for PDF 2.0")]
-    Projection(#[source] Box<crate::measurement::geospatial::GeospatialError>),
+    Projection(#[source] Box<crate::measurement::geospatial::RegistrationError>),
     #[cfg(not(feature = "geospatial"))]
     #[error("converting projected map controls to PDF 2.0 requires the geospatial feature")]
     Projection,

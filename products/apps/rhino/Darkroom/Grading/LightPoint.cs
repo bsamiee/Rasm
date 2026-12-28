@@ -1,6 +1,5 @@
 using System.Globalization;
 using Darkroom.Grading.Masks;
-using Darkroom.Lighting;
 using Darkroom.Looks;
 using Darkroom.Pictures;
 using MathNet.Numerics;
@@ -81,7 +80,7 @@ internal static class LightPoint {
         s_haze) with { Name = nameof(Haze) };
 
     public static Property<Workspace, Fraction> Glow { get; } = Prepared(
-        Property.Of(static (Effect effect) => effect.Mix, static (effect, mix) => effect is Effect<Bloom> { State.Strength: 0f } bloom && mix > 0f
+        Property.Of(static (Effect effect) => effect.Mix.Value, static (effect, mix) => effect is Effect<Bloom> { State.Strength: 0f } bloom && mix > 0f
             ? bloom with { Mix = mix, State = bloom.State with { Strength = Bloom.Default.Strength } }
             : effect with { Mix = mix })
             .Mapped(Fraction.Clamped, static mix => (float)mix) with { Domain = static _ => new Domain<Fraction>.Measured(Scale.Percent) },
@@ -98,7 +97,7 @@ internal static class LightPoint {
     private static Property<Workspace, TValue> Prepared<TValue>(Property<Effect, TValue> setting, Func<Effect, bool> matches, Effect basis, bool editsMix = false)
         where TValue : notnull
         => EffectChain.Setting(setting.Under<Effect>(static effect => Some(effect),
-                (_, next) => next with { On = true, Mix = next.Mix is 0f && !editsMix ? 1f : next.Mix }), basis, matches)
+                (_, next) => next with { On = true, Mix = next.Mix.Value is 0f && !editsMix ? 1f : next.Mix }), basis, matches)
             .Under<Workspace>(static workspace => Some(workspace.Stack), static (workspace, stack) => workspace with { Stack = stack }) with {
             Default = Some<Func<Workspace, Option<TValue>>>(workspace => setting.Read(LookLibrary.Basis(workspace.BaseLook, workspace.Stack.Effects.Find(matches).IfNone(basis)))),
         };
@@ -255,8 +254,8 @@ internal static class LightPoint {
 
     private static double ExposureGain(Workspace workspace)
         => workspace.Stack.Base<SceneExposure>().Map(static effect => effect is Effect<SceneExposure> { Runs: true } exposure
-            ? exposure.Mix is 1f ? exposure.State.Stops
-                : SpecialFunctions.Log1p(exposure.Mix * SpecialFunctions.Expm1(exposure.State.Stops * Constants.Ln2)) / Constants.Ln2
+            ? exposure.Mix.Value is 1f ? exposure.State.Stops
+                : SpecialFunctions.Log1p(exposure.Mix.Value * SpecialFunctions.Expm1(exposure.State.Stops * Constants.Ln2)) / Constants.Ln2
             : 0d).IfNone(0d);
 
     private static Widget Reading(WidgetState<Workspace> widget, QuantityFormat format, Plane plane,
@@ -287,7 +286,7 @@ internal static class LightPoint {
     }
 
     private static Option<double> ExposureAt(Workspace workspace, double delta) {
-        double mix = workspace.Stack.Base<SceneExposure>().Map(static effect => (double)effect.Mix).Filter(static share => share > 0d).IfNone(1d);
+        double mix = workspace.Stack.Base<SceneExposure>().Map(static effect => (double)effect.Mix.Value).Filter(static share => share > 0d).IfNone(1d);
         return Some(mix is 1d ? delta : SpecialFunctions.Log1p(SpecialFunctions.Expm1(delta * Constants.Ln2) / mix) / Constants.Ln2).Filter(stops => double.IsFinite(stops)
             && (Light.Domain(workspace) is not Domain<float>.Measured measured || (stops >= measured.Scale.Low.At && stops <= measured.Scale.High.At)));
     }

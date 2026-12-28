@@ -21,5 +21,5 @@ internal static class EffectSamples {
         => kind.First with { Id = Guid.NewGuid(), State = state ?? kind.First.State };
 
     public static EffectChain Chain(params Seq<IEffect> states)
-        => EffectChain.Validated(states.Map(static state => Assert.Single(state.Placed(EffectCatalog.Standard, Guid.NewGuid()).ToSeq()))).ThrowIfFail();
+        => EffectCatalog.Standard.Chain(states).ThrowIfFail();
 }

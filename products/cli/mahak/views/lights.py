@@ -1,12 +1,13 @@
 """The lights a thing is seen in, each by its lamps, its sky and the lux it puts on the thing."""
 
-from enum import StrEnum
+import copy
 import math
-from typing import Annotated, Self
+from typing import Annotated
 
 import msgspec
 
 from rasm.records.fields import Positive, Unit
+from rasm.records.structs import FieldEnum
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -36,21 +37,21 @@ class Rig(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_
     lamps: tuple[Lamp, ...] = ()
     flag: Lamp | None = None
 
-    def mirrored(self, elevation: float, /) -> Self:
+    def mirrored(self, elevation: float, /) -> "Rig":
         """Stands the first lamp where the plane mirrors it into a camera at an elevation."""
-        return msgspec.structs.replace(self, lamps=(*(msgspec.structs.replace(lamp, elevation=elevation, azimuth=90.0) for lamp in self.lamps[:1]), *self.lamps[1:]))
+        return copy.replace(self, lamps=(*(copy.replace(lamp, elevation=elevation, azimuth=90.0) for lamp in self.lamps[:1]), *self.lamps[1:]))
 
-    def turned(self, angle: float, /) -> Self:
+    def turned(self, angle: float, /) -> "Rig":
         """Turns every lamp around the thing."""
-        return msgspec.structs.replace(self, lamps=tuple(msgspec.structs.replace(lamp, azimuth=(lamp.azimuth + angle) % 360.0) for lamp in self.lamps))
+        return copy.replace(self, lamps=tuple(copy.replace(lamp, azimuth=(lamp.azimuth + angle) % 360.0) for lamp in self.lamps))
 
-    def alike(self, other: Self, /, *, within: float = 5.0) -> bool:
+    def alike(self, other: "Rig", /, *, within: float = 5.0) -> bool:
         """Whether both rigs light a thing from the same sides, their lamps taken in order and no further apart than some degrees."""
         apart = (math.acos(min(1.0, math.sumprod(own.direction, real.direction))) for own, real in zip(self.lamps, other.lamps, strict=False))
         return len(self.lamps) == len(other.lamps) and all(angle <= math.radians(within) for angle in apart)
 
 
-class Light(StrEnum):
+class Light(FieldEnum):
     """The five lights a view is drawn in, each with its rig."""
 
     OVERCAST = "overcast", Rig(illuminance=10_000.0, sky=1.0)
@@ -67,9 +68,3 @@ class Light(StrEnum):
     TRANSMITTED = "transmitted", Rig(illuminance=2_000.0, lamps=(Lamp(elevation=-90.0, width=120.0, kelvin=5000.0),))
 
     rig: Rig
-
-    def __new__(cls, name: str, rig: Rig) -> Self:
-        """Builds a light that holds its rig."""
-        member = str.__new__(cls, name)
-        member._value_, member.rig = name, rig
-        return member

@@ -23,13 +23,12 @@ from rasm.datablocks.rna.writes import write
 from rasm.image_data.pixels import read_pixels
 from rasm.materials.baking.positions import evaluate_as_rendered, SurfaceDomain
 from rasm.materials.baking.routing import closure_inputs, field_tree
-from rasm.materials.surfaces.anisotropy import geometry_normal
 from rasm.materials.surfaces.closures import closure_openpbr
 from rasm.materials.surfaces.inputs import arithmetic, product
-from rasm.materials.surfaces.normals import tangent_normal
+from rasm.materials.surfaces.normals import geometry_normal, tangent_normal
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, vector_math, vector_rotate
 from rasm.nodes.geometry.attributes import named_attribute
-from rasm.nodes.geometry.modifiers import attach_modifier
+from rasm.nodes.geometry.evaluation import attach_modifier
 from rasm.nodes.groups.definitions import group_input
 from rasm.nodes.groups.functions import node_group
 from rasm.nodes.interfaces.socket_types import base_socket
@@ -291,7 +290,8 @@ def _flat(scope: ExitStack, material: bpy.types.Material, /) -> Outcome[bpy.type
             if isinstance(node, bpy.types.ShaderNodeOutputMaterial | bpy.types.ShaderNodeOutputAOV) and node != output:
                 tree.nodes.remove(node)
         output.target = "ALL"
-        return _private(scope, copy_id(copied.inline_shader_nodes().node_tree))
+        inlined = copied.inline_shader_nodes()
+        return _private(scope, copy_id(inlined.node_tree))
 
     with ExitStack() as working:
         return bpy_call(material, lambda: build_id(copy_id(material), opened, working)).bind(identity)

@@ -4,7 +4,7 @@ from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
 from functools import partial, reduce
 from itertools import chain, count
-from typing import Annotated, Final, get_args, Literal
+from typing import Annotated, Final, get_args, TypeIs
 
 import bpy
 from expression import Error, Ok, Option, option, Some
@@ -22,22 +22,21 @@ from rasm.materials.forming.recipes import PROCESSES
 from rasm.materials.forming.shading import shade_surface
 from rasm.materials.slots import assign_material
 from rasm.materials.surfaces.inputs import Color
-from rasm.materials.surfaces.subdivision import subdivided
-from rasm.materials.weathering.liquids import Water
-from rasm.materials.weathering.storms import storm
+from rasm.materials.surfaces.outputs import subdivided
+from rasm.materials.weathering.storms import storm, Water
 from rasm.nodes.expressions.values import Expr, Input, mix
-from rasm.nodes.geometry.modifiers import attach_modifier
+from rasm.nodes.geometry.evaluation import attach_modifier
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.groups.functions import GroupFunction, node_group
 from rasm.nodes.groups.graphs import End
 from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.interfaces.socket_types import base_socket
 from rasm.nodes.interfaces.sockets import Fixed
 from rasm.nodes.trees.editing import emptied, group_tree, new_node, set_group_tree, tree_of
 from rasm.nodes.trees.insertion import insert_group
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.links import links_of, new_link
+from rasm.nodes.trees.links import interface_sockets, links_of, new_link, socket_at
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.nodes.trees.sockets import interface_sockets, socket_at
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
@@ -63,8 +62,8 @@ class Placed(msgspec.Struct, frozen=True, kw_only=True):
     def of(cls, item: Process | GroupFunction[...], /) -> "Placed":
         """States where a process or a node function comes from, by its module and name."""
         named, module = (type(item), type(item).__module__) if isinstance(item, Process) else (item.body.__name__, item.body.__module__)
-        shape = _shape(item) if isinstance(item, Process) else None
-        return cls(source=item_key(module.rpartition(".")[2], named), shape=shape if isinstance(shape, dict) else {})
+        shape = _shape(item) if isinstance(item, Process) else {}
+        return cls(source=item_key(module.rpartition(".")[2], named), shape=shape if _named(shape) else {})
 
     @staticmethod
     def read(node: bpy.types.Node | None, /) -> "Option[Placed]":
@@ -112,7 +111,7 @@ class _Placement(msgspec.Struct, frozen=True):
 
         def shown(stock: bpy.types.Node, shading: bpy.types.Node, output: bpy.types.Node, /) -> Outcome[bpy.types.Node]:
             ends = (("surface", "Surface"), ("displacement", "Displacement"))
-            links = (combined(_socket(shading, key, side="OUTPUT"), socket_at(output.inputs, inlet)).bind(partial(new_link, self.tree)) for key, inlet in ends)
+            links = (combined(control_socket(shading, key, output=True), socket_at(output.inputs, inlet)).bind(partial(new_link, self.tree)) for key, inlet in ends)
             output.location_absolute = (shading.location_absolute.x + shading.width + GAP, shading.location_absolute.y)
             return completed((_read(self.tree, stock, shading), *links)).map(lambda _: stock)
 
@@ -147,7 +146,7 @@ class _Placement(msgspec.Struct, frozen=True):
         if composed:
             return Error(Fault.of(Reason.OUTSIDE, type(item), composed, member="values, as an expression belongs to a graph a script composes"))
         placed, values = Placed.of(item), {str(address): value for address, value in term.inputs if not isinstance(value, Expr | End)}
-        alike = (_socket(node, "seed").to_option() for node in self.tree.nodes if placed.made(node))
+        alike = (control_socket(node, "seed").to_option() for node in self.tree.nodes if placed.made(node))
         seeds = {getattr(socket, "default_value", None) for held in alike for socket in held.to_list()}
         seeded = {"seed": next(float(seed) for seed in count() if seed not in seeds)} if values.get("seed") == 0.0 else {}
 
@@ -163,6 +162,11 @@ class _Placement(msgspec.Struct, frozen=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [SHAPES]
+
+
+def _named(shape: object, /) -> TypeIs[dict[str, object]]:
+    """Whether a shape is that of a record, by the names of its fields."""
+    return isinstance(shape, dict)
 
 
 def _shape(held: object, /) -> object:
@@ -181,7 +185,7 @@ def _shape(held: object, /) -> object:
 def _reshaped[T](held: T, shape: object, annotation: object = None, /) -> T:
     """The same record in the shape a node was placed with, leaving out what it no longer has."""
     match held, shape:
-        case msgspec.Struct(), dict():
+        case msgspec.Struct(), _ if _named(shape):
             fields = ((field.name, field.type) for field in msgspec.structs.fields(held) if field.name in shape)
             return msgspec.structs.replace(held, **{name: _reshaped(getattr(held, name), shape[name], kind) for name, kind in fields})
         case tuple(), list():
@@ -261,15 +265,10 @@ def _definition(term: Expr, /) -> Outcome[NodeGroup]:
     return typed(NodeGroup, term.kind, term.content.to_optional())
 
 
-def _socket(node: bpy.types.Node, key: Identifier, /, *, side: Literal["INPUT", "OUTPUT"] = "INPUT") -> Outcome[bpy.types.NodeSocket]:
-    """Socket of a placed node by the key its definition declares."""
-    return KeyedTree.used_by(node, NAMESPACE).bind(lambda keyed: keyed.bound(node, key, side=side)).bind(partial(typed, bpy.types.NodeSocket, node))
-
-
-def control_socket(node: bpy.types.Node, control: Identifier, /) -> Outcome[bpy.types.NodeSocket]:
-    """Input of a node by the name of its field, a control inside a record by both names (`joint_recess`), or that of any other node by identifier or label."""
-    aliases = group_tree(node).map(lambda tree: KeyedTree.of(tree, NAMESPACE).sockets.inputs).default_value({})
-    return socket_at(node.inputs, control, aliases)
+def control_socket(node: bpy.types.Node, control: Identifier, /, *, output: bool = False) -> Outcome[bpy.types.NodeSocket]:
+    """Input or output of a node by the name of its field, a control inside a record by both names (`joint_recess`), or that of any other node by identifier or label."""
+    keyed = group_tree(node).map(lambda tree: KeyedTree.of(tree, NAMESPACE).sockets)
+    return socket_at(node.outputs if output else node.inputs, control, keyed.map(lambda sides: sides.outputs if output else sides.inputs).default_value({}))
 
 
 # --- [VERSIONS]
@@ -286,7 +285,7 @@ def update_processes(
         The nodes that changed.
     """
     offered = (item for group in processes.values() for start in group.values() for item in start)
-    current = {Placed.of(item).source: item for item in (*offered, shade_surface, object_value)}
+    current: dict[Identifier, Process | GroupFunction[...]] = {Placed.of(item).source: item for item in (*offered, shade_surface, object_value)}
 
     def renewed(rollback: ExitStack, node: bpy.types.Node, /) -> Outcome[tuple[bpy.types.Node, ...]]:
         match Placed.read(node):
@@ -362,8 +361,8 @@ def vary_by_object(control: bpy.types.NodeSocket, /, values: Mapping[bpy.types.O
     Returns:
         The node that reads the property.
     """
-    kinds = {"number": bpy.types.NodeSocketFloat | bpy.types.NodeSocketInt, "vector": bpy.types.NodeSocketVector, "color": bpy.types.NodeSocketColor}
-    key, node = next((key for key, kind in kinds.items() if isinstance(control, kind)), None), control.node
+    kinds = {bpy.types.NodeSocketFloat: "number", bpy.types.NodeSocketInt: "number", bpy.types.NodeSocketVector: "vector", bpy.types.NodeSocketColor: "color"}
+    key, node = kinds.get(base_socket(type(control))), control.node
     if key is None or node is None or not isinstance(tree := node.id_data, bpy.types.NodeTree):
         return Error(Fault.of(Reason.OUTSIDE, node, control, member="numbers, vectors and colors"))
     titled = node.label or group_tree(node).map(lambda held: held.name).default_value(node.name)
@@ -384,8 +383,8 @@ def vary_by_object(control: bpy.types.NodeSocket, /, values: Mapping[bpy.types.O
             source = None if link is None else link.from_socket
             if source is not None:
                 rollback.callback(new_link, tree, source, control)
-            kept = Ok(None) if source is None else _socket(reader, key).bind(partial(new_link, tree, source))
-            return kept.bind(lambda _: _socket(reader, key, side="OUTPUT")).bind(lambda outlet: new_link(tree, outlet, control))
+            kept = Ok(None) if source is None else control_socket(reader, key).bind(partial(new_link, tree, source))
+            return kept.bind(lambda _: control_socket(reader, key, output=True)).bind(lambda outlet: new_link(tree, outlet, control))
 
         held = option.of_optional(link).bind(lambda found: option.of_optional(found.from_node)).filter(lambda found: Placed.read(found) == Some(reading))
         shared = Descriptor.resolve(control, "default_value", bpy.types.Property).map(lambda descriptor: descriptor.read(control))
@@ -396,11 +395,13 @@ def vary_by_object(control: bpy.types.NodeSocket, /, values: Mapping[bpy.types.O
 def _held(rollback: ExitStack, item: bpy.types.Object, name: str, value: Value, shown: bpy.types.NodeTreeInterfaceSocket | None, /) -> Outcome[None]:
     """Stores a value on an object, under the limits, unit and description of the control it answers."""
     prior = item.get(name)
-    limits = {field: getattr(shown, native, None) for field, native in (("min", "min_value"), ("max", "max_value"), ("description", "description"), ("subtype", "subtype"))}
+    natives = (("min", "min_value"), ("max", "max_value"), ("description", "description"), ("subtype", "subtype"))
+    limits = {field: limit for field, native in natives if (limit := getattr(shown, native, None)) not in {None, "", "DEFAULT"}}
 
     def stored() -> None:
         item[name] = value
-        item.id_properties_ui(name).update(**{field: limit for field, limit in limits.items() if limit not in {None, "", "DEFAULT"}})
+        for shown_as in option.of_optional(item.id_properties_ui(name)).to_list():
+            shown_as.update(**limits)
         item.update_tag()
 
     rollback.callback(partial(item.pop, name, None) if prior is None else partial(item.__setitem__, name, prior))
@@ -426,7 +427,7 @@ def displace(receiver: bpy.types.Object, material: bpy.types.Material, spacing_m
         def spaced(tree: bpy.types.NodeTree, /) -> Outcome[object]:
             stocks = tuple(node for inner in nested((tree,)) for node in inner.nodes if Placed.of(Stock()).made(node))
             asked = stocks if spacing_m is not None or receiver.get(_SPACING) is not None else ()
-            varied = (_socket(node, "step").bind(partial(vary_by_object, values={receiver: spacing_m or 0.0}, name=_SPACING, scope=rollback)) for node in asked)
+            varied = (control_socket(node, "step").bind(partial(vary_by_object, values={receiver: spacing_m or 0.0}, name=_SPACING, scope=rollback)) for node in asked)
             return completed(varied) if stocks else Error(Fault.of(Reason.ABSENT, material, member=Stock))
 
         shown = tree_of(material).bind(spaced).bind(lambda _: write(material, {"displacement_method": method}, scope=rollback))

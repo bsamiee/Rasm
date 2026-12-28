@@ -14,6 +14,28 @@ public enum MarkLine {
     Chain,
 }
 
+public enum MarkSubject {
+    CenterDepth,
+    CenterInside,
+    CenterOutside,
+    Chain,
+    CommonCircle,
+    Difference,
+    EquilateralTriangle,
+    Focus,
+    HalfDiagonal,
+    JointAim,
+    MiddleOfSide,
+    Pin,
+    Return,
+    ReturnMidway,
+    Reversal,
+    RightTriangle,
+    Seat,
+    String,
+    TwiceRise,
+}
+
 public closed record Mark {
     public sealed record Trace(params Seq<Complex> Through) : Mark {
         [Description("Length to write where the points are not the two ends of a line")]
@@ -30,7 +52,7 @@ public closed record Mark {
 
     public sealed record Angle(Complex At, double From, double To) : Mark;
 
-    public Option<string> Caption { get; init; }
+    public Option<MarkSubject> Subject { get; init; }
     public MarkLine Line { get; init; }
     public bool Minor { get; init; }
     public bool Whole { get; init; }
@@ -39,11 +61,16 @@ public closed record Mark {
 public sealed record CompassStroke(CircularArc Arc) {
     internal const double Reach = 10d;
 
+    internal const double Snapped = 1e6;
+
     public bool Enclosing { get; init; }
     public Seq<Complex> FrontEnds { get; init; }
     public Seq<Complex> BackEnds { get; init; }
 
     public bool CenterInReach => Arc.Radius <= Reach;
+
+    [Description("Whether the stroke is a line snapped between two points, held as an arc too flat to tell from it")]
+    public bool Straight => Arc.Radius >= Snapped / 2d;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -71,9 +98,9 @@ internal static class SettingOut {
     }
 
     public static Seq<Mark> Returned(PlanarCircle circle)
-        => [new Mark.Measure(-ArchProfile.Foot, new(-ArchProfile.Foot.Real, circle.Center.Imaginary)) { Caption = "Returns", Side = 1, Whole = true }];
+        => [new Mark.Measure(-ArchProfile.Foot, new(-ArchProfile.Foot.Real, circle.Center.Imaginary)) { Subject = MarkSubject.Return, Side = 1, Whole = true }];
 
-    public static Seq<Mark> Offset(CircularArc arc, string caption) {
+    public static Seq<Mark> Offset(CircularArc arc, MarkSubject subject) {
         double foot = -ArchProfile.Foot.Real;
         double center = arc.Center.Real;
         bool near = arc.Radius <= CompassStroke.Reach;
@@ -81,7 +108,7 @@ internal static class SettingOut {
         return [
             new Mark.Trace(-reach, reach) { Line = MarkLine.Guide, Whole = true },
             .. near
-                ? Seq<Mark>(new Mark.Measure(double.Min(foot, center), reach) { Caption = caption, Side = -1, Whole = true })
+                ? Seq<Mark>(new Mark.Measure(double.Min(foot, center), reach) { Subject = subject, Side = -1, Whole = true })
                 : [],
         ];
     }
@@ -89,7 +116,7 @@ internal static class SettingOut {
     public static Seq<Mark> TurnedOver(ArchProfile profile)
         => profile.Arcs is [var haunch, var crown, ..] ? [
             new Mark.Trace(ArchProfile.Foot, crown.End) { Line = MarkLine.Guide },
-            new Mark.Point(haunch.End) { Caption = "Turns over" },
+            new Mark.Point(haunch.End) { Subject = MarkSubject.Reversal },
             new Mark.Angle(haunch.Center, double.Pi, (haunch.End - haunch.Center).Phase),
             new Mark.Trace(crown.Center, crown.End) { Line = MarkLine.Extension },
         ] : [];
@@ -101,7 +128,7 @@ internal static class SettingOut {
         Complex middle = (ArchProfile.Foot + laid) / 2d;
         return [
             new Mark.Trace(ArchProfile.Foot, crown) { Line = MarkLine.Guide },
-            new Mark.Measure(crown, laid) { Caption = "Difference" },
+            new Mark.Measure(crown, laid) { Subject = MarkSubject.Difference },
             new Mark.Trace(middle + corner, middle + corner * new Complex(1d, 1d), middle + corner * Complex.ImaginaryOne),
         ];
     }
@@ -109,12 +136,12 @@ internal static class SettingOut {
     public static Seq<Mark> FoilCircle(ArchProfile profile, Option<double> sweep = default)
         => profile.FoilCenters.Map<Mark>(centers => new Mark.Trace(Arc(centers, double.Pi,
             double.Pi - sweep.IfNone(() => centers.Center.Real is 0d ? double.Pi / 2d : double.Pi / 3d))) {
-            Line = MarkLine.Extension, Caption = "Centers on one circle", Whole = sweep.IsSome,
+            Line = MarkLine.Extension, Subject = MarkSubject.CommonCircle, Whole = sweep.IsSome,
         }).ToSeq();
 
     public static Seq<Mark> Chain(ArchProfile profile)
         => [new Mark.Trace(profile.Line.Sampled().Map(Complex.Conjugate).Strict())
-            { Line = MarkLine.Chain, Caption = "Chain", Stated = 2d * profile.Line.Length, Whole = true }];
+            { Line = MarkLine.Chain, Subject = MarkSubject.Chain, Stated = 2d * profile.Line.Length, Whole = true }];
 
     public static Seq<Mark> Strings(ArchProfile profile) {
         Complex tip = new(0d, 2d * profile.Rise);
@@ -122,8 +149,8 @@ internal static class SettingOut {
             ArchProfile.Foot + (tip - ArchProfile.Foot) * (quarter / 4d), tip + (-ArchProfile.Foot - tip) * (quarter / 4d)) { Minor = true, Whole = true })
             + Seq<Mark>(
                 new Mark.Trace(ArchProfile.Foot, tip) { Line = MarkLine.Guide },
-                new Mark.Point(tip) { Caption = "Twice the rise", Whole = true },
-                new Mark.Point(Focus(profile.Rise)) { Caption = "Focus", Whole = true });
+                new Mark.Point(tip) { Subject = MarkSubject.TwiceRise, Whole = true },
+                new Mark.Point(Focus(profile.Rise)) { Subject = MarkSubject.Focus, Whole = true });
     }
 
     public static Seq<Mark> Pins(ArchProfile profile) {
@@ -131,9 +158,64 @@ internal static class SettingOut {
         Complex held = profile.Line.At(0.4);
         return [
             new Mark.Trace(-pin, held) { Whole = true },
-            new Mark.Trace(held, pin) { Caption = "String", Stated = 2d * double.Max(0.5, profile.Rise), Whole = true },
-            new Mark.Point(-pin) { Caption = "Pin", Whole = true },
-            new Mark.Point(pin) { Caption = "Pin", Whole = true },
+            new Mark.Trace(held, pin) { Subject = MarkSubject.String, Stated = 2d * double.Max(0.5, profile.Rise), Whole = true },
+            new Mark.Point(-pin) { Subject = MarkSubject.Pin, Whole = true },
+            new Mark.Point(pin) { Subject = MarkSubject.Pin, Whole = true },
+            new Mark.Point(held) { Whole = true },
+        ];
+    }
+
+    public static Seq<Mark> Plumbed(ArchProfile profile) => [
+        new Mark.Trace(ArchProfile.Foot, -ArchProfile.Foot) { Line = MarkLine.Guide, Whole = true },
+        .. profile.Arcs is [var haunch, var shoulder, ..]
+            ? Seq<Mark>(new Mark.Angle(haunch.Center, double.Pi, (haunch.End - haunch.Center).Phase)) + Hung(shoulder, haunch.End) : [],
+    ];
+
+    public static Seq<Mark> HalfDiagonal(ArchProfile profile)
+        => Plumbed(profile).Add(new Mark.Trace(Arc(new(0.5, double.Sqrt(0.5)), double.Pi * 3d / 4d, double.Pi)) { Line = MarkLine.Extension, Subject = MarkSubject.HalfDiagonal });
+
+    public static Seq<Mark> Diameters(ArchProfile profile) => [
+        new Mark.Trace(Arc(new(Complex.Zero, 0.5), 0d, -double.Pi)) { Line = MarkLine.Extension, Whole = true },
+        .. profile.Arcs is [var haunch, var shoulder, ..] ? Seq<Mark>(
+            new Mark.Trace(haunch.End, shoulder.Center) { Line = MarkLine.Guide },
+            new Mark.Angle(haunch.Center, double.Pi, (haunch.End - haunch.Center).Phase)) : [],
+    ];
+
+    public static Seq<Mark> Quartered(ArchProfile profile)
+        => profile.Line.Arcs is [var haunch, var shoulder, .., var last] ? [
+            new Mark.Trace(ArchProfile.Foot, -ArchProfile.Foot) { Line = MarkLine.Guide, Whole = true },
+            new Mark.Trace(shoulder.End.Real, shoulder.End) { Line = MarkLine.Guide },
+            new Mark.Point(shoulder.End) { Subject = MarkSubject.Seat },
+            new Mark.Trace(shoulder.Center, haunch.End) { Line = MarkLine.Extension },
+            .. Hung(last, last.Start),
+        ] : [];
+
+    public static Seq<Mark> Spanned(ArchProfile profile) => [
+        new Mark.Trace(ArchProfile.Foot, -ArchProfile.Foot) { Line = MarkLine.Guide, Whole = true },
+        .. profile.Arcs.Head.ToSeq().Bind(static arc => Hung(arc, arc.Start)),
+    ];
+
+    private static Seq<Mark> Hung(CircularArc arc, Complex struck)
+        => arc.Radius <= CompassStroke.Reach ? [
+            new Mark.Measure(arc.Center.Real, arc.Center) { Subject = MarkSubject.CenterDepth, Side = 1 },
+            new Mark.Trace(arc.Center, struck) { Line = MarkLine.Extension },
+        ] : [];
+
+    public static Seq<Mark> RightTriangle(ArchProfile profile)
+        => profile.Arcs is [var haunch, var crown, ..] ? [
+            new Mark.Trace(haunch.Center, Complex.Zero, crown.Center) { Line = MarkLine.Guide },
+            new Mark.Trace(haunch.Center, crown.Start) {
+                Line = MarkLine.Extension, Subject = Some(MarkSubject.RightTriangle).Filter(_ => double.Abs(crown.Center.Imaginary - 0.375) <= ArchProfile.Tolerance),
+            },
+        ] : [];
+
+    public static Seq<Mark> Pegs(ArchProfile profile) {
+        double outer = OuterPeg(profile.Rise);
+        Complex held = profile.Line.At(0.5);
+        return [
+            new Mark.Trace(Complex.Zero, held, outer) { Subject = MarkSubject.String, Stated = 1d + outer, Whole = true },
+            new Mark.Point(Complex.Zero) { Subject = MarkSubject.Pin, Whole = true },
+            new Mark.Point(outer) { Subject = MarkSubject.Pin },
             new Mark.Point(held) { Whole = true },
         ];
     }
@@ -143,4 +225,6 @@ internal static class SettingOut {
     public static Complex Focus(double rise) => new(0d, rise - 1d / (16d * rise));
 
     public static Complex Pin(double rise) => Complex.Sqrt(0.25 - rise * rise);
+
+    public static double OuterPeg(double rise) => (rise - 0.5) / (1d - rise);
 }

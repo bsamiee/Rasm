@@ -55,8 +55,7 @@ private struct StoppedPeer: CustomTestStringConvertible, Sendable {
         Self(testDescription: "never ends its message", transport: { child("while :; do printf xxxxxxxxxxxxxxxx; done") }, ending: .overflow(limit: 1 << 12)),
         Self(
             testDescription: "ends its output and stays", transport: { child("trap '' TERM; echo held >&2; exec >&-; while :; do sleep 1; done") },
-            ending: .exited(.signaled(9), standardError: "held\n")),
-        Self(testDescription: "never reads its input", transport: { child("trap '' TERM; while :; do sleep 1; done") }, passing: [callLimit], ending: .timedOut(callLimit), closesTheConnection: false)
+            ending: .exited(.signaled(9), standardError: "held\n"))
     ]
 }
 
@@ -129,6 +128,28 @@ private struct Host: Sendable {
         expectNoDifference(ending, peer.closesTheConnection ? peer.ending.reason : nil)
     }
 
+    @Test func aChildThatReadsOneByteCannotHoldTheWriterPastItsDeadline() async throws {
+        let accepted = Deferred<String, Never>()
+        let script = "dd bs=1 count=1 of=/dev/null 2>/dev/null && echo accepted >&2 && exec sleep 60"
+        let child = Configuration(executable: .path("/bin/sh"), arguments: ["-c", script])
+        let transport = Transport.process(child, exitGrace: .zero) { line in accepted.resolve(line) }
+        let clock = HeldClock { duration in
+            switch duration {
+            case callLimit: _ = try await accepted.value()
+            default: try await Task.waitForCancellation()
+            }
+        }
+        let connection = Connection(to: transport, options: .init(timeout: callLimit, clock: clock))
+        async let running = Result(catching: connection.run)
+        let payload = String(repeating: "x", count: 1 << 22)
+        let refused = try await #require(throws: JSONRPCError.self) { try await connection.request(RemoteMethod<String, Int>("ask"), payload, within: timeout) }
+        let ended = await running
+        let failure = try #require(throws: JSONRPCError.self) { try ended.get() }
+        expectNoDifference(refused[case: \.timedOut], callLimit)
+        expectNoDifference(failure[case: \.timedOut], callLimit)
+        #expect(await accepted.outcome() == .success("accepted"))
+    }
+
     @Test(arguments: [(1 << 18, 1 << 10), (1 << 10, 0)]) func aChildThatNeverEndsALineOfItsErrorsStillAnswers(size: Int, limit: Int) async throws {
         let reported = Mutex<[Int]>([])
         let script = #"IFS= read -r line; head -c \#(size) /dev/zero | tr '\0' x >&2; printf '%s\n' "$line" | sed 's/"method":"[^"]*"/"result":7/'"#
@@ -197,47 +218,30 @@ private struct Host: Sendable {
 
     @Test func aPeerThatRepeatsTheIdOfARunningCallStartsItOnce() async throws {
         let transport = LineTransport()
-        let started = Atomic(0)
+        let (starts, start) = AsyncStream<String>.makeStream()
         let options = Connection<JSONRPCError>.Options(
             timeout: .seconds(5),
             handler: { method, _ throws(any Error) in
+                start.yield(method)
                 switch method {
-                case "hold":
-                    started.add(1, ordering: .relaxed)
-                    try await Task.waitForCancellation()
+                case "hold": try await Task.waitForCancellation()
                 default: return .null
                 }
             })
         let connection = Connection(to: .messages(transport.lines, write: transport.write), dialect: .standard, options: options)
         async let running: Void = connection.run()
-        [(1, "hold"), (1, "hold"), (1, "hold"), (2, "ask")].forEach { id, method in transport.input.yield(Data(#"{"jsonrpc":"2.0","id":\#(id),"method":"\#(method)"}"#.utf8)) }
+        let hold = Data(#"{"jsonrpc":"2.0","id":1,"method":"hold"}"#.utf8)
+        transport.input.yield(hold)
+        let first = try #require(await starts.first { _ in true })
+        transport.input.yield(hold)
+        transport.input.yield(Data(#"{"jsonrpc":"2.0","id":2,"method":"ask"}"#.utf8))
         let answered = try #require(await transport.written.first { _ in true })
         expectNoDifference(try JSONDecoder().decode([String: JSONValue].self, from: answered)["id"], .integer(2))
         connection.close()
         try await running
-        expectNoDifference(started.load(ordering: .relaxed), 1)
-    }
-
-    @Test func requestsGivenUpWhileThePeerReadsNothingLeaveAtMostTheirLimitBehind() async throws {
-        let released = Deferred<Void, Never>()
-        let limit = 2
-        let interrupts = Atomic(0)
-        let peer = StoppedPeer.silent { message in
-            switch String(decoding: message, as: UTF8.self).contains("Interrupt") {
-            case true:
-                interrupts.add(1, ordering: .relaxed)
-                _ = await released.outcome()
-            case false: ()
-            }
-        }
-        let connection = Connection(to: peer, options: .init(timeout: timeout, maxConcurrentCalls: limit, clock: HeldClock.passing([callLimit])))
-        async let running: Void = connection.run()
-        await (0..<16).async.forEach { _ in _ = await Result { () async throws(JSONRPCError) in try await connection.request(.sum, within: callLimit) } }
-        released.resolve()
-        try await (0..<64).async.forEach { _ in try await connection.notify(RemoteMethod<[Int], Never>("next")) }
-        connection.close()
-        try await running
-        #expect(interrupts.load(ordering: .relaxed) <= limit + 2)
+        start.finish()
+        let remaining = await Array(starts)
+        expectNoDifference([first] + remaining, ["hold", "ask"])
     }
 
     @Test func aClientThatReadsNoAnswerLosesItsConnection() async throws {
@@ -278,37 +282,33 @@ private struct Host: Sendable {
     }
 
     @Test(arguments: [true, false]) func closingWaitsForWhatIsBeingWrittenAndNoLongerThanTheTimeout(isRead: Bool) async throws {
-        let (taken, take) = AsyncStream<Void>.makeStream()
-        let closed = Deferred<Void, Never>()
-        let written = Atomic(0)
+        let taken = Deferred<Void, Never>()
+        let writable = Deferred<Void, Never>()
+        let deadline = Deferred<Void, Never>()
+        let written = Deferred<Void, Never>()
+        let expired = Deferred<Void, Never>()
         let connection = Connection(
             to: StoppedPeer.silent { _ in
-                take.yield()
-                _ = await closed.outcome()
-                switch isRead {
-                case true: ()
-                case false: try await Task.waitForCancellation()
-                }
-                try await (0..<1_000).async.forEach { _ in
-                    await Task.yield()
-                    try Task.checkCancellation()
-                }
-                written.add(1, ordering: .relaxed)
+                taken.resolve()
+                try await writable.value()
+                written.resolve()
             },
             options: .init(
                 timeout: timeout,
                 clock: HeldClock { duration in
-                    switch (duration, isRead) {
-                    case (timeout, false): _ = await closed.outcome()
+                    switch duration {
+                    case timeout:
+                        try await deadline.value()
+                        expired.resolve()
                     default: try await Task.waitForCancellation()
                     }
                 }))
         async let running: Void = connection.run()
         try await connection.notify(RemoteMethod<[Int], Never>("exit"))
-        _ = await taken.first { _ in true }
+        try await taken.value()
         connection.close()
-        closed.resolve()
+        (isRead ? writable : deadline).resolve()
         try await running
-        expectNoDifference(written.load(ordering: .relaxed), isRead ? 1 : 0)
+        expectNoDifference([written.isResolved, expired.isResolved], [isRead, !isRead])
     }
 }

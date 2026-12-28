@@ -11,8 +11,6 @@ using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia;
 using Rasm.Skia.Input;
-using Rasm.Skia.Layout;
-using Rasm.Skia.Panels;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
@@ -27,8 +25,13 @@ namespace Rasm.RhinoCommon.Widgets.Hosts;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class Paintings {
-    private sealed record Raster(View View, SolvedTheme Theme, float Width, float Scale, SKSize Size, DisplayImage.Pixels Image, Mount Mount) {
-        internal PartInput Input { get; } = new PartInput.Press(new StateEdit((_, at) => Pressed(Mount, new SKPoint((float)at.X * Size.Width, (float)at.Y * Size.Height))));
+    private sealed record Raster(View View, SolvedTheme Theme, float Width, float Scale, DisplayImage.Pixels Image, ViewRenderer Still) {
+        internal PartInput Input { get; } = new PartInput.Press(new StateEdit((_, at) => Pressed(Still, new SKPoint((float)at.X * Still.Size.Width, (float)at.Y * Still.Size.Height))));
+
+        private static IO<Unit> Pressed(ViewRenderer still, SKPoint point) {
+            InputEvent.Pointer At(EditPhase phase) => new(phase, point, PointerButton.Primary, 1);
+            return still.Send(At(EditPhase.Begin), At(EditPhase.Commit)).Work;
+        }
     }
 
     internal abstract record Asset(DisplayImage? Source) {
@@ -64,7 +67,6 @@ internal sealed class Paintings {
         });
     }
 
-    private static readonly Key s_pane = new Key.Named(nameof(Primitive.Painting));
     private readonly ConditionalWeakTable<object, Atom<HashMap<int, Raster>>> _painted = [];
 
     // --- [MOUNTING]
@@ -99,7 +101,7 @@ internal sealed class Paintings {
             WidgetPart Image(Primitive.Painting view, int index, Raster raster) {
                 WidgetPart image = part with {
                     Identity = kept.IsEmpty && index is 0 ? part.Identity : raster.Input,
-                    Primitives = [new Primitive.Image(raster.Image, view.At, view.Width, view.Width * (raster.Size.Height / raster.Size.Width))],
+                    Primitives = [new Primitive.Image(raster.Image, view.At, view.Width, view.Width * (raster.Still.Size.Height / raster.Still.Size.Width))],
                 };
                 return view.Interactive
                     ? image with { Input = raster.Input, FocusKey = part.StableTarget.Map(key => new Key.Ordinal((uint)index).Under(key)) }
@@ -133,32 +135,14 @@ internal sealed class Paintings {
                 && row.Width == width && row.Scale == scale)
             .Match(Some: IO.pure, None: () => Drawn().Bracket());
 
-        Stage StageAt(float height) {
-            SKRect area = SKRect.Create(width, height);
-            return new Stage(area, scale) { Panel = Some((UnitPoint.Start, area)) };
-        }
-
         IO<Raster> Drawn()
             => from valid in IO.lift(Fault.Unless(width > 0f && float.IsFinite(width), RhinoReason.OutOfRange, width))
-               from opened in IO.lift(Mount.Over(StageAt(width), theme, theme.Host.Fonts)
-                   .Show([new PaneContent(s_pane, new Place.Panel(), Tier.Body, painting.View) { Width = Sizing.Fill }], NodaTime.Duration.Zero))
-               let height = opened.Next.Preferred(s_pane, new SKSize(width, 0f)).Map(static size => size.Height).Filter(static high => high > 0f).IfNone(width)
-               let mounted = opened.Next.Measured(StageAt(height), theme, NodaTime.Duration.Zero)
-               from pane in IO.lift(mounted.Next.Panes.Head.ToFin(Fault.Of(RhinoReason.Missing, painting.View)))
-               let size = pane.Frame.Size
-               from texture in use(new Composition(size, (pane.Painting, SKRect.Create(size), pane.Opacity))
-                   .Image(new SKImageInfo(0, 0, SKColorType.Bgra8888, SKAlphaType.Premul), scale))
+               from still in IO.lift(painting.View.Renderer(theme, new SKSize(width, float.PositiveInfinity)))
+               from texture in use(still.Image(new SKImageInfo(0, 0, SKColorType.Bgra8888, SKAlphaType.Premul), scale))
                from image in IO.lift(() => DisplayImage.Pixels.Of(texture))
-               let raster = new Raster(painting.View, theme, width, scale, size, image, mounted.Next)
+               let raster = new Raster(painting.View, theme, width, scale, image, still)
                from saved in cached.SwapIO(held => held.AddOrUpdate(index, raster))
                select raster;
-    }
-
-    private static IO<Unit> Pressed(Mount mount, SKPoint point) {
-        InputEvent.Pointer At(EditPhase phase) => new(phase, point, PointerButton.Primary, 1);
-        (Mount pressed, Dispatch begun) = mount.Receive(s_pane, At(EditPhase.Begin), NodaTime.Duration.Zero);
-        (_, Dispatch ended) = pressed.Receive(s_pane, At(EditPhase.Commit), NodaTime.Duration.Zero);
-        return begun.Combine(ended).Effects.Fold(unitIO, static (prior, next) => prior >> next);
     }
 
     // --- [RASTERS]

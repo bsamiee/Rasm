@@ -31,8 +31,9 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeSources)effects/volumes/froxels.h;$(NativeSources)effects/water/surface.h" MethodClassName="EffectTypes" Access="Public" />
-        <BindingHeader Include="$(NativeSources)simulation/**/*.h" LibraryPath="$(InterfaceLibrary)" Access="Public"
-            Using="Rasm.Imaging.Skies;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
+        <InterfaceHeader Include="$(NativeSources)simulation/**/*.h" />
+        <BindingHeader Include="$(NativeSources)effects/volumes/froxels.h;$(NativeSources)effects/water/surface.h" MethodClassName="EffectTypes" Access="Public" Using="Rasm.Imaging.Shading" Plans="exclude" />
+        <BindingHeader Include="$(NativeSources)simulation/**/*.h;$(NativeSources)shading/fields/lowering.h" LibraryPath="$(InterfaceLibrary)" Access="Public"
+            Using="Rasm.Imaging;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
     </ItemGroup>
 </Project>

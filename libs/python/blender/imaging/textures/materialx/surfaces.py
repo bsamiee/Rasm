@@ -10,8 +10,7 @@ import msgspec
 
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import data_library, length_units
-from rasm.textures.materialx.graph import component_count
-from rasm.textures.materialx.networks import Network, Operand
+from rasm.textures.materialx.networks import component_count, Network, Operand
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

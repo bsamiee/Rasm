@@ -1,14 +1,16 @@
-"""Finds the nodes on screen and draws the thumbnails they lack."""
+"""Thumbnails the nodes on screen lack, drawn once and kept in GPU memory and on disk under a hash of what they were drawn from."""
 
 from collections import Counter
 from collections.abc import Hashable, Mapping
+from contextlib import nullcontext
 from functools import cache, partial
 from itertools import chain
 import os
 from pathlib import Path
+from typing import Final, Self
 
 import bpy
-from expression import Ok, Option, option, Some, try_downcast
+from expression import Error, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
@@ -19,29 +21,30 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.overlays import RedrawSignal
+from rasm.addons.drawing.textures import TextureCache
+from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.rectangles import Rect
 from rasm.addons.screens.areas import EditorArea, view_rect
 from rasm.addons.theme import Metrics
+from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.color.management import display_view, working_space
+from rasm.image_data.color import display_view, working_space
 from rasm.nodes.groups.graphs import Graph
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile, read_file
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.files import remove_file
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.iterables import grouped
-from rasm.render.node_previews.cache import Cell, THUMBNAILS
 from rasm.render.node_previews.rendering import lighting_for, rendered
-from rasm.render.node_previews.settings import NODE_EDITORS, NODE_PREVIEWS, NodePreviews
-from rasm.render.node_previews.targets import Editor, PreviewTarget, RenderKind, targets
-from rasm.render.previews.fingerprints import content_fingerprint
-from rasm.render.previews.lighting import PreviewLighting
-from rasm.render.previews.pending import PreviewJob, PreviewPriority
+from rasm.render.node_previews.targets import Editor, NODE_EDITORS, NODE_PREVIEWS, NodePreviews, PreviewTarget, RenderKind, targets
+from rasm.render.previews.fingerprints import content_fingerprint, REVISIONS
+from rasm.render.previews.queue import PreviewJob, PreviewPriority
 from rasm.render.previews.readback import Readback
-from rasm.render.previews.revisions import REVISIONS
 from rasm.render.previews.scene import PreviewScene
+from rasm.render.previews.studio import PreviewLighting
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -79,6 +82,64 @@ class Thumbnail(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     world: Graph
     view: DisplayView
 
+
+class Cell(msgspec.Struct, frozen=True, kw_only=True):
+    """Thumbnail drawn beside a node, with the name of the output it shows."""
+
+    node: str
+    key: Hashable
+    label: str
+
+
+class ThumbnailCache:
+    """Pictures of one registration, what each editor on screen shows, and the content every target was last read with."""
+
+    __slots__ = ("cells", "contents", "environments", "folder", "textures")
+
+    def __init__(self, folder: Path) -> None:
+        """Starts with the files an earlier session left in the folder."""
+        self.folder = folder
+        self.textures: TextureCache[Option[float]] = TextureCache()
+        self.cells: dict[Editor, tuple[Cell, ...]] = {}
+        self.contents: dict[PreviewTarget, tuple[int, Hashable]] = {}
+        self.environments: dict[IdReference[bpy.types.Image], Option[ContentHash]] = {}
+
+    def reset(self) -> Self:
+        """Drops what named blocks of the previous file, keeping every picture."""
+        self.cells, self.contents, self.environments = {}, {}, {}
+        return self
+
+    def environment(self, image: bpy.types.Image) -> Outcome[Option[ContentHash]]:
+        """Hashes a studio light image once per file."""
+        handle = IdReference.of(image)
+        match self.environments.get(handle):
+            case None:
+                return content_fingerprint(image).map(lambda key: self.environments.setdefault(handle, key))
+            case key:
+                return Ok(key)
+
+    # --- [FILES]
+
+    def path(self, key: ContentHash) -> Path:
+        """Returns the file a content hash is stored in."""
+        return self.folder / f"{key.hex()}{THUMBNAIL_SUFFIX}"
+
+    def paths(self) -> Outcome[tuple[Path, ...]]:
+        """Lists the stored files, oldest use first."""
+
+        def listed() -> tuple[Path, ...]:
+            return tuple(sorted((path for path in self.folder.iterdir() if path.suffix == THUMBNAIL_SUFFIX), key=lambda path: path.stat().st_mtime))
+
+        return catch(listed, exception=OSError)().or_else_with(lambda error: Ok(()) if isinstance(error, FileNotFoundError) else Error(Fault.of(Reason.UNREADABLE, self.folder, error)))
+
+    def trimmed(self, limit: int) -> Outcome[None]:
+        """Removes the files used longest ago past a limit."""
+        return self.paths().bind(lambda paths: accumulated(map(remove_file, paths[:-limit]))).map(lambda _: None)
+
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+THUMBNAIL_SUFFIX: Final = ".exr"
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -238,6 +299,11 @@ def draw_thumbnail(addon: Addon, preview: PreviewScene, signal: RedrawSignal, co
             return read_file(path, config).to_option().map(partial(restored, path)).default_with(drawn)
         case _:
             return drawn()
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+THUMBNAILS: Final = Resource[ThumbnailCache](made=lambda addon: nullcontext(ThumbnailCache(addon.folder / NODE_PREVIEWS.key)), renewed=ThumbnailCache.reset)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

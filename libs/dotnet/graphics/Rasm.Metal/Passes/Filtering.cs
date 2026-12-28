@@ -5,7 +5,6 @@ using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filters;
-using Rasm.Imaging.Masks;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Painting;
 using Rasm.Imaging.Pixels;
@@ -41,7 +40,7 @@ internal static class Filtering {
     internal static Work Plan(Picture.Filtered pass) {
         (Func<Target, IO<Unit>> encode, Func<PixelExtent, Fin<PixelExtent>> extent, Seq<Picture> lights) = Program(pass.Filter);
         return Work.Transform(pass.Input, (pass.Filter, lights), (scope, _, source, destination) => Apply(scope, source, destination, encode),
-            (_, source) => extent(source));
+            (_, source) => extent(source), stable: pass.Filter is not ImageFilter.Hatched { Motion.IsSome: true });
     }
 
     internal static IO<Unit> Encode(CommandScope scope, ImageFilter filter, MPSImage source, MPSImage destination)
@@ -62,9 +61,6 @@ internal static class Filtering {
                     : Separate(target, new ImageFilter.Separable([.. Enumerable.Repeat(1d / window.Width, window.Width)],
                         [.. Enumerable.Repeat(1d / window.Height, window.Height)], WrapMode.Clamp)))),
             ImageFilter.Integral integral => Pass(target => Integral(target, integral.Squares)),
-            ImageFilter.Slopes slopes => Pass(target =>
-                IO.lift(Fault.Unless(slopes.Reach > 0f && float.IsNormal(slopes.Reach), ImagingReason.Range, slopes))
-                .Bind(_ => target.Scope.Dispatch(KernelRecord.Of(new Relief_slopes { reach = slopes.Reach }), target.Destination, [target.Source]))),
             ImageFilter.AdaptiveSharpen sharpen => Pass(target =>
                 IO.lift(Fault.Unless(
                     sharpen.Amount is >= 0f and < float.PositiveInfinity && sharpen.Radius is >= 0f and < float.PositiveInfinity
@@ -85,10 +81,9 @@ internal static class Filtering {
                 static source => source.Transposed),
             ImageFilter.CumulativeSum sum => Pass(target => IO.lift(Fault.Unless(sum.Axis is 0 or 1, ImagingReason.Range, sum.Axis)).Bind(_ =>
                 Answered(target, imaging_measurement_role.sums, new imaging_running_sum { upright = (uint)sum.Axis, exclusive = sum.Exclusive.Flag }))),
-            ImageFilter.RowMinimum => Pass(static target => target.Scope.Encode(MPSImageEdgeMode.Zero, static device => new MPSImageReduceRowMin(device), target.Source, target.Destination),
-                static source => PixelExtent.Validated(2, source.Height)),
             ImageFilter.Film film => Pass(target => Films.Photographed(target, film)),
             ImageFilter.FilmGate gate => Pass(target => Films.Gated(target, gate)),
+            ImageFilter.Burned burned => Pass(target => Burns.Burned(target, burned)),
             ImageFilter.Captured captured => Pass(target => Sensors.Captured(target, captured)),
             ImageFilter.NormalScores => Pass(static target => Answered(target, imaging_measurement_role.scores)),
             ImageFilter.Bloom bloom => Pass(target => {
@@ -142,10 +137,21 @@ internal static class Filtering {
             ImageFilter.Repair repair => Pass(target => target.Read(repair.Holes).Bind(holes => Restoration.Filled(target, repair.Filling, holes))),
             ImageFilter.FringeRemoval fringes => Pass(target => Restoration.Defringed(target, fringes)),
             ImageFilter.FlickerRemoval flicker => Pass(target => Restoration.Steadied(target, flicker)),
-            ImageFilter.Foreground foreground => Pass(target => Restoration.Parted(target, foreground)),
+            ImageFilter.Foreground foreground => Pass(target => target.Read(foreground.Matte).Bind(matte =>
+                target.Scope.Record(nameof(Planners.imaging_foreground_plan), _ => new imaging_foreground {
+                    smoothness = foreground.Smoothness, edge_weight = foreground.EdgeWeight, sweeps = (uint)foreground.Sweeps,
+                }, target.Extent, ((uint)foreground.Part.Map(
+                    cutout: imaging_foreground_role.cutout, subject: imaging_foreground_role.subject, backdrop: imaging_foreground_role.backdrop), target.Destination), [
+                    ((uint)imaging_foreground_role.picture, Some(target.Source)), ((uint)imaging_foreground_role.matte, Some(matte)),
+                ]))),
             ImageFilter.KuwaharaSectors sectors => Pass(target => Sectors(target, sectors)),
             ImageFilter.EdgeResponse response => Pass(target => Respond(target, response.Operator)),
-            ImageFilter.Canny canny => Pass(target => CoreImageRendering.Canny(target, canny)),
+            ImageFilter.Canny canny => Pass(target => target.Scope.Record(nameof(Planners.imaging_edge_trace_plan), _ => new imaging_edge_trace {
+                source = new imaging_edge_source {
+                    measure = canny.Perceptual ? imaging_measure.perceived_lightness : imaging_measure.light, light = new Light_weights { rgb = new Vector3(1f / 3f) },
+                },
+                deviation = float.Max(0.5f, canny.Sigma.IfNone(1.6f)), low = canny.Low, high = canny.High, rounds = (uint)canny.HysteresisPasses.IfNone(1),
+            }, target.Extent, ((uint)imaging_edge_trace_role.edges, target.Destination), [((uint)imaging_edge_trace_role.scene, Some(target.Source))])),
             ImageFilter.Lines lines => Pass(target => Contours.Line(target, lines), lights: lines.Underlay.IsSome ? [lines.Line] : [lines.Line, lines.Under]),
             ImageFilter.CoherentLines lines => Pass(target => Inked(target, lines)),
             ImageFilter.EdgeMatte { Matte: var matte } edge => Pass(target =>
@@ -279,13 +285,12 @@ internal static class Filtering {
     private static bool Remembers(SortOrder order) => order is SortOrder.Spans and ({ Margin: > 0f } or { Hold.IsSome: true });
 
     private static unsafe IO<Unit> Spanned(CommandScope scope, SortOrder.Spans spans, PixelExtent extent, MPSImage source, MPSImage destination)
-        => from runs in IO.lift(Runs(spans))
-           from mask in spans.Within.Traverse(scope.Image).As()
+        => from mask in spans.Within.Traverse(scope.Image).As()
            from share in spans.Weight.Traverse(scope.Image).As()
            from vectors in spans.Motion.Traverse(motion => scope.Image(motion.Vectors)).As()
            from stream in Remembers(spans) ? scope.Kept(typeof(SortOrder)).Map(Some) : IO.pure(Option<GraphicsStream>.None)
            from sorted in scope.Record(nameof(Planners.imaging_sort_plan), pins => new imaging_sort {
-               spans = runs,
+               spans = Runs(spans),
                motion = pins.Of(spans.Motion.Map(static motion => new ReadOnlyMemory<motion_field>([motion.Field])).IfNone(default(ReadOnlyMemory<motion_field>))),
                hold = spans.Hold.Map(static hold => (float)hold.Time.TotalSeconds).IfNone(0f), interval = spans.Hold.Map(static hold => (float)hold.Interval.TotalSeconds).IfNone(0f),
            }, extent, ((uint)imaging_sort_role.picture, destination), [
@@ -293,27 +298,11 @@ internal static class Filtering {
            ], stream)
            select sorted;
 
-    private static Fin<Spans_parameters> Runs(SortOrder.Spans spans)
-        => Read(spans.Measure).Map(read => new Spans_parameters {
-            measure = read.Measure, stops = read.Stops.Flag, encoding = Stored(spans.Encoding), light = new Light_weights { rgb = spans.Encoding.Gamut.Luminance },
+    private static Spans_parameters Runs(SortOrder.Spans spans)
+        => new() {
+            measure = spans.Measure, stops = spans.Stops.Flag, encoding = spans.Encoding.Stored, light = new Light_weights { rgb = spans.Encoding.Gamut.Luminance },
             low = spans.Low, high = spans.High, margin = spans.Margin, descending = spans.Descending.Flag, jitter = spans.Jitter, length = (uint)spans.Length,
             raggedness = spans.Raggedness, angle = (float)spans.Heading.Radians, share = spans.Share, seed = new metal_seed_parameters { seed = spans.Seed },
-        });
-
-    private static Fin<(imaging_measure Measure, bool Stops)> Read(MaskMeasure measure)
-        => measure.Map<Option<(imaging_measure Measure, bool Stops)>>(
-            coverage: (imaging_measure.coverage, false), value: (imaging_measure.red, false), level: (imaging_measure.light, false), coveringLevel: None,
-            light: (imaging_measure.light, true), meanLight: (imaging_measure.power, true), peakLight: (imaging_measure.peak, true), channels: None,
-            hue: (imaging_measure.hue, false), saturation: (imaging_measure.saturation, false), colorfulness: (imaging_measure.colorfulness, false),
-            relativeColorfulness: (imaging_measure.relative_colorfulness, false), perceivedHue: (imaging_measure.perceived_hue, false),
-            perceivedChroma: (imaging_measure.perceived_chroma, false), perceivedLightness: (imaging_measure.perceived_lightness, false),
-            distance: (imaging_measure.distance, false), height: None, facing: None).ToFin(Fault.Of(ImagingReason.Unsupported, measure));
-
-    private static shading_color_encoding Stored(ColorEncoding encoding)
-        => new() {
-            primaries = encoding.Gamut == Gamut.DisplayP3 ? shading_color_primaries.display_p3
-                : encoding.Gamut == Gamut.Rec2020 ? shading_color_primaries.rec2020 : shading_color_primaries.rec709,
-            transfer = encoding.Transfer is Transfer.Linear ? shading_color_transfer.linear : shading_color_transfer.srgb,
         };
 
     private static unsafe IO<Unit> Answered(Target target, imaging_measurement_role role, Option<imaging_running_sum> sum = default)
@@ -393,7 +382,7 @@ internal static class Filtering {
                from pictures in Read(Structure_source.picture)
                from told in IO.lift(Fault.Unless(strokes.Count <= 1 && positions.Count <= 1 && pictures.Count <= 2, ImagingReason.Unsupported, guides.Map(static guide => guide.Kind)))
                from form in target.Scratch
-               from measured in target.Scope.Record(nameof(Planners.imaging_structure_plan), _ => new imaging_structure { deviation = (float)smoothing, faint = 0.01f }, target.Extent,
+               from measured in target.Scope.Record(nameof(Planners.imaging_structure_plan), _ => new imaging_structure { deviation = (float)smoothing, faint = MediaTypes.imaging_structure_faint }, target.Extent,
                    ((uint)imaging_structure_role.form, form), [
                        ((uint)imaging_structure_role.strokes, strokes.Head), ((uint)imaging_structure_role.positions, positions.Head),
                        ((uint)imaging_structure_role.normals, pictures.Count is 2 ? pictures.Head : None),
@@ -419,40 +408,33 @@ internal static class Filtering {
                 select inked).Bracket();
     }
 
-    private static IO<Unit> Guide(Target target, ImageFilter.Guided guided) {
-        bool colored = guided.Color > 0f;
-        int reduction = guided.Downsample.IfNone(guided.Radius switch { >= 16 => 4, >= 8 => 2, _ => 1 });
-        (int moments, int lines) = (guided.Scalar, colored) switch { (true, true) => (4, 1), (true, false) => (2, 1), (false, true) => (7, 4), (false, false) => (3, 2) };
-        KernelRecord record = KernelRecord.Of(new Imaging_guided {
-            guide = new Guide_measure { light = new Light_weights { rgb = guided.Working.Luminance }, color = guided.Color, black = guided.Black },
-            tolerance = guided.Tolerance * guided.Tolerance, radius = (uint)((guided.Radius - 1) / int.Max(reduction, 1) + 1),
-        });
-        return (from valid in IO.lift(Fault.Unless(
-                    guided.Radius > 0 && reduction > 0 && guided.Tolerance is > 0f and < float.PositiveInfinity && guided.Tolerance * guided.Tolerance > 0f
-                        && guided.Color is >= 0f and < float.PositiveInfinity && guided.Black is >= 0f and < float.PositiveInfinity, ImagingReason.Range, guided))
-                from guide in target.Scope.Image(guided.Guide)
-                from weights in guided.Weights.Traverse(target.Read).As()
-                from grid in IO.lift(PixelExtent.Validated((target.Extent.Width - 1) / reduction + 1, (target.Extent.Height - 1) / reduction + 1))
-                from held in target.Scope.Scratch(grid, 4 * moments)
-                from prepared in target.Scope.Dispatch(Kernel(ShaderFunction.ImagingGuidedMoments) with { Grid = KernelGrid.Threads(grid.Width, grid.Height) }, held, [Some(target.Source), Some(guide), weights])
-                from across in Averaged(grid, held, moments, down: false)
-                from fitted in Averaged(grid, across, lines, down: true, fits: true)
-                from smoothed in Averaged(grid, fitted, lines, down: false)
-                from finished in Averaged(grid, smoothed, lines, down: true)
-                from restored in target.Dispatch(Kernel(ShaderFunction.ImagingGuided), [guide, finished])
-                select restored).Bracket();
+    private static IO<Unit> Guide(Target target, ImageFilter.Guided guided)
+        => from guide in target.Scope.Image(guided.Guide)
+           from weights in guided.Weights.Traverse(target.Read).As()
+           from smoothed in target.Scope.Record(nameof(Planners.imaging_guided_filter_plan), _ => new imaging_guided_filter {
+               guide = new Guide_measure { light = new Light_weights { rgb = guided.Working.Luminance }, color = guided.Color, black = guided.Black },
+               tolerance = guided.Tolerance, radius = (uint)guided.Radius, reduction = (uint)guided.Downsample.IfNone(0), scalar = guided.Scalar.Flag,
+           }, target.Extent, ((uint)imaging_guided_role.smoothed, target.Destination), [
+               ((uint)imaging_guided_role.picture, Some(target.Source)), ((uint)imaging_guided_role.guide, Some(guide)), ((uint)imaging_guided_role.weights, weights),
+           ])
+           select smoothed;
+}
 
-        IO<MPSTemporaryImage> Averaged(PixelExtent grid, MPSTemporaryImage prior, int written, bool down, bool fits = false)
-            => target.Scope.Chain(grid, prior, (input, output) => target.Scope.Dispatch(
-                Kernel(ShaderFunction.ImagingGuidedAverage, down, fits) with { Grid = KernelGrid.Threads(grid.Width, grid.Height) },
-                output, [input]), channels: 4 * written);
-
-        KernelRecord Kernel(ShaderFunction function, bool down = false, bool fits = false)
-            => record.Called(function) with {
-                Constants = [
-                    ((int)imaging_guided_constant.scalar, guided.Scalar.Flag), ((int)imaging_guided_constant.colored, colored.Flag),
-                    ((int)imaging_guided_constant.column, down.Flag), ((int)imaging_guided_constant.fitted, fits.Flag),
-                ],
-            };
-    }
+internal static class LocalContrast {
+    internal static unsafe IO<Unit> Toned(Target target, ImageFilter.LocalTone filter)
+        => (from given in filter.Haze.Bind(static removal => removal.Veil).Traverse(target.Read).As()
+            from toned in target.Scope.Record(nameof(Planners.imaging_local_tone_plan), pins => new Tone_by_area {
+                tone = new Local_tone {
+                    light = new Light_weights { rgb = filter.Working.Luminance }, pivot = float.Log2(filter.Pivot), contrast = filter.Contrast, lift = filter.Lift, reach = filter.Reach,
+                    detail = filter.Detail, edge = filter.Edge, noise = filter.Noise, darkest = filter.Range.Low, brightest = filter.Range.High,
+                    equalization = filter.Equalization.Map(static tiles => tiles.Parameters(tiles.Range.Low, tiles.Range.High - tiles.Range.Low)).IfNone(default(Tone_equalization)),
+                    haze = filter.Haze.Map(static removal => removal.Parameters(removal.Air.IfNone(Vector3.One))).IfNone(default(Haze)),
+                },
+                gains = pins.Of<Detail_gain>(filter.Gains.Map(static band => new Detail_gain { width = band.Width, gain = band.Gain }).ToArray()), gain_count = (nuint)filter.Gains.Count,
+                area = filter.Area, veil = filter.Haze.Bind(static removal => removal.VeilWidth).IfNone(given.IsSome ? 0f : 1f / 64f),
+                measures_air = filter.Haze.Exists(static removal => removal.Air.IsNone).Flag,
+            }, target.Extent, ((uint)local_tone_role.picture, target.Destination), [
+                ((uint)local_tone_role.scene, Some(target.Source)), ((uint)local_tone_role.veil, given),
+            ])
+            select toned).Bracket();
 }

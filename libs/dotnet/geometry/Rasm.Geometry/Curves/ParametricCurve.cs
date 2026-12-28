@@ -7,7 +7,6 @@ using MathNet.Numerics.Interpolation;
 using MathNet.Numerics.RootFinding;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Index.Strtree;
-using Rasm.Geometry.Splines;
 
 namespace Rasm.Geometry.Curves;
 

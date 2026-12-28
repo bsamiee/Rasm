@@ -103,7 +103,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
                 Option<PicturePreview> proof = Some<PicturePreview>(new PicturePreview.Layer(effect.Id,
                     formation.IsSome ? LayerProof.Enabled : LayerProof.Difference));
                 bool chosen = Room.View.Preview == proof;
-                bool emphasized = chosen || effect.Kind.Scale == EffectScale.Fine;
+                bool emphasized = chosen || effect.Kind.Fine;
                 Option<ItemPicture> image = Room.Picture.Frame.Filter(_ => missing.IsNone).Map<ItemPicture>(_ => formation.IsSome
                     ? RenderPicture.Thumbnail(Room, stack.Through(effect.Id).Bind(prefix => prefix.Applied(new EffectEdit.Replace(effect with { On = true }))))
                     : Film.Pictured(Room, effect, emphasized, light));
@@ -226,7 +226,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
                 ToneMapping.AgXView { Look: var look } => Named("AgX", look.Map(static item => StateShape.Worded(item.Key))),
                 ToneMapping.AgXFalseColor => Wording.Write(culture, "Picture.AgXFalseColor"),
                 ToneMapping.FilmicView { Look: var look } => Named("Filmic", Some(StateShape.Worded(look.Key))),
-                ToneMapping.FilmPrint { Process.Camera: var stock } => Named(Wording.Write(culture, "Picture.FilmPrint"), StateShape.Of<FilmStock>().Named(stock)),
+                ToneMapping.FilmPrint { Process.Camera.Stock: var stock } => Named(Wording.Write(culture, "Picture.FilmPrint"), Some($"{stock}")),
                 ToneMapping.AcesOutput => "ACES Output",
                 ToneMapping.AcesFitted => "ACES Fitted",
                 ToneMapping.PbrNeutral => "PBR Neutral",

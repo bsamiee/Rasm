@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
+using Rasm.Storage.Digests;
 
 namespace Rasm.Metal.Pictures;
 

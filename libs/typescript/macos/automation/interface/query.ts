@@ -13,6 +13,9 @@ const Parameterized = Schema.TaggedUnion({
         start: Schema.Natural.annotate({ description: 'Starting UTF-16 offset.' }),
         end: Schema.Natural.annotate({ description: 'Exclusive ending UTF-16 offset.' }),
     }),
+    ...Struct.Record(['lineForIndex', 'rangeForIndex'], { index: Schema.Natural.annotate({ description: 'Zero-based UTF-16 offset.' }) }),
+    rangeForLine: { line: Schema.Natural.annotate({ description: 'Zero-based line number.' }) },
+    rangeForPosition: { at: InterfaceElement.Point },
     cellForColumnAndRow: Struct.Record(['column', 'row'], Schema.Natural),
     indexForChild: { child: ElementReference },
 }).check(Schema.makeFilter((read) => !('start' in read) || read.start <= read.end || 'end must be at or after start'));

@@ -45,7 +45,7 @@ public sealed class PictureTests {
         PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
         Picture input = TextureSamples.Pass([new(0.25f, 0.5f, 1f, 1f), new(0.125f, 0.375f, 2f, 1f)], extent);
         EffectChain chain = EffectChain.Validated([
-            EffectSamples.Entry(new Levels(Black: 0.125f)) with { Mix = 0.5f },
+            EffectSamples.Entry(new PrimaryGrade(Black: 0.125f)) with { Mix = 0.5f },
             EffectSamples.Entry(new SceneExposure(1f)),
         ]).ThrowIfFail();
         EffectGraph graph = chain.Graph(new Picture.Frame(), new EffectContext(extent, Gamut.StandardRgb, DisplayDevice.Srgb), EffectFiles.Create()).Run();

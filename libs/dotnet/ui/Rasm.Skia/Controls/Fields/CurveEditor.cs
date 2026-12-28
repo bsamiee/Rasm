@@ -23,7 +23,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
     public Option<string> UpName { get; init; }
     public Option<IDistribution> Distribution { get; init; }
     public int Bins { get; init; } = 64;
-    public Seq<ResponseBlend> Blends { get; init; } = Response<double>.Blends;
+    public Seq<ResponseBlend> Blends { get; init; } = ResponseBlend.Of<double>();
     public PlotPlane.Cartesian Plane { get; init; } = PlotPlane.Cartesian.Unit;
     public Func<Response<double>, Func<double, double>> Fit { get; init; } = static response => at => response.At(at).IfNone(double.NaN);
     public Seq<Func<double, double>> References { get; init; }

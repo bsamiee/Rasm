@@ -9,7 +9,7 @@ import { Engine } from '@rasm/claude-mods/session/engine';
 import { Format } from '@rasm/intl/format';
 import { ProcessTable } from '@rasm/process/table';
 import type { AgentStatus, On, PluginOptions } from 'claude-code';
-import { Array, DateTime, Duration, Effect, FileSystem, flow, Layer, Option, Path, Predicate, Result, Schema, Stream } from 'effect';
+import { Array, DateTime, Duration, Effect, FileSystem, flow, Layer, Match, Option, Path, Predicate, Result, Schema, Stream } from 'effect';
 import { Tool, Toolkit } from 'effect/ai';
 import { ExternalCommand } from '#/hooks/external-command';
 
@@ -51,10 +51,10 @@ const follow = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: str
     const report = (state: string, end: DateTime.Utc, lines: readonly string[]) => [`${[command.label, ...Option.toArray(command.model)].join(' on ')} ${state} after ${Duration.format(DateTime.distance(child.start, end))}`, ...lines].join('\n');
     const stopAndReport = (state: string, lines: readonly string[] = []) =>
         Effect.andThen(
-            detached.kill(child, 'SIGTERM'),
+            detached.stop(child),
             Effect.map(DateTime.now, (end) => report(state, end, lines)),
         );
-    const reportExit = DetachedProcesses.Ending.$match({
+    const reportExit = Match.typeTags<Effect.Success<ReturnType<typeof detached.wait>>>()({
         Lost: () => Effect.map(DateTime.now, (end) => report('failed', end, ['failure: the run ended with no exit status'])),
         Exited: Effect.fnUntraced(function* ({ code, end }) {
             const writes = yield* command.describeWrites(child.start);
@@ -71,7 +71,7 @@ const follow = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: str
     });
     const elapsed = Effect.map(DateTime.now, (now) => DateTime.distance(child.start, now));
     const outcome = yield* Effect.raceAll([
-        detached.wait(child).pipe(Effect.retry({ while: ({ reason }) => reason._tag === 'Signaled' }), Effect.match({ onSuccess: reportExit, onFailure: ({ message }) => Effect.fail(`${command.label} as pid ${child.pid} is no longer watched: ${message}`) })),
+        detached.wait(child).pipe(Effect.retry({ while: (error) => error._tag === 'ProcessError' && error.reason._tag === 'Signaled' }), Effect.match({ onSuccess: reportExit, onFailure: ({ message }) => Effect.fail(`${command.label} as pid ${child.pid} is no longer watched: ${message}`) })),
         Effect.flatMap(elapsed, (elapsedTime) => input.timeout.pipe(Duration.subtract(elapsedTime), Duration.max(Duration.zero), Effect.sleep)).pipe(Effect.as(stopAndReport('ended at its timeout'))),
         Effect.map(ExternalCommand.awaitIdle(child.pid, input.quiet), (lines) => stopAndReport('ended idle', lines)),
     ]);

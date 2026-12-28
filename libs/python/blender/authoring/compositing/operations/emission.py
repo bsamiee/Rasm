@@ -20,7 +20,7 @@ from rasm.nodes.geometry.attributes import named_attribute
 from rasm.nodes.geometry.evaluation import evaluate_fields
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.interfaces.sockets import NodeInput, PanelToggle
-from rasm.nodes.settings.ramps import ColorRamp
+from rasm.nodes.settings.curves import ColorRamp
 from rasm.rasters.color import colorimetry
 from rasm.rasters.color.processors import rgb, Stops, WorkingSpace
 from rasm.records.faults import Outcome

@@ -1,4 +1,5 @@
-import { systemError } from '@rasm/process/system-error';
+import { systemError } from '@rasm/errors/system-error';
+import type { traceEnvironment } from '@rasm/process/trace-environment';
 import type { CoreEngineInterface, EngineInterface, HookStream, ToolCallArgs } from 'claude-code';
 import { Array, Channel, Effect, Formatter, Function, flow, Option, type PlatformError, Predicate, Record, Schema } from 'effect';
 import { ModError } from '#/errors';
@@ -12,7 +13,7 @@ const NAMES = ['argv', 'name', 'id', 'key', 'tool', 'command', 'path'] as const;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Host = Omit<CoreEngineInterface, 'clock' | 'env' | 'plugin' | 'session' | 'state' | 'tool' | 'ui'> & {
-    readonly env: Record.ReadonlyRecord<'CLAUDE_CODE_DISABLE_AUTO_MEMORY' | 'CLAUDE_CODE_SAFE_MODE', () => Promise<string | undefined>>;
+    readonly env: Record.ReadonlyRecord<keyof ReturnType<typeof traceEnvironment> | 'CLAUDE_CODE_DISABLE_AUTO_MEMORY' | 'CLAUDE_CODE_SAFE_MODE' | 'PATH', () => Promise<string | undefined>>;
     readonly session: Omit<CoreEngineInterface['session'], 'append' | 'surface'> & { readonly append: (row: Parameters<CoreEngineInterface['session']['append']>[0] & { readonly message: { readonly name?: never; readonly data?: never } }) => ReturnType<CoreEngineInterface['session']['append']> };
     readonly tool: Omit<CoreEngineInterface['tool'], 'call'>;
     readonly ui: Omit<CoreEngineInterface['ui'], 'render' | 'resolve'>;
@@ -30,6 +31,8 @@ type Event = readonly [noun: string, method: string];
 type Failure<E> = (cause: unknown, event: Event, first: unknown) => E;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [CALLS]
 
 function lift<I>(calls: { readonly [N in keyof I]: { readonly [K in keyof I[N]]: I[N][K] extends (...args: infer A) => infer R ? (...args: A) => Cancellable<R> : never } }): <E>(run: (start: () => never, event: Event, first: unknown) => Effect.Effect<unknown, E> | Channel.Channel<unknown, E, unknown>) => {
     readonly [N in keyof I]: { readonly [K in keyof I[N]]: Overloads<I[N][K], E> };
@@ -54,6 +57,8 @@ const refusalIn = flow(
     Option.flatMapNullishOr((refusal) => Object.values(refusal).find(Predicate.isString)),
 );
 
+// --- [FAILURES]
+
 const systemFailure: Failure<PlatformError.PlatformError> = (cause, [module, method], first) => {
     const description = Error.isError(cause) && cause.message !== '' ? cause.message : Formatter.format(cause);
     const { code, refusal } = ERRNO.exec(description)?.groups ?? {};
@@ -64,6 +69,8 @@ const modFailure: Failure<ModError> = (cause, [noun, method], first) => {
     const detail = Error.isError(cause) ? DENIAL.exec(cause.message)?.groups?.['detail'] : Option.getOrUndefined(refusalIn(cause));
     return ModError.of(detail === undefined ? { _tag: 'Failed', event } : { _tag: 'Denied', event, detail }, nameIn(first) ?? event, cause);
 };
+
+// --- [RESPONSES]
 
 const ask =
     <E>(fail: Failure<E>) =>
@@ -87,6 +94,8 @@ const converse = <V>(start: () => Cancellable<Promise<V>>, event: Event, first: 
         (refusal) => modFailure(refusal, event, subject),
     );
 };
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 function makeCalls($: EngineInterface) {
     const machine = lift<Pick<Nouns<Promise<unknown>>, 'fs' | 'process'>>({
@@ -113,7 +122,7 @@ function makeCalls($: EngineInterface) {
         },
     })(ask(systemFailure));
     const resources = lift<Pick<Nouns<Promise<unknown>>, 'env' | 'mcp' | 'settings' | 'store'>>({
-        env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: () => $.env.get('CLAUDE_CODE_DISABLE_AUTO_MEMORY'), CLAUDE_CODE_SAFE_MODE: () => $.env.get('CLAUDE_CODE_SAFE_MODE') },
+        env: { BAGGAGE: () => $.env.get('BAGGAGE'), CLAUDE_CODE_DISABLE_AUTO_MEMORY: () => $.env.get('CLAUDE_CODE_DISABLE_AUTO_MEMORY'), CLAUDE_CODE_SAFE_MODE: () => $.env.get('CLAUDE_CODE_SAFE_MODE'), PATH: () => $.env.get('PATH'), TRACEPARENT: () => $.env.get('TRACEPARENT') },
         mcp: { call: (server, tool, args, options) => $.mcp.call(server, tool, args, options), connect: (server) => $.mcp.connect(server) },
         settings: { read: (args) => $.settings.read(args) },
         store: { delete: (key, options) => $.store.delete(key, options), get: (key, options) => $.store.get(key, options), keys: () => $.store.keys(), set: (key, value, options) => $.store.set(key, value, options) },

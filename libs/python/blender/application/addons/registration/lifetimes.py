@@ -31,6 +31,11 @@ class Handlers(Protocol):
         ...
 
 
+class _Named(Protocol):
+    @property
+    def __name__(self) -> str: ...
+
+
 FILE_CHANGING: tuple[Handlers, ...] = (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre)
 FILE_CHANGED: tuple[Handlers, ...] = (bpy.app.handlers.load_post, bpy.app.handlers.load_post_fail, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)
 
@@ -74,7 +79,7 @@ class EventListeners:
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def class_name(kind: type, /) -> str:
+def class_name(kind: _Named, /) -> str:
     """Return the name Blender registers an interface class under, also once Reload Scripts has registered another in its place."""
     return str(getattr_static(kind, "bl_idname", kind.__name__))
 

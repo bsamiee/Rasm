@@ -19,8 +19,8 @@ from rasm.compositing.effects.registration import SceneEffects
 from rasm.datablocks.rna.values import Value
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import add_effect
-from rasm.render.previews.objects import CameraPose
 from rasm.render.previews.scene import PreviewScene
+from rasm.render.previews.studio import CameraPose
 from rasm.testing.outcomes import settled
 
 # --- [TYPES] ----------------------------------------------------------------------------

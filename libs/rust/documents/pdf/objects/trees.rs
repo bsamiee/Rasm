@@ -1,4 +1,5 @@
-use core::{hash::Hash, iter};
+use core::hash::Hash;
+use core::iter;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hayro_syntax::object::dict::keys::{KIDS, LIMITS, NAMES, NUMS};
@@ -7,7 +8,7 @@ use lopdf::{Dictionary, Object, ObjectId, StringFormat};
 
 use super::{entry, place, resolved};
 
-// --- [TYPES] ----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
@@ -47,12 +48,7 @@ impl Slot {
         list.get_mut(self.index).ok_or(lopdf::Error::InvalidOffset(self.index)).and_then(edit)
     }
 
-    pub(crate) fn read(
-        self,
-        structure: &lopdf::Document,
-        kind: Kind,
-        root: impl FnOnce(&lopdf::Document) -> Result<&Dictionary, lopdf::Error>,
-    ) -> Result<&Object, lopdf::Error> {
+    pub(crate) fn read(self, structure: &lopdf::Document, kind: Kind, root: impl FnOnce(&lopdf::Document) -> Result<&Dictionary, lopdf::Error>) -> Result<&Object, lopdf::Error> {
         let list = match (self.leaf, self.list) {
             (_, Some(id)) => structure.get_object(id)?.as_array()?,
             (Some(id), None) => structure.get_dictionary(id)?.get(kind.key())?.as_array()?,
@@ -74,44 +70,30 @@ enum Key<'held> {
     Number(i64),
 }
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn leaves<'held>(
-    structure: &'held lopdf::Document, root: Option<&'held Object>, kind: Kind,
-) -> impl Iterator<Item = Result<Leaf<'held>, lopdf::Error>> {
+pub(crate) fn leaves<'held>(structure: &'held lopdf::Document, root: Option<&'held Object>, kind: Kind) -> impl Iterator<Item = Result<Leaf<'held>, lopdf::Error>> {
     let mut pending = root.into_iter().map(|value| (true, value)).collect::<Vec<_>>();
     let mut seen = HashSet::new();
     let mut keys = HashSet::new();
     iter::from_fn(move || {
-        pending.pop().map(|(root, object)| {
-            (!root).then(|| object.as_reference()).transpose()?;
+        pending.pop().map(|(top, object)| {
+            (!top).then(|| object.as_reference()).transpose()?;
             let (leaf, object) = structure.dereference(object)?;
             leaf.filter(|&id| !seen.insert(id)).map_or(Ok(()), |id| Err(lopdf::Error::ReferenceCycle(id)))?;
-            let (list, pairs) = match (root, object) {
-                (true, Object::Null) => (None, &[][..]),
-                (_, object) => {
-                    let node = object.as_dict()?;
-                    let (list, values) = node.as_hashmap().get(kind.key()).map(|value| structure.dereference(value)).transpose()?.unwrap_or((None, &Object::Null));
-                    let pairs = match values {
-                        Object::Null => &[],
-                        values => {
-                            let (pairs, remainder) = values.as_array()?.as_chunks::<2>();
-                            remainder.is_empty().then_some(pairs).ok_or(lopdf::Error::Parse(lopdf::ParseError::EndOfInput))?
-                        }
-                    };
-                    let children = entry(structure, node, KIDS)?.map(Object::as_array).transpose()?;
-                    pending.extend(children.into_iter().flatten().rev().map(|child| (false, child)));
-                    (list, pairs)
-                }
-            };
+            let node = (!(top && object.is_null())).then(|| object.as_dict()).transpose()?;
+            let (list, pairs) = node.map(|node| pair_list(structure, node, kind)).transpose()?.unwrap_or_default();
+            let children = node.map(|node| entry(structure, node, KIDS)).transpose()?.flatten().map(Object::as_array).transpose()?;
+            pending.extend(children.into_iter().flatten().rev().map(|child| (false, child)));
             Ok::<_, lopdf::Error>((leaf, list, pairs))
         })
-    }).flat_map(move |result| match result {
-        Ok((leaf, list, pairs)) => Either::Left(pairs.iter().enumerate().map(move |(position, [key, value])| {
-            resolved(structure, key).map(|key| Leaf { key, value, slot: Slot { leaf, list, index: 2 * position + 1 } })
-        })),
+    })
+    .flat_map(move |result| match result {
+        Ok((leaf, list, pairs)) =>
+            Either::Left(pairs.iter().enumerate().map(move |(position, [key, value])| Ok(Leaf { key: resolved(structure, key)?, value, slot: Slot { leaf, list, index: 2 * position + 1 } }))),
         Err(error) => Either::Right(iter::once(Err(error))),
-    }).map(move |leaf| {
+    })
+    .map(move |leaf| {
         let leaf = leaf?;
         let key = match kind {
             Kind::Names => Key::Name(leaf.key.as_str()?),
@@ -119,6 +101,17 @@ pub(crate) fn leaves<'held>(
         };
         keys.insert(key).then_some(leaf).ok_or_else(|| lopdf::Error::Syntax("duplicate PDF tree key".to_owned()))
     })
+}
+
+fn pair_list<'document>(structure: &'document lopdf::Document, node: &'document Dictionary, kind: Kind) -> Result<(Option<ObjectId>, &'document [[Object; 2]]), lopdf::Error> {
+    let (list, values) = node.as_hashmap().get(kind.key()).map(|value| structure.dereference(value)).transpose()?.unwrap_or((None, &Object::Null));
+    match values {
+        Object::Null => Ok((list, &[])),
+        values => {
+            let (pairs, remainder) = values.as_array()?.as_chunks::<2>();
+            remainder.is_empty().then_some((list, pairs)).ok_or(lopdf::Error::Parse(lopdf::ParseError::EndOfInput))
+        }
+    }
 }
 
 pub(crate) fn names(root: Dictionary, entries: BTreeMap<Vec<u8>, Object>) -> Option<Object> {
@@ -138,22 +131,22 @@ fn written(mut root: Dictionary, kind: Kind, values: Option<Object>) -> Dictiona
     root
 }
 
-pub(crate) fn unique<T: Clone>(name: &T, mut occupied: impl FnMut(&T) -> bool, numbered: impl Fn(&T, usize) -> T) -> Result<T, lopdf::Error> {
+pub(crate) fn unique<T>(name: &T, mut occupied: impl FnMut(&T) -> bool, numbered: impl Fn(&T, usize) -> T) -> Result<T, lopdf::Error>
+where T: Clone {
     iter::once(name.clone()).chain((2..=usize::MAX).map(|ordinal| numbered(name, ordinal))).find(|key| !occupied(key)).ok_or(lopdf::Error::ObjectIdOverflow)
 }
 
-pub(crate) fn aliases<T: Clone + Eq + Hash, V>(
-    occupied: impl IntoIterator<Item = T>, offered: impl IntoIterator<Item = (T, V)>, numbered: impl Fn(&T, usize) -> T,
-) -> impl Iterator<Item = Result<(T, V), lopdf::Error>> {
+pub(crate) fn aliases<T, V>(occupied: impl IntoIterator<Item = T>, offered: impl IntoIterator<Item = (T, V)>, numbered: impl Fn(&T, usize) -> T) -> impl Iterator<Item = Result<(T, V), lopdf::Error>>
+where T: Clone + Eq + Hash {
     let mut taken = occupied.into_iter().collect::<HashSet<_>>();
     let entries = offered.into_iter().map(|(name, value)| (taken.insert(name.clone()), name, value)).collect::<Vec<_>>();
     let mut numbers = HashMap::new();
-    entries.into_iter().map(move |(first, name, value)| match first {
-        true => Ok((name, value)),
-        false => numbers.entry(name.clone()).or_insert(2..=usize::MAX)
-            .map(|ordinal| numbered(&name, ordinal))
-            .find(|candidate| taken.insert(candidate.clone()))
-            .map(|alias| (alias, value))
-            .ok_or(lopdf::Error::ObjectIdOverflow),
+    entries.into_iter().map(move |(first, name, value)| {
+        let alias = (!first)
+            .then(|| {
+                numbers.entry(name.clone()).or_insert(2..=usize::MAX).map(|ordinal| numbered(&name, ordinal)).find(|candidate| taken.insert(candidate.clone())).ok_or(lopdf::Error::ObjectIdOverflow)
+            })
+            .transpose()?;
+        Ok((alias.unwrap_or(name), value))
     })
 }

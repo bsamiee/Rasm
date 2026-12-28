@@ -18,25 +18,21 @@ const resolutionError = (cause: unknown) => new Cause.UnknownError(cause, Error.
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const resolveVitestConfig = Effect.fnUntraced(function* ({ entry }: { readonly entry: string }) {
-    Object.assign(process.env, { NODE_ENV: process.env['NODE_ENV'] ?? 'test', TEST: 'true', VITEST: 'true' });
     const folder = dirname(entry);
+    const priorCwd = process.cwd;
+    yield* Effect.acquireRelease(
+        Effect.sync(() => Object.assign(process, { cwd: () => folder })),
+        () => Effect.sync(() => Object.assign(process, { cwd: priorCwd })),
+    );
+    Object.assign(process.env, { NODE_ENV: process.env['NODE_ENV'] ?? 'test', PWD: folder, TEST: 'true', VITEST: 'true' });
     const require: {
         (specifier: 'vite'): { readonly resolveConfig: (...args: [...Parameters<typeof Vite.resolveConfig>, patchConfig?: undefined, patchPlugins?: (plugins: Vite.Plugin[]) => void]) => ReturnType<typeof Vite.resolveConfig> };
         (specifier: 'vitest/node'): { readonly resolveConfig: typeof resolveConfig };
         (specifier: 'vitest/config'): { readonly configDefaults: typeof configDefaults };
     } = createRequire(entry);
-    const resolveVitest = Effect.tryPromise({
-        try: () =>
-            retryOnRequireEsmRace(() =>
-                require('vitest/node').resolveConfig(
-                    { config: entry, configLoader: 'native', watch: false },
-                    { logLevel: 'silent', plugins: [{ name: 'config-root', enforce: 'pre', config: { order: 'pre', handler: (config) => ({ root: resolve(folder, config.root ?? '.'), ...(config.test?.root !== undefined && { test: { root: resolve(folder, config.test.root) } }) }) } }] },
-                ),
-            ),
-        catch: resolutionError,
-    }).pipe(
+    const resolveVitest = Effect.tryPromise({ try: () => retryOnRequireEsmRace(() => require('vitest/node').resolveConfig({ config: entry, configLoader: 'native', watch: false }, { logLevel: 'silent' })), catch: resolutionError }).pipe(
         Effect.map((vitestConfig) => {
-            const { root, attachmentsDir, outputFile, reporters, forceRerunTriggers, projects, resolvedProjects } = vitestConfig.test;
+            const { root, attachmentsDir, outputFile, reporters, forceRerunTriggers, fsModuleCachePath, projects, resolvedProjects } = vitestConfig.test;
             const ownProjects = resolvedProjects.filter(({ inline, viteConfig: { configFile } }) => inline === true || configFile === undefined || normalizePath(configFile) === normalizePath(entry));
             const parents = new Map(ownProjects.flatMap(({ hidden, viteConfig, projectConfig }) => (hidden === true ? [[viteConfig, projectConfig.name] as const] : [])));
             const outputFiles: Record.ReadonlyRecord<string, unknown> = Predicate.isObject(outputFile) ? outputFile : {};
@@ -44,13 +40,7 @@ const resolveVitestConfig = Effect.fnUntraced(function* ({ entry }: { readonly e
                 loaded: vitestConfig.configFileDependencies,
                 suite: {
                     attachmentsDir,
-                    cacheDirs: Array.dedupe(
-                        [
-                            vitestConfig.cacheDir,
-                            ...Array.fromNullishOr(vitestConfig.test.fsModuleCachePath).map((dir) => resolve(root, dir)),
-                            ...ownProjects.flatMap(({ viteConfig, projectConfig }) => [viteConfig.cacheDir, ...Array.fromNullishOr(projectConfig.fsModuleCachePath).map((dir) => resolve(projectConfig.root, dir))]),
-                        ].filter(Predicate.isString),
-                    ),
+                    cacheDirs: [vitestConfig.cacheDir, fsModuleCachePath, ...ownProjects.flatMap(({ viteConfig, projectConfig }) => [viteConfig.cacheDir, projectConfig.fsModuleCachePath])].filter(Predicate.isTruthy),
                     seedFlag: Object.hasOwn(vitestConfig.test, 'seed') ? '--seed' : '--sequence.seed',
                     reports: reporters.flatMap((reporter) => {
                         const [name, options] = Array.isArray(reporter) ? reporter : [reporter, {}];
@@ -90,14 +80,14 @@ const resolveVitestConfig = Effect.fnUntraced(function* ({ entry }: { readonly e
         ? Effect.tryPromise({
               try: () =>
                   retryOnRequireEsmRace(() =>
-                      require('vite').resolveConfig({ configFile: entry, configLoader: 'native', root: folder, logLevel: 'silent' }, 'serve', 'test', undefined, false, undefined, (plugins) => {
+                      require('vite').resolveConfig({ configFile: entry, configLoader: 'native', logLevel: 'silent' }, 'serve', 'test', undefined, false, undefined, (plugins) => {
                           plugins.splice(0, plugins.length, ...plugins.map(Struct.omit(['configResolved'])));
                       }),
                   ),
               catch: resolutionError,
           }).pipe(Effect.flatMap((plain) => (Reflect.has(plain, 'test') ? resolveVitest : Effect.succeed({ loaded: plain.configFileDependencies }))))
         : resolveVitest;
-});
+}, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

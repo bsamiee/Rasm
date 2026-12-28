@@ -8,12 +8,9 @@ import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'e
 import { PluginSession } from '#/plugin-session';
 import { organizeFiles } from '#/sample-plugin/hooks/organize-files';
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const TRANSFER = 4 * 1024 * 1024;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const { evaluate, runsAfter } = PluginSession;
 const decodeId = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.FiniteFromString }));
 const decodeText = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.String }));
@@ -23,6 +20,8 @@ const serve = <E, R>(routes: Layer.Layer<never, E, R>) => HttpRouter.serve(route
 // --- [TESTS] ---------------------------------------------------------------------------
 
 layer(Layer.merge(PluginSession.layer({ plugin: 'sample-plugin', env: { OLD: 'grey' } }), layerTest), { excludeTestServices: true })('files, programs, values and requests of a running session', (it) => {
+    // --- [FILE_SYSTEM]
+
     it.effect(
         'reads a file longer than one transfer, a character split across the two whole',
         Effect.fnUntraced(function* () {
@@ -108,7 +107,7 @@ layer(Layer.merge(PluginSession.layer({ plugin: 'sample-plugin', env: { OLD: 'gr
     );
 
     it.effect(
-        'names why the host could not read or remove a file or start a program',
+        'reports the cause of failed file reads and removals',
         Effect.fnUntraced(function* () {
             const [fs, path, { folder }] = yield* files;
             const locked = path.join(folder, 'locked');
@@ -117,18 +116,30 @@ layer(Layer.merge(PluginSession.layer({ plugin: 'sample-plugin', env: { OLD: 'gr
             yield* fs.writeFileString(plain, 'blue');
             yield* fs.writeFileString(locked, 'blue');
             yield* fs.chmod(locked, 0);
-            const reasons = yield* Effect.all([
-                evaluate('Files.stat', missing),
-                evaluate('Files.remove', missing),
-                evaluate('Files.remove', missing, { force: true }),
-                evaluate('Files.readFileString', locked),
-                evaluate('Files.readFileString', folder),
-                evaluate('Files.readDirectory', plain),
-                evaluate('Processes.run', 'no-such-program'),
-                evaluate('Processes.shell'),
-            ]);
+            const reasons = yield* Effect.all([evaluate('Files.stat', missing), evaluate('Files.remove', missing), evaluate('Files.remove', missing, { force: true }), evaluate('Files.readFileString', locked), evaluate('Files.readFileString', folder), evaluate('Files.readDirectory', plain)]);
 
-            expect(reasons).toMatchObject(['NotFound', 'NotFound', undefined, 'PermissionDenied', 'BadResource', 'BadResource', 'NotFound', 'BadArgument'].map((_tag) => (_tag === undefined ? {} : { failure: { _tag } })));
+            expect(reasons).toMatchObject(['NotFound', 'NotFound', undefined, 'PermissionDenied', 'BadResource', 'BadResource'].map((_tag) => (_tag === undefined ? {} : { failure: { _tag } })));
+        }),
+    );
+
+    // --- [PROCESSES]
+
+    it.effect(
+        'distinguishes a missing executable from a program that exits 127 with and without inherited trace variables',
+        Effect.fnUntraced(function* () {
+            const session = yield* PluginSession.make({ plugin: 'sample-plugin', env: { TRACEPARENT: 'stale', BAGGAGE: 'tenant=old' } });
+            const missing = 'no-such-program';
+            yield* Effect.forEach([evaluate, session.evaluate], (run) =>
+                Effect.gen(function* () {
+                    expect(yield* run('Processes.run', missing)).toMatchObject({ failure: { _tag: 'NotFound', pathOrDescriptor: missing } });
+                    expect(yield* run('Processes.run', 'env', '--', missing)).toStrictEqual({ failure: { _tag: 'Exited', code: 127 } });
+                }),
+            );
+
+            const variables = yield* Effect.flatMap(session.evaluate('Processes.run', 'env'), decodeText);
+
+            expect(variables.value).not.toMatch(/^(?:BAGGAGE|TRACEPARENT)=/mv);
+            expect(yield* evaluate('Processes.shell')).toMatchObject({ failure: { _tag: 'BadArgument' } });
         }),
     );
 
@@ -184,6 +195,8 @@ layer(Layer.merge(PluginSession.layer({ plugin: 'sample-plugin', env: { OLD: 'gr
         }),
     );
 
+    // --- [PERSISTENCE]
+
     it.effect(
         'keeps key-value entries apart from the values a mod stores, so clearing them leaves those',
         Effect.fnUntraced(function* () {
@@ -198,6 +211,8 @@ layer(Layer.merge(PluginSession.layer({ plugin: 'sample-plugin', env: { OLD: 'gr
         }),
     );
 
+    // --- [SCHEDULING]
+
     it.effect(
         'lets timers run during long work of few steps',
         Effect.fnUntraced(function* () {
@@ -208,6 +223,8 @@ layer(Layer.merge(PluginSession.layer({ plugin: 'sample-plugin', env: { OLD: 'gr
             expect(outcome.value).toBeGreaterThan(2);
         }),
     );
+
+    // --- [HTTP]
 
     it.effect(
         'sends whole bodies up to what one request holds, refuses the rest before they leave, and closes a request it gave up',

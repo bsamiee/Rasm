@@ -2,13 +2,14 @@ import { basename, dirname, extname, join, resolve } from 'node:path';
 import { FileLock, hashFile, hashObject } from '@nx/devkit/internal';
 import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, FileSystem, Hash, Number, Option, Predicate, Record, Schedule, Schema, Struct } from 'effect';
+import { Array, Clock, Effect, FileSystem, Hash, Number, Option, Order, Predicate, Record, Schedule, Schema, Struct } from 'effect';
 import { UserDirectories } from 'effect/persistence';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const PLACES = Number.max(1, Math.floor(NxWorkspace.availableCpus() / 2));
 const LOCK_STRIPES = 64;
+const RECENT_FIRST = Order.flip(Option.makeOrder(Order.Date));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,7 +29,6 @@ const ContentStore = Object.assign(
         const locks = join(store, 'locks');
         const blobLocks = join(store, 'blob-locks');
         const blobs = join(store, 'blobs');
-        const hashes = new Map<string, string | null>();
         yield* Effect.forEach([places, locks, blobLocks, blobs], (dir) => fs.makeDirectory(dir, { recursive: true }), { discard: true });
         const scratch = yield* fs.makeTempDirectoryScoped({ directory: store });
 
@@ -63,9 +63,18 @@ const ContentStore = Object.assign(
             });
         });
         const recall = Effect.fnUntraced(function* (folder: string) {
+            const hashes = new Map<string, string | null>();
             const records = (yield* NxWorkspace.listOptional(folder)).filter(isRecord);
-            const held = yield* Effect.forEach(records, (name) => Effect.option(Effect.map(NxWorkspace.decodeFile(Held, name, { root: folder }), (record) => ({ ...record, at: join(folder, basename(name, '.json')), reused: true }))));
-            return Array.findFirst(Array.getSomes(held), ({ files }) => Record.every(files, (hash, file) => hashes.getOrInsertComputed(file, (path) => hashFile(resolve(root, path))) === hash));
+            const found = yield* Effect.findFirstFilter(records, (name) =>
+                NxWorkspace.decodeFile(Held, name, { root: folder }).pipe(
+                    Effect.filterOrFail(({ files }) => Record.every(files, (hash, file) => hashes.getOrInsertComputed(file, (path) => hashFile(resolve(root, path))) === hash)),
+                    Effect.map((record) => ({ ...record, at: join(folder, basename(name, '.json')), reused: true })),
+                    Effect.result,
+                ),
+            );
+            const now = (yield* Clock.currentTimeMillis) / 1000;
+            yield* records.length > 1 ? Effect.forEach(Option.toArray(found), ({ at }) => fs.utimes(`${at}.json`, now, now), { discard: true }) : Effect.void;
+            return found;
         });
         const settled = (files: readonly string[], started: number) =>
             Effect.forEach(files, (file) =>
@@ -78,19 +87,16 @@ const ContentStore = Object.assign(
             ).pipe(Effect.map(Option.all));
         const evict = Effect.fnUntraced(function* (folder: string, kept: string) {
             const entries = yield* NxWorkspace.listOptional(folder);
-            const old = entries.filter((name) => isRecord(name) && join(folder, name) !== `${kept}.json`);
+            const previous = entries.filter((name) => isRecord(name) && join(folder, name) !== `${kept}.json`);
+            const records = yield* Effect.forEach(previous, (name) => Effect.map(fs.stat(join(folder, name)), ({ mtime, nlink }) => ({ name, mtime, nlink })));
+            const unpinned = records.filter(({ nlink }) => !Option.exists(nlink, (count) => count > 1n));
             yield* Effect.forEach(
-                old,
-                Effect.fnUntraced(function* (name) {
+                Array.sortWith(unpinned, Struct.get('mtime'), RECENT_FIRST).slice(1),
+                Effect.fnUntraced(function* ({ name }) {
                     const id = basename(name, '.json');
                     const at = join(folder, id);
-                    const { nlink } = yield* fs.stat(join(folder, name));
-                    yield* Option.exists(nlink, (count) => count > 1n)
-                        ? Effect.void
-                        : Effect.andThen(
-                              releaseBlob(at),
-                              Effect.forEach([at, ...entries.filter((entry) => entry.startsWith(`${id}.`)).map((entry) => join(folder, entry))], (target) => fs.remove(target, { recursive: true, force: true }), { discard: true }),
-                          );
+                    yield* releaseBlob(at);
+                    yield* Effect.forEach([at, ...entries.filter((entry) => entry.startsWith(`${id}.`)).map((entry) => join(folder, entry))], (target) => fs.remove(target, { recursive: true, force: true }), { discard: true });
                 }),
                 { discard: true },
             );

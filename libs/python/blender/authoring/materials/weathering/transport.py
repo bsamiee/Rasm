@@ -7,7 +7,7 @@ from typing import Annotated
 import bpy
 import msgspec.structs
 
-from rasm.materials.weathering.events import Contents, Crossing, Exposed, Fate, Load, Packet, Stored, ZERO
+from rasm.materials.weathering.events import Contents, Crossing, Exposed, Fate, Load, Packet, placed_normal, Stored, ZERO
 from rasm.nodes.expressions.conditions import compare, switch
 from rasm.nodes.expressions.matrices import combine_transform, invert_matrix, multiply_matrices, transform_direction
 from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, float_to_integer, Input, integer_math, math, positive, vector_math
@@ -163,21 +163,17 @@ def transport(
     frame = multiply_matrices(combine_transform(scale=positive(flow.meters_per_unit)), self_object_transform())
     inverse, determinant = invert_matrix(frame), Expr.of(bpy.types.FunctionNodeMatrixDeterminant, frame)
 
-    def turned(value: Input, source: Expr) -> Expr:
-        return transform_direction(value, source)
-
     # --- [GEOMETRY]
 
-    upright = Expr.of(bpy.types.GeometryNodeInputNormal, socket="True Normal", socket_type=bpy.types.NodeSocketVector)
-    covector = turned(upright, Expr.of(bpy.types.FunctionNodeTransposeMatrix, inverse, socket_type=bpy.types.NodeSocketMatrix))
+    covector = placed_normal(frame)
     area, normal = Expr.of(bpy.types.GeometryNodeInputMeshFaceArea) * abs(determinant) * vector_math("LENGTH", covector), vector_math("NORMALIZE", covector)
     pressure, mobility = positive(-vector_math("DOT_PRODUCT", flow.gravity, normal)), (area > 0.0) * positive(flow.permeability) / positive(flow.viscosity)
-    held = Face(area=area, normal=normal, center=turned(POSITION, frame), pressure=pressure, mobility=mobility)
+    held = Face(area=area, normal=normal, center=transform_direction(POSITION, frame), pressure=pressure, mobility=mobility)
     touched = msgspec.structs.replace(mapped(wetting, positive), affinity=clamp(wetting.affinity, -1.0, 1.0))
     mesh, (face, contact, pores, solute) = capture_attribute(geometry, "FACE", (held, touched, mapped(pores, positive), mapped(solute, positive)))
     mesh, crossing = Crossing.captured(mesh, flow.chart)
 
-    start = turned(POSITION, frame)
+    start = transform_direction(POSITION, frame)
     span = evaluate_at_index(start, "CORNER", Expr.of(bpy.types.GeometryNodeOffsetCornerInFace, INDEX, 1, socket_type=bpy.types.NodeSocketInt)) - start
     axis, length = vector_math("NORMALIZE", span), vector_math("LENGTH", span)
     outward = vector_math("NORMALIZE", vector_math("CROSS_PRODUCT", vector_math("SCALE", axis, math("SIGN", determinant)), face.normal))
@@ -219,8 +215,8 @@ def transport(
 
     def crossed(work: Expr, depth: Expr, elapsed: Expr) -> tuple[Expr, Expr, Expr]:
         """Moves the film out over each edge by the head that overcomes contact hysteresis, no face giving more than is mobile, with the depth it has there."""
-        mobile, relief = positive(math("SUBTRACT", depth, contact.pinning_depth)), depth + contact.depth
-        adhesion = math("MULTIPLY", contact.affinity, contact.depth) / relief**2.0
+        mobile, relief = positive(depth - contact.pinning_depth), depth + contact.depth
+        adhesion = contact.affinity * contact.depth / relief**2.0
         laplacian = face_corner_sum(way.coupling * (crossing.facing(depth) - depth)) / face.area
         bend, bound = capillary["Curvature"] - laplacian - adhesion, 2.0 * (capillary["Damping"] + abs(adhesion) / relief)
         heads = {"Potential": depth * face.pressure + bend * contact.surface_tension, "Slope": (face.pressure + bound * contact.surface_tension) / face.area}
@@ -261,7 +257,7 @@ def transport(
         absorbed = stock.pore_water * (1.0 - drained)
         advance = contact_time * pores.sorptivity * pores.sorptivity
         front = advance / (math("SQRT", absorbed**2.0 + advance) + absorbed)
-        room = positive(math("SUBTRACT", pores.pore_capacity, absorbed))
+        room = positive(pores.pore_capacity - absorbed)
         fill = math("MINIMUM", remaining, math("MINIMUM", room, front + room * fraction(pores.uptake_rate, contact_time)))
         solution = positive(dissolved + redissolved - net.salt + half.salt)
         to_pores = fill / remaining * math("MINIMUM", solution, remaining * solute.solubility)
@@ -275,7 +271,7 @@ def transport(
             residue=stock.residue - redissolved + (offered - dissolved) + (solution - to_pores - in_solution) + stock.pore_solute * drained,
             pore_solute=stock.pore_solute * (1.0 - drained) + to_pores,
             contact=stock.contact + contact_time,
-            direction=vector_math("NORMALIZE", turned(velocity, inverse)),
+            direction=vector_math("NORMALIZE", transform_direction(velocity, inverse)),
             velocity=vector_math("LENGTH", velocity),
             received_water=stock.received_water + 2.0 * half.water,
             received_solute=stock.received_solute + 2.0 * half.salt,

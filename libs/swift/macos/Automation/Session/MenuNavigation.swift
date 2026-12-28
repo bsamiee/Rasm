@@ -316,11 +316,12 @@ extension ApplicationSession {
         let failures = [restoring[case: \.failure], closeFailure]
         let presented = try value.mapError { $0.adding(failures) }.get()
         let shown: [ActivationState] = levels.compactMap(\.activation)
-        let raised: Bool =
+        let foreground: Result<Bool, AutomationError> =
             switch (standing, previous) {
-            case (true, .some): try ProcessSerial.frontPID == process
-            default: false
+            case (true, .some): Result { () throws(AutomationError) in try ProcessSerial.frontPID == process }
+            default: .success(false)
             }
+        let raised = foreground[case: \.success] == true
         let holding: AutomationError? =
             switch (raised, appeared, kept) {
             case (true, true, false): .frontKept(previous?.localizedName)
@@ -332,7 +333,7 @@ extension ApplicationSession {
             case nil where raised || shown.contains(.foreground): .foreground
             case nil: shown.first
             }
-        return (presented, activation, AutomationError(failures + [holding]))
+        return (presented, activation, AutomationError(failures + [foreground[case: \.failure], holding]))
     }
 
     private nonisolated func reach(

@@ -14,7 +14,8 @@ from numpy.typing import NDArray
 import pytest
 
 from rasm.rasters.files.clips import Clip, write_clips
-from rasm.testing.outcomes import settled
+from rasm.records.faults import Reason
+from rasm.testing.outcomes import refused, settled
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -96,3 +97,8 @@ def test_written_clips_give_back_every_code_at_their_exact_rate(tmp_path: pathli
         clip = settled(Clip.read(path))
         assert clip.rate == 30000 / 1001
         numpy.testing.assert_array_equal(settled(clip.frames(range(4), lambda _, codes: Ok(codes))), drawn[:, position])
+
+
+def test_a_clip_without_a_picture_is_refused(tmp_path: pathlib.Path) -> None:
+    """Nothing is written for it, so its path would name no file."""
+    refused(write_clips((tmp_path / "empty.mkv",), (128, 90), 25.0, ()), Reason.ABSENT)

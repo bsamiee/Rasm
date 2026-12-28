@@ -110,7 +110,7 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
     public static CommandDefinition Command { get; } = new("DarkroomOutput", static run =>
         from queue in ViewList.Read(run.Document)
         from capture in (Stages.Edit(new OutputEdit(queue.Output, 0), Wording.Write(LocalText.Culture, "Files.Targets"), static edit => edit.Capture)
-            with { PropertiesAt = Some(OutputEdit.Properties), Rows = [.. OutputEdit.Commands(run.Document)] }).Ask(run.Document)
+            with { Properties = OutputEdit.Properties, Rows = [.. OutputEdit.Commands(run.Document)] }).Ask(run.Document)
         from written in ViewList.Of(run.Document).Write(new Commit<ViewList>(nameof(ViewList.Output), held => held with { Output = capture }))
         select written);
 }

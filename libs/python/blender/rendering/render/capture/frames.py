@@ -16,7 +16,7 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.image_data.color.management import display_view
+from rasm.image_data.color import display_view
 from rasm.rasters.camera.lenses import Optics
 from rasm.rasters.color.processors import color_space
 from rasm.rasters.color.viewing import captured_scene_source, DisplayView
@@ -24,7 +24,7 @@ from rasm.rasters.files.images import ImageFile
 from rasm.rasters.files.multilayer import Layer, Multilayer
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
-from rasm.render.capture.color_origins import flow
+from rasm.render.capture.color_origins import output_origin
 from rasm.render.files.written import Written
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -183,7 +183,7 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
 
         def read(space: PyOpenColorIO.ColorSpace) -> Self:
             linear, known = space.getName(), effects is not None
-            output = flow(config, effects, Some(linear)).default_value(Some(linear)).bind(resolved) if effects is not None else NOTHING
+            output = output_origin(config, effects).bind(resolved) if effects is not None else NOTHING
             camera = evaluated() if known else None
             match camera:
                 case bpy.types.Object(data=bpy.types.Camera(type="PERSP", lens=lens, dof=bpy.types.CameraDOFSettings(aperture_fstop=fstop))):
@@ -327,4 +327,4 @@ def picture_hash(file: Multilayer, layer: str | None = None, /) -> Outcome[Conte
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CompletedRender", "Consume", "FrameCapture", "RenderSource", "combined_part", "combined_pass", "picture_hash"]
+__all__ = ["CompletedRender", "Consume", "RenderSource", "picture_hash"]

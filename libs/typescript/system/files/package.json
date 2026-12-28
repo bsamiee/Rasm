@@ -1,0 +1,25 @@
+{
+    "name": "@rasm/files",
+    "version": "0.1.0",
+    "description": "Copy-on-write file and directory copies with asynchronous selection and link handling",
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "exports": {
+        "./clone-file": "./clone-file.ts",
+        "./package.json": "./package.json"
+    },
+    "dependencies": {
+        "@rasm/errors": "workspace:*"
+    },
+    "devDependencies": {
+        "@types/node": "catalog:",
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
+    }
+}

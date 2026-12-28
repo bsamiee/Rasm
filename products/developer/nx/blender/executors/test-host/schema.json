@@ -5,15 +5,14 @@
     "properties": {
         "manifest": { "type": "string", "minLength": 1, "description": "Workspace-relative path to blender_manifest.toml of the extension under test" },
         "workspace": { "type": "string", "minLength": 1, "description": "Workspace-relative path to the owning uv.lock workspace root of the pytest harness" },
-        "mode": { "type": "string", "enum": ["headless", "ui", "bench", "viewport"], "description": "Runs headless tests, visible UI tests, background benchmarks, or non-focused viewport benchmarks" },
+        "mode": { "type": "string", "enum": ["bench", "viewport"], "description": "Measures benchmarks in the background or in a window without focus, in place of running every case" },
         "testSupport": { "type": "string", "minLength": 1, "description": "Workspace-relative path to the Blender pytest support package, whose one project script runs pytest inside Blender" },
         "testDependencies": { "type": "boolean", "description": "Expose harness dependencies before enabling a test probe extension" },
         "environmentPath": { "type": "string", "minLength": 1, "description": "Workspace-relative path of the locked environment the pytest harness installs once and later launches reuse" },
         "suitePackage": { "type": "string", "minLength": 1, "description": "Owning uv workspace package of a host suite, whose dependencies include the support package" },
-        "sessions": { "type": "integer", "maximum": 9007199254740991, "exclusiveMinimum": 0, "description": "Blender sessions a test run divides the test files of its suite among, all running at once, one per sessionThreads of the target weight where unset" },
-        "sessionThreads": { "type": "integer", "maximum": 9007199254740991, "exclusiveMinimum": 0, "description": "Threads of the target weight one Blender session takes", "default": 1 },
+        "sessions": { "type": "integer", "maximum": 9007199254740991, "exclusiveMinimum": 0, "description": "Blenders the script runs cases in at once" },
         "blenderBin": { "type": "string", "minLength": 1, "description": "Path or executable name for Blender, defaulting to BLENDER_BIN or blender on PATH" },
-        "artifactsPath": { "type": "string", "minLength": 1, "description": "Directory keeping the logs and evidence of the last test run, defaulting to BLENDER_TEST_ARTIFACTS, else removed as the run ends" },
+        "artifactsPath": { "type": "string", "minLength": 1, "description": "Directory keeping the logs, scenes and native stacks of the last run, defaulting to BLENDER_TEST_ARTIFACTS, else a temporary one the script keeps after a failure" },
         "gpuBackend": { "type": "string", "enum": ["auto", "metal", "vulkan", "opengl"], "description": "Explicit GPU backend passed to Blender via --gpu-backend (auto resolves metal on macOS and vulkan on Linux)" },
         "timeout": { "type": "integer", "maximum": 9007199254740991, "exclusiveMinimum": 0, "description": "Session timeout in seconds passed to the script of the support package" },
         "debugCycles": { "type": "boolean", "description": "Capture Blender Cycles timing and render progress logs" },
@@ -32,7 +31,7 @@
         "minResidency": { "type": "number", "minimum": 0, "maximum": 1, "description": "Least share of its cycles a residency metric spends on performance cores", "default": 0.98 },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
-    "required": ["manifest", "workspace", "mode", "testSupport", "environmentPath"],
+    "required": ["manifest", "workspace", "testSupport", "environmentPath"],
     "additionalProperties": true,
-    "description": "Runs native in-Blender pytest suites against the packed extension archive via the script of the support package and verifies session verdict and JUnit XML, or measures benchmark sessions of the workspace and of its merge base in interleaved rounds"
+    "description": "Runs a pytest suite in Blender against the packed extension archive through the script of the support package and refuses skipped cases, or measures benchmarks of the workspace and of its merge base in interleaved rounds"
 }

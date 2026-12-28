@@ -115,14 +115,14 @@ public struct AppIdentity: Sendable {
         self.stored = stored
     }
 
-    var preferences: [AbsoluteConfigKey: ConfigValue] { UserDefaults.standard.configValues(of: identifier) }
+    var preferences: [AbsoluteConfigKey: ConfigValue] { stored.withValues { $0 } }
 
     public func store(_ value: any Sendable?, forKey key: ConfigKey) {
         UserDefaults.standard.set(value, forKey: key.description)
         syncPreferences()
     }
 
-    func syncPreferences() { stored.withValues { values in values = preferences } }
+    func syncPreferences() { stored.withValues { values in values = UserDefaults.standard.configValues(of: identifier) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

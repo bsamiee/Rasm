@@ -68,7 +68,7 @@ public sealed class GalleryTests(RasterFixture ui) {
     public void SmallTilesFillTheGapsBesideALargerOneAndKeepTheirOrder() {
         Seq<Key> keys = [new Key.Named("a"), new Key.Named("b"), new Key.Named("c"), new Key.Named("d")];
         CollectionView<Key> board = Tiles(keys, new Arrangement.Gallery { Tile = Fixed(90f), Spacing = new StyleLength(6f) }) with {
-            Span = Some<Func<Key, CellSpan>>(key => key == keys[0] ? new CellSpan(2, 2) : new CellSpan(1, 1)),
+            Span = Some<Func<Key, TrackSpan>>(key => key == keys[0] ? new TrackSpan(2, 2) : new TrackSpan(1, 1)),
         };
         Mount shown = ui.Open(board, new SKSize(330f, 480f));
         Seq<SKRect> tiles = keys.Map(key => Framed(shown, key)).Strict();

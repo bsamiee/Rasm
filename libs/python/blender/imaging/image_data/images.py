@@ -2,13 +2,13 @@
 
 from collections.abc import Callable
 from contextlib import ExitStack
-from itertools import chain
+from itertools import chain, starmap
 import os
 from pathlib import Path
-from typing import overload
+from typing import Final, overload
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 import msgspec
 import numpy
 import OpenImageIO
@@ -17,14 +17,19 @@ import PyOpenColorIO
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.rna.writes import write
-from rasm.image_data.color.management import working_space
+from rasm.image_data.color import working_space
 from rasm.image_data.pixels import read_pixels, straight_alpha
 from rasm.image_data.settings import has_colorspace, ImageSettings, is_tiled, path_key
 from rasm.rasters.color.processors import color_space, space_processor, WorkingSpace
-from rasm.rasters.files.buffers import premultiplied
-from rasm.rasters.files.images import ImageFile, read_file
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.rasters.files.buffers import Depth, fitted, premultiplied
+from rasm.rasters.files.formats import Format, Storage
+from rasm.rasters.files.images import ImageFile, opened, read_file
+from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.records.transactions import commit
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_ORIGINAL: Final = "original_filepath"
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -33,10 +38,14 @@ from rasm.records.transactions import commit
 
 @overload
 def load_image(path: str | Path, settings: ImageSettings | None = ..., /, *, check_existing: bool = ..., scope: ExitStack | None = ...) -> Outcome[bpy.types.Image]: ...
+
+
 @overload
 def load_image[T](
     path: str | Path, settings: ImageSettings | None = ..., /, *, use: Callable[[bpy.types.Image], Outcome[T]], check_existing: bool = ..., scope: ExitStack | None = ...
 ) -> Outcome[T]: ...
+
+
 def load_image[T](
     path: str | Path, settings: ImageSettings | None = None, /, *, use: Callable[[bpy.types.Image], Outcome[T]] | None = None, check_existing: bool = True, scope: ExitStack | None = None
 ) -> Outcome[T | bpy.types.Image]:
@@ -250,6 +259,69 @@ def holds_data(file: ImageFile, config: PyOpenColorIO.Config, /) -> bool:
     return color_space(config, file.colorspace).map(PyOpenColorIO.ColorSpace.isData).default_value(value=False)
 
 
+# --- [PROXIES]
+
+
+def use_proxy(image: bpy.types.Image, longest_side: int, config: PyOpenColorIO.Config, /) -> Outcome[Path | None]:
+    """Points an image at copies of its files at most `longest_side` pixels a side, resampled in linear light.
+
+    Each tile and frame keeps its name, in a folder beside its own named for the size. A copy newer than its file is used as it is, so a run that ended early goes on where it stopped.
+    The image keeps the path of its own files, which any tool puts back with `use_original` and a later proxy is made from.
+
+    Returns:
+        Ok(path the image now reads), Ok(None) for files all within the size, or the fault of reading or writing, the image left as it was.
+    """
+    original = option.of_optional(try_downcast(str, image.get(_ORIGINAL))).default_value(image.filepath)
+    source = Path(bpy.path.abspath(original, library=image.library))
+    folder, target = f"{longest_side}px", source.parent / f"{longest_side}px" / source.name
+
+    def size(path: Path) -> Outcome[tuple[int, int]]:
+        return opened(path, lambda reader: Ok((reader.spec().width, reader.spec().height)))
+
+    def copied(path: Path, extent: tuple[int, int]) -> Outcome[Path]:
+        copy, longest = path.parent / folder / path.name, max(*extent, longest_side)
+        if copy.is_file() and copy.stat().st_mtime >= path.stat().st_mtime:
+            return Ok(copy)
+        width, height = ((side * longest_side + longest - 1) // longest for side in extent)
+
+        def shrunk(row: Format, file: ImageFile) -> Outcome[Path]:
+            data = holds_data(file, config)
+            straight = data or image.alpha_mode in {"CHANNEL_PACKED", "NONE"}
+            depth = Depth.UINT8 if file.header.format.basetype == OpenImageIO.UINT8 and Depth.UINT8 in row.depths else row.depths[-1]
+
+            def converted(held: ImageFile, name: str) -> Outcome[ImageFile]:
+                return Ok(held) if data else space_processor(config, held.colorspace, name).map(lambda cpu: held.transformed(cpu, name, straight=straight))
+
+            return (
+                converted(file, PyOpenColorIO.ROLE_SCENE_LINEAR)
+                .bind(lambda held: fitted(held.pixels, (width, height), exact=True).map(lambda pixels: msgspec.structs.replace(held, pixels=pixels)))
+                .bind(lambda held: converted(held, file.colorspace))
+                .bind(lambda held: held.written(copy, Storage(depth=depth), {}, config, straight=straight))
+            )
+
+        return combined(Format.of(path), decoded_file(path, image, config)).bind(shrunk)
+
+    def linked(sizes: tuple[tuple[Path, tuple[int, int]], ...], undo: ExitStack) -> Outcome[Path | None]:
+        if all(max(extent) <= longest_side for _, extent in sizes):
+            return bpy_call(image, image.pop, _ORIGINAL, None).map(lambda _: None)
+        written = completed(starmap(copied, sizes)).bind(lambda _: bpy_call(image, image.__setitem__, _ORIGINAL, original))
+        return written.bind(lambda _: write(image, {"filepath": str(target)}, scope=undo)).map(lambda _: target)
+
+    with ExitStack() as undo:
+        files = write(image, {"filepath": original}, scope=undo).map(lambda _: image_files(image)).filter_with(bool, lambda _: Fault.of(Reason.ABSENT, image, member=original))
+        sizes = files.bind(lambda paths: accumulated(size(path).map(lambda extent, path=path: (path, extent)) for path in paths))
+        return commit(sizes.bind(lambda rows: linked(rows, undo)), undo)
+
+
+def use_original(image: bpy.types.Image, /) -> Outcome[None]:
+    """Points an image back at its own files, leaving the copies on disk."""
+    match image.get(_ORIGINAL):
+        case str(source):
+            return write(image, {"filepath": source}).bind(lambda _: bpy_call(image, image.pop, _ORIGINAL)).map(lambda _: None)
+        case _:
+            return Ok(None)
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["image_colorspace", "image_files", "load_image", "read_image", "source_file", "udim_path"]
+__all__ = ["image_colorspace", "image_files", "load_image", "read_image", "source_file", "udim_path", "use_original", "use_proxy"]

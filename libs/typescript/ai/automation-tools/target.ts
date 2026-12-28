@@ -5,11 +5,10 @@ import { InstanceEvent } from '@rasm/macos-automation/application/instance-event
 import { Instances } from '@rasm/macos-automation/application/instances';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
-import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Handle } from '@rasm/mcp/handle';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
-import { Array, Context, Effect, Equal, Fiber, Function, HashMap, HashSet, Layer, Match, Number, Option, Predicate, PubSub, RcMap, Record, Result, Schema, Semaphore, Stream, Struct } from 'effect';
+import { Array, Context, Effect, Equal, Function, HashMap, HashSet, Layer, Match, Number, Option, PubSub, RcMap, Record, Result, Schema, Semaphore, Stream, Struct } from 'effect';
 import { ApplicationInterface } from '#/application-interface';
 import { AutomationToolsError } from '#/errors';
 import { TargetState } from '#/target-state';
@@ -51,7 +50,7 @@ const refuseTarget = (state: TargetState, instances: Instances, listed: Record.R
 
 const followInstances = Effect.gen(function* () {
     const [client, catalog, server] = yield* Effect.all([AutomationClient, ApplicationCatalog, Server]);
-    const bundles = yield* catalog.byBundle;
+    const names = Effect.orElseSucceed(catalog.byBundle, Record.empty<string, Application>);
     yield* server.deliver(
         client.instances.changes.pipe(
             Stream.mapAccum(
@@ -63,8 +62,9 @@ const followInstances = Effect.gen(function* () {
                     return [Option.some(listed), Option.isSome(previous) && appeared.length + disappeared.length === 0 ? [] : [{ listed, appeared, disappeared, isFirst: Option.isNone(previous) }]] as const;
                 },
             ),
+            Stream.mapEffect((listing) => Effect.map(listing.isFirst ? names : Effect.succeed(Record.empty<string, Application>()), (bundles) => ({ ...listing, bundles }))),
         ),
-        ({ listed, isFirst, ...listing }, context) => {
+        ({ listed, isFirst, bundles, ...listing }, context) => {
             const state = Context.get(context, Current);
             const exitedInstances = isFirst ? HashMap.toEntries(state.bundleByKnownInstance).filter(([instance]) => !listed.isRunning(instance)) : [];
             const next = state.removeInstances(exitedInstances.map(([instance]) => instance)).updateInstances(listing);
@@ -82,9 +82,12 @@ const watchAttached = Effect.gen(function* () {
         RcMap.get(turns, instance).pipe(
             Effect.flatMap((turn) => turn.withPermit(request)),
             Effect.scoped,
-            Effect.forkIn(scope, { startImmediately: true }),
         );
-    const isRunning = (instance: Id) => client.instances.get.pipe(Effect.map((now) => now.isRunning(instance)), Effect.orElseSucceed(Function.constFalse));
+    const isRunning = (instance: Id) =>
+        client.instances.get.pipe(
+            Effect.map((now) => now.isRunning(instance)),
+            Effect.orElseSucceed(Function.constFalse),
+        );
     yield* server.deliver(Stream.fromPubSub(failed), ({ row, failure }, context) => (Context.get(context, Current).isAttached(row) ? Option.some({ notice: { event: { application: row.name ?? row.identifier, instance: row.instance, change: { _tag: 'unwatched', failure: failure.message } } } }) : Option.none()));
     yield* Stream.zipLatestAll(Stream.changes(server.states(Current)), client.instances.changes, client.connections).pipe(
         Stream.mapAccum(
@@ -101,10 +104,10 @@ const watchAttached = Effect.gen(function* () {
                 return [watches, requests] as const;
             },
         ),
-        Stream.runForEach(([instance, request]) => requestInTurn(instance, request.pipe(Effect.raceFirst(client.awaitExit(instance)), Effect.when(isRunning(instance)), Effect.ignore({ log: 'Warn', message: `${instance}: observation connection ended` })))),
+        Stream.runForEach(([instance, request]) => requestInTurn(instance, request.pipe(Effect.raceFirst(client.awaitExit(instance)), Effect.when(isRunning(instance)), Effect.ignore({ log: 'Warn', message: `${instance}: observation connection ended` }))).pipe(Effect.forkIn(scope, { startImmediately: true }))),
         Effect.forkScoped,
     );
-    return (instance: Id) => Effect.flatMap(requestInTurn(instance, client.watch({ instance, mode: 'active' })), Fiber.join);
+    return (instance: Id) => requestInTurn(instance, client.watch({ instance, mode: 'active' }));
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -118,10 +121,12 @@ class Target extends Context.Service<Target>()('@rasm/automation-tools/target', 
 
         const open = (application: Application, watched: typeof Instance.Watched.Type) => Effect.map(Effect.cached(source(application, watched)), (cached) => new ApplicationInterface({ application, watched, source: cached }));
         const watch = (instance: Id) => Effect.raceFirst(watchActively(instance), Effect.andThen(client.awaitExit(instance), AutomationToolsError.of({ _tag: 'WatchEnded' }, instance)));
-        const beginOpen = Handle.use((handle) => handle.modify(Current, (state) => {
-            const revision = state.opening.revision + 1;
-            return [revision, state.with({ opening: { revision } })] as const;
-        }));
+        const beginOpen = Handle.use((handle) =>
+            handle.modify(Current, (state) => {
+                const revision = state.opening.revision + 1;
+                return [revision, state.with({ opening: { revision } })] as const;
+            }),
+        );
         const find = (lookup: typeof catalog.find) =>
             Effect.fnUntraced(function* (query: string) {
                 const before = yield* current;
@@ -134,8 +139,19 @@ class Target extends Context.Service<Target>()('@rasm/automation-tools/target', 
             const prompts = client.events.pipe(
                 Stream.filterMap((event) => (event.change._tag === 'prompting' ? Result.succeed({ instance: event.instance, prompt: Struct.pick(event.change, ['container']) }) : Result.failVoid)),
                 Stream.mapEffect(({ instance, prompt }) => Effect.map(Effect.option(client.instances.get), (instances) => ({ instance, prompt, instances }))),
-                Stream.filter(({ instance, instances }) => isFollowed(instance, Option.getOrElse(instances, () => new Instances({ entries: [] })))),
-                Stream.mapEffect(({ instance, prompt, instances }) => interruptionOf(name, Option.flatMap(instances, (each) => each.get(instance)), prompt)),
+                Stream.filter(({ instance, instances }) =>
+                    isFollowed(
+                        instance,
+                        Option.getOrElse(instances, () => new Instances({ entries: [] })),
+                    ),
+                ),
+                Stream.mapEffect(({ instance, prompt, instances }) =>
+                    interruptionOf(
+                        name,
+                        Option.flatMap(instances, (each) => each.get(instance)),
+                        prompt,
+                    ),
+                ),
             );
             const interruptingStates = followed.pipe(
                 Stream.filter(Option.match({ onNone: Function.constTrue, onSome: ({ state }) => isInterrupting(state) })),
@@ -145,12 +161,11 @@ class Target extends Context.Service<Target>()('@rasm/automation-tools/target', 
         };
         const instanceInterruptionsOf = (name: string, instance: Id, followed = client.follow(instance)) => interruptionsOf(name, followed, Equal.equals(instance));
         const lease = Effect.fnUntraced(function* (leases: TargetState['leases']) {
-            const [instances, { returnEarly }] = yield* Effect.all([Effect.option(client.instances.get), ToolCall]);
             yield* Effect.acquireRelease(
                 change((state) => state.with({ leases: [...state.leases, ...leases] })),
                 Effect.fnUntraced(function* () {
-                    const remaining = yield* Effect.option(client.instances.get);
-                    const released = leases.filter((each) => each._tag !== 'quitting' || Option.exists(remaining, (current) => current.isRunning(each.instance)));
+                    const remaining = yield* leases.some(({ _tag }) => _tag === 'quitting') ? Effect.option(client.instances.get) : Effect.succeedNone;
+                    const released = leases.filter((each) => each._tag !== 'quitting' || Option.isNone(remaining) || remaining.value.isRunning(each.instance));
                     yield* change((state) => state.release(released));
                 }),
             );
@@ -159,23 +174,22 @@ class Target extends Context.Service<Target>()('@rasm/automation-tools/target', 
                 Match.typeTags<TargetState['leases'][number]>()({
                     using: Array.empty<ReturnType<typeof instanceInterruptionsOf>>,
                     launching: ({ instance, name }) => [instanceInterruptionsOf(name, instance, followOnceListed(instance))],
-                    quitting: ({ instance }) => Option.toArray(Option.flatMap(instances, (each) => each.get(instance))).map(({ name, identifier }) => instanceInterruptionsOf(name ?? identifier, instance, Stream.takeWhile(followOnceListed(instance), Option.exists(Instance.isRunning)))),
+                    quitting: ({ instance, name }) => [instanceInterruptionsOf(name, instance, Stream.takeWhile(followOnceListed(instance), Option.exists(Instance.isRunning)))],
                 }),
             );
-            yield* Array.isReadonlyArrayNonEmpty(interruptionStreams) ? returnEarly(Stream.mergeAll(interruptionStreams, { concurrency: 'unbounded' })) : Effect.void;
+            yield* Array.isReadonlyArrayNonEmpty(interruptionStreams) ? ToolCall.use(({ returnEarly }) => returnEarly(Stream.mergeAll(interruptionStreams, { concurrency: 'unbounded' }))) : Effect.void;
         });
 
         return {
             beginOpen,
             lease,
             find: Effect.fnUntraced(function* (query: string) {
-                const row = yield* find(catalog.find)(query);
-                const instances = yield* Effect.option(client.instances.get);
+                const [row, listed] = yield* Effect.all([find(catalog.find)(query), Effect.result(client.instances.get)], { concurrency: 'unbounded' });
                 yield* change((state) => {
                     const next = state.with({ lastBundle: Option.some(row.url.href) });
-                    return Option.isNone(row.drivenBy) ? Option.match(instances, { onNone: () => next.with({ attached: HashSet.add(next.attached, row.url.href) }), onSome: (listed) => next.attach(row.url.href, listed) }) : next;
+                    return Option.isNone(row.drivenBy) ? Result.match(listed, { onFailure: () => next.with({ attached: HashSet.add(next.attached, row.url.href) }), onSuccess: (instances) => next.attach(row.url.href, instances) }) : next;
                 });
-                return row;
+                return { row, listed };
             }),
             findUnclaimed: find(catalog.findUnclaimed),
             current: Effect.gen(function* () {
@@ -189,12 +203,12 @@ class Target extends Context.Service<Target>()('@rasm/automation-tools/target', 
                 return yield* open(application, watched);
             }),
             currentOption: Effect.gen(function* () {
-                const [handle, listed] = yield* Effect.all([Handle.current, catalog.byBundle]);
+                const handle = yield* Handle.current;
                 const state = yield* handle.pipe(
                     Option.map((each) => each.get(Current)),
                     Effect.transposeOption,
                 );
-                return Option.flatMap(Option.flatMap(state, Struct.get('selected')), ({ bundle, instance }) => Option.map(Record.get(listed, bundle), (application) => ({ application, instance })));
+                return yield* Option.match(Option.flatMap(state, Struct.get('selected')), { onNone: () => Effect.succeedNone, onSome: ({ bundle, instance }) => Effect.map(catalog.byBundle, (listed) => Option.map(Record.get(listed, bundle), (application) => ({ application, instance }))) });
             }),
             set: Effect.fnUntraced(function* (application: Application, instance: Id, opening?: number) {
                 const revision = opening ?? (yield* beginOpen);
@@ -202,9 +216,9 @@ class Target extends Context.Service<Target>()('@rasm/automation-tools/target', 
                 const candidate = { bundle: application.url.href, instance };
                 const preempted = AutomationToolsError.of({ _tag: 'TargetPreempted' }, application.name);
                 const selected = (state: TargetState) => state.opening.revision === revision && Equal.equals(state.opening.candidate, candidate);
-                const enter = handle.modify(Current, (state) => state.opening.revision === revision ? [true, state.with({ opening: { revision, candidate } })] : [false, state]);
-                const settle = handle.modify(Current, (state) => selected(state) ? [true, state.select(candidate)] : [false, state]);
-                const clear = change((state) => selected(state) ? state.with({ opening: { revision } }) : state);
+                const enter = handle.modify(Current, (state) => (state.opening.revision === revision ? [true, state.with({ opening: { revision, candidate } })] : [false, state]));
+                const settle = handle.modify(Current, (state) => (selected(state) ? [true, state.select(candidate)] : [false, state]));
+                const clear = change((state) => (selected(state) ? state.with({ opening: { revision } }) : state));
                 return yield* Effect.gen(function* () {
                     yield* Effect.filterOrFail(enter, Boolean, () => preempted);
                     const target = yield* Effect.flatMap(watch(instance), (watched) => open(application, watched));
@@ -218,10 +232,17 @@ class Target extends Context.Service<Target>()('@rasm/automation-tools/target', 
                 return ToolCall.use(({ returnEarly }) => returnEarly(followed));
             },
             hostState: Effect.fnUntraced(function* (instances: readonly Id[], isTroubled: boolean = false) {
-                const [listed, session] = yield* Effect.all([Effect.option(client.instances.get), client.session]);
-                const isUnderPressure = isTroubled || instances.some((instance) => Option.exists(Option.flatMap(listed, (current) => current.get(instance)), ({ state }) => !isResponding(state)));
+                const [listed, session] = yield* Effect.all([isTroubled || Array.isReadonlyArrayEmpty(instances) ? Effect.succeedNone : Effect.option(client.instances.get), client.session]);
+                const isUnderPressure = isTroubled || Option.exists(listed, (inventory) => instances.some((instance) => Option.exists(inventory.get(instance), ({ state }) => !isResponding(state))));
                 const pressureRead = yield* isUnderPressure ? pressure.pipe(AutomationError.toResult, Effect.asSome) : Effect.succeedNone;
-                return { ...session.pipe(Option.filter(Predicate.not(Equal.equals(AutomationRpcs.LoginSession.make({})))), Option.bindTo('session'), Option.getOrUndefined), ...pressureRead.pipe(Option.bindTo('pressure'), Option.getOrUndefined) };
+                return {
+                    ...session.pipe(
+                        Option.filter(({ onConsole, locked, asleep, secureInput }) => !onConsole || locked || asleep || secureInput !== undefined),
+                        Option.bindTo('session'),
+                        Option.getOrUndefined,
+                    ),
+                    ...pressureRead.pipe(Option.bindTo('pressure'), Option.getOrUndefined),
+                };
             }),
         };
     }),

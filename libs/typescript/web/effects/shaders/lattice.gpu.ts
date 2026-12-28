@@ -1,6 +1,6 @@
 import { d, std } from 'typegpu';
 import { ShaderInputs } from '#/shaders/inputs.gpu';
-import { Program } from '#/shaders/program.gpu';
+import { program } from '#/shaders/program.gpu';
 import { Random } from '#/shaders/random.gpu';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -40,11 +40,11 @@ const inset = (local: d.v2f, sides: number) => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Lattice = Program.field({
+const Lattice = program({
     params: { sides: 4, dots: 0, tiles: 1, lines: 0, size: 0.6, softness: 0.02, jitter: 0, density: 1, flicker: 0, rate: 0, layers: 1, depth: 0, velocity: [0, 0], pulse: 0 },
     moves: ['velocity', 'rate', 'pulse'],
     domain: { scale: 9 },
-    draw: (p, params) => {
+    field: (p, params) => {
         'use gpu';
         let light = d.f32(0);
         let tint = d.f32(0);

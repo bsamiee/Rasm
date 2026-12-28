@@ -82,8 +82,8 @@ public static class BenchmarkEntry {
                 "bench", assembly.GetName().Name));
         _ = Optional(additions).Iter(config.Add);
 
-        using MeterListener? commands = host is BenchHost.Metal ? MetalGpuDiagnoser.Listen() : null;
-        Summary[] summaries = BenchmarkRunner.Run(assembly, config, args);
+        using MeterListener? commands = host is BenchHost.Metal ? MetalGpuDiagnoser.Meter.Listen() : null;
+        Summary[] summaries = BenchmarkRunner.Run(assembly, config, args, CancellationToken.None);
         bool listed = ConfigParser.Parse(args, NullLogger.Instance).options is { PrintInformation: true } or { ListBenchmarkCaseMode: not ListBenchmarkCaseMode.Disabled };
         return listed || (summaries.Length > 0 && summaries.All(static summary => !summary.Reports.IsEmpty && summary.Reports.All(static report => report.Success))) ? 0 : 1;
     }

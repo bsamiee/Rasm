@@ -319,7 +319,7 @@ public sealed class PlottingTests(RasterFixture ui) {
             Style = ElementStyle.None with { Rules = strokes },
         }.Grown();
         SKRect bounds = SKRect.Create(size.Width, size.Height);
-        return ui.Composed(plot, bounds).Image(ui.Format, scale)
+        return ui.Still(plot, bounds).Image(ui.Format, scale)
             .RunAsync(TestContext.Current.CancellationToken).AsTask();
     }
 

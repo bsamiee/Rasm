@@ -3,8 +3,8 @@ use core::iter;
 use formualizer_common::LiteralValue;
 use indexmap::map::Entry;
 use indexmap::{IndexMap, IndexSet};
-use itertools::Itertools;
-use serde::ser::SerializeStruct;
+use itertools::Itertools as _;
+use serde::ser::SerializeStruct as _;
 use serde::{Serialize, Serializer};
 use uuid::Uuid;
 
@@ -62,11 +62,8 @@ struct Axis<'workspace> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 impl<'workspace> Selection<'workspace> {
-    pub fn pivot<'measure>(
-        &self, row_levels: usize, measures: impl IntoIterator<Item = (&'measure str, &'measure Compiled)>,
-    ) -> Result<Pivot<'workspace>, PivotError> {
-        let (row_dimensions, column_dimensions) = self.dimensions.split_at_checked(row_levels)
-            .ok_or(PivotError::Axis { row_levels, dimensions: self.dimensions.len() })?;
+    pub fn pivot<'measure>(&self, row_levels: usize, measures: impl IntoIterator<Item = (&'measure str, &'measure Compiled)>) -> Result<Pivot<'workspace>, PivotError> {
+        let (row_dimensions, column_dimensions) = self.dimensions.split_at_checked(row_levels).ok_or(PivotError::Axis { row_levels, dimensions: self.dimensions.len() })?;
         let (measures, programs): (Vec<_>, Vec<_>) = measures.into_iter().map(|(name, formula)| (name.to_owned(), formula)).unzip();
         programs.iter().flat_map(|program| program.dependencies()).unique().try_for_each(|id| self.workspace.scalar(self.sheet, id).map(drop))?;
 
@@ -76,13 +73,14 @@ impl<'workspace> Selection<'workspace> {
         let (row_keys, row_indices, row_parents) = rows.outline();
         let (column_keys, column_indices, column_parents) = columns.outline();
         let totals = (!self.rows.is_empty()).then(|| ((0, 0), self.rows.clone()));
-        let cells = totals.into_iter().chain(groups.into_iter().flatten()
-            .map(|((row, column), members)| ((row_indices[row], column_indices[column]), members))
-            .sorted_unstable_by_key(|&(index, _)| index))
+        let cells = totals
+            .into_iter()
+            .chain(groups.into_iter().flatten().map(|((row, column), members)| ((row_indices[row], column_indices[column]), members)).sorted_unstable_by_key(|&(index, _)| index))
             .map(|(index, records)| {
                 let values = programs.iter().map(|formula| self.workspace.aggregate_bound(&records, formula)).collect();
                 (index, Cell { records, values })
-            }).collect();
+            })
+            .collect();
         Ok(Pivot {
             revision: self.workspace.revision(),
             sheet: self.sheet,
@@ -97,22 +95,24 @@ impl<'workspace> Selection<'workspace> {
         })
     }
 
-    fn memberships(
-        &self, row_levels: usize, rows: &mut Axis<'workspace>, columns: &mut Axis<'workspace>,
-    ) -> impl Iterator<Item = ((usize, usize), Vec<RecordId>)> + use<> {
+    fn memberships(&self, row_levels: usize, rows: &mut Axis<'workspace>, columns: &mut Axis<'workspace>) -> impl Iterator<Item = ((usize, usize), Vec<RecordId>)> + use<> {
         let mut heads = self.rows.iter().map(|record| (record, None::<usize>)).collect::<IndexMap<_, _>>();
         let mut links = Vec::with_capacity(self.rows.len());
         let mut indices = IndexSet::new();
         let mut row_path = Vec::with_capacity(row_levels + 1);
         let mut column_path = Vec::with_capacity(self.dimensions.len() - row_levels + 1);
-        let paths = self.groups.iter().enumerate().map(|(leaf, (keys, records))| {
-            let (row, column) = keys.split_at(row_levels);
-            rows.path(row, &mut row_path);
-            columns.path(column, &mut column_path);
-            records.iter().for_each(|record| links.push((leaf, heads[record].replace(links.len()))));
-            row_path.iter().copied().cartesian_product(column_path.iter().copied()).skip(1)
-                .map(|index| indices.insert_full(index).0).collect::<Vec<_>>()
-        }).collect::<Vec<_>>();
+        let paths = self
+            .groups
+            .iter()
+            .enumerate()
+            .map(|(leaf, (keys, records))| {
+                let (row, column) = keys.split_at(row_levels);
+                rows.path(row, &mut row_path);
+                columns.path(column, &mut column_path);
+                records.iter().for_each(|record| links.push((leaf, heads[record].replace(links.len()))));
+                row_path.iter().copied().cartesian_product(column_path.iter().copied()).skip(1).map(|index| indices.insert_full(index).0).collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
         let mut members = vec![Vec::new(); indices.len()];
         heads.into_iter().for_each(|(&record, head)| {
             iter::successors(head, |&link| links[link].1).flat_map(|link| &paths[links[link].0]).for_each(|&index| {
@@ -125,7 +125,7 @@ impl<'workspace> Selection<'workspace> {
 }
 
 impl Serialize for Pivot<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: Serializer {
         let mut pivot = serializer.serialize_struct("Pivot", 8)?;
         pivot.serialize_field("revision", &self.revision)?;
         pivot.serialize_field("sheet", &self.sheet)?;

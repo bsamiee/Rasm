@@ -1,39 +1,53 @@
 import { userInfo } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
-import { assert, layer as suite } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
+import { nodeConfigProvider } from '@rasm/process/config-provider.node';
 import { runProcess } from '@rasm/process/run';
-import { Effect, Function, Schema, Stream } from 'effect';
+import { Config, Effect, Function, Schema, Sink, Stream } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodePrinted = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const PROGRAM = [fileURLToPath(new URL('print-settings.ts', import.meta.url))];
-const ENV = { INGEST_HOST: 'prefixed', HOST: 'plain', PORT: 'plain', REGION: 'plain', HOME: undefined };
+const PROGRAM = [process.execPath, fileURLToPath(new URL('print-settings.ts', import.meta.url))] as const;
+const ENV = { INGEST_HOST: 'prefixed', HOST: 'plain', PORT: '9000', REGION_NAME: 'plain', regionName: 'literal', literalName: 'literal' };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-suite(layer, { excludeTestServices: true })('main', (it) => {
-    it.effect(
-        'reads a setting from its prefixed variable, then the given providers, then the plain variable and the home of the user, and exits with 0 once a signal ends it',
-        Effect.fnUntraced(function* () {
-            const child = yield* ChildProcess.make(process.execPath, PROGRAM, { env: { ...ENV, FAILS: 'false' }, extendEnv: true, stdin: 'ignore', stderr: 'inherit' });
-            const printed = yield* child.stdout.pipe(Stream.decodeText, Stream.splitLines, Stream.take(1), Stream.mkString);
-            assert.deepStrictEqual(yield* decodePrinted(printed), { host: 'prefixed', port: 'given', region: 'plain', home: userInfo().homedir });
-            yield* Effect.sync(() => process.kill(child.pid, 'SIGTERM'));
-            assert.deepStrictEqual(yield* child.exitStatus, { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) });
+it.effect.each([
+    { preserveEmptyStrings: true, expected: '' },
+    { preserveEmptyStrings: false, expected: 'default' },
+])(
+    'reads the supplied environment with preserveEmptyStrings set to $preserveEmptyStrings',
+    Effect.fnUntraced(function* ({ preserveEmptyStrings, expected }) {
+        const provider = nodeConfigProvider({ name: 'ingest', env: { INGEST_HOST: '', HOST: 'default' }, preserveEmptyStrings });
+        assert.strictEqual(yield* Config.String('host').parse(provider), expected);
+    }),
+);
+
+it.layer(layer, { excludeTestServices: true })('main', (suite) => {
+    suite.effect.each([{ signal: 'SIGINT' }, { signal: 'SIGTERM' }] as const)(
+        'starts with ordered settings, releases its scope on $signal and exits successfully',
+        Effect.fnUntraced(function* ({ signal }) {
+            const child = yield* ChildProcess.make(PROGRAM[0], PROGRAM.slice(1), { env: ENV, extendEnv: false, stdin: 'ignore', stderr: 'inherit' });
+            const [ready, rest] = yield* child.stdout.pipe(Stream.decodeText, Stream.splitLines, Stream.peel(Sink.head<string>()), Effect.timeout('5 seconds'));
+            const settings = yield* Effect.flatMap(Effect.fromOption(ready), Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown)));
+            const home = userInfo().homedir;
+            assert.deepStrictEqual(settings, { host: 'prefixed', port: 4100, regionName: 'plain', literalName: 'literal', home, profile: home });
+            const [status, lines] = yield* Effect.all([child.exitStatus, Stream.runCollect(rest), child.kill({ killSignal: signal })], { concurrency: 'unbounded' }).pipe(Effect.timeout('5 seconds'));
+            assert.deepStrictEqual(status, { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) });
+            assert.deepStrictEqual(lines, ['released']);
         }),
     );
 
-    it.effect(
-        'exits with 1 where the program fails',
-        Effect.fnUntraced(function* () {
-            const { status } = yield* runProcess([process.execPath, ...PROGRAM], { env: { ...ENV, FAILS: 'true' }, accepts: Function.constTrue });
-            assert.deepStrictEqual(status, { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(1) });
+    suite.effect.each([
+        { name: 'a failed program', env: {}, expected: 23 },
+        { name: 'an invalid prefixed setting despite a valid supplied default', env: { INGEST_PORT: 'invalid' }, expected: 1 },
+    ])(
+        'reports the failure exit code for $name',
+        Effect.fnUntraced(function* ({ env, expected }) {
+            const { status } = yield* runProcess(PROGRAM, { env: { ...ENV, ...env, FAIL: 'true' }, extendEnv: false, accepts: Function.constTrue, timeout: '5 seconds' });
+            assert.deepStrictEqual(status, { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(expected) });
         }),
     );
 });

@@ -12,23 +12,23 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declarations
+from rasm.compositing.effects.catalog import Phase, StageBorder
 from rasm.compositing.effects.entries import Pinned, StackEnd
 from rasm.compositing.effects.installation import CompositorEffect
-from rasm.compositing.effects.order import Phase, StageBorder
 from rasm.compositing.effects.presets import Valued
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.panels.effects import EntryEditor
 from rasm.compositing.panels.layer_stack import LayerStackEditor
 from rasm.compositing.preparation.render import StagedRender
 from rasm.compositing.previews.effects import EffectTiles
-from rasm.compositing.sequencer.strips import Strips
 from rasm.compositing.stacks.graph import TermFiltering
 from rasm.compositing.stacks.layers import LayerStack, PINNED
-from rasm.compositing.stacks.registration import LayerStacks
+from rasm.compositing.stacks.store import LayerStacks
+from rasm.compositing.strips import Strips
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import Outcome
 from rasm.render.compositor_effects import Enabled
-from rasm.render.files.routing import RoutingRow
+from rasm.render.files.controls import FileOutputs
 from rasm.render.previews.scene import PreviewScene
 from rasm.render.sets.locks import ENTRY_LOCK_PANEL, ENTRY_LOCKS
 
@@ -62,7 +62,7 @@ class EffectChain(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         leading, trailing = starmap(frozenset[str]().union, (kinds[:forming], kinds[forming:]))
         return SceneEffects(
             phases=self.phases,
-            pinned=(PINNED, Pinned(ownership=RoutingRow.ownership, edge=StackEnd.TAIL, enables=frozenset({Enabled.RENDER}))),
+            pinned=(PINNED, Pinned(ownership=FileOutputs.ownership, edge=StackEnd.TAIL, enables=frozenset({Enabled.RENDER}))),
             borders=(StageBorder(leading=leading, trailing=trailing, description="Scene-linear effects stay ahead of image formation"),),
         )
 

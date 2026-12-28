@@ -4,9 +4,6 @@ using Amazon.S3;
 using Amazon.S3.Model;
 using Amazon.S3.Transfer;
 using NodaTime;
-using Rasm.S3.Objects;
-using Rasm.S3.Publication;
-using Rasm.S3.Transfers;
 using Rasm.Storage.Files;
 
 namespace Rasm.S3;

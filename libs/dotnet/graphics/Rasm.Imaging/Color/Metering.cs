@@ -27,7 +27,7 @@ public sealed partial class Metering {
 
     public static float Light(double stops) => (float)(MiddleGray * double.Exp2(stops));
 
-    public static float Stops(float light) => float.Log2(float.Max(light, 0f) / MiddleGray);
+    public static float Stops(float light) => float.Log2(float.MaxNumber(light, 0f) / MiddleGray);
 
     public Rectangle Window(PixelExtent extent) => extent.Pixels(new UnitRect(UnitPoint.Clamped(Start), UnitPoint.Clamped(End)));
 }

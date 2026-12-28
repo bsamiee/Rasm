@@ -217,7 +217,7 @@ public sealed record SceneLamp(LampShape Shape, [property: Description("Light ea
 public closed record SceneSurroundings {
     [Description("Sky, glow along the horizon and an upright strip of light, each a radiance in linear Rec.709 and W/(m² sr). As a photographer lights a sample until stated otherwise")]
     public sealed record Backdrop : SceneSurroundings {
-        private static readonly metal_studio s_usual = NativeLighting.Usual.backdrop;
+        private static readonly metal_studio s_usual = NativeLighting.Presets.Head.Map(NativeLighting.Preset).IfNone(default(material_light_rig)).backdrop;
 
         public Vector3 Sky { get; init; } = s_usual.sky;
         [Description("Share of the sky that comes from below")] public float Ground { get; init; } = s_usual.ground;
@@ -230,6 +230,11 @@ public closed record SceneSurroundings {
 
         [Description("The same light from everywhere")]
         public static Backdrop Even(Vector3 radiance) => new() { Sky = radiance, Ground = 1f, Horizon = Vector3.Zero, Softbox = Vector3.Zero };
+
+        internal static Backdrop Of(metal_studio studio) => new() {
+            Sky = studio.sky, Ground = studio.ground, Horizon = studio.horizon, HorizonHeight = studio.horizon_height, HorizonWidth = studio.horizon_width,
+            Softbox = studio.softbox, SoftboxSide = studio.softbox_side, SoftboxWidth = studio.softbox_width,
+        };
 
         internal metal_studio Parameters => new() {
             sky = Sky, ground = Ground, horizon = Horizon, horizon_height = HorizonHeight, horizon_width = HorizonWidth,
@@ -244,9 +249,16 @@ public closed record SceneSurroundings {
 }
 
 public sealed unsafe record SceneLighting(SceneSurroundings Surroundings, params Seq<SceneLamp> Lamps) {
+    [Description("Lightings that state lamps and surroundings together. The lamps of any go with the surroundings of any other")]
+    public static Seq<(string Title, SceneLighting Lighting)> Items { get; } = NativeLighting.Presets.Map(static preset => (preset.Title, Of(NativeLighting.Preset(preset)))).Strict();
+
     [Description("Key and fill as a photographer sets them around a sample of any size")]
-    public static SceneLighting Photographic { get; } = new(new SceneSurroundings.Backdrop(),
-        toSeq(new ReadOnlySpan<metal_light>(NativeLighting.Usual.lights, checked((int)NativeLighting.Usual.light_count)).ToArray()).Map(static light => SceneLamp.Of(light)).Strict());
+    public static SceneLighting Photographic => Items[0].Lighting;
+
+    private static SceneLighting Of(material_light_rig rig)
+        => new(SceneSurroundings.Backdrop.Of(rig.backdrop), toSeq(new ReadOnlySpan<metal_light>(rig.lights.first, (int)rig.lights.count).ToArray()).Map(static light => SceneLamp.Of(light)).Strict()) {
+            Gain = rig.gain,
+        };
 
     [Description("A named studio setup around a subject one unit across, its front toward +z and its top toward +y, before the photographer's backdrop. A white card that faces the key sends back a radiance of 1. Cards of the setup hold light back, and what a pale one returns is left out")]
     public static SceneLighting Of(StudioRig rig) {
@@ -274,28 +286,57 @@ public sealed unsafe record SceneLighting(SceneSurroundings Surroundings, params
 }
 
 internal sealed unsafe class NativeLighting : IDisposable {
-    private readonly Seq<TextureLease> _pictures;
+    private delegate Fin<T> RigCall<T>(material_light_rig* rig);
+
+    private readonly MaterialLibrary _library;
+    private HashMap<LightPicture, TextureLease> _pictures;
+    private SceneLighting _rig;
 
     internal NativeResource Native { get; }
 
-    internal static material_light_rig Usual => MaterialLibrary.Table->lighting_rig_read(null);
-
-    private NativeLighting(MaterialLibrary library, nint lighting, Seq<TextureLease> pictures) {
-        _pictures = pictures;
+    private NativeLighting(MetalMaterials library, nint lighting, SceneLighting rig, HashMap<LightPicture, TextureLease> pictures) {
+        (_library, _rig, _pictures) = (library, rig, pictures);
         Native = new NativeResource(lighting, address => {
-            MaterialLibrary.Table->lighting_destroy((material_lighting*)address);
-            _ = pictures.Iter(static lease => lease.Dispose());
+            MetalMaterials.Interface->lighting_destroy((material_lighting*)address);
+            _ = toSeq(_pictures.Values).Iter(static lease => lease.Dispose());
         }, library.Native);
     }
 
-    internal Unit Detached() => _pictures.Iter(static lease => ignore(lease.Detached()));
-
     public void Dispose() => Native.Dispose();
 
-    internal static IO<NativeLighting> Of(MaterialLibrary library, TexturePool textures, SceneLighting rig)
-        => (from pictures in rig.Pictures.MapM(picture => use(IO.lift(() => Leased(textures, picture))).Map(lease => (picture, lease)))
-            from lighting in IO.lift(() => Created(library, rig, toHashMap(pictures)))
+    internal Unit Detached() => toSeq(_pictures.Values).Iter(static lease => ignore(lease.Detached()));
+
+    // --- [PRESETS]
+
+    internal static Seq<MaterialPreset> Presets => MaterialListing.Current.Record(nameof(material_light_rig)).Map(static record => record.Presets).IfNone([]);
+
+    internal static material_light_rig Preset(MaterialPreset preset) => new MaterialPreset<material_light_rig>(preset.Name).Value;
+
+    // --- [STATING]
+
+    internal static IO<NativeLighting> Of(MetalMaterials library, TexturePool textures, SceneLighting rig)
+        => (from pictures in Pictured(textures, rig, HashMap<LightPicture, TextureLease>())
+            from lighting in IO.lift(() => Stated(rig, pictures, stated => library.Created((native, error) => {
+                material_lighting* made = null;
+                return (MetalMaterials.Interface->lighting_create(native, stated, &made, error), (nint)made);
+            }, nameof(SceneLighting), made => new NativeLighting(library, made, rig, pictures))))
             select lighting).BracketFail();
+
+    [Description("Takes another rig. A map of the same surroundings stays, so a lamp that moves costs next to nothing")]
+    internal IO<Unit> Edited(TexturePool textures, SceneLighting rig)
+        => rig == _rig ? unitIO
+            : (from pictures in Pictured(textures, rig, _pictures)
+               from edited in IO.lift(() => Stated(rig, pictures, stated => Native.Retained(address => _library.Called((_, error) =>
+                   (MetalMaterials.Interface->lighting_edit((material_lighting*)address, stated, error), unit), nameof(SceneLighting)))))
+               from replaced in IO.lift(() => {
+                   ignore(toSeq(_pictures.Filter((picture, _) => !pictures.ContainsKey(picture)).Values).Iter(static lease => lease.Dispose()));
+                   (_rig, _pictures) = (rig, pictures);
+               })
+               select replaced).BracketFail();
+
+    private static IO<HashMap<LightPicture, TextureLease>> Pictured(TexturePool textures, SceneLighting rig, HashMap<LightPicture, TextureLease> held)
+        => rig.Pictures.MapM(picture => held.Find(picture).Match(Some: IO.pure, None: () => use(IO.lift(() => Leased(textures, picture)))).Map(lease => (picture, lease)))
+            .Map(static rows => toHashMap(rows));
 
     private static Fin<TextureLease> Leased(TexturePool textures, LightPicture picture)
         => picture switch {
@@ -304,7 +345,7 @@ internal sealed unsafe class NativeLighting : IDisposable {
             TextureLease lease => lease.Retain().ToFin(Fault.Of(MetalReason.Missing, lease.Shape)),
         };
 
-    private static Fin<NativeLighting> Created(MaterialLibrary library, SceneLighting rig, HashMap<LightPicture, TextureLease> pictures) {
+    private static Fin<T> Stated<T>(SceneLighting rig, HashMap<LightPicture, TextureLease> pictures, RigCall<T> call) {
         using PinnedMemory pins = new();
         Seq<LampSpectrum> spectra = rig.Lamps.Choose(static lamp => lamp.Spectrum).Distinct().Strict();
         HashMap<LampSpectrum, uint> places = toHashMap(spectra.Map(static (spectrum, at) => (spectrum, (uint)at + 1u)));
@@ -313,29 +354,28 @@ internal sealed unsafe class NativeLighting : IDisposable {
         light_mask[] masks = [.. rig.Lamps.Bind(static lamp => lamp.Masks).Map(mask => mask.Parameters(Bound))];
         lamp_emitter[] emitters = [.. spectra.Map(static spectrum => spectrum.Parameters)];
         material_light_rig shared = new() {
-            lights = pins.Of<metal_light>(lamps), light_count = (nuint)lamps.Length,
-            masks = pins.Of<light_mask>(masks), mask_count = (nuint)masks.Length,
-            emitters = pins.Of<lamp_emitter>(emitters), emitter_count = (nuint)emitters.Length,
+            lights = new() { first = pins.Of<metal_light>(lamps), count = (uint)lamps.Length },
+            masks = new() { first = pins.Of<light_mask>(masks), count = (uint)masks.Length },
+            emitters = new() { first = pins.Of<lamp_emitter>(emitters), count = (uint)emitters.Length },
             gain = rig.Gain, size = rig.Unit.Map(static unit => (float)unit.Meters).IfNone(0f), side = rig.Side.IfNone(0u), filtered_side = rig.FilteredSide.IfNone(0u),
         };
-        material_light_rig stated = rig.Surroundings switch {
-            SceneSurroundings.Backdrop backdrop => shared with { backdrop = backdrop.Parameters },
-            SceneSurroundings.Panorama { Map: var map, Turn: var turn } => shared with { panorama = (void*)(nint)pictures[map].Texture.Handle, turn = turn },
-        };
-        material_light_rig* first = pins.Of<material_light_rig>(new[] { stated });
-        return library.Created((native, error) => {
-            material_lighting* made = null;
-            return (MaterialLibrary.Table->lighting_create(native, first, &made, error), (nint)made);
-        }, nameof(SceneLighting), made => new NativeLighting(library, made, toSeq(pictures.Values).Strict()));
+        return call(pins.Of<material_light_rig>(new[] {
+            rig.Surroundings switch {
+                SceneSurroundings.Backdrop backdrop => shared with { backdrop = backdrop.Parameters },
+                SceneSurroundings.Panorama { Map: var map, Turn: var turn } => shared with { panorama = (void*)(nint)pictures[map].Texture.Handle, turn = turn },
+            },
+        }));
 
         metal_filtered_texture Bound(LightPicture picture) => new() { handle = (ulong)(nint)pictures[picture].Texture.Handle };
     }
+
+    // --- [READING]
 
     internal (metal_environment Environment, IMTLTexture Radiance, IMTLTexture Filtered) Environment
         => Native.Retained(static address => {
             void* radiance = null;
             void* filtered = null;
-            metal_environment environment = MaterialLibrary.Table->lighting_environment_read((material_lighting*)address, &radiance, &filtered);
+            metal_environment environment = MetalMaterials.Interface->lighting_environment_read((material_lighting*)address, &radiance, &filtered);
             return (environment, Texture(radiance), Texture(filtered));
 
             static IMTLTexture Texture(void* native) => Runtime.GetINativeObject<IMTLTexture>((nint)native, owns: false)!;

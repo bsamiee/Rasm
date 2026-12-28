@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using Darkroom.Cameras;
-using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using NodaTime;
 using Rasm.Editing.Properties;
@@ -236,7 +235,7 @@ internal static partial class QueueRun {
            from opened in RhinoProcess.Open(new RhinoStart {
                Hidden = true,
                BatchMode = true,
-               Script = Some(Macro.Of(QueueCommands.Queue, ScriptWord.Create(nameof(RunAct.RenderFolder)))),
+               Script = Some(Macro.Of(QueueCommands.Queue, MacroStep.Word(nameof(RunAct.RenderFolder)))),
                Environment = [(key, queue.Folder.To())],
            })
            from quit in when(other.Quits, RhinoProcess.Quit.OnMainThread).As()

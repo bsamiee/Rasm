@@ -120,17 +120,6 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
     }
 }
 
-public sealed record GripRequest : Request<Seq<GripObject>> {
-    public bool Several { get; init; }
-
-    public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<Seq<GripObject>, IO<T>> answered)
-        => prompt.Run(doc,
-            text => Several
-                ? IO.lift(() => (RhinoGet.GetGrips(out GripObject[] grips, text), Conversions.Rows(grips)))
-                : IO.lift(() => (RhinoGet.GetGrip(out GripObject grip, text), Optional(grip).ToSeq())),
-            answered);
-}
-
 public closed record MovedObjects {
     public sealed record Listed(TransformObjectList Of) : MovedObjects;
 

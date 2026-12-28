@@ -23,15 +23,6 @@ public sealed class SurfacePatchTests {
     }
 
     [Fact]
-    public async Task AVariationalPatchRefusesAnUnknownDomainConstruction() {
-        using PolylineCurve boundary = new(new Rectangle3d(Plane.WorldXY, 6, 4).ToPolyline());
-        const RhinoVariationalDomain Unknown = (RhinoVariationalDomain)int.MaxValue;
-        SurfacePatch.Variational patch = new() { Domain = Some(Unknown) };
-        Fault<RhinoReason> fault = await Expect.FailReasonAsync(patch.Run(ModelGrid.Model, [boundary]), RhinoReason.Unsupported);
-        Assert.Equal(Unknown, Assert.IsType<RhinoVariationalDomain>(fault.Subject));
-    }
-
-    [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task AVariationalPatchPassesThroughItsInteriorCurve() {
         using PolylineCurve boundary = new(new Rectangle3d(Plane.WorldXY, 6, 4).ToPolyline());

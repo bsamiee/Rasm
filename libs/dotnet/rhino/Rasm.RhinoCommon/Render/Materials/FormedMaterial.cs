@@ -70,6 +70,10 @@ public sealed class FormedMaterial : DefinedMaterial<FormedMaterial, FormedSurfa
         >> RenderingEvent.Events.Of<RenderingEvent.SettingsChanged>().Choose(static change => Conversions.Present(change.Setting is RenderSetting.GammaLinearWorkflow, change.Document.RuntimeSerialNumber))
             .PerTurn().Within(static rows => rows.Distinct().Choose(RhinoDoc.Live).Bind(static doc => Contents.Listed<FormedMaterial>(doc)).Strict().IterM(static material => material.Prepare()), Delivery.Started).Scoped());
 
+    [Description("Every material of a model formed from this design")]
+    public static Seq<FormedMaterial> Of(RhinoDoc doc, Guid design)
+        => Contents.Listed<FormedMaterial>(doc).Filter(held => held.Binding.Read().ToOption().Exists(surface => surface.Design == design)).Strict();
+
     // --- [DESIGN]
 
     [Description("The design it takes its look from, or none where the model no longer holds it")]

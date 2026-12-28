@@ -73,7 +73,7 @@ internal sealed class SolvedPreview(Component owner) : WidgetInstances(owner) {
                              from declared in Optional(output.TypeAssistantWeak as IModelParts).ToSeq()
                              from tree in Optional(solved.Tree(output.InstanceId)).ToSeq()
                              from pear in toSeq(tree.NonNullPears)
-                             from shape in declared.PartsOf(pear).Map(PlacedShape.Of).IfNone([])
+                             from shape in PlacedShape.Of(declared.PartsOf(pear))
                              select (Output: output.InstanceId, pear.Meta, Shape: shape, Raised: false)).Strict();
         })).Value;
 
@@ -138,7 +138,7 @@ internal sealed class SolvedPreview(Component owner) : WidgetInstances(owner) {
 
     private IO<WidgetPresentation> Mounted(RhinoDoc model)
         => _mounts.Value.Find(model.RuntimeSerialNumber).Match(
-            Some: static mount => mount.Value.Refresh(),
+            Some: static mount => mount.Value.Refreshed,
             None: () => Scopes.Replace(_mounts, model.RuntimeSerialNumber, s_definition.Show(new WidgetSource<Drawing>.State(
                 StateSource.Of(_drawing.ValueIO.Map(static held => held.ToSeq()), Source.empty<Unit>(), static _ => unitIO),
                 new WidgetHost.Overlay { Document = Some(model), Owner = Some(Owner.InstanceId) }) {

@@ -6,8 +6,7 @@
         "source": "Tracks of the baren are estimated",
         "formed": [
             { "stage": "picture", "file": "pictures/market.jpg", "width": 0.24 },
-            { "stage": "print_process", "base": "woodblock" },
-            { "stage": "paper_sheet", "size": [0.26, 0.19], "rubbing": { "pitch": 0.002, "swing": 0.05, "depth": 2e-5, "flattening": 0.4 } }
+            { "stage": "print", "base": "woodblock", "sheet": { "paper": { "size": [0.26, 0.19], "rubbing": { "pitch": 0.002, "swing": 0.05, "depth": 2e-5, "flattening": 0.4 } } } }
         ]
     }
 ]

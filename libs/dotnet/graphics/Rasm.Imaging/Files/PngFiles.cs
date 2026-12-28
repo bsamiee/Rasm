@@ -12,7 +12,6 @@ using Rasm.Imaging.Pixels;
 using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.Formats.Png.Chunks;
 using SixLabors.ImageSharp.PixelFormats;
-using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Files;
 
@@ -24,14 +23,9 @@ internal static class PngFiles {
     private static readonly uint s_header = BinaryPrimitives.ReadUInt32BigEndian("IHDR"u8);
     private static readonly uint s_data = BinaryPrimitives.ReadUInt32BigEndian("IDAT"u8);
     private static readonly uint s_end = BinaryPrimitives.ReadUInt32BigEndian("IEND"u8);
-    private static readonly uint s_standard = BinaryPrimitives.ReadUInt32BigEndian("sRGB"u8);
-    private static readonly uint s_primaries = BinaryPrimitives.ReadUInt32BigEndian("cHRM"u8);
-    private static readonly uint s_gamma = BinaryPrimitives.ReadUInt32BigEndian("gAMA"u8);
 
     private static readonly PngImageFormatDetector s_detector = new();
     private static readonly UTF8Encoding s_strictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-
-    // --- [READING]
 
     private static IEnumerable<(uint Name, long Data, uint Length)> Chunks(Stream stream)
         => LanguageExt.List.unfold((long)s_detector.HeaderSize, at => {
@@ -43,34 +37,6 @@ internal static class PngFiles {
                 ? Some(((Name: BinaryPrimitives.ReadUInt32BigEndian(header[sizeof(uint)..]), Data: at + count, Length: length), at + Frame + length))
                 : None;
         }).TakeWhile(static chunk => chunk.Name != s_end);
-
-    public static Option<ColorEncoding> Encoding(Stream stream) {
-        Seq<(uint Name, long Data, uint Length)> chunks = toSeq(Chunks(stream).TakeWhile(static chunk => chunk.Name != s_data)).Strict();
-        if (chunks.Exists(static chunk => chunk.Name == s_standard && chunk.Length is 1)) return Some(ColorEncoding.Srgb);
-
-        Option<Gamut> gamut = Stated(stream, chunks, s_primaries, 8)
-            .Bind(static at => Gamut.Of(new(at[2], at[3]), new(at[4], at[5]), new(at[6], at[7]), new WhitePoint(at[0], at[1])).ToOption());
-        Option<Transfer> transfer = Stated(stream, chunks, s_gamma, 1).Bind(static stated => Decoding(stated[0]));
-        return gamut.IsNone && transfer.IsNone ? None : Some(new ColorEncoding(gamut.IfNone(Gamut.StandardRgb), transfer.IfNone(Transfer.Gamma.Srgb)));
-    }
-
-    private static Option<Seq<double>> Stated(Stream stream, Seq<(uint Name, long Data, uint Length)> chunks, uint name, int count)
-        => chunks.Find(chunk => chunk.Name == name && chunk.Length == count * sizeof(uint)).Bind(chunk => {
-            byte[] data = new byte[chunk.Length];
-            stream.Position = chunk.Data;
-            return stream.ReadAtLeast(data, data.Length, throwOnEndOfStream: false) == data.Length
-                ? Some(toSeq(Range(0, count)).Map(at => BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(at * sizeof(uint))) / 100_000d).Strict())
-                : None;
-        });
-
-    private static Option<Transfer> Decoding(double gamma)
-        => gamma switch {
-            > 0.9999d and < 1.0001d => new Transfer.Linear(),
-            > 0.4544d and < 0.4547d => Transfer.Gamma.Srgb,
-            _ => Transfer.Gamma.Of((float)(1d / gamma)).ToOption().Map(static Transfer (power) => power),
-        };
-
-    // --- [WRITING]
 
     internal static IO<Unit> Written(ImageFile.Png file, FileMetadata metadata, Stream stream)
         => (from tagged in IO.lift(file.Pixels.Content.Encoding.Traverse(encoding => (Icc: encoding.Icc(metadata.Created), encoding.Cicp) switch {
@@ -118,7 +84,7 @@ internal static class PngFiles {
                 async (_, _, coded, token) => {
                     await stream.WriteAsync(coded.WrittenMemory[..(Frame + BinaryPrimitives.ReadInt32BigEndian(coded.WrittenSpan))], token).ConfigureAwait(false);
                     return unit;
-                }, above: 1)
+                })
             from closed in ImageFile.Sent(stream, [
                 .. Chunk(s_data, [0x03, 0x00, .. ColorEncoding.BigEndian([
                     Range(0, checksums.Length).Fold(1u, (sum, strip) => Joined(sum, checksums[strip], (long)int.Min(rows, height - strip * rows) * (line + 1))),
@@ -155,9 +121,6 @@ internal static class PngFiles {
         using MemoryOwner<byte> raw = MemoryOwner<byte>.Allocate(2 * line);
         using MemoryOwner<byte> filtered = MemoryOwner<byte>.Allocate(2 * (line + 1));
         using MemoryOwner<float> magnitudes = MemoryOwner<float>.Allocate(line);
-        Span<byte> previous = raw.Span.Slice(line * (top & 1 ^ 1), line);
-        if (top is 0) previous.Clear();
-        else Stored(top - 1, previous);
         Reserve(2 * sizeof(uint));
         int end;
         using (Stream coded = chunk.AsStream())
@@ -172,7 +135,7 @@ internal static class PngFiles {
                 row[..pixel].CopyTo(left[1..]);
                 TensorPrimitives.Subtract(row[pixel..], row[..^pixel], left[(1 + pixel)..]);
                 TensorPrimitives.Subtract(row, above, up[1..]);
-                ReadOnlySpan<byte> least = Weight(left[1..]) <= Weight(up[1..]) ? left : up;
+                ReadOnlySpan<byte> least = y == top || Weight(left[1..]) <= Weight(up[1..]) ? left : up;
                 checksum.Append(least);
                 deflate.Write(least);
             });

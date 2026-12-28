@@ -22,9 +22,6 @@ public readonly record struct StrokePoint(Vector2 At, NodaTime.Duration Time) {
     public Option<Stylus> Stylus { get; init; }
 }
 
-[Description("How far a value moves as the pointer does, where the plane does not say: units for each point, or a function of how far the pointer went")]
-public readonly union PointerTravel(float, Func<Vector2, Vector2>);
-
 public closed record Interaction {
 
     // --- [PRESSING]
@@ -158,7 +155,8 @@ public closed record Interaction {
         public bool Snaps { get; init; }
         [Description("How much slower a grip goes while Option is held")]
         public Option<Factor> Fine { get; init; }
-        public Option<PointerTravel> Travel { get; init; }
+        [Description("How far a value moves as the pointer does, where the plane does not say. The function gets how far the pointer went along each axis of the plane, in points")]
+        public Option<Func<Vector2, Vector2>> Travel { get; init; }
         public Option<Func<SKRect, IO<Unit>>> Activated { get; init; }
         [Description("Whether the drag arranges the interface itself, so the pane around it stays as it is")]
         public bool Arranges { get; init; }
@@ -382,7 +380,7 @@ public closed record Interaction {
     // --- [ANSWERS]
 
     internal static Reply Carried(IO<DataTransfer> lifted)
-        => new([], Some(new Track(static _ => new Reply([], None), static _ => [], static () => []) { Lifted = Some(lifted) }));
+        => new([], Some(new Track(static _ => new Reply([], None), static _ => [], static () => []) { Lifted = Some((Keys: Seq<Key>(), Transfer: lifted)) }));
 
     internal Option<Reply> Began(Gesture gesture, HitTarget aim)
         => (this, gesture) switch {

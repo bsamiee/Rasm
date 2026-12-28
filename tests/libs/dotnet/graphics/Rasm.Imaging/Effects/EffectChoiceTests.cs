@@ -48,14 +48,14 @@ public sealed class EffectChoiceTests {
         Effect<CornerPin> held = EffectSamples.Entry(CornerPin.Default) with { Mix = 0.25f };
         Seq<Effect> previews = held.Of.Around(held, 3);
 
-        Assert.Equal<float>([0f, 0.5f, 1f], previews.Map(static sample => sample.Mix));
+        Assert.Equal<float>([0f, 0.5f, 1f], previews.Map(static sample => sample.Mix.Value));
         Assert.All(previews, sample => Assert.Equal((held.Id, held.State), (sample.Id, Assert.IsType<Effect<CornerPin>>(sample).State)));
     }
 
     [Fact]
     public void ASettingForAnotherKindCannotEditACompatibleNumericField() {
         Property<Effect, float> stops = Effect.Setting(static (SceneExposure effect) => effect.Stops);
-        Effect field = EffectSamples.Entry(new Levels(White: 1f));
+        Effect field = EffectSamples.Entry(new PrimaryGrade(White: 1f));
 
         Assert.True(stops.Read(field).IsNone);
         Assert.Equal(field.Kind.Key, Assert.IsType<string>(Expect.FailedReason(stops.Written(field, 0.5f), ImagingReason.Mismatch).Subject));

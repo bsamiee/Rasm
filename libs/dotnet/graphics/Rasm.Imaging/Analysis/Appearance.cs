@@ -1,11 +1,14 @@
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using CommunityToolkit.HighPerformance.Buffers;
+using CommunityToolkit.HighPerformance.Helpers;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using UnitsNet;
 using static Rasm.Imaging.Analysis.AnalysisTypes;
 
 namespace Rasm.Imaging.Analysis;
@@ -95,4 +98,134 @@ file sealed class AppearanceConverter : JsonConverter<Appearance> {
             MemoryMarshal.Cast<Appearance_octave, float>(value.Texture.Map(static texture => texture.Octaves.ToArray()).IfNone([])).ToArray(),
             value.Texture.Map(static texture => texture.Finest).IfNone(0f),
             value.Width.Map(static width => (double)width.Meters).IfNone(0d)), s_json);
+}
+
+public sealed record ColorDifference {
+    [Description("0 for the same colors, 1 for two unrelated materials")]
+    public required float Distance { get; init; }
+
+    [Description("Light the comparison assumed on the second picture over the first, in stops")]
+    public required float Stops { get; init; }
+
+    [Description("What that light adds for long, medium and short waves beside its stops")]
+    public required Vector3 Tint { get; init; }
+
+    [Description("Which colors went together, by falling share of the picture")]
+    public required Seq<(PaletteColor First, PaletteColor Second, float Share)> Matches { get; init; }
+}
+
+public sealed record TextureDifference {
+    [Description("0 for the same pattern at the same size, 1 for two unrelated materials")]
+    public required float Distance { get; init; }
+
+    [Description("Size of the second pattern over the first, 2 for twice as coarse. None unless both widths are known")]
+    public required Option<float> Coarseness { get; init; }
+
+    [Description("Width at which the first picture would match the second, when only the second width is known")]
+    public required Option<UnitsNet.Length> ImpliedWidth { get; init; }
+
+    [Description("Turn that brings the first pattern onto the second")]
+    public required Angle Turn { get; init; }
+
+    [Description("Contrast of the second picture over the first")]
+    public required float Contrast { get; init; }
+
+    [Description("Variation of color of the second picture over the first")]
+    public required float Chroma { get; init; }
+
+    [Description("Difference in how sharp and how one-sided the marks are, 1 for two unrelated materials")]
+    public required float Edges { get; init; }
+
+    [Description("Difference in how the pattern runs after the turn, 1 for two unrelated materials")]
+    public required float Direction { get; init; }
+
+    [Description("Above 0 when the second pattern repeats more evenly")]
+    public required float Regularity { get; init; }
+}
+
+[Description("How far the second appearance is from the first, and why")]
+public sealed record AppearanceDifference {
+    [Description("Color and texture together at the weights of the search, infinite where neither can be compared")]
+    public required float Distance { get; init; }
+
+    public required ColorDifference Color { get; init; }
+
+    [Description("None when either side has no texture")]
+    public required Option<TextureDifference> Texture { get; init; }
+}
+
+[Description("What counts when pictures are ranked by how close they look")]
+public sealed record AppearanceSearch {
+    private readonly struct Comparing(Appearance_measurement query, Appearance_measurement[] looks, Appearance_comparison settings, Appearance_difference[] found) : IAction {
+        public unsafe void Invoke(int i) {
+            float* workspace = stackalloc float[appearance_comparison_workspace];
+            (Appearance_measurement first, Appearance_measurement second) = (query, looks[i]);
+            found[i] = appearance_difference(&first, &second, settings, workspace);
+        }
+    }
+
+    public static AppearanceSearch Default { get; } = new();
+
+    [Description("Weight of color, 0 to leave it out")]
+    [Range(0f, float.MaxValue)] public float Color { get; init; } = 1f;
+
+    [Description("Weight of texture, 0 to leave it out. Colors stated without a picture are compared by color alone")]
+    [Range(0f, float.MaxValue)] public float Texture { get; init; } = 2f;
+
+    [Description("Usual difference of exposure between two pictures in stops, 0 to take colors as they stand")]
+    [Range(0f, 8f)] public float Stops { get; init; } = 1f;
+
+    [Description("Usual difference of tint between their lamps, 0 for lamps of one color")]
+    [Range(0f, 1f)] public float Tint { get; init; } = 0.15f;
+
+    [Description("Share of each picture whose color may go without a match, such as mortar or a window")]
+    [Range(0f, 0.9f)] public float Unmatched { get; init; }
+
+    [Description("Whether a pattern that runs another way is a different pattern")]
+    public bool Upright { get; init; }
+
+    public AppearanceDifference Difference(Appearance first, Appearance second) => Rank(first, Seq(second), identity)[0].Difference;
+
+    [Description("Every candidate with its difference from the query, nearest first")]
+    public Seq<(T Item, AppearanceDifference Difference)> Rank<T>(Appearance query, Seq<T> candidates, Func<T, Appearance> appearance) {
+        Appearance_measurement first = query.Measurement;
+        Appearance_measurement[] looks = [.. candidates.Map(candidate => appearance(candidate).Measurement)];
+        Appearance_difference[] found = new Appearance_difference[looks.Length];
+        Appearance_comparison settings = new() { stops = Stops, tint = Tint, unmatched = float.Clamp(Unmatched, 0f, 0.9f), turning = Upright ? 0u : 1u };
+        ParallelHelper.For(0, looks.Length, new Comparing(first, looks, settings, found), 16);
+        return toSeq(candidates.Map((candidate, index) => (Item: candidate, Difference: Explained(first, looks[index], found[index]))).OrderBy(static row => row.Difference.Distance)).Strict();
+    }
+
+    private AppearanceDifference Explained(Appearance_measurement first, Appearance_measurement second, Appearance_difference found) {
+        (bool compared, bool sized, bool known) = (found.texture.compared > 0u, first.width > 0f, second.width > 0f);
+        float texture = first.octave_count > 0u ? Texture : 0f;
+        float distance = (Color * found.color.distance + texture * (compared ? found.texture.distance : 1f)) / (Color + texture);
+        float stops = Vector3.Sum(found.color.light) / 3f;
+        float[] matches = ((ReadOnlySpan<float>)found.color.matches).ToArray();
+        return new AppearanceDifference {
+            Distance = float.IsNaN(distance) ? float.PositiveInfinity : distance,
+            Color = new ColorDifference {
+                Distance = found.color.distance,
+                Stops = stops,
+                Tint = found.color.light - new Vector3(stops),
+                Matches = toSeq(matches.Index().Where(static match => match.Item > 0f).OrderByDescending(static match => match.Item).Select(match =>
+                    (First: Stated(first.colors[match.Index / appearance_most_colors]), Second: Stated(second.colors[match.Index % appearance_most_colors]), Share: match.Item))).Strict(),
+            },
+            Texture = compared
+                ? Some(new TextureDifference {
+                    Distance = found.texture.distance,
+                    Coarseness = sized && known ? Some(float.Exp2(found.texture.octaves)) : None,
+                    ImpliedWidth = !sized && known ? Some(UnitsNet.Length.FromMeters((double)float.Exp2(found.texture.octaves))) : None,
+                    Turn = Angle.FromRadians((double)found.texture.turn),
+                    Contrast = float.Exp2(found.texture.contrast),
+                    Chroma = float.Exp2(found.texture.chroma),
+                    Edges = found.texture.edges,
+                    Direction = found.texture.direction,
+                    Regularity = found.texture.regularity,
+                })
+                : None,
+        };
+
+        static PaletteColor Stated(Appearance_color color) => new(color.lab, color.share);
+    }
 }

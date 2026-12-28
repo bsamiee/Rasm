@@ -1,5 +1,12 @@
+using System.Drawing;
+using System.Globalization;
+using System.Numerics;
+using System.Text;
+using Rasm.Imaging.Cameras;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using TinyEXR;
+using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Files;
 
@@ -28,7 +35,7 @@ public sealed record ExrTiles(int Edge = 64, bool Levels = false);
 public sealed record ExrPlane(int Part, Option<string> PartName, Option<string> Layer, Seq<string> Channels, bool Deep, PixelContent Content) {
     public Option<PixelExtent> DisplayExtent { get; init; }
     public int Levels { get; init; } = 1;
-    internal Option<(FileGeneration File, Box2i Data, Box2i Display, Compression Compression, Seq<(PixelType Type, int X, int Y, bool Linear)> Samples)> Generation { get; init; }
+    internal Option<(Box2i Data, Box2i Display, TinyEXR.Compression Compression, Seq<(PixelType Type, int X, int Y, bool Linear)> Samples)> Generation { get; init; }
 
     public Option<string> Name => Layer | PartName;
     public Seq<string> Components => Channels.Map(Component);
@@ -43,18 +50,18 @@ public sealed record ExrPlane(int Part, Option<string> PartName, Option<string> 
 
 [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class ExrCompression {
-    public static readonly ExrCompression Uncompressed = new("none", Compression.None);
-    public static readonly ExrCompression Rle = new("rle", Compression.RLE);
-    public static readonly ExrCompression Zips = new("zips", Compression.ZIPS);
-    public static readonly ExrCompression Zip = new("zip", Compression.ZIP);
-    public static readonly ExrCompression Piz = new("piz", Compression.PIZ);
-    public static readonly ExrCompression Pxr24 = new("pxr24", Compression.PXR24);
-    public static readonly ExrCompression B44 = new("b44", Compression.B44);
-    public static readonly ExrCompression B44A = new("b44a", Compression.B44A);
-    public static readonly ExrCompression Htj2k256 = new("htj2k256", Compression.HTJ2K256);
-    public static readonly ExrCompression Htj2k32 = new("htj2k32", Compression.HTJ2K32);
+    public static readonly ExrCompression Uncompressed = new("none", TinyEXR.Compression.None);
+    public static readonly ExrCompression Rle = new("rle", TinyEXR.Compression.RLE);
+    public static readonly ExrCompression Zips = new("zips", TinyEXR.Compression.ZIPS);
+    public static readonly ExrCompression Zip = new("zip", TinyEXR.Compression.ZIP);
+    public static readonly ExrCompression Piz = new("piz", TinyEXR.Compression.PIZ);
+    public static readonly ExrCompression Pxr24 = new("pxr24", TinyEXR.Compression.PXR24);
+    public static readonly ExrCompression B44 = new("b44", TinyEXR.Compression.B44);
+    public static readonly ExrCompression B44A = new("b44a", TinyEXR.Compression.B44A);
+    public static readonly ExrCompression Htj2k256 = new("htj2k256", TinyEXR.Compression.HTJ2K256);
+    public static readonly ExrCompression Htj2k32 = new("htj2k32", TinyEXR.Compression.HTJ2K32);
 
-    internal Compression Method { get; }
+    internal TinyEXR.Compression Method { get; }
 }
 
 internal sealed record ExrLayout(Seq<Option<Channel>> Samples, Option<AlphaConvention> Alpha, bool LuminanceChroma = false) {
@@ -103,4 +110,114 @@ internal sealed record ExrLayout(Seq<Option<Channel>> Samples, Option<AlphaConve
             color && !primary.IsEmpty ? Some(alpha.Match(static row => row.Family is 3 ? AlphaConvention.Straight : AlphaConvention.Associated,
                 static () => AlphaConvention.Opaque)) : None);
     }
+}
+
+public sealed class ChannelNaming(string beautyLayer, Func<PlaneRole, string> guideName, string positionLayer, string inverseDepthLayer, Matrix4x4 fromZUp, Matrix4x4 viewAxes) {
+    public Func<PlaneRole, string> MatteLayer { get; init; } = static role => role.ToString();
+
+    public ExrLayer<TPixels> Beauty<TPixels>(TPixels beauty, bool alpha) where TPixels : notnull => new(beautyLayer, beauty, alpha ? ExrChannels.Rgba : ExrChannels.Rgb);
+
+    public static ExrChannels Layout(PlaneRole role)
+        => role.IsColor ? ExrChannels.Rgb
+            : role == PlaneRole.Depth || role == PlaneRole.InverseDepth ? ExrChannels.Z
+            : role == PlaneRole.Normal || role == PlaneRole.Position ? ExrChannels.Xyz
+            : ExrChannels.V;
+
+    public ExrLayer<Picture> Guide(PlaneRole role, Picture plane, Option<Camera> view = default)
+        => new(guideName(role), role == PlaneRole.Normal
+            ? new Picture.Point(plane, new ColorTransform.Affine(view.Map(camera => Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(camera.Orientation)) * viewAxes).IfNone(fromZUp)))
+            : plane, Layout(role));
+
+    public ExrLayer<Picture> Position(Picture distance, Camera camera)
+        => new(positionLayer, new Picture.Positional(distance, new PositionalOperation.WorldPosition(camera, fromZUp)), ExrChannels.Xyz);
+
+    public ExrLayer<Picture> InverseDepth(Picture distance)
+        => new(inverseDepthLayer, new Picture.Positional(distance, new PositionalOperation.Reciprocal()), ExrChannels.Z);
+
+    public Fin<Seq<ExrLayer<Picture>>> Mattes(PlaneRole role, Picture plane, Seq<(ushort Id, Option<string> Name, Vector3 Color)> identities) {
+        return identities.IsEmpty ? Seq<ExrLayer<Picture>>() : Named(MatteLayer(role));
+
+        Fin<Seq<ExrLayer<Picture>>> Named(string layer)
+            => (Name: layer, Colors: toMap(identities.Map(static owner => (owner.Id, owner.Color))))
+                .Cons(toSeq(identities.GroupBy(static owner => owner.Name.IfNone(() => owner.Id.ToString(CultureInfo.InvariantCulture)), StringComparer.Ordinal))
+                    .Map(group => (Name: $"{layer}.{group.Key}", Colors: toMap(group.Select(static owner => (owner.Id, owner.Color))))))
+                .Traverse(matte => PositionalOperation.Matte.Of(plane, matte.Colors).Map(pixels => new ExrLayer<Picture>(matte.Name, pixels, ExrChannels.Rgba))).As();
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class ExrHeader {
+    private const string InteropId = "colorInteropID";
+    private const string InteropData = "data";
+    private const string CapDate = "capDate";
+    private const string Software = "Software";
+    private const string UtcOffset = "utcOffset";
+    private const string XDensity = "xDensity";
+
+    // --- [WRITING]
+
+    internal static Header Describe(Seq<Channel> channels, ImageFile.Exr file, PixelStream shape, Option<string> partName, Option<ColorEncoding> encoding, bool colored,
+        bool lossless, FileMetadata metadata, Seq<HeaderAttribute> attributes) {
+        Header header = new(file.Tiles.IsSome ? PartType.Tiled : PartType.Scanline, Window(shape.Window, file.DisplayOrigin), channels,
+            lossless && file.Compression == ExrCompression.Pxr24 ? TinyEXR.Compression.ZIP : file.Compression.Method,
+            file.Tiles.Exists(static tiles => tiles.Levels) ? LineOrder.RandomY : LineOrder.IncreasingY,
+            displayWindow: Window(new Rectangle(Point.Empty, new Size(shape.Extent.Width, shape.Extent.Height)), file.DisplayOrigin),
+            tiles: file.Tiles.Map(static tiles => new TileDescription((uint)tiles.Edge, (uint)tiles.Edge, tiles.Levels ? TileLevelMode.MipmapLevels : TileLevelMode.OneLevel)).ValueUnsafe(),
+            name: partName.ValueUnsafe(),
+            chromaticities: encoding.Map(static held => held.Gamut.Configuration.Rgb).Map(static rgb => new Chromaticities(
+                (float)rgb.ChromaticityR.X, (float)rgb.ChromaticityR.Y, (float)rgb.ChromaticityG.X, (float)rgb.ChromaticityG.Y,
+                (float)rgb.ChromaticityB.X, (float)rgb.ChromaticityB.Y, (float)rgb.WhitePoint.Chromaticity.X, (float)rgb.WhitePoint.Chromaticity.Y)).ToNullable(),
+            attributes: [
+                .. metadata.Stamp.Map(static stamp => Attribute(CapDate, stamp)).ToSeq(),
+                .. metadata.Software.Map(static software => Attribute(Software, software)).ToSeq(),
+                .. (colored ? encoding.Bind(static held => held.Gamut.InteropId) : Some(InteropData)).Map(static id => Attribute(InteropId, id)).ToSeq(),
+                .. metadata.Fields.ToSeq().Map(static field => field.Key is CapDate or Software or InteropId or UtcOffset or XDensity
+                    ? throw new NotSupportedException(field.Key) : Attribute(field.Key, field.Value)),
+                .. attributes,
+            ]);
+        metadata.Fields.ToSeq().Iter(field => ignore(header.WithIntAttribute(field.Key, default)));
+        return (metadata.Created.Map(static created => (Name: UtcOffset, Value: (float)-created.Offset.TotalSeconds)).ToSeq()
+                + metadata.Density.Map(static density => (Name: XDensity, Value: (float)density)).ToSeq())
+            .Fold(header, static (held, attribute) => held.WithFloatAttribute(attribute.Name, attribute.Value));
+    }
+
+    private static HeaderAttribute Attribute(string name, string value) => new(name, "string", Encoding.UTF8.GetBytes(value));
+
+    private static Box2i Window(Rectangle window, Point displayOrigin)
+        => new(checked(window.X + displayOrigin.X), checked(window.Y + displayOrigin.Y),
+            int.CreateChecked((long)window.X + displayOrigin.X + window.Width - 1), int.CreateChecked((long)window.Y + displayOrigin.Y + window.Height - 1));
+
+    // --- [READING]
+
+    internal static FileMetadata Metadata(Header header) {
+        Option<string> stamp = Text(header, CapDate);
+        Option<DateTimeOffset> created =
+            from held in stamp
+            from offset in header.TryGetFloatAttribute(UtcOffset, out float seconds) && float.Abs(seconds) <= TimeSpan.FromHours(14).TotalSeconds
+                ? Some(TimeSpan.FromSeconds(-seconds)) : None
+            from stamped in FileMetadata.Stamped(held, offset)
+            select stamped;
+        return FileMetadata.Of(Text(header, Software), Seq((stamp, (FileMetadata.Empty with { Created = created }).Zone)),
+            header.TryGetFloatAttribute(XDensity, out float density) ? Some((double)density) : None,
+            toSeq(header.Attributes.Where(static attribute => attribute.TypeName is "string" && attribute.Name is not (CapDate or Software or InteropId))
+                .Select(static attribute => (attribute.Name, Encoding.UTF8.GetString(attribute.Data)))));
+    }
+
+    internal static PixelContent Content(Header header, Option<AlphaConvention> alpha)
+        => alpha.Filter(_ => Text(header, InteropId) != InteropData).Match<PixelContent>(
+            association => new PixelContent.Colors(association, GamutOf(header).Map(static gamut => new ColorEncoding(gamut, new Transfer.Linear()))),
+            static () => new PixelContent.Values());
+
+    private static Option<Gamut> GamutOf(Header header)
+        => (header.TryGetIntAttribute("acesImageContainerFlag", out int aces) && aces is 1 ? Gamut.OfInterop("lin_ap0_scene") : Option<Gamut>.None)
+            | Text(header, InteropId).Bind(Gamut.OfInterop)
+            | Optional(header.Chromaticities).Match(
+                Some: static stated => Gamut.Of(
+                    new(stated.RedX, stated.RedY), new(stated.GreenX, stated.GreenY), new(stated.BlueX, stated.BlueY), new WhitePoint(stated.WhiteX, stated.WhiteY)).ToOption(),
+                None: static () => Some(Gamut.StandardRgb));
+
+    private static Option<string> Text(Header header, string name)
+        => Optional(header.Attributes.FirstOrDefault(attribute => attribute.TypeName is "string" && string.Equals(attribute.Name, name, StringComparison.Ordinal)))
+            .Map(static attribute => Encoding.UTF8.GetString(attribute.Data));
 }

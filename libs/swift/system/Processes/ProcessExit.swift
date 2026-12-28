@@ -44,6 +44,11 @@ public enum ProcessExit: Equatable, Sendable {
 
 extension ProcessInstance {
     public func waitForExit() async throws(Errno) -> ProcessExit {
+        switch (Task.isCancelled, pid) {
+        case (true, _): throw .canceled
+        case (_, ...0): throw .noSuchProcess
+        default: break
+        }
         do throws(Errno) {
             let watch = try ProcessExit.openWatch(of: pid)
             switch try presence() {
@@ -57,10 +62,9 @@ extension ProcessInstance {
                 let queue = watch.relinquish()
                 let exit = Deferred<ProcessExit, Errno>()
                 let source = DispatchSource.makeReadSource(fileDescriptor: queue.rawValue, queue: .global())
-                source.setCancelHandler { _ = Darwin.close(queue.rawValue) }
                 source.setEventHandler { exit.resolve(with: Result { () throws(Errno) in try ProcessExit.readEvent(from: queue) ?? .unobserved(nil) }) }
-                source.activate()
-                defer { source.cancel() }
+                let end = monitor(source) { _ = Darwin.close(queue.rawValue) }
+                defer { await end() }
                 return try await (exit.outcome() ?? .failure(.canceled)).get()
             }
         } catch where error == .noSuchProcess { return try await unobservedExit() }
@@ -92,7 +96,13 @@ extension ProcessExit {
             let owner = OwnedFileDescriptor(queue)
             return try? Self.readEvent(from: owner.descriptor)
         }
-        self = seen ?? (reaped == pid ? .exited(TerminationStatus(waitStatus: status), detail: []) : .unobserved(nil))
+        self =
+            switch (seen, reaped == pid) {
+            case (.statusWithheld(let detail)?, true): .exited(TerminationStatus(waitStatus: status), detail: detail)
+            case (let exit?, _): exit
+            case (nil, true): .exited(TerminationStatus(waitStatus: status), detail: [])
+            default: .unobserved(nil)
+            }
     }
 
     static func openWatch(of pid: pid_t) throws(Errno) -> OwnedFileDescriptor {
@@ -136,7 +146,7 @@ extension TerminationStatus {
 
     static func pending(for child: ProcessIdentifier) throws(Errno) -> Self? { try unreaped(child.value, options: WNOHANG) }
 
-    static func observe(_ child: ProcessIdentifier, group: Bool, finishing pipes: [ChunkReader]) -> (group: Deferred<Self, Errno>?, end: @Sendable () -> Void)? {
+    static func observe(_ child: ProcessIdentifier, group: Bool, finishing pipes: [ChunkReader]) -> (group: Deferred<Self, Errno>?, end: @Sendable () async -> Void)? {
         let exit: Deferred<Self, Errno>?
         switch (group, pipes.isEmpty) {
         case (false, true): return nil
@@ -157,7 +167,19 @@ extension TerminationStatus {
             }
             exit?.resolve(with: status)
         }
-        source.activate()
-        return (exit, { source.cancel() })
+        return (exit, monitor(source))
+    }
+}
+
+private func monitor(_ source: some DispatchSourceProtocol & Sendable, close: @escaping @Sendable () -> Void = {}) -> @Sendable () async -> Void {
+    let closed = Deferred<Void, Never>()
+    source.setCancelHandler {
+        close()
+        closed.resolve()
+    }
+    source.activate()
+    return {
+        source.cancel()
+        await withTaskCancellationShield { _ = await closed.outcome() }
     }
 }

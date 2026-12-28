@@ -15,10 +15,10 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.dialogs import Popup
-from rasm.addons.operators.file_browser import OpenFiles
+from rasm.addons.operators.files import OpenFiles
 from rasm.addons.operators.operator import Call, Invoke, Operator, OperatorType, with_service
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
-from rasm.addons.settings.forms import PropertyCallbacks, with_callbacks
+from rasm.addons.settings.definitions import PropertyCallbacks, with_callbacks
 from rasm.compositing.effects.inputs import captured, defaulted, rebased, restored
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import Entry
@@ -41,14 +41,14 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.lenses import Lens
 from rasm.records.transactions import commit, remove_on_exit
-from rasm.render.view_layers.selection import used
+from rasm.render.view_layers.selection import rendered_layers
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 def view_layer_items(_owner: BpyStruct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
     """Used view layer items of the context scene."""
-    return enum_items((layer.name, layer.name, "") for scene in option.of_optional(context).bind(lambda held: option.of_optional(held.scene)).to_list() for layer in used(scene))
+    return enum_items((layer.name, layer.name, "") for scene in option.of_optional(context).bind(lambda held: option.of_optional(held.scene)).to_list() for layer in rendered_layers(scene))
 
 
 class Switched(bpy.types.PropertyGroup):

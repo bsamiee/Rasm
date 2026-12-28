@@ -14,8 +14,7 @@ import numpy
 from rasm.datablocks.rna.values import Value
 from rasm.materials.surfaces.inputs import arithmetic
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, is_vector_operation, math, mix, vector_math, vector_rotate
-from rasm.nodes.settings.curves import CurvePoints
-from rasm.nodes.settings.ramps import ColorRamp
+from rasm.nodes.settings.curves import ColorRamp, CurvePoints
 from rasm.textures.materialx.documents import data_library
 
 # --- [TYPES] ----------------------------------------------------------------------------

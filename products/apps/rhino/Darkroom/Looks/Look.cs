@@ -92,7 +92,7 @@ internal closed record Look(Guid Id, string Name, LookPlace Place) {
     };
 
     internal static Fin<Unit> ReadableGrade(EffectChain stack)
-        => stack.Unread.Find(static effect => effect.On && effect.Mix is not 0f)
+        => stack.Unread.Find(static effect => effect.Runs)
             .Match<Fin<Unit>>(Some: static effect => effect.Reason, None: static () => unit);
 
     public Fin<EffectChain> On(EffectChain stack, Option<Guid> target = default) {

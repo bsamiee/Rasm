@@ -15,6 +15,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Metal.Pictures;
+using Rasm.Storage.Digests;
 using TinyEXR;
 
 namespace Rasm.Metal.Textures;

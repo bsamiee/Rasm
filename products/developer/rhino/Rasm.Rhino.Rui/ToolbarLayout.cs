@@ -11,14 +11,14 @@ namespace Rasm.Rhino.Rui;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record RuiTab(Guid Id, ToolbarTab Tab, ToolbarLayout Layout, Option<(ToolbarContainer Container, HostPlatforms Scope)> Sidebar);
+internal sealed record RuiTab(Guid Id, ToolbarDefinition Tab, ToolbarLayout Layout, Option<(ToolbarContainer Container, HostPlatforms Scope)> Sidebar);
 
 internal sealed class ToolbarLayout(Guid id, ToolbarDefinition toolbar, HostPlatforms scope) {
     private sealed record Link(FlyoutStyle Style, Guid Toolbar, Option<Guid> File = default) {
         internal XElement Element => new("link", new XAttribute("style", Style.LinkStyle), File.Map(static id => new XAttribute("source_file_guid", id)).ToSeq(), Toolbar);
     }
 
-    private sealed record Clicks(Option<CommandItem<Macro>.Run> Left, Option<CommandItem<Macro>.Run> Right, Option<Link> Link);
+    private sealed record Clicks(Option<CommandItem<Macro>> Left, Option<CommandItem<Macro>> Right, Option<Link> Link);
 
     private sealed record Slot(int Group, string Seed, CommandItem<Macro> Item, Option<ToolbarLayout> Child, Seq<(HostPlatforms Scope, Clicks Presses)> Routes);
 
@@ -37,24 +37,16 @@ internal sealed class ToolbarLayout(Guid id, ToolbarDefinition toolbar, HostPlat
     private static Slot Place(Guid owner, int group, CommandItem<Macro> item, int occurrence, HostPlatforms scope) {
         CommandPresentation presentation = item.Presentation;
         string seed = string.Create(CultureInfo.InvariantCulture, $"tool_bar_item/{presentation.Name.Length}/{presentation.Name}/{occurrence}");
-        (Option<ToolbarLayout> child, Option<Link> target) = item switch {
-            CommandItem<Macro>.Choice choice => Flyout(choice.Flyout, [choice.Members.Map<CommandItem<Macro>>(static member => member)]),
-            CommandItem<Macro>.Menu menu => Flyout(menu.Flyout, menu.Groups),
-            CommandItem<Macro>.Link external => (None, Some(new Link(external.Flyout, external.Toolbar, external.File))),
-            CommandItem<Macro>.Run => (None, None),
-        };
+        ToolbarLayout bar = new(Uuid.NewNameBased(Uuid.NewNameBased(owner, seed), "link"), new ToolbarDefinition(presentation with { Display = None }, item.Groups), scope);
+        Option<ToolbarLayout> child = Some(bar).Filter(static held => held.Visible);
+        Option<Link> target = child.Map(held => new Link(item.Flyout, held.Id)) || item.Link.Map(held => new Link(item.Flyout, held.Toolbar, held.File));
         return new(group, seed, item, child, toSeq(
             from platform in (scope == HostPlatforms.All ? RuiElement.Hosts : Seq(scope)).AsEnumerable()
-            let presses = item.DirectPresses(platform)
-            let link = target.Filter(_ => child.ForAll(bar => bar._slots.Exists(slot => slot.Routes.Exists(row => row.Scope.Within(platform).IsSome))))
-            where link.IsSome || presses.Primary.IsSome || presses.Alternate.IsSome
-            group platform by new Clicks(presses.Primary, presses.Alternate, link) into route
+            let presses = item.Clicks(platforms => platforms.Within(platform).IsSome)
+            let link = target.Filter(_ => child.ForAll(held => held._slots.Exists(slot => slot.Routes.Exists(row => row.Scope.Within(platform).IsSome))))
+            where link.IsSome || presses.Left.IsSome || presses.Right.IsSome
+            group platform by new Clicks(presses.Left, presses.Right, link) into route
             select (RuiElement.Coverage(route), route.Key)).Strict());
-
-        (Option<ToolbarLayout>, Option<Link>) Flyout(FlyoutStyle style, Seq<Seq<CommandItem<Macro>>> groups) {
-            ToolbarLayout bar = new(Uuid.NewNameBased(Uuid.NewNameBased(owner, seed), "link"), new ToolbarDefinition(presentation with { Display = None }, groups), scope);
-            return bar.Visible ? (Some(bar), Some(new Link(style, bar.Id))) : (None, None);
-        }
     }
 
     // --- [CONTAINERS]
@@ -64,7 +56,7 @@ internal sealed class ToolbarLayout(Guid id, ToolbarDefinition toolbar, HostPlat
             new XAttribute("dock_bar_guid64", container.DockBarId(document.Id)),
             new XAttribute("hide_single_tab", container.HidesSingleTab),
             container.FloatingBounds.Map(static frame => new XAttribute("point_floating", Position(frame))).ToSeq(),
-            container.Selected.Bind(selected => tabs.Find(held => string.Equals(held.Tab.Toolbar.Presentation.Name, selected.Presentation.Name, StringComparison.Ordinal)))
+            container.Selected.Bind(selected => tabs.Find(held => string.Equals(held.Tab.Presentation.Name, selected.Presentation.Name, StringComparison.Ordinal)))
                 .Map(held => new XAttribute("active_tool_bar_group", held.Id)).ToSeq(),
             document.Text("text", container.Presentation.Caption),
             new XElement("dock_bar_info",
@@ -77,7 +69,7 @@ internal sealed class ToolbarLayout(Guid id, ToolbarDefinition toolbar, HostPlat
             from held in tabs
             select RuiElement.Node("tool_bar_group_item", held.Id,
                 new XAttribute("as_menu", held.Tab.AsMenu),
-                document.Text("text", held.Tab.Toolbar.Presentation.Caption),
+                document.Text("text", held.Tab.Presentation.Caption),
                 held.Sidebar.Map(sidebar => new XElement("sidebar", new XAttribute("guid", s_sidebar), sidebar.Container.Id(document.Id))).ToSeq(),
                 new XElement("tool_bar_id", copied.Find(held.Id).IfNone(held.Layout.Id))));
 
@@ -106,18 +98,19 @@ internal sealed class ToolbarLayout(Guid id, ToolbarDefinition toolbar, HostPlat
     }
 
     private static Fin<RuiElement> Button(RuiDocument document, Guid id, CommandItem<Macro> item, Clicks clicks, HostPlatforms scope)
-        => from identified in Fault.Unless(item is not CommandItem<Macro>.Link link || (link.File != Guid.Empty && link.Toolbar != Guid.Empty),
+        => from identified in Fault.Unless(item.Link.ForAll(static link => link.File != Guid.Empty && link.Toolbar != Guid.Empty),
                RhinoReason.Invalid, item.Presentation.Name)
            from accepted in Fault.Unless(Spared(item.Enabled)
                && (clicks.Left.ToSeq() + clicks.Right.ToSeq()).ForAll(static run => Spared(run.Enabled) && Spared(run.Marked)),
                RuiReason.Unsupported, item.Presentation.Name)
            let visual = item.Presentation with {
-               Help = item.Presentation.Help || clicks.Left.Bind(static run => run.Presentation.Help),
+               Help = item.Presentation.Help || clicks.Left.Bind(static press => press.Presentation.Help),
+               Notes = item.Presentation.Help.IsNone && item.Presentation.Notes.IsEmpty ? clicks.Left.Map(static press => press.Presentation.Notes).IfNone([]) : item.Presentation.Notes,
                Icon = item.Presentation.Icon || clicks.Left.Bind(static run => run.Presentation.Icon) || clicks.Right.Bind(static run => run.Presentation.Icon),
                Display = item.Presentation.Display || clicks.Left.Bind(static run => run.Presentation.Display),
            }
-           from left in document.Script(clicks.Left.Map(static run => run.Action), visual)
-           from right in clicks.Right.Traverse(run => document.Script(Some(run.Action), run.Presentation)).As()
+           from left in document.Script(clicks.Left.Bind(static press => press.Action), visual)
+           from right in clicks.Right.Traverse(press => document.Script(press.Action, press.Presentation)).As()
            select new RuiElement(RuiElement.Node("tool_bar_item", id,
                  clicks.Link.Bind(static held => held.Style.ButtonStyle).Map(static style => new XAttribute("button_style", style)).ToSeq(),
                  visual.Shown.ToSeq().Bind(static display

@@ -42,10 +42,8 @@ def test_draw_ttf_registers_position_substitutions_for_the_declared_script() -> 
 
 def test_probe_font_keeps_required_letters_and_layout_features() -> None:
     """Required script letters map through cmap and the ligature substitutes their ordered glyphs."""
-    data, joining, codes = probe_font(1, with_features=True, required=iter((0x0644, 0x0627, 0x0644)))
+    data, codes = probe_font(1, required=iter((0x0644, 0x0627, 0x0644)))
     assert codes == (0x0627, 0x0644)
-    assert joining[0x0627] == ("R", "ALEF")
-    assert joining[0x0644] == ("D", "LAM")
     with TTFont(BytesIO(data)) as font:
         cmap = font.getBestCmap()
         assert cmap is not None

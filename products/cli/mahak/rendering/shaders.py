@@ -21,7 +21,7 @@ import msgspec
 from rasm.mahak.rendering.drawings import Drawing
 from rasm.mahak.rendering.workers import refusal
 from rasm.mahak.subjects.captures import Provenance, Route
-from rasm.mahak.subjects.designs import Design
+from rasm.mahak.subjects.surfaces import Design
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.hashes import content_hash
 from rasm.records.iterables import reachable
@@ -43,9 +43,14 @@ class Finished(msgspec.Struct, frozen=True):
     width: float | None = None
     synonyms: tuple[str, ...] = ()
 
+    @classmethod
+    def named(cls, chains: Mapping[str, object], /) -> "Mapping[str, Finished]":
+        """Reads the chains of a document by name, each stated in full or as its stages alone."""
+        return {name: msgspec.convert(held if isinstance(held, Mapping) else {"stages": held}, cls) for name, held in chains.items()}
+
 
 class _Shipped(msgspec.Struct, frozen=True):
-    chains: Mapping[str, Finished]
+    chains: Mapping[str, object]
 
 
 class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -84,7 +89,7 @@ class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def finished(self) -> Mapping[str, Finished]:
         """Finished materials the library ships by name."""
         documents = (msgspec.json.decode(file.read_bytes(), type=_Shipped) for file in sorted(self.materials.rglob("chains.json")))
-        return {name: held for document in documents for name, held in document.chains.items()}
+        return {name: held for document in documents for name, held in Finished.named(document.chains).items()}
 
     @cached_property
     def channels(self) -> Outcome[bytes]:
@@ -146,8 +151,7 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
     listed = source.units
     stages = design.document.stages
     try:
-        own = {name: msgspec.convert(held if isinstance(held, Mapping) else {"stages": held}, Finished) for name, held in design.document.chains.items()}
-        records, text = chained(stages, {**source.finished, **own}, source.losses)
+        records, text = chained(stages, {**source.finished, **Finished.named(design.document.chains)}, source.losses)
     except (KeyError, ValueError, msgspec.ValidationError) as error:
         return Error(Fault.of(Reason.INVALID, "pointwise material design", error))
     strangers = records.keys() - frozenset[str]().union(*listed.values())

@@ -63,7 +63,7 @@ public sealed class MediaTests(RasterFixture raster) {
         View banded = new View.Layers {
             Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Paint>(band), Lengths = [(LengthProperty.Stroke, new StyleLength(11f))] }),
         }.Grown();
-        using SKImage image = raster.Composed(banded, SKRect.Create(40f, 24f)).Image(raster.Format, 2f).Run();
+        using SKImage image = raster.Still(banded, SKRect.Create(40f, 24f)).Image(raster.Format, 2f).Run();
         using SKPixmap pixels = image.PeekPixels();
 
         Assert.Equal(SKColors.Yellow, pixels.GetPixelColor(20, 24));
@@ -121,7 +121,7 @@ public sealed class MediaTests(RasterFixture raster) {
             using ImageSource.Still unfiltered = new(Snapshots.Draw(raster.Format.WithSize(SKRectI.Round(bounds).Size),
                 canvas => canvas.Clear(new SKColor(red, green, blue))));
             View view = new View.Image(unfiltered) { Style = RasterFixture.Styled(ViewStyle.Unpainted with { Filters = filters }) }.Grown();
-            using SKImage image = raster.Composed(view, bounds).Image(raster.Format, 1f).Run();
+            using SKImage image = raster.Still(view, bounds).Image(raster.Format, 1f).Run();
             using SKPixmap pixels = image.PeekPixels();
             SKColor actual = pixels.GetPixelColor(16, 12);
 
@@ -136,7 +136,7 @@ public sealed class MediaTests(RasterFixture raster) {
         LightSource.Spot light = new(new SKPoint3(16f, 16f, 16f), new SKPoint3(16f, 16f, 0f), 1f, Angle.FromDegrees(12d));
         Filter.Lit filter = new(light, new ColorValue.Fixed(Css.White));
         View view = new View.Image(source) { Style = RasterFixture.Styled(ViewStyle.Unpainted with { Filters = Seq<Filter>(filter) }) }.Grown();
-        using SKImage image = raster.Composed(view, bounds).Image(raster.Format, 1f).Run();
+        using SKImage image = raster.Still(view, bounds).Image(raster.Format, 1f).Run();
         using SKPixmap pixels = image.PeekPixels();
 
         Assert.InRange(pixels.GetPixelColor(16, 16).Red, (byte)240, byte.MaxValue);

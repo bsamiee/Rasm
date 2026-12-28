@@ -1,8 +1,8 @@
-using Rasm.Drafting.Scales;
 using System.Globalization;
 using System.Numerics;
 using CsCheck;
 using Rasm.Testing;
+using UnitsNet.Units;
 using Xunit;
 
 namespace Rasm.Drafting.Tests;
@@ -18,7 +18,7 @@ public sealed class ScalesTests {
     [InlineData(-1d)]
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
-    public void ADetailCannotUseANonpositiveOrNonfiniteScale(double ratio) => Assert.Equal(ratio, DrawingScale.Validated(ratio).RequireFailure().Single<DraftingReason.ScaleRatio>().Ratio.ToDouble());
+    public void ADetailCannotUseANonpositiveOrNonfiniteScale(double ratio) => _ = Expect.FailedReason(DrawingScale.Validated(ratio), DraftingReason.Range);
 
     [Theory]
     [InlineData("0:50")]
@@ -27,7 +27,7 @@ public sealed class ScalesTests {
     [InlineData("1:2:3")]
     [InlineData("1:2.5")]
     public void AScaleRequiresTwoUnsignedNonzeroWholeTerms(string text)
-        => Assert.All(DrawingScale.Parse(text).RequireFailure().Failures<DraftingReason.ScaleTerms>(), fault => Assert.Equal(text, fault.Text));
+        => Assert.Equal(Some(text), Expect.FailedReason(DrawingScale.Parse(text), DraftingReason.Unreadable).SubjectAs<string>());
 
     [Fact]
     public void MultiplyingBothTermsLeavesThePaperAndModelDistancesInTheSameProportion()
@@ -58,6 +58,21 @@ public sealed class ScalesTests {
         Assert.True(ScaleSeries.Architectural.Read("11/2\"=1'-0\"").IsNone);
     }
 
+    [Theory]
+    [InlineData("1/4\" = 1'-0\"", 1, 48)]
+    [InlineData("3/32\"=1'-0\"", 1, 128)]
+    [InlineData("1 1/2\" = 1'", 1, 8)]
+    [InlineData("1\" = 40'", 1, 480)]
+    public void AnImperialScaleReadsAsTheRatioOfItsTwoLengths(string text, int paper, int model)
+        => Assert.Equal(DrawingScale.FromTerms(paper, model).ThrowIfFail(), DrawingScale.Parse(text).ThrowIfFail());
+
+    [Fact]
+    public void AScaleBarCountsInOnesTwosAndFives() {
+        ScaleBar bar = ScaleBar.Fitting(DrawingScale.FromTerms(1, 50).ThrowIfFail(), UnitsNet.Length.FromMillimeters(120), LengthUnit.Meter).ThrowIfFail();
+
+        Assert.Equal((UnitsNet.Length.FromMeters(1), 5, UnitsNet.Length.FromMillimeters(100)), (bar.Division, bar.Count, bar.PaperLength));
+    }
+
     // --- [SELECTION]
 
     [Theory]
@@ -66,7 +81,7 @@ public sealed class ScalesTests {
     [InlineData(0.89, 0.12, null)]
     [InlineData(1.125, 0.12, null)]
     public void ScaleSelectionUsesTheSmallerEnlargementFactorInEitherDirection(double ratio, double tolerance, string? expected)
-        => Assert.Equal(Optional(expected), ScaleSeries.Iso5455.Nearest(ratio, tolerance).Map(static scale => scale.ToString()));
+        => Assert.Equal(Optional(expected), DrawingScale.Observed(ratio).ToOption().Bind(target => ScaleSeries.Iso5455.Nearest(target, tolerance)).Map(static scale => scale.ToString()));
 
     [Fact]
     public void ScaleSeriesFitsBothDimensionsUsingTheFinestFeasibleScale() {

@@ -141,7 +141,7 @@ public closed record ViewReconstruction {
         public Option<Picture> Distortion { get; init; }
     }
 
-    [Description("Running mean of a sampled layer, like occlusion, shadow, fog or cloud")]
+    [Description("Running mean of a sampled layer, like light of a few samples a pixel, occlusion, shadow, fog or cloud")]
     public sealed record Accumulated(
         [property: Description("Meters to the surface of each pixel")] Picture Depth,
         SurfaceMotion Motion,
@@ -162,37 +162,5 @@ public closed record ViewReconstruction {
 
         [Description("Time in which the finished picture forgets half of what it showed, for a view moved within its pixel each frame. Zero averages nothing")]
         public NodaTime.Duration Antialiasing { get; init; } = NodaTime.Duration.Zero;
-    }
-
-    [Description("Diffuse light of a few samples a pixel, gathered over the frames and smoothed along the surfaces it falls on")]
-    public sealed record Illuminated(
-        [property: Description("Meters to the surface of each pixel")] Picture Depth,
-        [property: Description("Unit normal in world space")] Picture Normal) : ViewReconstruction {
-        [Description("Color of the surface, divided out before the filter and multiplied back so its edges stay")]
-        public Option<Picture> Albedo { get; init; }
-
-        [Description("Reflected light, filtered on its own and added")]
-        public Option<(Picture Light, Option<Picture> Albedo)> Specular { get; init; }
-
-        [Description("Pixels to the previous place, unset for a still view")]
-        public Option<Picture> Motion { get; init; }
-
-        [Description("Factor that brings the light near 1, which may follow the exposure from frame to frame")]
-        [Range(0f, float.MaxValue, MinimumIsExclusive = true)] public float InputScale { get; init; } = 1f;
-
-        [Description("Distance within which two surfaces share light")]
-        public UnitsNet.Length DepthTolerance { get; init; } = UnitsNet.Length.FromCentimeters(1);
-
-        [Description("How fast light stops being shared as surfaces turn")]
-        [Range(0f, float.MaxValue, MinimumIsExclusive = true)] public float NormalExponent { get; init; } = 128f;
-
-        [Description("Deviations of brightness within which pixels share light")]
-        [Range(0f, float.MaxValue, MinimumIsExclusive = true)] public float LuminanceTolerance { get; init; } = 4f;
-
-        [Description("Share of the newest frame, 0 to average every frame alike")]
-        [Range(0f, 1f)] public float Renewal { get; init; }
-
-        [Description("Passes of the filter, each reaching twice as far")]
-        [Range(2, 16)] public int Rounds { get; init; } = 5;
     }
 }

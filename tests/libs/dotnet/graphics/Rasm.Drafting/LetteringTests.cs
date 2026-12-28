@@ -1,6 +1,6 @@
-using Rasm.Drafting.Sheets;
 using Rasm.Drafting.Annotation;
-using Rasm.Drafting.Scales;
+using Rasm.Drafting.Linework;
+using Rasm.Drafting.Sheets;
 using UnitsNet;
 using UnitsNet.Units;
 using Xunit;
@@ -13,7 +13,7 @@ public sealed class LetteringTests {
     [Fact]
     public void EachLetteringFormSpacesItsStrokesAndLinesInTheIso3098ProportionsOfItsCapitalHeight()
         => Assert.All(Seq<(LetteringForm Form, int Parts, int Lowercase, int Baseline)>((LetteringForm.TypeA, 14, 10, 21), (LetteringForm.TypeB, 10, 7, 15)), static row => {
-            StyleMetrics style = new(SheetSize.Standard.A3, DraftingConvention.Iso, DrawingScale.Full, row.Form);
+            StyleMetrics style = StyleMetrics.Validated(SheetSize.Standard.A3, DrawingScale.Full, DraftingConvention.Iso, UnitsNet.Length.FromMillimeters(3.5m), row.Form).ThrowIfFail();
 
             Assert.Equal(style.Height * QuantityValue.FromTerms(1, row.Parts), style.LineThickness);
             Assert.Equal(style.Height * QuantityValue.FromTerms(row.Lowercase, row.Parts), style.LowercaseHeight);
@@ -21,21 +21,32 @@ public sealed class LetteringTests {
             Assert.Equal(style.Height * QuantityValue.FromTerms(2, row.Parts), style.CharacterSpacing);
             Assert.Equal(style.Height * QuantityValue.FromTerms(6, row.Parts), style.WordSpacing);
             Assert.Equal(style.Height * QuantityValue.FromTerms(row.Baseline, row.Parts), style.BaselineSpacing);
-            Assert.Equal(style.Height * 2, DraftingConvention.Iso.Lettering.TitleHeight(SheetSize.Standard.A3));
         });
 
     [Fact]
+    public void LettersKeepTheLeastHeightEachStandardTabulatesForTheSheet()
+        => Assert.All(Seq<(SheetSize.Standard Size, UnitsNet.Length Text, UnitsNet.Length Title)>(
+            (SheetSize.Standard.A0, UnitsNet.Length.FromMillimeters(3.5m), UnitsNet.Length.FromMillimeters(7)),
+            (SheetSize.Standard.A1, UnitsNet.Length.FromMillimeters(2.5m), UnitsNet.Length.FromMillimeters(5)),
+            (SheetSize.Standard.AnsiC, UnitsNet.Length.FromInches(0.12m), UnitsNet.Length.FromInches(0.12m)),
+            (SheetSize.Standard.AnsiD, UnitsNet.Length.FromInches(0.12m), UnitsNet.Length.FromInches(0.24m))), static row => {
+                StyleMetrics style = new(row.Size, DrawingScale.Full);
+
+                Assert.Equal((row.Text, row.Title), (style.Height, style.TitleHeight));
+            });
+
+    [Fact]
     public void UnitAppropriatePrecisionDerivesFromPlottedStrokeResolutionAtScale() {
-        StyleMetrics isoAt50 = new(SheetSize.Standard.A3, DraftingConvention.Iso, DrawingScale.FromTerms(1, 50).ThrowIfFail());
-        StyleMetrics isoFull = new(SheetSize.Standard.A3, DraftingConvention.Iso, DrawingScale.Full);
-        StyleMetrics archQuarter = new(SheetSize.Standard.ArchD, DraftingConvention.Ncs, DrawingScale.FromTerms(1, 48).ThrowIfFail());
+        StyleMetrics isoAt50 = new(SheetSize.Standard.A3, DrawingScale.FromTerms(1, 50).ThrowIfFail());
+        StyleMetrics isoFull = new(SheetSize.Standard.A3, DrawingScale.Full);
+        StyleMetrics archQuarter = new(SheetSize.Standard.ArchD, DrawingScale.FromTerms(1, 48).ThrowIfFail());
 
         Assert.Equal(0, isoAt50.DecimalPlaces(LengthUnit.Millimeter));
         Assert.Equal(2, isoAt50.DecimalPlaces(LengthUnit.Meter));
         Assert.Equal(1, isoFull.DecimalPlaces(LengthUnit.Millimeter));
         Assert.Equal(UnitsNet.Length.FromMillimeters(0.1m), isoFull.PrecisionStep(LengthUnit.Millimeter));
-        Assert.Equal(2, archQuarter.FractionalDenominator(LengthUnit.Inch));
-        Assert.Equal(UnitsNet.Length.FromInches(0.5m), archQuarter.PrecisionStep(LengthUnit.Inch, fractional: true));
+        Assert.Equal(4, archQuarter.FractionalDenominator(LengthUnit.Inch));
+        Assert.Equal(UnitsNet.Length.FromInches(0.25m), archQuarter.PrecisionStep(LengthUnit.Inch, fractional: true));
     }
 
     [Theory]
@@ -54,26 +65,36 @@ public sealed class LetteringTests {
 
     [Fact]
     public void DimensionPlacementResolvesAllFourFitStatesAndConventionTextOrientation() {
-        StyleMetrics iso = new(SheetSize.Standard.A3, DraftingConvention.Iso, DrawingScale.Full);
-        StyleMetrics asme = new(SheetSize.Standard.AnsiB, DraftingConvention.Asme, DrawingScale.Full);
-        StyleMetrics ncs = new(SheetSize.Standard.ArchD, DraftingConvention.Ncs, DrawingScale.Full);
+        StyleMetrics iso = new(SheetSize.Standard.A3, DrawingScale.Full);
+        StyleMetrics asme = new(SheetSize.Standard.AnsiB, DrawingScale.Full);
+        StyleMetrics ncs = new(SheetSize.Standard.ArchD, DrawingScale.Full);
 
-        DimensionPlacement inside = iso.PlaceDimension(UnitsNet.Length.FromMillimeters(50), UnitsNet.Length.FromMillimeters(8), Angle.FromDegrees(135));
-        DimensionPlacement arrowsOut = iso.PlaceDimension(UnitsNet.Length.FromMillimeters(10), UnitsNet.Length.FromMillimeters(8), Angle.Zero);
-        DimensionPlacement textOut = iso.PlaceDimension(UnitsNet.Length.FromMillimeters(7), UnitsNet.Length.FromMillimeters(10), Angle.Zero);
-        DimensionPlacement bothOut = iso.PlaceDimension(UnitsNet.Length.FromMillimeters(2), UnitsNet.Length.FromMillimeters(10), Angle.Zero);
-        DimensionPlacement unidirectional = asme.PlaceDimension(UnitsNet.Length.FromInches(4), UnitsNet.Length.FromInches(0.5m), Angle.FromDegrees(45));
-        DimensionPlacement obliqueInside = ncs.PlaceDimension(UnitsNet.Length.FromInches(4), UnitsNet.Length.FromInches(0.5m), Angle.Zero);
+        UnitsNet.Length above = iso.Height / 2 + iso.Dimensions.TextGap;
+        UnitsNet.Length tail = iso.Dimensions.ArrowLength + iso.Dimensions.ExtensionOverrun;
 
-        Assert.Equal((DimensionFit.Inside, Angle.FromDegrees(-45), false, UnitsNet.Length.Zero), (inside.Fit, inside.TextAngle, inside.ArrowsInverted, inside.TailExtension));
-        Assert.Equal(iso.Height / 2 + iso.Dimensions.TextGap, inside.TextOffset);
-        Assert.Equal((DimensionFit.ArrowsOutside, true), (arrowsOut.Fit, arrowsOut.ArrowsInverted));
-        Assert.Equal(iso.Dimensions.ArrowLength + iso.Dimensions.ExtensionOverrun, arrowsOut.TailExtension);
-        Assert.Equal((DimensionFit.TextOutside, false), (textOut.Fit, textOut.ArrowsInverted));
-        Assert.Equal((DimensionFit.BothOutside, true), (bothOut.Fit, bothOut.ArrowsInverted));
-        Assert.Equal((Angle.Zero, UnitsNet.Length.Zero), (unidirectional.TextAngle, unidirectional.TextOffset));
-        Assert.Equal(ncs.Dimensions.ExtensionOverrun, obliqueInside.TailExtension);
+        Assert.Equal((false, false, Angle.FromDegrees(-45), above, UnitsNet.Length.Zero),
+            iso.PlaceDimension(UnitsNet.Length.FromMillimeters(50), (UnitsNet.Length.FromMillimeters(8), iso.Height), Angle.FromDegrees(135)));
+        Assert.Equal((true, false, Angle.Zero, above, tail), iso.PlaceDimension(UnitsNet.Length.FromMillimeters(9), (UnitsNet.Length.FromMillimeters(6), iso.Height), Angle.Zero));
+        Assert.Equal((false, true, Angle.Zero, above, UnitsNet.Length.Zero),
+            iso.PlaceDimension(UnitsNet.Length.FromMillimeters(7), (UnitsNet.Length.FromMillimeters(10), iso.Height), Angle.Zero));
+        Assert.Equal((true, true, Angle.Zero, above, tail), iso.PlaceDimension(UnitsNet.Length.FromMillimeters(2), (UnitsNet.Length.FromMillimeters(10), iso.Height), Angle.Zero));
+        Assert.Equal((false, false, Angle.Zero, UnitsNet.Length.Zero, UnitsNet.Length.Zero),
+            asme.PlaceDimension(UnitsNet.Length.FromInches(4), (UnitsNet.Length.FromInches(0.5m), asme.Height), Angle.FromDegrees(45)));
+        Assert.Equal((false, false, Angle.Zero, ncs.Height / 2 + ncs.Dimensions.TextGap, ncs.Dimensions.ExtensionOverrun),
+            ncs.PlaceDimension(UnitsNet.Length.FromInches(4), (UnitsNet.Length.FromInches(0.5m), ncs.Height), Angle.Zero));
         Assert.Equal(UnitsNet.Length.FromMillimeters(10) + iso.Dimensions.BaselineSpacing * 2, iso.Dimensions.TierOffset(UnitsNet.Length.FromMillimeters(10), 2));
         Assert.Equal(UnitsNet.Length.FromMillimeters(-10) - iso.Dimensions.BaselineSpacing * 2, iso.Dimensions.TierOffset(UnitsNet.Length.FromMillimeters(-10), 2));
+    }
+
+    [Fact]
+    public void DimensionLinesKeepTheSpacingOfTheirStandard() {
+        DimensionMetrics asme = new StyleMetrics(SheetSize.Standard.AnsiB, DrawingScale.Full).Dimensions;
+        DimensionMetrics ncs = new StyleMetrics(SheetSize.Standard.ArchD, DrawingScale.Full).Dimensions;
+        StyleMetrics iso = new(SheetSize.Standard.A3, DrawingScale.Full);
+
+        Assert.Equal(UnitsNet.Length.FromMillimeters(10), asme.FirstOffset);
+        Assert.True(asme.BaselineSpacing >= UnitsNet.Length.FromMillimeters(6));
+        Assert.Equal((UnitsNet.Length.FromInches(QuantityValue.FromTerms(9, 16)), UnitsNet.Length.FromInches(QuantityValue.FromTerms(3, 8))), (ncs.FirstOffset, ncs.BaselineSpacing));
+        Assert.Equal(LineWidth.Width025.Width * 8, iso.Dimensions.ExtensionOverrun);
     }
 }

@@ -1,1 +1,1 @@
-"""Darkroom renders, preview sampling, and temporal denoise."""
+"""Darkroom's exports and render queue."""

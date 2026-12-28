@@ -24,12 +24,9 @@ enum Incoming<Request: Decodable & Sendable>: DecodableWithConfiguration, Sendab
         let envelope = try Envelope(from: decoder)
         self =
             switch envelope.kind {
-            case .call(nil, let method), .call(.null, let method):
-                switch method {
-                case dialect.cancel: try dialect.target(of: envelope).map(Self.interrupt) ?? .ignored
-                case dialect.acknowledge: try dialect.target(of: envelope).map(Self.ack) ?? .ignored
-                default: .notification(Self.request(method, in: envelope))
-                }
+            case .call(nil, dialect.cancel), .call(.null, dialect.cancel): try dialect.target(of: envelope).map(Self.interrupt) ?? .ignored
+            case .call(nil, dialect.acknowledge), .call(.null, dialect.acknowledge): try dialect.target(of: envelope).map(Self.ack) ?? .ignored
+            case .call(nil, let method): .notification(Self.request(method, in: envelope))
             case .call(let id?, let method): try .call(id: id, Call(method: method, version: envelope.version?.rawValue, parent: envelope.traceParent, request: Self.request(method, in: envelope)))
             case .result, .failure: .ignored
             }
@@ -37,7 +34,7 @@ enum Incoming<Request: Decodable & Sendable>: DecodableWithConfiguration, Sendab
 
     private static func request(_ method: String, in envelope: Envelope) -> Result<Request, JSONRPCError> {
         Result { () throws(any Error) in
-            switch try envelope.fields.contains(.params) && !envelope.fields.decodeNil(forKey: .params) {
+            switch try envelope.hasParams {
             case true: try Request(from: MethodDecoder(method: method, fields: envelope.fields, userInfo: envelope.userInfo))
             case false: try JSONDecoder.wire.decode(Request.self, from: JSONEncoder().encode([method: [String: String]()]))
             }
@@ -93,25 +90,19 @@ extension Envelope {
 }
 
 extension Incoming.Call {
-    func recorded<Output>(under id: JSONValue, in dialect: Dialect, _ perform: (Request) async throws(any Error) -> Output) async -> Result<Output, any Error> {
-        let started = ContinuousClock.now
-        let outcome = await traced(under: id, in: dialect, perform)
-        let name =
+    func recorded(under id: JSONValue, _ respond: () async -> (error: any Error, code: JSONRPCError.ErrorObject.Code?)?) async {
+        let system = "jsonrpc"
+        let name: String? =
             switch request {
             case .success: method
-            case .failure: "_OTHER"
+            case .failure: nil
             }
-        let failed = outcome.fault.map { error in [("error.type", String(reflecting: type(of: error)))] } ?? []
-        Metrics::Timer(label: "rpc.server.call.duration", dimensions: [("rpc.system.name", "jsonrpc"), ("rpc.method", name), ("unit", "s")] + failed).record(duration: started.duration(to: .now))
-        return outcome
-    }
-
-    private func traced<Output>(under id: JSONValue, in dialect: Dialect, _ perform: (Request) async throws(any Error) -> Output) async -> Result<Output, any Error> {
         var context = InstrumentationContext.current ?? .topLevel
         parent.map { parent in InstrumentationSystem.instrument.extract(["traceparent": parent], into: &context, using: TraceContextCarrier()) }
-        return await Tracing.withSpan(method, context: context, ofKind: .server) { span in
-            span.attributes.rpc.system.name = .init(rawValue: "jsonrpc")
-            span.attributes.rpc.method = method
+        await Tracing.withSpan(name ?? system, context: context, ofKind: .server) { span in
+            let started = ContinuousClock.now
+            span.attributes.rpc.system.name = .init(rawValue: system)
+            span.attributes.rpc.method = name
             span.attributes.jsonrpc.protocol.version = version
             span.attributes.jsonrpc.request.id =
                 switch id {
@@ -121,26 +112,25 @@ extension Incoming.Call {
                 case .number(let number): Int64(exactly: number)?.description ?? number.description
                 case .null, .bool, .array, .object: nil
                 }
-            let outcome = await Result { () async throws(any Error) in
-                try Task.checkCancellation()
-                return try await perform(try request.get())
-            }
-            outcome.fault.map { error in
-                span.recordError(error)
+            let failed: [(String, String)]
+            switch await respond() {
+            case (let error, let code)? where !(error is CancellationError) && !Task.isCancelled:
+                let cause = (error as? Defect)?.error ?? error
+                let status = code?.rawValue.description
+                let errorType = status ?? JSONRPCError(cause).reason.name
+                name.map { _ in span.recordError(cause) }
                 span.setStatus(SpanStatus(code: .error))
-                span.attributes.error.type = .init(rawValue: String(reflecting: type(of: error)))
-                span.attributes.rpc.response.statusCode = Fault(error, in: dialect)?.code.rawValue.description
+                span.attributes.error.type = .init(rawValue: errorType)
+                span.attributes.rpc.response.statusCode = status
+                failed =
+                    switch status {
+                    case let status?: [(OTelAttribute.error.type, status), (OTelAttribute.rpc.response.statusCode, status)]
+                    case nil: [(OTelAttribute.error.type, errorType)]
+                    }
+            default: failed = []
             }
-            return outcome
-        }
-    }
-}
-
-extension Result {
-    fileprivate var fault: Failure? {
-        switch self {
-        case .failure(let error) where !(error is CancellationError) && !Task.isCancelled: error
-        case .failure, .success: nil
+            let dimensions: [(String, String)] = [(OTelAttribute.rpc.system.name, system), (OTelAttribute.rpc.method, name ?? "_OTHER"), ("unit", "s")] + failed
+            Metrics::Timer(label: "rpc.server.call.duration", dimensions: dimensions).record(duration: started.duration(to: .now))
         }
     }
 }

@@ -43,10 +43,7 @@ fn appointments() -> Result<Workspace, ModelError> {
         (COUNT, Field::new("Jobs", FieldKind::Count(assigned.clone()))),
         (TOTAL, Field::new("Work", FieldKind::Rollup { relation: assigned, formula: sum })),
     ]);
-    let mut data = Workspace::new([
-        (BILLING, Workbook::new("Billing", [(JOBS, jobs)])),
-        (DIRECTORY, Workbook::new("Locations", [(SITES, sites)])),
-    ])?;
+    let mut data = Workspace::new([(BILLING, Workbook::new("Billing", [(JOBS, jobs)])), (DIRECTORY, Workbook::new("Locations", [(SITES, sites)]))])?;
     data.edit(|draft| {
         draft.insert(JOBS, DESIGN, [(HOURS, LiteralValue::Int(3))])?;
         draft.insert(JOBS, REVIEW, [(HOURS, LiteralValue::Int(2))])?;

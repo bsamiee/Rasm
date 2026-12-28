@@ -74,7 +74,7 @@ extension WindowServerSession {
         let previous = state.windows.values.compactMap { window -> (CGWindowID, WindowIdentity)? in
             let id = window.id.rawValue
             return switch records[id: id] {
-            case let record? where state.previousWindow(for: record) == nil: nil
+            case let record? where record.ownerConnectionID != nil && !window.matches(record): nil
             case nil where !owners.contains(window.pid): nil
             default: (id, window.identity)
             }
@@ -102,7 +102,8 @@ extension WindowServerSession {
 
     func snapshot(of record: WindowRecord, in state: DesktopState, rank: Int? = nil, identity: WindowIdentity? = nil) -> WindowSnapshot? {
         let application: (name: String?, bundleID: String?, isHidden: Bool) =
-            switch state.applications.first(where: { listed in listed.pid == record.ownerPID && (identity?.process == nil || listed.process == identity?.process) && listed.process?.hasExited != true }) {
+            switch state.applications.first(where: { listed in listed.pid == record.ownerPID && (identity?.process == nil || listed.process == identity?.process) && listed.process?.hasExited != true }
+            ) {
             case let listed?: (listed.name, listed.bundleID, listed.isHidden)
             case nil:
                 NSRunningApplication(processIdentifier: record.ownerPID).map { running in (running.localizedName ?? record.metadata?.ownerName, running.bundleIdentifier, running.isHidden) } ?? (
@@ -154,11 +155,14 @@ extension DesktopState {
 
 extension DesktopState {
     func previousWindow(for record: WindowRecord, known identity: WindowIdentity? = nil) -> WindowSnapshot? {
-        switch windows[.init(rawValue: record.id)] {
-        case let prior?
-        where prior.pid == record.ownerPID && (record.ownerConnectionID == nil || prior.matches(record)) && (prior.process == nil || identity?.process == nil || prior.process == identity?.process):
-            prior
-        default: nil
+        windows[.init(rawValue: record.id)].flatMap { prior in
+            let sameOwner = record.ownerConnectionID == nil ? prior.pid == record.ownerPID : prior.matches(record)
+            return switch (sameOwner, prior.process, identity?.process) {
+            case (true, let expected?, let current?): current == expected ? prior : nil
+            case (true, let expected?, nil): expected.hasExited ? nil : prior
+            case (true, nil, _): prior
+            case (false, _, _): nil
+            }
         }
     }
 }
@@ -172,7 +176,7 @@ extension WindowSnapshot {
         let tabGroupID = identity.map(\.tabGroupID) ?? prior?.tabGroupID
         let membership = state.space(of: record, on: display, preferring: prior?.spaceID)
         self.init(
-            id: id, pid: record.ownerPID, bundleID: application.bundleID ?? prior?.bundleID ?? "", appName: application.name ?? prior?.appName ?? "",
+            id: id, instance: prior?.instance ?? UUID(), pid: record.ownerPID, bundleID: application.bundleID ?? prior?.bundleID ?? "", appName: application.name ?? prior?.appName ?? "",
             title: identity?.title ?? record.title ?? prior?.title ?? "", frame: record.bounds, displayID: display.id,
             spaceID: membership ?? prior?.spaceID ?? state.activeSpaceByDisplay[display.uuid] ?? 0, nativeMembershipConfirmed: membership != nil, role: identity?.role?.rawValue ?? prior?.role,
             subrole: identity?.subrole?.rawValue ?? prior?.subrole, cornerRadii: record.cornerRadii ?? prior?.cornerRadii ?? state.policy.fallbackWindowCornerRadii,

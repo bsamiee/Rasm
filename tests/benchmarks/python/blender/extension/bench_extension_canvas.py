@@ -6,11 +6,10 @@ import PyOpenColorIO
 import pytest
 
 from rasm.addons.drawing.canvas import Canvas
-from rasm.addons.drawing.framebuffer import pixel_projection, read_pixels
+from rasm.addons.drawing.framebuffer import depth_tested, pixel_projection, read_pixels
 from rasm.addons.drawing.offscreen import Offscreen
-from rasm.addons.drawing.state import depth_tested
 from rasm.blender_host.windows import Window
-from rasm.review.scopes.plots import vectorscope_scope
+from rasm.review.scopes import vectorscope_scope
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture
 from rasm.testing.outcomes import settled

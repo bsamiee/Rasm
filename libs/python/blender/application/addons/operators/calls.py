@@ -1,5 +1,6 @@
 """Operators with their settings, as buttons, shortcuts, gizmos and macros call them."""
 
+from abc import abstractmethod
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from enum import Enum
@@ -7,17 +8,17 @@ from types import MappingProxyType
 from typing import override, Self, TypeIs
 
 import bpy
-from expression import Error, Ok, Option, option, try_downcast
+from expression import Error, Ok, try_downcast
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.operator import OperatorType
 from rasm.addons.registration.classes import Interface
-from rasm.addons.registration.declarations import Declarations, declared_by
+from rasm.addons.registration.declarations import Declarations, declared_by, Keyed
 from rasm.addons.registration.lifetimes import class_name
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import operator_idname, OperatorFunction, OperatorValue
-from rasm.datablocks.rna.structs import BpyStruct, rna_definition
+from rasm.datablocks.rna.structs import BpyStruct
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 
@@ -25,17 +26,16 @@ from rasm.records.fields import Identifier
 
 
 class PopupKind(Enum):
-    """Kind of registered interface class that opens as a popup: its host base, the operator opening it and the layout button."""
+    """Kind of interface class that opens as a popup: its host base and the operator opening it."""
 
-    MENU = (bpy.types.Menu, bpy.ops.wm.call_menu, "menu")
-    PIE = (bpy.types.Menu, bpy.ops.wm.call_menu_pie, None)
-    PANEL = (bpy.types.Panel, bpy.ops.wm.call_panel, "popover")
-    SHELF = (bpy.types.AssetShelf, bpy.ops.wm.call_asset_shelf_popover, "template_asset_shelf_popover")
+    MENU = (bpy.types.Menu, bpy.ops.wm.call_menu)
+    PIE = (bpy.types.Menu, bpy.ops.wm.call_menu_pie)
+    PANEL = (bpy.types.Panel, bpy.ops.wm.call_panel)
+    SHELF = (bpy.types.AssetShelf, bpy.ops.wm.call_asset_shelf_popover)
 
-    def __init__(self, base: type[BpyStruct], operator: OperatorFunction, button: str | None) -> None:
-        """Pair the class with its operator and layout button."""
+    def __init__(self, base: type[BpyStruct], operator: OperatorFunction) -> None:
+        """Pair the class with its operator."""
         self.base, self.operator = base, operator
-        self.button: Option[bpy.types.Function] = option.of_optional(button).map(rna_definition(bpy.types.UILayout).functions.__getitem__)
 
 
 class PopupTarget(msgspec.Struct, frozen=True):
@@ -64,6 +64,19 @@ class PopupTarget(msgspec.Struct, frozen=True):
         """Open an asset shelf as a popover."""
         return cls(target, PopupKind.SHELF)
 
+    @staticmethod
+    def of(target: object, /) -> "PopupTarget | None":
+        """Return what a declared or stock menu, panel or shelf opens as, nothing for anything else."""
+        match target:
+            case PopupTarget():
+                return target
+            case PopupClass(target=opened):
+                return opened
+            case type() if issubclass(target, bpy.types.Menu | bpy.types.Panel | bpy.types.AssetShelf):
+                return next(PopupTarget(target, kind) for kind in PopupKind if issubclass(target, kind.base))
+            case _:
+                return None
+
     def idname(self, addon: Addon, /) -> str:
         """Return the name Blender registers the class under."""
         match self.target:
@@ -71,6 +84,35 @@ class PopupTarget(msgspec.Struct, frozen=True):
                 return addon.name(self.kind.base, key)
             case native:
                 return class_name(native)
+
+
+class PopupClass(Keyed, frozen=True, kw_only=True):
+    """Menu, panel or asset shelf an extension declares, which a button or shortcut opens by naming it."""
+
+    @property
+    @abstractmethod
+    def kind(self) -> PopupKind:
+        """How Blender opens the class."""
+        ...
+
+    @property
+    def target(self) -> PopupTarget:
+        """Class by the key it is declared under."""
+        return PopupTarget(self.key, self.kind)
+
+    @property
+    def opened(self) -> "PopupClass":
+        """Declaration that registers the class where a button or shortcut alone names it."""
+        return self
+
+    def names(self, addon: Addon, /) -> tuple[str, ...]:
+        """Return the name of every class registered for it."""
+        return (self.target.idname(addon),)
+
+    @abstractmethod
+    def declarations(self, addon: Addon, /) -> Declarations:
+        """Return what the class reaches, then the class."""
+        ...
 
 
 class ResolvedCall(msgspec.Struct, frozen=True):
@@ -94,18 +136,18 @@ class ResolvedCall(msgspec.Struct, frozen=True):
 
 
 class OperatorCall(msgspec.Struct, frozen=True):
-    """Operator to call with these settings: one the add-on declares, a `bpy.ops` function, or a popup to open."""
+    """Operator to call with these settings: one the add-on declares, a `bpy.ops` function, or a menu, panel or shelf to open."""
 
-    operator: OperatorType | OperatorFunction | PopupTarget
+    operator: OperatorType | OperatorFunction | PopupClass | PopupTarget
     values: Mapping[str, OperatorValue] = MappingProxyType({})
 
     @property
     def prerequisites(self) -> Declarations:
-        """The operator, where the add-on declares it."""
-        return declared_by((self.operator,))
+        """The operator or popup, where the add-on declares it."""
+        return declared_by((self.operator.opened if isinstance(self.operator, PopupClass) else self.operator,))
 
     @staticmethod
-    def of(target: "OperatorCall | OperatorType | OperatorFunction | PopupTarget", /) -> "OperatorCall":
+    def of(target: "OperatorCall | OperatorType | OperatorFunction | PopupClass | PopupTarget", /) -> "OperatorCall":
         """Return a call as it is, and an operator or popup as a call without settings."""
         return target if isinstance(target, OperatorCall) else OperatorCall(target)
 
@@ -120,7 +162,7 @@ class OperatorCall(msgspec.Struct, frozen=True):
 
     def resolved(self, addon: Addon, /) -> ResolvedCall:
         """Return the operator name and settings under the add-on."""
-        match self.operator:
+        match self.operator.target if isinstance(self.operator, PopupClass) else self.operator:
             case PopupTarget(kind=kind) as opened:
                 return ResolvedCall(operator_idname(kind.operator), tuple({**self.values, "name": opened.idname(addon)}.items()))
             case OperatorType() as operator:

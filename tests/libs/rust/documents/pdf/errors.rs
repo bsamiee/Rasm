@@ -14,7 +14,7 @@ pub(crate) enum Failure {
     Pdf(PdfError),
     Page(rasm_pdf::PageError),
     Remediation(rasm_pdf::accessibility::RemediationError),
-    Geospatial(rasm_pdf::measurement::geospatial::GeospatialError),
+    Geospatial(rasm_pdf::measurement::geospatial::RegistrationError),
     Linework(LineworkError),
     Float(InvalidNumber),
     Length(PositiveLengthError),

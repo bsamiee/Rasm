@@ -1,5 +1,4 @@
 using System.Numerics;
-using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Filters;
@@ -14,8 +13,6 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Restoration {
-    private static readonly MTLSize s_cells = new(32, 32, 1);
-
     // --- [EXTREMA]
 
     internal static IO<Unit> Extreme(Target target, ImageFilter.Extremum filter) {
@@ -185,27 +182,4 @@ internal static class Restoration {
            from steady in target.Scope.Image(filter.Steady)
            from steadied in target.Dispatch(KernelRecord.Of(filter.Parameters()).Called(ShaderFunction.ImagingFlickerRemoved), [target.Source, levels, steady])
            select steadied;
-
-    // --- [MATTES]
-
-    internal static IO<Unit> Parted(Target target, ImageFilter.Foreground filter) {
-        int levels = BitOperations.Log2((uint)int.Max(target.Extent.Width, target.Extent.Height)) + 1;
-        Seq<(int Level, bool Refined)> sweeps = toSeq(Range(0, levels)).Rev().Bind(level => toSeq(Enumerable.Repeat(level, level > 5 ? 3 * filter.Sweeps : filter.Sweeps)))
-            .Map(static (level, index) => (level, index > 0));
-        return (from valid in IO.lift(Fault.Unless(filter.Smoothness is > 0f and < float.PositiveInfinity && filter.EdgeWeight is >= 0f and < float.PositiveInfinity && filter.Sweeps is >= 1 and <= 64,
-                    ImagingReason.Range, filter))
-                from matte in target.Read(filter.Matte)
-                from solved in sweeps.FoldM((Front: target.Source, Back: target.Source), (held, sweep) =>
-                    from extent in IO.lift(PixelExtent.Validated(int.Max(1, target.Extent.Width >> sweep.Level), int.Max(1, target.Extent.Height >> sweep.Level)))
-                    from front in target.Scope.Scratch(extent)
-                    from back in target.Scope.Scratch(extent)
-                    from estimated in target.Scope.Dispatch(KernelRecord.Of(filter.Parameters(sweep.Refined.Flag)).Called(ShaderFunction.ImagingForegroundEstimate), front,
-                        [back, target.Source, matte, held.Front, held.Back])
-                    from freed in IO.lift(() => sweep.Refined ? (Freed(held.Front), Freed(held.Back)) : (unit, unit))
-                    select (Front: (MPSImage)front, Back: (MPSImage)back))
-                from matted in target.Scope.Dispatch(new KernelRecord(ShaderFunction.ImagingForegroundMatted), target.Destination, [solved.Front, matte])
-                select matted).Bracket();
-
-        static Unit Freed(MPSImage image) => image is MPSTemporaryImage owned ? owned.Free() : unit;
-    }
 }

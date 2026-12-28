@@ -30,7 +30,6 @@ from rasm.materials.surfaces.fields import SurfaceFields
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.nodes.expressions import values
 from rasm.nodes.expressions.values import Expr, Input
-from rasm.nodes.trees.editing import emptied
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_oetf, xyz_to_oklab
 from rasm.rasters.files.buffers import by_rows
 from rasm.records.faults import Outcome
@@ -131,13 +130,11 @@ class Camera(msgspec.Struct, frozen=True, kw_only=True):
 class Laid(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """A shader over some meters of a window, left, top, right and bottom from its corner.
 
-    `maps` hold what it is made of, `heights` the meters each vertex of the window rises and `reach` those light and
-    relief carry a detail over.
+    `shader` goes to the output of a material by name. `maps` hold what it is made of, `heights` the meters each vertex
+    of the window rises and `reach` those light and relief carry a detail over.
     """
 
-    surface: Input
-    displacement: Input | None
-    thickness: Input
+    shader: Mapping[str, Input]
     extent: Extent
     maps: MaterialMaps
     heights: Plane | None
@@ -194,7 +191,7 @@ class Evaluator(msgspec.Struct, frozen=True):
         library = ctypes.CDLL(str(folder / "plate.so"))
         library.texels_formed.argtypes = (ctypes.c_void_p, ctypes.c_uint, ctypes.c_float, ctypes.c_void_p)
         library.texels_formed.restype = None
-        return cls(library, msgspec.json.decode((folder / "channels.json").read_bytes(), type=Listing), ctypes.c_uint.in_dll(library, "sample_lanes").value)
+        return cls(library, required(Listing.read((folder / "channels.json",))), ctypes.c_uint.in_dll(library, "sample_lanes").value)
 
     def raster(self, tile: Tile, /, *, origin: tuple[float, float]) -> Outcome[Raster]:
         """Lays the design over a tile, `origin` the point in meters under its first corner."""
@@ -468,12 +465,9 @@ def picked(maps: MaterialMaps, counts: tuple[int, int], lead: float, /) -> Mater
 
 def shaded(maps: MaterialMaps, layer: str, extent: Extent, /, *, heights: Plane | None = None) -> Laid:
     """Builds the shader of some maps on a chart of the mesh."""
-    shader = SurfaceFields.from_maps(maps, name=layer, uv_map=layer).outputs(1.0)
     scattered = maps["subsurface_color"][..., 3].max() > 0.0
     return Laid(
-        surface=shader["surface"],
-        displacement=shader["displacement"],
-        thickness=shader.get("thickness"),
+        shader=SurfaceFields.from_maps(maps, name=layer, uv_map=layer).outputs(1.0),
         extent=extent,
         maps=maps,
         heights=heights,
@@ -575,13 +569,9 @@ def parts(camera: Camera, points: NDArray[numpy.float64], faced: NDArray[numpy.b
 # --- [MATERIALS]
 
 
-def installed(surface: Input, displacement: Input | None, thickness: Input = None, /) -> bpy.types.Material:
+def installed(shader: Mapping[str, Input], /) -> bpy.types.Material:
     """Makes a material of a shader and the relief that moves the mesh and shades what the mesh cannot hold."""
-    return required(
-        emptied(bpy.data.materials.new(NAMESPACE)).bind(
-            lambda held: install_surface(held, surface, NAMESPACE, displacement=displacement, thickness=thickness, method="BUMP" if displacement is None else "BOTH")
-        )
-    )
+    return required(install_surface(NAMESPACE, shader, NAMESPACE, method="BUMP" if shader.get("displacement") is None else "BOTH"))
 
 
 def faults(listing: Listing, ranges: Mapping[str, Plane], reflectance: float, /) -> tuple[str, ...]:
@@ -620,7 +610,7 @@ def square(name: str, side: float, surface: Input, /) -> bpy.types.Mesh:
     """Makes a flat square around the origin, facing up, with a material of its own."""
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata([(-side, -side, 0.0), (side, -side, 0.0), (side, side, 0.0), (-side, side, 0.0)], (), [(0, 1, 2, 3)])
-    mesh.materials.append(installed(surface, None))
+    mesh.materials.append(installed({"surface": surface}))
     return mesh
 
 
@@ -752,9 +742,9 @@ def pictured(surface: Surface, body: Body, window: windows.Window, out: Path, /)
         """Installs a shader for some faces of the body and returns what that added to the file."""
         before = frozenset((*bpy.data.materials, *bpy.data.images))
         body.charted(layer, laid.extent)
-        slots[slot].material = installed(laid.surface, laid.displacement, laid.thickness)
+        slots[slot].material = installed(laid.shader)
         if body.closed and (slot is Slot.COARSE or not parted):
-            slots[Slot.BACK].material = installed(laid.surface, None, laid.thickness)
+            slots[Slot.BACK].material = installed({**laid.shader, "displacement": None})
         reflectances.append(float(laid.maps["base_color" if "color" not in laid.maps.values else "color"][..., :3].mean()))
         for name in laid.maps.values:
             held = laid.maps.reach(name)

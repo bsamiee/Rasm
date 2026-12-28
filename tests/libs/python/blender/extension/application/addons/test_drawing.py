@@ -8,10 +8,9 @@ import numpy
 import pytest
 
 from rasm.addons.drawing.canvas import Canvas
-from rasm.addons.drawing.framebuffer import pixel_projection, read_pixels
-from rasm.addons.drawing.geometry import Geometry
+from rasm.addons.drawing.framebuffer import depth_tested, pixel_projection, read_pixels
 from rasm.addons.drawing.offscreen import Offscreen
-from rasm.addons.drawing.state import depth_tested
+from rasm.addons.drawing.shaders import Geometry
 from rasm.addons.drawing.text import visual_order
 from rasm.addons.theme import CLEAR
 from rasm.blender_host.pixels import assert_pixels_close

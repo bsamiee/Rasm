@@ -86,7 +86,9 @@ public sealed record TextureFile(string Suffix, Seq<TextureLane> Channels) {
 }
 
 public sealed record TextureProfile(string Name, Seq<TextureFile> Files) {
-    internal static FrozenSet<material_property> Haze { get; } = FrozenSet.ToFrozenSet([material_property.haze, material_property.haze_roughness, material_property.haze_anisotropy]);
+    internal static FrozenSet<material_property> Haze { get; } = FrozenSet.ToFrozenSet([
+        material_property.haze, material_property.haze_roughness, material_property.haze_anisotropy, material_property.haze_within,
+    ]);
 
     public bool OmitUniform { get; init; }
 

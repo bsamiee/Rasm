@@ -14,7 +14,7 @@ from rasm.bindings.listing import Listing
 from rasm.bindings.metal import Queue, Texture
 from rasm.bindings.values import Records
 from rasm.records.faults import Outcome, Reason
-from rasm.testing.declarations import listed
+from rasm.testing.listings import listed
 from rasm.testing.outcomes import refused, settled
 from rasm.visual_effects.library import EffectLibrary
 from rasm.visual_effects.operations import Catalog, Operation

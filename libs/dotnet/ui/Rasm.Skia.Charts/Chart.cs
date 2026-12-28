@@ -72,36 +72,22 @@ public sealed partial class Stacking {
     }
 }
 
-public readonly union ChartTool(Interaction, Brush, Measurement, ImageMark, Scrub);
+public readonly union ChartTool(Interaction, Brush, Measurement, ImageMark, Bound<Vector2>);
 
 public sealed record Measurement(Bound<Seq<Vector2>> Points) {
     public bool Closed { get; init; }
 }
 
-public sealed record Scrub(Bound<Vector2> At);
-
-public sealed record SeriesPoint(Key Series, DataPoint Point) {
-    public Option<Key> Key { get; init; }
-}
-
-public sealed record LinkedCursor(Vector2 At) {
+public sealed record LinkedCursor {
+    public Option<Vector2> At { get; init; }
     public Option<PlotChannel> Channel { get; init; }
-    public Option<SeriesPoint> Point { get; init; }
+    public Option<(Key Series, DataPoint Datum, Option<Key> Key)> Point { get; init; }
 
     public bool Compatible(PlotPlane plane, Option<PlotChannel> target)
-        => Figure.Placeable(At)
-            && Channel.Match(
-                Some: channel => channel.Compatible(plane, target),
-                None: () => target.IsNone && plane.Dimensions.ForAll(held => held.Axis.Contains(held.Axis.Domain, held.Along.Of(At))));
+        => At.Filter(Figure.Placeable).Exists(at => Channel.Match(
+            Some: channel => channel.Compatible(plane, target),
+            None: () => target.IsNone && plane.Dimensions.ForAll(held => held.Axis.Contains(held.Axis.Domain, held.Along.Of(at)))));
 }
-
-public sealed record LinkedRange(AxisRange Range, PlotChannel Channel) {
-    public bool Compatible(PlotPlane plane, Option<PlotChannel> target) => Channel.Compatible(plane, target);
-}
-
-public sealed record SeriesTable(Key Key, string Name, Option<string> Unit, SeriesSummary Summary, Seq<TabularDatum> Rows, Option<Histogram> Binned);
-
-public sealed record ChartTable(string Title, PlotPlane Plane, Seq<SeriesTable> Series, Option<LinkedCursor> Cursor);
 
 public sealed record Chart(params Seq<Series> Series) : View.Component {
     private sealed record Fitting(Seq<Series> Series, Option<PlotPlane> Plane, AxisFit X, AxisFit Y, Stacking Stacking, Option<HashSet<Key>> Active);
@@ -147,7 +133,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
     public Option<Factor> Fine { get; init; }
     public Option<PlotChannel> Channel { get; init; }
     public Option<Bound<Option<LinkedCursor>>> Cursor { get; init; }
-    public Option<Bound<Option<LinkedRange>>> Range { get; init; }
+    public Option<Bound<Option<(AxisRange Range, PlotChannel Channel)>>> Range { get; init; }
     public Option<Func<PlotPlane, Nearest, View>> Readout { get; init; }
     public Option<Func<Option<Vector2>, IO<Unit>>> Hovered { get; init; }
     public Option<Func<Option<Nearest>, IO<Unit>>> Pointed { get; init; }
@@ -212,6 +198,6 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
 
     internal static View Refused(Error error) => new Text(error.Message) { Role = TypeRole.Note, Style = ElementStyle.None with { States = [StyleState.Refused] } };
 
-    public Fin<ChartTable> Table(QuantityFormat format, Option<SKSize> room = default)
+    public Fin<Seq<(Series Series, SeriesSummary Summary, Seq<TabularDatum> Rows)>> Table(QuantityFormat format, Option<SKSize> room = default)
         => Fit.Map(fit => new ChartDrawing(this, format, fit.Plane, fit.Series, room.IfNone(static () => new SKSize(1024f, 1024f))).Table);
 }

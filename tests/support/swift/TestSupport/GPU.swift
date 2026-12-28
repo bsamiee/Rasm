@@ -2,6 +2,7 @@ internal import Darwin
 internal import Foundation
 internal import MemberwiseInit
 public import Metal
+internal import Synchronization
 public import Testing
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -18,9 +19,8 @@ public struct GPU: CaseResource {
         var size = bytes.count
         return unsafe sysctlbyname("kern.bootsessionuuid", bytes.baseAddress, &size, nil, 0) == 0 ? size - 1 : 0
     }
-    private static let turn = MachineLock(.temporaryDirectory.appending(component: "gpu-tests.lock"), epoch: bootSession)
-    private static let limit = Duration.seconds(3)
-    private static let commands = Watchdog(limit: limit)
+    private static let turn = MachineLock(URL(filePath: "/tmp/gpu-tests.lock"), epoch: bootSession)
+    private static let commands = Watchdog(limit: .seconds(3))
 
     public let device: any MTLDevice
     public let queue: any MTL4CommandQueue
@@ -40,25 +40,24 @@ public struct GPU: CaseResource {
         }
     }
 
-    public static func withoutShaderValidation(_ body: @Sendable (Self) async throws -> Void) async throws {
-        _ = unsafe unsetenv("MTL_SHADER_VALIDATION")
+    package static func withoutShaderValidation(_ body: @Sendable (Self) async throws -> Void) async throws {
+        let child =
+            switch ExitTest.current {
+            case .some: true
+            case nil: false
+            }
+        try #require(child, "Shader validation can change only in a dedicated exit test")
+        let setting = "MTL_SHADER_VALIDATION"
+        let previous = ProcessInfo.processInfo.environment[setting]
+        _ = unsafe unsetenv(setting)
+        defer { previous.map { value in _ = unsafe setenv(setting, value, 1) } }
         try await provide(.metal4, to: body)
     }
 
     private func expectAnswer(after holder: String) async throws {
-        let (answers, answer) = AsyncStream<Result<Void, any Error>>.makeStream()
-        Task { answer.yield(await Result { try await send(resident: []) { _ in } }) }
-        let silence = Task { answer.yield(await Result { try await Task.sleep(for: Self.limit) }.flatMap { .failure(Unanswered(holder: holder)) }) }
-        defer { silence.cancel() }
-        try #require(await answers.first { _ in true }, "The case was cancelled before the GPU answered").get()
+        try await Self.commands.run("The recovery command after \(holder)") { try await send(resident: []) { _ in } }
         Issue.record("\(holder) held the GPU and ended unfinished, and the GPU answers again", severity: .warning)
     }
-}
-
-public struct Unanswered: Error, CustomStringConvertible {
-    fileprivate let holder: String
-
-    public var description: String { "\(holder) held the GPU and ended unfinished, and the GPU has answered no command since" }
 }
 
 extension Trait where Self == Scoped<GPU> {
@@ -75,12 +74,13 @@ extension GPU {
     }
 
     private func send(resident allocations: [any MTLAllocation], _ encode: (any MTL4CommandBuffer) throws -> Void) async throws {
+        try Task.checkCancellation()
         let allocator = try #require(device.makeCommandAllocator())
         let commands = try #require(device.makeCommandBuffer())
         let residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
         residency.addAllocations(allocations)
         residency.commit()
-        defer { withExtendedLifetime((allocator, commands, residency)) {} }
+        defer { withExtendedLifetime((allocator, commands, residency, allocations)) {} }
         commands.beginCommandBuffer(allocator: allocator)
         commands.useResidencySet(residency)
         do {
@@ -88,10 +88,13 @@ extension GPU {
             try encode(commands)
         }
         let options = MTL4CommitOptions()
+        try Task.checkCancellation()
         try await withCheckedThrowingContinuation { (completed: CheckedContinuation<Void, any Error>) in
-            options.addFeedbackHandler { feedback in completed.resume(with: feedback.error.map(Result.failure) ?? .success(())) }
+            let pending = Mutex<CheckedContinuation<Void, any Error>?>(completed)
+            options.addFeedbackHandler { feedback in pending.withLock { $0.take() }?.resume(with: feedback.error.map(Result.failure) ?? .success(())) }
             queue.commit([commands], options: options)
         }
+        try Task.checkCancellation()
     }
 
     public func dispatch(

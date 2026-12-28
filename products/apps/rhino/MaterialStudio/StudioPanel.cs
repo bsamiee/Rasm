@@ -1,13 +1,12 @@
 using System.Runtime.InteropServices;
 using MaterialStudio.Delivery;
 using MaterialStudio.Editing;
-using MaterialStudio.Interface;
 using MaterialStudio.Library;
 using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
-using Rasm.Materials.Metal;
+using Rasm.Materials.Designs;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -38,10 +37,6 @@ internal static class StudioTools {
         Write = Some<Func<StudioState, MaterialFinish, Fin<StudioState>>>(static (state, finish) => state.With(finish)),
     };
 
-    internal static StateScope<MaterialFinish, MaterialDesign> Finish { get; } = new(static finish => Some(finish.Design)) {
-        Write = Some<Func<MaterialFinish, MaterialDesign, Fin<MaterialFinish>>>(static (finish, design) => finish with { Design = design }),
-    };
-
     private static readonly Group<StudioState> s_material = new(
         Row.Of<StudioState, string>("Name", static state => Some(state.Title), static (state, name) => state with { Name = Conversions.Present(name.Trim()) }),
         Row.Run<StudioState>("Refresh Images", static state => state.Refresh) with {
@@ -56,11 +51,19 @@ internal static class StudioTools {
             Help = "Rhino edits this kind of material itself. The copy is Physically Based and opens here.",
         });
 
+    internal static Group<StudioState> Controls { get; } = new() {
+        Shown = static state => state.Finish.IsSome,
+        Content = static (snapshot, words) => (from state in snapshot.Targets.Head
+                                               from finish in state.Finish
+                                               select MaterialControls.Of(MaterialGrouping.Subject, (field, lane) => state.Measured.Behind(finish.Design, field, lane))
+                                                   .Under(StudioState.Designed).Content(snapshot, words)).IfNone([]),
+    };
+
     internal static Seq<Tool<StudioState>> All { get; } = [
         new Tool<StudioState>(nameof(Find), MaterialGallery.Groups) {
             Key = Find, Help = "Name, trade word or control", Actions = MaterialFiles.Sources, Focus = Some(new Key.Named(nameof(Search)).Under(Find)),
         },
-        new Tool<StudioState>(nameof(Edit), [s_material, .. PhysicalEditor.Groups, Building.Guide, MaterialForm.Steps.Under(Finish).Under(Finished)]) {
+        new Tool<StudioState>(nameof(Edit), [s_material, StateEditor.Library, StateEditor.States, .. PhysicalEditor.Groups, MixEditor.Mix, JointEditor.Joints, HistoryEditor.Age, Building.Guide, Controls]) {
             Key = Edit, Help = "Find a control", Shown = static state => state.Appearance.IsSome,
         },
         new Tool<StudioState>("Compare", Comparison.Groups) { Shown = static state => state.Appearance.IsSome },
@@ -110,12 +113,10 @@ internal static class StudioPanel {
 
     internal static HostView.Panel Definition { get; } = Interface.Panel;
 
-    internal static CommandDefinition Command { get; } = Interface.Open with {
-        Input = new CommandInput.Document(static run => run.Mode switch {
-            RunMode.Interactive => Toggle(run.Document),
-            RunMode.Scripted => Prompt.Choose("Tool to open", Toggle(run.Document), PromptOptions.Choose(Options)).Ask(run.Document),
-        }),
-    };
+    internal static CommandDefinition Command { get; } = new(nameof(MaterialStudio), static run => run.Mode switch {
+        RunMode.Interactive => Toggle(run.Document),
+        RunMode.Scripted => Prompt.Choose("Tool to open", Toggle(run.Document), PromptOptions.Choose(Options)).Ask(run.Document),
+    }) { Presentation = Definition.Presentation };
 
     private static Seq<(string Name, Func<RhinoDoc, IO<Unit>> Chosen)> Options
         => StudioTools.All.Map(static tool => (tool.Name, Chosen: (Func<RhinoDoc, IO<Unit>>)(doc => Open(doc, tool.Key))))

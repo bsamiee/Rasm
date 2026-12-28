@@ -1,6 +1,5 @@
 using System.Numerics;
 using CsCheck;
-using NodaTime;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
@@ -9,8 +8,8 @@ using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Panels;
-using Rasm.Skia.Sessions;
+using Rasm.Skia.Rendering;
+using Rasm.Skia.Styling;
 using Rasm.Testing;
 using SkiaSharp;
 using Xunit;
@@ -92,22 +91,18 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
         Assert.Equal(fitted, chart.Fitted.ThrowIfFail());
         Assert.Equal(plane, Assert.IsType<View.Plotted>(chart.Build(ui.Context)).Plane);
 
-        Mount mounted = Mount.Over(new Stage(SKRect.Create(400f, 280f), 1f), ui.Solved, ui.Host.Fonts)
-            .Show([new PaneContent(s_pane, new Place.Floating(UnitPoint.Start), Tier.Panel, chart.Grown()) { Width = Sizing.Fill }], Duration.Zero).ThrowIfFail().Next;
-        SKRect handle = Assert.Single(mounted.Spoken[s_pane].Flattened, static node => node.Role == AccessRole.Handle).Frame;
+        ViewRenderer still = chart.Grown().Renderer(ui.Solved, new SKSize(400f, 280f), Tier.Panel).ThrowIfFail();
+        SKRect handle = Assert.Single(Assert.Single(still.Panes).Spoken.Flattened, static node => node.Role == AccessRole.Handle).Frame;
         SKPoint from = new(handle.MidX, handle.MidY);
         SKPoint to = new(from.X + 48f, from.Y);
 
-        _ = Seq((EditPhase.Begin, from, 0), (EditPhase.Preview, to, 30), (EditPhase.Commit, to, 60)).Fold(mounted, static (current, step) => {
-            (EditPhase phase, SKPoint at, int time) = step;
-            (Mount next, Dispatch output) = current.Receive(s_pane, new InputEvent.Pointer(phase, at, PointerButton.Primary, 1), Duration.FromMilliseconds(time));
-            output.Effects.Iter(static effect => effect.Run());
-            return next;
-        });
+        still.Send(Dragged(EditPhase.Begin, from), Dragged(EditPhase.Preview, to), Dragged(EditPhase.Commit, to)).Work.Run();
 
         UnitPoint committed = Assert.Single(positions.Value, static edit => edit.Phase == EditPhase.Commit).Change(UnitPoint.Center).ThrowIfFail();
         Assert.InRange((float)committed.X, 0.6f, 0.7f);
         Assert.Equal(0.5f, (float)committed.Y, tolerance: 1e-5f);
         Assert.Empty(navigation.Value);
+
+        static InputEvent Dragged(EditPhase phase, SKPoint at) => new InputEvent.Pointer(phase, at, PointerButton.Primary, 1);
     }
 }

@@ -177,10 +177,10 @@ extension AXUIElement {
 
     package var drawingWindowID: CGWindowID? { drawingWindow.window }
 
-    package var drawingWindow: (answer: AXError, window: CGWindowID?) { drawingWindow(until: nil) }
+    package var drawingWindow: (answer: AXError, window: CGWindowID?) { (try? drawingWindow(until: nil)) ?? (.failure, nil) }
 
-    func drawingWindow(until deadline: ContinuousClock.Instant?) -> (answer: AXError, window: CGWindowID?) {
-        let (answer, window) = read(kCGNullWindowID, until: deadline) { window in unsafe _AXUIElementGetWindow?(self, &window) ?? .notImplemented }
+    func drawingWindow(until deadline: ContinuousClock.Instant?) throws(AccessibilityError) -> (answer: AXError, window: CGWindowID?) {
+        let (answer, window) = try readOutcome(kCGNullWindowID, until: deadline) { window in unsafe _AXUIElementGetWindow?(self, &window) ?? .notImplemented }
         return switch (answer, window) {
         case (.success, let window) where window != kCGNullWindowID: (answer, window)
         default: (answer, nil)
@@ -199,10 +199,6 @@ extension AXUIElement {
     package var role: NSAccessibility.Role? { (try? value(.role))?.text.map(NSAccessibility.Role.init(rawValue:)) }
 
     package var frame: CGRect? { attributes([.position, .size]).values.frame }
-
-    private func read<Value>(_ initial: Value, call: AccessibilityCall = .read, until deadline: ContinuousClock.Instant? = nil, by operation: (inout Value) -> AXError) -> (AXError, Value) {
-        (try? readOutcome(initial, call: call, until: deadline, by: operation)) ?? (.failure, initial)
-    }
 
     func readOutcome<Value>(
         _ initial: Value, call: AccessibilityCall = .read, until deadline: ContinuousClock.Instant? = nil, by operation: (inout Value) -> AXError
@@ -239,7 +235,7 @@ extension AXUIElement {
     package func elements(_ attribute: NSAccessibility.Attribute, in range: Range<Int>? = nil) throws(AccessibilityError) -> [AXUIElement] {
         let observed: AttributeValue<AXElementHandle>? =
             switch range {
-            case let range?: try attributeValues(attribute, in: range, requiringValue: false).map(AttributeValue.list(values:))
+            case let range?: try attributeValues(attribute, in: range, requiringValue: false)
             case nil: try value(attribute)
             }
         return try observed?.requiredElements(process: process, allowingSingle: !Self.isCollection(attribute)) ?? []
@@ -249,7 +245,7 @@ extension AXUIElement {
         switch limit {
         case ...0: return ([], (try count(of: attribute) ?? 0) > 0)
         default:
-            let objects = try page(attribute, in: 0..<(min(limit, Int.max - 1) + 1), requiringValue: false)?.objects
+            let objects = try page(attribute, in: 0..<(min(limit, Int.max - 1) + 1), requiringValue: false).values?.objects
             let elements = try objects?.prefix(limit).map { raw throws(AccessibilityError) -> AXUIElement in
                 switch raw {
                 case let value? where CFGetTypeID(value) == AXValueGetTypeID() || CFGetTypeID(value) == CFNullGetTypeID():
@@ -269,49 +265,45 @@ extension AXUIElement {
         return try OrderedSet(windows + supplementary.map(read.element).compactMap(\.self)).elements
     }
 
-    func attributeValues(
-        _ attribute: NSAccessibility.Attribute, in range: Range<Int>, requiringValue: Bool = true, until deadline: ContinuousClock.Instant? = nil, decoding: AttributeDecoding? = nil
-    ) throws(AccessibilityError) -> [AttributeValue<AXElementHandle>]? {
-        try page(attribute, in: range, requiringValue: requiringValue, until: deadline).map { values throws(AccessibilityError) in
-            decoding?.begin(attribute, value: values)
-            return try (AttributeValue<AXElementHandle>.decode(values, decoding: decoding)?.list).required()
-        }
+    func attributeValues(_ attribute: NSAccessibility.Attribute, in range: Range<Int>, requiringValue: Bool = true) throws(AccessibilityError) -> AttributeValue<AXElementHandle>? {
+        try page(attribute, in: range, requiringValue: requiringValue).values.map { values throws(AccessibilityError) in try AttributeValue<AXElementHandle>.decode(values).required() }
     }
 
-    private func page(_ attribute: NSAccessibility.Attribute, in range: Range<Int>, requiringValue: Bool, until deadline: ContinuousClock.Instant? = nil) throws(AccessibilityError) -> CFArray? {
+    func page(
+        _ attribute: NSAccessibility.Attribute, in range: Range<Int>, requiringValue: Bool = true, until deadline: ContinuousClock.Instant? = nil
+    ) throws(AccessibilityError) -> (values: CFArray?, total: Int?) {
+        func slice(to end: Int) throws(AccessibilityError) -> (answer: AXError, values: CFArray?, count: Int) {
+            let count = end - range.lowerBound
+            let (answer, values): (AXError, CFArray?) =
+                switch count {
+                case 0: (.success, [] as CFArray)
+                default: try readOutcome(nil, until: deadline) { values in unsafe AXUIElementCopyAttributeValues(self, attribute.rawValue as CFString, range.lowerBound, count, &values) }
+                }
+            return (answer, values, count)
+        }
         let first =
             switch range.lowerBound {
             case ..<0: throw AccessibilityError(.illegalArgument, process: process)
-            default: try slice(attribute, range, until: deadline)
+            default: try slice(to: range.upperBound)
             }
-        let read =
+        let total: Int? =
             switch first.answer {
             case .illegalArgument where Task.isCancelled: throw AccessibilityError.cancelled
-            case .illegalArgument:
-                switch try count(of: attribute, until: deadline) {
-                case let count? where range.contains(count): try slice(attribute, range.lowerBound..<count, until: deadline)
-                default: first
-                }
+            case .illegalArgument: try count(of: attribute, until: deadline)
+            default: nil
+            }
+        let read =
+            switch total {
+            case let count? where range.contains(count): try slice(to: count)
             default: first
             }
-        switch (read.answer, read.values) {
-        case (.success, let values?) where CFArrayGetCount(values) <= read.count: return values
+        return switch (read.answer, read.values) {
+        case (.success, let values?) where CFArrayGetCount(values) <= read.count: (values, total)
         case (.success, nil): throw .missing
         case (.success, _): throw .malformed
         case (let answer, _) where requiringValue: throw AccessibilityError(answer, process: process)
-        case (let answer, _): return try answer.answered(nil, process: process)
+        case (let answer, _): (try answer.answered(nil, process: process), total)
         }
-    }
-
-    private func slice(
-        _ attribute: NSAccessibility.Attribute, _ range: Range<Int>, until deadline: ContinuousClock.Instant?
-    ) throws(AccessibilityError) -> (answer: AXError, values: CFArray?, count: Int) {
-        let (answer, values): (AXError, CFArray?) =
-            switch range.isEmpty {
-            case true: (.success, [] as CFArray)
-            case false: try readOutcome(nil, until: deadline) { values in unsafe AXUIElementCopyAttributeValues(self, attribute.rawValue as CFString, range.lowerBound, range.count, &values) }
-            }
-        return (answer, values, range.count)
     }
 
     func attributeCount(_ attribute: NSAccessibility.Attribute, until deadline: ContinuousClock.Instant? = nil) throws(AccessibilityError) -> Int {
@@ -329,25 +321,21 @@ extension AXUIElement {
 
     // --- [CAPABILITIES]
 
-    private func copyNames<Name: RawRepresentable<String>>(
-        until deadline: ContinuousClock.Instant?, by copy: (inout CFArray?) -> AXError
-    ) throws(AccessibilityError) -> Result<[Name], AccessibilityError> {
+    private func copyNames<Name: RawRepresentable<String>>(until deadline: ContinuousClock.Instant?, by copy: (inout CFArray?) -> AXError) throws(AccessibilityError) -> [Name] {
         let (answer, list) = try readOutcome(nil, until: deadline, by: copy)
-        return Result { () throws(AccessibilityError) in
-            try answer.check(process: process)
-            let names = try ((try list.required(or: .missing)) as? [String]).required()
-            return try names.map { name throws(AccessibilityError) in try Name(rawValue: name).required() }
-        }
+        try answer.check(process: process)
+        let names = try (list.required(or: .missing) as? [String]).required()
+        return try names.map { name throws(AccessibilityError) in try Name(rawValue: name).required() }
     }
 
     package func attributeNames(until deadline: ContinuousClock.Instant? = nil) throws(AccessibilityError) -> [NSAccessibility.Attribute] {
-        try copyNames(until: deadline) { list in unsafe AXUIElementCopyAttributeNames(self, &list) }.get()
+        try copyNames(until: deadline) { list in unsafe AXUIElementCopyAttributeNames(self, &list) }
     }
 
     package func parameterizedAttributes() throws(AccessibilityError) -> Set<NSAccessibility.ParameterizedAttribute> { try parameterizedAttributes(until: ProcessRequests.deadline) }
 
     func parameterizedAttributes(until deadline: ContinuousClock.Instant?) throws(AccessibilityError) -> Set<NSAccessibility.ParameterizedAttribute> {
-        try Set(copyNames(until: deadline) { list in unsafe AXUIElementCopyParameterizedAttributeNames(self, &list) }.get())
+        try Set(copyNames(until: deadline) { list in unsafe AXUIElementCopyParameterizedAttributeNames(self, &list) })
     }
 
     package func isSettable(_ attribute: NSAccessibility.Attribute, until deadline: ContinuousClock.Instant? = nil) throws(AccessibilityError) -> Bool {
@@ -371,7 +359,9 @@ extension AXUIElement {
 
     // --- [PARAMETERIZED_ATTRIBUTES]
 
-    package func answer(to attribute: NSAccessibility.ParameterizedAttribute, passing parameter: CFTypeRef, call: AccessibilityCall = .read) throws(AccessibilityError) -> (answer: AXError, value: CFTypeRef?) {
+    package func answer(
+        to attribute: NSAccessibility.ParameterizedAttribute, passing parameter: CFTypeRef, call: AccessibilityCall = .read
+    ) throws(AccessibilityError) -> (answer: AXError, value: CFTypeRef?) {
         try readOutcome(nil, call: call) { value in unsafe AXUIElementCopyParameterizedAttributeValue(self, attribute.rawValue as CFString, parameter, &value) }
     }
 
@@ -385,7 +375,7 @@ extension AXUIElement {
     package func actions() throws(AccessibilityError) -> [NSAccessibility.Action] { try actions(until: ProcessRequests.deadline) }
 
     func actions(until deadline: ContinuousClock.Instant?) throws(AccessibilityError) -> [NSAccessibility.Action] {
-        try copyNames(until: deadline) { list in unsafe AXUIElementCopyActionNames(self, &list) }.get()
+        try copyNames(until: deadline) { list in unsafe AXUIElementCopyActionNames(self, &list) }
     }
 
     package func actionDescriptions(

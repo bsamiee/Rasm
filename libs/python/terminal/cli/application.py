@@ -1,6 +1,7 @@
 """Cyclopts app of a program, with the options, variables, settings file, folders, log, results, and exit statuses every program needs."""
 
 __lazy_modules__ = (
+    "cyclopts.completion",
     "expression",
     "msgspec",
     "opentelemetry",
@@ -8,27 +9,28 @@ __lazy_modules__ = (
     "rich.text",
     "structlog.stdlib",
     "sysexits",
-    "rasm.cli.completions",
     "rasm.cli.results",
-    "rasm.cli.signals",
     "rasm.records.faults",
     "rasm.telemetry.process",
     "rasm.telemetry.spans",
 )
 
-from collections.abc import Mapping
-from contextlib import ExitStack
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager, ExitStack
 from enum import StrEnum
 from importlib.metadata import entry_points
 import logging
+import os
 from pathlib import Path
 import signal
 import sys
-from types import MappingProxyType
-from typing import Annotated, Literal
+import threading
+from types import FrameType, MappingProxyType
+from typing import Annotated, Final, Literal
 
 from cyclopts import App, config, CycloptsError, Parameter
-from expression import Error
+from cyclopts.completion import ShellDetectionError
+from expression import Error, Ok
 import msgspec
 from opentelemetry import trace
 from opentelemetry.configuration import ConfigurationError
@@ -36,14 +38,16 @@ from rich.text import Text
 from structlog.stdlib import get_logger
 import sysexits
 
-from rasm.cli.completions import install_completion
 from rasm.cli.folders import Folders
 from rasm.cli.results import Output
 from rasm.cli.settings import LogTarget, Settings, SettingsFile
-from rasm.cli.signals import interrupted_by_signals
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.telemetry.process import instrument_process
 from rasm.telemetry.spans import record_result
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_REQUESTS: Final = (signal.SIGTERM, signal.SIGBREAK if sys.platform == "win32" else signal.SIGHUP)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -94,9 +98,14 @@ def application(module: str, /, *, statuses: Mapping[StrEnum, int] = MappingProx
             output: File the script is written to, for the shell to load by itself. The shell's own folder and startup file when omitted.
 
         Returns:
-            The script.
+            The script, `ABSENT` fault where no shell is stated or found, or `UNWRITABLE` fault.
         """
-        return install_completion(app, shell, output)
+        try:
+            return Ok(app.install_completion(shell=shell, output=output, add_to_startup=output is None))
+        except ShellDetectionError:
+            return Error(Fault.of(Reason.ABSENT, "environment", member="shell. State one with --shell"))
+        except OSError as error:
+            return Error(Fault.of(Reason.UNWRITABLE, error.filename or "completion script", error))
 
     @app.meta.default
     def run(*tokens: Annotated[str, Parameter(show=False, allow_leading_hyphen=True, allow_config=False)], settings: Settings | None = None) -> int:
@@ -120,7 +129,7 @@ def _run(app: App, packages: tuple[str, ...], tokens: tuple[str, ...], settings:
     bound.arguments |= {parameter: folders for parameter, kind in ignored.items() if kind is Folders}
     bound.apply_defaults()
 
-    with interrupted_by_signals() as requests, ExitStack() as stack:
+    with _interrupted_by_signals() as received, ExitStack() as stack:
         try:
             stack.enter_context(
                 instrument_process(
@@ -138,9 +147,7 @@ def _run(app: App, packages: tuple[str, ...], tokens: tuple[str, ...], settings:
 
         log = get_logger(name)
         span = stack.enter_context(trace.get_tracer(name).start_as_current_span(" ".join((name, *commands))))
-        output = Output(
-            form=settings.format, held=requests.held, reported=lambda fault: log.error("Fault reported", reason=fault.reason.name, subject=fault.subject, member=fault.member, cause=fault.cause)
-        )
+        output = Output(form=settings.format, reported=lambda fault: log.error("Fault reported", reason=fault.reason.name, subject=fault.subject, member=fault.member, cause=fault.cause))
         log.info("Command started", arguments=asked)
         stated: int = 0
         ended: BaseException | None = None
@@ -150,7 +157,7 @@ def _run(app: App, packages: tuple[str, ...], tokens: tuple[str, ...], settings:
         except BaseException as error:  # ruff: ignore[catch-exception-or-base-exception]
             ended = error
 
-        interrupt = requests.received or (signal.SIGINT if _interrupted(ended) else None)
+        interrupt = received[0] if received else signal.SIGINT if _interrupted(ended) else None
         if isinstance(ended, Exception):
             sys.excepthook(type(ended), ended, ended.__traceback__)
         match ended:
@@ -163,11 +170,11 @@ def _run(app: App, packages: tuple[str, ...], tokens: tuple[str, ...], settings:
             case _:
                 status, cut = sysexits.EX_SOFTWARE, type(ended).__name__
 
-        if cut is not None and not isinstance(ended, Exception):
-            span.set_status(trace.StatusCode.ERROR, cut)
         match output.faults:
-            case [first, *rest]:
+            case [first, *rest] if cut is None:
                 record_result(span, Error((first, *rest)))
+            case _ if cut is not None and not isinstance(ended, Exception):
+                span.set_status(trace.StatusCode.ERROR, cut)
             case _:
                 pass
         log.log(logging.INFO if cut is None else logging.WARNING, "Command ended", status=status, results=output.written, faults=len(output.faults), **({} if cut is None else {"stopped_by": cut}))
@@ -184,8 +191,41 @@ def _recorded(argument: object, /) -> object:
         return repr(argument)
 
 
+# --- [SIGNALS]
+
+
 def _interrupted(error: BaseException | None, /) -> bool:
     return isinstance(error, KeyboardInterrupt) or (isinstance(error, BaseExceptionGroup) and error.subgroup(KeyboardInterrupt) is not None)
+
+
+@contextmanager
+def _interrupted_by_signals() -> Generator[list[signal.Signals]]:
+    """Ends the work inside at the first signal asking the program to stop.
+
+    The signal arrives as an interrupt from the keyboard does: a `KeyboardInterrupt` in plain code and a cancellation in an event loop, so whatever the work holds is released.
+    Later ones are ignored, as schedulers repeat theirs while the work cleans up. A signal the host handles or ignores stays so, and only the main thread receives any.
+
+    Yields:
+        The signal that ended the work, once one did.
+    """
+    received: list[signal.Signals] = []
+    owner = os.getpid()
+
+    def stop(number: int, frame: FrameType | None, /) -> None:
+        if os.getpid() != owner:
+            signal.signal(number, signal.SIG_DFL)
+            signal.raise_signal(number)
+        elif not received:
+            received.append(signal.Signals(number))
+            interrupt = signal.getsignal(signal.SIGINT)
+            (interrupt if callable(interrupt) else signal.default_int_handler)(signal.SIGINT, frame)
+
+    with ExitStack() as stack:
+        for number in _REQUESTS if threading.current_thread() is threading.main_thread() else ():
+            if signal.getsignal(number) is signal.SIG_DFL:
+                stack.callback(signal.signal, number, signal.SIG_DFL)
+                signal.signal(number, stop)
+        yield received
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

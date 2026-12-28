@@ -1,10 +1,11 @@
 import type { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
+import { AutomationError } from '@rasm/macos-automation/errors';
 import type { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Handle } from '@rasm/mcp/handle';
 import { LogFile } from '@rasm/telemetry/logs/file';
-import { Effect, Option, Predicate, Schema } from 'effect';
+import { Array, Effect, Option, Predicate, Result, Schema, Struct, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { Target } from '#/target';
 import { TargetState } from '#/target-state';
@@ -20,21 +21,29 @@ const decodeInstance = Schema.decodeOption(Instance.fields.instance);
 const diagnostics = ({ logFolders = () => Effect.succeed([]), serverLogFolders = [] }: { readonly logFolders?: ((application: typeof ApplicationCatalog.Application.Type) => Effect.Effect<Folders, Error>) | undefined; readonly serverLogFolders?: Folders | undefined }) =>
     Effect.fnUntraced(function* ({ application, ...query }: Tool.Parameters<(typeof AutomationTools)['tools']['diagnostics']>) {
         const [client, handle, { findUnclaimed }, { logEntries }] = yield* Effect.all([AutomationClient, Handle, Target, AutomationTools.Limits]);
-        const subject = yield* Option.match(Option.fromUndefinedOr(application), {
-            onNone: () => Effect.succeed({ folders: serverLogFolders.map((folder) => ({ glob: LogFile.glob, ...folder })) }),
-            onSome: Effect.fnUntraced(function* (address) {
+        const options = { limit: logEntries, ...query };
+        return yield* UndefinedOr.match(application, {
+            onUndefined: () => client.diagnostics({ ...options, folders: serverLogFolders.map((folder) => ({ glob: LogFile.glob, ...folder })) }),
+            onDefined: Effect.fnUntraced(function* (address) {
                 const row = yield* findUnclaimed(address);
-                const [instances, state, folders] = yield* Effect.all([Effect.option(client.instances.get), handle.get(TargetState.Current), logFolders(row)]);
-                const matched = Option.match(instances, { onNone: () => [], onSome: (listed) => state.matching(listed, row).matched });
-                const instance = Option.firstSomeOf([
-                    decodeInstance(address),
-                    Option.filter(state.selected, (selected) => selected.bundle === row.url.href).pipe(Option.map(({ instance }) => instance)),
-                    Option.liftPredicate(matched, Predicate.isTupleOf(1)).pipe(Option.map(([{ instance }]) => instance)),
-                ]);
-                return { application: { url: row.url, ...instance.pipe(Option.bindTo('instance'), Option.getOrUndefined) }, folders };
+                const state = yield* handle.get(TargetState.Current);
+                const exact = Option.orElse(decodeInstance(address), () =>
+                    state.selected.pipe(
+                        Option.filter(({ bundle }) => bundle === row.url.href),
+                        Option.map(Struct.get('instance')),
+                    ),
+                );
+                const [instance, folders] = yield* Effect.all(
+                    [
+                        Option.match(exact, { onSome: Effect.succeedSome, onNone: () => Effect.map(client.instances.get, (listed) => Option.liftPredicate(state.matching(listed, row).matched, Predicate.isTupleOf(1)).pipe(Option.map(([each]) => each.instance))) }).pipe(Effect.result),
+                        AutomationError.toResult(logFolders(row)),
+                    ],
+                    { concurrency: 'unbounded' },
+                );
+                const report = yield* client.diagnostics({ ...options, application: { url: row.url, ...Result.getSuccess(instance).pipe(Option.flatten, Option.bindTo('instance'), Option.getOrUndefined) }, folders: Result.getOrElse(folders, () => []) });
+                return { ...report, unreadable: [...Array.getFailures([instance, folders]), ...report.unreadable] };
             }),
         });
-        return yield* client.diagnostics({ limit: logEntries, ...query, ...subject });
     });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

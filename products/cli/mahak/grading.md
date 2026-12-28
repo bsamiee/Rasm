@@ -247,10 +247,11 @@ Views of each medium:
 
 ### [04.1]-[MATCHING]
 
-Pictures of one view, light, setting and place stand beside each other. Pictures without a light stand beside the other whatever that one says, and those without a view beside any that has no partner.
+Pictures of one view, light, setting and place stand beside each other. Pictures without a light can stand beside the other whatever that one says, and those without a view beside any. Where several fit, the one that shares most names is taken, then the one that agrees in most conditions.
 
 - Drawings take the width, camera, light, thickness, exposure, pixel count and moments of the picture opposite, up to 8192 pixels a side or `--pixels`
-- Drawings beside a picture without a light stand in the first of `--lights`, else in `overcast`
+- Drawings beside a picture without a light stand in the first `--light`, else in `overcast`
+- Map sets a little too small for a view are drawn narrower, down to a third of its width
 - Pictures of different widths are cropped to the meters both hold, around the middle
 - Finer pictures are reduced once, in linear light, to the texel size of the coarser. No picture is enlarged
 - Pictures of an object, and those of a camera that looks along the plane, keep their frame and need equal widths
@@ -273,11 +274,14 @@ Attributes are settled once a matched pair shows them and nothing that decides t
 |  [02]   | Exposure                                              | Color                       |
 |  [03]   | Light                                                 | Relief, Shine, Light within |
 |  [04]   | Lamp angles in sun, studio or raking light            | Relief, Shine               |
-|  [05]   | Elevation of the camera, or distance of a slanted one | Relief, Shine               |
-|  [06]   | Thickness in transmitted light                        | Light within                |
-|  [07]   | Fewer than 960 pixels a side, or than the reference   | Detail                      |
-|  [08]   | Cadence, slowdown, or a slower clip than the real one | Motion                      |
+|  [05]   | Lamp angles a turning light starts from               | Motion                      |
+|  [06]   | Elevation of the camera, or distance of a slanted one | Relief, Shine               |
+|  [07]   | Thickness in transmitted light                        | Light within                |
+|  [08]   | Fewer than 960 pixels a side, or than the reference   | Detail                      |
+|  [09]   | Cadence, slowdown, or a slower clip than the real one | Motion                      |
 
+- Conditions that are stated and only guessed stay open as well. Name them in the capture, `"estimated": ["lamps"]`, among `exposure`, `light`, `lamps`, `elevation`, `distance`, `thickness`, `cadence` and `speed`. A guessed width is `"scale": "estimated"`
+- Color maps show Color and Formation, roughness maps Shine and Formation, and height maps Relief and Formation
 - `--plan` names what the reference leaves open, then the fewest pictures that would settle the rest, before anything is drawn or judged
 - Width matters to materials, effects, prints and patterns. Films, scenes and interfaces bring their own scale
 - Candidates must show every picture of the reference they can stand beside
@@ -338,39 +342,94 @@ Known limits of what is on disk:
 
 ## [06]-[STUDIES]
 
-Run `mahak CANDIDATE --reference OPPONENT`. Either word is a still, a clip, a folder holding the pictures or the maps of one thing, a capture manifest or a title of the `--library`. Several candidates are several words. `--medium` says what loose pictures are graded as, and `--rate` makes a folder of numbered pictures a clip.
+Name what was made and what it stands beside:
 
-- A picture without a manifest takes its size behind its name: `wall.jpg#0.8` is 0.8 m across, `print.tif#600dpi` a scan, and `wall.jpg#812,1040,3120,1052=0.3` holds 0.3 m between two pixels
-- `--plan` says how each word was read, what will be drawn, what each judge will be asked, what the pictures settle and what is missing, and stops there
-- `mahak capture SETTINGS` on a Mac solves and draws an event or a film look stated in SI units, and writes clips with their manifest into a folder for each take. `pieces` in a take gives as many clips with random draws of their own, each a sample
+```bash
+mahak wall.jpg#0.8 --reference photo.jpg#0.8 --medium material
+mahak my_frames/ --reference their_frames/ --medium film --rate 24
+mahak sheet.tif#600dpi --reference specimen.tif#600dpi --medium print
+mahak material_weave/denim --reference denim-photographs/ --source libs/cpp
+```
+
+Without a judge, `mahak` draws what is left to draw and prints how far the textures of both sides stand apart, the furthest first with what each means (`relief too even`, `gloss follows color`). At 1 they differ as much as two parts of the reference do. Numbers find faults and pass nothing.
+
+[WORDS]: Each word names one thing. Several candidates are several words.
+- Still, clip, folder with the pictures or the maps of one thing, capture manifest, or title in a `--library`
+- Size of a picture without a manifest, behind its name: `wall.jpg#0.8` spans 0.8 m, `print.tif#600dpi` is a scan, and `wall.jpg#812,1040,3120,1052=0.3` holds 0.3 m between two pixels
+- Comparison list, a JSON array of `{"name": NAME, "candidate": WORD, "reference": WORD}` with paths that start at the list. A folder stands for the `comparisons.json` in it, and `list.json#name` for one row
+- Presets (`material_weave/denim`) and design JSON of materials and prints, formed by the native library at `--source`. Blender draws them on this machine, or on those `--worker` reaches
+- Print designs with `variants` are drawn once for each, `{"variants": {"Dürer": {"edits": {"formed.0.file": "durer.tif"}}}}`. Each sheet is a specimen of its own, and photographs of several sheets are shared out among them
+
+[COMMANDS]:
 - `mahak shots MEDIUM` prints every picture a complete grade needs, each as the entry a manifest takes. Pictures named as it names them (`hand-raking.jpg`) need no manifest
-- A comparison list is a JSON array of `{"candidate": WORD, "reference": WORD}`, its paths starting at the list. `list.json#name` runs one row
-- Preset chains (`material_weave/denim`) and design JSON of materials and prints take `--source`, the include root of the native library. Blender draws them here, or on the machine `--worker` reaches
-- `mahak draw DESIGN --view sheet hand loupe microscope tilted` draws a design for its maker with no reference and no judge
-- `--study NAME` names a study, and the name alone resumes it from any folder. Grades go to `grades.jsonl` in the state folder or to `--record`
+- `mahak draw SUBJECT --width 0.02 0.3 --light raking` draws a design or map set for its maker, and `--view sheet hand loupe` as a study shows it
+- `mahak capture SETTINGS` on a Mac solves and draws an event or a film look stated in SI units, and writes clips with their manifest into a folder for each take. `pieces` in a take gives as many clips with random draws of their own, each a sample
 - `mahak` alone lists the latest grade of each subject and what the scale of each judge is worth
 
-Print designs list what a print shop is given, in the order it is set up. Lengths are in meters, and values left out stay as their preset has them.
+### [06.1]-[ROUNDS]
+
+A round is a list of comparisons run as one study:
+
+```bash
+mahak rounds/stone --plan                                  # what is read, drawn, asked and missing
+mahak rounds/stone --judge claude gemini --study stone-1   # evening
+mahak --study stone-1                                      # goes on where the last run stopped
+mahak --study stone-1 --judge claude reader:gpt-6.3-astra  # with another panel
+```
+
+- Comparisons fail apart. One that cannot go on says in one line what stopped it and what to type once that is mended, while the others reach their grade
+- Drawing machines that die are asked again for the pictures they left. A judge out of quota is asked nothing more in that run, and the grade says how many of its questions are left
+- Later runs draw, measure and ask what is missing alone. Rows added to the list join, and a mended photograph brings its row back
+- Without `--study` the same candidates and reference come back to the same study, whose name is printed at the start
+- Candidates typed with `--study` state anew what it compares. Without them, each option typed takes the place of the one the study holds
+
+Studies lie in `studies/<name>` of the state folder:
+
+```text
+stone-1/
+├── study.json           # candidates and settings
+├── comparisons/         # account of each comparison, with the defects a grade marks
+├── pictures/            # what judges were shown
+├── answers/             # what each judge answered
+└── judges/              # questions for judges who answer by hand
+```
+
+- The folder opens on another machine: copy or zip it, then run `mahak --study FOLDER` there
+- Comparisons are known by their pictures, by what is stated of them and by their settings. Paths and names play no part, so answers hold wherever the pictures lie
+- Where the photographs or the native library are missing, a study goes on from the pictures it holds. A judge's closer look needs the originals
+- Paths below the home folder are kept from there, so a list at the same place on both machines needs no second typing
+- Drawn views and developed photographs lie in the cache folder. Cleaning it costs drawing time and no answer
+- Grades are added to `grades.jsonl` in the state folder, or to the file of `--record`. Judge scales are read from both
+
+### [06.2]-[MANIFESTS]
+
+Print designs hold the picture and the print it becomes. Lengths are in meters.
 
 ```json
 {
   "medium": "print",
   "formed": [
     {"stage": "picture", "file": "portrait.tif", "width": 0.16, "corner": [0.025, 0.03]},
-    {"stage": "print_process", "base": "newsprint", "stock": {"weight": 0.06}, "registration": {"draw": 2}},
-    {"stage": "print_plates", "base": "newsprint", "0": {"ink": "ink_prussian_blue", "screen": {"ruling": 65, "angle": 0.26}}, "1": {"offset": [0.0003, 0]}},
-    {"stage": "paper_sheet", "base": "folded", "size": [0.21, 0.297]},
-    {"stage": "paper_folds", "base": "quarter"}
+    {
+      "stage": "print",
+      "base": "newsprint",
+      "process": {"stock": {"weight": 0.06}, "registration": {"draw": 2}},
+      "plates": {"black": {"ink": "prussian_blue", "screen": {"ruling": 65, "angle": 0.26}}, "cyan": {"offset": [0.0003, 0]}},
+      "sheet": {"base": "folded", "paper": {"size": [0.21, 0.297]}}
+    }
   ]
 }
 ```
 
 - `picture` names a file beside the design, or `title/file` in the `--library`. `width` is its printed width and `corner` its top left on the sheet, which cover the sheet and center when left out. `"role": "artwork"` gives plates drawn by hand
-- Every other stage is a record of the print library with a `base` among its presets: `print_process`, `print_plates`, `print_head`, `viewing_lamp`, `paper_sheet` with its size, `paper_folds`, `paper_curls`, `paper_rips`, `paper_points` and `paper_fasteners`
-- Number keys name the rows of a list from 0, plates in print order with the first ink lowest. A list without a `base` holds its stated rows alone
-- Inside a record, words are full names of the library, a preset (`print_press_risograph`), a spectrum (`reflectance_cream_paper`) or a choice (`screen_layout_form`)
-- `draw` under `registration`, `press`, `paper` or `screen` gives another impression of the same plates
-- `"contact": 0` hangs the sheet free, so light behind it passes through
+- `print` takes the words of the print library's own documents, `graphics/imaging/print/*.json` under `--source`. `base` names a print it holds, such as `offset`, `engraving` or `woodblock`
+- Parts are `process` with its stock, `plates`, `head` for an inkjet, `lamp` and `sheet`. Values stated change what the print has, and a `base` inside a part starts that part anew. `sheet.paper.size` is always stated
+- Plates go by name (`black`) or by place (`[0]`), in print order with the first ink lowest. `null` takes one out, and a list in place of the names states all of them
+- `impression` numbers a sheet of the edition. Each lands off register, takes the ink and shows its fibers in its own way, while folds, tears and pins stay where they were made
+- `on` holds the design of the sheet this one lies on, which shows wherever it is torn or cut away
+- `back` holds the design of what is printed on the other side, on the same paper. It shows through thin paper, in light from behind and on a corner turned up
+- `"contact": 0` in `sheet.paper` hangs the sheet free, so light behind it passes through
+- Misspelled names and values outside their limits are refused before anything is drawn
 
 A capture manifest describes one subject. Paths are relative to the manifest. Name the `view` of each capture, and its `light`, `channel` or `setting` as the view asks. Lengths are in meters and angles in degrees. Origins give the top-left material coordinates where known, and a drawn print looks at the same spot. A capture that names a view and leaves out `form` or `elevation` has those of the view. Pictures of one view and light without a `place` count up in their order. A missing width stays missing.
 
@@ -398,22 +457,22 @@ Source files already use the intended display transform. Straight alpha is shown
 
 Use `photograph` for a direct specimen capture, `scan` for a digitized surface, film, tape, sheet or screen, `gpu` for native Metal output, `host` for a picture out of Rhino, Blender or an app, and `exchange` for a reopened file. Include the physical specimen or object, source revision, renderer, relevant design and output transform so the record can identify what was assessed. For a scan set read as maps, Mahak records the Cycles presentation separately from its source. The CPU-lowered shader route uses the selected shader source and a Cycles scene. It evaluates pointwise stages. Neighborhood-dependent weathering takes a native capture.
 
-### [06.1]-[BLIND]
+### [06.3]-[BLIND]
 
 Each question goes to a judge that has seen nothing before it, and holds one matter with the few pictures it needs:
 
 1. Recognition: one plain still of each side, each alone. The judge says what it sees, names the substance and points at the place it would look at closer
-2. Preference: one pair at a time. The judge says what shows on each side, which side it wants, which side is real and how soon it could tell. The same pair with its sides swapped is another question, so an answer that follows the side shows
+2. Preference: one pair at a time. The judge says what shows on each side, which side it wants, which side is real and how soon it could tell. The same pair with its sides swapped is another question
 3. Ratings: one view in one light at a time, a whole with four crops of it. The judge rates both anonymous sides. It cites a picture, says what shows there, marks each defect with its place and severity, and gives the grade last. Null means the pictures do not show the attribute, and it is an answer
 4. One of these questions comes back with its sides exchanged, which shows how far the judge moves on the same pictures
-5. Places a judge pointed at in a reduced whole come back at full size on both sides
+5. Places a model pointed at in a reduced whole come back at full size on both sides
 6. Diagnosis: once every blind answer is in, the judge sees up to five of its own marks at full size, with the sides named and the reference beside them. It returns those the reference bears out, with likely causes, and adds what it only sees now
+
+Pairs with a known answer stand among the others. Two show real pictures alone. Two show a real or made reference beside its own spoiled copy, once on either side, so a judge who always picks left misses one.
 
 Clips reach every judge as stills in order: five moments spread over the clip, then three runs of five adjacent frames in crops at full size. Gemini also takes video, but reads one frame a second at no more than an eighth of the detail, so it gets the stills as well.
 
-Findings say who marked their place blind. A place nobody marked reads `first named after the reveal`, and the record lists marks the reference did not bear out.
-
-### [06.2]-[JUDGES]
+### [06.4]-[JUDGES]
 
 `--judge NAME[:MODEL]` names a judge and can be repeated. Mahak asks three models itself, over their own services, so the judge gets the pictures as they are and nothing about the maker or the machine:
 
@@ -423,28 +482,40 @@ Findings say who marked their place blind. A place nobody marked reads `first na
 |  [02]   | `gpt`    | `gpt-6.3-astra`   | `OPENAI_API_KEY`                              | `OPENAI_BASE_URL`        |
 |  [03]   | `gemini` | `gemini-4-carbon` | `GEMINI_API_KEY` or `GOOGLE_API_KEY`          | `GOOGLE_GEMINI_BASE_URL` |
 
-Nobody is asked without `--judge`. The run then assembles the study, says how many questions and pictures each available judge would get, and leaves a provisional grade out of the record. `mahak --study NAME --judge NAME` has it judged. `MAHAK_JUDGE` holds a default of your own, its names apart by spaces.
+Nobody is asked without `--judge`. The run then says how many questions and pictures each available judge would get, and `mahak --study NAME --judge NAME` has it judged. `MAHAK_JUDGE` holds a default of your own, its names apart by spaces.
 
-A study keeps the judges it was opened with and says so before it asks them. Other names given later do not join it, so a new panel takes a new study. A judge asked with a model of your choice (`gemini:gemini-4-neon`) goes by the name of that model, so two models of one service can sit side by side. Set a base address to reach a service through another host.
+A study keeps the judges it was opened with, whatever `MAHAK_JUDGE` names. Judges typed beside its name take their place, and answers already given stay. A judge asked with a model of your choice (`gemini:gemini-4-neon`) goes by the name of that model, so two models of one service can sit side by side. Set a base address to reach a service through another host.
 
-Any other name is a person or an outside agent, and answers in a folder:
+Any other name is a person or an outside agent, who answers by hand in the folder `judges/<name>` of the study:
 
-- Each comparison has a folder in the study, named by the start of its digest. Give the judge `<digest>/sessions/<name>` and nothing else, and a judge who has seen no other comparison of the same reference. The path holds the name of the study, so leave the subject out of that name
-- Each question is a folder with its pictures, `question.txt` and `schema.json`, named in the order to answer them
-- The judge writes `answer.json` beside them. The next run of `--study NAME` reads it, refuses one out of form by its file and field, and writes the questions that depend on it
-- These answers count by the same rules as those of a model
+- People open `questions.html` in any browser. It asks one question after another, takes a defect drawn on the picture and keeps every draft, so a judge can stop and go on another day
+- `Save answers` writes `answers.json`. Put it beside the page, or have the judge send it back and put it there
+- Agents answer the numbered folders, each by a fresh session. A folder holds the pictures, `question.txt` and `schema.json`, and takes `answer.json`
+- Name an agent with its model (`reader:gpt-6.3-astra`). A name without a model is a person
+- Give the judge a copy of that folder and nothing else. It names no subject, no side and no other judge, and one folder serves every comparison of the study
 
-Models are paid by the picture. A run states the questions and pictures each judge will get before it starts, and each judgment keeps the tokens it took. Answers belong to the study, the judge, its model, the question and the exact pictures. The same study asks only for what is missing.
+The next run of `mahak --study NAME` reads the answers. One out of form is refused by its file and field, stays open and says so on the page. Once all blind questions are answered, the folder holds the diagnosis. The grade stands without it.
 
-### [06.3]-[DECISION]
+Models are paid by the picture. A run states the questions and pictures each judge still has to answer before it asks, and each judgment keeps the tokens it took. Answers belong to the judge, its model, the question and the exact pictures, so a photograph added later asks nobody twice.
+
+### [06.5]-[DECISION]
 
 - Score each attribute using the weaker of two blind judges or the lower middle of a larger set. The lowest supported view counts for each judge. With two judges, disagreement over half a point below 9, or any disagreement at 9 and above, leaves the attribute provisional
 - Require two independent judges for materials, scenes and film, and three for effects, prints, patterns and interfaces. Both sides need matched pictures that settle all ten attributes
-- Pairs count as told, or wanted, only when the judge says so both ways round. Swaps and controls never add to the count
 - Beside the real thing, a study shows up to 8 pairs, and passes when most independent samples cannot be told from it at 95 percent confidence (5 of 5, 7 of 8)
-- Beside a made opponent, it shows up to 16 pairs and needs 16 independent samples, three quarters of them wanted
+- Beside a made opponent, it shows up to 16 pairs and needs 16 independent samples, 12 of them wanted. The grade also counts how often the opponent was wanted and how often neither, which tells a tie from a loss
 - At least two judges must recognize the authentic reference before a majority calling the candidate a different substance can cap it at 3. Correct discrimination of an authentic reference in three quarters of original comparisons caps a grade at 6 if immediate or 8 after a look. A cap cannot pass
-- A passing study needs judges with a settled scale for its medium, tested on every attribute they grade, who agree, over complete evidence from one round
+
+[WHO_COUNTS]:
+- Judges are dropped for a spoiled copy they missed or a real picture they called made. If all of them doubt the same real picture, the picture is at fault and they stay
+- Answers about the thing under study drop nobody. A judge who cannot tell two things apart may follow one side, so a pair counts as told or wanted only when the judge says so both ways round
+- Names on one model are one judge, and the first of them counts. Both the model a judge was named with and the one that says it answered are compared
+- Judges with a settled scale for the medium decide alone once there are enough of them. Until then every judge without a mistake counts, and the grade stays provisional
+- Judges who have answered a part of their questions do not count yet
+
+[ASKED_AGAIN]:
+- Another study of the same two things that ended below 9.5 keeps this one from passing. Resume that study, or change the thing
+- Judges who counted in a study stay in it. A grade without one of them names who is gone and cannot pass
 
 Counts carry their proof. Each share is printed with the least the true share can be at 95 percent confidence (Clopper and Pearson), over independent specimens. Eight crops of one photograph are one specimen, and so are the answers of three judges to it.
 
@@ -460,23 +531,32 @@ Counts carry their proof. Each share is printed with the least the true share ca
 - A thing told no more often than a guess allows shows it in 37 of 100 studies with 8 specimens, in 63 with 16 and in 86 with 28. One told half the time passes in fewer than 5 of 100 at any size
 - A smaller study reports the same numbers with what they prove. It stays provisional and is never refused
 
-### [06.4]-[RETURN]
-
-Each recorded grade holds provenance, file identity, the independent ratings of both sides, missing evidence, the counts, any cap and what the answers cost. The study keeps the pictures, and every answer with its question and the part of the evidence behind each neutral picture name. Findings keep a marked crop and the source coordinates in the orientation shown by the source image.
+### [06.6]-[RETURN]
 
 ```text
-attribute: Relief
-defect: hand/raking, crop 3, x 412 y 655, 18 mm wide
-candidate: joint is a dark line
-reference: joint lies 4 mm back, with a sand floor and torn lip above
-cause: the color map describes a recess absent from the relief
+brick/sandfaced: 7.8 over 9 of 10, motion not shown, above 7.4 at 95%, provisional
+  color 8, relief 7.5, shine 7.5, light within 8, formation 8, variety 8, detail 7.5, history 8, beauty 8
+  0.1 to 1 m across, down to 0.1 mm a pixel, in overcast and raking
+  not told from the real thing in 3 of 8 (at least 11% of all)
+  wanted in 2 of 8 (at least 5% of all), the one beside it in 5 and neither in 1
+  Relief, large, 18 mm wide, seen blind by maria: joint is a dark line. The reference: joint lies 4 mm back
+    open <study>/comparisons/<digest>/defects/relief-<mark>.png, which is x 412 y 655 of <pictures>/arch.png
+  6 more in <study>/comparisons/<digest>/defects
+  still needs: maria has no settled scale for material
 ```
+
+- Each defect opens as one picture: its place at full size with a ring around it, and the same place of the reference to its right
+- `seen blind by` names the judges who marked the place before the sides were named. A place nobody marked reads `first named after the reveal`
+- Blind marks reach the maker at once. After the diagnosis, the marks the reference bore out take their place, with causes, and the record lists the others
+- `at least` is the least share of all such specimens the count proves
+- Records hold provenance, file identity, the ratings of both sides, the counts, any cap and what the answers cost. Studies keep the pictures, and every answer with its question and the part of the evidence behind each neutral picture name
 
 ## [07]-[STATES]
 
 - `unusable`: the drawing itself failed, with values that are not finite or a black or flat surface. It has no number
 - `capped`: strangers told it at once, told it after a look, or called it another substance. The number stops at what that leaves
-- `provisional`: something is missing, open or unproven. The number stands with the list of what it still needs
+- `provisional`: something is missing, open or unproven. The number stands with a line for each thing it `still needs`
+- `open`: something a judge can still add, such as causes, that changes neither the number nor the verdict
 
 A malformed or unreadable input is refused before anything is judged.
 
@@ -545,7 +625,8 @@ Both keys sit beside `name`, `medium`, `provenance` and `captures`. Run `mahak c
 - Five originals can settle a scale if none fails, and eight or ten allow one miss. Ten in each medium, one for each attribute, let every attribute be tested
 - The spread of a judge between real photographs gives the margin of each grade. With ten originals, two judges with a spread of 0.3 tell 9.5 from 9.0, and a spread of 0.4 takes three
 - Every study beside a photograph hides a real picture, and every study asks one question twice. A judge that grades the photograph outside its settled range, or moves by over a point on the same pictures, is named and keeps the grade provisional
-- Scales belong to one model and one wording. A new model, or any change to the text judges read, starts again
+- Scales belong to one judge on one model, and to one wording. A new model, or any change to the text judges read, starts again. Someone who answers in a folder sees the pictures through their own tool, so `reader:gpt-6.3-astra` does not take the scale of `gpt-6.3-astra`. Keep one name for each judge from calibration into the rounds
+- Studies of an original count once their judge has answered every question. The same `--study` asks for the rest
 - Pictures a judge was settled on never count for a study that shows them
 - Untouched scans are no originals, as scans fall short of photographs in gloss, relief and detail
 - Calibration can follow the first round. Answers are kept, so the same `--study` settles its grade later without asking anyone twice

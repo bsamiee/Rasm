@@ -1,17 +1,19 @@
 """Results and faults of a command on the standard streams, and the exit status they come to."""
 
 from bisect import bisect_right
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator, Iterator, Mapping
-from contextlib import AbstractContextManager, aclosing, closing, nullcontext
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator, Iterator, Mapping, Sequence
+from contextlib import aclosing, closing, ExitStack, nullcontext
 from dataclasses import dataclass, field
 from enum import StrEnum
-import errno
 import inspect
 from itertools import accumulate
 import json
 import os
 from pathlib import Path
+import select
+import signal
 import sys
+import threading
 from types import MappingProxyType
 from typing import Final, TextIO
 
@@ -45,20 +47,21 @@ class Output:
     Attributes:
         form: Form of a result, text on a terminal and JSON lines elsewhere when `None`.
         reported: Called with each fault written.
-        held: Scope an interrupt waits outside of while an item is written and counted, unless the call it is given says the item is still on its way out.
-        written: Results standard output took whole.
         faults: Faults written, in the order they came.
         refusal: Error standard output refused a result with, after which it takes none.
     """
 
     form: Format | None = None
     reported: Callable[[Fault], None] = lambda _: None
-    held: Callable[[Callable[[], bool]], AbstractContextManager[None]] = lambda _: nullcontext()
-    written: int = 0
     faults: list[Fault] = field(default_factory=list)
     refusal: OSError | None = None
-    _offered: int = field(default=0, init=False)
-    _taken: list[int | None] = field(default_factory=list, init=False)
+    _lines: tuple[int, tuple[int, ...], Sequence[int | None]] = field(default=(0, (), ()), init=False)
+
+    @property
+    def written(self) -> int:
+        """Results standard output took whole, counted from the bytes it took, so an interrupt finds the count right wherever it lands."""
+        before, lengths, taken = self._lines
+        return before + bisect_right(tuple(accumulate(lengths)), sum(filter(None, taken)))
 
     def deliver(self, returned: object, /, *, backend: str) -> int:
         """Writes what a command returned, each item when it arrives, until standard output refuses one.
@@ -78,9 +81,9 @@ class Output:
     def report(self, faults: Faults, /) -> None:
         """Writes one line on standard error for each distinct fault of one item."""
         distinct = {fault.message: fault for fault in faults}
-        if sys.stderr is not None:
-            self._refused(sys.stderr, "".join(f"{message}\n" for message in distinct).encode(sys.stderr.encoding, "backslashreplace"))
         self.faults.extend(distinct.values())
+        if sys.stderr is not None:
+            _refused(sys.stderr, "".join(f"{message}\n" for message in distinct).encode(sys.stderr.encoding, "backslashreplace"), [])
         for fault in distinct.values():
             self.reported(fault)
 
@@ -139,23 +142,20 @@ class Output:
     def _write(self, *items: object) -> bool:
         """Writes the results among items as lines, then the faults among them, and tells whether standard output takes more."""
         values = tuple(value for item in items if not isinstance(item, Error) and (value := item.ok if isinstance(item, Ok) else item) is not None)
-        with self.held(lambda: self._left() > 0):
-            if values and sys.stdout is not None:
-                lines = self._encoded(values, sys.stdout)
-                try:
-                    self.refusal = self._refused(sys.stdout, b"".join(lines))
-                finally:
-                    self.written += bisect_right(tuple(accumulate(map(len, lines))), sum(filter(None, self._taken)))
-                if self.refusal is not None and not isinstance(self.refusal, BrokenPipeError):
-                    self.report(Fault.of(Reason.UNWRITABLE, "standard output", self.refusal))
-            for item in items:
-                match item:
-                    case Error((Fault() as first, *rest)):
-                        self.report((first, *(fault for fault in rest if isinstance(fault, Fault))))
-                    case Error(cause):
-                        self.report(Fault.of(Reason.FAILED, "command", cause))
-                    case _:
-                        pass
+        if values and sys.stdout is not None:
+            lines, taken = self._encoded(values, sys.stdout), list[int | None]()
+            self._lines = self.written, tuple(map(len, lines)), taken
+            self.refusal = _refused(sys.stdout, b"".join(lines), taken)
+            if self.refusal is not None and not isinstance(self.refusal, BrokenPipeError):
+                self.report(Fault.of(Reason.UNWRITABLE, "standard output", self.refusal))
+        for item in items:
+            match item:
+                case Error((Fault() as first, *rest)):
+                    self.report((first, *(fault for fault in rest if isinstance(fault, Fault))))
+                case Error(cause):
+                    self.report(Fault.of(Reason.FAILED, "command", cause))
+                case _:
+                    pass
         return self.refusal is None
 
     def _encoded(self, values: tuple[object, ...], stream: TextIO, /) -> list[bytes]:
@@ -169,33 +169,35 @@ class Output:
                 except UnicodeEncodeError:
                     return [f"{json.dumps(msgspec.to_builtins(value, enc_hook=str))}\n".encode() for value in values]  # ruff: ignore[banned-api]
 
-    def _refused(self, stream: TextIO, lines: bytes, /) -> OSError | None:
-        """Writes to a standard stream, which discards what it still holds and takes once it refused, so the interpreter does not fail on it again as it ends.
 
-        `extend` records what a write took within the call that took it. Python runs no signal handler in between, so an interrupt always finds the two in agreement.
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
-        Returns:
-            The error that refused the lines.
-        """
-        self._taken, self._offered = [], len(lines)
+
+def _refused(stream: TextIO, lines: bytes, taken: list[int | None], /) -> OSError | None:
+    """Writes to a standard stream, waiting where a reader that shares it without blocking is behind.
+
+    `extend` adds what a write took within the call that took it, and Python runs no signal handler in between, so `taken` holds what the reader has whenever an interrupt lands.
+    An interrupt ends a write nobody reads at once. An event loop would only cancel its task and wait for the write.
+    A stream that refused discards what it still holds and takes, so the interpreter does not fail on it again as it ends.
+
+    Returns:
+        The error that refused the lines.
+    """
+    write: Callable[[bytes], int | None] = getattr(stream.buffer, "raw", stream.buffer).write
+    with ExitStack() as scope:
+        if threading.current_thread() is threading.main_thread() and callable(signal.getsignal(signal.SIGINT)):
+            scope.callback(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
         try:
             stream.flush()
-            write: Callable[[bytes], int | None] = getattr(stream.buffer, "raw", stream.buffer).write
-            while (left := self._left()) and all(self._taken):
-                self._taken.extend(map(write, (lines[-left:],)))
-            if not left:
-                return None
-            refusal: OSError = BlockingIOError(errno.EAGAIN, os.strerror(errno.EAGAIN))
+            while left := lines[sum(filter(None, taken)) :]:
+                taken.extend(map(write, (left,)))
+                if taken[-1] is None:
+                    select.select((), (stream,), ())
         except OSError as error:
-            refusal = error
-        self._offered = 0
-        with Path(os.devnull).open("wb") as discarded:
-            os.dup2(discarded.fileno(), stream.fileno())
-        return refusal
-
-    def _left(self) -> int:
-        """Returns how many bytes of the lines being written no reader has been given yet."""
-        return self._offered - sum(filter(None, self._taken))
+            with Path(os.devnull).open("wb") as discarded:
+                os.dup2(discarded.fileno(), stream.fileno())
+            return error
+    return None
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

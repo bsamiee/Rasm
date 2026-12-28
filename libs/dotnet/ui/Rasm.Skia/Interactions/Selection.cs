@@ -294,7 +294,9 @@ internal sealed record KeyChoice(Interaction.Choose Choose, HitTarget Aim) {
         return Tracked(Picks(hit)) with {
             Step = (start, last, next) => next is Gesture.Press moved
                 ? Some(Reordered(start with { Value = Selected(start.Value, hit, modifiers, moved.Clicked) }, last.Order, moved)) : None,
-            Lifted = state => Lift.Map(lift => lift(Moving(state.Value, hit))),
+            Lifted = state => from lift in Lift
+                              let keys = Moving(state.Value, hit)
+                              select (Keys: keys, Transfer: lift(keys)),
         };
 
         Pick Reordered(Pick picked, Seq<Key> last, Gesture.Press moved)

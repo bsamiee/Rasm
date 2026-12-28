@@ -78,8 +78,7 @@ extension ActionStep.Delivery {
 
     func requireKeyboardFocus(_ element: Element) async throws(AutomationError) {
         let notices = merge(
-            merge(session.notices(of: .focusedUIElementChanged), session.notices(of: .selectedTextChanged)),
-            merge(session.notices(of: .focusedWindowChanged), session.notices(of: .mainWindowChanged)))
+            merge(session.notices(of: .focusedUIElementChanged), session.notices(of: .selectedTextChanged)), merge(session.notices(of: .focusedWindowChanged), session.notices(of: .mainWindowChanged)))
         let events = session.live.stream().compactMap { message -> Result<Void, AutomationError>? in
             switch message {
             case .event(let event) where event.change.focused != nil: .success(())
@@ -95,7 +94,8 @@ extension ActionStep.Delivery {
     }
 
     private func requireFocus(
-        after changes: some AsyncSequence<Result<Void, AutomationError>, Never> & Sendable, within limit: Duration, failure: AutomationError, reading focused: @escaping @Sendable () async throws(AutomationError) -> Bool
+        after changes: some AsyncSequence<Result<Void, AutomationError>, Never> & Sendable, within limit: Duration, failure: AutomationError,
+        reading focused: @escaping @Sendable () async throws(AutomationError) -> Bool
     ) async throws(AutomationError) {
         switch try await focused() {
         case true: return

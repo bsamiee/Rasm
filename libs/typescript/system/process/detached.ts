@@ -1,113 +1,54 @@
-import { DateTime, Duration, Effect, FileSystem, Number, Option, Record, Schema, String } from 'effect';
-import { ChildProcess } from 'effect/process';
+import { Array, Context, Duration, Effect, Equivalence, FileSystem, Option, PlatformError, Predicate, Record, Redacted, Schema, Stream, UndefinedOr } from 'effect';
+import { type ChildProcess, type ChildProcessSpawner, CommandLine } from 'effect/process';
+import { ProcessError } from '#/errors';
 import { runProcess } from '#/run';
-import { Signal } from '#/signal';
+import { Supervision } from '#/supervision';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const IDENTIFY = `identify() {
-  local boot stat
-  read -r boot 2>/dev/null </proc/sys/kernel/random/boot_id && stat=$(cat "/proc/$1/stat" 2>/dev/null) || return
-  set -- \${stat##*) }
-  printf '%s:%s' "$boot" "\${20}"
-}
-start_of() { TZ=UTC LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null; }`;
-const ATTACH = `${IDENTIFY}
-folder=$1 pid=$2 instance=$4
-TZ=UTC LC_ALL=C printf -v start '%(%a %b %e %T %Y)T' "$3"
-[ -p "$folder/exit" ] && exec 3<>"$folder/exit" 4<"$folder/exit" 3>&-
-orphaned() { read -t 0 -u 4; }
-same() {
-  case $instance in
-    *:*) [ "$(identify "$pid")" = "$instance" ] ;;
-    *) local at; read -r at <<<"$(start_of "$pid")"; [ "$at" = "$start" ] ;;
-  esac
-}
-gone() {
-  if [ -d /proc/self ]; then [ ! -e "/proc/$pid" ]
-  else ps -p "$$" >/dev/null 2>&1 && ! ps -p "$pid" >/dev/null 2>&1; fi
-}
-populated() {
-  [ -d /proc/self ] || { ps -A -o pgid= | grep -qx " *$pid"; return; }
-  local file stat
-  for file in /proc/[0-9]*/stat; do
-    stat=
-    read -r -d '' stat 2>/dev/null <"$file"
-    set -- \${stat##*) }
-    [ "$3" = "$pid" ] && return
-  done
-  return 1
-}
-left_behind() {
-  local boot
-  read -r boot 2>/dev/null </proc/sys/kernel/random/boot_id && case $instance in "$boot":*) ;; *:*) return 1 ;; esac
-  kill -0 -- "-$pid" 2>/dev/null
-}
-running() {
-  [ -p "$folder/exit" ] || return
-  if gone; then left_behind
-  elif [ -e "$folder/status" ]; then return 1
-  else ! orphaned || same; fi
-}
-send() { ! running || kill -s "$1" -- "-$pid" || ! populated; }`;
-const SIGNAL = `${ATTACH}
-send "$5"`;
-const STOP = `set -m
-( ${ATTACH}
-  if running; then
-    send TERM
-    sleep "$5" & grace=$!
-    read -r -t "$5" -u 4
-    while running && kill -0 "$grace" 2>/dev/null; do sleep 0.05; done
-    kill "$grace" 2>/dev/null
-    send KILL || exit
-    cat <&4 >/dev/null
-    while running; do sleep 0.05; done
-  fi
-  rm -rf -- "$folder"
-) &
-wait "$!"`;
-const LONGEST = Duration.seconds(2 ** 31 - 1);
+const Executable = Context.Reference<readonly [string, ...string[]]>('@rasm/process/detached/Executable', { defaultValue: () => ['node', decodeURIComponent(new URL(import.meta.resolve('#/supervisor.node')).pathname)] });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class DetachedProcess extends Schema.Class<DetachedProcess, { readonly brand: unique symbol }>('@rasm/process/detached/DetachedProcess')({ pid: Schema.Int, start: Schema.DateTimeUtcFromMillis, folder: Schema.String, instance: Schema.optionalKey(Schema.String) }) {
-    static readonly start = Effect.fn('DetachedProcess.start')(function* ({ command, args, options }: ChildProcess.StandardCommand, folder: string) {
-        const before = yield* DateTime.now;
-        const { text } = yield* runProcess(
-            ChildProcess.make(
-                'bash',
-                [
-                    '-c',
-                    `((BASH_VERSINFO[0] > 3)) || { echo "bash 4 or newer is needed, found $BASH_VERSION" >&2; exit 1; }
-${IDENTIFY}
-folder=$1; shift
-mkdir -p "$folder" && mkfifo "$folder/started" "$folder/exit" || exit
-set -m
-( exec 3<>"$folder/exit"
-  set -m
-  "$@" 3>&- </dev/null >"$folder/stdout" 2>"$folder/stderr" &
-  child=$!
-  printf '%s|%s|%s\\n' "$child" "$(identify "$child")" "$(start_of "$child")" >"$folder/started"
-  wait "$child"
-  printf '%s\\n' "$?" >"$folder/status.part" && mv -f "$folder/status.part" "$folder/status"
-) </dev/null >/dev/null 2>&1 &
-read -r launched <"$folder/started"
-rm -f "$folder/started"
-printf '%s\\n' "$launched"`,
-                    'bash',
-                    folder,
-                    command,
-                    ...args,
-                ],
-                options,
-            ),
-        );
-        const [pid, , identity, , startText] = yield* Effect.orDie(decodeLaunched(text));
-        const start = DateTime.make(startText);
-        const instance = identity === '' ? Option.map(start, secondsOf) : Option.some(identity);
-        return DetachedProcess.make({ pid, start: Option.getOrElse(start, () => before), folder, ...Record.getSomes({ instance }) });
+interface StopOptions<E, R> extends Pick<ChildProcess.KillOptions, 'forceKillAfter'> {
+    readonly run: (argv: typeof Executable.Service, options: { readonly stdin: string }) => Effect.Effect<{ readonly exitCode: number; readonly stdout?: string; readonly stderr: string }, E, R>;
+}
+
+class DetachedProcess extends Schema.Class<DetachedProcess, { readonly brand: unique symbol }>('@rasm/process/detached/DetachedProcess')(Supervision.cases.Wait.fields.process) {
+    static executable(argv: typeof Executable.Service) {
+        return Context.make(Executable, argv);
+    }
+
+    static readonly start = Effect.fn('DetachedProcess.start')(function* ({ command, args, options: { cwd, env, extendEnv, shell = false, additionalFds, stdin, stdout, stderr } }: ChildProcess.StandardCommand, folder: string) {
+        const streams = Record.filter({ stdin, stdout, stderr }, (config) => {
+            const stream = Predicate.hasProperty(config, 'stream') ? config.stream : config;
+            return stream !== undefined && stream !== 'pipe' && stream !== 'ignore';
+        });
+        const unsupported = Record.keys({ ...streams, ...additionalFds });
+        yield* Array.isReadonlyArrayEmpty(unsupported) ? Effect.void : PlatformError.badArgument({ module: 'DetachedProcess', method: 'start', description: `Detached processes cannot use caller-owned streams or descriptors (${unsupported.join(', ')})` });
+        const operands = args.map(reveal);
+        const binary = shell === true ? '/bin/sh' : shell;
+        return yield* send({
+            _tag: 'Start',
+            ...(binary === false || binary === '' ? { command, args: operands } : { command: binary, args: ['-c', command, binary, ...operands] }),
+            folder,
+            cwd,
+            env: UndefinedOr.map(env, (variables) => Record.map(variables, (word) => UndefinedOr.map(word, reveal) ?? null)),
+            extendEnv: env === undefined || extendEnv === true,
+        }).pipe(Effect.flatMap(decodeReceipt));
     });
+
+    static readonly read = Effect.fn('DetachedProcess.read')(function* (folder: string) {
+        const fs = yield* FileSystem.FileSystem;
+        const child = yield* fs.readFileString(`${folder}/receipt`).pipe(
+            Effect.flatMap(decodeReceipt),
+            Effect.catchReason('PlatformError', 'NotFound', () => Effect.undefined),
+        );
+        const matches = child === undefined || child.folder === folder || (yield* Effect.zipWith(fs.realPath(folder), fs.realPath(child.folder), Equivalence.String));
+        return matches ? Option.fromUndefinedOr(child) : yield* PlatformError.badArgument({ module: 'DetachedProcess', method: 'read', description: `Receipt in ${folder} belongs to ${child.folder}` });
+    });
+
+    // --- [OUTPUT]
 
     get stdout() {
         return `${this.folder}/stdout`;
@@ -117,41 +58,41 @@ printf '%s\\n' "$launched"`,
         return `${this.folder}/stderr`;
     }
 
+    // --- [SUPERVISION]
+
     wait() {
-        const { folder } = this;
-        const read = FileSystem.FileSystem.use((fs) => Effect.all([fs.readFileString(`${folder}/status`), fs.stat(`${folder}/status`)])).pipe(
-            Effect.map(([status, { mtime }]) => Option.all({ code: Number.parse(String.trim(status)), end: Option.map(mtime, DateTime.fromDateUnsafe) })),
-            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
-        );
-        const awaitEnd = runProcess(['bash', '-c', '[ ! -p "$1/exit" ] || { exec 3<>"$1/exit" 4<"$1/exit" 3>&-; cat <&4 >/dev/null; }', 'bash', folder]);
-        return read.pipe(
-            Effect.filterOrElse(Option.isSome, () => Effect.andThen(awaitEnd, read)),
-            Effect.withSpan('DetachedProcess.wait'),
-        );
+        return send({ _tag: 'Wait', process: this }).pipe(Effect.flatMap(decodeExit), Effect.withSpan('DetachedProcess.wait'));
     }
 
-    signal(name: ChildProcess.Signal) {
-        return Effect.asVoid(runProcess(this.#attach(SIGNAL, encodeSignal(name)))).pipe(Effect.withSpan('DetachedProcess.signal'));
+    signal(signal: ChildProcess.Signal) {
+        return send({ _tag: 'Signal', process: this, signal }).pipe(Effect.asVoid, Effect.withSpan('DetachedProcess.signal'));
     }
 
-    stopArgv({ forceKillAfter = '5 seconds' }: Pick<ChildProcess.KillOptions, 'forceKillAfter'> = {}) {
-        return this.#attach(STOP, `${Duration.toSeconds(Duration.min(Duration.fromInputUnsafe(forceKillAfter), LONGEST))}`);
+    stop<E, R>(options: StopOptions<E, R>): Effect.Effect<void, ProcessError | Schema.SchemaError | E, R>;
+    stop(options?: Pick<ChildProcess.KillOptions, 'forceKillAfter'>): Effect.Effect<void, ProcessError | Schema.SchemaError | PlatformError.PlatformError, ChildProcessSpawner.ChildProcessSpawner>;
+    stop<E, R>({ forceKillAfter = '5 seconds', run }: Partial<StopOptions<E, R>> = {}) {
+        const grace = Math.max(0, Duration.toMillis(forceKillAfter));
+        return send({ _tag: 'Stop', process: this, ...(Number.isFinite(grace) && { grace }) }, run).pipe(Effect.asVoid, Effect.withSpan('DetachedProcess.stop'));
     }
 
-    stop(options?: Pick<ChildProcess.KillOptions, 'forceKillAfter'>) {
-        return Effect.asVoid(runProcess(this.stopArgv(options))).pipe(Effect.withSpan('DetachedProcess.stop'));
-    }
-
-    #attach(script: string, word: string) {
-        return ['bash', '-c', script, 'bash', this.folder, `${this.pid}`, secondsOf(this.start), this.instance ?? '', word] as const;
+    release() {
+        return send({ _tag: 'Release', process: this }).pipe(Effect.asVoid, Effect.withSpan('DetachedProcess.release'));
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const secondsOf = (time: DateTime.Utc) => `${Math.floor(DateTime.toEpochMillis(time) / 1000)}`;
-const encodeSignal = Schema.encodeSync(Signal);
-const decodeLaunched = Schema.decodeUnknownEffect(Schema.TemplateLiteralParser([Schema.FiniteFromString, '|', Schema.String, '|', Schema.String]));
+const reveal = (word: CommandLine.Word) => (Redacted.isRedacted(word) ? Redacted.value(word) : word);
+const encode = Schema.encodeEffect(Schema.fromJsonString(Supervision));
+const decodeReceipt = Schema.decodeEffect(Schema.fromJsonString(DetachedProcess));
+const decodeExit = Schema.decodeEffect(Schema.fromJsonString(Schema.OptionFromNullOr(Schema.Struct({ code: Schema.Int, end: Schema.DateTimeUtcFromMillis }))));
+const send = Effect.fnUntraced(function* <E = never, R = never>(request: typeof Supervision.Type, run?: StopOptions<E, R>['run']) {
+    const argv = yield* Executable;
+    const stdin = yield* encode(request);
+    const result = yield* run?.(argv, { stdin }) ?? runProcess(argv, { stdin: Stream.encodeText(Stream.succeed(stdin)) });
+    const stdout = result.stdout ?? '';
+    return 'exitCode' in result && result.exitCode !== 0 ? yield* ProcessError.of({ _tag: 'Exited', code: result.exitCode }, CommandLine.display(argv), undefined, { stdout, stderr: result.stderr }) : stdout;
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

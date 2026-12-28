@@ -16,7 +16,7 @@ import PyOpenColorIO
 from rasm.materials.interchange.values import interchange_space
 from rasm.materials.texture_maps.sampling import ADDRESS_MODES
 from rasm.textures.errors import MaterialXError
-from rasm.textures.materialx.graph import component_count, component_index, graph_values, selected_output
+from rasm.textures.materialx.networks import component_count, component_index, graph_values, selected_output
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

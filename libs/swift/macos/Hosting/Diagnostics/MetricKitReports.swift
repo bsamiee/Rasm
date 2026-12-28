@@ -51,6 +51,8 @@ struct MetricKitReports: Service {
 extension Logging.Logger.MetadataValue {
     fileprivate static func shown(_ value: (some CustomStringConvertible)?) -> Self? { value.map { value in "\(value, privacy: .public)" } }
 
+    fileprivate static func interval(_ time: DateInterval) -> Self { "\(time.start.formatted(.iso8601), privacy: .public)/\(time.end.formatted(.iso8601), privacy: .public)" }
+
     fileprivate static func milliseconds(_ duration: Measurement<UnitDuration>?) -> Self? { duration.map { duration in .stringConvertible(duration.converted(to: .milliseconds).value) } }
 }
 
@@ -58,8 +60,8 @@ extension DiagnosticReport {
     fileprivate var context: [String: Logging.Logger.MetadataValue?] {
         let running = environment.signpostData.map { signpost in "\(signpost.category).\(signpost.name)" }
         return [
-            "time_range": .shown("\(timeRange.start.formatted(.iso8601))/\(timeRange.end.formatted(.iso8601))"), OTelAttribute.service.version: .shown(environment.applicationVersion),
-            OTelAttribute.process.pid: .shown(environment.pid), OTelAttribute.os.buildId: .shown(environment.osVersion.buildNumber), "low_power": .shown(environment.lowPowerModeEnabled),
+            "time_range": .interval(timeRange), OTelAttribute.service.version: .shown(environment.applicationVersion), OTelAttribute.process.pid: .shown(environment.pid),
+            OTelAttribute.os.buildId: .shown(environment.osVersion.buildNumber), "low_power": .shown(environment.lowPowerModeEnabled),
             "operations": running.isEmpty ? nil : .shown(running.joined(separator: ", "))
         ]
     }
@@ -116,7 +118,7 @@ extension CallStackTree {
 extension MetricReport {
     fileprivate var context: [String: Logging.Logger.MetadataValue?] {
         [
-            OTelAttribute.service.version: .shown(environment?.latestApplicationVersion), OTelAttribute.os.buildId: .shown(environment?.osVersion.buildNumber),
+            "time_range": .interval(timeRange), OTelAttribute.service.version: .shown(environment?.latestApplicationVersion), OTelAttribute.os.buildId: .shown(environment?.osVersion.buildNumber),
             "low_power": .shown(environment?.lowPowerModeEnabled)
         ]
     }

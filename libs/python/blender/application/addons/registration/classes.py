@@ -14,8 +14,7 @@ from expression.extra.result import catch
 
 from rasm.addons.addon import Addon
 from rasm.addons.registration.lifetimes import class_name
-from rasm.addons.settings.definitions import annotated_subclass, group_target, property_definitions
-from rasm.addons.settings.forms import hosted, scoped_group_name
+from rasm.addons.settings.definitions import annotated_subclass, group_target, hosted, property_definitions
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import operator_type
 from rasm.records.faults import completed, Fault, Outcome
@@ -84,7 +83,7 @@ def entered(addon: Addon, stack: ExitStack, items: tuple[type | Interface | Abst
         if kind in groups:
             return Ok(None)
         name = kind.__name__
-        scoped = scoped_group_name(addon, kind) if issubclass(kind, bpy.types.PropertyGroup) and not name.startswith(prefix) else name
+        scoped = addon.name(bpy.types.PropertyGroup, name) if issubclass(kind, bpy.types.PropertyGroup) and not name.startswith(prefix) else name
         fields = {key: hosted(prop, remap=groups) for key, prop in annotations(kind).items()}
         declared = vars(kind).get("__annotations__", {})
         target = annotated_subclass(kind, scoped, fields) if scoped != name or any(declared.get(key) is not prop for key, prop in fields.items()) else kind

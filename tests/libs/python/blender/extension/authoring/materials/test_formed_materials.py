@@ -10,18 +10,23 @@ import numpy
 import pytest
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
+from rasm.addons.menus import Append, Menu
 from rasm.addons.operators.calls import OperatorCall
+from rasm.addons.operators.operator import Operator
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.scenes import use_cycles
+from rasm.datablocks.rna.structs import property_at
 from rasm.datablocks.rna.writes import write
 from rasm.materials.forming.chains import insert_node, remove_node, surface_nodes
 from rasm.materials.forming.menus import ProcessMenu
 from rasm.materials.forming.placement import control_socket, displace, place_processes, rain_on, update_processes, vary_by_object
-from rasm.materials.forming.processes import Layer, Length, number, Process, Stock, Substance, SurfaceState
+from rasm.materials.forming.processes import Layer, Length, Process, Stock, SurfaceState
 from rasm.materials.forming.recipes import RECIPES
 from rasm.materials.forming.shading import surface_properties
-from rasm.nodes.trees.sockets import socket_at
+from rasm.nodes.expressions.values import Expr
+from rasm.nodes.trees.links import socket_at
 from rasm.testing.outcomes import settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -67,6 +72,7 @@ def neighbors(lit_wall: bpy.types.Object, camera_scene: bpy.types.Scene) -> Call
     def formed(processes: tuple[Process, ...], /) -> tuple[bpy.types.Material, bpy.types.Object, bpy.types.Object]:
         settled(place_processes(lit_wall, processes, name="Shared"))
         other = lit_wall.copy()
+        assert other is not None
         camera_scene.collection.objects.link(other)
         lit_wall.scale.x = other.scale.x = 0.5
         other.location.x = 0.6
@@ -86,20 +92,20 @@ def titles(material: bpy.types.Material) -> list[str]:
     return [node.label or getattr(node, "node_tree", node).name for node in settled(surface_nodes(material))]
 
 
-def render_kind(tone: float) -> type[Process]:
-    """Declare a process as two releases of one add-on would, alike but for the tone it leaves."""
+def render(tone: float, depth: float = 0.003) -> Process:
+    """Declare a process as two releases of one add-on would, alike but for the tone it leaves, and state its depth."""
 
     class Render(Process, frozen=True, kw_only=True):
         """Throws a render over whatever stands there."""
 
-        depth: Length = 0.003
+        thickness: Length = 0.003
 
         @override
-        def formed(self, held: SurfaceState, /) -> SurfaceState:
+        def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
             """Lays it even."""
-            return held.laid(Layer(substance=Substance.of((tone, tone, tone, 1.0), 0.9), thickness=number(self.depth)), 0.01)
+            return held.laid(Layer.of((tone, tone, tone, 1.0), 0.9, self.thickness, 0.0001), 0.01)
 
-    return Render
+    return Render(thickness=depth)
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -139,10 +145,11 @@ def test_a_chain_stays_whole_as_nodes_move_leave_and_come_in(lit_wall: bpy.types
     _, _, _, spots, forming, firing, breaks, pointing = nodes
 
     own = bpy.data.node_groups.new("Own", "ShaderNodeTree")
+    assert isinstance(own, bpy.types.ShaderNodeTree)
     interface = own.interface
     assert interface is not None
-    for side in ("INPUT", "OUTPUT"):
-        interface.new_socket("Surface", in_out=side, socket_type="NodeSocketBundle")
+    interface.new_socket("Surface", in_out="INPUT", socket_type="NodeSocketBundle")
+    interface.new_socket("Surface", in_out="OUTPUT", socket_type="NodeSocketBundle")
     own.links.new(own.nodes.new("NodeGroupInput").outputs[0], own.nodes.new("NodeGroupOutput").inputs[0])
     group = tree.nodes.new("ShaderNodeGroup")
     assert isinstance(group, bpy.types.ShaderNodeGroup)
@@ -163,22 +170,22 @@ def test_a_saved_material_keeps_its_processes_until_it_is_updated(
     lit_wall: bpy.types.Object, neighbors: Callable[[tuple[Process, ...]], tuple[bpy.types.Material, bpy.types.Object, bpy.types.Object]]
 ) -> None:
     """Place the next release of a process on another material, and leave the first as it was until its own update, which keeps values and links."""
-    before, after = render_kind(0.6), render_kind(0.1)
-    material, _, _ = neighbors((before(depth=0.004),))
+    after = render(0.1)
+    material, _, _ = neighbors((render(0.6, 0.004),))
     _, node = settled(surface_nodes(material))
     assert isinstance(node, bpy.types.ShaderNodeGroup)
     held, tree = node.node_tree, material.node_tree
     assert tree is not None
     tree.links.new(tree.nodes.new("ShaderNodeValue").outputs[0], settled(control_socket(node, "seed")))
 
-    _, newer = settled(place_processes(lit_wall, (after(),), name="Other"))
+    _, newer = settled(place_processes(lit_wall, (after,), name="Other"))
     assert isinstance(newer, bpy.types.ShaderNodeGroup)
     assert newer.node_tree != held
     assert node.node_tree == held
 
-    assert settled(update_processes(material, {"studio": {"render": (after(),)}})) == (node,)
+    assert settled(update_processes(material, {"studio": {"render": (after,)}})) == (node,)
     assert node.node_tree == newer.node_tree
-    assert settled(control_socket(node, "depth")).default_value == pytest.approx(0.004)
+    assert property_at(settled(control_socket(node, "thickness")), "default_value") == pytest.approx(0.004)
     assert settled(control_socket(node, "seed")).is_linked
     assert titles(material) == ["Stock", "Render"]
 
@@ -213,10 +220,14 @@ def test_a_mesh_and_a_storm_belong_to_the_object_that_asked(neighbors: Callable[
 
 
 def test_a_studio_places_its_own_process_from_the_menu(addon: Addon, registered: Registered, lit_wall: bpy.types.Object) -> None:
-    """Offer a process this package has never seen, and place it by the command behind its row."""
-    offered, *_ = ProcessMenu(key="studio_processes", processes={"studio": {"render": (render_kind(0.5)(),)}}, recipes={}).declarations(addon)
-    rows = [row for item in offered.items for group in item.target.items for row in group.target.items]
-    (command,) = (row.target for row in rows if isinstance(row.target, OperatorCall) and "studio_render" in row.target.values.values())
+    """Offer a process this package has never seen, and place it by the command its row runs."""
+    offered, *_ = ProcessMenu(key="studio_processes", processes={"studio": {"render": (render(0.5),)}}, recipes={}).declarations(addon)
+    assert isinstance(offered, Append)
+    menus = [item.target for item in offered.items if isinstance(item, Button) and isinstance(item.target, Menu)]
+    groups = [item.target for menu in menus if isinstance(menu.items, tuple) for item in menu.items if isinstance(item, Button) and isinstance(item.target, Menu)]
+    rows = [item.target for group in groups if isinstance(group.items, tuple) for item in group.items if isinstance(item, Button)]
+    (command,) = (row for row in rows if isinstance(row, OperatorCall) and "studio_render" in row.values.values())
+    assert isinstance(command.operator, Operator)
     category, name = registered((command.operator,)).name(bpy.types.Operator, command.operator.key).split(".")
     layer = bpy.context.view_layer
     assert layer is not None

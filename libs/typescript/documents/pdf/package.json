@@ -10,8 +10,7 @@
     "type": "module",
     "sideEffects": [
         "./conformance/page-validation/dist/*.js",
-        "./worker/runner.worker.ts",
-        "./dist/worker/runner.worker.js"
+        "./worker/runner.worker.ts"
     ],
     "imports": {
         "#/conformance/page-validation": "./conformance/page-validation/dist/index.js",

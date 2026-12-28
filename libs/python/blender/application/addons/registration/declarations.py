@@ -6,11 +6,12 @@ from enum import auto, Enum
 from functools import partial
 from itertools import chain
 import logging
-from typing import Final, Protocol, runtime_checkable, TypeIs
+from typing import Final, override, Protocol, runtime_checkable, TypeIs
 
 import bpy
 from expression import Error, Ok
 from expression.extra.result import catch
+import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Subscription, Timer
@@ -21,6 +22,7 @@ from rasm.datablocks.errors import BlenderReason, report
 from rasm.datablocks.ids.ownership import OwnedIds
 from rasm.datablocks.rna.structs import context_member
 from rasm.records.faults import completed, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -59,6 +61,26 @@ class Gathering(Protocol):
     def gathered(self, addon: Addon, declared: Declarations, /) -> _Answer:
         """Return what registers in the value's place, given what every other declaration came to."""
         ...
+
+
+class Keyed(msgspec.Struct, frozen=True, kw_only=True):
+    """Declaration of native classes named by a key, equal to another of its type that declares the same ones, whatever functions either holds."""
+
+    key: Identifier
+
+    @property
+    def identity(self) -> object:
+        """What tells the declared classes from those of another declaration of the type."""
+        return self.key
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        """Whether the other declares the same classes."""
+        return isinstance(other, Keyed) and type(other) is type(self) and other.identity == self.identity
+
+    @override
+    def __hash__(self) -> int:
+        return hash((type(self), self.key))
 
 
 class _Stage(Enum):

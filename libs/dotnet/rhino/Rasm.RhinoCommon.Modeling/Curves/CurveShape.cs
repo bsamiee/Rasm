@@ -2,7 +2,6 @@ using System.Runtime.CompilerServices;
 using MathNet.Numerics;
 using Rasm.Geometry;
 using Rasm.Geometry.Curves;
-using Rasm.Geometry.Splines;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;

@@ -190,6 +190,7 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
     @Test func dropsACallReusingTheIdOfARunningOne() async throws {
         try await Session.run(dropping: [.unexpected(.call)]) { session in
             try session.call(7, "wait", ["id": .integer(7)])
+            let started = try #require(await session.event())
             try session.call(7, "wait", ["id": .integer(70)])
             try session.call(8, "subtract", ["left": .integer(15), "right": .integer(5)])
             let first = try await session.reply()
@@ -198,7 +199,7 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
             let events = await Array(session.events)
             expectNoDifference(first, answer(8, .integer(10)))
             expectNoDifference(rest.map { reply in cause(of: reply).id }, [.integer(7)])
-            expectNoDifference(events, [.started(7), .cancelled(7)])
+            expectNoDifference([started] + events, [.started(7), .cancelled(7)])
         }
     }
 

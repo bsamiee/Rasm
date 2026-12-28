@@ -47,7 +47,7 @@ def test_exposure_scales_scene_linear_rgb_by_exact_power_of_two_and_preserves_al
     extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, stops: float
 ) -> None:
     """`Exposure` multiplies RGB by `2**stops` across SDR, HDR, and translucent pixels while preserving alpha bit-for-bit."""
-    exposure_mod = extension.module("effects.grade.exposure")
+    exposure_mod = extension.module("rasm.compositing.effects.color.exposure")
     entry = place_effect(camera_scene, exposure_mod.exposure, values={"stops": stops})
     plane = numpy.tile(numpy.asarray(((0.18, 0.36, 0.09, 1.0), (2.5, 0.5, 4.0, 1.0), (0.2, 0.1, 0.4, 0.5), (0.0, 0.0, 0.0, 0.0)), dtype=numpy.float32), (4, 1, 1))
     out = sampler((entry,), plane, alpha=True)
@@ -60,7 +60,7 @@ def test_exposure_scales_scene_linear_rgb_by_exact_power_of_two_and_preserves_al
 
 def test_exposure_gain_later_levels_and_local_exposure_invariants(extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
     """`gain` computes opacity-weighted products, `later` keys downstream frames, `Levels` maps black/white stops, and `LocalExposure` preserves uniform fields while boosting local clarity."""
-    exposure_mod = extension.module("effects.grade.exposure")
+    exposure_mod = extension.module("rasm.compositing.effects.color.exposure")
     masks = extension.module(blended.__module__)
     place_effect(camera_scene, exposure_mod.exposure, values={"stops": 1.0})
     place_effect(camera_scene, exposure_mod.exposure, values={"stops": 2.0, extension.vendored(path_key)(masks.BLEND, masks.OPACITY): 0.5})
@@ -70,7 +70,7 @@ def test_exposure_gain_later_levels_and_local_exposure_invariants(extension: Ext
     assert settled(exposure_mod.gain(addon, camera_scene)) == pytest.approx(math.log2(5.0), abs=1e-5)
 
     camera_scene.frame_start, camera_scene.frame_end = 1, 3
-    sharpen_entry = place_effect(camera_scene, extension.module("effects.optics.detail").sharpen)
+    sharpen_entry = place_effect(camera_scene, extension.module("rasm.compositing.effects.filters.detail").sharpen)
     (animation,) = settled(exposure_mod.later(addon, camera_scene, sharpen_entry))
     assert tuple(frame for frame, _ in animation.source.points) == (1.0, 2.0, 3.0)
     assert all(val == pytest.approx(5.0, abs=1e-5) for _, val in animation.source.points)
@@ -83,12 +83,12 @@ def test_exposure_gain_later_levels_and_local_exposure_invariants(extension: Ext
     assert_pixels_close(leveled[..., :3], expected_levels[..., :3], rtol=0.0, atol=2e-4, label="levels-affine")
 
     uniform = numpy.full((16, 16, 4), (0.18, 0.18, 0.18, 1.0), dtype=numpy.float32)
-    local_neutral = place_effect(camera_scene, extension.module("effects.grade.local_exposure").local_exposure)
+    local_neutral = place_effect(camera_scene, extension.module("rasm.compositing.effects.color.exposure").local_exposure)
     assert_pixels_close(sampler((local_neutral,), uniform), uniform, rtol=0.0, atol=2e-3, label="local-exposure-constant")
 
     step_plane = numpy.full((16, 16, 4), (0.12, 0.12, 0.12, 1.0), dtype=numpy.float32)
     step_plane[:, 8:, :3] = 0.30
-    local_clarity = place_effect(camera_scene, extension.module("effects.grade.local_exposure").local_exposure, values={"clarity": 1.8, "smoothing": 0.5})
+    local_clarity = place_effect(camera_scene, extension.module("rasm.compositing.effects.color.exposure").local_exposure, values={"clarity": 1.8, "smoothing": 0.5})
     boosted = sampler((local_clarity,), step_plane)
     assert float(boosted[8, 9, 0] - boosted[8, 6, 0]) > float(step_plane[8, 9, 0] - step_plane[8, 6, 0])
     assert_pixels_close(boosted[..., 3], step_plane[..., 3], rtol=0.0, atol=1e-5, label="local-exposure-alpha")
@@ -102,7 +102,7 @@ def test_primary_saturation_zones_and_gamut_compression_match_ocio(
 
     primary_entry = place_effect(
         camera_scene,
-        extension.module("effects.grade.primary").primary_grade,
+        extension.module("rasm.compositing.effects.color.primary").primary_grade,
         values={"linear_gain_stops": 0.5, "linear_offset_master": 0.02, "linear_contrast_master": 1.25, "linear_contrast_pivot": 0.5},
     )
     primary_out = sampler((primary_entry,), plane, alpha=True)
@@ -117,7 +117,7 @@ def test_primary_saturation_zones_and_gamut_compression_match_ocio(
     assert_pixels_close(primary_out[0, :, :3], expected_primary, rtol=1e-3, atol=2e-3, label="primary-vs-ocio")
     assert_pixels_close(primary_out[0, :, 3], plane[0, :, 3], rtol=0.0, atol=1e-6, label="primary-alpha")
 
-    saturation = extension.module("effects.grade.saturation").saturation
+    saturation = extension.module("rasm.compositing.effects.color.primary").saturation
     sat_zero = place_effect(camera_scene, saturation, values={"saturation": 0.0, "vibrance": 0.0})
     desat = sampler((sat_zero,), plane)
     to_xyz = PyOpenColorIO.GroupTransform([
@@ -135,7 +135,7 @@ def test_primary_saturation_zones_and_gamut_compression_match_ocio(
     assert muted_gain > 1.0
     assert muted_gain > vivid_gain
 
-    zones_entry = place_effect(camera_scene, extension.module("effects.grade.tonal_zones").tonal_zones, values={"contrast": 1.35, "midtones_master": 1.2})
+    zones_entry = place_effect(camera_scene, extension.module("rasm.compositing.effects.color.primary").tonal_zones, values={"contrast": 1.35, "midtones_master": 1.2})
     zones_out = sampler((zones_entry,), plane)
     ocio_tone = PyOpenColorIO.GradingToneTransform(style=PyOpenColorIO.GRADING_LIN)
     gt = PyOpenColorIO.GradingTone(PyOpenColorIO.GRADING_LIN)
@@ -145,7 +145,7 @@ def test_primary_saturation_zones_and_gamut_compression_match_ocio(
     expected_zones = ocio_rgb(ocio_config, ocio_tone, plane[0, :3, :3])
     assert_pixels_close(zones_out[0, :3, :3], expected_zones, rtol=2e-3, atol=3e-3, label="zones-vs-ocio")
 
-    gamut_mod = extension.module("effects.grade.gamut_compression")
+    gamut_mod = extension.module("rasm.compositing.effects.color.colorspace")
     rgc_entry = place_effect(camera_scene, gamut_mod.gamut_compression)
     rgc_plane = numpy.tile(numpy.asarray(((0.18, 0.18, 0.18, 1.0), (0.4, 0.3, 0.25, 1.0), (2.0, -0.3, -0.2, 1.0)), dtype=numpy.float32), (4, 1, 1))
     rgc_out = sampler((rgc_entry,), rgc_plane)
@@ -187,7 +187,7 @@ def test_primary_grade_runs_log_and_lift_gamma_gain_in_the_color_timing_space(
     for name, amount in change.items():
         setattr(grade, name, amount)
     plane = numpy.tile(numpy.asarray(((0.18, 0.18, 0.18, 1.0), (0.5, 0.2, 0.08, 1.0), (0.04, 0.25, 0.7, 1.0)), dtype=numpy.float32), (4, 1, 1))
-    out = sampler((place_effect(camera_scene, extension.module("effects.grade.primary").primary_grade, values=values),), plane)
+    out = sampler((place_effect(camera_scene, extension.module("rasm.compositing.effects.color.primary").primary_grade, values=values),), plane)
     expected = ocio_rgb(ocio_config, PyOpenColorIO.GroupTransform([entering, PyOpenColorIO.GradingPrimaryTransform(grade, style), leaving]), plane[0, :, :3])
     assert_pixels_close(out[0, :, :3], expected, rtol=3e-3, atol=2e-3, label="primary-style-vs-ocio")
 
@@ -196,11 +196,11 @@ def test_cdl_and_lut_match_ocio(
     extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, tmp_path: Path, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """`CDL` matches OCIO's `CDLTransform` in the color timing space, and `LUT` applies a `.cube` file, on its own and between two spaces."""
-    lut_mod = extension.module("effects.grade.lut")
+    lut_mod = extension.module("rasm.compositing.effects.color.colorspace")
     plane = numpy.tile(numpy.asarray(((0.18, 0.18, 0.18, 1.0), (0.6, 0.25, 0.1, 1.0), (0.05, 0.4, 0.8, 1.0)), dtype=numpy.float32), (4, 1, 1))
 
     slope, offset, power, sat = ((1.15, 0.95, 1.05), (0.02, -0.01, 0.03), (1.1, 0.9, 1.0), 0.85)
-    cdl_entry = place_effect(camera_scene, extension.module("effects.grade.cdl").cdl, values={"slope": slope, "offset": offset, "power": power, "saturation": sat})
+    cdl_entry = place_effect(camera_scene, extension.module("rasm.compositing.effects.color.cdl").cdl, values={"slope": slope, "offset": offset, "power": power, "saturation": sat})
     cdl_out = sampler((cdl_entry,), plane)
 
     cdl_xform = PyOpenColorIO.CDLTransform(slope=list(slope), offset=list(offset), power=list(power), sat=sat)
@@ -240,7 +240,7 @@ def test_curves_bend_the_values_of_the_grading_space(
     extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """The master curve acts on every channel in the color timing space, and the red curve on red alone."""
-    curves_mod, points = extension.module("effects.grade.curves"), extension.vendored(CurvePoints)
+    curves_mod, points = extension.module("rasm.compositing.effects.color.curves"), extension.vendored(CurvePoints)
     straight, lifted, lowered = ((0.0, 0.0), (1.0, 1.0)), ((0.0, 0.0), (0.4, 0.5), (1.0, 1.0)), ((0.0, 0.0), (0.5, 0.4), (1.0, 1.0))
     record = curves_mod.Curves(curves=points(maps=(lowered, straight, straight, lifted), clip=(0.0, 0.0, 1.0, 1.0), tone="STANDARD"))
     plane = numpy.tile(numpy.asarray(((0.18, 0.18, 0.18, 1.0), (0.5, 0.2, 0.08, 1.0), (0.04, 0.3, 0.6, 1.0)), dtype=numpy.float32), (4, 1, 1))
@@ -255,7 +255,7 @@ def test_curves_bend_the_values_of_the_grading_space(
 
 def test_hue_curves_change_the_hue_they_name_and_close_at_red(extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
     """Untouched curves keep the picture. Lowering saturation at green grays green alone. Ends at different heights leave no step across red."""
-    curves_mod = extension.module("effects.grade.curves")
+    curves_mod = extension.module("rasm.compositing.effects.color.curves")
     plane = numpy.tile(numpy.asarray(((0.18, 0.18, 0.18, 1.0), (0.5, 0.1, 0.1, 1.0), (0.1, 0.5, 0.1, 1.0), (0.1, 0.1, 0.5, 1.0)), dtype=numpy.float32), (4, 1, 1))
     assert_pixels_close(sampler((place_effect(camera_scene, curves_mod.hue_curves),), plane)[0, :, :3], plane[0, :, :3], rtol=0.0, atol=5e-3, label="hue-curves-neutral")
 
@@ -280,7 +280,7 @@ def test_neutral_matches_the_khronos_pbr_neutral_specification(
     extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """`KhronosPBRNeutral` follows the published formula in linear Rec.709 from black to far above white."""
-    entry = place_effect(camera_scene, extension.module("effects.formation.tone").neutral)
+    entry = place_effect(camera_scene, extension.module("rasm.compositing.effects.color.tone").neutral)
 
     probes = ((0.0, 0.0, 0.0, 1.0), (0.02, 0.05, 0.08, 1.0), (0.18, 0.18, 0.18, 1.0), (0.60, 0.25, 0.10, 1.0), (2.50, 0.80, 0.20, 1.0), (12.0, 3.00, 0.50, 1.0), (100.0, 100.0, 100.0, 1.0))
     plane = numpy.tile(numpy.asarray(probes, dtype=numpy.float32), (4, 1, 1))
@@ -311,7 +311,8 @@ def test_tony_reads_the_published_table_at_its_own_nodes(
     stimulus = numpy.array([[node / (47.0 - node) for node in nodes] for nodes in ((16, 4, 40), (24, 24, 24))], dtype=numpy.float32)
     entering = ocio_rgb(ocio_config, PyOpenColorIO.ColorSpaceTransform(src=rec709, dst=PyOpenColorIO.ROLE_SCENE_LINEAR), stimulus)
     out = sampler(
-        (place_effect(camera_scene, extension.module("effects.formation.tone").tony),), numpy.tile(numpy.asarray(tuple((*map(float, rgb), 1.0) for rgb in entering), dtype=numpy.float32), (4, 1, 1))
+        (place_effect(camera_scene, extension.module("rasm.compositing.effects.color.tone").tony),),
+        numpy.tile(numpy.asarray(tuple((*map(float, rgb), 1.0) for rgb in entering), dtype=numpy.float32), (4, 1, 1)),
     )
     formed = ocio_rgb(ocio_config, PyOpenColorIO.ColorSpaceTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=rec709), out[0, :, :3])
     published = numpy.array([[0.3076745, 0.35129821, 0.97265989], [0.56936544, 0.56936777, 0.56936604]], dtype=numpy.float32)
@@ -323,7 +324,7 @@ def test_film_stock_develops_as_the_stock_it_starts_from(
     extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config, name: str
 ) -> None:
     """Controls taken from a stock give the picture `Film.developed` computes for it, black included."""
-    film_mod = extension.module("effects.formation.film")
+    film_mod = extension.module("rasm.compositing.effects.film.stocks")
     stock = film_mod.STOCKS[name]
     probes = ((0.0, 0.0, 0.0, 1.0), (0.04, 0.04, 0.04, 1.0), (0.18, 0.18, 0.18, 1.0), (1.0, 0.4, 0.1, 1.0), (0.1, 0.5, 4.0, 1.0), (16.0, 16.0, 16.0, 1.0))
     plane = numpy.tile(numpy.asarray(probes, dtype=numpy.float32), (4, 1, 1))
@@ -345,7 +346,7 @@ def test_film_controls_move_the_print_the_way_their_names_say(
     extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, values: dict[str, Value], holds: Callable[[float, float, float], bool]
 ) -> None:
     """Middle gray, printed at 0.2 by the stock, answers printer points and exposure."""
-    entry = place_effect(camera_scene, extension.module("effects.formation.film").film_stock, values=values)
+    entry = place_effect(camera_scene, extension.module("rasm.compositing.effects.film.stocks").film_stock, values=values)
     red, green, blue = map(float, sampler((entry,), numpy.tile(numpy.asarray(((0.18, 0.18, 0.18, 1.0),), dtype=numpy.float32), (4, 1, 1)))[0, 0, :3])
     assert holds(red, green, blue), (red, green, blue)
 
@@ -366,7 +367,7 @@ def test_tone_curves_pin_anchor_and_preserve_monotonic_tones(
     """White-pinned curves map scene white to display white. Sigmoid pins neutral gray."""
     probes = (0.0, 0.04, 0.18, 1.0, 4.0, 16.0)
     plane = numpy.tile(numpy.asarray(tuple((value, value, value, 1.0) for value in probes), dtype=numpy.float32), (4, 1, 1))
-    entry = place_effect(camera_scene, extension.module("effects.formation.tone").tone_curve, values=values)
+    entry = place_effect(camera_scene, extension.module("rasm.compositing.effects.color.tone").tone_curve, values=values)
     out = sampler((entry,), plane)[0, :, 0]
     assert numpy.all(numpy.isfinite(out))
     assert numpy.all(numpy.diff(out) >= -1e-4)
@@ -378,13 +379,13 @@ def test_tone_curve_refuses_a_scene_white_measured_in_a_black_picture(
 ) -> None:
     """A picture without light has no scene white to measure."""
     stage = build_stage(numpy.zeros((4, 4, 4), dtype=numpy.float32), {"curve": "Logarithmic", "measure_white": True}, None)
-    refused(extension.module("effects.formation.tone").ToneCurve().prepared(stage), extension.vendored(Reason).OUTSIDE)
+    refused(extension.module("rasm.compositing.effects.color.tone").ToneCurve().prepared(stage), extension.vendored(Reason).OUTSIDE)
 
 
 def test_piecewise_power_preserves_monotonic_tones(extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
     """Piecewise Power preserves the order of increasing scene-linear tones."""
     plane = numpy.tile(numpy.asarray(tuple((value, value, value, 1.0) for value in (0.0, 0.04, 0.18, 1.0, 4.0, 16.0)), dtype=numpy.float32), (4, 1, 1))
-    entry = place_effect(camera_scene, extension.module("effects.formation.tone").tone_curve, values={"curve": "Piecewise Power"})
+    entry = place_effect(camera_scene, extension.module("rasm.compositing.effects.color.tone").tone_curve, values={"curve": "Piecewise Power"})
     assert numpy.all(numpy.diff(sampler((entry,), plane)[0, :, 0]) >= -1e-4)
 
 
@@ -392,7 +393,7 @@ def test_formation_unforms_and_restores_scene_view_and_peak_mapping_applies_bt23
     extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """Placing `ViewTransform` unforms scene `view_settings` to the display's data view and restores it on removal; `HDRPeakMapping` preserves below-knee PQ codes and rolls off highlights."""
-    display_mod = extension.module("effects.formation.display")
+    display_mod = extension.module("rasm.compositing.effects.color.display")
     view, display = camera_scene.view_settings, camera_scene.display_settings
     prior_view, prior_exposure = view.view_transform, view.exposure
     view.exposure = 1.25

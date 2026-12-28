@@ -320,7 +320,7 @@ auto label_of(const Reader& reader, const View& view, std::uint32_t primitive, s
             view,
             model * at,
             {.options = slice(reader.rows().label_places, label.places) | std::views::transform(option_at) | std::ranges::to<std::vector>(),
-                .origin = magic_enum::enum_flags_test(label.flags, rhino_label_flags_leads) ? std::optional{origin} : std::nullopt,
+                .origin = label.leads ? std::optional{origin} : std::nullopt,
                 .most = label.most,
                 .primitive = primitive,
                 .run = copy,

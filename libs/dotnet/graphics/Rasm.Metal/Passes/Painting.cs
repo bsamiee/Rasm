@@ -1,4 +1,3 @@
-using System.Numerics;
 using Foundation;
 using Metal;
 using MetalPerformanceShaders;
@@ -6,6 +5,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
@@ -15,62 +15,33 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Painting {
-    internal static IO<Unit> Hatch(Target target, ImageFilter.Hatched hatched) {
-        const int Most = MediaTypes.hatch_most_layers;
-        return (from valid in IO.lift(Fault.Unless(
-                    hatched.Layers.Count <= Most && hatched.Following is >= 0f and <= 1f && hatched.Toning is >= 0f and <= 1f
-                        && hatched.Layers.ForAll(static layer => layer.spacing is >= 1f and < float.PositiveInfinity && layer.pitch is > 0f and < float.PositiveInfinity), ImagingReason.Range, hatched))
-                from relief in hatched.Relief.Traverse(held => target.Scope.Image(held.Picture)).As()
-                from form in hatched.Following > 0f
-                    ? Filtering.Structure(target, hatched.Smoothing, hatched.Guides).Map(static held => Some<MPSImage>(held)) : IO.pure(Option<MPSImage>.None)
-                from rows in hatched.Layers.MapM(layer => form.IsSome || layer.crowding != Vector2.Zero
-                    ? Rows(target, hatched, layer, form).Map(Some) : IO.pure(Option<(MPSImage Stripes, MPSImage Waves)>.None)).As()
-                let slots = toSeq(Range(0, Most)).Map(index => rows.At(index).Flatten())
-                from drawn in target.Scope.Dispatch(KernelRecord.Of(new Hatching {
+    internal static unsafe IO<Unit> Hatch(Target target, ImageFilter.Hatched hatched)
+        => (from valid in IO.lift(Fault.Unless(
+                hatched.Following is >= 0f and <= 1f && hatched.Toning is >= 0f and <= 1f && hatched.Slack is >= 0f and <= 1f
+                    && hatched.Grounds.Count <= int.Min(hatched.Layers.Count, MediaTypes.hatch_most_grounds), ImagingReason.Range, hatched))
+            from relief in hatched.Relief.Traverse(held => target.Scope.Image(held.Picture)).As()
+            from outlines in hatched.Outlines.Traverse(target.Scope.Image).As()
+            from form in hatched.Form.Traverse(target.Scope.Image).As()
+            from grounds in hatched.Grounds.MapM(ground =>
+                from own in ground.Form.Traverse(target.Scope.Image).As()
+                from area in ground.Area.Traverse(target.Scope.Image).As()
+                select Seq(own, area)).As()
+            from vectors in hatched.Motion.Traverse(motion => target.Scope.Image(motion.Vectors)).As()
+            from stream in hatched.Motion.IsSome ? target.Scope.Kept(typeof(ImageFilter.Hatched)).Map(Some) : IO.pure(Option<GraphicsStream>.None)
+            from drawn in target.Scope.Record(nameof(Planners.imaging_hatching_plan), pins => new imaging_hatching_work {
+                hatching = new Hatching {
                     ink = hatched.Ink, paper = hatched.Paper, luminance = hatched.Working.Luminance, hand = (float)hatched.Hand.Radians, following = hatched.Following, toning = hatched.Toning,
-                    bend = hatched.Relief.Map(static held => held.Bend).IfNone(0f), relief = hatched.Relief.Map(static held => held.Kind).IfNone(Hatch_relief.none),
-                    layers = (uint)hatched.Layers.Count, seed = hatched.Seed,
-                }).Called(ShaderFunction.ImagingHatching) with {
-                    Buffers = [KernelRecord.Rows<Hatch_layer>([.. hatched.Layers])],
-                }, target.Destination, [Some(target.Source), relief, .. slots.Map(static slot => slot.Map(static held => held.Stripes)), .. slots.Map(static slot => slot.Map(static held => held.Waves)), .. toSeq(Range(0, Most + 1)).Map(static _ => Option<MPSImage>.None)])
-                select drawn).Bracket();
-    }
-
-    private static IO<(MPSImage Stripes, MPSImage Waves)> Rows(Target target, ImageFilter.Hatched hatched, Hatch_layer layer, Option<MPSImage> form) {
-        const float TexelsPerRow = 4f;
-        const float FewestTexels = 2.5f;
-        Vector3 light = hatched.Working.Luminance;
-        Stripes stated = new() {
-            spacing = layer.spacing, pitch = layer.pitch, stagger = layer.stagger, angle = layer.angle, hand = (float)hatched.Hand.Radians,
-            following = hatched.Following, crowding = layer.crowding, middle = 0.5f, reach = 4f, tone = new Vector4(-light, 0f), ground = 1f,
-        };
-        float closest = float.Clamp(float.Pow(stated.middle, -stated.crowding.X), 1f, stated.reach);
-        float ratio = float.Min(float.Max(TexelsPerRow, FewestTexels * closest) / layer.spacing, 1f);
-        (int width, int height) = (Scaled(target.Extent.Width), Scaled(target.Extent.Height));
-        Stripes solved = stated with { spacing = layer.spacing * width / target.Extent.Width };
-        int levels = 33 - BitOperations.LeadingZeroCount((uint)(int.Max(width, height) - 1));
-        return from size in IO.lift(PixelExtent.Validated(width, height))
-               from laid in target.Scope.Scratch(size)
-               from waves in target.Scope.Dispatch(KernelRecord.Of(solved).Called(ShaderFunction.ImagingStripeWaves), laid, [form, layer.crowding == Vector2.Zero ? None : Some(target.Source)])
-               from settled in toSeq(Range(0, levels)).Rev().FoldM(Option<MPSImage>.None, (above, level) =>
-                   Staged(Stripes_stage.descent, level, laid, above)
-                       .Bind(first => toSeq(Range(0, InternalMetalTypes.stripes_rounds)).FoldM(first, (held, _) => Staged(Stripes_stage.round, level, laid, Some(held))).As())
-                       .Map(Some)).As()
-               from finished in Staged(Stripes_stage.finish, 0, laid, settled)
-               from upright in Staged(Stripes_stage.waves, 0, laid, settled)
-               from stripes in Staged(Stripes_stage.mean, 0, upright, Some(finished))
-               select (stripes, upright);
-
-        int Scaled(int side) => int.Max(1, (int)float.Ceiling(ratio * side));
-
-        IO<MPSImage> Staged(Stripes_stage stage, int level, MPSImage waves, Option<MPSImage> held)
-            => from size in IO.lift(PixelExtent.Validated((width + (1 << level) - 1) >> level, (height + (1 << level) - 1) >> level))
-               from image in target.Scope.Scratch(size)
-               from written in target.Scope.Dispatch(KernelRecord.Of(solved with { level = (uint)level }).Called(ShaderFunction.ImagingStripes) with {
-                   Constants = [(InternalMetalTypes.stripes_constant_stage, (uint)stage)],
-               }, image, [Some(waves), held])
-               select (MPSImage)image;
-    }
+                    bend = hatched.Relief.Map(static held => held.Bend).IfNone(0f), relief = hatched.Relief.Map(static held => held.Kind).IfNone(Hatch_relief.none), seed = hatched.Seed,
+                },
+                layers = pins.Of<Hatch_layer>(hatched.Layers.ToArray()), layer_count = (uint)hatched.Layers.Count,
+                structure = new imaging_structure { deviation = (float)hatched.Smoothing, faint = MediaTypes.imaging_structure_faint },
+                slack = hatched.Slack, interval = hatched.Motion.Map(static motion => motion.Seconds).IfNone(0f), motion = hatched.Motion.Map(static motion => motion.Field).IfNone(default(motion_field)),
+            }, target.Extent, ((uint)imaging_hatching_role.drawing, target.Destination), [
+                ((uint)imaging_hatching_role.picture, Some(target.Source)), ((uint)imaging_hatching_role.relief, relief), ((uint)imaging_hatching_role.outlines, outlines),
+                ((uint)imaging_hatching_role.motion, vectors), ((uint)imaging_hatching_role.form, form),
+                .. grounds.Flatten().Map(static (ground, index) => ((uint)imaging_hatching_role.grounds + (uint)index, ground)),
+            ], stream)
+            select drawn).Bracket();
 
     internal static IO<Unit> Wash(Target target, ImageFilter.Watercolor wash) {
         KernelRecord Stage(ShaderFunction function) => KernelRecord.Of(new Watercolor {

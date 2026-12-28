@@ -41,10 +41,10 @@
         "./scatter": "./scatter.ts",
         "./shader": "./shader.ts",
         "./shaders/domain": "./shaders/domain.gpu.ts",
+        "./shaders/inputs": "./shaders/inputs.gpu.ts",
         "./shaders/program": "./shaders/program.gpu.ts",
         "./shaders/random": "./shaders/random.gpu.ts",
         "./shaders/records": "./shaders/records.gpu.ts",
-        "./shaders/inputs": "./shaders/inputs.gpu.ts",
         "./signal": "./signal.ts",
         "./stop": "./stop.ts",
         "./styles/effects.css": "./styles/effects.css",
@@ -65,12 +65,16 @@
     },
     "peerDependencies": {
         "@rasm/color": "workspace:^",
+        "@typegpu/color": "catalog:peers",
         "@typegpu/gl": "catalog:peers",
         "effect": "catalog:peers",
         "typegpu": "catalog:peers"
     },
     "peerDependenciesMeta": {
         "@rasm/color": {
+            "optional": true
+        },
+        "@typegpu/color": {
             "optional": true
         },
         "@typegpu/gl": {

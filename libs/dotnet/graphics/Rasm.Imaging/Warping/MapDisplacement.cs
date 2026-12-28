@@ -84,7 +84,7 @@ public sealed record MapDisplacement(
             Fin<Picture> Before(NodaTime.Duration time)
                 => Clip.Match(
                     Some: clip => context.Clip(clip).Bind(held => clip.At(context with { Time = time }, held).ToFin(Fault.Of(ImagingReason.NoSamples, (clip.Path, time)))
-                        .Map(shown => held.Extent == context.Extent ? held.Picture(shown.Index) : new Picture.Filtered(held.Picture(shown.Index), new ImageFilter.Scale(context.Extent, Sampling.Lanczos)))),
+                        .Map(shown => held.Covering(shown.Index, context.Extent))),
                     None: () => context.At(time).Map(static held => held.Input));
         }
 

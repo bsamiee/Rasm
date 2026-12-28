@@ -8,12 +8,10 @@ lazy import copy
 import msgspec
 lazy from expression import Ok
 
+from rasm.fonts.faces import Face, Genre, OrnamentFace, Proportions
 from rasm.records.fields import Name
-from rasm.typography.faces import Face, Genre, OrnamentFace, Proportions
+lazy from rasm.fonts.scripts.languages import ARABIC, Coverage, PERSIAN
 lazy from rasm.records.faults import accumulated, Fault, Outcome, Reason
-lazy from rasm.typography.scripts.arabic import ARABIC
-lazy from rasm.typography.scripts.coverage import Coverage
-lazy from rasm.typography.scripts.persian import PERSIAN
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

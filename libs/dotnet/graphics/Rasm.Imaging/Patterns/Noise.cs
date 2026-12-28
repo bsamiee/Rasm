@@ -4,6 +4,7 @@ using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;

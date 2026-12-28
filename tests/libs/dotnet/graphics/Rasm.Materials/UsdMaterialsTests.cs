@@ -135,6 +135,20 @@ public sealed partial class UsdMaterialsTests(Fixtures fixtures) {
             Expect.Close(Sampled(tile, at).Values(property), Sampled(import.Maps, at).Values(property), 1e-2f, $"{property} at {at}")));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LightReadsInTheLuminanceItsFileStatesForOne(bool openPbr) {
+        MaterialMaps lamp = MaterialMaps.Of(MaterialValues.Empty.With(material_property.emission, [1f, 0.5f, 0.25f, 4f])).ThrowIfFail();
+        string path = await fixtures.PathAsync("lamp.usda");
+        _ = await new UsdMaterials { OpenPbr = openPbr }.Write(lamp, path).RunAsync(TestContext.Current.CancellationToken);
+        string layer = await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken);
+        MaterialImport stated = await OpenedAsync(path);
+        MaterialImport scene = await OpenedAsync(await SavedAsync("scene.usda", Encoding.UTF8.GetBytes(layer.Replace("double candela_per_square_meter = 1\n", "double candela_per_square_meter = 203\n", StringComparison.Ordinal))));
+
+        Expect.Close([4f, 812f, 0.5f], [stated.Maps.Values.Texel.surface.emission[3], scene.Maps.Values.Texel.surface.emission[3], scene.Maps.Values.Texel.surface.emission[1]], 1e-3f);
+    }
+
     [Fact]
     public async Task APackageHoldsItsFilesUncompressedAtMultiplesOf64Bytes() {
         string path = await fixtures.PathAsync("tile.usdz");

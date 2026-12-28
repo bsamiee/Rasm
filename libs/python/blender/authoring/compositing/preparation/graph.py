@@ -1,9 +1,10 @@
-"""Native compositor copies, evaluated inputs, and private prefix capture."""
+"""Private copies of a compositor and the prefix of it that runs first, and the picture that enters an effect."""
 
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager, ExitStack
 from functools import cache, partial, reduce
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Self, TYPE_CHECKING
 
 import bpy
@@ -11,11 +12,12 @@ from expression import Error, Ok, option, Some, try_downcast
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
+import OpenImageIO
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.compositing.effects.camera_inputs import CameraFrame
 from rasm.compositing.effects.entries import EXECUTING
+from rasm.compositing.effects.graph_inputs import CameraFrame
 from rasm.compositing.effects.inputs import captured, grouped, inputs_of, interface_input, value, valued
 from rasm.compositing.operations.coordinates import dimensions, FrameSpace
 from rasm.compositing.preparation.stacks import StageTarget
@@ -32,15 +34,16 @@ from rasm.nodes.groups.graphs import INPUTS
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.trees.editing import group_tree, new_node, set_group_tree
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.links import endpoints, links_of, new_link
-from rasm.nodes.trees.sockets import socket_at
+from rasm.nodes.trees.links import endpoints, links_of, new_link, socket_at
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.color.processors import color_space
+from rasm.rasters.files.buffers import pixels
+from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit, unwrap
 from rasm.render.capture.files import exr_format, file_output
-from rasm.render.capture.results import intermediate, listed
+from rasm.render.capture.results import listed, RENDERS
 from rasm.render.capture.slots import private_slot
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 from rasm.render.execution.render import rendered_scenes
@@ -48,6 +51,7 @@ from rasm.render.files.nodes import FileItem, FileItems
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
+
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -92,7 +96,7 @@ class StagedScene:
 
         def private(scene: bpy.types.Scene) -> None:
             scope.enter_context(listed(EXECUTING[self.addon], scene))
-            scope.enter_context(intermediate(self.addon, scene))
+            scope.enter_context(RENDERS[self.addon].hidden(scene))
             SceneFrame.preserve(scope, scene)
             unwrap(write(scene.render, {"use_render_cache": False, "use_lock_interface": True}, scope=scope))
 
@@ -317,6 +321,49 @@ def copied_group[T: bpy.types.NodeTree](scope: ExitStack, tree: T) -> Outcome[T]
     copy = tree.copy
     failed = partial(Fault.of, Reason.FAILED, copy)
     return remove_on_exit(scope, bpy.data.node_groups.remove, catch(copy, exception=RuntimeError)().map_error(failed).bind(lambda clone: option.of_optional(clone).to_result_with(failed)))
+
+
+# --- [CAPTURE]
+
+
+def captured_input(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, space: str) -> Outcome[ImageFile]:
+    """Renders the entry input of the original group through isolated groups into an owned EXR in its captured encoding."""
+    with ExitStack() as selected, TemporaryDirectory(dir=bpy.app.tempdir) as directory, bpy.context.temp_override(scene=scene):
+        entries = tuple(scene.compositor_effects)
+        selected_at = entries.index(entry)
+        for index, item in enumerate(entries):
+            unwrap(write(item, {"enable_for_render": item.enable_for_preview if index < selected_at else item == entry}, scope=selected))
+        staging = StagedScene(addon, scene)
+        path = Path(directory, "entering.exr")
+
+        def captured_tree(tree: bpy.types.NodeTree, linear: PyOpenColorIO.ColorSpace) -> Outcome[None]:
+            def output(tree: bpy.types.NodeTree, socket: bpy.types.NodeSocket, target: bpy.types.Node) -> Outcome[None]:
+                return (
+                    FileItems(items={path.stem: FileItem(name=path.stem, socket_type="RGBA")})
+                    .apply(target, addon.manifest.id, None, selected)
+                    .bind(lambda _: write(target, file_output(path.parent, "", exr_format(linear.getName()))))
+                    .bind(lambda _: socket_at(target.inputs, 0))
+                    .bind(lambda inlet: new_link(tree, socket, inlet))
+                    .map(lambda _: None)
+                )
+
+            return (
+                KeyedTree
+                .of(tree, addon.manifest.id)
+                .socket(INPUTS, COLOR_INPUT.key, output=True)
+                .bind(lambda socket: new_node(tree, bpy.types.CompositorNodeOutputFile).bind(partial(output, tree, socket)))
+            )
+
+        def read(_: object) -> Outcome[ImageFile]:
+            image = OpenImageIO.ImageBuf(str(path))
+            return pixels(image).map(lambda values: ImageFile(pixels=values, colorspace=space, header=image.spec()))
+
+        return (
+            color_space(staging.config, PyOpenColorIO.ROLE_SCENE_LINEAR)
+            .bind(lambda linear: staging.isolated(selected).bind(lambda _: staging.resolved(entry, (), scope=selected)).bind(lambda found: captured_tree(found[1], linear)))
+            .bind(lambda _: call_operator(bpy.ops.render.render, {}))
+            .bind(read)
+        )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

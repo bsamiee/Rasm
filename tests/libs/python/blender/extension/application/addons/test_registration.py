@@ -12,6 +12,7 @@ from typing import Annotated, override, TYPE_CHECKING
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
+import pytest
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.items import separator
@@ -20,6 +21,7 @@ from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.lifecycle.scheduler import Scheduler, WorkStep
 from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.menus import Append
+from rasm.addons.panels import EditorRegion, Panel
 from rasm.addons.registration.declarations import Registration
 from rasm.addons.registration.registries import CliCommand
 from rasm.addons.settings.attachments import Attachment
@@ -192,6 +194,16 @@ def test_items_reach_the_menu_reload_scripts_registered(registered: Registered) 
         assert not imported.is_extended()
 
 
+def test_panel_with_a_name_past_blenders_limit_registers(registered: Registered) -> None:
+    """Blender refuses a class name past 63 bytes, which the key of a panel and its place reach together."""
+    key = "placement_options_of_scattered_and_painted_objects_in_an_editor"
+    addon = registered((Panel(key=key, at=(EditorRegion(space="VIEW_3D", category="Probe"),)),))
+    name = addon.name(bpy.types.Panel, key)
+    assert len(name.encode()) <= 63
+    assert "_PT_" in name
+    assert hasattr(bpy.types, name)
+
+
 def test_registration_refuses_cycles_without_acquiring_either_class(extension: Extension, addon: Addon) -> None:
     """A dependency cycle must leave neither class registered."""
     with Registration(extension.package, (CycleA, CycleB), log=Telemetry).opened() as cyclic:
@@ -261,6 +273,18 @@ def test_cli_command_decodes_base64_json_and_refuses_missing_or_corrupt_args(reg
 
     refused(command.executed("probe_cli", []), Reason.ABSENT)
     refused(command.executed("probe_cli", ["!!!not-base64!!!"]), Reason.UNREADABLE)
+
+
+def test_offline_command_logs_in_the_trace_it_was_started_in(addon: Addon, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Workers of one render on several machines share its trace, also on a machine that may not go online."""
+    trace_id = "0af7651916cd43dd8448eb211c80319c"
+    monkeypatch.setenv("TRACEPARENT", f"00-{trace_id}-b7ad6b7169203331-01")
+    assert not bpy.app.online_access
+    with addon.log.commanded("probe_worker"):
+        settled(addon.log.traced("probe", lambda: Ok(addon.log.logger.info("Worked"))))
+        path = addon.log.path
+    entries = map(msgspec.json.decode, path.read_bytes().splitlines())
+    assert [entry["trace_id"] for entry in entries if entry["body"] == "Worked"] == [trace_id]
 
 
 def test_scheduler_and_telemetry_drain_bound_stalls_and_deduplicate_faults(tmp_path: Path) -> None:

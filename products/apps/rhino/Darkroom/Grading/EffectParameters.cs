@@ -73,12 +73,12 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                     Member.Key: Key.Named { Name: nameof(Vignette.Outline.Roundness) }
                         or Key.Path { Segments: [.., Key.Named { Name: nameof(Vignette.Outline.Roundness) }] },
                 } when effect is Effect<Vignette> { State: Vignette.Outline { Elliptical: true } } => None,
-                Field<Effect, Option<string>> font when effect is Effect<GlyphCells> && font.Member.Key == new Key.Named(nameof(GlyphCells.Font))
+                Field<Effect, Option<string>> font when effect is Effect<GlyphPage> && font.Member.Key == new Key.Named(nameof(GlyphPage.Font))
                     => Some<Field<Effect>>(font with {
                         Member = font.Member with { Domain = static _ => new Domain<Option<string>>.Offered([None, .. GlyphFonts.Installed.Map(Some)]) },
                         Face = static (_, face) => new Item<Option<string>>(face.IfNone(() => Wording.Write(LocalText.Culture, "Picture.Font.System"))),
                     }),
-                Field<Effect, string> { Member.Key: Key.Path { Segments.IsEmpty: true } } when effect is Effect<GlyphCells> => None,
+                Field<Effect, string> { Member.Key: Key.Path { Segments.IsEmpty: true } } when effect is Effect<GlyphPage> => None,
                 _ => Decorated(field with {
                     Actions = settings.Filter(setting => setting.Setting == field.Property.Key && !effect.Motions.Exists(motion => motion.Setting == setting.Setting))
                         .Map(static setting => (Command<Effect>)Row.Change<Effect>(Wording.Write(LocalText.Culture, "Picture.Animate"), held =>
@@ -122,10 +122,11 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                 },
                 CoverageLayers(Property.Of(static (Effect held) => held.Where)),
             ]) { Name = Wording.Write(LocalText.Culture, "Picture.Where"), Folded = true },
-            new Group<Effect>(CoverageLayers(Property.Of(static (Effect held) => held.Modulation))) {
+            new Group<Effect>(CoverageLayers(Property.Of(static (Effect held) => held.Mix.Follows)
+                .Mapped(static followed => followed.IfNone(Coverage.Whole), static next => Some(next).Filter(static layered => !layered.Layers.IsEmpty)))) {
                 Name = Wording.Write(LocalText.Culture, "Picture.Modulation"),
                 Folded = true,
-                Shown = static held => !held.Modulation.Layers.IsEmpty,
+                Shown = static held => held.Mix.Follows.IsSome,
             },
             new(Row.Each(static (Effect held) => held.Motions) with {
                 Ordered = false,

@@ -25,7 +25,6 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "engine.hpp"
 #include "graphics/materials/texel.h"
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/shading/light/sources.h"
@@ -64,11 +63,6 @@ constexpr auto everywhere = -2.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Lighting {
-    std::vector<rhino_shading_lamp> lamps;
-    rhino_shading_room room;
-};
-
 struct Found {
     ON_Xform to_shown;
     rhino_range triangles;
@@ -84,8 +78,6 @@ auto light_of(const ON_Color& color, double strength = 1.0) -> packed_float3 {
 }
 
 auto added(packed_float3 left, packed_float3 right) -> packed_float3 { return {.x = left.x + right.x, .y = left.y + right.y, .z = left.z + right.z}; }
-
-auto packed(const ON_3dVector& vector) -> packed_float3 { return {.x = static_cast<float>(vector.x), .y = static_cast<float>(vector.y), .z = static_cast<float>(vector.z)}; }
 
 auto lamp_of(const ON_Light& light, const Sight& sight, const ON_Viewport& view) -> rhino_shading_lamp {
     const bool held_by_camera = light.CoordinateSystem() == ON::camera_cs;
@@ -116,7 +108,7 @@ auto lamp_of(const ON_Light& light, const Sight& sight, const ON_Viewport& view)
     };
 }
 
-auto lighting_of(const CRhinoDisplayPipeline& pipeline, const Sight& sight, const std::optional<Surroundings>& surroundings) -> std::expected<Lighting, values::Rhino_error> {
+auto lighting_of(const CRhinoDisplayPipeline& pipeline, const Sight& sight, const std::optional<Surroundings>& surroundings) -> std::expected<rhino_shading_room, values::Rhino_error> {
     const auto build = [&](const CRhinoDisplayEngine& engine, const CDisplayPipelineAttributes& attributes) {
         const auto lights = std::views::indices(engine.LightCount())
                             | std::views::transform([&](int index) { return borrowed(engine.GetLight(index)); })
@@ -127,7 +119,7 @@ auto lighting_of(const CRhinoDisplayPipeline& pipeline, const Sight& sight, cons
         const auto stated = attributes.m_eLightingScheme == LS_NONE ? packed_float3{.x = 1.0F, .y = 1.0F, .z = 1.0F} : light_of(ON_Color{attributes.m_AmbientColor});
         const auto ambient = std::ranges::fold_left(
             lights | std::views::filter(surrounds) | std::views::transform([](const ON_Light& light) static { return light_of(light.Ambient(), light.Intensity()); }), stated, added);
-        auto lamps = lights | std::views::filter(std::not_fn(surrounds)) | std::views::take(std::size_t{rhino_shading_most_lamps}) | std::views::transform([&](const ON_Light& light) {
+        const auto lamps = lights | std::views::filter(std::not_fn(surrounds)) | std::views::take(std::size_t{rhino_shading_most_lamps}) | std::views::transform([&](const ON_Light& light) {
             return lamp_of(light, sight, pipeline.VP());
         }) | std::ranges::to<std::vector>();
         const auto handle = [](id<MTLTexture> texture) static { return metal_filtered_texture{.handle = std::bit_cast<std::uint64_t>(texture.gpuResourceID)}; };
@@ -142,21 +134,20 @@ auto lighting_of(const CRhinoDisplayPipeline& pipeline, const Sight& sight, cons
         distant.shape = metal_light_shape_distant;
         distant.angular_radius = sun_radius;
         distant.radiance = {.x = even, .y = even, .z = even};
-        const auto count = static_cast<std::uint32_t>(lamps.size());
-        return Lighting{
-            .lamps = std::move(lamps),
-            .room = {
-                .distant = distant,
-                .environment = around.value_or(metal_environment{}),
-                .ambient = ambient,
-                .white = surroundings.transform([](const Surroundings& held) static { return held.stated.white_nits; }).value_or(usual_white),
-                .toward = packed(sight.toward),
-                .perspective = sight.perspective ? 1.0F : 0.0F,
-                .lamp_count = count,
-                .encoded = engine.LinearWorkflow().PostProcessFrameBufferOn() ? 0U : 1U,
-                .reserved = {}
-            }
+        rhino_shading_room room{
+            .distant = distant,
+            .environment = around.value_or(metal_environment{}),
+            .ambient = ambient,
+            .white = surroundings.transform([](const Surroundings& held) static { return held.stated.white_nits; }).value_or(usual_white),
+            .toward = packed(sight.toward),
+            .perspective = sight.perspective ? 1.0F : 0.0F,
+            .lamp_count = static_cast<std::uint32_t>(lamps.size()),
+            .encoded = engine.LinearWorkflow().PostProcessFrameBufferOn() ? 0U : 1U,
+            .reserved = {},
+            .lamps = {}
         };
+        std::ranges::copy(lamps, std::begin(room.lamps));
+        return room;
     };
     return values::build_from(build, values::present(pipeline.Engine(), values::Rhino_error::unsupported), values::present(pipeline.DisplayAttrs(), values::Rhino_error::unsupported));
 }
@@ -272,7 +263,7 @@ auto Shading::shade(CRhinoDisplayPipeline& pipeline, bool translucent) -> std::e
 
 auto Shading::look(CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass, View& view, rhino_shading_event_kind kind) -> std::expected<void, values::Rhino_error> {
     const auto opened = [&]() -> std::expected<std::shared_ptr<Engine>, values::Rhino_error> {
-        return engine_ != nullptr && engine_->device() == pass.encoder.device ? std::expected<std::shared_ptr<Engine>, values::Rhino_error>{engine_} : Engine::open(pass.encoder.device);
+        return engine_ != nullptr && engine_->pipelines().device() == pass.encoder.device ? std::expected<std::shared_ptr<Engine>, values::Rhino_error>{engine_} : Engine::open(pass.encoder.device);
     };
     const auto changed = [&](Sight sight) {
         const auto [draws, cuts] = sight.records();
@@ -288,7 +279,7 @@ auto Shading::look(CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass, 
         view.published = same || other_eye ? view.published : view.now;
         const rhino_shading_event event{.viewport = pass.metadata.get().viewport, .generation = view.published->generation, .kind = kind, .reserved = 0U};
         const auto news = same || other_eye ? std::nullopt : std::optional{event};
-        return std::move(storing.outcome).transform_error(refusal_of).transform([&] {
+        return std::move(storing.outcome).transform_error(viewport::refusal_of).transform([&] {
             std::ranges::for_each(news, [this](const rhino_shading_event& held) {
                 callbacks.notify(held);
                 forget_closed(std::bit_cast<ON_UUID>(held.viewport));
@@ -338,10 +329,10 @@ auto Shading::composite(const CRhinoDisplayPipeline& pipeline, const viewport::P
         };
         return surface.translucent == translucent && finish != view.shown.end() ? shown() : std::expected<void, values::Rhino_error>{};
     };
-    const auto bind = [&](const Lighting& lighting) {
+    const auto bind = [&](const rhino_shading_room& room) {
         std::ranges::for_each(now.draws, [&](const Draw& drawn) {
-            const std::array<id<MTLResource>, 3> read{drawn.piece->vertices, drawn.piece->corners, drawn.coordinates};
-            [encoder useResources:read.data() count:drawn.coordinates != nil ? 3U : 2U usage:MTLResourceUsageRead stages:MTLRenderStageVertex];
+            const auto read = drawn.buffers();
+            [encoder useResources:read.data() count:read.size() usage:MTLResourceUsageRead stages:MTLRenderStageVertex];
         });
         std::ranges::for_each(surroundings_, [&](const Surroundings& held) {
             const std::array<id<MTLResource>, 2> read{held.radiance, held.filtered};
@@ -350,10 +341,7 @@ auto Shading::composite(const CRhinoDisplayPipeline& pipeline, const viewport::P
         [encoder setVertexBuffer:view.draws offset:0U atIndex:0U];
         [encoder setFragmentBuffer:view.draws offset:0U atIndex:0U];
         [encoder setFragmentBuffer:view.cuts offset:0U atIndex:1U];
-        graphics::scheduling::Storing storing{.device = encoder.device};
-        [encoder setFragmentBuffer:storing.copy(std::span{&lighting.room, 1UZ}) offset:0U atIndex:3U];
-        [encoder setFragmentBuffer:storing.copy(lighting.lamps) offset:0U atIndex:4U];
-        return std::move(storing.outcome).transform_error(refusal_of);
+        return viewport::bind_bytes(encoder, std::as_bytes(std::span{&room, 1UZ}), MTLRenderStageFragment, 3U);
     };
     const auto distance = [&](std::size_t index) { return translucent ? (now.draws[index].to_document * now.draws[index].piece->origin).DistanceTo(now.eye) : 0.0; };
     auto order = std::views::indices(now.draws.size()) | std::ranges::to<std::vector>();
@@ -461,7 +449,7 @@ auto open_lease(const Shadings& shadings, rhino_handle shading, const rhino_uuid
             view = {
                 .viewport = viewport,
                 .generation = lease->sight->generation,
-                .metal_device = (__bridge void*)lease->engine->device(),
+                .metal_device = (__bridge void*)lease->engine->pipelines().device(),
                 .pixel_width = static_cast<std::uint32_t>(lease->sight->size.cx),
                 .pixel_height = static_cast<std::uint32_t>(lease->sight->size.cy)
             };

@@ -28,7 +28,7 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync(RhinoHost.Native(
             from staged in Staged(doc, new Size(460, 320))
-            let capture = new ViewportCapture(staged.Target, staged.Camera, DisplayModeDescription.ShadedId) { Tile = new Size(150, 110), Overlap = 8 }
+            let capture = new ViewportCapture(staged.Target, staged.Camera, DisplayModeDescription.ShadedId) { Tiles = new PictureTiles(new Size(150, 110)) { Border = 8 } }
             from tiles in capture.Read(doc, static tile => tile.Depth(depths => (tile.Area, Depths: depths.ToArray())))
             from measured in IO.lift(() => {
                 Assert.All([s_front, s_back], point => {

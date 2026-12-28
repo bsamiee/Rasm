@@ -279,7 +279,7 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
     }
 
     internal Option<SKImage> Rasterized(SKSize size, float scale, SKColorType type, Action<SKCanvas> draw, bool raw = false) {
-        SKSizeI pixels = Composition.Pixels(size, scale);
+        SKSizeI pixels = ViewRenderer.Pixels(size, scale);
         if (pixels.IsEmpty)
             return None;
 

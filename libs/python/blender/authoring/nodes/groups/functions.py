@@ -109,9 +109,9 @@ def shaped(part: Part, /) -> object:
         case Expr():
             raise TypeError(f"{part.name} takes an expression and states no socket class")
         case msgspec.Struct() | tuple() as held if not isinstance(held, IdName):
-            return part.name, type(held).__module__, type(held).__qualname__, tuple(map(shaped, parts(held, part.annotation)))
+            return part.name, type(held).__qualname__, tuple(map(shaped, parts(held, part.annotation)))
         case FunctionType(__module__=module, __qualname__=title) as function if resolve_name(f"{module}:{title}") is function:
-            return part.name, module, title
+            return part.name, title
         case Enum(name=name) as member:
             return part.name, type(member).__qualname__, name
         case value:

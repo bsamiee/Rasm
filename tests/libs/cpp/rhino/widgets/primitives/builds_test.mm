@@ -45,9 +45,16 @@ TEST_CASE("A fill gradient reaches the strokes of every outline, and a closed on
     rows.scalars = {{.constant = from.x, .program = {}}, {}, {}, {}, {.constant = 3.0, .program = {}}, {}, {.constant = to.x, .program = {}}, {}, {}};
     auto& rail = rows.rails.emplace_back();
     rail.to.constant = 1.0;
-    rail.places = {.first = 0U, .count = static_cast<std::uint32_t>(rows.scalars.size())};
-    rail.degree = degree;
-    const rhino_path path{.places = rail.places, .samples = {}, .spans = {}, .degree = degree, .start_arrow = 0, .end_arrow = 0, .flags = closed ? rhino_path_flags_closed : rhino_path_flags_none};
+    rail.path = {.places = {.first = 0U, .count = static_cast<std::uint32_t>(rows.scalars.size())}, .degree = degree, .flags = rhino_curve_flags_none};
+    const rhino_path path{
+        .curve = {.places = rail.path.places, .degree = degree, .flags = closed ? rhino_curve_flags_closed : rhino_curve_flags_none},
+        .samples = {},
+        .spans = {},
+        .start_arrow = 0,
+        .end_arrow = 0,
+        .screen_rectangle = false,
+        .reserved = {}
+    };
     rhino_ruler ruler{};
     ruler.drawn_to = rail.to;
     rows.stops = {

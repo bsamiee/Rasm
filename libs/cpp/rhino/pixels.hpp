@@ -20,8 +20,8 @@ namespace rhino::values {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Pixel_layout {
-    CRhinoDisplayEngine::PixelFormat engine;
     MTLPixelFormat metal;
+    CRhinoDisplayEngine::PixelFormat engine;
     std::uint32_t bytes;
 };
 
@@ -58,13 +58,13 @@ constexpr auto layout_of(rhino_pixel_format format) noexcept -> std::expected<Pi
     using enum CRhinoDisplayEngine::PixelFormat;
     switch (format) {
     case rhino_pixel_format_rgba32f:
-        return Pixel_layout{.engine = RGBA32F, .metal = MTLPixelFormatRGBA32Float, .bytes = 16U};
+        return Pixel_layout{.metal = MTLPixelFormatRGBA32Float, .engine = RGBA32F, .bytes = 16U};
     case rhino_pixel_format_rgba16f:
-        return Pixel_layout{.engine = RGBA16F, .metal = MTLPixelFormatRGBA16Float, .bytes = 8U};
+        return Pixel_layout{.metal = MTLPixelFormatRGBA16Float, .engine = RGBA16F, .bytes = 8U};
     case rhino_pixel_format_rgba8:
-        return Pixel_layout{.engine = RGBA8, .metal = MTLPixelFormatRGBA8Unorm, .bytes = 4U};
+        return Pixel_layout{.metal = MTLPixelFormatRGBA8Unorm, .engine = RGBA8, .bytes = 4U};
     case rhino_pixel_format_bgra8:
-        return Pixel_layout{.engine = BGRA8, .metal = MTLPixelFormatBGRA8Unorm, .bytes = 4U};
+        return Pixel_layout{.metal = MTLPixelFormatBGRA8Unorm, .engine = BGRA8, .bytes = 4U};
     }
     return std::unexpected{Rhino_error::invalid};
 }

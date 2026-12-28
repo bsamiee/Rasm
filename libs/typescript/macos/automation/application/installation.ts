@@ -1,5 +1,6 @@
 import { Effect, Schema, Struct } from 'effect';
 import { AutomationError } from '#/errors';
+import { omitDefault } from '#/omit-default';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,10 +24,10 @@ class Installation extends Schema.Opaque<Installation>()(
         quarantine: optional(Schema.Struct({ type: Schema.optionalKey(Schema.String), agentName: Schema.optionalKey(Schema.String), timeStamp: Schema.optionalKey(Schema.DateTimeUtcFromString) })),
         claim: optional(Schema.Struct({ prefixes: Schema.Array(Schema.String), server: Schema.String, scope: Schema.String })),
         appIntents: Schema.Struct({ identifier: Schema.String, title: Schema.optionalKey(Schema.String), openAppWhenRun: Schema.optionalKey(Schema.Boolean), supportedModes: Schema.Literals(['background', 'immediate', 'deferred', 'dynamic']).pipe(Schema.Array, Schema.optionalKey), parameters: Schema.Array(Schema.Struct({ name: Schema.String, isOptional: Schema.Boolean })) }).pipe(Schema.Array, optional),
-        unreadable: AutomationError.Json.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
+        unreadable: omitDefault(Schema.Array(AutomationError.Json), []),
     }),
 ) {
-    static readonly ScriptingDictionary = Schema.Struct({ ...Struct.Record(['suite', 'class', 'record-type', 'value-type', 'enumeration'], Schema.Array(Term)), command: Schema.Array(Command), scriptCandidates: Schema.Array(Command).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))), ...Struct.Record(['script', 'open'], optional(Command)) });
+    static readonly ScriptingDictionary = Schema.Struct({ ...Struct.Record(['suite', 'class', 'record-type', 'value-type', 'enumeration'], Schema.Array(Term)), ...Struct.Record(['command', 'scriptCandidates'], Schema.Array(Command)), ...Struct.Record(['script', 'open'], optional(Command)) });
     static readonly Listing = Schema.Struct({ installations: Schema.Array(Installation), unreadable: Schema.Array(AutomationError.Json) });
 }
 

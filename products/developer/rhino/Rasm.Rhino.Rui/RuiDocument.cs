@@ -83,6 +83,13 @@ internal sealed class RuiDocument(Guid plugInId, Assembly source) {
     internal XElement Text(string element, string english)
         => new(element, new XElement(s_source, english), _localized[english].Select(static row => new XElement(row.Locale, row.Text)));
 
+    private Seq<XElement> Tooltip(CommandPresentation presentation) {
+        Seq<XElement> texts = Seq(s_source).Concat(toSeq((presentation.Help.ToSeq() + presentation.Notes).Bind(sentence => toSeq(_localized[sentence])).Map(static row => row.Locale).Distinct()))
+            .Choose(locale => presentation.Tooltip(english => toSeq(_localized[english]).Find(row => row.Locale == locale).Map(static row => row.Text).IfNone(english))
+                .Map(text => new XElement(locale, text))).Strict();
+        return texts.IsEmpty ? [] : [new XElement("tooltip", texts), new XElement("help_text", texts)];
+    }
+
     // --- [ICONS]
 
     internal Seq<XAttribute> Bitmap(Option<IconResource> icon) => icon.Map(held => new XAttribute("bitmap_id", IconId(held))).ToSeq();
@@ -122,7 +129,7 @@ internal sealed class RuiDocument(Guid plugInId, Assembly source) {
     internal Fin<RuiScript> Script(Option<Macro> macro, CommandPresentation presentation)
         => macro.Traverse(static held => held.Text).As().Map(text => new RuiScript(
             Uuid.NewNameBased(Id, "macro_item/" + string.Concat(
-                Seq(presentation.Name, text, presentation.Caption, presentation.Help.Map(static help => "/" + help),
+                Seq(presentation.Name, text, presentation.Caption, presentation.Tooltip(identity).Map(static help => "/" + help),
                     presentation.Icon.Map(icon => IconId(icon).ToString("D")), presentation.Platforms.Key)
                 .Map(static part => part.Match(static field => string.Create(CultureInfo.InvariantCulture, $"{field.Length}:{field}"), static () => "0:")))),
             text, macro, presentation));
@@ -133,7 +140,7 @@ internal sealed class RuiDocument(Guid plugInId, Assembly source) {
             Bitmap(presentation.Icon),
             RuiElement.Platforms(presentation.Platforms),
             Text("text", presentation.Caption),
-            presentation.Help.ToSeq().Bind(help => Seq(Text("tooltip", help), Text("help_text", help))),
+            Tooltip(presentation),
             Text("button_text", presentation.Caption),
             Text("menu_text", presentation.Caption),
             script.Text.Map(static text => new XElement("script", text)).ToSeq());
@@ -240,7 +247,7 @@ internal sealed class RuiDocument(Guid plugInId, Assembly source) {
             .Fold(ImmutableDictionary.Create<ToolbarContainer, Layout>(ReferenceEqualityComparer.Instance), Visit)
             .Where(static row => !row.Value.Tabs.IsEmpty).OrderBy(static row => row.Value.Index).Select(static row => (row.Key, row.Value.Tabs))).Strict();
         Seq<RuiTab> tabs = containers.Bind(static held => held.Tabs).Strict();
-        return from identified in Fault.Unless(tabs.ForAll(static tab => tab.Id != Guid.Empty), RhinoReason.Invalid, nameof(ToolbarTab.Identity))
+        return from identified in Fault.Unless(tabs.ForAll(static tab => tab.Id != Guid.Empty), RhinoReason.Invalid, nameof(ToolbarDefinition.Tab))
                let repeated = toSeq(tabs.CountBy(static tab => tab.Id)).Find(static row => row.Value > 1)
                from distinct in Fault.Unless(repeated.IsNone, RuiReason.Repeated, repeated.Map(static row => row.Key))
                let copies = toSeq(tabs.GroupBy(static tab => tab.Layout.Id).SelectMany(static same =>
@@ -270,10 +277,10 @@ internal sealed class RuiDocument(Guid plugInId, Assembly source) {
                               from platform in row.Presentation.Platforms.Within(layout.Scope)
                               where toSeq(row.Tabs).Exists(tab => Available(tab, platform).IsSome)
                               select (Container: row, Scope: platform)
-                select new RuiTab(held.Tab.Id(container, held.Index), held.Tab, layout, sidebar)).Strict();
+                select new RuiTab(held.Tab.TabId(container, held.Index), held.Tab, layout, sidebar)).Strict();
         }
 
-        Option<ToolbarLayout> Available(ToolbarTab tab, HostPlatforms allowed)
-            => tab.Toolbar.Presentation.Platforms.Within(allowed).Map(scope => layoutOf((tab.Toolbar, scope))).Filter(static layout => layout.Visible);
+        Option<ToolbarLayout> Available(ToolbarDefinition tab, HostPlatforms allowed)
+            => tab.Presentation.Platforms.Within(allowed).Map(scope => layoutOf((tab with { Tab = None, AsMenu = false, Sidebar = None }, scope))).Filter(static layout => layout.Visible);
     }
 }

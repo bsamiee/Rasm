@@ -21,14 +21,14 @@ from rasm.addons.icons import icon_folder
 from rasm.addons.keymaps import Bindings, resolved, tool_keymap
 from rasm.addons.layout.items import Content, drawing
 from rasm.addons.operators.calls import OperatorCall
-from rasm.addons.operators.operator import Draw, OperatorType
+from rasm.addons.operators.operator import OperatorType
 from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.addons.registration.lifetimes import class_name
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import OperatorFunction
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
-from rasm.records.faults import combined, completed, Fault, Outcome, Reason
+from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import label
 
@@ -59,11 +59,6 @@ class Tool[S = None, G = None](msgspec.Struct, frozen=True, kw_only=True):
     settings: tuple[Content, ...] = ()
     widget_settings: tuple[Content, ...] = ()
     extra_settings: tuple[Content, ...] = ()
-
-    @property
-    def pending_cursor(self) -> "rna_enums.WindowCursorItems | None":
-        """Cursor of an operator that waits for a location."""
-        return self.operator.cursor_pending if isinstance(self.operator, OperatorType) else None
 
     def widget_name(self, addon: Addon, /) -> str | None:
         """Returns the class name of the tool's gizmo group."""
@@ -134,20 +129,21 @@ class Toolbar[S = None, G = None](msgspec.Struct, frozen=True, kw_only=True):
             yield completed(map(placed, zip(self.tools, cursors, names, (None, *names[:-1]), strict=True))).map(lambda _: None)
 
     def _tool_class(self, addon: Addon, tool: Tool[S, G], cursor: DrawCallback | None, name: str, keymap: str | None, /) -> Outcome[type[bpy.types.WorkSpaceTool]]:
-        def classed(icon: str, settings: Draw[BpyStruct], widget: Draw[BpyStruct], more: Draw[BpyStruct]) -> type[bpy.types.WorkSpaceTool]:
-            operator = OperatorCall.of(tool.operator).idname(addon)
+        operator = OperatorCall.of(tool.operator).idname(addon)
+        settings, widget, more = (drawing(addon, items) for items in (tool.settings or (_every,), tool.widget_settings, tool.extra_settings))
 
-            def draw_settings(context: bpy.types.Context, layout: bpy.types.UILayout, active: bpy.types.WorkSpaceTool, *, extra: bool = False) -> None:
-                properties = active.operator_properties(operator)
-                if extra:
-                    more(layout, context, properties, addon)
-                    return
-                settings(layout, context, properties, addon)
-                if tool.widget_settings and active.widget:
-                    widget(layout, context, active.gizmo_group_properties(active.widget), addon)
-                if tool.extra_settings:
-                    layout.popover(TOPBAR_PT_tool_settings_extra.bl_idname, text="...")
+        def draw_settings(context: bpy.types.Context, layout: bpy.types.UILayout, active: bpy.types.WorkSpaceTool, *, extra: bool = False) -> None:
+            properties = active.operator_properties(operator)
+            if extra:
+                more(layout, context, properties, addon)
+                return
+            settings(layout, context, properties, addon)
+            if tool.widget_settings and active.widget:
+                widget(layout, context, active.gizmo_group_properties(active.widget), addon)
+            if tool.extra_settings:
+                layout.popover(TOPBAR_PT_tool_settings_extra.bl_idname, text="...")
 
+        def classed(icon: str) -> type[bpy.types.WorkSpaceTool]:
             members = {
                 "bl_space_type": self.space,
                 "bl_context_mode": self.mode,
@@ -155,7 +151,7 @@ class Toolbar[S = None, G = None](msgspec.Struct, frozen=True, kw_only=True):
                 "bl_label": label(tool.key),
                 "bl_description": tool.description,
                 "bl_icon": icon,
-                "bl_cursor": tool.cursor or tool.pending_cursor,
+                "bl_cursor": tool.cursor or (tool.operator.cursor_pending if isinstance(tool.operator, OperatorType) else None),
                 "bl_widget": tool.widget_name(addon),
                 "bl_widget_properties": list(tool.widget_properties),
                 "bl_options": set(tool.options),
@@ -168,7 +164,7 @@ class Toolbar[S = None, G = None](msgspec.Struct, frozen=True, kw_only=True):
             }
             return type(name, (bpy.types.WorkSpaceTool,), members)
 
-        return combined(tool.icon_path(addon), drawing(addon, tool.settings or (_every,)), drawing(addon, tool.widget_settings), drawing(addon, tool.extra_settings)).map(classed)
+        return tool.icon_path(addon).map(classed)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

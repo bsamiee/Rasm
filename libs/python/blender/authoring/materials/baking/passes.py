@@ -6,7 +6,7 @@ from typing import Literal, TYPE_CHECKING
 import bpy
 import msgspec
 
-from rasm.nodes.expressions.values import Input
+from rasm.nodes.expressions.values import Expr, Input
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -47,7 +47,11 @@ class Bake(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def bake_type(self) -> "rna_enums.BakePassTypeItems":
         """What Cycles samples."""
-        return self.source if isinstance(self.source, str) else self.kind
+        match self.source:
+            case None | float() | int() | tuple() | Expr() | Mapping():
+                return self.kind
+            case native:
+                return native
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

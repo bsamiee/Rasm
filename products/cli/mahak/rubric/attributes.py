@@ -1,10 +1,11 @@
 """The ten attributes a thing is graded for, the scale of a grade with what a defect or a told pair leaves of it, and the pairs a claim takes beside the real thing and in a contest with a made one."""
 
 from collections.abc import Iterable, Mapping
-from enum import StrEnum
 import math
 import statistics
-from typing import Final, Self
+from typing import Final
+
+from rasm.records.structs import FieldEnum
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -34,8 +35,8 @@ STEPS: Final = tuple(sorted(SCALE.keys() | {half / 2.0 for half in range(2, int(
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Attribute(StrEnum):
-    """One of the ten things a grade is given for, by its key, with the question it answers and what a surface looks like at the steps of the scale."""
+class Attribute(FieldEnum):
+    """One of the ten things a grade is given for, by its key, with the question it answers and what a surface looks like at 5, 8, 9, 9.3, 9.5 and 10."""
 
     COLOR = (
         "C",
@@ -159,13 +160,7 @@ class Attribute(StrEnum):
     )
 
     question: str
-    looks: Mapping[float, str]
-
-    def __new__(cls, key: str, question: str, looks: tuple[str, str, str, str, str, str]) -> Self:
-        """Builds an attribute named by its key that holds its question and what each described step looks like."""
-        member = str.__new__(cls, key)
-        member._value_, member.question, member.looks = key, question, dict(zip((5.0, 8.0, 9.0, 9.3, 9.5, 10.0), looks, strict=True))
-        return member
+    looks: tuple[str, str, str, str, str, str]
 
     @property
     def label(self) -> str:
@@ -173,7 +168,7 @@ class Attribute(StrEnum):
         return self.name.replace("_", " ").capitalize()
 
 
-class Severity(StrEnum):
+class Severity(FieldEnum):
     """Size of a defect from the moment a judge finds it, with the highest grade one, two or three of them leave an attribute.
 
     A defect counts once in each view it shows in.
@@ -186,14 +181,8 @@ class Severity(StrEnum):
     found: str
     leaves: tuple[float, ...]
 
-    def __new__(cls, name: str, found: str, leaves: tuple[float, ...]) -> Self:
-        """Builds a severity that holds when it is found and what it leaves."""
-        member = str.__new__(cls, name)
-        member._value_, member.found, member.leaves = name, found, leaves
-        return member
 
-
-class Discrimination(StrEnum):
+class Discrimination(FieldEnum):
     """When a judge told which side of a pair is real, with the highest grade of a thing told that way in most pairs."""
 
     AT_ONCE = "at once", 6.0
@@ -201,12 +190,6 @@ class Discrimination(StrEnum):
     NOT_AT_ALL = "not at all", 10.0
 
     leaves: float
-
-    def __new__(cls, name: str, leaves: float) -> Self:
-        """Builds a moment that holds what it leaves."""
-        member = str.__new__(cls, name)
-        member._value_, member.leaves = name, leaves
-        return member
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

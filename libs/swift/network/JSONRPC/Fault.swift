@@ -99,8 +99,8 @@ struct Refusal: Decodable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Wire {
-    func refusal(_ id: JSONValue, by error: any Error) throws(JSONRPCError) -> Data? {
-        func encode(_ fault: Fault) throws(JSONRPCError) -> Data { try encoded(Message<JSONValue>.failure(id: id, error: fault)) }
+    func refusal(_ id: JSONValue, by error: any Error) throws(JSONRPCError) -> (message: Data, code: JSONRPCError.ErrorObject.Code)? {
+        func encode(_ fault: Fault) throws(JSONRPCError) -> (message: Data, code: JSONRPCError.ErrorObject.Code) { (try encoded(Message<JSONValue>.failure(id: id, error: fault)), fault.code) }
         do throws(JSONRPCError) { return try Fault(error, in: dialect).map(encode) } catch { return try encode(Fault(.internalError, error.reason.name)) }
     }
 }

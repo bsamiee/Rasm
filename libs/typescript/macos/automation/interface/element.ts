@@ -10,8 +10,8 @@ import { Timestamp } from '#/timestamp';
 const Point = Schema.Tuple([Schema.Finite, Schema.Finite]);
 const Frame = Schema.Tuple([Point, Point]);
 const Scalar = Schema.Union([Schema.Boolean, Schema.Finite, Schema.String, Frame, Schema.Struct({ date: Timestamp })]);
-const Unsigned = Schema.String.check(Schema.makeFilter((text) => /^(?:0|[1-9][0-9]{0,19})$/v.test(text) && BigInt(text) <= 2n ** 64n - 1n, { expected: 'unsigned 64-bit decimal string' }));
-const Integer = Schema.String.check(Schema.makeFilter((text) => /^(?:0|-?[1-9][0-9]{0,18})$/v.test(text) && BigInt.asIntN(64, BigInt(text)).toString() === text, { expected: 'signed 64-bit decimal string' }));
+const Unsigned = Schema.String.check(Schema.makeFilter((text) => /^(?:0|[1-9]\d{0,19})$/v.test(text) && BigInt(text) <= 2n ** 64n - 1n, { expected: 'unsigned 64-bit decimal string' }));
+const Integer = Schema.String.check(Schema.makeFilter((text) => /^(?:-?[1-9]\d{0,18}|0)$/v.test(text) && BigInt.asIntN(64, BigInt(text)).toString() === text, { expected: 'signed 64-bit decimal string' }));
 const scalars = Schema.TaggedUnion({
     bool: { value: Schema.Boolean },
     real: { value: Schema.Finite },

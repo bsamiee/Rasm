@@ -30,6 +30,35 @@ namespace Darkroom.Pictures;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[SmartEnum]
+internal sealed partial class ScopeKind {
+    private static readonly Fin<PixelExtent> s_plot = PixelExtent.Validated(256, 256);
+
+    internal const int ContourInterval = 2;
+    internal const float BurnStops = 3.4f;
+    internal const float HighlightQuantile = 0.995f;
+
+    public static AxisRange Stops { get; } = AxisRange.Validated(-8f, 6f).ThrowIfFail();
+
+    internal const int BinsPerStop = 8;
+    internal static AxisRange HistogramStops { get; } = AxisRange.Validated(Stops.Low, 16f).ThrowIfFail();
+    internal static int VisibleBins { get; } = Count(Stops);
+
+    public static readonly ScopeKind Histogram = new(static _ => Option<VideoScope>.None);
+    public static readonly ScopeKind Waveform = new(static working => s_plot.Map(plot => Some<VideoScope>(new VideoScope.Waveform(plot, working))));
+    public static readonly ScopeKind Vectorscope = new(static _ => s_plot.Bind(static plot => VideoScope.Vectorscope.Validated(plot, YbrConfiguration.Rec709, magnification: 1f))
+        .Map(static scope => Some<VideoScope>(scope)));
+    public static readonly ScopeKind Chromaticity = new(static working => s_plot.Map(plot => Some<VideoScope>(new VideoScope.Chromaticity(plot, ColorEncoding.Linear(working)))));
+
+    [UseDelegateFromConstructor]
+    public partial Fin<Option<VideoScope>> Scoped(Gamut working);
+
+    internal static Fin<HistogramScale.Exposure> Binned(Gamut working)
+        => HistogramScale.Exposure.Validated(Count(HistogramStops), new LevelRange(HistogramStops.Low, HistogramStops.High), working);
+
+    private static int Count(AxisRange range) => int.CreateChecked(range.Span * BinsPerStop);
+}
+
 [SmartEnum<int>]
 internal sealed partial class WaveformSignal {
     internal string Caption { get; }
@@ -306,7 +335,7 @@ internal static class ToneScope {
                                       where !workspace.Picture.LevelsPending && selected.Signal == signal
                                       from cell in WaveformAt(levels, signal, workspace.View.Spot, includeFootprints: false)
                                       let place = new Vector2((cell.Index % plot.Columns + 0.5f) / plot.Columns, (cell.Index / plot.Columns + 0.5f) / plot.Rows)
-                                      select new LinkedCursor(place) { Channel = channel, Point = new SeriesPoint(s_field, new DataPoint(cell.Index, place)) { Key = cell.Key } };
+                                      select new LinkedCursor { At = place, Channel = channel, Point = Some((s_field, new DataPoint(cell.Index, place), Some(cell.Key))) };
         return new Chart(new Series(Words(read.X) + " / " + Words(read.Y), plot) { Key = s_field, Role = s_signal, Color = ink }) {
             Plane = axes,
             Channel = scope is VideoScope.Waveform ? channel : None,

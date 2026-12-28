@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
@@ -132,8 +133,8 @@ public struct SpaceRecord: Hashable, Sendable, Identifiable {
         read(false) { present in unsafe skyLightSpaceExists(on: connection, space: id.rawValue, backend: backend, exists: &present) }
     }
 
-    static func membership(of window: CGWindowID, on connection: Int32, backend: skylight_space_backend) -> [ID]? {
-        (copySkyLightWindowSpaces(connection: connection, windows: [window].span, options: SpaceScope.all.rawValue, backend: backend) as? [NSNumber])?.map { ID(rawValue: $0.uint64Value) }
+    static func membership(of window: CGWindowID, on connection: Int32, options: UInt32 = SpaceScope.all.rawValue, backend: skylight_space_backend = .preferred) -> [ID]? {
+        (copySkyLightWindowSpaces(connection: connection, windows: [window].span, options: options, backend: backend) as? [UInt64])?.map { ID(rawValue: $0) }
     }
 
     static func level(of id: ID, on connection: Int32, backend: skylight_space_backend = .preferred) -> Int32? {
@@ -207,17 +208,24 @@ extension ServerConnection {
         }
     }
 
+    private func changeSpace<Value>(_ id: SpaceRecord.ID, _ submit: () throws(WindowServerError) -> Value) throws(WindowServerError) -> Value {
+        try withQueryConnection { query throws(WindowServerError) in
+            _ = try transport.spacesForChange([id], on: query)
+            try WindowServerError.checkCancellation()
+            return try submit()
+        }
+    }
+
     public func setSpaceValues(_ values: [String: Any], for id: SpaceRecord.ID) throws(WindowServerError) {
-        try withQueryConnection { _ throws(WindowServerError) in try SpaceChange.checkSubmission(SLSSpaceSetValues?(sharedConnectionID, id.rawValue, values as CFDictionary) ?? .notImplemented) }
+        try changeSpace(id) { () throws(WindowServerError) in try SpaceChange.checkSubmission(SLSSpaceSetValues?(sharedConnectionID, id.rawValue, values as CFDictionary) ?? .notImplemented) }
     }
 
     public func removeSpaceValues(forKeys keys: [String], from id: SpaceRecord.ID) throws(WindowServerError) {
-        try withQueryConnection { _ throws(WindowServerError) in try SpaceChange.checkSubmission(SLSSpaceRemoveValuesForKeys?(sharedConnectionID, id.rawValue, keys as CFArray) ?? .notImplemented) }
+        try changeSpace(id) { () throws(WindowServerError) in try SpaceChange.checkSubmission(SLSSpaceRemoveValuesForKeys?(sharedConnectionID, id.rawValue, keys as CFArray) ?? .notImplemented) }
     }
 
     public func setSpaceKind(_ kind: SpaceRecord.Kind, for id: SpaceRecord.ID) throws(WindowServerError) {
-        let read = try withQueryConnection { _ throws(WindowServerError) in
-            try WindowServerError.checkCancellation()
+        let read = try changeSpace(id) { () throws(WindowServerError) in
             switch (SLSSpaceSetType, SLSSpaceGetType) {
             case (let set?, let read?):
                 set(sharedConnectionID, id.rawValue, kind.rawValue)
@@ -229,8 +237,7 @@ extension ServerConnection {
     }
 
     public func setSpaceLevel(_ level: Int32, for id: SpaceRecord.ID) throws(WindowServerError) {
-        try withQueryConnection { _ throws(WindowServerError) in
-            try WindowServerError.checkCancellation()
+        try changeSpace(id) { () throws(WindowServerError) in
             switch SLSSpaceSetAbsoluteLevel {
             case let set?: set(sharedConnectionID, id.rawValue, level)
             case nil: throw .init(CGError.notImplemented)
@@ -241,9 +248,11 @@ extension ServerConnection {
 }
 
 extension ServerTransport {
+    static let mainDisplayIdentifier = (skylight_main_display_identifier() as String?) ?? "Main"
+
     static func managedDisplayUUID(_ identifier: String) -> UUID? {
         switch identifier {
-        case "Main": Display.ID.main.uuid
+        case mainDisplayIdentifier: Display.ID.main.uuid
         default: UUID(uuidString: identifier)
         }
     }
@@ -262,6 +271,36 @@ extension ServerTransport {
     }
 
     static func querySpaceIDs(on connection: Int32, in scope: SpaceScope) -> [SpaceRecord.ID]? {
-        (copySkyLightSpaces(connection: connection, options: scope.rawValue, backend: .preferred) as? [NSNumber])?.compactMap { SpaceRecord.identifier($0.uint64Value) }
+        (copySkyLightSpaces(connection: connection, options: scope.rawValue, backend: .preferred) as? [UInt64])?.compactMap(SpaceRecord.identifier)
+    }
+
+    func spacesForChange(_ ids: Set<SpaceRecord.ID>, on query: Int32) throws(WindowServerError) -> [SpaceRecord.ID: SpaceRecord] {
+        try WindowServerError.checkCancellation()
+        switch ids {
+        case []: return [:]
+        case _ where ids.contains(0): throw .refused
+        default: break
+        }
+        let managed = managedDisplays(query).flatMap(\.spaces).filter { ids.contains($0.id) && $0.isManaged }.keyed(by: \.id) { _, first, _ in first }
+        let remaining = ids.subtracting(managed.keys)
+        switch remaining {
+        case []: return managed
+        default:
+            let present = spaceIDs(query, .all).map { Set($0) }
+            let others = try remaining.map { id throws(WindowServerError) in
+                switch present?.contains(id) {
+                case nil: throw .unanswered
+                case false?: throw .absent
+                case true?:
+                    let record = spaceRecord(query, id, [])
+                    return switch record.kind {
+                    case nil: throw .unanswered
+                    case .unknown?: throw .refused
+                    default: record
+                    }
+                }
+            }
+            return managed.merging(others.keyed(by: \.id)) { first, _ in first }
+        }
     }
 }

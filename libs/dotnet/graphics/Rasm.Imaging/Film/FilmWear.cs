@@ -3,6 +3,8 @@ using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Numerics;
 using Rasm.Editing.Properties;
+using Rasm.Imaging.Effects;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
 using UnitsNet.Units;
@@ -133,4 +135,47 @@ public sealed record FilmWear(Seq<FilmMarks> Marks) {
     private Option<FilmWear> Chosen(Func<FilmPlace, bool> place)
         => Some(this with { Marks = Amount > 0f ? Marks.Filter(marks => place(marks.Place)).Strict() : [] })
             .Filter(static wear => !wear.Marks.IsEmpty || wear.Fading != Vector3.Zero || wear.Unevenness > 0f);
+}
+
+public sealed record FilmDamage(FilmWear Wear, FilmStock Stock, FilmFrame Frame) : IEffect<FilmDamage> {
+    public static FilmDamage Default { get; } = new(FilmWear.Default, FilmStock.Vision2383, FilmFrame.Cinema35 with { Gate = FilmGate.Default });
+    public static FilmDamage GateHair { get; } = Default with { Wear = FilmWear.GateHair };
+    public static FilmDamage Vintage { get; } = Default with { Wear = FilmWear.Vintage };
+    public static FilmDamage Damaged { get; } = Default with { Wear = FilmWear.Damaged };
+
+    public EffectClock Clock { get; init; } = EffectClock.Default;
+
+    private Seq<FilmWear> Worn => Wear.Cons(Frame.Wear).Filter(static wear => wear.OnStrip().IsSome || wear.InGate().IsSome);
+
+    public bool Idle => Frame.Gate.IsNone && Worn.IsEmpty;
+
+    public EffectNeeds Needs => Clock.Needs;
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+        (PixelExtent extent, Point origin) = context.Window.IfNone((context.Extent, default));
+        return from frame in Frame.At(Clock.At(context).Held).Admitted()
+               from wear in Worn.Traverse(static held => held.Admitted()).As()
+               select Some<EffectResult>(context.Encoded(frame.Shown(context.Decoded(input), wear, Stock, extent, origin, context.Stream)));
+    }
+}
+
+public sealed record FilmFlicker(
+    [property: Description("Exposure swing in stops")][property: Usual(0d, 0.5d)] float Depth = 0.03f,
+    [property: Description("Flicker changes per second")] float Rate = 12f,
+    int Seed = 0) : IEffect<FilmFlicker> {
+    private static readonly PixelExtent s_lamp = PixelExtent.Validated(1, 1).ThrowIfFail();
+
+    public static FilmFlicker Default { get; } = new();
+
+    public EffectClock Clock { get; init; } = EffectClock.Default;
+
+    public Octaves Flutter { get; init; } = NoiseBasis.Perlin.Default.Noise.Octaves;
+
+    public bool Idle => Depth is 0f;
+
+    public EffectNeeds Needs => Clock.Needs;
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => Some<EffectResult>(new Picture.Positional(input, new PositionalOperation.FlickerGain(new Picture.Generated(
+            s_lamp, new ProceduralField.FlickerStops(Depth, (float)(Clock.At(context).Held.TotalSeconds * Rate), Flutter, context.Seeded(Seed))))));
 }

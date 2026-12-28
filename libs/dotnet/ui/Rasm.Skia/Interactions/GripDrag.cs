@@ -307,18 +307,12 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
             Some: at => !wraps && rate == previous.Rate ? (previous.Anchor, previous.Offset) : (at, previous.Travel),
             None: () => (press.From, (0d, 0d)));
         return new(press.At, anchor, rate, offset, anchor == press.At ? Vector2.Zero : InputCoordinates.Finite(Drag.Travel.Match(
-            Some: travel => travel switch {
-                Func<Vector2, Vector2> mapped => mapped(press.At - press.From) - mapped(anchor - press.From),
-                float units => Paced(units),
-                null => Vector2.Zero,
-            },
+            Some: travel => travel(Paced(press.At)) - travel(Paced(anchor)),
             None: () => Frame.Delta(anchor, press.At).IfNone(Vector2.Zero))));
 
-        Vector2 Paced(float units)
-            => Frame.Matrix.Inverse.Map(inverse => {
-                Vector2 share = inverse.MapPoint(press.At) - inverse.MapPoint(anchor);
-                return Frame.Plane.Dimensions.Fold(Vector2.Zero, (held, axis) => axis.Along.With(held, axis.Along.Of(share) * Frame.Pixels(axis.Along) * units));
-            }).IfNone(Vector2.Zero);
+        Vector2 Paced(SKPoint at)
+            => Frame.Matrix.Inverse.Map(inverse => (Vector2)(inverse.MapPoint(at) - inverse.MapPoint(press.From))
+                * new Vector2(Frame.Pixels(PhysicalAxis.Horizontal), Frame.Pixels(PhysicalAxis.Vertical))).IfNone(Vector2.Zero);
     }
 
     // --- [SCROLLING]

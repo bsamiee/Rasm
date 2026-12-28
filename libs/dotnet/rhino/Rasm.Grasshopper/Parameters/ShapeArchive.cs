@@ -30,8 +30,6 @@ internal static class ShapeArchive {
 
     private static Format FormatOf(StateShape shape) => s_formats.GetValue(shape, static held => held.Read(new Formatting(held)));
 
-    internal static Seq<string> Identifiers(StateShape.Cases cases) => cases.Variants.Map(static held => held.Identifier).Strict();
-
     private static Option<ITypeAssistant> Assistant(StateShape shape) => shape is StateShape.Value ? Assistant(shape.Type) : None;
 
     private static Option<ITypeAssistant> Assistant(Type type) => Optional(TypeAssistantServer.FindByType(type)).Filter(static assistant => assistant.ZupportsReadWrite);

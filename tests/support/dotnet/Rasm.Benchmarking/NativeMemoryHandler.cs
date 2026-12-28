@@ -60,7 +60,7 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
                 (MemoryMetric.Growth, current - _start.Process - (committed - _start.Committed)),
                 (MemoryMetric.Peak, peak - _start.Process is { } above ? long.Max(0L, above) : null),
                 (MemoryMetric.ResidentPeak, OperatingSystem.IsLinux() ? peak : null),
-            }.Where(static total => total.Bytes.HasValue)
+            }.Where(static total => total.Bytes is not null)
                 .ToImmutableSortedDictionary(static total => total.Metric.Id, static total => (double)total.Bytes.GetValueOrDefault(), StringComparer.Ordinal),
         };
         return unit;

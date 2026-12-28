@@ -8,6 +8,7 @@
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -189,7 +190,7 @@ typedef struct rhino_gumball_drag {
 
 typedef struct rhino_gumball_preview {
     rhino_status (*_Nullable update)(void* _Nullable context, const rhino_gumball_drag* drag);
-    rhino_status (*_Nullable draw)(void* _Nullable context, void* pipeline);
+    rhino_status (*_Nullable draw)(void* _Nullable context, CRhinoDisplayPipeline* pipeline);
     void* _Nullable context;
 } rhino_gumball_preview;
 

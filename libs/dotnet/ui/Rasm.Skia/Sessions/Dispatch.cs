@@ -8,7 +8,7 @@ namespace Rasm.Skia.Sessions;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Dispatch(Seq<HostRequest> Requests, Seq<IO<Unit>> Effects, FrameSchedule Schedule) : Monoid<Dispatch> {
+internal sealed record Dispatch(Seq<HostRequest> Requests, Seq<IO<Unit>> Effects, FrameSchedule Schedule) : Monoid<Dispatch> {
     public static Dispatch Empty { get; } = new([], [], new FrameSchedule.Event());
 
     public bool Taken { get; init; }

@@ -18,9 +18,9 @@
 #include <utility>
 #include <vector>
 
-#include "attachments.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
+#include "hosts.hpp"
 #include "interactions.hpp"
 #include "overlay.hpp"
 #include "rhino/arguments.hpp"

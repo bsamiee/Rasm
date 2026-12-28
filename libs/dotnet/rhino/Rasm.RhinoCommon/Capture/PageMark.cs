@@ -11,11 +11,11 @@ namespace Rasm.RhinoCommon.Capture;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record PageText(string Header = "", string Footer = "");
+public sealed record PageText(Option<FieldText> Header = default, Option<FieldText> Footer = default);
 
 public closed record PageMark {
     public sealed record Text(
-        string Content, (UnitsNet.Length X, UnitsNet.Length Y) Anchor, UnitsNet.Length Height, Rhino.DocObjects.Font Font, Color Fill,
+        FieldText Content, (UnitsNet.Length X, UnitsNet.Length Y) Anchor, UnitsNet.Length Height, Rhino.DocObjects.Font Font, Color Fill,
         TextHorizontalAlignment Horizontal, TextVerticalAlignment Vertical) : PageMark {
         public Option<(Color Color, UnitsNet.Length Width)> Outline { get; init; }
         public double Rotation { get; init; }

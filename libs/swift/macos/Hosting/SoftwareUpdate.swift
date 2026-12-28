@@ -24,7 +24,7 @@ public struct SoftwareUpdate: Service {
         let bundle: Bundle
         let logger: Logger
         let configuration: Configuration
-        private var reopenRequested = false
+        let replacements = AsyncStream<URL>.makeStream(bufferingPolicy: .bufferingNewest(1))
         private var restore: NSApplication.ActivationPolicy?
         private var badge: (update: SUAppcastItem, label: String)?
 
@@ -39,27 +39,26 @@ public struct SoftwareUpdate: Service {
             case let failure?: logger.error("Software update check failed", error: failure)
             case nil: ()
             }
-            let installed = Bundle.main.bundleURL.resolvingSymlinksInPath()
-            let eligible = configuration.reopenReplacedBundleInBackground && error == nil && !reopenRequested && bundle.bundleURL.resolvingSymlinksInPath() == installed
-            switch eligible {
-            case true:
-                reopenRequested = true
-                Task { reopenRequested = await reopenIfReplaced(installed) }
-            case false: ()
+            let installed = error == nil && configuration.reopenReplacedBundleInBackground ? Bundle.main.bundleURL.resolvingSymlinksInPath() : nil
+            switch installed {
+            case let url? where bundle.bundleURL.resolvingSymlinksInPath() == url: replacements.continuation.yield(url)
+            default: break
             }
         }
 
-        private func reopenIfReplaced(_ installed: URL) async -> Bool {
+        func reopenIfReplaced(_ installed: URL) async -> Bool {
             switch await Result(catching: { try await ProcessInstance.current().runsInstalledCode() }) {
-            case .success(true): return false
-            case .success(false):
+            case .success(false) where !Task.isCancelled && !Task.isShuttingDownGracefully:
                 let background = NSWorkspace.OpenConfiguration()
                 background.activates = false
-                do { _ = try await NSWorkspace.shared.openApplication(at: installed, configuration: background) } catch {
+                do {
+                    let opened = try await NSWorkspace.shared.openApplication(at: installed, configuration: background)
+                    return opened.processIdentifier != NSRunningApplication.current.processIdentifier && !opened.isTerminated
+                } catch {
                     logger.error("Installed bundle could not be opened over the running process", error: error)
                     return false
                 }
-                return true
+            case .success: return false
             case .failure(let error):
                 logger.notice("Running code could not be checked against the installed bundle, so the bundle is not reopened", error: error)
                 return false
@@ -138,7 +137,12 @@ public struct SoftwareUpdate: Service {
         }
         configure(updater)
         let eligible = configuration.startsWithoutFeed || updater.feedURL != nil ? updater : nil
-        do throws(HostingError) { _ = try HostingError.catching(at: bundle.bundleURL) { try eligible?.start() } } catch { logger.error("Software update service could not start", error: error) }
+        do throws(HostingError) {
+            _ = try HostingError.catching(at: bundle.bundleURL) { try eligible?.start() }
+            let replacements = eligible != nil && configuration.reopenReplacedBundleInBackground ? delegate.replacements.stream : nil
+            _ = await replacements?.cancelOnGracefulShutdown().first { @Sendable installed in await delegate.reopenIfReplaced(installed) }
+        } catch { logger.error("Software update service could not start", error: error) }
+        delegate.replacements.continuation.finish()
         try await HostingError.catching { try await gracefulShutdown() }
     }
 }

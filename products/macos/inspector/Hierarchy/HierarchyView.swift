@@ -28,6 +28,7 @@ struct HierarchyView: View {
     let inspection: Inspection
     @Binding var treeQuery: String
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.scenePhase) private var phase
     @FocusState private var searchFocused: Bool
     @AccessibilityFocusState(for: .voiceOver) private var spokenRow: Inspection.Row.ID?
 
@@ -48,7 +49,7 @@ struct HierarchyView: View {
                     let process = inspection.host ?? inspection.root?.element.process
                     Text(inspection.application?.displayName ?? process.map { "PID \($0.pid)" } ?? "System scope").font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader)
                     let count = inspection.outline.rows.count
-                    Text("\(count) loaded").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Text("\(count) loaded · Limit \(HierarchyCapture.rowLimit)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Reload Branch", systemImage: "arrow.clockwise", action: inspection.reload).labelStyle(.iconOnly).help("Capture this branch again").disabled(!inspection.canReload)
@@ -116,7 +117,18 @@ struct HierarchyView: View {
                 case let id?: scroll.scrollTo(id)
                 case nil: return
                 }
-            }.onKeyPress(keys: [.leftArrow, .rightArrow], phases: .down, action: navigate).accessibilityLabel("Accessibility hierarchy")
+            }.task(id: inspection.directedSelection) { [token = inspection.directedSelection] in
+                switch (token, inspection.selected) {
+                case (let token?, let id?) where token == inspection.selection:
+                    scroll.scrollTo(id)
+                    await Task.yield()
+                    switch inspection.takeDirection(token) {
+                    case let target?: spokenRow = target
+                    case nil: break
+                    }
+                default: break
+                }
+            }.onChange(of: query) { inspection.endHover() }.onKeyPress(keys: [.leftArrow, .rightArrow], phases: .down, action: navigate).accessibilityLabel("Accessibility hierarchy")
         }
     }
 
@@ -132,12 +144,14 @@ struct HierarchyView: View {
             default: nil
             }
         let link: String? =
-            switch entry.item.isLink {
-            case true: "Link to ancestor"
-            case false: nil
+            switch entry.item.id.last?.relationship {
+            case .focusedUIElement?: "Focus result"
+            case _ where entry.item.isLink: "Link to ancestor"
+            default: nil
             }
         let metadata = [link, labels?.summary].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")
-        let tooltip = [entry.item.location, labels?.heading, metadata].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: "\n")
+        let receiver = entry.item.element.process.map { "Receiver PID \($0.pid)" }
+        let tooltip = [entry.item.location, receiver, labels?.heading, metadata].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: "\n")
         let level = entry.depth + 1
         let disclosureState =
             switch (entry.isBranch, opened) {
@@ -165,22 +179,16 @@ struct HierarchyView: View {
             case let page? where page.hasMore && opened && query.isEmpty:
                 let help =
                     switch inspection.limitReached {
-                    case true: "The loaded hierarchy reached its size limit"
+                    case true: "Hierarchy full. Open a branch as the root in Details to continue."
                     case false: "Load the next child page"
                     }
-                Button("Load Next Page", systemImage: "arrow.down.circle") { inspection.more(entry.id) }.buttonStyle(.borderless).labelStyle(.iconOnly).disabled(
+                Button("Load Next Page", systemImage: "arrow.down.circle") { inspection.more(entry.id, from: page.next) }.buttonStyle(.borderless).labelStyle(.iconOnly).disabled(
                     inspection.busy || removed || inspection.limitReached
                 ).help(help)
             default: EmptyView()
             }
-        }.padding(.leading, min(CGFloat(entry.depth) * 14, 84)).padding(.vertical, 2).contentShape(.rect).help(tooltip)
-            .accessibilityElement(children: .contain).accessibilityLabel(spoken).accessibilityValue(disclosureState).accessibilityFocused($spokenRow, equals: entry.id)
-            .task(id: inspection.directedSelection) { [id = entry.id] in
-                switch (inspection.directedSelection, inspection.selected) {
-                case (inspection.selection?, id?) where !Task.isCancelled: spokenRow = id
-                default: return
-                }
-            }
+        }.padding(.leading, min(CGFloat(entry.depth) * 14, 84)).padding(.vertical, 2).contentShape(.rect).help(tooltip).accessibilityElement(children: .contain).accessibilityLabel(spoken)
+            .accessibilityValue(disclosureState).accessibilityFocused($spokenRow, equals: entry.id).onHoverIntent(isPaused: phase != .active) { inside in inspection.hover(entry.id, inside: inside) }
     }
 
     @ViewBuilder private func disclosure(_ entry: Outline<Inspection.Row>.Row, opened: Bool, canExpand: Bool) -> some View {
@@ -188,7 +196,7 @@ struct HierarchyView: View {
         case (let ancestor?, _):
             Button {
                 treeQuery = ""
-                inspection.select(ancestor, directed: true)
+                inspection.direct(ancestor)
             } label: {
                 Image(systemName: "arrow.turn.up.left").font(.caption2).foregroundStyle(.secondary).frame(width: 16, height: 18)
             }.buttonStyle(.plain).accessibilityLabel("Go to ancestor")
@@ -202,7 +210,7 @@ struct HierarchyView: View {
                 inspection.toggle(entry.id)
             } label: {
                 Image(systemName: symbol).font(.caption2.weight(.bold)).foregroundStyle(.secondary).frame(width: 16, height: 18)
-            }.buttonStyle(.plain).disabled(inspection.busy || !query.isEmpty).accessibilityLabel(label)
+            }.buttonStyle(.plain).disabled(inspection.busy || !query.isEmpty || !opened && inspection.limitReached && entry.item.capture?.page == nil).accessibilityLabel(label)
         default: Color.clear.frame(width: 16, height: 18).accessibilityHidden(true)
         }
     }

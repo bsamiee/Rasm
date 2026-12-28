@@ -1,20 +1,21 @@
-"""Logs and spans of one package inside a process another program owns."""
+"""Logs and spans of one package inside a process another program owns, and the resource any signal of a service states."""
 
 from collections import deque
 from collections.abc import Callable, Generator
 from contextlib import closing, contextmanager, ExitStack
+from functools import cache
+from importlib.metadata import entry_points
 import os
 from pathlib import Path
 from threading import Lock
 from typing import override, TextIO
 
 from opentelemetry.sdk.environment_variables import OTEL_BSP_MAX_QUEUE_SIZE
+from opentelemetry.sdk.resources import get_aggregated_resources, Resource, SERVICE_NAME, SERVICE_VERSION
 from opentelemetry.sdk.trace import ReadableSpan, SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 
-from rasm.telemetry.exceptions import unhandled
-from rasm.telemetry.logs import leveled, logger
-from rasm.telemetry.resources import service_resource
+from rasm.telemetry.logs import leveled, logger, unhandled
 from rasm.telemetry.settings import LogSettings
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -69,6 +70,21 @@ class _WaitingSpans(SpanProcessor):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def service_resource(service: str, version: str, /) -> Resource:
+    """Returns the resource of a service's signals, detected once per process.
+
+    The name and version given win over `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`.
+    Other attributes of those variables, and of the detectors `OTEL_EXPERIMENTAL_RESOURCE_DETECTORS` names, win over what the SDK's own detectors read.
+    """
+    return _detected(os.getpid(), service, version)
+
+
+@cache
+def _detected(_pid: int, service: str, version: str, /) -> Resource:
+    detectors = tuple(point.load()() for point in entry_points(group="opentelemetry_resource_detector") if point.name in {"host", "os", "process"})
+    return get_aggregated_resources(detectors, Resource.get_empty()).merge(Resource.create({SERVICE_NAME: service, SERVICE_VERSION: version}))
+
+
 @contextmanager
 def instrument_package(
     package: str,
@@ -108,7 +124,7 @@ def instrument_package(
         stack.callback(provider.shutdown)
         if exporter is not None:
             provider.add_span_processor(_WaitingSpans(exporter, export_allowed))
-        stack.enter_context(leveled({name: level for name, level in chosen.levels(package).items() if name == package or name.startswith(f"{package}.")}))
+        stack.enter_context(leveled({name: level for name, level in chosen.levels(package).items() if f"{name}.".startswith(f"{package}.")}))
         stack.callback(log.removeHandler, handler)
         log.addHandler(handler)
         stack.enter_context(unhandled(log, package))

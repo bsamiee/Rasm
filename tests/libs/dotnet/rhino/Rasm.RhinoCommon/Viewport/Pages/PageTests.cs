@@ -1,6 +1,5 @@
 using System.Drawing;
-using Rasm.Drafting.Linework;
-using Rasm.Drafting.Scales;
+using Rasm.Drafting;
 using Rasm.Drafting.Sheets;
 using Rasm.RhinoCommon.Capture;
 using Rasm.RhinoCommon.Documents;
@@ -9,9 +8,9 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.RhinoCommon.Viewport.Pages;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Viewport.Pages;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
@@ -33,11 +32,11 @@ public sealed class PageTests(Fixtures fixtures) {
         (int framed, Fin<Unit> refused, string[] pages, double width, int blocks) = await RhinoHost.RunAsync((
             from adjusted in Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: false, LengthUnit.Millimeters, scale: false))
             from page in use(IO.lift(() => doc.Views.AddPageView(nameof(PageTests), 297d, 210d, setActive: false)), static held => held.Close())
-            from frame in IO.lift(() => new FrameStyle(LineGroup.Group050, doc.Layers.CurrentLayer.Id, doc.DimStyles.Current.Id))
+            from frame in IO.lift(() => new FrameStyle(doc.Layers.CurrentLayer.Id, doc.DimStyles.Current.Id))
             from counted in IO.lift(static () => Atom(0))
             from outcome in Commits.Commit(doc, "Outer", Seq(nameof(PageTests), "Added").IterM(name =>
                     IO.lift(LayoutName.Validated(name)).Bind(valid => Layouts.Ensure(doc, new LayoutSource.Created(
-                        new LayoutSheet(valid, SheetSize.Standard.A3.Sheet(SheetOrientation.Landscape), None, Some(frame), None)))).Map(static _ => unit))
+                        new LayoutSheet(valid, new Sheet(SheetSize.Standard.A3, SheetOrientation.Landscape), None, Some(frame), None)))).Map(static _ => unit))
                 >> IO.lift(() => ignore(counted.Swap(_ => doc.InstanceDefinitions.ActiveCount)))
                 >> IO.fail<Unit>(Errors.Closed)).Try().Run().As()
             select (counted.Value, outcome, doc.Views.GetPageViews().Select(static view => view.PageName).ToArray(), page.PageWidth, doc.InstanceDefinitions.ActiveCount))

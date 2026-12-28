@@ -1,8 +1,8 @@
 import { extname, join, resolve } from 'node:path';
+import { cloneFile } from '@rasm/files/clone-file';
 import { install } from '@rasm/nx/delivery/install';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { cloneFile } from '@rasm/process/clone-file.node';
 import { runProcess } from '@rasm/process/run';
 import { Cause, Effect, FileSystem, PathFilter, Schema } from 'effect';
 import { findPlugInFolder } from '#/find-plug-in-folder';

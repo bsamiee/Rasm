@@ -12,7 +12,6 @@
 #include <utility>
 #include <vector>
 
-#include "engine.hpp"
 #include "leases.hpp"
 #include "pieces.hpp"
 #include "rhino/errors.hpp"

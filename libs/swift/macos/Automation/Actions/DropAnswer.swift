@@ -48,11 +48,12 @@ enum DropAnswer: Equatable, Sendable {
         case (_, .failure), (.silent, _), (.open, _): confirmed
         case (.refusing, .success), (.settled(accepted: false), .success): .failure(.dropRefused)
         case (.settled(accepted: true), .success(let outcome)) where [.unanswered, .posted, .delivered].contains(outcome.proof):
-            .success(outcome.with { accepted in
-                accepted.proof = .accepted
-                accepted.tried.removeAll { $0.failure == .noChangeSeen }
-                accepted.observationFailure = AutomationError(accepted.observationFailure?.errors.filter { $0 != .noChangeSeen } ?? [])
-            })
+            .success(
+                outcome.with { accepted in
+                    accepted.proof = .accepted
+                    accepted.tried.removeAll { $0.failure == .noChangeSeen }
+                    accepted.observationFailure = AutomationError(accepted.observationFailure?.errors.filter { $0 != .noChangeSeen } ?? [])
+                })
         case (.settled(accepted: true), .success): confirmed
         }
     }

@@ -8,6 +8,7 @@ internal import Foundation
 public import IdentifiedCollections
 internal import MacOSSPI
 internal import MemberwiseInit
+internal import Processes
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -77,17 +78,17 @@ public struct WindowHit: Hashable, Sendable {
 @MemberwiseInit(.public) public struct WindowRecord: Hashable, Sendable, Identifiable {
     public struct Metadata: Hashable, Sendable {
         public let ownerName: String?
-        public let backingStore: CGWindowBackingType
+        public let backingStore: CGWindowBackingType?
         public let sharingState: CGWindowSharingType?
-        public let memoryUsage: UInt64
+        public let memoryUsage: UInt64?
         public let isInVideoMemory: Bool?
         public let isOnscreen: Bool?
 
-        fileprivate init(_ window: [String: Any]) throws(WindowServerError) {
+        fileprivate init(_ window: [String: Any]) {
             ownerName = window[kCGWindowOwnerName as String] as? String
-            backingStore = try WindowRecord.required(kCGWindowStoreType, (window[kCGWindowStoreType as String] as? UInt32).flatMap(CGWindowBackingType.init(rawValue:)))
+            backingStore = (window[kCGWindowStoreType as String] as? UInt32).flatMap(CGWindowBackingType.init(rawValue:))
             sharingState = (window[kCGWindowSharingState as String] as? UInt32).flatMap(CGWindowSharingType.init(rawValue:))
-            memoryUsage = try WindowRecord.required(kCGWindowMemoryUsage, window[kCGWindowMemoryUsage as String] as? UInt64)
+            memoryUsage = window[kCGWindowMemoryUsage as String] as? UInt64
             isInVideoMemory = window[kCGWindowBackingLocationVideoMemory as String] as? Bool
             isOnscreen = window[kCGWindowIsOnscreen as String] as? Bool
         }
@@ -135,7 +136,7 @@ public struct WindowHit: Hashable, Sendable {
 
     public var isSticky: Bool? { observedTags.map { !$0.isDisjoint(with: [.sticky, .superSticky]) } }
 
-    public var acceptsPointerInput: Bool { isOrderedIn && alpha > 0 && tags.isDisjoint(with: [.hidden, .minimized, .ignoreEvents]) }
+    public var acceptsPointerInput: Bool { isOrderedIn && alpha > 0 && observedTags?.isDisjoint(with: [.hidden, .minimized, .ignoreEvents]) == true }
 
     package func sameOwner(as current: Self) -> Bool { id == current.id && current.isOwned(by: ownerPID, connection: ownerConnection) }
 
@@ -153,7 +154,7 @@ extension WindowRecord {
             alpha: try Self.required(kCGWindowAlpha, window[kCGWindowAlpha as String] as? Float, (0...1).contains), isOrderedIn: window[kCGWindowIsOnscreen as String] as? Bool == true)
         hasPrivateMetadata = false
         hasParentInformation = false
-        metadata = fields.read(.metadata, try? Metadata(window))
+        metadata = fields.read(.metadata, Metadata(window))
     }
 
     private static func required<Value>(_ key: CFString, _ value: Value?, _ accepts: (Value) -> Bool = { _ in true }) throws(WindowServerError) -> Value {
@@ -238,8 +239,9 @@ extension WindowRecord {
 
     public func matches(_ record: WindowRecord, processName: String? = nil) -> Bool {
         allowedLevels.contains(record.level) && !excludedPIDs.contains(record.ownerPID) && processName.map(excludedProcessNames.contains) != true && record.alpha >= minimumAlpha
-            && record.bounds.width >= minSize.width && record.bounds.height >= minSize.height && record.tags.isDisjoint(with: excludedTags)
-            && (anyOfTags.isEmpty || (record.hasPrivateMetadata && !record.tags.isDisjoint(with: anyOfTags))) && (!excludeChildren || (record.hasParentInformation && record.parentID == nil))
+            && record.bounds.width >= minSize.width && record.bounds.height >= minSize.height && (record.hasPrivateMetadata || excludedTags.isEmpty && anyOfTags.isEmpty)
+            && record.tags.isDisjoint(with: excludedTags) && (anyOfTags.isEmpty || !record.tags.isDisjoint(with: anyOfTags))
+            && (!excludeChildren || (record.hasParentInformation && record.parentID == nil))
     }
 }
 
@@ -255,6 +257,8 @@ extension OptionSet where Element == Self {
         }
     }
 }
+
+extension Sequence where Element == WindowRecord { var ownerProcesses: [pid_t: ProcessInstance] { Set(map(\.ownerPID)).keyed(by: \.self).compactMapValues { try? ProcessInstance(of: $0) } } }
 
 extension ServerConnection {
     public static var stackedWindowIDs: [CGWindowID] { ServerTransport.windowIDs(.onscreen) ?? [] }
@@ -314,8 +318,9 @@ extension ServerConnection {
         let hit = hit(at: point)
         let record = try hit.flatMap { result throws(WindowServerError) in try window(id: result.id) }
         return switch (hit, record) {
-        case (let hit?, let record?) where hit.ownerConnection == 0 || record.ownerConnection == 0 || hit.ownerConnection == record.ownerConnection: record
-        default: try windows(.onscreen, reading: []).first { record in record.bounds.contains(point) && record.acceptsPointerInput }
+        case (let hit?, let record?) where hit.ownerConnection == 0 || hit.ownerConnection == record.ownerConnection: record
+        case (.some, _): nil
+        case (nil, _): try windows(.onscreen, reading: []).first { record in record.bounds.contains(point) && record.acceptsPointerInput }
         }
     }
 
@@ -325,9 +330,7 @@ extension ServerConnection {
     }
 
     @MainActor public func window(at point: CGPoint, below id: CGWindowID) throws(WindowServerError) -> WindowRecord? {
-        let hit = Self.appKitWindowNumber(at: point, belowWindowNumber: Int(id)).flatMap { CGWindowID(exactly: $0) }
-        let windows = try windows(id == kCGNullWindowID ? .onscreen : .below(id))
-        return hit.flatMap { windows[id: $0] }.flatMap { window in window.bounds.contains(point) && window.acceptsPointerInput ? window : nil }
+        try windows(id == kCGNullWindowID ? .onscreen : .below(id)).first { record in record.bounds.contains(point) && record.acceptsPointerInput }
     }
 
     public func hit(at point: CGPoint) -> WindowHit? { try? withQueryConnection { queryID in transport.windowAt(point, queryID) } }
@@ -363,8 +366,8 @@ extension ServerTransport {
         let requiresTitle = fields.contains(.title) && (unsafe SLSWindowIteratorCopyTitle == nil)
         let unresolved = ids.filter { fields.contains(.metadata) || requiresTitle || observed[$0] == nil }
         let copied = publicWindows(.ids(unresolved), reading: fields)
-        switch (native, copied) {
-        case (nil, nil): return nil
+        switch copied {
+        case nil where observed.isEmpty: return nil
         default:
             let descriptions = (copied ?? []).keyed(by: \.id) { _, first, _ in first }
             return ids.compactMap { id in observed[id]?.supplementing(descriptions[id]) ?? descriptions[id] }
@@ -422,7 +425,10 @@ extension ServerTransport {
             }
         default: descriptions = selection.quartz().flatMap { options, reference in CGWindowListCopyWindowInfo(options, reference) }
         }
-        return (descriptions as? [[String: Any]])?.compactMap { try? WindowRecord(quartz: $0, reading: fields) }
+        return (descriptions as? [[String: Any]]).flatMap { rows in
+            let records = rows.compactMap { try? WindowRecord(quartz: $0, reading: fields) }
+            return records.isEmpty && !rows.isEmpty ? nil : records
+        }
     }
 
     static func window(at point: CGPoint, on connectionID: Int32) -> WindowHit? {
