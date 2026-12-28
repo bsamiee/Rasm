@@ -40,11 +40,11 @@ from rasm.render.execution.preflight import file_audit, Preflight, preflight, te
 from rasm.render.execution.renderers import NativeRenderer, Renderer
 from rasm.render.files.controls import FileOutputs
 from rasm.render.paths.templates import OutputPath, ScenePaths
+from rasm.render.queues.jobs import prepared
 from rasm.render.queues.plans import Dispatch, JobScope, Plan, PLAN_DECODER, ranged, scene_of, usual_frames
 from rasm.render.queues.preferences import Queued, QueuePreferences
 from rasm.render.queues.progress import no_trailing, Observed, PrepareArguments, QUEUES
 from rasm.render.queues.queue import Dispatcher
-from rasm.render.queues.snapshots import prepared
 from rasm.render.queues.temporal import Temporal
 from rasm.render.queues.worker import commanded, worked
 from rasm.render.resolution.controls import FrameSize
