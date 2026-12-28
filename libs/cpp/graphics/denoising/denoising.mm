@@ -47,6 +47,7 @@ using graphics::scheduling::drained;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
 using graphics::scheduling::filled;
+using graphics::scheduling::grants;
 using graphics::scheduling::reported;
 using graphics::scheduling::required;
 using graphics::scheduling::stopped;
@@ -266,8 +267,6 @@ auto laid(const Plane& plane, MTLSize extent) -> std::expected<id<MTLTexture>, F
     descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
     return required([plane.buffer newTextureWithDescriptor:descriptor offset:plane.offset bytesPerRow:plane.row], nil, "Metal laid no texture over the memory of the denoiser");
 }
-
-auto grants(id<MTLTexture> texture, MTLTextureUsage usage) -> bool { return texture.usage == MTLTextureUsageUnknown || (texture.usage & usage) == usage; }
 
 // --- [OPEN_IMAGE_DENOISE]
 
