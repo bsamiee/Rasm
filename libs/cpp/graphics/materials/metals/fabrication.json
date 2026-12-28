@@ -416,7 +416,7 @@
             "reach": 0.06
         },
         "gas_tungsten_arc": {
-            "synonyms": ["TIG weld", "TIG welded", "weld tinted", "TIG welded stainless", "weld tinted stainless"],
+            "synonyms": ["TIG weld", "TIG welded", "weld tinted", "TIG welded stainless", "weld tinted stainless", "heat-affected stainless"],
             "crown": "flat_crown",
             "ripple": "low_scallop",
             "tint": { "base": "steel_weld", "growth": { "heat": { "reach": 0.0045 }, "hold": 3.0 } },

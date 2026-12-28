@@ -26,7 +26,7 @@
         "fresh_cut": { "tool": { "share": 1.0 }, "roughness": 0.17, "mottle": 0.1, "mottle_size": 0.02, "haze": 0.1, "haze_spread": 0.3 },
         "roll_ground": {
             "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
-            "synonyms": ["mill finish", "cold rolled", "rolled", "mild steel", "cold-rolled steel", "bare steel plate", "sheet"],
+            "synonyms": ["mill finish", "cold rolled", "rolled", "mild steel", "cold-rolled steel", "bare steel plate", "sheet", "plate"],
             "waves": ["sheet", "buffed"],
             "tool": { "grit": { "grooves": "roll", "abundance": 2.0, "unevenness": 0.1698, "pad": 0.03, "lap": 0.4, "grades": 3 }, "lay": { "repeat": 1.6 }, "share": 1.0, "bridging": 0.05 },
             "dents": [{ "name": "pits", "share": 0.0006, "size": 0.0011, "least": 0.25, "depth": -0.003, "spread": 0.8, "easing": 1.0 }],
@@ -58,7 +58,7 @@
             "seed": 301
         },
         "buff": {
-            "synonyms": ["buffed", "bright polish"],
+            "synonyms": ["buffed", "bright polish", "chased"],
             "source": "BSSA, Specifying finishes for stainless steel flat products: 2P bright polished, Ra below 0.1 um",
             "waves": ["buffed"],
             "tool": { "grit": { "grooves": "sleeks", "pad": 1.0, "grades": 1 }, "share": 1.0, "removal": 4e-6, "bridging": 0.003 },
@@ -329,7 +329,7 @@
         "anodic_red": { "family": "metals", "synonyms": ["red anodized", "red anodizing", "red anodized aluminum"], "coats": ["anodic_red"] },
         "anodic_gold": { "family": "metals", "synonyms": ["gold anodized", "champagne anodizing", "gold anodized aluminum"], "coats": ["anodic_gold"] },
         "white_enamel": { "family": "metals", "synonyms": ["enameled", "porcelain enamel", "vitreous enamel", "enameled steel"], "coats": ["white_enamel"] },
-        "mill_scale": { "family": "metals", "synonyms": ["hot rolled", "black iron", "hot-rolled steel", "ground mill scale"], "coats": ["mill_scale"] },
+        "mill_scale": { "family": "metals", "synonyms": ["hot rolled", "black iron", "hot-rolled steel", "ground mill scale", "hot-rolled steel plate"], "coats": ["mill_scale"] },
         "forge_scale": { "family": "metals", "synonyms": ["forged", "hand-forged", "wrought", "forged steel", "wrought steel", "hand-forged iron"], "coats": ["forge_scale"] },
         "chipped_red": { "family": "metals", "synonyms": ["scratched red enamel", "chipped red paint", "red enameled steel"], "coats": ["chipped_red"] },
         "plate_blue": { "family": "metals", "synonyms": ["blue plate", "scuffed blue plate", "blue-painted steel"], "coats": ["plate_blue"] }

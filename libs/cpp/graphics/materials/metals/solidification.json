@@ -5,7 +5,7 @@
         "wrought": { "base": "annealed", "habit": { "size": 8e-5 }, "growth": { "seed": 2 }, "twinning": 0.0 },
         "cast": { "base": "wrought", "habit": { "size": 0.0012, "spread": 0.45, "raggedness": 0.3 }, "growth": { "seed": 3 }, "slope": 0.005 },
         "dendritic": { "base": "cast", "habit": { "arms": 4.0, "lag": 1.1, "branching": 0.12 }, "growth": { "seed": 7 }, "slope": 0.1 },
-        "plated": { "base": "wrought", "habit": { "size": 1e-6, "spread": 0.3, "nucleation": 0.0, "raggedness": 0.0 }, "growth": { "seed": 4 }, "slope": 0.02 },
+        "plated": { "title": "Electroplated crystals", "base": "wrought", "habit": { "size": 1e-6, "spread": 0.3, "nucleation": 0.0, "raggedness": 0.0 }, "growth": { "seed": 4 }, "slope": 0.02 },
         "coarse": { "base": "cast", "habit": { "size": 0.008, "raggedness": 0.2 }, "growth": { "seed": 5 } },
         "pickled": {
             "source": "Waterworth, Huddersfield 2006, eprints.hud.ac.uk/385: grains of 9.1 um (4.5 to 12.3) and grooves 0.7 um wide (0.4 to 1.0) on 2B stainless. Depth as a V from their void volume of 0.049 um3/um2",

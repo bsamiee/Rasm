@@ -1,7 +1,7 @@
 {
     "chains": {
         "satin_finish": {
-            "synonyms": ["No. 4 finish", "2J finish", "brushed finish", "satin", "brushed", "belt-ground", "brushed stainless", "No. 4 stainless", "belt-ground billet", "blade before the etch", "satin steel"],
+            "synonyms": ["No. 4 finish", "2J finish", "brushed finish", "satin", "brushed", "belt-ground", "brushed stainless", "No. 4 stainless", "belt-ground billet", "blade before the etch", "satin steel", "ground steel"],
             "source": "BSSA, 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.5",
             "width": 0.2,
             "stages": [
@@ -122,7 +122,7 @@
             ]
         },
         "guilloche_finish": {
-            "synonyms": ["guilloche", "engine turning", "engine-turned"],
+            "synonyms": ["guilloche", "engine turning", "engine-turned", "engraved silver", "engine-turned silver"],
             "width": 0.2,
             "stages": [
                 { "stage": "material_metal_finish", "base": "buff", "tool": { "removal": 5e-6, "bridging": 0.1 }, "name": "lap" },
@@ -162,6 +162,22 @@
                 { "stage": "material_raised_seam", "base": "flash", "spacing": 0.24, "center": [-0.0195, 0.0461], "direction": 0.4, "seed": 34 },
                 { "chain": "sand_cast_skin" },
                 { "stage": "material_metal_finish", "base": "belt_80", "tool": { "lay": { "direction": 1.1 }, "removal": 2e-5, "bridging": 0.05 }, "name": "grind" }
+            ]
+        },
+        "plated_finish": { "synonyms": ["plated", "bright plate", "plated steel"], "source": "A bright plate takes the polish of the metal under it, and is handled", "width": 0.2, "stages": [{ "stage": "material_metal_finish", "base": "mirror_polish" }, { "chain": "handling_marks" }] },
+        "plated_chromium": { "synonyms": ["chrome plate", "chromium plate", "chrome plated steel"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "chromium" }, { "chain": "plated_finish" }] },
+        "plated_nickel": { "synonyms": ["nickel plate"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "nickel" }, { "chain": "plated_finish" }] },
+        "plated_gold": { "synonyms": ["gold plate"], "width": 0.05, "stages": [{ "stage": "material_alloy", "base": "gold" }, { "chain": "plated_finish" }] },
+        "plated_silver": { "synonyms": ["silver plate"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "silver" }, { "chain": "plated_finish" }] },
+        "plated_rhodium": { "synonyms": ["rhodium plate", "white gold plate"], "width": 0.05, "stages": [{ "stage": "material_alloy", "base": "rhodium" }, { "chain": "plated_finish" }] },
+        "platinum_ring": { "width": 0.05, "stages": [{ "stage": "material_alloy", "base": "platinum" }, { "chain": "plated_finish" }] },
+        "rubbed_patina": {
+            "synonyms": ["handled bronze", "rubbed bronze", "touched bronze statue"],
+            "source": "A patina of 45 years in town, rubbed bright by hands wherever they reach. How far is an estimate",
+            "width": 0.3,
+            "stages": [
+                { "stage": "material_corrosion", "base": "aged_bronze" },
+                { "stage": "material_abrasion", "base": "handled", "years": 45.0 }
             ]
         },
         "handling_marks": {
@@ -453,7 +469,7 @@
             ]
         },
         "galvanized_steel": {
-            "synonyms": ["hot-dip galvanized steel", "spangled zinc", "GI sheet"],
+            "synonyms": ["hot-dip galvanized steel", "spangled zinc", "GI sheet", "galvanized steel plate"],
             "width": 0.3,
             "stages": [
                 { "stage": "material_alloy", "base": "zinc" },
