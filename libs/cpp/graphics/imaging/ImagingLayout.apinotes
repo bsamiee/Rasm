@@ -112,6 +112,8 @@ Globals:
     - { Name: film_gauge_standard8, SwiftName: Film_gauge.standard8 }
     - { Name: film_gauge_still35, SwiftName: Film_gauge.still35 }
     - { Name: film_gauge_medium645, SwiftName: Film_gauge.medium645 }
+    - { Name: imaging_film_burn_stuck_frame, SwiftName: Imaging_film_burn.stuckFrame }
+    - { Name: imaging_film_burn_cleared_emulsion, SwiftName: Imaging_film_burn.clearedEmulsion }
     - { Name: film_damage_print, SwiftName: Film_damage.print }
     - { Name: film_damage_aged, SwiftName: Film_damage.aged }
     - { Name: film_gate_camera, SwiftName: Film_gate.camera }
@@ -365,6 +367,7 @@ Functions:
     - { Name: imaging_film_gauge_covering, SwiftName: 'Film_gauge.covering(self:picture:)' }
     - { Name: imaging_film_stood, SwiftName: 'imaging_film_stop.stood(self:at:)' }
     - { Name: imaging_film_crawled, SwiftName: 'imaging_film_stop.crawled(self:at:)' }
+    - { Name: imaging_film_burning_shown, SwiftName: 'Imaging_film_burn.burning(self:stop:gauge:width:height:at:)' }
     - { Name: imaging_film_draws, SwiftName: 'Film_frame.draws(self:stream:)' }
     - { Name: imaging_film_drift, SwiftName: 'Film_frame.drift(self:stream:pace:)' }
     - { Name: imaging_film_frame_printed, SwiftName: 'Film_frame.printed(self:on:enlargement:)' }

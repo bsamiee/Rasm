@@ -44,7 +44,7 @@ struct Shot {
     Imaging_film_burning burning;
 
     explicit Shot(const Imaging_film_burn& burn, const Film_gauge& gauge = film_gauge_super8)
-        : burning{.seconds = 0.0, .before = 0.0, .burn = burn, .stop = {}, .frame = film_frame_shown(gauge, width, height, 0.0), .stopped = 0} {}
+        : burning{imaging_film_burning_shown(burn, {}, gauge, width, height, 0.0)} {}
 
     auto place(std::size_t texel) const -> Place {
         const auto across = static_cast<double>(texel % width) + 0.5 - 0.5 * width;
