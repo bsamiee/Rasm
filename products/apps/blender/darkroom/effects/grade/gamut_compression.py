@@ -34,7 +34,7 @@ HALF: Final = float(numpy.finfo(numpy.float16).max)
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Method(StrEnum):
+class CompressionLimits(StrEnum):
     """Where the limits of the compression come from."""
 
     REFERENCE = auto()
@@ -51,7 +51,7 @@ class Boundary(msgspec.Struct, frozen=True, kw_only=True):
 class GamutCompression(CompositorRecord, frozen=True, kw_only=True):
     """Pulls colors too saturated for a gamut back inside it, so neon light and lasers keep their shading."""
 
-    mode: Annotated[Input[Method], msgspec.Meta(description="ACES Reference Gamut Compression, or the limits set below")] = Method.REFERENCE
+    mode: Annotated[Input[CompressionLimits], msgspec.Meta(description="ACES Reference Gamut Compression, or the limits set below")] = CompressionLimits.REFERENCE
     power: Annotated[Input[float], msgspec.Meta(ge=1.0, le=HALF, description="How sharply the compression sets in", extra={"usual": (1.0, 2.5)})] = REFERENCE_POWER
     space: Annotated[ColorspaceName, Fixed] = PyOpenColorIO.ROLE_SCENE_LINEAR
     cyan: Boundary = Boundary(limit=CYAN_LIMIT, threshold=CYAN_THRESHOLD)
@@ -73,7 +73,7 @@ class GamutCompression(CompositorRecord, frozen=True, kw_only=True):
         return (
             reference(inputs.config, self.space)
             .bind(lambda transform: transform_nodes("reference", "Reference Gamut Compression", inputs.config, transform, inputs.color))
-            .map(lambda expr: menu_switch(self.mode, {MenuItem.of(Method.REFERENCE): expr, MenuItem.of(Method.CUSTOM): custom}))
+            .map(lambda expr: menu_switch(self.mode, {MenuItem.of(CompressionLimits.REFERENCE): expr, MenuItem.of(CompressionLimits.CUSTOM): custom}))
         )
 
 
@@ -99,4 +99,4 @@ gamut_compression: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["gamut_compression"]
+__all__ = ["CompressionLimits", "GamutCompression", "gamut_compression"]

@@ -68,4 +68,4 @@ primary_grade: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PrimaryGrade", "primary_grade"]
+__all__ = ["PrimaryGrade", "Style", "primary_grade"]

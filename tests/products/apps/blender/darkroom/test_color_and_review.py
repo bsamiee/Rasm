@@ -26,7 +26,7 @@ from rasm.datablocks.operators import call_operator
 from rasm.editors.drawing.overlays import RedrawSignal
 from rasm.editors.screens.areas import AreaQuery
 from rasm.editors.theme import Metrics
-from rasm.image_data.color.management import display_view
+from rasm.image_data.color.management import display_view, working_space
 from rasm.rasters.color.calibration import Calibration
 from rasm.rasters.color.charts import PublishedChart
 from rasm.rasters.color.colorimetry import Rgb
@@ -184,6 +184,31 @@ def test_tone_response_derives_log_window_renders_curve_and_handles_raw_config(
     monkeypatch.undo()
     settled(offered.removed(addon, camera_scene, neutral_entry.name))
     assert settled(response_row.fed(signal, editors, addon, bpy.context)) == ()
+
+
+def test_saved_look_returns_every_effect_and_shows_other_programs_the_same_picture(
+    extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config, tmp_path: Path
+) -> None:
+    """One file gives an emptied scene its effects back, and as a table takes scene light to the picture this scene shows. It names the grain it cannot hold."""
+    look_files, path = extension.module("color.looks").look_files, tmp_path / "dusk.clf"
+    exposed = place_effect(camera_scene, extension.module("effects.grade.exposure").exposure, values={"stops": 1.0})
+    toned = place_effect(camera_scene, extension.module("effects.grade.tonal_zones").tonal_zones, values={"contrast": 1.2})
+    place_effect(camera_scene, extension.module("effects.grade.film_grain").film_grain, values={"strength": 0.05})
+    assert settled(look_files.write(addon, camera_scene, path)) == ("Film Grain",)
+
+    light = numpy.asarray(((0.18, 0.18, 0.18), (0.5, 0.2, 0.08), (0.04, 0.25, 0.7), (2.0, 1.0, 0.5)), dtype=numpy.float32)
+    plane = numpy.tile(numpy.concatenate((light, numpy.ones((4, 1), dtype=numpy.float32)), axis=1), (4, 1, 1))
+    graded = sampler((exposed, toned), plane)[0, :, :3].astype(numpy.float32)
+    shown = settled(extension.vendored(display_view)(camera_scene).form(ocio_config, graded.copy(), extension.vendored(working_space)()))
+    table = light.copy()
+    ocio_config.getProcessor(PyOpenColorIO.FileTransform(src=str(path))).getDefaultCPUProcessor().applyRGB(table)
+    assert_pixels_close(table, shown, rtol=0.0, atol=1e-2, label="look-table")
+
+    saved = settled(look_files.of(addon, camera_scene)).effects
+    for held in offered.owned(addon, camera_scene):
+        settled(offered.removed(addon, camera_scene, held.entry.name))
+    assert settled(look_files.give(addon, bpy.context, settled(look_files.read(addon, path)))) == ()
+    assert settled(look_files.of(addon, camera_scene)).effects == saved
 
 
 # --- [REVIEW]

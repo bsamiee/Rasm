@@ -60,4 +60,4 @@ sensor_noise: Final = CompositorEffect(SensorNoise, mix=Mix.STRAIGHT, scale=Effe
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["sensor_noise"]
+__all__ = ["SensorNoise", "sensor_noise"]

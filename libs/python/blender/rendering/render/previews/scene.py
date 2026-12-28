@@ -226,8 +226,9 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         viewpoint: CameraPose | bpy.types.Object | None = None,
         working: WorkingSpace | str | None = None,
         time: SceneFrame | None = None,
+        place: Callable[[ExitStack, Addon, bpy.types.Scene, bpy.types.Scene, Option[tuple[Raster, Raster]]], Outcome[None]] | None = None,
     ) -> Outcome[NDArray[numpy.float32]]:
-        """Renders pixels through entries, using a camera viewpoint or framing an object, with an optional working-space round trip."""
+        """Renders pixels through entries and those `place` adds, using a camera viewpoint or framing an object, with an optional working-space round trip."""
         channels = pixels.shape[2]
         lighting = PreviewLighting(ambient=White(), key=0.0)
         routed = tuple(RoutedEntry(entry=entry, group=group) for entry in entries for group in option.of_optional(entry.node_group).to_list())
@@ -237,7 +238,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             return (
                 lighting
                 .prepared()
-                .bind(lambda prepared: self.rendered(addon, Staging(source=scene, input=plane, world=prepared[0], sun=lighting.sun, entries=routed, viewpoint=point, time=time)))
+                .bind(lambda prepared: self.rendered(addon, Staging(source=scene, input=plane, world=prepared[0], sun=lighting.sun, entries=routed, viewpoint=point, time=time, place=place)))
                 .map(lambda readback: readback.plane[..., :channels])
             )
 

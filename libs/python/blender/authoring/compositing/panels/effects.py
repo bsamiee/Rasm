@@ -27,7 +27,7 @@ from rasm.compositing.effects.inputs import interface_input
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord
 from rasm.compositing.effects.registration import SceneEffects
-from rasm.compositing.panels.fields import declared_fields, field_choices, field_form, field_numeric, FieldInfo, FilePath
+from rasm.compositing.panels.fields import declared_fields, field_choices, field_form, field_numeric, FieldInfo, holds_file
 from rasm.compositing.panels.viewers import Viewers
 from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.paths import rna
@@ -215,7 +215,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             .filter(lambda _: isinstance(field_form(annotation), msgspec.inspect.BoolType))
             .or_else_with(lambda: choices_found.map(lambda _: self.choosing))
             .or_else_with(lambda: field_numeric(annotation).map(lambda _: self.numbering))
-            .or_else_with(lambda: Some(self.opening) if annotation in {FilePath, FilePath | None} else NOTHING)
+            .or_else_with(lambda: Some(self.opening) if holds_file(annotation) else NOTHING)
             .or_else_with(lambda: Some(self.writing) if isinstance(field_form(annotation), msgspec.inspect.StrType) else NOTHING)
         )
 

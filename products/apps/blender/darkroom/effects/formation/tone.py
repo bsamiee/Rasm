@@ -195,4 +195,4 @@ tony: Final = CompositorEffect(Tony, mix=Mix.STRAIGHT, pointwise=True, synonyms=
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["neutral", "photoreceptor", "tone_curve", "tony"]
+__all__ = ["Curve", "KhronosPBRNeutral", "Photoreceptor", "ToneCurve", "Tony", "neutral", "photoreceptor", "tone_curve", "tony"]

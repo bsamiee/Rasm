@@ -164,4 +164,4 @@ hue_curves: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["curves", "hue_curves"]
+__all__ = ["Curves", "HueCurves", "curves", "hue_curves"]

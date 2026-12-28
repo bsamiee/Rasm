@@ -65,4 +65,4 @@ local_exposure: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["local_exposure"]
+__all__ = ["LocalExposure", "local_exposure"]

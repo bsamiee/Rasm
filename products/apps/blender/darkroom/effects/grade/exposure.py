@@ -176,4 +176,4 @@ levels: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LATER", "Exposure", "exposed", "exposure", "flicker", "gain", "later", "levels"]
+__all__ = ["LATER", "Exposure", "Flicker", "Levels", "exposed", "exposure", "flicker", "gain", "later", "levels"]

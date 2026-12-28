@@ -40,6 +40,11 @@ class FieldInfo(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def holds_file(annotation: object, /) -> bool:
+    """Whether a field holds the path of a file, which it may leave empty."""
+    return inspect_annotation(annotation, annotation_source=AnnotationSource.ANY, unpack_type_aliases="skip").type in {FilePath, FilePath | None}
+
+
 def declared_fields(record: msgspec.Struct, /) -> Mapping[Identifier, tuple[FieldInfo, object]]:
     """Reads current fields and values in preorder, retaining declared union keys and excluding node content."""
 
@@ -115,4 +120,4 @@ def field_numeric(annotation: object, /) -> Option[Callable[[float], Value]]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FieldInfo", "FilePath", "field_cases"]
+__all__ = ["FieldInfo", "FilePath", "field_cases", "holds_file"]
