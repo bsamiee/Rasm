@@ -180,7 +180,7 @@ MEANING("Radius in um of the blur of film that stands off the plane in focus") [
 MEANING("Where the gate holds the film of this frame") [[gnu::always_inline]] static inline imaging_film_motion imaging_film_gate_moved(const imaging_film_gate gate) {
     const imaging_film_frame frame = gate.marking.frame;
     const float every_frame = frame.gauge.rate < 0.0F ? -frame.gauge.rate : frame.gauge.rate;
-    const float since = STATIC_CAST(float, frame.index - gate.slip.frame);
+    const float since = STATIC_CAST(float, STATIC_CAST(int64_t, frame.index) - gate.slip.frame);
     const float settled = gate.slip.settling > 0.0F ? since < gate.slip.settling ? since / gate.slip.settling : 1.0F : 0.0F;
     const float slipped = since < 0.0F ? 0.0F : 1.0F - settled * settled * (3.0F - 2.0F * settled);
     const float across = gate.shift.x + gate.weave.x * imaging_film_drift(frame, imaging_film_gate_stream, gate.pace);
@@ -200,7 +200,12 @@ MEANING("Gate while film stands in it. The film creeps on and the lamp flickers 
     stopped(self:by:rate:at:)) static inline imaging_film_gate imaging_film_gate_stopped(const imaging_film_gate gate, const imaging_film_stop stop, const float rate, const double seconds) {
     imaging_film_gate stopped = gate;
     stopped.shift.y -= imaging_film_crawled(stop, seconds);
-    stopped.stood += STATIC_CAST(int32_t, imaging_film_stood(stop, seconds) * STATIC_CAST(double, rate) + 0.5);
+    const double elapsed = imaging_film_stood(stop, seconds) * STATIC_CAST(double, rate);
+    const double nearest = elapsed + (elapsed < 0.0 ? -0.5 : 0.5);
+    const double first = STATIC_CAST(double, INT32_MIN) - STATIC_CAST(double, gate.stood);
+    const double last = STATIC_CAST(double, INT32_MAX) - STATIC_CAST(double, gate.stood);
+    const int64_t frames = STATIC_CAST(int64_t, nearest < first ? first : nearest < last ? nearest : last);
+    stopped.stood = STATIC_CAST(int32_t, frames + gate.stood);
     return stopped;
 }
 
@@ -910,7 +915,7 @@ template <typename Picture, typename Marks, typename Strip>
     const float4 change = share * marks(point, Film_layers::of(float3(0.0F), float3(1.0F)));
     const float2 half_opening = 0.5F * gate.opening * float2(frame.gauge.picture);
     const float opened = shape_coverage(rounded_box(half_opening, metal::min(gate.corner, metal::min(half_opening.x, half_opening.y)))(point.x, point.y).distance, metal::max(gate.edge, frame.pixel));
-    const imaging_film_frame lamp = with<&imaging_film_frame::index>(frame, frame.index + gate.stood);
+    const imaging_film_frame lamp = with<&imaging_film_frame::index>(frame, metal::addsat(frame.index, gate.stood));
     const float lit = metal::mix(1.0F, opened * metal::exp2(gate.flicker * lamp.drift(0U, gate.flutter)), share);
     return float4(passed.rgb * metal::exp10(-change.rgb - change.a) * lit, passed.a);
 }
