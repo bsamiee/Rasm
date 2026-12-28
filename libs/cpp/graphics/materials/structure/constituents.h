@@ -253,15 +253,21 @@ struct Clear_matter {
     float thickness;
     float roughness;
     bool laid MEANING("It lies over an opaque body, as the glass of a solar module over its cells");
+    float share MEANING("Share of the face light goes in through to leave at the back, the rest an opaque body");
 
     [[gnu::always_inline]] static auto of(const metal_surface_properties surface) -> Clear_matter {
         const material_constituent body = material_constituent::of(surface);
         const auto cover = [&] {
             const float3 absorbed = -metal::log(metal::max(surface.coat.rgb, FLT_MIN)) / (2.0F * surface.coat_thickness);
             const auto glass = with<&material_constituent::ior>(body.attenuating(absorbed, float3(0.0F), 0.0F), surface.coat_ior);
-            return Clear_matter{glass, surface.coat_thickness, surface.coat_roughness, true};
+            return Clear_matter{glass, surface.coat_thickness, surface.coat_roughness, true, 0.0F};
         };
-        return surface.transmission.a * surface.thickness <= 0.0F && surface.coat.a * surface.coat_thickness > 0.0F ? cover() : Clear_matter{body, surface.thickness, surface.roughness, false};
+        const auto entered = [&] {
+            return surface.transmission.a > 0.0F ? metal::min(safe_div(surface.transmission.a, body.clearness(surface.thickness), 1.0F), 1.0F) : surface.subsurface.a * (1.0F - surface.thin_wall);
+        };
+        return surface.transmission.a * surface.thickness <= 0.0F && surface.coat.a * surface.coat_thickness > 0.0F
+                   ? cover()
+                   : Clear_matter{body, surface.thickness, surface.roughness, false, surface.thickness > 0.0F ? entered() : 0.0F};
     }
 };
 
@@ -556,13 +562,28 @@ overlaid(const metal_surface_properties bed, const metal_surface_properties veil
     return phase_mixed(under(veil, float3(1.0F)), under(clear, clear.coat.rgb), straight);
 }
 
-MEANING("Lies over a face that lets no light through, as a varnish, a film of water or a pane laid on it") [[gnu::always_inline]] inline auto material_constituent::over(
-    const metal_surface_properties bed, const float depth, const float polish) const -> metal_surface_properties {
+MEANING("Lies over a face as a varnish, a film of water, a tape or a pane laid on it. A clear body, a cloudy one and a sheet still let light through") [[gnu::always_inline]] inline auto
+material_constituent::over(const metal_surface_properties bed, const float depth, const float polish) const -> metal_surface_properties {
     const material_constituent body = solved();
     const float4 crossed = body.transmitted(2.0F * depth);
-    const float3 ground = surface_color(bed) * metal::mix(float3(1.0F), bed.coat.rgb, bed.coat.a);
-    const auto veil = overlaid(dielectric_surface(body.over(ground, depth), 1.0F), float3(1.0F), body.ior, polish, depth);
-    return overlaid(bed, veil, crossed.rgb, crossed.a, body.ior, polish, depth);
+    const auto layer = body.matter().sheet(depth);
+    const Clear_matter own = Clear_matter::of(bed);
+    const auto veiled = [&](const metal_surface_properties ground) {
+        constexpr float deeper = 0.27F;
+        const shading::Sheet entered{layer.reflected / (1.0F + deeper * body.kept() * (1.0F - layer.reflected - layer.transmitted)), layer.transmitted};
+        const float3 tint = metal::mix(float3(1.0F), ground.coat.rgb, ground.coat.a);
+        const shading::Sheet under{surface_color(ground) * tint, shading::sheet_light(ground).transmitted * tint};
+        const auto glow = shading::lit_through(with<&metal_surface_properties::thickness>(dielectric_surface(float3(1.0F), 1.0F), ground.thickness), laid_over(entered, under));
+        return overlaid(ground, overlaid(glow, float3(1.0F), body.ior, polish, depth), crossed.rgb, crossed.a, body.ior, polish, depth);
+    };
+    const auto joined = [&] {
+        const float whole = own.thickness + depth;
+        const auto light = laid_over(layer, own.medium.matter().sheet(own.thickness));
+        const auto through = own.medium.matching(light, whole, float3(own.medium.free_path), own.medium.kept()).filling(bed, whole);
+        const auto solid = with<&metal_surface_properties::transmission>(bed, float4(bed.transmission.rgb, 0.0F));
+        return phase_mixed(veiled(solid), overlaid(through, float3(1.0F), body.ior, polish, depth), own.share);
+    };
+    return crossed.a < 1.0F && own.share > 0.0F ? joined() : veiled(bed);
 }
 
 template <typename Absorption>
@@ -581,53 +602,39 @@ static inline auto redyed(const Surface_state held, const Absorption absorption)
     return held.replaced(seen, share, kind).with<&Surface_state::height>(select(held.height, held.coat - depth, share.value > 0.5F));
 }
 
-[[gnu::always_inline]] static inline auto immersed(const Surface_state held, const float3 color, const Clear_matter matter, const float depth, const Dual<2> share, const uint kind) -> Surface_state {
-    constexpr float alike = 0x1p-12F;
-    const bool own = metal::abs(held.surface.coat_ior - matter.medium.ior) < alike;
-    const auto bare = own ? with<&metal_surface_properties::coat>(held.surface, float4(1.0F, 1.0F, 1.0F, 0.0F)) : held.surface;
-    return immersed(held, beneath(bare, color), matter, depth, share, kind);
+MEANING("A body light crosses with matter stirred into it, which turns light aside and absorbs it that often on one way through, and that share of its own left")
+[[gnu::always_inline]] static inline auto
+clouded(const metal_surface_properties body, const Clear_matter own, const float3 turned, const float3 absorbed, const float left = 1.0F) -> metal_surface_properties {
+    const auto& matter = own.medium;
+    const float rate = 1.0F / own.thickness;
+    return matter.attenuating(left * float3(matter.absorption) + rate * absorbed, left * (1.0F - matter.asymmetry) * float3(matter.scattering) + rate * turned, 0.0F).filling(body, own.thickness);
 }
 
 [[gnu::always_inline]] inline auto Embedded_body::seen_in(const Surface_state held, const uint kind) const -> Surface_state {
+    constexpr float alike = 0x1p-12F;
     const Clear_matter host = Clear_matter::of(held.surface);
     const float stopped = shading::channel_mean(turned + absorbed);
-    const bool crossed = !host.laid && host.thickness > 0.0F;
-    const auto filled = [&] {
-        const float rate = 1.0F / host.thickness;
-        const float left = metal::saturate(1.0F - hollow * rate);
-        const auto& own = host.medium;
-        const auto medium = own.attenuating(left * float3(own.absorption) + rate * absorbed, left * (1.0F - own.asymmetry) * float3(own.scattering) + rate * turned, 0.0F);
-        return held.with<&Surface_state::surface>(medium.filling(held.surface, host.thickness));
-    };
-    const auto submerged = [&](const Embedded_body bodies, const Surface_state body) {
-        return immersed(body, bodies.light.rgb / bodies.light.a, Clear_matter::of(body.surface), bodies.depth / bodies.light.a, bodies.light.a, kind);
-    };
+    const bool crossed = host.share > 0.0F;
+    const auto filled = [&] { return held.with<&Surface_state::surface>(clouded(held.surface, host, turned, absorbed, metal::saturate(1.0F - hollow / host.thickness))); };
     const Embedded_body bodies = !crossed && stopped > 0.0F ? behind(safe_div(turned, turned + absorbed), 1.0F - metal::exp(-stopped), hung / stopped) : *this;
     const Surface_state body = crossed && stopped + hollow > 0.0F ? filled() : held;
-    return bodies.light.a > 0.0F ? submerged(bodies, body) : body;
+    const auto submerged = [&] {
+        const Clear_matter around = Clear_matter::of(body.surface);
+        const bool own = metal::abs(body.surface.coat_ior - around.medium.ior) < alike;
+        const auto uncoated = own ? with<&metal_surface_properties::coat>(body.surface, float4(1.0F, 1.0F, 1.0F, 0.0F)) : body.surface;
+        return immersed(body, beneath(uncoated, bodies.light.rgb / bodies.light.a), around, bodies.depth / bodies.light.a, bodies.light.a, kind);
+    };
+    return bodies.light.a > 0.0F ? submerged() : body;
 }
 
 // --- [CLOUDING]
 
-MEANING("Stirs matter into the body, by the light it scatters and absorbs over what the body scattered") [[gnu::always_inline]] static inline auto turbid(
+MEANING("Stirs matter into the body, by the light it scatters and absorbs over what an opaque body scattered, and on one way through a clear one") [[gnu::always_inline]] static inline auto turbid(
     const metal_surface_properties surface, const float scattering, const Band_spectrum absorption = 0.0F) -> metal_surface_properties {
     const auto opaque = [&] { return shading::repigmented(surface, [&](const Pigment own) { return Pigment{own.absorption + absorption * own.scattering, own.scattering * (1.0F + scattering)}; }); };
     const auto clear = [&] {
-        const float passed = surface.transmission.a * metal::exp(-scattering);
-        const float clouding = safe_div(surface.transmission.a - passed, 1.0F - passed);
-        const Pigment added{absorption, scattering};
-        const auto returned = [&](const float3 clean) { return mix((Pigment::from(Band_spectrum::reflecting(clean, surface.metamerism)) + added).opaque(), added.opaque(), clouding); };
-        const Band_spectrum face = returned(surface.base.rgb);
-        return with<&metal_surface_properties::base,
-            &metal_surface_properties::metamerism,
-            &metal_surface_properties::subsurface,
-            &metal_surface_properties::subsurface_radius,
-            &metal_surface_properties::transmission>(surface,
-            float4(face.color(), surface.base.a),
-            face.metamerism(),
-            float4(returned(surface.subsurface.rgb).color(), surface.subsurface.a * (1.0F - clouding)),
-            float4(surface.subsurface_radius.xyz / (1.0F + scattering), surface.subsurface_radius.w),
-            float4(surface.transmission.rgb * metal::exp(-absorption.color()), passed));
+        return surface.thickness > 0.0F ? clouded(surface, Clear_matter::of(surface), float3(scattering), absorption.color())
+                                        : phase_mixed(surface, beneath(surface, Pigment{absorption, scattering}.opaque()), -expm1(-scattering));
     };
     return scattering <= 0.0F && absorption.total() <= 0.0F ? surface : surface.transmission.a > 0.0F ? clear() : opaque();
 }
