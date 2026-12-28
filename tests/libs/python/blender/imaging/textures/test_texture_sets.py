@@ -60,6 +60,8 @@ def listing(tmp_path_factory: pytest.TempPathFactory) -> Listing:
         (("wood_n_stone.png", "wood_n.1001.png", "wood_c.1001.png"), (None, "normal", "color")),
         (("wall_diff_4k.jpg", "wall_arm_4k.jpg"), ("color", "arm")),
         (("wall_d.png", "wall_n.png", "wall_orm.png"), ("color", "normal", "orm")),
+        (("T_Rock_D.png", "T_Rock_MRAO.png"), (None, "mrao")),
+        (("T_Rock_BaseColor.png", "T_Rock_AORM.png"), ("color", "aorm")),
         (("brass_rod_1.jpg", "brass_rod_2.jpg"), (None, None)),
         (("wall_arm_1.jpg", "wall_hand_1.jpg"), (None, None)),
         (("wall-n.jpg", "wall-s.jpg"), (None, None)),
@@ -122,6 +124,18 @@ def test_a_normal_map_tells_itself_which_way_it_points(tmp_path: Path, listing: 
     assert OpenImageIO.ImageBuf(numpy.ascontiguousarray(0.5 + 0.5 * normals * (1.0, -1.0 if points_down else 1.0, 1.0), numpy.float32)).write(str(path), "uint16")
     maps = settled(settled(TextureSet.read([path], listing=listing)).maps(listing=listing))
     numpy.testing.assert_allclose(maps["geometry_normal"], normals, atol=1e-3)
+
+
+def test_a_sheen_and_a_clear_coat_reach_the_surface_through_their_own_files(listing: Listing, tmp_path: Path) -> None:
+    """Weigh a tint nobody weighs by its strongest band, none where it is black, and read gloss from its other end."""
+    sheen = numpy.zeros((8, 8, 3), numpy.float32)
+    sheen[:, 4:] = [1.055 * part ** (1 / 2.4) - 0.055 for part in (0.1, 0.2, 0.4)]
+    planes = {"sheen": sheen, **{name: numpy.full((8, 8, 3), value, numpy.float32) for name, value in {"clearcoat": 0.7, "clearcoat_gloss": 0.9, "opacity": 0.25}.items()}}
+    for name, plane in planes.items():
+        assert OpenImageIO.ImageBuf(plane).write(str(tmp_path / f"cloth_{name}.png"), "uint16")
+    maps = settled(settled(TextureSet.read(sorted(tmp_path.iterdir()), listing=listing)).maps(listing=listing))
+    numpy.testing.assert_allclose(maps["fuzz_color"][0, [0, 7]], ((1.0, 1.0, 1.0, 0.0), (0.25, 0.5, 1.0, 0.4)), atol=1e-3)
+    numpy.testing.assert_allclose((maps["coat_color"][0, 0, 3], maps["coat_roughness"][0, 0, 0], maps["geometry_opacity"][0, 0, 0]), (0.7, 0.1, 0.25), atol=1e-3)
 
 
 @pytest.mark.parametrize("name", ["gltf", "unreal", "unity", "separate"])

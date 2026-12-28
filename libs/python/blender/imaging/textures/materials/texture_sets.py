@@ -469,10 +469,10 @@ def _named(listing: Listing, /) -> Mapping[str, tuple[TextureFile, tuple[str, ..
 
 
 def _packed(letters: str, listing: Listing, /) -> TextureFile | None:
-    """Reads a word of three or four letters as one property in each channel, `None` unless one of them is roughness and no two are alike."""
-    channels = tuple(listing.packed_letters.get(letter, "") for letter in letters)
+    """Reads a word whose letters stand for one property in each of three or four channels, `AO` for one, `None` unless one of them is roughness and no two are alike."""
+    channels = tuple(listing.packed_letters.get(letter, "") for letter in letters.replace("ao", "o"))
     file = TextureFile(suffix=letters, channels=channels)
-    return file if len(letters) in {3, 4} and all(channels) and file.holds("specular_roughness") and len({lane.stored for lane in file.lanes}) == len(channels) else None
+    return file if len(channels) in {3, 4} and all(channels) and file.holds("specular_roughness") and len({lane.stored for lane in file.lanes}) == len(channels) else None
 
 
 def _layout(text: str, /) -> TextureFile | None:
@@ -561,18 +561,21 @@ def _slopes(normal: Plane, /) -> Plane:
 
 
 def _surface(lanes: Mapping[Lane, Plane], planes: Mapping[str, Plane], brightness: float, listing: Listing, /) -> dict[str, Plane]:
-    """Restates what some files hold as the stored properties of a surface, one color standing for its body and its metal."""
+    """Restates what some files hold as the stored properties of a surface, one color standing for its body and its metal.
+
+    Returns:
+        Planes by property. A color of a layer the surface can lack, as of a sheen or a glow, weighs what its strongest band holds where no file states the weight.
+    """
     one = numpy.ones(next(iter(lanes.values())).shape, numpy.float32)
     turned = {name for name in planes if listing.channels[name].transform in {Transform.DIRECTION_UP, Transform.AXIS}}
     straight = {Lane(*lane.stored): plane for lane, plane in lanes.items() if lane.name not in turned | {"height"}}
     metal = {Lane("conductor", lane.index): plane for lane, plane in lanes.items() if lane.name == "color" and lane.index < 3}
-    weights = {
-        Lane(name, 3): brightness * one if name == "emission_color" else one
-        for name in dict.fromkeys(lane.name for lane in straight)
-        if listing.channels[name].color and listing.channels[name].lanes == 4
-    }
+    unweighed = {name for name in dict.fromkeys(lane.name for lane in straight) if listing.channels[name].color and listing.channels[name].lanes == 4 and Lane(name, 3) not in straight}
+    strongest = {name: numpy.maximum.reduce([plane for lane, plane in straight.items() if lane.name == name]) for name in unweighed if listing.channels[name].unformed[3] == 0.0}
+    weights = {Lane(name, 3): strongest.get(name, one) * numpy.float32(brightness if name == "emission_color" else 1.0) for name in unweighed}
+    tints = {lane: numpy.divide(plane, strongest[lane.name], out=numpy.ones_like(plane), where=strongest[lane.name] > 0.0) for lane, plane in straight.items() if lane.name in strongest}
     inner = {Lane(name): Lane(parent, held.start) for name, (parent, held) in listing.subchannels.items()}
-    whole = _planes({inner.get(lane, lane): plane for lane, plane in (weights | metal | straight).items()}, listing)
+    whole = _planes({inner.get(lane, lane): plane for lane, plane in (weights | metal | straight | tints).items()}, listing)
 
     def moment(axis: Plane, /) -> Plane:
         """Turns the strength and angle of a stretched highlight, y up, into the moment of its slopes, y down."""

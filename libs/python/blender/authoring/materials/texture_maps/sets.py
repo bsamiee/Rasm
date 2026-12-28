@@ -25,6 +25,7 @@ from rasm.textures.materials.texture_sets import texture_files, TextureFile, upr
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _BUMP: Final = "bump"
+_BANDS: Final[tuple[Component, ...]] = "Red", "Green", "Blue"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -78,8 +79,14 @@ class Textured(msgspec.Struct, frozen=True, kw_only=True):
         read = {term: value for file, source in ranked for term, value in _terms(file, partial(placed, file, source)).items()}
         height, relief, facing = read.get(_BUMP), read.get("height"), read.get("geometry_normal")
         clear = next((placed(file, source, "Alpha") for file, source in files.items() if file.holds("base_color")), None) if self.opacity_channel == "Alpha" else None
-        weights = {weight: 1.0 for color, weight in (("emission_color", "emission_luminance"), ("fuzz_color", "fuzz_weight"), ("subsurface_color", "subsurface_weight")) if color in read}
-        shown = {term: value for term, value in read.items() if term not in {_BUMP, "height"}}
+        strongest = {
+            color: reduce(partial(math, "MAXIMUM"), (read[color][band] for band in _BANDS))
+            for color, weight in (("fuzz_color", "fuzz_weight"), ("subsurface_color", "subsurface_weight"))
+            if color in read and weight not in read
+        }
+        weights: dict[str, Input] = {"emission_luminance": 1.0} if "emission_color" in read else {}
+        weights |= {color.replace("_color", "_weight"): value for color, value in strongest.items()}
+        shown = {term: value / strongest[term] if term in strongest else value for term, value in read.items() if term not in {_BUMP, "height"}}
         terms = {**weights, "geometry_opacity": clear, **shown, "geometry_normal": facing if height is None else bump(height, normal=facing)}
         return {
             "surface": bsdf(terms, kind=bpy.types.ShaderNodeBsdfOpenPBR if self.openpbr else bpy.types.ShaderNodeBsdfPrincipled),
@@ -92,14 +99,13 @@ class Textured(msgspec.Struct, frozen=True, kw_only=True):
 
 def _terms(file: TextureFile, placed: Callable[[Component | None], Expr], /) -> dict[str, Expr]:
     """Names what the channels of a file hold as OpenPBR does, with the `height` and the bumps it has no input for."""
-    rgba: tuple[Component, ...] = ("Red", "Green", "Blue", "Alpha")
     shared = {"slope": "geometry_normal", "coat_slope": "geometry_coat_normal", "anisotropy": "specular_roughness_anisotropy"}
 
     def named(name: str, index: int, /) -> str:
         return name.replace("_color", "_weight") if index == 3 else _BUMP if (name, file.suffix) == ("height", _BUMP) else shared.get(name, name)
 
     def valued(position: int, /) -> Expr:
-        value = placed(rgba[position] if len(file.lanes) > 1 else None)
+        value = placed((*_BANDS, "Alpha")[position] if len(file.lanes) > 1 else None)
         return 1.0 - value if file.lanes[position].inverted else value
 
     first = file.lanes[0]
