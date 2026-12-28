@@ -151,11 +151,27 @@ typedef struct SUBJECT(relief) material_rolled_face {
 #endif
 } material_rolled_face;
 
+typedef enum material_placing : uint32_t {
+    material_placing_mixed MEANING("Held apart by the binder, as many as the volume says"),
+    material_placing_poured MEANING("Poured and left, each resting on others"),
+    material_placing_vibrated MEANING("Vibrated in a wet binder, where large ones sink from the top"),
+    material_placing_shaken MEANING("Shaken dry, where large ones work their way up"),
+    material_placing_rolled MEANING("Rolled or rammed, flat ones turning flat at the top")
+} material_placing;
+
 typedef struct SUBJECT(pattern) material_packing {
     material_grading grading;
     material_particle_shape shape;
     material_clustering clustering MEANING("Where they crowd, the volume staying the mean over all places, and how far neighbors lean alike");
-    float volume PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of the host its particles fill, which is their share of any cut face, a hollow one counting by its wall") USUAL(0.1F, 0.75F);
+    float volume PARAMETER(parameter_unit_one,
+        0.0F,
+        0.9F,
+        "Share of particles in the mix, which is their share of any cut face, a hollow one counting by its wall. Of those that rest on each other no more than fit, and a binder that cannot fill the "
+        "rest leaves air") USUAL(0.1F, 0.75F);
+    material_placing placing MEANING("What was done to them before the binder set or the bed was left, its top being the cast face");
+    float effort PARAMETER(parameter_unit_one, 0.0F, 3600.0F, "Seconds they were vibrated or shaken, 30 moving each by its own width, or passes of a roller or blows of a rammer on each place")
+        USUAL(0.0F, 60.0F);
+    float layer PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth of the course they lie in, the width of the coarsest for a single one, 0 for a body without end");
     float film PARAMETER(parameter_unit_meter,
         0.0F,
         0.1F,
@@ -174,6 +190,18 @@ typedef struct SUBJECT(pattern) material_packing {
     auto pores(const Surface_location at) const -> struct Packed;
 
     auto coat() const -> float;
+
+    auto air() const -> float;
+
+    auto laid() const -> material_packing;
+
+    auto drift(const float halvings) const -> float;
+
+private:
+    auto closed() const -> float;
+
+    template <typename Rich, typename... Around>
+    auto settled(const Surface_location at, const Particle_exposure wash, const Rich rich, const float richest, const Around... around) const -> struct Packed;
 #endif
 } material_packing;
 
@@ -506,6 +534,7 @@ struct Particle_window {
     Lattice<3> origin;
     Surface_location at;
     float behind;
+    float raised MEANING("Height over that plane from which those that came up to it were gathered");
     float margin;
     float proud;
     uint retained;
@@ -522,7 +551,7 @@ struct Particle_window {
             return grade.occupancy * stock.clustering.accepted(middle, grade.opening, stock.seed) * rich(middle).value
                    * (1.0F + (grade.rise - 1.0F) * stock.rolled.fading(depth, grade.sizes.halvings));
         };
-        return depth > 0.0F ? grade.inverse_volume(draw, chance()) : INFINITY;
+        return depth > -raised && (stock.layer <= 0.0F || depth < stock.layer) ? grade.inverse_volume(draw, chance()) : INFINITY;
     }
 
     template <typename State, typename Step>
@@ -762,6 +791,39 @@ inline auto material_grading::diameter() const -> float {
     return safe_div(total.x, total.y);
 }
 
+inline auto material_packing::closed() const -> float {
+    constexpr float gain = 0.9F;
+    return 1.0F - 1.0F / (1.0F + gain * metal::log(1.0F + effort));
+}
+
+inline auto material_packing::laid() const -> material_packing {
+    constexpr float sharpest = 0.2F;
+    const float sharpness = 1.0F / metal::max(shape.roundness, sharpest);
+    const float2 ratio(0.554F + 0.154F * sharpness, 0.359F + 0.082F * sharpness);
+    const float2 voids = ratio / (1.0F + ratio) * metal::exp2(-0.2F * grading.halvings());
+    const float fitting = placing == material_placing_mixed ? 1.0F : 1.0F - metal::mix(voids.x, voids.y, closed());
+    const bool flattened = placing == material_placing_rolled && rolled.reach == 0.0F;
+    const material_rolled_face face{.content = 1.0F, .alignment = metal::mix(alignment, 1.0F, closed()), .reach = grading.coarsest()};
+    return with<&material_packing::volume, &material_packing::rolled>(*this, metal::min(volume, fitting), flattened ? face : rolled);
+}
+
+inline auto material_packing::air() const -> float { return volume > 0.0F ? 1.0F - laid().volume / volume : 0.0F; }
+
+inline auto material_packing::drift(const float halvings) const -> float {
+    constexpr float seconds = 30.0F;
+    const float size = grading.coarsest() * metal::exp2(-halvings);
+    switch (placing) {
+    case material_placing_vibrated:
+        return size * effort / seconds;
+    case material_placing_shaken:
+        return -size * metal::min(effort / seconds, 1.0F);
+    case material_placing_mixed:
+    case material_placing_poured:
+    case material_placing_rolled:
+        return 0.0F;
+    }
+}
+
 inline auto material_packing::coat() const -> float { return metal::min(safe_div(film, grading.coarsest()), 1.0F); }
 
 [[gnu::always_inline]] static inline auto particle_grades(const material_packing& stock, const float richest) -> Particle_grades {
@@ -855,13 +917,14 @@ inline auto Particle_window::through(const material_packing& stock, const State 
 
     const float reach = grade.half_length(grade.opening) + margin;
     const float farthest = grade.half_length(grade.opening);
-    const float lift = metal::clamp(behind, 0.0F, behind < reach + farthest + grade.film ? reach + grade.film : proud * farthest);
+    const float highest = behind + raised;
+    const float lift = metal::clamp(highest, 0.0F, behind < reach + farthest + grade.film ? reach + grade.film + raised : proud * farthest);
     const float3 normal = column.normal;
     const float3 top = origin.local + normal * (lift / grade.pitch);
     const float3 bottom = origin.local - normal * (column.depth / grade.pitch);
     const float radius = reach / grade.pitch;
     const float3 rim = radius * metal::sqrt(normal.yzx * normal.yzx + normal.zxy * normal.zxy);
-    const float3 cap = origin.local + normal * (behind / grade.pitch);
+    const float3 cap = origin.local + normal * (highest / grade.pitch);
     const float3 low = metal::max(metal::min(top, bottom) - radius, metal::select(float3(-INFINITY), cap - rim, normal < 0.0F));
     const float3 high = metal::min(metal::max(top, bottom) + radius, metal::select(float3(INFINITY), cap + rim, normal > 0.0F));
     const Cell_window<2> rows = Cell_window<2>::between(int2(metal::floor(low.yz)), int2(metal::floor(high.yz)), particle_span);
@@ -922,7 +985,7 @@ inline auto Particle_window::through(const material_packing& stock, const State 
             };
             return distance < reach * reach ? sized() : held;
         };
-        return offset < row.width && rank < retained && metal::dot(middle, normal) < behind + diagonal && metal::length_squared(column.offset(middle, lift)) <= outer * outer ? sampled() : held;
+        return offset < row.width && rank < retained && metal::dot(middle, normal) < highest + diagonal && metal::length_squared(column.offset(middle, lift)) <= outer * outer ? sampled() : held;
     };
     return fold_groups(Steps<particle_visits>(rows.count() * (retained + 1U)), rows.count(), initial, opened, visit);
 }
@@ -930,7 +993,7 @@ inline auto Particle_window::through(const material_packing& stock, const State 
 // --- [EXPOSURE]
 
 template <typename Rich, typename... Around>
-[[gnu::always_inline]] inline auto material_packing::met(const Surface_location at, const Particle_exposure wash, const Rich rich, const float richest, const Around... around) const -> Packed {
+[[gnu::always_inline]] inline auto material_packing::settled(const Surface_location at, const Particle_exposure wash, const Rich rich, const float richest, const Around... around) const -> Packed {
     struct Hit {
         Particle_site site;
         float distance = INFINITY;
@@ -994,7 +1057,10 @@ template <typename Rich, typename... Around>
 
     const auto crossed = [&](const Particle_sizes& sizes) {
         const float inverse = 1.0F / sizes.diameter();
-        const Dual<2> behind = content * enriched(sizes.halvings) * covered_by(entered * inverse) * sizes.share;
+        const float sunk = drift(sizes.halvings);
+        const Dual<2> gathered = sunk < 0.0F ? 1.0F - exp(max(entered, 0.0F) * -inverse) * (sunk * inverse) : Dual<2>(1.0F);
+        const Dual<2> bedded = layer > 0.0F ? saturate((layer - removed) * inverse + 0.5F) : Dual<2>(1.0F);
+        const Dual<2> behind = content * bedded * gathered * enriched(sizes.halvings) * covered_by((entered - metal::max(sunk, 0.0F)) * inverse) * sizes.share;
         return Crossed{behind, behind * inverse};
     };
     const auto each_grade = [&](const auto start, const auto step) {
@@ -1236,7 +1302,9 @@ template <typename Rich, typename... Around>
         const auto searched = [&] {
             const float horizon = cutoff < -climb ? metal::max(0.0F, cutoff + climb - binder.value) : column.depth;
             const Surface_column path{normal, metal::min(column.depth, horizon)};
-            const Particle_window window{grains, path, lattice_at(cut.point, 1.0F / grains.pitch), cut, removed.value, beside, exposure.proud, uint(metal::ceil(drawn.x))};
+            const float sunk = drift(grains.sizes.halvings);
+            const float held_behind = removed.value - metal::max(sunk, 0.0F);
+            const Particle_window window{grains, path, lattice_at(cut.point, 1.0F / grains.pitch), cut, held_behind, metal::max(-sunk, 0.0F), beside, exposure.proud, uint(metal::ceil(drawn.x))};
             const Pair made = window.through(*this, Pair{}, [&](const Surface_location there) { return rich(there) * (1.0F / richest); }, ranked);
             const Seen candidate{made.first, made.runner_up, held.first, support};
             const Seen adjacent{made.runner_up, made.first, held.first, support};
@@ -1378,6 +1446,11 @@ template <typename Rich, typename... Around>
     return {front.body, behind.body, crossing_faces ? overlapped() : Dual<2>(), fraction, fines};
 }
 
+template <typename Rich, typename... Around>
+[[gnu::always_inline]] inline auto material_packing::met(const Surface_location at, const Particle_exposure wash, const Rich rich, const float richest, const Around... around) const -> Packed {
+    return laid().settled(at, wash, rich, richest, around...);
+}
+
 [[gnu::always_inline]] inline auto material_packing::met(const Surface_location at, const Particle_exposure wash) const -> Packed {
     return met(at, wash, [](const Surface_location) { return Dual<2>(1.0F); }, 1.0F);
 }
@@ -1491,10 +1564,20 @@ inline auto material_aggregate::mineral(const uint element, const float halvings
 
 template <typename Finish, typename... Around>
 [[gnu::always_inline]] inline auto material_aggregate::operator()(const Particle_bed bed, const Particle_exposure exposure, const Finish finish, const Around... around) const -> Surface_state {
+    constexpr float breadth = 2.0F;
+    constexpr float fullest = 0.98F;
+    constexpr uint pocket = 72U;
     const thread Surface_state& binder = bed.state;
     const Dual<2> worn = max(binder.surroundings.worn, 0.0F);
-    const auto faced = with<&Particle_exposure::settings, &Particle_exposure::level>(
-        exposure, with<&material_exposure::cut>(exposure.settings, exposure.settings.cut + worn.value), exposure.level + (worn.value - worn).without_unresolved_variance());
+    const float open = metal::min(safe_div(packing.air(), 1.0F - packing.laid().volume), fullest);
+    const auto pockets = [&] {
+        const float width = packing.grading.coarsest();
+        return positive_share(undulation(binder.stock, breadth * width, branch(packing.seed, pocket)) + normal_quantile(open)) * (0.5F * width);
+    };
+    const auto faced = with<&Particle_exposure::settings, &Particle_exposure::depth, &Particle_exposure::level>(exposure,
+        with<&material_exposure::cut>(exposure.settings, exposure.settings.cut + worn.value),
+        open > 0.0F ? exposure.depth + pockets() : exposure.depth,
+        exposure.level + (worn.value - worn).without_unresolved_variance());
     const material_packing poured = with<&material_packing::volume>(packing, weight(0.0F) > 0.0F ? packing.volume : 0.0F);
     const Dual<2> losing = exposure.losing();
     const float body_hardness = poured.volume > 0.0F ? hardness(binder.body_hardness > 0.0F ? binder.body_hardness : binder.hardness.value) : binder.body_hardness;

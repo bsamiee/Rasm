@@ -254,6 +254,7 @@
             "base": "poured",
             "source": "studies/evidence/masonry/cement.md, Skin at the form: a dense layer of 0.1 to 0.2 mm. Fines that rose are an estimate",
             "matrix": { "skin": "trowelled", "mottle": 0.07, "patch": 0.9 },
+            "aggregate": { "packing": { "placing": "vibrated", "effort": 10.0 } },
             "cement": { "base": "lean", "water": 0.55 },
             "air": { "volume": 0.0002 },
             "seed": 19

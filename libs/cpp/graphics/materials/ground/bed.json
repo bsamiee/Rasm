@@ -122,7 +122,7 @@
     "material_abrasion": { "weathered_binder": { "passes": [{ "name": "weather", "base": "water_jet", "tool": { "removal": 8e-7, "selectivity": 0.0 }, "roughness": 0.88 }], "load": 1.0, "years": 14.0, "source": "Assumed: sun, air and rain take 0.8 um of binder a year, so a film of 8 um is open after ten" } },
     "material_aggregate": {
         "roadstone": {
-            "packing": { "grading": "dense_asphalt", "shape": "crushed", "volume": 0.7, "film": 0.00012, "alignment": 0.45, "clustering": { "reach": [0.25, 0.25, 0.25], "contrast": 0.08 }, "seed": 2 },
+            "packing": { "grading": "dense_asphalt", "shape": "crushed", "volume": 0.7, "placing": "rolled", "effort": 12.0, "film": 0.00012, "alignment": 0.45, "clustering": { "reach": [0.25, 0.25, 0.25], "contrast": 0.08 }, "seed": 2 },
             "parts": [
                 { "name": "granite", "kind": "granite", "share": 0.5 },
                 { "name": "basalt", "kind": "basalt", "share": 0.42, "fining": -0.1 },
@@ -325,6 +325,8 @@
                             ]
                         },
                         "volume": 0.63,
+                        "placing": "rolled",
+                        "effort": 8.0,
                         "alignment": 0.64,
                         "clustering": { "reach": [0.4, 0.4, 0.4], "contrast": 0.07 },
                         "seed": 42
@@ -395,6 +397,7 @@
                         },
                         "shape": "weathered",
                         "volume": 0.86,
+                        "placing": "mixed",
                         "alignment": 0.92,
                         "clustering": { "contrast": 0.03 },
                         "seed": 70
@@ -849,7 +852,7 @@
                                 { "opening": 0.002, "passing": 0.0 }
                             ]
                         },
-                        "volume": 0.7,
+                        "volume": 0.88,
                         "seed": 95
                     }
                 },
