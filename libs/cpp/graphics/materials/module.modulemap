@@ -5,5 +5,6 @@ module MaterialsLayout {
     umbrella "."
     exclude header "interface_digest.h"
     exclude header "library.hpp"
+    exclude header "lists.hpp"
     export *
 }
