@@ -22,7 +22,7 @@ from rasm.editors.interface.lists import UIList
 from rasm.editors.interface.panels import Panel
 from rasm.editors.interface.properties import properties, Property
 from rasm.editors.interface.tables import SettingsTable
-from rasm.materials.overrides import Clay, material, Utility
+from rasm.materials.overrides import add_rest_positions, Clay, DataPass, material, Utility
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.render.view_layers.collections import view_layer_split
 from rasm.render.view_layers.selection import soloed, used
@@ -186,22 +186,24 @@ def view_layer_tint(call: Call[Tinting]) -> Outcome[OperatorResult]:
 
 @Operator.of(Overriding)
 def view_layer_override(call: Call[Overriding]) -> Outcome[OperatorResult]:
-    """Toggle a setup material override on the active layer, the data setup writing the layer's data role with it."""
+    """Toggle a setup material override on the active layer, the data setup writing the layer's data role with it and what its passes read."""
 
-    def overridden(layer: bpy.types.ViewLayer) -> Outcome[None]:
+    def overridden(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[None]:
         setup: Utility | Clay = Setup[call.properties.setup].value
         addon = call.addon
 
         def assigned_role(*, enabled: bool) -> Outcome[None]:
             match setup:
-                case Utility():
-                    return LAYER_TAG.read(addon, layer).bind(lambda group: written(group, ("role",), (Role.DATA if enabled else Role.BEAUTY).name)).map(lambda _: None)
+                case Utility(passes=passes):
+                    role = LAYER_TAG.read(addon, layer).bind(lambda group: written(group, ("role",), (Role.DATA if enabled else Role.BEAUTY).name))
+                    rest = add_rest_positions(scene, call.context) if enabled and DataPass.REFERENCE in passes else Ok(())
+                    return combined(role, rest).map(lambda *_: None)
                 case Clay():
                     return Ok(None)
 
         return material(setup, addon).bind(partial(toggled_override, layer)).bind(lambda enabled: assigned_role(enabled=enabled))
 
-    return context_member(call.context, bpy.types.ViewLayer).bind(overridden).map(lambda _: Finished())
+    return combined(context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.ViewLayer)).bind(overridden).map(lambda _: Finished())
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

@@ -138,8 +138,8 @@ def stored(addon: Addon) -> RecordProperty[ShadingSetup]:
     return RecordProperty.of(addon.manifest.id, "shading", msgspec.msgpack.Decoder(ShadingSetup))
 
 
-def referenced(scene: bpy.types.Scene, context: bpy.types.Context) -> Outcome[tuple[WriteReport, ...]]:
-    """Enables rest position attribute on every scene object."""
+def add_rest_positions(scene: bpy.types.Scene, context: bpy.types.Context) -> Outcome[tuple[WriteReport, ...]]:
+    """Gives every object of a scene the positions its mesh has before it deforms, which the reference pass reads and which are 0 without it."""
     return combined(ObjectState(values=Some(Snapshot.of(bpy.types.Object, {("add_rest_position_attribute",): True}))).prepared(), targets(Scenes(names=(scene.name,)), context)).bind(
         lambda reconcile, pairs: accumulated(starmap(reconcile, pairs))
     )
@@ -147,4 +147,4 @@ def referenced(scene: bpy.types.Scene, context: bpy.types.Context) -> Outcome[tu
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Clay", "DataPass", "Emissive", "ShadingSetup", "Utility", "material", "referenced", "shaded", "stored"]
+__all__ = ["Clay", "DataPass", "Emissive", "ShadingSetup", "Utility", "add_rest_positions", "material", "shaded", "stored"]
