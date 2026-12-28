@@ -602,9 +602,13 @@
         },
         "stained_plaster": {
             "width": 3.34,
-            "source": "Rain staining on a damp plaster wall. Wet area, crowding and pigment load estimated.",
+            "source": "Rain on hand-laid gypsum. The depth, waves, wet area and pigment load are estimates.",
             "stages": [
-                { "stage": "material_plaster", "base": "smooth_gypsum", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.364, 0.364, 0.353] }, "relief": 0.00042, "pitch": 0.043, "mottle": 0.052 } } } } },
+                {
+                    "stage": "material_plaster",
+                    "base": "smooth_gypsum",
+                    "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.364, 0.364, 0.353] }, "relief": 0.00042, "pitch": 0.043, "mottle": 0.052 } }, "thickness": 0.014, "waves": { "base": "hand_wall", "amplitude": 0.0037, "wavelength": 1.4, "finest": 0.31 } } }
+                },
                 { "stage": "material_leaks", "base": "wash_down", "matter": { "fresh": { "color": [0.133, 0.134, 0.128] }, "aged": { "color": [0.133, 0.134, 0.128] } } },
                 { "stage": "material_rising_damp", "base": "damp_line", "bloom": 0, "salinity": 0, "fringe": 0.21, "unevenness": 0.09 }
             ]

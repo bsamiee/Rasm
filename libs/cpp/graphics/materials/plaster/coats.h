@@ -91,15 +91,15 @@ struct Plaster_sample {
             return rough(lay_axes(tool.direction, tool.pass[0] / grain) * stock, float3(grain), mix.matrix.hurst, branch(mix.matrix.seed, catching)) * saturate(thrown.height / peak) * tear;
         };
         const Application_sample hand = tool.laid(stock, 0.0F, tear * peak * grain > 0.0F ? dragged() : Dual<2>(), ground.period, Application_ground::under(ground));
-        const Dual<2> ridden = hand.rise + waves(stock, branch(mix.matrix.seed, waving));
+        const Dual<2> wall = waves(stock, branch(mix.matrix.seed, waving));
         const float level = peak * (1.0F - struck);
-        const Dual<2> plane = ridden + level;
+        const Dual<2> plane = hand.rise + level;
         const Planed_relief cut = Worked_relief{.height = thrown.height}.planed(1.0F, -plane);
         const Dual<2> contact = struck > 0.0F ? positive_share(cut.above) : Dual<2>(1.0F);
         const Dual<2> closed = hand.closed * contact;
-        const Dual<2> deposit = hand.load * thickness + (struck > 0.0F ? cut.height - metal::min(level, 0.0F) : thrown.height + ridden);
+        const Dual<2> deposit = hand.load * thickness + wall + (struck > 0.0F ? cut.height - metal::min(level, 0.0F) : thrown.height + hand.rise);
         const float batch = variety > 0.0F && hand.day != 0U ? lognormal(variety, normal_quantile(unit_draws(hand.day, batches).x)) : 1.0F;
-        const float tone = surface_tone(ground, grain, safe_div(ridden.value, peak + waves.amplitude), mix.matrix.mottle * contact.value);
+        const float tone = surface_tone(ground, grain, safe_div(hand.rise.value, peak), mix.matrix.mottle * contact.value);
         const auto paste = recolored(thrown.surface, thrown.surface.base.rgb * (tone * batch * (1.0F + (hand.tone - 1.0F) * contact.value)), closed.value);
         const auto set = thrown.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(paste, deposit, deposit)
                              .with<&Surface_state::pores, &Surface_state::hardness>(thrown.pores * (1.0F - closed), thrown.hardness + (1.0F - thrown.hardness) * thrown.hardness * closed)
