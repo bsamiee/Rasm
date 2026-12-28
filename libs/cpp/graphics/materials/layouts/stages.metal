@@ -96,7 +96,7 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
         place[frame.lanes.y] += squares.y * frame.cell.y;
         return place;
     };
-    const auto visited = [&](const uint held, const Unit_place unit) {
+    const auto visited = [&](const uint held, const Unit_place unit) __attribute__((always_inline)) {
         const auto boxed = [&](const Unit_box box) { return float4(seen(float3(box.low) + start), seen(float3(box.high) + start)); };
         const float4 piece = boxed(unit.piece);
         const float4 whole = boxed(unit.whole);
