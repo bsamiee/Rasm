@@ -6,6 +6,7 @@
 #include <stdint.h>
 #endif
 
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/ornament.h"
 #include "graphics/shading/parameter.h"
@@ -15,7 +16,6 @@
 #include "graphics/imaging/color/step_arguments.h"
 #include "graphics/imaging/patterns/density.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
@@ -42,13 +42,6 @@ enum {
 
 // --- [COLORS]
 
-typedef enum __attribute__((enum_extensibility(closed))) effect_background_mixing : uint32_t {
-    effect_background_mixing_oklch MEANING("Around the hues at even lightness, the most vivid way"),
-    effect_background_mixing_oklab MEANING("Straight through at even lightness"),
-    effect_background_mixing_linear MEANING("As lights add"),
-    effect_background_mixing_encoded MEANING("As drawing programs mix stored values, with grayed colors between opposite hues")
-} effect_background_mixing;
-
 typedef struct SUBJECT(variation) effect_background_grain {
     float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the grain in stored values. 0.002 hides banding, 0.05 shows as a rough sheet does") USUAL(0.0F, 0.1F);
     float size PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points across a grain, a pixel at least") USUAL(0.0F, 4.0F);
@@ -65,7 +58,7 @@ typedef struct effect_background_point {
 
 typedef struct SUBJECT(pattern) effect_background_points {
     effect_background_grain grain;
-    effect_background_mixing mixing;
+    shading_color_mixing mixing;
     float falloff PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Rate at which a color fades from its point, per square of the shorter side") USUAL(1.0F, 16.0F);
     uint32_t points PARAMETER(parameter_unit_one, 0, effect_background_most_points, "effect_background_point rows after the record, one color each");
 } effect_background_points;
@@ -100,7 +93,7 @@ typedef struct SUBJECT(pattern) effect_background_ornament {
 
 typedef struct SUBJECT(light) effect_background_studio {
     effect_background_grain grain;
-    effect_background_mixing mixing;
+    shading_color_mixing mixing;
     packed_float2 pool PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Share of the bounds the light on the floor sits at") LANES("across", "down") USUAL(0.0F, 1.0F);
     float horizon PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Share of the height at which wall and floor meet") USUAL(0.0F, 1.0F);
     float curve PARAMETER(parameter_unit_one, 0.0001F, INFINITY, "Share of the height over which the sweep turns") USUAL(0.02F, 0.5F);
@@ -129,7 +122,7 @@ typedef struct SUBJECT(pattern) effect_background_curtains {
     float rays PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Rays in a fold") USUAL(0.0F, 20.0F);
     float ray_depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light the gaps between rays lose");
     uint32_t curtains PARAMETER(parameter_unit_one, 1, effect_background_most_curtains, "Curtains behind each other");
-    effect_background_mixing mixing;
+    shading_color_mixing mixing;
     metal_octaves_parameters octaves;
 } effect_background_curtains;
 
@@ -141,7 +134,7 @@ typedef struct SUBJECT(pattern) effect_background_bend {
 
 typedef struct SUBJECT(pattern) effect_background_silk {
     effect_background_grain grain;
-    effect_background_mixing mixing;
+    shading_color_mixing mixing;
     uint32_t colors PARAMETER(parameter_unit_one, 1, effect_background_most_colors, "Colors from the trough of a fold to its crest, evenly spaced and as sharp as they are stated");
     packed_float4 lamp PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Direction toward the lamp, and half the angle it covers in radians") LANES("across", "down", "toward", "half angle");
     float scale PARAMETER(parameter_unit_one, 0.0001F, INFINITY, "Radians of folds across the height") USUAL(1.0F, 40.0F);
@@ -195,7 +188,7 @@ typedef struct SUBJECT(pattern) effect_background_ridges {
     float shade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Darkness at the foot of a slope");
     float crest_width PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Share of the height of the light along a crest") USUAL(0.0F, 0.05F);
     float crest_gain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light of the sky along a crest") USUAL(0.0F, 1.0F);
-    effect_background_mixing mixing;
+    shading_color_mixing mixing;
 } effect_background_ridges;
 
 static_assert(sizeof(effect_background_grain) == 20U && sizeof(effect_background_points) == 32U && sizeof(effect_background_wave) == 16U);
@@ -207,43 +200,6 @@ static_assert(sizeof(effect_background_silk) == 116U && sizeof(effect_background
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [COLORS]
-
-struct Background_mixing {
-    effect_background_mixing space;
-
-    auto entered(const float3 color) const -> float3 {
-        switch (space) {
-        case effect_background_mixing_oklch:
-        case effect_background_mixing_oklab:
-            return rgb_to_oklab(color);
-        case effect_background_mixing_linear:
-            return color;
-        case effect_background_mixing_encoded:
-            return srgb_encoded(color);
-        }
-    }
-
-    auto left(const float3 mixed) const -> float3 {
-        switch (space) {
-        case effect_background_mixing_oklch:
-        case effect_background_mixing_oklab:
-            return oklab_to_rgb(mixed);
-        case effect_background_mixing_linear:
-            return mixed;
-        case effect_background_mixing_encoded:
-            return srgb_decoded(mixed);
-        }
-    }
-
-    auto operator()(const float4 from, const float4 to, const float amount) const -> float4 {
-        const auto straight = [&] {
-            const float opacity = metal::mix(from.a, to.a, amount);
-            const float3 mixed = metal::mix(from.a * entered(from.rgb), to.a * entered(to.rgb), amount) / metal::max(opacity, FLT_MIN);
-            return float4(left(mixed), opacity);
-        };
-        return space == effect_background_mixing_oklch ? oklch_mix(from, to, amount) : straight();
-    }
-};
 
 struct Grained_site {
     const thread effect_background_grain& grain;
@@ -273,7 +229,6 @@ struct Grained_site {
         float nearest;
     };
 
-    const Background_mixing mixing{record.mixing};
     const device effect_background_point* const points = at.items<effect_background_point>();
     const float2 aspect = at.extent() / at.side();
     const Sum sum = fold(Steps<effect_background_most_points>(record.points), Sum{float4(0.0F), 0.0F, MAXFLOAT}, [&](const uint index, const Sum held) {
@@ -281,10 +236,10 @@ struct Grained_site {
         const float nearest = metal::min(held.nearest, distance);
         const float2 kept = metal::exp(-record.falloff * (float2(held.nearest, distance) - nearest));
         const float4 ink = at.ink(index);
-        return Sum{held.moments * kept.x + premultiply(float4(mixing.entered(ink.rgb), ink.a), kept.y), held.weight * kept.x + kept.y, nearest};
+        return Sum{held.moments * kept.x + premultiply(float4(mixing_entered(ink.rgb, record.mixing), ink.a), kept.y), held.weight * kept.x + kept.y, nearest};
     });
     const float opacity = sum.moments.w;
-    const float4 mixed = opacity > 0.0F ? float4(mixing.left(sum.moments.xyz / opacity), opacity / sum.weight) : float4(0.0F);
+    const float4 mixed = opacity > 0.0F ? float4(mixing_left(sum.moments.xyz / opacity, record.mixing), opacity / sum.weight) : float4(0.0F);
     return grained.laid(mixed);
 }
 
@@ -339,7 +294,7 @@ static inline auto drawn(const thread effect_background_studio& record, const Si
     const float pool = metal::exp(-metal::dot(plane, plane) / (record.radius * record.radius));
     const float2 contact(plane.x, record.flattening * plane.y);
     const float shadow = record.contact * metal::exp(-metal::dot(contact, contact) / (record.radius * record.radius * record.spread));
-    const float4 fill = Background_mixing{record.mixing}(at.ink(0U), at.ink(1U), metal::mix(sweep, pool, record.blend));
+    const float4 fill = color_mixed(at.ink(0U), at.ink(1U), metal::mix(sweep, pool, record.blend), record.mixing);
     return grained.laid(float4(fill.rgb * (1.0F - shadow), fill.a));
 }
 
@@ -356,7 +311,7 @@ static inline auto drawn(const thread effect_background_curtains& record, const 
             const float edgewise = metal::length(float2(1.0F, record.noise * record.folds * sheet.slope.x));
             const float shade = 1.0F - record.ray_depth * metal::saturate(0.5F + 0.5F * perlin_noise(float3(uv.x * record.folds * record.rays, loop), branch(field, 1U)));
             const float light = edgewise * shade * metal::smoothstep(record.hem.x, record.hem.y, height) * metal::exp(-metal::max(height, 0.0F) / record.height) / (1.0F + record.attenuation * index);
-            return height > record.hem.x ? premultiply(Background_mixing{record.mixing}(at.ink(1U), at.ink(2U), metal::saturate(height / record.height)), light) : float4(0.0F);
+            return height > record.hem.x ? premultiply(color_mixed(at.ink(1U), at.ink(2U), metal::saturate(height / record.height), record.mixing), light) : float4(0.0F);
         };
         return crest > record.hem.x - 4.0F * record.noise ? sum + hung() : sum;
     };
@@ -380,7 +335,7 @@ static inline auto drawn(const thread effect_background_curtains& record, const 
     const uint last = record.colors - 1U;
     const float place = float(last) * (0.5F + 0.5F * record.contrast * metal::sin(turn));
     const uint low = uint(place);
-    const float4 color = Background_mixing{record.mixing}(at.ink(low), at.ink(metal::min(low + 1U, last)), place - float(low));
+    const float4 color = color_mixed(at.ink(low), at.ink(metal::min(low + 1U, last)), place - float(low), record.mixing);
     const auto glinting = [&] {
         const float2 derivative = (float2(0.0F, 1.0F) + wide.xy) * record.scale + narrow.xy;
         const float2 gradient = (derivative * (record.folds * metal::cos(turn))) * frame;
@@ -440,7 +395,7 @@ static inline auto drawn(const thread effect_background_strands& record, const S
             const float below = metal::max(uv.y - ridge, 0.0F);
             const float crest = record.crest_gain / rate * metal::exp(-below / metal::max(record.crest_width / rate, 2.0F * band));
             const float4 lit_rock = ground * float4(float3(1.0F - record.shade * metal::saturate(below * record.sun)), 1.0F) + float4(sky.rgb * crest, 0.0F);
-            return Background_mixing{record.mixing}(lit_rock, sky, -expm1(-depth * record.haze));
+            return color_mixed(lit_rock, sky, -expm1(-depth * record.haze), record.mixing);
         };
         return source_over(coverage > 0.0F ? premultiply(rock(), coverage) : float4(0.0F), gathered);
     };

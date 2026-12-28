@@ -35,6 +35,13 @@ typedef struct shading_color_encoding {
     shading_color_transfer transfer;
 } shading_color_encoding;
 
+typedef enum __attribute__((enum_extensibility(closed))) shading_color_mixing : uint32_t {
+    shading_color_mixing_oklab MEANING("Straight through at even lightness"),
+    shading_color_mixing_oklch MEANING("Around the hues at even lightness, the most vivid way"),
+    shading_color_mixing_linear MEANING("As lights add"),
+    shading_color_mixing_encoded MEANING("On the curve of sRGB, as drawing programs mix stored values, with grayed colors between opposite hues")
+} shading_color_mixing;
+
 typedef enum __attribute__((enum_extensibility(closed))) metal_pixel_alpha : uint32_t { metal_pixel_alpha_premultiplied, metal_pixel_alpha_straight, metal_pixel_alpha_opaque } metal_pixel_alpha;
 
 typedef struct metal_pixel_encoding {
@@ -460,6 +467,39 @@ static inline auto oklch_mix(const float4 from, const float4 to, const float amo
         return float4(oklab_to_rgb(float3(metal::mix(start.x, end.x, amount), reach * axis)), metal::mix(from.a, to.a, amount));
     };
     return amount == 0.0F ? from : amount == 1.0F ? to : mixed();
+}
+
+MEANING("Linear light in the space its colors mix in") static inline auto mixing_entered(const float3 light, const shading_color_mixing mixing) -> float3 {
+    switch (mixing) {
+    case shading_color_mixing_oklab:
+    case shading_color_mixing_oklch:
+        return rgb_to_oklab(light);
+    case shading_color_mixing_linear:
+        return light;
+    case shading_color_mixing_encoded:
+        return srgb_encoded(light);
+    }
+}
+
+static inline auto mixing_left(const float3 mixed, const shading_color_mixing mixing) -> float3 {
+    switch (mixing) {
+    case shading_color_mixing_oklab:
+    case shading_color_mixing_oklch:
+        return oklab_to_rgb(mixed);
+    case shading_color_mixing_linear:
+        return mixed;
+    case shading_color_mixing_encoded:
+        return srgb_decoded(mixed);
+    }
+}
+
+MEANING("Straight color a share of the way between two") static inline auto color_mixed(const float4 from, const float4 to, const float amount, const shading_color_mixing mixing) -> float4 {
+    const auto straight = [&] {
+        const float opacity = metal::mix(from.a, to.a, amount);
+        const float3 mixed = metal::mix(from.a * mixing_entered(from.rgb, mixing), to.a * mixing_entered(to.rgb, mixing), amount) / metal::max(opacity, FLT_MIN);
+        return float4(mixing_left(mixed, mixing), opacity);
+    };
+    return mixing == shading_color_mixing_oklch ? oklch_mix(from, to, amount) : straight();
 }
 
 // --- [QUANTIZATION]
