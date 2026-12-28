@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Media;
+using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
@@ -195,6 +196,10 @@ internal closed record LayoutNode {
     internal float Alpha => (float)View.Style.Opacity * (ReferenceEquals(Style, Cascade.Enclosing) ? 1f : Style.Opacity);
 
     internal bool Visible => Alpha > 0f;
+
+    internal bool Enabled => !Style.Phase.Has(StyleState.Disabled);
+
+    internal Option<Drop> Drop => View.Behavior.Drop.Filter(_ => Enabled);
 
     internal bool HasBackground => View.Style.Role.IsSome && View.AcceptsBackground && (!Style.Fills.IsEmpty || !Style.Strokes.IsEmpty);
 

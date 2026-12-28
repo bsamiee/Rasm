@@ -43,6 +43,16 @@ internal sealed record Pointers {
 
     internal Option<Track> ActiveTrack => Part.Map(static part => part.Track);
 
+    internal Option<Seq<Key>> Holding(HitMap map)
+        => from part in Part
+           where part.Rested || part.Press.Dragged.IsSome
+           from owner in map.EnabledPartAt(part.Owner)
+           where owner.Edits
+           from stated in owner.Path.Inits.Rev().Choose(map.Node).Choose(static layout => layout.View.StaysWhileHeld.Map(stays => (layout.Path, Stays: stays))).Head
+               | Some((owner.Path, Stays: true))
+           where stated.Stays
+           select stated.Path;
+
     internal Option<SKPoint> At(Key pane) => Pointer.Filter(held => held.Pane == pane).Map(static held => held.At);
 
     // --- [TRANSITIONS]
@@ -112,7 +122,7 @@ internal sealed record Pointers {
 
         bool Accepted(Seq<Key> hit) => Pressed.Match(
             Some: pressing => hit == pressing || (ActiveTrack.Exists(static track => track.Lifted.IsSome)
-                && hit.Inits.Exists(prefix => map.Node(prefix).Exists(static layout => layout.View.Behavior.Drop.IsSome))),
+                && hit.Inits.Exists(prefix => map.Node(prefix).Exists(static layout => layout.Drop.IsSome))),
             None: () => Thumb(map, hit).IsSome || hit.Inits.Exists(prefix => map.PartAt(prefix).IsSome
                 || map.Triggers.Exists(view => view.Anchor == prefix) || map.Node(prefix).Exists(static layout => layout.View.Hovers)));
     }
