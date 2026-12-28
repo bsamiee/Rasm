@@ -142,10 +142,10 @@ shading_climate_rain_on(const shading_climate climate, const packed_float3 norma
     const float level = __builtin_sqrtf(normal.x * normal.x + normal.z * normal.z);
     const float north = level > 0.0F ? normal.x / level : 1.0F;
     const float east = level > 0.0F ? normal.z / level : 0.0F;
-    const float reach = slant * level + least;
-    const float inside = normal.y / reach;
+    const float reach = slant * level;
+    const float inside = reach > 0.0F ? normal.y / reach : normal.y > 0.0F ? 1.0F : -1.0F;
     const float turned = inside < 1.0F ? __builtin_acosf(inside > -1.0F ? -inside : 1.0F) : 3.1415927F;
-    const float sine = __builtin_sinf(turned);
+    const float sine = inside < 1.0F ? __builtin_sinf(turned) : 0.0F;
     const float sine_cosine = sine * __builtin_cosf(turned);
     const float cube = 0.6666667F * sine * sine * sine;
     const float straight = climate.rain_constancy * climate.rain_constancy;
