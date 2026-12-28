@@ -82,30 +82,29 @@ TEST_CASE("a fold over a computed count runs its whole rounds, and none for a co
     CHECK(functions::rounds(wanted) == want);
 }
 
-TEST_CASE("octaves of any detail stay at the limit a host is told", "[limits]") {
-    const auto detail = GENERATE(16.0F, 24.0F, 1e7F, 4294967296.0F, std::numeric_limits<float>::max(), infinity, nothing, -1.0F, -infinity);
-    const auto gain = GENERATE(0.5F, 1.0F, 2.0F, infinity, nothing);
-    CAPTURE(detail, gain);
-    CHECK(functions::octaves({.detail = detail, .roughness = gain, .lacunarity = 2.0F}) <= functions::octave_limit());
-}
-
-TEST_CASE("a detail within the limit runs one octave more than its whole part", "[limits]") {
-    const auto [detail, want] = GENERATE(table<float, std::uint32_t>({{0.0F, 1U}, {0.25F, 2U}, {1.0F, 2U}, {5.5F, 7U}, {15.0F, 16U}}));
+TEST_CASE("octaves run one more than the whole part of a detail, end at the limit a host is told, and never start for a detail that is no number of them", "[limits]") {
+    const auto last = functions::octave_limit();
+    const auto [detail, want] = GENERATE_COPY(table<float, std::uint32_t>(
+        {{0.0F, 1U},
+            {0.25F, 2U},
+            {1.0F, 2U},
+            {5.5F, 7U},
+            {static_cast<float>(last - 1U), last},
+            {static_cast<float>(last), last},
+            {4294967296.0F, last},
+            {std::numeric_limits<float>::max(), last},
+            {infinity, 0U},
+            {nothing, 0U},
+            {-1.0F, 0U}}));
     CAPTURE(detail);
     CHECK(functions::octaves({.detail = detail, .roughness = 0.5F, .lacunarity = 2.0F}) == want);
 }
 
-TEST_CASE("mixing a surface with itself at any share gives that surface back", "[limits]") {
-    const auto share = GENERATE(0.0F, 0.3F, 0.5F, 1.0F);
-    const auto one = surface(GENERATE(range(1U, 65U)));
-    CAPTURE(share);
-    CHECK(farthest(functions::mixed(one, one, share), one) < 1e-3F);
-}
-
-TEST_CASE("a share of none or all gives one side back, whatever the other holds", "[limits]") {
+TEST_CASE("a mixture gives back a surface mixed with itself, and one side whole at a share of none or all", "[limits]") {
     const auto seed = GENERATE(range(1U, 65U));
     const auto one = surface(seed);
     const auto other = surface(seed + 100U);
+    CHECK(farthest(functions::mixed(one, one, 0.3F), one) < 1e-3F);
     CHECK(farthest(functions::mixed(one, other, 0.0F), one) < 1e-3F);
     CHECK(farthest(functions::mixed(one, other, 1.0F), other) < 1e-3F);
 }

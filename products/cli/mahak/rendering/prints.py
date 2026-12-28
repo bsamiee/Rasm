@@ -38,7 +38,7 @@ class Picture(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
 
     `width` is the meters it covers, the whole sheet when left out, and `corner` those from the sheet's top left to its own,
     which centers it when left out. Any other `role` of the print library lies over the same part: `artwork` for plates
-    drawn by hand, `bends` or `form` for the way a screen runs. Those hold numbers as they stand, and what is printed is color.
+    drawn by hand, `strokes`, `form` or `bends` for the way a screen runs. Those hold numbers as they stand, and what is printed is color.
     """
 
     file: Name

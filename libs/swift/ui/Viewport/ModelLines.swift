@@ -38,7 +38,7 @@ internal import simd
         public var halo: Halo? = nil
 
         fileprivate func reach(across pixel: Float) -> Float {
-            let own = width / 2 + (halo?.width ?? 0) + abs(style.offset) + style.arrow.max() + (sketch.map { sketch in sketch.overshoot + 4 * sketch.wobble } ?? 0)
+            let own = width / 2 + (halo?.width ?? 0) + abs(style.offset) + [style.start, style.end].map { end in end.reach + 2 * end.arrow.sum() }.reduce(0, max) + (sketch.map { sketch in sketch.overshoot + 4 * sketch.wobble } ?? 0)
             return style.space == .pixels ? own / pixel : 0
         }
     }

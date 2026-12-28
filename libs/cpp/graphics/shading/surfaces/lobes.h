@@ -12,64 +12,9 @@ namespace shading {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr constant float smoothest_variance = FLT_EPSILON;
-constexpr constant float steepest_moment = 1.0F - 0x1p-12F;
 constexpr constant float slimmest_fiber = 0x1p-4F;
-constexpr constant float fujii_flattening = 0.5F - 2.0F * M_1_PI_F / 3.0F;
-constexpr constant float fujii_mean = 2.0F / 3.0F - 28.0F * M_1_PI_F / 15.0F;
-constexpr constant Monomial fujii_retro[]{{0.0571085289F, {1, 0, 0}}, {0.491881867F, {2, 0, 0}}, {-0.332181442F, {3, 0, 0}}, {0.0714429953F, {4, 0, 0}}};
 
-// --- [MONTE_CARLO_FITS]
-
-constexpr constant float2 turned_spread(1.014F, -0.887F);
 constexpr constant float double_crossing = 0.73F;
-constexpr constant float coat_blur = 0.132F;
-constexpr constant Rational<3U, 5U> shadowed_share{
-    {{4.5163F, {1, 4, 0}}, {2.8178F, {2, 3, 0}}, {0.7979F, {1, 2, 0}}}, {{1.0F, {3, 0, 0}}, {4.7381F, {1, 4, 0}}, {4.631F, {1, 2, 0}}, {-0.9495F, {0, 4, 0}}, {2.288F, {0, 3, 0}}}
-};
-constexpr constant Rational<1U, 3U> mean_shadowed_share{{{3.2119F, {0, 2, 0}}}, {{1.0F, {0, 0, 0}}, {2.2715F, {0, 1, 0}}, {2.1445F, {0, 2, 0}}}};
-constexpr constant Rational<4U, 4U> facet_cosine{
-    {{1.0F, {2, 0, 0}}, {3.7373F, {0, 2, 0}}, {1.319F, {1, 2, 0}}, {1.4569F, {1, 1, 0}}}, {{1.0F, {1, 0, 0}}, {6.2883F, {0, 2, 0}}, {-0.7086F, {0, 3, 0}}, {1.6963F, {0, 1, 0}}}
-};
-constexpr constant Rational<2U, 2U> mean_facet_cosine{{{0.4858F, {0, 0, 0}}, {1.3405F, {0, 1, 0}}}, {{1.0F, {0, 0, 0}}, {1.5847F, {0, 1, 0}}}};
-constexpr constant Rational<5U, 5U> strayed_entering{
-    {{0.07578F, {0, 1, 0}}, {0.59046F, {0, 3, 0}}, {0.09138F, {1, 3, 0}}, {1.18121F, {0, 3, 2}}, {-1.98756F, {1, 3, 2}}},
-    {{1.0F, {1, 0, 1}}, {1.24723F, {0, 1, 0}}, {1.67224F, {0, 3, 1}}, {3.24314F, {3, 0, 2}}, {-1.03098F, {0, 1, 2}}}
-};
-constexpr constant Rational<4U, 4U> mean_strayed_entering{
-    {{0.09067F, {0, 1, 1}}, {0.36498F, {0, 2, 1}}, {0.10045F, {0, 3, 0}}, {-0.05082F, {0, 1, 3}}}, {{1.0F, {0, 2, 3}}, {0.35328F, {0, 2, 0}}, {4.23288F, {0, 0, 2}}, {-3.30931F, {0, 0, 3}}}
-};
-constexpr constant Rational<7U, 5U> strayed_leaving{
-    {{0.46347F, {3, 3, 0}}, {0.94101F, {0, 2, 2}}, {4.41609F, {1, 2, 1}}, {-5.49765F, {1, 2, 2}}, {0.05836F, {0, 1, 0}}, {-0.0449F, {0, 1, 2}}, {-0.13333F, {3, 1, 1}}},
-    {{1.0F, {0, 1, 0}}, {-0.6566F, {0, 1, 2}}, {0.38614F, {2, 0, 0}}, {1.69402F, {2, 2, 1}}, {0.5769F, {0, 3, 2}}}
-};
-constexpr constant Rational<2U, 6U> mean_strayed_leaving{
-    {{1.45655F, {0, 2, 0}}, {-0.8513F, {0, 2, 2}}}, {{1.0F, {0, 2, 0}}, {5.20752F, {0, 1, 1}}, {-10.8328F, {0, 1, 2}}, {7.04594F, {0, 1, 3}}, {0.61412F, {0, 0, 0}}, {-0.5602F, {0, 0, 1}}}
-};
-constexpr constant Rational<8U, 4U> coat_freed{
-    {{1.2398F, {3, 0, 3}}, {-0.19796F, {3, 0, 2}}, {0.00867F, {3, 0, 0}}, {0.6508F, {2, 3, 1}}, {-0.92135F, {2, 2, 1}}, {3.33891F, {0, 2, 3}}, {-0.76761F, {0, 2, 2}}, {0.09188F, {0, 1, 0}}},
-    {{1.0F, {3, 0, 3}}, {0.00844F, {1, 0, 2}}, {2.41575F, {0, 2, 1}}, {0.22054F, {0, 1, 0}}}
-};
-constexpr constant Rational<4U, 4U> mean_coat_trapped{
-    {{0.05824F, {0, 0, 0}}, {-0.05141F, {0, 0, 1}}, {1.9348F, {0, 1, 1}}, {-1.88778F, {0, 1, 3}}}, {{1.0F, {0, 2, 1}}, {-0.31409F, {0, 4, 2}}, {0.44452F, {0, 1, 0}}, {0.55884F, {0, 0, 1}}}
-};
-constexpr constant Rational<5U, 5U> flake_reflected{
-    {{0.51174F, {0, 3, 0}}, {0.67761F, {0, 5, 0}}, {0.46927F, {0, 6, 0}}, {-0.0343F, {1, 1, 0}}, {-0.64002F, {1, 4, 0}}},
-    {{1.0F, {1, 2, 0}}, {0.66935F, {0, 3, 0}}, {1.50533F, {0, 5, 0}}, {2.83092F, {3, 0, 0}}, {-3.08059F, {3, 1, 0}}}
-};
-constexpr constant Rational<4U, 6U> flake_repeated{
-    {{0.18239F, {1, 3, 0}}, {0.20519F, {1, 5, 0}}, {0.01114F, {0, 5, 0}}, {-0.08296F, {2, 2, 0}}},
-    {{0.02275F, {1, 2, 0}}, {1.0F, {1, 4, 0}}, {0.1215F, {2, 4, 0}}, {0.11199F, {3, 0, 0}}, {0.36327F, {4, 0, 0}}, {0.05321F, {0, 5, 0}}}
-};
-constexpr constant Rational<6U, 4U> flake_trapped{
-    {{0.59414F, {0, 2, 0}}, {46.90616F, {0, 3, 2}}, {0.88131F, {1, 3, 0}}, {-0.25088F, {1, 3, 1}}, {-0.21649F, {2, 1, 0}}, {-0.0326F, {1, 0, 0}}},
-    {{1.0F, {0, 2, 0}}, {78.2695F, {0, 2, 2}}, {3.05891F, {2, 0, 0}}, {22.56354F, {0, 0, 2}}}
-};
-constexpr constant Rational<2U, 3U> mean_flake_reflected{{{0.2046F, {0, 2, 0}}, {0.3437F, {0, 3, 0}}}, {{1.0F, {0, 0, 0}}, {-1.03F, {0, 1, 0}}, {1.2565F, {0, 2, 0}}}};
-constexpr constant Rational<2U, 3U> mean_flake_repeated{{{0.2209F, {0, 2, 0}}, {0.0955F, {0, 3, 0}}}, {{1.0F, {0, 0, 0}}, {-1.4223F, {0, 1, 0}}, {1.6872F, {0, 2, 0}}}};
-constexpr constant Rational<3U, 5U> mean_flake_trapped{
-    {{0.30674F, {0, 2, 0}}, {0.41325F, {0, 2, 1}}, {-0.01832F, {0, 1, 0}}}, {{1.0F, {0, 0, 0}}, {0.59208F, {0, 0, 1}}, {-0.69335F, {0, 1, 0}}, {0.90536F, {0, 3, 0}}, {0.97951F, {0, 3, 1}}}
-};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -103,6 +48,7 @@ struct Mirror_lobe {
     bool diffuse = false;
 
     static constexpr constant float narrowest = 0x1p-8F;
+    static constexpr constant float steepest_moment = 1.0F - 0x1p-12F;
     static constexpr constant uint most_looks = 8U;
 
     // --- [LEAST_SQUARES_FITS]
@@ -277,6 +223,19 @@ struct Visible_facets {
     float lost;
     float cosine;
 
+    // --- [MONTE_CARLO_FITS]
+
+    static constexpr constant Rational<3U, 5U> shadowed_share{
+        {{4.5163F, {1, 4, 0}}, {2.8178F, {2, 3, 0}}, {0.7979F, {1, 2, 0}}}, {{1.0F, {3, 0, 0}}, {4.7381F, {1, 4, 0}}, {4.631F, {1, 2, 0}}, {-0.9495F, {0, 4, 0}}, {2.288F, {0, 3, 0}}}
+    };
+    static constexpr constant Rational<1U, 3U> mean_shadowed_share{{{3.2119F, {0, 2, 0}}}, {{1.0F, {0, 0, 0}}, {2.2715F, {0, 1, 0}}, {2.1445F, {0, 2, 0}}}};
+    static constexpr constant Rational<4U, 4U> facet_cosine{
+        {{1.0F, {2, 0, 0}}, {3.7373F, {0, 2, 0}}, {1.319F, {1, 2, 0}}, {1.4569F, {1, 1, 0}}}, {{1.0F, {1, 0, 0}}, {6.2883F, {0, 2, 0}}, {-0.7086F, {0, 3, 0}}, {1.6963F, {0, 1, 0}}}
+    };
+    static constexpr constant Rational<2U, 2U> mean_facet_cosine{{{0.4858F, {0, 0, 0}}, {1.3405F, {0, 1, 0}}}, {{1.0F, {0, 0, 0}}, {1.5847F, {0, 1, 0}}}};
+
+    // --- [CONSTRUCTION]
+
     static auto at(const float cosine, const float alpha) -> Visible_facets {
         const float3 place(metal::saturate(cosine), alpha, 0.0F);
         return {rational(shadowed_share, place), rational(facet_cosine, place)};
@@ -290,6 +249,10 @@ struct Visible_facets {
 
 struct Microfacets {
     float3 variance;
+
+    static constexpr constant float smoothest_variance = FLT_EPSILON;
+    static constexpr constant float2 turned_spread = float2(1.014F, -0.887F);
+    static constexpr constant float coat_blur = 0.132F;
 
     auto tensor(const metal::float3x3 frame) const -> metal::float3x3 {
         const metal::float2x2 slopes(variance.x, variance.z, variance.z, variance.y);
@@ -315,7 +278,7 @@ struct Microfacets {
         const float3 combined = variance + added;
         const float width = metal::max(0.5F * combined.x + 0.5F * combined.y, smoothest_variance);
         const float2 moment = float2(0.5F * (combined.x - combined.y), combined.z) / width;
-        const float limit = metal::min(steepest_moment, 1.0F - smoothest_variance / width);
+        const float limit = metal::min(Mirror_lobe::steepest_moment, 1.0F - smoothest_variance / width);
         const float2 stretch = moment * metal::min(1.0F, safe_div(limit, metal::length(moment), 1.0F));
         return {metal::min(width, 1.0F) * float3(1.0F + stretch.x, 1.0F - stretch.x, stretch.y)};
     }
@@ -415,11 +378,15 @@ struct Rough_diffuse {
     float3 albedo;
     float roughness;
 
-    auto directional(const float cosine) const -> float { return metal::fma(roughness, polynomial(fujii_retro, float3(1.0F - cosine)), 1.0F) / metal::fma(roughness, fujii_flattening, 1.0F); }
+    static constexpr constant float flattening = 0.5F - 2.0F * M_1_PI_F / 3.0F;
+    static constexpr constant float mean_rise = 2.0F / 3.0F - 28.0F * M_1_PI_F / 15.0F;
+    static constexpr constant Monomial returned[]{{0.0571085289F, {1, 0, 0}}, {0.491881867F, {2, 0, 0}}, {-0.332181442F, {3, 0, 0}}, {0.0714429953F, {4, 0, 0}}};
+
+    auto directional(const float cosine) const -> float { return metal::fma(roughness, polynomial(returned, float3(1.0F - cosine)), 1.0F) / metal::fma(roughness, flattening, 1.0F); }
 
     auto operator()(const float3 view, const float3 light) const -> float3 {
-        const float scale = 1.0F / metal::fma(roughness, fujii_flattening, 1.0F);
-        const float mean = scale * metal::fma(roughness, fujii_mean, 1.0F);
+        const float scale = 1.0F / metal::fma(roughness, flattening, 1.0F);
+        const float mean = scale * metal::fma(roughness, mean_rise, 1.0F);
         const float aligned = metal::dot(view.xy, light.xy);
         const float facing = aligned > 0.0F ? aligned / metal::max(view.z, light.z) : aligned;
         const float lost = 1.0F - mean;
@@ -432,6 +399,28 @@ struct Rough_diffuse {
 struct Microflakes {
     float3 diagonal;
     float3 lower;
+
+    // --- [MONTE_CARLO_FITS]
+
+    static constexpr constant Rational<5U, 5U> reflected_share{
+        {{0.51174F, {0, 3, 0}}, {0.67761F, {0, 5, 0}}, {0.46927F, {0, 6, 0}}, {-0.0343F, {1, 1, 0}}, {-0.64002F, {1, 4, 0}}},
+        {{1.0F, {1, 2, 0}}, {0.66935F, {0, 3, 0}}, {1.50533F, {0, 5, 0}}, {2.83092F, {3, 0, 0}}, {-3.08059F, {3, 1, 0}}}
+    };
+    static constexpr constant Rational<4U, 6U> repeated_share{
+        {{0.18239F, {1, 3, 0}}, {0.20519F, {1, 5, 0}}, {0.01114F, {0, 5, 0}}, {-0.08296F, {2, 2, 0}}},
+        {{0.02275F, {1, 2, 0}}, {1.0F, {1, 4, 0}}, {0.1215F, {2, 4, 0}}, {0.11199F, {3, 0, 0}}, {0.36327F, {4, 0, 0}}, {0.05321F, {0, 5, 0}}}
+    };
+    static constexpr constant Rational<6U, 4U> trapped_share{
+        {{0.59414F, {0, 2, 0}}, {46.90616F, {0, 3, 2}}, {0.88131F, {1, 3, 0}}, {-0.25088F, {1, 3, 1}}, {-0.21649F, {2, 1, 0}}, {-0.0326F, {1, 0, 0}}},
+        {{1.0F, {0, 2, 0}}, {78.2695F, {0, 2, 2}}, {3.05891F, {2, 0, 0}}, {22.56354F, {0, 0, 2}}}
+    };
+    static constexpr constant Rational<2U, 3U> mean_reflected_share{{{0.2046F, {0, 2, 0}}, {0.3437F, {0, 3, 0}}}, {{1.0F, {0, 0, 0}}, {-1.03F, {0, 1, 0}}, {1.2565F, {0, 2, 0}}}};
+    static constexpr constant Rational<2U, 3U> mean_repeated_share{{{0.2209F, {0, 2, 0}}, {0.0955F, {0, 3, 0}}}, {{1.0F, {0, 0, 0}}, {-1.4223F, {0, 1, 0}}, {1.6872F, {0, 2, 0}}}};
+    static constexpr constant Rational<3U, 5U> mean_trapped_share{
+        {{0.30674F, {0, 2, 0}}, {0.41325F, {0, 2, 1}}, {-0.01832F, {0, 1, 0}}}, {{1.0F, {0, 0, 0}}, {0.59208F, {0, 0, 1}}, {-0.69335F, {0, 1, 0}}, {0.90536F, {0, 3, 0}}, {0.97951F, {0, 3, 1}}}
+    };
+
+    // --- [CONSTRUCTION]
 
     static auto fibers(const metal::float3x3 directions, const float along) -> Microflakes {
         const float alpha = metal::clamp(along * along, slimmest_fiber * slimmest_fiber, 1.0F);
@@ -465,21 +454,21 @@ struct Microflakes {
         return M_1_PI_F / (diagonal.x * diagonal.y * diagonal.z * quadratic * quadratic);
     }
 
-    auto reflected(const float cosine) const -> float { return rational(flake_reflected, float3(cosine, roughness(), 0.0F)); }
+    auto reflected(const float cosine) const -> float { return rational(reflected_share, float3(cosine, roughness(), 0.0F)); }
 
     auto reflected(const float3 direction) const -> float { return reflected(incidence(direction)); }
 
-    auto reflected() const -> float { return rational(mean_flake_reflected, float3(0.0F, roughness(), 0.0F)); }
+    auto reflected() const -> float { return rational(mean_reflected_share, float3(0.0F, roughness(), 0.0F)); }
 
-    auto repeated(const float cosine) const -> float { return metal::min(rational(flake_repeated, float3(cosine, roughness(), 0.0F)), reflected(cosine)); }
+    auto repeated(const float cosine) const -> float { return metal::min(rational(repeated_share, float3(cosine, roughness(), 0.0F)), reflected(cosine)); }
 
-    auto repeated() const -> float { return rational(mean_flake_repeated, float3(0.0F, roughness(), 0.0F)); }
+    auto repeated() const -> float { return rational(mean_repeated_share, float3(0.0F, roughness(), 0.0F)); }
 
-    auto trapped(const float alpha_beneath, const float cosine) const -> float { return rational(flake_trapped, float3(cosine, roughness(), alpha_beneath)); }
+    auto trapped(const float alpha_beneath, const float cosine) const -> float { return rational(trapped_share, float3(cosine, roughness(), alpha_beneath)); }
 
     auto trapped(const float alpha_beneath, const float3 direction) const -> float { return trapped(alpha_beneath, incidence(direction)); }
 
-    auto trapped(const float alpha_beneath) const -> float { return rational(mean_flake_trapped, float3(0.0F, roughness(), alpha_beneath)); }
+    auto trapped(const float alpha_beneath) const -> float { return rational(mean_trapped_share, float3(0.0F, roughness(), alpha_beneath)); }
 
     auto operator()(const float3 view, const float3 light) const -> float {
         const auto facing = [&] {
@@ -559,22 +548,6 @@ template <typename Source>
 
 // --- [ENERGY]
 
-static inline auto strayed_energy(const float index, const float alpha, const float cosine) -> float {
-    return index >= 1.0F ? rational(strayed_entering, float3(cosine, alpha, 1.0F / index)) : rational(strayed_leaving, float3(cosine, alpha, index));
-}
-
-static inline auto strayed_energy(const float index, const float alpha) -> float {
-    return index >= 1.0F ? rational(mean_strayed_entering, float3(0.0F, alpha, 1.0F / index)) : rational(mean_strayed_leaving, float3(0.0F, alpha, index));
-}
-
-static inline auto coat_trapped_energy(const float index, const float alpha_beneath, const float leaned) -> float {
-    return index < 1.0F ? dielectric_fresnel(leaned, index) : 1.0F - rational(coat_freed, float3(leaned, alpha_beneath, 1.0F / index));
-}
-
-static inline auto coat_trapped_energy(const float index, const float alpha_beneath) -> float {
-    return index < 1.0F ? mean_dielectric_fresnel(index) : rational(mean_coat_trapped, float3(0.0F, alpha_beneath, 1.0F / index));
-}
-
 static inline auto crossing_spread(const float bend) -> float { return double_crossing * bend * bend; }
 
 // --- [LOBE_MIXTURES]
@@ -583,6 +556,33 @@ struct Hazy_facets {
     Microfacets core;
     Microfacets broad;
     float3 haze;
+
+    // --- [MONTE_CARLO_FITS]
+
+    static constexpr constant Rational<5U, 5U> strayed_entering{
+        {{0.07578F, {0, 1, 0}}, {0.59046F, {0, 3, 0}}, {0.09138F, {1, 3, 0}}, {1.18121F, {0, 3, 2}}, {-1.98756F, {1, 3, 2}}},
+        {{1.0F, {1, 0, 1}}, {1.24723F, {0, 1, 0}}, {1.67224F, {0, 3, 1}}, {3.24314F, {3, 0, 2}}, {-1.03098F, {0, 1, 2}}}
+    };
+    static constexpr constant Rational<4U, 4U> mean_strayed_entering{
+        {{0.09067F, {0, 1, 1}}, {0.36498F, {0, 2, 1}}, {0.10045F, {0, 3, 0}}, {-0.05082F, {0, 1, 3}}}, {{1.0F, {0, 2, 3}}, {0.35328F, {0, 2, 0}}, {4.23288F, {0, 0, 2}}, {-3.30931F, {0, 0, 3}}}
+    };
+    static constexpr constant Rational<7U, 5U> strayed_leaving{
+        {{0.46347F, {3, 3, 0}}, {0.94101F, {0, 2, 2}}, {4.41609F, {1, 2, 1}}, {-5.49765F, {1, 2, 2}}, {0.05836F, {0, 1, 0}}, {-0.0449F, {0, 1, 2}}, {-0.13333F, {3, 1, 1}}},
+        {{1.0F, {0, 1, 0}}, {-0.6566F, {0, 1, 2}}, {0.38614F, {2, 0, 0}}, {1.69402F, {2, 2, 1}}, {0.5769F, {0, 3, 2}}}
+    };
+    static constexpr constant Rational<2U, 6U> mean_strayed_leaving{
+        {{1.45655F, {0, 2, 0}}, {-0.8513F, {0, 2, 2}}}, {{1.0F, {0, 2, 0}}, {5.20752F, {0, 1, 1}}, {-10.8328F, {0, 1, 2}}, {7.04594F, {0, 1, 3}}, {0.61412F, {0, 0, 0}}, {-0.5602F, {0, 0, 1}}}
+    };
+
+    static auto strayed_energy(const float index, const float alpha, const float cosine) -> float {
+        return index >= 1.0F ? rational(strayed_entering, float3(cosine, alpha, 1.0F / index)) : rational(strayed_leaving, float3(cosine, alpha, index));
+    }
+
+    static auto strayed_energy(const float index, const float alpha) -> float {
+        return index >= 1.0F ? rational(mean_strayed_entering, float3(0.0F, alpha, 1.0F / index)) : rational(mean_strayed_leaving, float3(0.0F, alpha, index));
+    }
+
+    // --- [MIXTURE]
 
     auto share() const -> float { return luminance(haze); }
 

@@ -2,6 +2,7 @@
     {
         "name": "macaque-crayon",
         "medium": "print",
+        "reference": "lithograph",
         "families": ["crayon lithograph", "stone lithograph"],
         "formed": [
             { "stage": "picture", "file": "pictures/macaque.jpg", "width": 0.16 },

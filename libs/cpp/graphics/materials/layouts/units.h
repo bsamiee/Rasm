@@ -97,6 +97,11 @@ typedef struct SUBJECT(pattern) material_arch {
     uint32_t kind WORD("Name of the kind the bricks of the ring are");
 } material_arch;
 
+typedef struct SUBJECT(variation) material_gathering {
+    packed_float2 pack PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length and height of wall laid from one pack, 0 where units were mixed one by one") USUAL(0.0F, 3.0F);
+    float likeness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Correlation of the units of one pack in their place in the batch, as in one part of a kiln");
+} material_gathering;
+
 typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
     simd_float2 size PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length and height of a unit, or of one step in a pattern of many sizes, 0 for one undivided piece");
     simd_float2 joint PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Width of the gap between units beside each other and between units above each other") USUAL(0.0F, 0.02F);
@@ -120,6 +125,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
     uint32_t turns PARAMETER(parameter_unit_one, 0, 4, "Ways a unit fits its place, each as likely");
     uint32_t divisions PARAMETER(parameter_unit_one, 0, material_unit_divisions, "Halvings of a block of random ashlar, 4 at most, or rings of setts in a fan");
     material_lot_rows lots MEANING("Lots the units come from, for every kind that names none of its own");
+    material_gathering gathering MEANING("Packs the units came in, which the lots follow as far as each states");
     float margin PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Room a bond leaves at the edges of its wall, apart from its joints") USUAL(0.0F, 0.01F);
     material_unit_object_rows objects SUPPLIED("What belongs to each object a bond lies on");
     uint32_t seed SEED("Draw of the units");
@@ -131,7 +137,9 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
 
     auto gaps() const -> float2 { return bonded() ? float2(row_at(joints, 1U).width) : joint; }
 
-    auto sides() const -> float3 { return float3(size, breadth > 0.0F ? breadth : 0.5F * (size.x - row_at(joints, 1U).width)); }
+    auto sides(const uint entry = 0U) const -> float3 {
+        return entry - 1U < bond.sizes.count ? float3(bond.sizes.first[entry - 1U].size) : float3(size, breadth > 0.0F ? breadth : 0.5F * (size.x - row_at(joints, 1U).width));
+    }
 
     auto owner(const uint object) const -> material_unit_object;
 
@@ -139,14 +147,11 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
 
     auto set_out(const material_unit_object wall, const struct Bond_module module) const -> struct Set_out_wall;
 
-    auto batch(const material_lot_rows from, const uint element) const -> uint {
-        const uint found = row_drawn<&material_lot::share, &material_lot::name>(from, [&](const uint name) { return unit_draws(element, name).x; });
-        return found < from.count ? from.first[found].name : 0U;
-    }
+    auto batch(const material_lot_rows from, const uint element, const uint object, const float2 middle, const Repeating_lattice& tile) const -> struct Unit_draw;
 
     auto named(const uint object, const uint instance) const -> uint { return (object | instance) != 0U ? metal::max(hashed(int4(int(object), int(instance), 0, 0), seed).x, 1U) : 0U; }
 
-    auto drawn(const struct Unit_place unit, const material_unit_choice_rows choices, const uint object) const -> struct Unit_draw;
+    [[gnu::always_inline]] auto drawn(const struct Unit_place unit, const material_unit_choice_rows choices, const uint object, const Repeating_lattice& tile) const -> struct Unit_draw;
 
     auto pitch() const -> float2;
 
@@ -211,6 +216,7 @@ struct Set_out_wall {
 struct Unit_draw {
     uint element MEANING("Identity the unit draws everything from");
     uint lot MEANING("Name of the lot it came from, 0 for none");
+    float standing MEANING("Place within its batch from 0 to 1");
 };
 
 struct Unit_pose {
@@ -247,6 +253,8 @@ struct Unit_contact {
     float2 joint MEANING("Width of its joints along and up");
     float4 piece MEANING("Lower and upper corner of what cuts left of it, from its middle, in a bond");
     float depth = INFINITY;
+    float behind = 0.0F MEANING("Depth of what a cut left of it behind its laid face");
+    float3 sides = 0.0F MEANING("Length, height and depth it was made with, 0 for a piece of a cell, whose face is its laid one");
     float course MEANING("Height from its bed to the bed above");
     float turn = 0.0F;
     int3 address;
@@ -371,6 +379,25 @@ inline auto material_crown::raised(const Surface_location within, const float2 h
     return (rise.x != 0.0F ? arched(rise.x, along, metal::max(rolls, 1U)) : Dual<2>()) + (rise.y != 0.0F ? arched(rise.y, up, 1U) : Dual<2>());
 }
 
+// --- [SIDES]
+
+MEANING("Side of a box that faces the eye, by the size of its normal along each axis: 0 its front, 1 an end, 2 its top or bottom") static inline auto side_in_view(const float3 normal) -> uint {
+    return normal.x > metal::max(normal.y, normal.z) ? 1U : normal.y > normal.z ? 2U : 0U;
+}
+
+MEANING("Side of a unit that shows a face of a given length and height, whichever way it lies: 0 the laid face, 1 an end, 2 a bed") static inline auto side_made(const float3 sides, const float2 seen)
+    -> uint {
+    const auto ordered = [](const float2 pair) { return metal::log(float2(metal::min(pair.x, pair.y), metal::max(pair.x, pair.y))); };
+    const auto missed = [&](const float2 pair) { return metal::length_squared(ordered(seen) - ordered(pair)); };
+    const float3 by(missed(sides.xy), missed(sides.zy), missed(sides.xz));
+    return by.x <= metal::min(by.y, by.z) ? 0U : by.y <= by.z ? 1U : 2U;
+}
+
+MEANING("Whether a place counted from the middle of a unit turned about its height lies on its laid face, before the arris, or on the end beyond it") static inline auto on_laid_side(
+    const float turn, const float along, const float half_extent) -> bool {
+    return along * metal::copysign(1.0F, turn) + half_extent * metal::cos(2.0F * turn) >= 0.0F;
+}
+
 // --- [PLACEMENT]
 
 inline auto material_tolerance::posed(const uint4 words, const float2 slack) const -> Unit_pose {
@@ -448,9 +475,9 @@ struct Unit_layout {
 
     auto draws(const int4 name) const -> float4 { return unit_draws(words(named(name))); }
 
-    auto identified(const uint key, const uint kind) const -> Unit_identity {
-        const uint element = metal::max(words(key).x, 1U);
-        return {element, metal::max(key, 1U), kind, units.batch(units.lots, element)};
+    auto identified(const uint key, const uint kind, const float2 middle) const -> Unit_identity {
+        const Unit_draw drawn = units.batch(units.lots, metal::max(words(key).x, 1U), object, middle, grid.tile);
+        return {drawn.element, metal::max(key, 1U), kind, drawn.lot, drawn.standing};
     }
 
     auto numbered(const uint kind) const -> uint {
@@ -557,7 +584,8 @@ struct Unit_layout {
 
     [[gnu::always_inline]] auto contact(const Unit_pair held, const uint key, const Place place, const Projection view, const Closed_outline outline) const -> Unit_pair {
         const Unit_pose pose = view.pose;
-        const Unit_distortion distortion = distorted(identified(key, place.kind), centered(place.middle), grid.tile.period);
+        const Unit_identity own = identified(key, place.kind, place.middle);
+        const Unit_distortion distortion = distorted(own, centered(place.middle), grid.tile.period);
         const Fit fit = fitted(place.axis, place.half_extent, place.sector, distortion.strain, units.gaps());
         const auto inset = [&](const Dual_vector<2, 2> normal) {
             const Dual<2> shrinkage = abs(dot(normal, fit.axes[0])) * fit.setback.x + abs(dot(normal, fit.axes[1])) * fit.setback.y;
@@ -578,10 +606,11 @@ struct Unit_layout {
             .axis = place.axis,
             .sector = place.sector,
             .key = drawing(key),
-            .own = identified(key, place.kind),
+            .own = own,
             .rise = place.rise,
             .distortion = distortion,
             .joint = units.gaps(),
+            .sides = units.bonded() ? units.sides() : float3(0.0F),
             .course = grid.pitch.y,
             .address = int3(int2(metal::floor(grid.tile.homed(place.middle) / grid.pitch)), 0),
             .sawn = uint(clipped),
@@ -626,6 +655,16 @@ struct Unit_layout {
         const Dual<2> arris = arris_fall(found.turn, plane_axis(local, float2(1.0F, 0.0F)), found.half_extent.x);
         const Dual<2> leaned = plane_axis(local, units.lap * float2(1.0F, -1.0F) + pose.lean) + pose.proud - arris;
         const Dual<2> face = leaned * visible + hidden(leaned, 1.0F, visible) + found.rise;
+        const Surface_location square = turned_by(framed, local);
+        const float3 whole(2.0F * fit.half_extent - fit.interval, found.depth);
+        const uint facing = side_in_view(metal::abs(square.normal()));
+        const float2 shown = facing == 0U ? whole.xy : facing == 1U ? whole.zy : whole.xz;
+        const auto cut_open = [&] {
+            const auto inward = [&](const float2 axis) { return 0.5F * metal::dot(whole.xy, axis) - abs(plane_axis(square, axis)); };
+            const Dual<2> back = abs(square.along(float3(0.0F, 0.0F, 1.0F))) + found.behind;
+            return max(min(min(inward(float2(1.0F, 0.0F)), inward(float2(0.0F, 1.0F))), min(back, whole.z - back)), 0.0F);
+        };
+        const bool opened = facing == 0U ? found.behind > finest_relief : found.sawn != 0U;
         return {
             Surface_unit{
                 .own = found.own,
@@ -638,7 +677,12 @@ struct Unit_layout {
                 .course = grid.tile.laid * float2(0.0F, found.course),
                 .projection = found.rise,
                 .sawn = found.sawn,
-                .joint = units.bonded() ? row_at(units.joints, found.side).name : 0U
+                .face = found.turn != 0.0F && facing == 0U                                     ? uint(!on_laid_side(found.turn, local.point.x, found.half_extent.x))
+                        : metal::all(found.sides > 0.0F) && metal::all(metal::isfinite(shown)) ? side_made(found.sides, shown)
+                                                                                               : facing,
+                .joint = units.bonded() ? row_at(units.joints, found.side).name : 0U,
+                .broken = opened ? Dual<2>(1.0F) : Dual<2>(),
+                .break_depth = opened ? cut_open() : Dual<2>()
             },
             found.corner.distance() + dot(variation, found.direction),
             face + (units.crown.rolls > 0U || metal::any(bow != 0.0F) ? crowned() : Dual<2>()),
@@ -669,9 +713,9 @@ struct Unit_layout {
 
         const bool turned = units.angle != 0.0F && metal::any(grid.tile.period > 0.0F);
         const Unit_place home = turned ? wall.at(float3(grid.tile.homed(middle), 0.0F)) : unit;
-        const Unit_draw drawn = units.drawn(home, wall.choices, object);
+        const Unit_draw drawn = units.drawn(home, wall.choices, object, grid.tile);
         const uint place = metal::max(hashed(int4(int3(home.address), 0), units.seed).x, 1U);
-        const Unit_identity own{drawn.element, place, kind.name, drawn.lot};
+        const Unit_identity own{drawn.element, place, kind.name, drawn.lot, drawn.standing};
 
         const Projection view = projected(drawn.element, middle, joint);
         const Unit_distortion distortion = distorted(own, centered(middle), grid.tile.period);
@@ -710,6 +754,8 @@ struct Unit_layout {
             .joint = joint,
             .piece = piece,
             .depth = high.z - low.z,
+            .behind = float(unit.piece.low[2]) - low.z,
+            .sides = units.sides(unit.size),
             .course = high.y - low.y + 2.0F * (unit.nominal.high[1] - unit.piece.high[1]),
             .address = int3(home.address),
             .quarters = unit.quarters,
@@ -1340,15 +1386,28 @@ inline auto Set_out_wall::at(const float3 place) const -> Unit_place {
     return with<&Unit_place::whole, &Unit_place::piece, &Unit_place::nominal>(found, moved(found.whole), sawn(found.piece), sawn(found.nominal));
 }
 
-inline auto material_units::drawn(const Unit_place unit, const material_unit_choice_rows choices, const uint object) const -> Unit_draw {
+inline auto material_units::batch(const material_lot_rows from, const uint element, const uint object, const float2 middle, const Repeating_lattice& tile) const -> Unit_draw {
+    const float2 grain = pitch() * 0x1p-11F;
+    const float2 place = metal::rint(tile.laid * tile.homed(middle) / grain) * grain + 0.5F * float2(gathering.pack);
+    const auto packed = [&](const uint stream, const float alike) {
+        return correlated_draw(unit_draws(element, stream).x, place, float2(gathering.pack), metal::sqrt(alike), tile.period, branch(seed ^ object, stream), 1.0F);
+    };
+    const uint found = row_drawn<&material_lot::share, &material_lot::name>(from, [&](const uint name) { return packed(name, from.first[row_named<&material_lot::name>(from, name)].gathered); });
+    return {element, found < from.count ? from.first[found].name : 0U, packed(0U, gathering.likeness)};
+}
+
+[[gnu::always_inline]] inline auto material_units::drawn(const Unit_place unit, const material_unit_choice_rows choices, const uint object, const Repeating_lattice& tile) const -> Unit_draw {
     const auto stated = [](const device int32_t* const place) { return int3(place[0], place[1], place[2]); };
     const auto other = [&](const uint index) { return metal::any(stated(choices.first[index].address) != int3(unit.address)); };
     const uint row = fold(Steps<field_rows_limit>(choices.count), 0U, [](const uint, const uint held) { return held + 1U; }, other);
     const material_unit_choice choice = row < choices.count ? choices.first[row] : material_unit_choice{};
     const int3 place = row < choices.count ? int3(choice.drawn[0], choice.drawn[1], choice.drawn[2]) : int3(unit.address);
-    const uint element = metal::max(hashed(int4(place, as_type<int>(row < choices.count ? named(choice.object, 0U) : object)), seed).x, 1U);
+    const uint drawer = row < choices.count ? named(choice.object, 0U) : object;
+    const bool moved = drawer != object || metal::any(place != int3(unit.address));
+    const float2 middle = moved ? float2(choice.middle) - start(owner(choice.object)) : 0.5F * (float3(unit.whole.low) + float3(unit.whole.high)).xy;
     const material_lot_rows own = row_at(bond.kinds, unit.kind).lots;
-    return {element, choice.lot != 0U ? choice.lot : batch(own.count > 0U ? own : lots, element)};
+    const Unit_draw found = batch(own.count > 0U ? own : lots, metal::max(hashed(int4(place, as_type<int>(drawer)), seed).x, 1U), drawer, middle, tile);
+    return choice.lot != 0U ? with<&Unit_draw::lot>(found, choice.lot) : found;
 }
 
 // --- [STAGES]

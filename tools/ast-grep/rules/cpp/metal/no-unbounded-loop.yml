@@ -5,6 +5,7 @@ ignores: ['**/emulation/**'] # Shader dialect that runs on a processor
 utils:
     below: { kind: binary_expression, all: [{ has: { field: operator, regex: '^<$' } }, { has: { field: right, kind: identifier, pattern: $LIMIT } }] }
     capped: { kind: init_declarator, all: [{ has: { field: declarator, pattern: $LIMIT } }, { has: { field: value, kind: call_expression, all: [{ has: { field: function, regex: '^metal::min$' } }, { has: { field: arguments, has: { pattern: $MOST } } }] } }] }
+    fixed: { kind: binary_expression, all: [{ has: { field: operator, regex: '^<$' } }, { has: { field: right, kind: number_literal, regex: '^[0-9]+U?$' } }] }
     counted:
         kind: for_statement
         has: { field: condition, any: [{ matches: below }, { has: { stopBy: end, matches: below } }] }
@@ -16,5 +17,5 @@ utils:
 rule:
     kind: 'while_statement, for_statement, do_statement'
     any: [{ matches: cpp-worklist, not: { matches: cpp-host-header } }, { matches: cpp-c-function, inside: { stopBy: end, kind: translation_unit, has: { stopBy: end, kind: preproc_ifdef, has: { field: name, regex: '^__METAL_VERSION__$' } } } }]
-    not: { any: [{ matches: counted }, { inside: { stopBy: end, kind: preproc_ifdef, has: { field: name, regex: '^__METAL_VERSION__$' }, regex: '^#\s*ifndef' } }] }
+    not: { any: [{ matches: counted }, { kind: for_statement, all: [{ has: { field: update, pattern: $_ } }, { has: { field: condition, any: [{ matches: fixed }, { has: { stopBy: end, matches: fixed } }] } }] }, { inside: { stopBy: end, kind: preproc_ifdef, has: { field: name, regex: '^__METAL_VERSION__$' }, regex: '^#\s*ifndef' } }] }
 message: 'Loop whose rounds the compiler cannot bound can hold the GPU until the Mac restarts, count to the smaller of the wanted rounds and a template parameter, as `fold` over `Steps<Most>` does'

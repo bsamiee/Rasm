@@ -498,7 +498,8 @@ static inline auto grown(const material_crystals& crystals, const Source phases,
         const float resolved = generation.covering > 0.0F ? 1.0F - metal::smoothstep(fading.x, fading.y, pixel / generation.finest) : 0.0F;
         const auto strayed = Dual_vector<3, 3>::made([&](const int axis) {
             return resolved > 0.0F && generation.raggedness > 0.0F
-                       ? rough_volume<outline_octaves>(at, generation.finest, outline_exponent, branch(stream_of(generation), uint(axis))).without_unresolved_variance() * outline_deviation
+                       ? rough_volume<outline_octaves>(at, patch_wavelength * generation.finest, outline_exponent, branch(stream_of(generation), uint(axis))).without_unresolved_variance()
+                             * outline_deviation
                        : Dual<3>();
         });
         return Progress{.state = before.state, .open = before.open, .left = before.left, .resolved = resolved, .generation = generation, .strayed = strayed, .arrivals = {}};

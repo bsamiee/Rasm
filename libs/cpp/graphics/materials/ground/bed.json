@@ -143,7 +143,7 @@
             "hurst": 0.51,
             "speckle": 0.16,
             "mottle": 0.07,
-            "patch": 0.4,
+            "patch": 0.57,
             "porosity": 0.06,
             "mottle_hurst": 0.5,
             "seed": 1
@@ -181,7 +181,7 @@
         },
         "scree": {
             "base": "crushed_stone",
-            "fines": { "body": { "color": [0.31, 0.15, 0.08] }, "pitch": 0.006, "relief": 0.0012, "hurst": 0.69, "speckle": 0.12, "mottle": 0.1, "patch": 0.3, "porosity": 0.38, "mottle_hurst": 0.5, "seed": 5 },
+            "fines": { "body": { "color": [0.31, 0.15, 0.08] }, "pitch": 0.006, "relief": 0.0012, "hurst": 0.69, "speckle": 0.12, "mottle": 0.1, "patch": 0.42, "porosity": 0.38, "mottle_hurst": 0.5, "seed": 5 },
             "swell": { "amplitude": 0.0099, "wavelength": 0.7, "hurst": 0.7, "ductility": 0.9 },
             "stones": {
                 "aggregate": {
@@ -213,7 +213,7 @@
         },
         "chippings": {
             "base": "crushed_stone",
-            "fines": { "body": { "color": [0.24, 0.155, 0.09] }, "pitch": 0.003, "relief": 0.0005, "hurst": 0.86, "speckle": 0.12, "mottle": 0.08, "patch": 0.4, "mottle_hurst": 0.5, "seed": 43 },
+            "fines": { "body": { "color": [0.24, 0.155, 0.09] }, "pitch": 0.003, "relief": 0.0005, "hurst": 0.86, "speckle": 0.12, "mottle": 0.08, "patch": 0.57, "mottle_hurst": 0.5, "seed": 43 },
             "swell": { "amplitude": 0.004, "wavelength": 0.5, "hurst": 0.7, "ductility": 0.9 },
             "stones": {
                 "aggregate": {
@@ -306,7 +306,7 @@
         },
         "compacted_gravel": {
             "base": "crushed_stone",
-            "fines": { "body": { "color": [0.2, 0.165, 0.13], "hardness": 0.19 }, "pitch": 0.003, "hurst": 0.86, "speckle": 0.12, "mottle": 0.08, "patch": 0.4, "porosity": 0.22, "mottle_hurst": 0.5, "seed": 41 },
+            "fines": { "body": { "color": [0.2, 0.165, 0.13], "hardness": 0.19 }, "pitch": 0.003, "hurst": 0.86, "speckle": 0.12, "mottle": 0.08, "patch": 0.57, "porosity": 0.22, "mottle_hurst": 0.5, "seed": 41 },
             "swell": { "amplitude": 0.002, "wavelength": 0.6, "hurst": 0.7, "ductility": 1.0 },
             "stones": {
                 "aggregate": {
@@ -446,7 +446,7 @@
         },
         "river_pebbles": {
             "base": "crushed_stone",
-            "fines": { "body": { "color": [0.24, 0.185, 0.125] }, "pitch": 0.003, "relief": 0.0005, "mottle": 0.1, "patch": 0.3, "mottle_hurst": 0.5, "seed": 1 },
+            "fines": { "body": { "color": [0.24, 0.185, 0.125] }, "pitch": 0.003, "relief": 0.0005, "mottle": 0.1, "patch": 0.42, "mottle_hurst": 0.5, "seed": 1 },
             "swell": { "amplitude": 0.0061, "wavelength": 0.6, "hurst": 0.7, "ductility": 1.0 },
             "stones": {
                 "aggregate": {
@@ -520,7 +520,7 @@
             "source": "studies/evidence/masonry/ground.md [01]: pebbles of a surf beach, whose sphericity of 0.584 at 0.74 broad over long makes them 0.52 as thick as broad, roundness 0.55, and flat stones laid by water dip 35 degrees. [03]: 35 mm of loose gravel weigh a ton over 17.5 m2, 62 percent solid. Sizes and colors are a choice"
         },
         "sand": {
-            "fines": { "body": { "color": [0.285, 0.212, 0.155], "roughness": 0.92, "ior": 1.5, "hardness": 0.003 }, "pitch": 0.0009, "relief": 8e-5, "hurst": 0.74, "speckle": 0.12, "mottle": 0.03, "patch": 0.5, "porosity": 0.4, "mottle_hurst": 0.5, "seed": 8 },
+            "fines": { "body": { "color": [0.285, 0.212, 0.155], "roughness": 0.92, "ior": 1.5, "hardness": 0.003 }, "pitch": 0.0009, "relief": 8e-5, "hurst": 0.74, "speckle": 0.12, "mottle": 0.03, "patch": 0.71, "porosity": 0.4, "mottle_hurst": 0.5, "seed": 8 },
             "swell": { "amplitude": 0.0029, "wavelength": 0.9, "hurst": 0.8, "ductility": 1.0 },
             "stones": "sand",
             "loose": 0.05,
@@ -547,7 +547,7 @@
         },
         "rained_sand": {
             "base": "sand",
-            "fines": { "body": { "color": [0.3, 0.235, 0.2], "hardness": 0.018 }, "pitch": 0.012, "relief": 0.0009, "hurst": 0.86, "mottle": 0.18, "patch": 0.05, "seed": 47 },
+            "fines": { "body": { "color": [0.3, 0.235, 0.2], "hardness": 0.018 }, "pitch": 0.012, "relief": 0.0009, "hurst": 0.86, "mottle": 0.18, "patch": 0.071, "seed": 47 },
             "swell": { "amplitude": 0.002, "wavelength": 0.5 },
             "loose": 0.006,
             "source": "Assumed: what a shower leaves of dry sand, pitted 12 mm apart with a crust that bears more than twice as much"
@@ -578,14 +578,14 @@
         },
         "regolith": {
             "base": "sand",
-            "fines": { "body": { "color": [0.215, 0.195, 0.17] }, "pitch": 0.0016, "relief": 0.00018, "hurst": 0.86, "speckle": 0.14, "mottle": 0.1, "patch": 0.25, "porosity": 0.45, "seed": 48 },
+            "fines": { "body": { "color": [0.215, 0.195, 0.17] }, "pitch": 0.0016, "relief": 0.00018, "hurst": 0.86, "speckle": 0.14, "mottle": 0.1, "patch": 0.35, "porosity": 0.45, "seed": 48 },
             "swell": { "amplitude": 0.002, "wavelength": 0.2, "hurst": 0.75 },
             "stones": { "base": "sand", "aggregate": { "base": "sand", "packing": { "volume": 0.12, "seed": 49 }, "parts": [{ "name": "basalt", "kind": "basalt", "share": 1.0 }] }, "exposure": { "cut": 0.0008, "recess": 0.0003, "residue": 0.3 }, "roughness": 0.9 },
             "loose": 0.0,
             "source": "Assumed: dust under a tenth of a millimeter with a few chips of basalt, as pictures of the lunar surface show it"
         },
         "laterite": {
-            "fines": { "body": { "color": [0.2, 0.088, 0.048], "roughness": 0.94, "ior": 1.5, "hardness": 0.14 }, "pitch": 0.012, "relief": 0.0016, "hurst": 0.69, "speckle": 0.08, "mottle": 0.1, "patch": 0.4, "porosity": 0.42, "mottle_hurst": 0.5, "seed": 12 },
+            "fines": { "body": { "color": [0.2, 0.088, 0.048], "roughness": 0.94, "ior": 1.5, "hardness": 0.14 }, "pitch": 0.012, "relief": 0.0016, "hurst": 0.69, "speckle": 0.08, "mottle": 0.1, "patch": 0.57, "porosity": 0.42, "mottle_hurst": 0.5, "seed": 12 },
             "swell": { "amplitude": 0.011, "wavelength": 0.6, "hurst": 0.75, "ductility": 1.0 },
             "stones": {
                 "aggregate": {
@@ -620,7 +620,7 @@
         },
         "loose_earth": {
             "base": "laterite",
-            "fines": { "body": { "color": [0.13, 0.078, 0.04], "hardness": 0.05 }, "pitch": 0.014, "relief": 0.0024, "hurst": 0.56, "speckle": 0.14, "mottle": 0.08, "patch": 0.3, "porosity": 0.55, "seed": 14 },
+            "fines": { "body": { "color": [0.13, 0.078, 0.04], "hardness": 0.05 }, "pitch": 0.014, "relief": 0.0024, "hurst": 0.56, "speckle": 0.14, "mottle": 0.08, "patch": 0.42, "porosity": 0.55, "seed": 14 },
             "swell": { "amplitude": 0.006, "wavelength": 0.4 },
             "stones": {
                 "aggregate": {
@@ -663,7 +663,7 @@
         "ochre_clay": { "base": "laterite", "fines": { "body": { "base": "ochre_soil", "hardness": 0.18 }, "seed": 88 }, "swell": { "amplitude": 0.006 }, "stones": "ochre_gravel", "source": "Earth and gravel of earth/rammed.json" },
         "pale_clay": {
             "base": "laterite",
-            "fines": { "body": { "color": [0.4, 0.32, 0.17], "hardness": 0.17 }, "pitch": 0.02, "relief": 0.0022, "hurst": 0.74, "speckle": 0.05, "mottle": 0.12, "patch": 0.25, "porosity": 0.45, "seed": 17 },
+            "fines": { "body": { "color": [0.4, 0.32, 0.17], "hardness": 0.17 }, "pitch": 0.02, "relief": 0.0022, "hurst": 0.74, "speckle": 0.05, "mottle": 0.12, "patch": 0.35, "porosity": 0.45, "seed": 17 },
             "swell": { "amplitude": 0.01, "wavelength": 0.4 },
             "stones": {
                 "aggregate": {
@@ -693,14 +693,14 @@
             "source": "studies/evidence/masonry/ground.md [02]: clods of 1.5 to 35 mm, as coarse blocky structure. The color is a choice"
         },
         "silt": {
-            "fines": { "body": { "color": [0.68, 0.44, 0.25], "roughness": 0.94, "ior": 1.5, "hardness": 0.177 }, "pitch": 0.006, "relief": 0.0003, "hurst": 0.74, "speckle": 0.03, "mottle": 0.05, "patch": 0.15, "porosity": 0.45, "mottle_hurst": 0.5, "seed": 1 },
+            "fines": { "body": { "color": [0.68, 0.44, 0.25], "roughness": 0.94, "ior": 1.5, "hardness": 0.177 }, "pitch": 0.006, "relief": 0.0003, "hurst": 0.74, "speckle": 0.03, "mottle": 0.05, "patch": 0.21, "porosity": 0.45, "mottle_hurst": 0.5, "seed": 1 },
             "swell": { "amplitude": 0.002, "wavelength": 0.7, "hurst": 0.75, "ductility": 1.0 },
             "source": "studies/evidence/masonry/ground.md [02]: loess is four fifths silt. A cow at 220 kPa sinks 38 mm into it wet. The color is a choice"
         },
         "yellow_silt": { "base": "silt", "fines": { "body": { "color": [0.444, 0.285, 0.132] }, "pitch": 0.002, "relief": 0.0001, "seed": 81 }, "source": "studies/evidence/masonry/ground.md [02]: color of yellowish playa silty clay 89P1805" },
         "playa_silt": {
             "base": "silt",
-            "fines": { "body": { "color": [0.255, 0.185, 0.135] }, "pitch": 0.002, "hurst": 0.62, "speckle": 0.1, "mottle": 0.08, "patch": 0.12, "porosity": 0.42, "seed": 4 },
+            "fines": { "body": { "color": [0.255, 0.185, 0.135] }, "pitch": 0.002, "hurst": 0.62, "speckle": 0.1, "mottle": 0.08, "patch": 0.17, "porosity": 0.42, "seed": 4 },
             "swell": { "amplitude": 0.0025, "wavelength": 0.4 },
             "stones": {
                 "aggregate": {
@@ -733,7 +733,7 @@
         },
         "dark_clay": {
             "base": "silt",
-            "fines": { "body": { "color": [0.1, 0.064, 0.042] }, "pitch": 0.004, "speckle": 0.06, "mottle": 0.1, "patch": 0.2, "moisture": 0.6, "seed": 8 },
+            "fines": { "body": { "color": [0.1, 0.064, 0.042] }, "pitch": 0.004, "speckle": 0.06, "mottle": 0.1, "patch": 0.28, "moisture": 0.6, "seed": 8 },
             "swell": { "wavelength": 0.35 },
             "source": "studies/evidence/masonry/ground.md [02]: dark loess topsoil is 0.134 0.111 0.091 dry, and this one is redder by choice. Three fifths of its pores hold water"
         },

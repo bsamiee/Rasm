@@ -1498,7 +1498,7 @@ inline auto material_aggregate::mineral(const uint element, const float halvings
     const float2 standard = normal_quantile(own.xy);
     const auto figured = [&] {
         const float3 frequency = 1.0F / (stone.pitch * float3(metal::max(stone.stretch, 1.0F), 1.0F, 1.0F));
-        const auto field = [&](const uint lane) { return rough(found.stock.shifted(found.origin) * frequency, 1.0F, 0.7F, branch(words.y, lane)); };
+        const auto field = [&](const uint lane) { return rough(found.stock.shifted(found.origin) * frequency, patch_wavelength, 0.7F, branch(words.y, lane)); };
         const float width = stone.veining * draw.y;
         const Dual<2> vein = width > 0.0F ? outline_coverage(field(0U), 2.0F * width * max(1.0F + field(2U), 0.0F)) : Dual<2>();
         return max(saturate(2.0F * stone.clouding * draw.z + metal::sqrt(stone.clouding * (1.0F - stone.clouding)) * field(1U)), vein);

@@ -11,6 +11,7 @@
     {
         "name": "macaque-card",
         "medium": "print",
+        "reference": "letterpress",
         "families": ["relief print"],
         "source": "A card printed deep into thick cotton, as studios print today. Depth of the bite and weight of the card are choices",
         "formed": [

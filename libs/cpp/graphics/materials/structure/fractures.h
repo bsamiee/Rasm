@@ -633,7 +633,13 @@ static inline auto openness(const Fracture_frame& frame, const uint name, const 
     const float left = remote * (2.0F - remote);
     const bool standing = open.value * left > 0.5F;
     const Fractured sound{
-        .edge = INFINITY, .stock = held.stock, .gathering = frame.gathering, .gap = frame.gap, .worn = frame.worn, .nearest = standing ? near.wall.standing(frame.stock) : Surface_wall{}
+        .edge = INFINITY,
+        .stock = held.stock,
+        .gathering = frame.gathering,
+        .gap = frame.gap,
+        .worn = frame.worn,
+        .nearest =
+            standing ? with<&Surface_wall::depth, &Surface_wall::share>(near.wall.standing(frame.stock), set.bottom(near.extent), metal::saturate(open.value * left * near.closing)) : Surface_wall{}
     };
     const float3 facing = near.line.pole * frame.axes;
     const float3 sliding = frame.axes * float3(facing.y, -facing.x, 0.0F) * safe_div(1.0F, metal::length(facing.xy));
@@ -1246,13 +1252,10 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
         .raised(vein.rise - vein.taken);
 }
 
-[[gnu::always_inline]] static inline auto parted_by(const material_fractures& set, const Surface_pieces pieces, const Fractured& found, const float reach = INFINITY, const float roughness = 0.0F)
-    -> Surface_pieces {
+[[gnu::always_inline]] static inline auto parted_by(const material_fractures& set, const Surface_pieces pieces, const Fractured& found, const float reach = INFINITY) -> Surface_pieces {
     const float depth = metal::isfinite(reach) ? reach : set.wall();
-    const auto broken = [&](const Surface_wall wall) { return with<&Surface_wall::roughness>(wall, roughness); };
-    const auto opened_up = [&] { return pieces.cracked(with<&Surface_wall::depth>(broken(found.nearest), depth > 0.0F ? metal::min(depth, found.deep) : INFINITY)); };
-    const auto parted = [&] { return opened_up().parted(with<&Surface_piece::depth, &Surface_piece::wall>(found.shape, depth, broken(found.shape.wall))); };
-    return set.filling.healed() ? pieces : found.shape.key != 0U ? parted() : opened_up();
+    const auto opened_up = [&] { return pieces.cracked(with<&Surface_wall::depth>(found.nearest, depth > 0.0F ? metal::min(depth, found.nearest.depth) : INFINITY)); };
+    return set.filling.healed() ? pieces : found.shape.key != 0U ? opened_up().parted(with<&Surface_piece::depth>(found.shape, depth)) : opened_up();
 }
 
 [[gnu::always_inline]] inline auto material_fractures::parted(const Surface_state held, const Fractured& found) const -> Surface_state {

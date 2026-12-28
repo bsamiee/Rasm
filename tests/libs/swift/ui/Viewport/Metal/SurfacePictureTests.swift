@@ -32,6 +32,27 @@ internal import simd
         #expect(near > far + 0.3)
     }
 
+    @Test func copiesOfAPictureShowItsOwnColorsInItsOwnShares() async throws {
+        let device = try GPU.current.device
+        let camera = try #require(Self.camera)
+        let side = 256
+        let positions = try device.texture(.rgba32, side, side) { x, y in SIMD4<Float>((Float(x) + 0.5) / 128 - 1, 1 - (Float(y) + 0.5) / 128, 0.5, 1) }
+        let normals = try device.texture(.rgba32, side, side) { _, _ in SIMD4<Float>(0, 0, -1, 0) }
+        let picture = try device.texture(.rgba32, 16, 16) { x, y in SIMD4<Float>(SIMD3(repeating: [1, 10].contains(y / 4 * 4 + x / 4) ? 1 : 0), 1) }
+        let target = try device.output(.rgba32, side, side)
+        let wall = try #require(ModelPlane(origin: .zero, normal: SIMD3(0, 0, -1)))
+        _ = try await Renderer.shared(for: device).offscreen.submit { graph throws(RenderingError) in
+            let surface = SurfacePicture(points: .positions(positions), normals: normals, camera: camera)
+            let texture = SurfaceTexture(picture, map: .opaque, tile: 0.25, plane: wall)
+            try surface.textured([texture], graph: &graph).encode(.plain, into: target, graph: &graph)
+        }.completion()
+        let shown = try target.raster(.rgba32)
+        let values = (0..<side * side).map { at in shown[at % side, at / side].x }
+        let between = values.count { value in 0.05...0.95 ~= value }
+        #expect(Float(between) / Float(values.count) < 0.03)
+        #expect(abs(values.reduce(0, +) / Float(values.count) - 0.125) < 0.06)
+    }
+
     @Test(arguments: [(1, 1), (9, 2), (24, 9)]) func roundsSpendEachSunOfEachRepeatOnce(suns: Int, repeats: Int) throws {
         let path = (0..<suns).map { index in SurfaceExposure.Sun(toward: SIMD3(Double(index), 0, 1), light: 2) } + [.init(toward: SIMD3(0, 0, -1), light: 5)]
         let exposure = SurfaceExposure(.suns(path), repeats: repeats)

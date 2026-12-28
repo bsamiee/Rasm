@@ -5,7 +5,7 @@ name    = "rasm-records-tests"
 version = "0.1.0"
 
 dependencies = [
-    "cbor2",               # Independent canonical CBOR oracle for framed BLAKE2b content hashes
+    "cbor2",               # Independent canonical CBOR encoder for framed BLAKE2b content hashes
     "expression",
     "hypothesis",
     "msgspec",

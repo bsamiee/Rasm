@@ -68,7 +68,7 @@ private func drawn(_ nodes: [VectorNode], width: Int, height: Int) async throws 
         let line = CGMutablePath()
         line.move(to: CGPoint(x: origin, y: origin))
         line.addLine(to: CGPoint(x: origin + 24, y: origin))
-        let style = VectorStrokeStyle(startCap: .butt, endCap: .butt, dashes: [4, 4], dashPhase: 2)
+        let style = VectorStrokeStyle(start: .butt, end: .butt, dashes: [4, 4], dashPhase: 2)
         let image = try device.texture(.rgba32, 24, 8) { x, _ in SIMD4<Float>(Float(x) / 8, 0, 0, 0.5) }
         let path = VectorPath(line, transform: .init(translationX: -origin, y: 4 - origin))
         let expected = Raster<SIMD4<Float16>>(width: 24, height: 8) { x, y in (2..<6).contains(y) && (x + 2) % 8 < 4 ? SIMD4(Float16(x) / 8, 0, 0, 0.5) : .zero }

@@ -13,7 +13,6 @@
 #include <cstdint>
 #include <format>
 #include <functional>
-#include <memory>
 #include <ranges>
 #include <span>
 #include <string>
@@ -34,8 +33,10 @@ namespace material {
 namespace {
 
 using Catch::Matchers::WithinAbs;
+using test::material::accepted;
 using test::material::answer;
 using test::material::Library;
+using test::material::made;
 using test::metal::checked;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -54,24 +55,15 @@ auto library() -> const Library& {
     return opened;
 }
 
-template <typename Made, auto Destroy>
-auto made(auto create) -> std::unique_ptr<Made, std::constant_wrapper<Destroy>> {
-    std::unique_ptr<Made, std::constant_wrapper<Destroy>> value;
-    const auto [status, message] = answer([&](const material_error** error) { return create(std::out_ptr(value), error); });
-    INFO(message);
-    REQUIRE(status == material_status_done);
-    return value;
-}
-
 auto program_of(std::string_view chain) { return checked(library().program(checked(library().chain(chain)))); }
 
 auto design_of(std::string_view text) {
-    return made<material_design, material_design_destroy>([&](auto into, auto error) { return material_design_read(&library().handle(), text.data(), text.size(), into, error); });
+    return checked(made<material_design, material_design_destroy>([&](auto into, auto error) { return material_design_read(&library().handle(), text.data(), text.size(), into, error); }));
 }
 
 auto compiled(const material_design& design, id<MTLTexture> shown) {
     std::array textures{(__bridge void*)shown};
-    return made<material_program, material_program_destroy>([&](auto into, auto error) { return material_design_compile(&design, textures.data(), textures.size(), nullptr, into, error); });
+    return checked(made<material_program, material_program_destroy>([&](auto into, auto error) { return material_design_compile(&design, textures.data(), textures.size(), nullptr, into, error); }));
 }
 
 auto square(std::uint32_t across) -> material_domain {
@@ -79,7 +71,8 @@ auto square(std::uint32_t across) -> material_domain {
 }
 
 auto opened(material_program& program, const material_domain& domain, float memory = 1.0F, const material_instance* _Nullable instance = nullptr) {
-    return made<material_bake, material_bake_destroy>([&](auto into, auto error) { return material_bake_create(&program, instance, &domain, nullptr, memory, scheduling_pace_most, into, error); });
+    return checked(
+        made<material_bake, material_bake_destroy>([&](auto into, auto error) { return material_bake_create(&program, instance, &domain, nullptr, memory, scheduling_pace_most, into, error); }));
 }
 
 auto sheet(std::uint32_t across) -> id<MTLTexture> { return checked(test::material::target_for({.width = across, .height = across, .row_mask = every_row})); }
@@ -114,9 +107,7 @@ auto written(material_bake& bake, const material_window& window, double& share, 
 
 auto write(material_bake& bake, const material_window& window) -> void {
     double share{};
-    const auto [status, message] = written(bake, window, share);
-    INFO(message);
-    REQUIRE(status == material_status_done);
+    checked(accepted(written(bake, window, share)));
     CHECK(share == 1.0);
 }
 
@@ -198,9 +189,7 @@ TEST_CASE("a bake stopped between parts or inside one goes on to the texels of a
         double none{};
         CHECK(written(*bake, window, none, 1U, &stop).status == material_status_cancelled);
         const double before = share;
-        const auto [status, message] = written(*bake, window, share, 1U);
-        INFO(message);
-        REQUIRE(status == material_status_done);
+        checked(accepted(written(*bake, window, share, 1U)));
         CHECK(share > before);
         ++parts;
     });
@@ -235,9 +224,7 @@ TEST_CASE("an edited bake holds what a fresh bake of the edited program holds", 
     const auto bake = opened(*programs.front(), square(side));
     formed(*bake);
     std::ranges::for_each(programs | std::views::drop(1), [&](const auto& program) {
-        const auto [status, message] = answer([&](const material_error** error) { return material_bake_edit(bake.get(), program.get(), nullptr, error); });
-        INFO(message);
-        REQUIRE(status == material_status_done);
+        checked(accepted(answer([&](const material_error** error) { return material_bake_edit(bake.get(), program.get(), nullptr, error); })));
         CHECK(same(formed(*bake), formed(*opened(*program, square(side)))));
     });
 }
@@ -249,9 +236,7 @@ TEST_CASE("a window recorded into the commands of a caller holds the texels a wr
     const auto rows = sheet(across);
     const material_window window{.rows = (__bridge void*)rows, .row_mask = every_row};
     const id<MTLCommandBuffer> commands = [[rows.device newCommandQueue] commandBuffer];
-    const auto [status, message] = answer([&](const material_error** error) { return material_bake_write(bake.get(), &window, (__bridge void*)commands, 0U, nullptr, nullptr, error); });
-    INFO(message);
-    REQUIRE(status == material_status_done);
+    checked(accepted(answer([&](const material_error** error) { return material_bake_write(bake.get(), &window, (__bridge void*)commands, 0U, nullptr, nullptr, error); })));
     [commands commit];
     [commands waitUntilCompleted];
     CHECK(same(texels_of(rows), wanted));
@@ -384,9 +369,7 @@ TEST_CASE("a measure states the least and most of every lane and which rows vary
     const auto bake = opened(*program_of(dusted), square(side));
     material_measure measure{};
     double share{};
-    const auto [status, message] = answer([&](const material_error** error) { return material_bake_measure(bake.get(), 0U, 0U, nullptr, &share, &measure, error); });
-    INFO(message);
-    REQUIRE(status == material_status_done);
+    checked(accepted(answer([&](const material_error** error) { return material_bake_measure(bake.get(), 0U, 0U, nullptr, &share, &measure, error); })));
     CHECK(share == 1.0);
     const auto rows = formed(*bake);
     CHECK(same(rows, formed(*opened(*program_of(dusted), square(side)))));

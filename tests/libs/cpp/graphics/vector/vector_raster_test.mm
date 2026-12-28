@@ -378,7 +378,7 @@ TEST_CASE("Strokes drawn over themselves cover each point once, level runs inclu
     const auto first = drawing.outline(there, false, passes);
     drawing.draw(first, drawing.solid(1, 1, 1, 1)).stroke = drawing.stroke([](vector_stroke& pen) static {
         pen.width = 2.2F;
-        pen.start_cap = pen.end_cap = vector_cap_round;
+        pen.start.cap = pen.end.cap = vector_cap_round;
         pen.join = vector_join_round;
     });
     const auto inside = [&](simd_double2 at) {
@@ -523,12 +523,63 @@ TEST_CASE("Dashes of no length leave a round dot at every period, corners includ
     drawing.draw(drawing.outline(rectangle(6, 6, 12, 12)), drawing.solid(1, 1, 1, 1)).stroke = drawing.stroke([](vector_stroke& pen) static {
         pen.width = 3;
         pen.dash_count = 2;
-        pen.start_cap = pen.end_cap = vector_cap_round;
+        pen.start.cap = pen.end.cap = vector_cap_round;
     });
     const auto inside = [](simd_double2 at) static {
         return std::ranges::any_of(std::views::indices(9), [at](int dot) {
             const int row = dot / 3;
             return dot != 4 && simd_distance(at, simd_double2{6.0 + 6 * (dot % 3), 6.0 + 6 * row}) <= 1.5;
+        });
+    };
+    check_alpha(rendered(drawing), supersampled(drawing.viewport, inside), sampled_tolerance);
+}
+
+TEST_CASE("Fitted dots stand on both ends of a line and in every corner of a closed one", "[gpu][vector]") {
+    Drawing drawing{.viewport = {40, 32}, .background = {}, .dashes = {0, 5.7F}};
+    const auto dotted = [&](std::uint32_t path) {
+        drawing.draw(path, drawing.solid(1, 1, 1, 1)).stroke = drawing.stroke([](vector_stroke& pen) static {
+            pen.width = 3;
+            pen.dash_count = 2;
+            pen.dash_fit = 1;
+            pen.start.cap = pen.end.cap = vector_cap_round;
+        });
+    };
+    dotted(drawing.outline(rectangle(6, 6, 12, 12)));
+    dotted(drawing.outline(std::views::single(vector_line(simd_float2{6, 26}, simd_float2{36, 26})), false));
+    const auto inside = [](simd_double2 at) static {
+        const auto near = [at](double x, double y) { return simd_distance(at, simd_double2{x, y}) <= 1.5; };
+        return std::ranges::any_of(std::views::indices(9), [&](int dot) { return dot != 4 && near(6.0 + 6 * (dot % 3), 6.0 + 6 * (dot / 3)); })
+               || std::ranges::any_of(std::views::indices(6), [&](int dot) { return near(6.0 + 6 * dot, 26); });
+    };
+    check_alpha(rendered(drawing), supersampled(drawing.viewport, inside), sampled_tolerance);
+}
+
+TEST_CASE("A flat nib drawn around a circle covers every place its ellipse passes", "[gpu][vector]") {
+    constexpr float radius = 20;
+    constexpr float handle = 0.551915F * radius;
+    constexpr double flattening = 0.7;
+    constexpr double angle = 0.6;
+    constexpr double broad = 4;
+    const auto at = [](float x, float y) static { return simd_float2{32, 32} + simd_float2{x, y}; };
+    const std::array circle{
+        vector_cubic(at(radius, 0), at(radius, handle), at(handle, radius), at(0, radius)),
+        vector_cubic(at(0, radius), at(-handle, radius), at(-radius, handle), at(-radius, 0)),
+        vector_cubic(at(-radius, 0), at(-radius, -handle), at(-handle, -radius), at(0, -radius)),
+        vector_cubic(at(0, -radius), at(handle, -radius), at(radius, -handle), at(radius, 0))
+    };
+    Drawing drawing{.viewport = {64, 64}, .background = {}};
+    drawing.draw(drawing.outline(circle), drawing.solid(1, 1, 1, 1)).stroke = drawing.stroke([](vector_stroke& pen) static {
+        pen.width = static_cast<float>(2 * broad);
+        pen.nib = {.flattening = static_cast<float>(flattening), .angle = static_cast<float>(angle)};
+        pen.join = vector_join_round;
+    });
+    const simd_double2 along{std::cos(angle), std::sin(angle)};
+    const auto inside = [=](simd_double2 point) {
+        return std::ranges::any_of(std::views::indices(720), [&](int step) {
+            const double turn = std::numbers::pi * step / 360;
+            const simd_double2 away = point - simd_double2{32 + static_cast<double>(radius) * std::cos(turn), 32 + static_cast<double>(radius) * std::sin(turn)};
+            const double across = simd_dot(away, simd_double2{-along.y, along.x}) / (1 - flattening);
+            return std::hypot(simd_dot(away, along), across) <= broad;
         });
     };
     check_alpha(rendered(drawing), supersampled(drawing.viewport, inside), sampled_tolerance);

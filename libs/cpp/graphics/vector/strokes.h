@@ -128,6 +128,8 @@ struct Stroke_run {
     float2 right_trim;
     vector_cap start_cap;
     vector_cap end_cap;
+    float2 start_beyond MEANING("Way the line runs on past the start of its path");
+    float2 end_beyond;
     bool start_joined;
     bool end_joined;
 };
@@ -159,6 +161,19 @@ struct Dyadic_interval {
 static inline auto cubic_curve(const vector_curve curve) -> Cubic_curve {
     return {float2(curve.start), float2(curve.start_control), float2(curve.end_control), float2(curve.end), float4(1.0F, curve.weight, curve.weight, 1.0F)};
 }
+
+static inline auto nib_axes(const vector_nib nib) -> metal::float2x3 {
+    constexpr float thinnest = 0x1p-6F;
+    const float2 broad = bearing(nib.angle);
+    const float narrow = metal::max(1.0F - nib.flattening, thinnest);
+    const float3 along(broad.x * broad.x, broad.x * broad.y, broad.y * broad.y);
+    const float3 across(along.z, -along.y, along.x);
+    return metal::float2x3(along + narrow * across, along + across / narrow);
+}
+
+static inline auto end_beyond(const vector_end end, const uint seed) -> float { return end.reach * (1.0F - end.stray * unit_draws(seed).x); }
+
+static inline auto end_pointed(const vector_end end) -> bool { return metal::all(float2(end.arrow) > 0.0F); }
 
 // --- [APPROXIMATION]
 
@@ -393,39 +408,63 @@ template <typename Banding, typename Emit>
         };
         return left_ahead && right_ahead ? banded() : interrupted();
     };
-    const auto ended = [&](const vector_cap cap, const float2 from, const float2 to, const float2 center, const bool pivoted, const uint end) {
+    const auto ended = [&](const vector_cap cap, const float2 from, const float2 to, const float2 center, const float2 beyond, const bool pivoted, const uint end) {
+        const auto side = [&](const float2 near, const float2 far) { emit_line(projection.point(near), projection.point(far), emit); };
         const auto about_center = [&] {
-            emit_line(projection.point(from), projection.point(center), emit);
-            emit_line(projection.point(center), projection.point(to), emit);
+            side(from, center);
+            side(center, to);
         };
-        pivoted ? about_center() : cap_outline(stroke, cap, from, to, branch(seed, end), projection, tolerance, emit);
+        const auto run_on = [&] {
+            side(from, from + beyond);
+            cap_outline(stroke, cap, from + beyond, to + beyond, branch(seed, end), projection, tolerance, emit);
+            side(to + beyond, to);
+        };
+        pivoted ? about_center() : run_on();
     };
     const bool start_pivoted = run.range.x <= 0.0F && (run.left_trim.x > 0.0F) != (run.right_trim.x > 0.0F);
     const bool end_pivoted = run.range.y >= 1.0F && (run.left_trim.y < 1.0F) != (run.right_trim.y < 1.0F);
-    run.start_joined ? void() : ended(run.start_cap, opening.left.point, opening.right.point, opening.center, start_pivoted, 0U);
+    run.start_joined ? void() : ended(run.start_cap, opening.left.point, opening.right.point, opening.center, run.start_beyond, start_pivoted, 0U);
     const bool last_regular = run.range.x < run.range.y ? subdivided(run.range, tolerance, true, sample, error, step) : true;
-    run.end_joined ? void() : ended(run.end_cap, closing.right.point, closing.left.point, closing.center, end_pivoted, 1U);
+    run.end_joined ? void() : ended(run.end_cap, closing.right.point, closing.left.point, closing.center, run.end_beyond, end_pivoted, 1U);
     last_regular ? void() : emit_line(projection.point(closing.left.point), projection.point(closing.right.point), emit);
 }
 
 // --- [PATHS]
 
 struct Pen_frame {
-    Projection measured;
-    Projection shown;
+    Projection paced MEANING("Path to the space its lengths are measured in");
+    Projection plain MEANING("That space to pixels");
+    metal::float2x2 nib MEANING("Round pen to the one that draws");
+    metal::float2x2 inverse;
+    bool flat;
 
     static auto of(const vector_stroke stroke, const Projection projection) -> Pen_frame {
         const Projection unchanged{metal::float3x3(1.0F)};
-        return stroke.space == vector_width_space_path ? Pen_frame{unchanged, projection} : Pen_frame{projection, unchanged};
+        const metal::float2x3 nib = nib_axes(stroke.nib);
+        const bool along_path = stroke.space == vector_width_space_path;
+        return {along_path ? unchanged : projection, along_path ? projection : unchanged, symmetric(nib[0]), symmetric(nib[1]), stroke.nib.flattening > 0.0F};
     }
+
+    static auto symmetric(const float3 held) -> metal::float2x2 { return metal::float2x2(held.xy, held.yz); }
+
+    auto pressed(const Cubic_curve curve) const -> Cubic_curve {
+        return flat ? Cubic_curve{inverse * curve.start, inverse * curve.start_control, inverse * curve.end_control, inverse * curve.end, curve.weights} : curve;
+    }
+
+    auto shown() const -> Projection { return flat ? Projection{plain.matrix * metal::float3x3(float3(nib[0], 0.0F), float3(nib[1], 0.0F), float3(0.0F, 0.0F, 1.0F))} : plain; }
 };
 
 struct Curve_place {
     float before;
     float after;
     float whole;
+    uint contour;
     uint previous;
     uint next;
+
+    auto opens() const -> bool { return previous == vector_none; }
+
+    auto closes() const -> bool { return next == vector_none; }
 };
 
 struct Outline_source {
@@ -437,7 +476,7 @@ struct Outline_source {
     auto place(const uint index) const -> Curve_place {
         const vector_span span = spans[index - first];
         const bool last = span.next == vector_none || span.next <= index;
-        return {unit * span.distance, unit * (last ? span.whole : spans[span.next - first].distance), unit * span.whole, span.previous, span.next};
+        return {unit * span.distance, unit * (last ? span.whole : spans[span.next - first].distance), unit * span.whole, span.contour, span.previous, span.next};
     }
 };
 
@@ -475,6 +514,8 @@ struct Dash_pattern {
     uint pairs;
     float period;
     float phase;
+    float stretch = 1.0F;
+    float landing MEANING("Length its last dash ends at, 0 for none") = 0.0F;
 
     static auto length(const device float* const lengths, const uint entries, const uint at) -> float { return metal::max(lengths[at % entries], 0.0F); }
 
@@ -485,12 +526,25 @@ struct Dash_pattern {
         return {lengths, entries, pairs, period, phase - period * metal::floor(safe_div(phase, period))};
     }
 
+    auto fitted(const float path, const bool closed) const -> Dash_pattern {
+        const float first = closed ? 0.0F : length(lengths, entries, 0U);
+        const float rounds = metal::max(metal::round((path - first) / period), first > 0.0F ? 0.0F : 1.0F);
+        const float share = path / metal::fma(rounds, period, first);
+        return period > 0.0F && path > 0.0F ? Dash_pattern{lengths, entries, pairs, period * share, closed ? phase * share : 0.0F, share, path} : *this;
+    }
+
+    auto length(const uint at) const -> float { return stretch * length(lengths, entries, at); }
+
     auto cycle(const float distance) const -> float { return metal::floor(safe_div(distance + phase, period)); }
 
-    auto span(const Walk at) const -> float2 { return metal::fma(float2(at.cycle), float2(period), float2(at.start, at.start + length(lengths, entries, 2U * at.pair)) - phase); }
+    auto span(const Walk at) const -> float2 {
+        constexpr float settled = 0x1p-18F;
+        const float2 held = metal::fma(float2(at.cycle), float2(period), float2(at.start, at.start + length(2U * at.pair)) - phase);
+        return metal::select(held, float2(landing), metal::abs(held - landing) <= settled * landing);
+    }
 
     auto next(const Walk at) const -> Walk {
-        const float following = at.start + length(lengths, entries, 2U * at.pair) + length(lengths, entries, 2U * at.pair + 1U);
+        const float following = at.start + length(2U * at.pair) + length(2U * at.pair + 1U);
         return at.pair + 1U < pairs ? Walk{at.cycle, at.pair + 1U, following} : Walk{at.cycle + 1.0F, 0U, 0.0F};
     }
 
@@ -544,7 +598,7 @@ struct Pen_widths {
     vector_stroke stroke;
     float whole;
 
-    auto varying() const -> bool { return stroke.width_count != 0U || stroke.start_taper > 0.0F || stroke.end_taper > 0.0F; }
+    auto varying() const -> bool { return stroke.width_count != 0U || stroke.start.taper > 0.0F || stroke.end.taper > 0.0F; }
 
     auto profile(const float share) const -> float4 {
         const auto entry = [&](const uint index) { return entries[stroke.first_width + index]; };
@@ -561,7 +615,7 @@ struct Pen_widths {
 
     auto at(const float distance) const -> Band {
         const float4 shape = stroke.width_count != 0U ? profile(safe_div(distance, whole)) : float4(1.0F, 1.0F, 0.0F, 0.0F);
-        const float2 tapers = metal::max(float2(stroke.start_taper, stroke.end_taper), 0.0F);
+        const float2 tapers = metal::max(float2(stroke.start.taper, stroke.end.taper), 0.0F);
         const float2 rise = safe_div(float2(distance, whole - distance), tapers, float2(1.0F));
         const float2 rate = metal::select(float2(0.0F), safe_div(float2(1.0F, -1.0F), tapers), rise < 1.0F);
         const float2 share = metal::saturate(rise);
@@ -585,38 +639,40 @@ template <typename Emit>
     const Curve_place place = source.place(index);
     const Pen_frame frame = Pen_frame::of(stroke, projection);
     const Cubic_curve path = cubic_curve(source.curves[index]);
-    const Cubic_curve curve = frame.measured.curve(path);
+    const Cubic_curve curve = frame.paced.curve(path);
     const float reach = vector_stroke_reach(stroke);
     const bool extended = path.extended();
     const bool dot = !extended && place.whole == 0.0F && index == contour.first_curve;
     const bool closed = contour.closed != 0U && !dot;
     const auto kept = [&](const float2 span, const uint number) { Dash_run::of(span, place).drawn() ? emit(span, number) : void(); };
     const auto drawn = [&] {
-        const Dash_pattern pattern = Dash_pattern::of(dashes + stroke.first_dash, stroke.dash_count, stroke.dash_phase);
+        const Dash_pattern stated = Dash_pattern::of(dashes + stroke.first_dash, stroke.dash_count, stroke.dash_phase);
+        const Dash_pattern pattern = stroke.dash_fit != 0U ? stated.fitted(place.whole, closed) : stated;
         const auto dashed = [&] {
             const Curve_lengths lengths{place, Cubic_lengths::of(curve)};
-            const float2 range = region.visible(curve, reach, frame.shown);
+            const float2 range = region.visible(curve, reach, frame.plain);
             return pattern.dashes(float2(lengths.traveled(range.x), lengths.traveled(range.y)) + reach * float2(-1.0F, 1.0F), place.whole, closed, kept);
         };
         const auto solid = [&] {
             emit(closed ? float2(-INFINITY, INFINITY) : float2(0.0F, place.whole), 0U);
             return true;
         };
-        const bool pointed = metal::all(float2(stroke.arrow) > 0.0F) && !closed && place.next == vector_none && place.whole > 0.0F;
-        pointed ? emit(float2(place.whole), uint(vector_none)) : void();
+        const auto pointed = [&](const vector_end end, const bool here, const float at) { (here && !closed && place.whole > 0.0F && end_pointed(end)) ? emit(float2(at), uint(vector_none)) : void(); };
+        pointed(stroke.start, place.opens(), 0.0F);
+        pointed(stroke.end, place.closes(), place.whole);
         return pattern.period > 0.0F ? dashed() : solid();
     };
-    return (extended || dot) && region.meets(curve, reach, frame.shown) ? drawn() : true;
+    return (extended || dot) && region.meets(curve, reach, frame.plain) ? drawn() : true;
 }
 
 template <typename Emit>
-[[gnu::noinline]] static inline auto arrow_outline(const thread vector_stroke& stroke, const Boundary tip, const thread Projection& projection, const thread Emit& emit) -> void {
-    const float2 size(stroke.arrow);
-    const float2 across = size.x * float2(-tip.heading.y, tip.heading.x);
-    const float2 base = tip.point - 2.0F * size.y * tip.heading - stroke.arrow_lean * across;
+[[gnu::noinline]] static inline auto arrow_outline(const thread vector_end& end, const float2 tip, const float2 along, const thread Projection& projection, const thread Emit& emit) -> void {
+    const float2 size(end.arrow);
+    const float2 across = size.x * float2(-along.y, along.x);
+    const float2 base = tip - 2.0F * size.y * along - end.arrow_lean * across;
     const auto side = [&](const float2 from, const float2 to) { emit_line(projection.point(from), projection.point(to), emit); };
-    side(base - across, tip.point);
-    side(tip.point, base + across);
+    side(base - across, tip);
+    side(tip, base + across);
     side(base + across, base - across);
 }
 
@@ -633,13 +689,15 @@ template <typename Emit>
     const uint index = piece.curve;
     const Curve_place place = source.place(index);
     const Pen_frame frame = Pen_frame::of(stroke, projection);
-    const Projection shown = frame.shown;
-    const auto moved = [&](const uint at) { return frame.measured.curve(cubic_curve(source.curves[at])); };
-    const Cubic_curve curve = moved(index);
+    const Projection shown = frame.shown();
+    const auto paced = [&](const uint at) { return frame.paced.curve(cubic_curve(source.curves[at])); };
+    const auto moved = [&](const uint at) { return frame.pressed(paced(at)); };
+    const Cubic_curve path = paced(index);
+    const Cubic_curve curve = frame.pressed(path);
     const Dash_run run = Dash_run::of(float2(piece.start, piece.end), place);
     const Pen_widths pen{widths, stroke, place.whole};
     const bool varying = pen.varying();
-    const Curve_lengths lengths{place, varying || !run.covering ? Cubic_lengths::of(curve) : Cubic_lengths{curve, {}}};
+    const Curve_lengths lengths{place, varying || !run.covering ? Cubic_lengths::of(path) : Cubic_lengths{path, {}}};
     const auto banding = [&](const float t) { return varying ? pen.at(lengths.traveled(t)) : Band{stroke.offset + 0.5F * stroke.width, stroke.offset - 0.5F * stroke.width, 0.0F, 0.0F}; };
     const auto trims = [&](const uint beside, const bool ahead) {
         const Band band = banding(ahead ? 1.0F : 0.0F);
@@ -649,27 +707,112 @@ template <typename Emit>
     };
     const auto ordered = [](const float start, const float end) { return start <= end ? float2(start, end) : float2(0.5F * (start + end)); };
     const bool lopsided = stroke.offset != 0.0F || stroke.width_count != 0U;
-    const float2 start_trims = lopsided && place.previous != vector_none ? trims(place.previous, false) : float2(0.0F);
-    const float2 end_trims = lopsided && place.next != vector_none ? trims(place.next, true) : float2(1.0F);
-    const auto seen = [&](const uint at) { return at != vector_none && region.meets(moved(at), vector_stroke_reach(stroke), shown); };
+    const float2 start_trims = lopsided && !place.opens() ? trims(place.previous, false) : float2(0.0F);
+    const float2 end_trims = lopsided && !place.closes() ? trims(place.next, true) : float2(1.0F);
+    const auto seen = [&](const uint at) { return at != vector_none && region.meets(paced(at), vector_stroke_reach(stroke), frame.plain); };
     const bool continuous = stroke.dash_count == 0U && !varying && stroke.offset == 0.0F;
     const bool2 joined = continuous ? bool2(seen(place.previous), seen(place.next)) : bool2(false);
-    const Stroke_run body{
-        run.covering ? float2(0.0F, float(curve.extended())) : float2(lengths.parameter(run.own.x), lengths.parameter(run.own.y)),
-        ordered(start_trims.x, end_trims.x),
-        ordered(start_trims.y, end_trims.y),
-        run.starts ? stroke.start_cap : vector_cap_butt,
-        run.ends ? stroke.end_cap : vector_cap_butt,
-        joined.x,
-        joined.y
+    const uint own = branch(seed, place.contour);
+    const float2 back = place.opens() ? -end_beyond(stroke.start, branch(own, 0U)) * path.direction(0.0F) : float2(0.0F);
+    const float2 ahead = place.closes() ? end_beyond(stroke.end, branch(own, 1U)) * path.direction(1.0F) : float2(0.0F);
+    const auto drawn = [&] {
+        const Stroke_run body{
+            run.covering ? float2(0.0F, float(curve.extended())) : float2(lengths.parameter(run.own.x), lengths.parameter(run.own.y)),
+            ordered(start_trims.x, end_trims.x),
+            ordered(start_trims.y, end_trims.y),
+            run.starts ? stroke.start.cap : vector_cap_butt,
+            run.ends ? stroke.end.cap : vector_cap_butt,
+            run.starts && piece.start <= 0.0F ? frame.inverse * back : float2(0.0F),
+            run.ends && piece.end >= place.whole ? frame.inverse * ahead : float2(0.0F),
+            joined.x,
+            joined.y
+        };
+        run_outline(stroke, curve, body, banding, branch(branch(seed, index), piece.dash), shown, tolerance, emit);
     };
-    const auto drawn = [&] { run_outline(stroke, curve, body, banding, branch(branch(seed, index), piece.dash), shown, tolerance, emit); };
-    piece.dash == vector_none ? arrow_outline(stroke, Boundary{curve.end, curve.direction(1.0F)}, shown, emit) : drawn();
+    const auto pointed = [&] {
+        const bool first = piece.start <= 0.0F;
+        const vector_end end = first ? stroke.start : stroke.end;
+        arrow_outline(end, first ? path.start + back : path.end + ahead, first ? -path.direction(0.0F) : path.direction(1.0F), frame.plain, emit);
+    };
+    piece.dash == vector_none ? pointed() : drawn();
     const auto join = [&] {
         const Cubic_curve following = moved(place.next);
         join_outline(stroke, Corner{curve.end, curve.direction(1.0F), following.start, following.direction(0.0F)}, banding(1.0F), continuous, shown, tolerance, emit);
     };
-    (place.next != vector_none && run.through && (!continuous || joined.y)) ? join() : void();
+    (!place.closes() && piece.dash != vector_none && run.through && (!continuous || joined.y)) ? join() : void();
 }
+
+// --- [MIDDLES]
+
+template <typename Emit>
+[[gnu::always_inline]] static inline auto stroke_middle(
+    const Outline_source source, const vector_stroke stroke, const device vector_width* const widths, const vector_piece piece, const Projection projection, const float tolerance, const Emit emit)
+    -> void {
+    struct Station {
+        Boundary middle;
+        float along;
+        float half_width;
+        float pressure;
+    };
+
+    const Curve_place place = source.place(piece.curve);
+    const Pen_frame frame = Pen_frame::of(stroke, projection);
+    const Projection shown = frame.shown();
+    const Cubic_curve path = frame.paced.curve(cubic_curve(source.curves[piece.curve]));
+    const Cubic_curve curve = frame.pressed(path);
+    const Curve_lengths lengths{place, Cubic_lengths::of(path)};
+    const Pen_widths pen{widths, stroke, place.whole};
+    const Dash_run run = Dash_run::of(float2(piece.start, piece.end), place);
+    const float2 range = run.covering ? float2(0.0F, float(curve.extended())) : float2(lengths.parameter(run.own.x), lengths.parameter(run.own.y));
+    const auto station = [&](const float t) {
+        const float along = lengths.traveled(t);
+        const Band band = pen.at(along);
+        const auto edge = [&](const float reach, const float slope) { return shown.point(curve.parallel(t, reach, slope).point); };
+        const Boundary middle = shown.boundary(curve.parallel(t, 0.5F * (band.left + band.right), 0.5F * (band.left_slope + band.right_slope)));
+        const float girth = wedge(middle.heading, edge(band.left, band.left_slope) - edge(band.right, band.right_slope));
+        return Station{middle, along, 0.5F * girth, safe_div(band.left - band.right, stroke.width)};
+    };
+    const auto error = [&](const float2 part, const Station from, const Station to) {
+        const auto arc = arc_between(from.middle, to.middle);
+        return widest_gap([&](const float share) {
+            const Station exact = station(metal::mix(part.x, part.y, share));
+            return metal::max(arc_gap(arc, share, exact.middle.point), metal::abs(exact.half_width - metal::mix(from.half_width, to.half_width, share)));
+        });
+    };
+    const auto traced = [&] {
+        subdivided(range, tolerance, 0U, station, error, [&](const Station from, const Station to, const uint) {
+            const vector_run held{place.contour, packed_float2(from.along, to.along), packed_float2(from.half_width, to.half_width), packed_float2(from.pressure, to.pressure)};
+            return (emit(arc_between(from.middle, to.middle), held), 0U);
+        });
+    };
+    piece.dash != vector_none ? traced() : void();
+}
+
+struct Stroke_place {
+    float away MEANING("Pixels to the nearest place of the middle");
+    float along MEANING("Distance along the contour there");
+    float aside MEANING("Pixels from the middle, positive on the left of the way it was drawn");
+    float half_width;
+    float pressure;
+    float2 heading;
+
+    static auto of(const vector_arc held, const vector_run run, const float2 pixel) -> Stroke_place {
+        const Quadratic_arc arc{float2(held.start), float2(held.control), float2(held.end)};
+        const Quadratic_nearest nearest = arc.closest(pixel);
+        const float share = safe_div(arc.length(float2(0.0F, nearest.parameter)), arc.length(float2(0.0F, 1.0F)));
+        const auto between = [&](const float2 ends) { return metal::mix(ends.x, ends.y, share); };
+        const float2 heading = safe_normalize(arc.velocity(nearest.parameter));
+        const float away = metal::length(nearest.offset);
+        const float half_width = between(float2(run.half_width));
+        return {
+            away,
+            between(float2(run.along)),
+            wedge(heading, nearest.offset) * half_width > 0.0F ? -away : away,
+            metal::abs(half_width),
+            between(float2(run.pressure)),
+            metal::any(heading != 0.0F) ? heading : float2(1.0F, 0.0F)
+        };
+    }
+};
 
 #endif

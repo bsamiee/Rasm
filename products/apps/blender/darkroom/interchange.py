@@ -1,11 +1,10 @@
-"""Material designs in Properties, and MaterialX and USD in the menus that import and export files."""
+"""USD in the menus that import and export files, its materials editable on both sides."""
 
 from enum import Enum
 from functools import partial
 from itertools import chain
 from typing import Annotated, Final
 
-from bl_ui.properties_material import MATERIAL_MT_context_menu
 from bl_ui.space_topbar import TOPBAR_MT_file_export, TOPBAR_MT_file_import
 import bpy
 from expression import Error
@@ -16,13 +15,9 @@ from rasm.addons.operators.files import OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.blend_files.interchange.files import export_collection, import_file
-from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.enums import enum_items
-from rasm.materials.interchange import materials
 from rasm.materials.interchange.stages import export_hook, import_hook
 from rasm.materials.registration import MaterialRegistration
-from rasm.materials.texture_maps.imports import import_texture_set
-from rasm.materials.texture_maps.synthesis import make_repeating_material
 from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -51,20 +46,7 @@ class StageExport(bpy.types.PropertyGroup):
     export_hair: Annotated[bool, bpy.props.BoolProperty(name="Hair", default=True)]
 
 
-class MaterialDefinition(bpy.types.PropertyGroup):
-    """Optional material path within a document with several definitions."""
-
-    material_path: Annotated[str, bpy.props.StringProperty(name="Material", description="Material name or path, blank for a single material", options={"SKIP_SAVE"})]
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-@Operator.of(MaterialDefinition, condition=ACTIVE_OBJECT, invoke=OpenFiles[MaterialDefinition](extensions=lambda _: (".mtlx",)), icon="IMPORT", label="Import MaterialX")
-def import_materialx(call: Call[MaterialDefinition]) -> Outcome[OperatorResult]:
-    """Opens a MaterialX surface, its textures and relief as editable nodes on the active object."""
-    opened = materials.import_materialx(call.context, call.paths[0], call.addon.manifest.id, call.context.active_object, material_path=call.properties.material_path or None)
-    return opened.map(lambda held: Finished(skipped=held.losses))
 
 
 @Operator.of(invoke=OpenFiles(extensions=lambda _: _USD), icon="IMPORT", label="Import USD")
@@ -110,10 +92,6 @@ def export_usd_collection(call: Call[StageExport]) -> Outcome[OperatorResult]:
 
 declarations: Final = (
     MaterialRegistration(),
-    Append(
-        target=MATERIAL_MT_context_menu,
-        items=(Button(import_texture_set, text="Import Texture Set..."), Button(make_repeating_material, text="Make Repeating Material..."), Button(import_materialx, text="Import MaterialX...")),
-    ),
-    Append(target=TOPBAR_MT_file_import, items=(Button(import_materialx, text="MaterialX (.mtlx)"), Button(import_usd, text="USD with Editable Materials (.usd*)"))),
+    Append(target=TOPBAR_MT_file_import, items=(Button(import_usd, text="USD with Editable Materials (.usd*)"),)),
     Append(target=TOPBAR_MT_file_export, items=(Button(export_usd_collection, text="Collection as USD (.usd*)"),)),
 )

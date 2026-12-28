@@ -35,7 +35,8 @@ class Finding(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 
     `foreseen` names the judges who marked the place for this attribute before they knew the sides, and `checked`
     tells whether its judge has looked at it beside the reference since. `source` is the file of the picture,
-    `source_pixel` the place in it and `crop` a picture of that place at full size, ringed, with the reference to its right.
+    `source_pixel` the place in it and `crop` a picture of that place at full size, ringed, with the reference to its
+    right, empty where the pictures behind it were gone before it was made.
     """
 
     judge: str
@@ -56,14 +57,14 @@ class Finding(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
         blind = f"seen blind by {', '.join(self.foreseen)}" if self.foreseen else "first named after the reveal"
         beside = f". The reference: {difference.reference}" if difference.reference else ""
         x, y = self.source_pixel or (defect.x, defect.y)
-        return f"{difference.attribute.label}, {defect.severity}{size}, {blind}: {(difference.candidate or defect.loss).rstrip('. ')}{beside}\n    open {self.crop}, which is x {x:.0f} y {y:.0f} of {self.source}"
+        return f"{difference.attribute.label}, {defect.severity}{size}, {blind}: {(difference.candidate or defect.loss).rstrip('. ')}{beside}\n    {f'open {self.crop}, which is' if self.crop else 'at'} x {x:.0f} y {y:.0f} of {self.source}"
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def findings(comparison: Comparison, judges: tuple[Judgment, ...], grades: Mapping[Attribute, float], /) -> Iterator[Outcome[Finding]]:
-    """Locates the five most severe defects of each attribute, weakest attribute first.
+def findings(comparison: Comparison, judges: tuple[Judgment, ...], grades: Mapping[Attribute, float], /) -> Iterator[Finding]:
+    """Locates the five most severe defects of each attribute, weakest attribute first, and marks each in a picture of its own that a study draws once.
 
     Returns:
         What each judge found once it looked at its marks beside the reference, and the blind marks of any other.
@@ -80,30 +81,23 @@ def findings(comparison: Comparison, judges: tuple[Judgment, ...], grades: Mappi
     )
     opposite = {own.file: other for own, other in comparison.matching.pairs}
 
-    def located(judge: str, difference: Difference, frame: Frame, /, *, checked: bool) -> Outcome[Finding]:
+    def located(judgment: Judgment, difference: Difference, frame: Frame, /) -> Finding:
         defect = difference.defect
-        target = comparison.folder / "defects" / f"{difference.attribute.name.lower()}-{content_hash(Difference, difference, judge).hex()[:12]}.png"
-        return _marked(comparison, frame, opposite.get(frame.file), defect, target).map(
-            lambda path: Finding(
-                judge=judge,
-                difference=difference,
-                foreseen=tuple(
-                    judgment.judge for judgment in judges if any(rating.attribute is difference.attribute and near(comparison, defect, held) for rating in judgment.ratings for held in rating.defects)
-                ),
-                checked=checked,
-                millimeters=None if frame.pitch is None else 1000.0 * frame.pitch * defect.across,
-                source=str(comparison.source(frame)),
-                source_pixel=frame.source_pixel(defect.x, defect.y),
-                position=frame.position(defect.x + 0.5, defect.y + 0.5),
-                crop=str(path),
-            )
+        target = comparison.folder / "defects" / f"{difference.attribute.name.lower()}-{content_hash(Difference, difference, judgment.judge).hex()[:12]}.png"
+        drawn = Ok(target) if target.is_file() else _marked(comparison, frame, opposite.get(frame.file), defect, target)
+        return Finding(
+            judge=judgment.judge,
+            difference=difference,
+            foreseen=tuple(other.judge for other in judges if any(rating.attribute is difference.attribute and near(comparison, defect, held) for rating in other.ratings for held in rating.defects)),
+            checked=judgment.diagnosis is not None,
+            millimeters=None if frame.pitch is None else 1000.0 * frame.pitch * defect.across,
+            source=str(comparison.source(frame)),
+            source_pixel=frame.source_pixel(defect.x, defect.y),
+            position=frame.position(defect.x + 0.5, defect.y + 0.5),
+            crop=drawn.map(str).default_value(""),
         )
 
-    return (
-        located(judgment.judge, difference, frame, checked=judgment.diagnosis is not None)
-        for _, group in groupby(found, key=lambda entry: entry[1])
-        for _, _, _, judgment, difference, frame in tuple(group)[:RUN]
-    )
+    return (located(judgment, difference, frame) for _, group in groupby(found, key=lambda entry: entry[1]) for _, _, _, judgment, difference, frame in tuple(group)[:RUN])
 
 
 def fallen(comparison: Comparison, judgment: Judgment, /) -> tuple[str, ...]:

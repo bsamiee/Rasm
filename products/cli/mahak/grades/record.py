@@ -16,7 +16,7 @@ from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Anchor, Provenance
 from rasm.mahak.views.frames import Side
 from rasm.mahak.views.matching import listed
-from rasm.records.faults import Outcome
+from rasm.records.faults import accumulated, completed, Outcome
 from rasm.records.files import RecordFile
 from rasm.records.iterables import grouped
 
@@ -103,28 +103,32 @@ class Grade(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
         )
 
 
+class Listed(Grade, frozen=True, kw_only=True, omit_defaults=True):
+    """A grade among others, which reads as one line."""
+
+    @override
+    def __str__(self) -> str:
+        return self.headline
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [FILE]
 
-
-def appended(path: Path, grade: Grade, /) -> Outcome[Grade]:
-    """Adds one grade to the end of the record, whichever other studies write to it at the same moment."""
+def appended(grade: Grade, *paths: Path) -> Outcome[Grade]:
+    """Adds one grade to the end of some records, whichever other studies write to them at the same moment."""
     line = msgspec.json.encode(grade) + b"\n"
-    return RecordFile(path=path, decoder=bytes, encoder=bytes).update(lambda held: Ok(held + line), initial=b"").map(lambda _: grade)
+    return completed(RecordFile(path=path, decoder=bytes, encoder=bytes).update(lambda held: Ok(held + line), initial=b"") for path in dict.fromkeys(paths)).map(lambda _: grade)
 
 
-def recorded(path: Path, /) -> Outcome[tuple[Grade, ...]]:
-    """Reads every grade, none from a record nobody has begun."""
-    return RecordFile(path=path, decoder=msgspec.json.Decoder(Grade).decode_lines).found().map(lambda held: held.map(tuple).default_value(()))
+def recorded(*paths: Path) -> Outcome[tuple[Grade, ...]]:
+    """Reads every grade of some records in the order they were given, none from a record nobody has begun."""
+    files = accumulated(RecordFile(path=path, decoder=msgspec.json.Decoder(Grade).decode_lines).found() for path in dict.fromkeys(paths))
+    return files.map(lambda held: tuple(sorted((grade for grades in held for grade in grades.default_value([])), key=lambda grade: grade.at)))
 
 
-# --- [HISTORY]
-
-
-def standing(grades: Iterable[Grade], /) -> tuple[Grade, ...]:
+def standing(grades: Iterable[Grade], /) -> tuple[Listed, ...]:
     """Keeps the latest study of each subject, medium and route, the unscored and the lowest first, apart from the studies that calibrate judges."""
-    latest = {(grade.subject, grade.medium, grade.route): grade for grade in sorted(grades, key=lambda grade: grade.at) if grade.anchor is None}
+    latest = {(grade.subject, grade.medium, grade.route): msgspec.convert(grade, Listed, from_attributes=True) for grade in grades if grade.anchor is None}
     return tuple(sorted(latest.values(), key=lambda grade: -1.0 if grade.overall is None else grade.overall))
 
 
@@ -132,10 +136,9 @@ def scales(grades: Iterable[Grade], /) -> Mapping[tuple[Medium, str, str], Calib
     """Reads the scale of every judge on its model in every medium from the studies of originals it has finished, under the words judges read today."""
     sittings = grouped(
         ((grade.medium, judge, scores.model), (grade.anchor, scores))
-        for grade in sorted(grades, key=lambda grade: grade.at)
+        for grade in grades
         if grade.anchor is not None and not grade.unusable and grade.rubric == rubric(grade.medium)
         for judge, scores in grade.judges.items()
         if scores.candidate and not (scores.aside or scores.lacking)
     )
-    held = ((key, Calibration.of(key[0], key[1], rows)) for key, rows in sittings.items())
-    return {key: scale for key, scale in held if scale is not None}
+    return {key: scale for key, rows in sittings.items() if (scale := Calibration.of(key[0], key[1], rows)) is not None}

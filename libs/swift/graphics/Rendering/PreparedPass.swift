@@ -135,7 +135,7 @@ struct PreparedPass: Sendable {
                         return Self(label, dispatch, weight: weight, cut: cut)
                     }
                     let near = max((1..<groups).partitioningIndex { count in !fits(part(0..<count).work) } - 1, 1)
-                    return [part(0..<near), part(near..<groups)]
+                    return part(0..<near).split(where: fits) + [part(near..<groups)]
                 }
             }
             return parts ?? [self]
