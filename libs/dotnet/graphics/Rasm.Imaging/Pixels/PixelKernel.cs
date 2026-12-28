@@ -186,7 +186,8 @@ public static class BoundRecord {
         };
 }
 
-[Description("Function of a compiled Metal library with the record it reads. Its textures and buffers find their slots in the order they are stated")]
+[Description("Function of a compiled Metal library with the record it reads. Its textures and buffers find their slots in the order they are stated. "
+    + "A stitchable one takes a color, its position, the extent and a step header with its record behind, and runs in one pass with the color steps around it")]
 public sealed record PixelKernel(Assembly Library, string Entry) {
     private const string Suffix = "_parameters";
     private const string Prefix = "metal_";
