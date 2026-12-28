@@ -21,6 +21,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     public double Stilt { get; init; }
     public Option<ArchRing> Ring { get; init; }
     public Arcade Row { get; init; } = new();
+    [JsonIgnore]
     public Option<ArchWall> Wall { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public Seq<Guid> Walls { get; init; }
@@ -238,8 +239,9 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
         from frame in FrameChange.Of(Span.Frame, motion).MapFail(inner => Fault.Of(
             inner.FoldM(static leaf => Seq(leaf is Fault<RhinoReason> fault && fault.Reason == RhinoReason.Unsupported)).As().Exists(static unsupported => unsupported)
                 ? ArchReason.ShapeChanged : ArchReason.Degenerate, motion, inner: inner))
-        let scale = frame.Scale
+        let scale = new Vector3d(Unscaled(frame.Scale.X), Unscaled(frame.Scale.Y), Unscaled(frame.Scale.Z))
         let through = double.Abs(scale.Z)
+        let skewed = fun((double angle) => scale.X.Equals(through) ? angle : double.Atan2(double.Tan(angle) * scale.X, through))
         from arcade in Fault.Unless(Row.Rail.IsNone || Row.Bays is 1 || (SameScale(scale.X, scale.Y) && SameScale(scale.X, through)),
             ArchReason.ShapeChanged, motion)
         from shape in Stretched(scale.Y / scale.X)
@@ -252,8 +254,8 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
             Shape = shape,
             Stilt = Stilt * scale.Y,
             Ring = Ring.Map(ring => ring.Scaled(scale.X, scale.Y, through) with {
-                LeftJamb = double.Atan2(double.Tan(ring.LeftJamb) * scale.X, through),
-                RightJamb = double.Atan2(double.Tan(ring.RightJamb) * scale.X, through),
+                LeftJamb = skewed(ring.LeftJamb),
+                RightJamb = skewed(ring.RightJamb),
             }),
             Row = Row with { Piers = Row.Piers.Map(pier => pier * scale.X).Strict(), Rail = rail, Own = own },
             OutwardDepth = OutwardDepth != (scale.Z < 0d),
@@ -272,6 +274,8 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     private Fin<ArchShape> Conic(ArchType type, double rise)
         => ArchShape.Of(type, rise).MapFail(inner => Fault.Of(ArchReason.ShapeChanged, rise, inner: inner));
+
+    private static double Unscaled(double scale) => SameScale(double.Abs(scale), 1d) ? double.CopySign(1d, scale) : scale;
 
     private static bool SameScale(double first, double second)
         => double.Abs(first - second) <= RhinoMath.ZeroTolerance * double.Max(first, second);
