@@ -71,15 +71,32 @@ static inline float shading_oklab_root(const float light) {
     return light < 0.0F ? -root : root;
 }
 
+MEANING("Light three kinds of cone take from linear Rec.709")
+
+static inline packed_float3 shading_rgb_to_cones(const packed_float3 rgb) {
+    const packed_float3 cones = {
+        0.4122214708F * rgb.x + 0.5363325363F * rgb.y + 0.0514459929F * rgb.z,
+        0.2119034982F * rgb.x + 0.6806995451F * rgb.y + 0.1073969566F * rgb.z,
+        0.0883024619F * rgb.x + 0.2817188376F * rgb.y + 0.6299787005F * rgb.z
+    };
+    return cones;
+}
+
+static inline packed_float3 shading_cones_to_rgb(const packed_float3 cones) {
+    const packed_float3 rgb = {
+        4.0767416621F * cones.x - 3.3077115913F * cones.y + 0.2309699292F * cones.z,
+        -1.2684380046F * cones.x + 2.6097574011F * cones.y - 0.3413193965F * cones.z,
+        -0.0041960863F * cones.x - 0.7034186147F * cones.y + 1.7076147010F * cones.z
+    };
+    return rgb;
+}
+
 MEANING("Cube roots of the light three kinds of cone take from linear Rec.709")
 
 static inline packed_float3 shading_oklab_cones(const packed_float3 rgb) {
-    const packed_float3 cones = {
-        shading_oklab_root(0.4122214708F * rgb.x + 0.5363325363F * rgb.y + 0.0514459929F * rgb.z),
-        shading_oklab_root(0.2119034982F * rgb.x + 0.6806995451F * rgb.y + 0.1073969566F * rgb.z),
-        shading_oklab_root(0.0883024619F * rgb.x + 0.2817188376F * rgb.y + 0.6299787005F * rgb.z)
-    };
-    return cones;
+    const packed_float3 light = shading_rgb_to_cones(rgb);
+    const packed_float3 roots = {shading_oklab_root(light.x), shading_oklab_root(light.y), shading_oklab_root(light.z)};
+    return roots;
 }
 
 static inline packed_float3 shading_oklab_of_cones(const packed_float3 cones) {
@@ -101,11 +118,7 @@ static inline packed_float3 shading_oklab_to_rgb(const packed_float3 lab) {
     const float m = lab.x - 0.1055613458F * lab.y - 0.0638541728F * lab.z;
     const float s = lab.x - 0.0894841775F * lab.y - 1.2914855480F * lab.z;
     const packed_float3 light = {l * l * l, m * m * m, s * s * s};
-    const packed_float3 rgb = {
-        4.0767416621F * light.x - 3.3077115913F * light.y + 0.2309699292F * light.z,
-        -1.2684380046F * light.x + 2.6097574011F * light.y - 0.3413193965F * light.z,
-        -0.0041960863F * light.x - 0.7034186147F * light.y + 1.7076147010F * light.z
-    };
+    const packed_float3 rgb = shading_cones_to_rgb(light);
     const packed_float3 gray = {light.x, light.x, light.x};
     return lab.y == 0.0F && lab.z == 0.0F ? gray : rgb;
 }
@@ -268,6 +281,10 @@ static inline auto display_decoded(const float4 pixel, const metal_pixel_encodin
 }
 
 // --- [PERCEPTION]
+
+static inline auto rgb_to_cones(const float3 rgb) -> float3 { return float3(shading_rgb_to_cones(packed_float3(rgb))); }
+
+static inline auto cones_to_rgb(const float3 cones) -> float3 { return float3(shading_cones_to_rgb(packed_float3(cones))); }
 
 static inline auto rgb_to_oklab(const float3 rgb) -> float3 { return float3(shading_rgb_to_oklab(packed_float3(rgb))); }
 
