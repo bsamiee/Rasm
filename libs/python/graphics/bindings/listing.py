@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from difflib import get_close_matches
 from functools import cached_property
 from pathlib import Path
+import sys
 from typing import Self
 
 from expression import Error, Ok
@@ -142,8 +143,8 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @classmethod
     def read(cls, path: Path, /) -> Outcome[Self]:
-        """Reads the listing beside a library."""
-        return RecordFile(path=path, decoder=msgspec.json.Decoder(cls)).read()
+        """Reads the listing beside a library, or where `installed` finds it."""
+        return RecordFile(path=installed(path), decoder=msgspec.json.Decoder(cls)).read()
 
     @cached_property
     def descriptions(self) -> Mapping[str, Description]:
@@ -152,6 +153,13 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def installed(path: Path, /) -> Path:
+    """Finds a file of a package, which an editable install puts into its environment and not beside the modules it links to."""
+    roots = tuple(map(Path, sys.path))
+    places = (root / path.relative_to(base) for base in roots if path.is_relative_to(base) for root in roots)
+    return next(filter(Path.is_file, (path, *places)), path)
 
 
 def named[T](held: Mapping[str, T], name: str, subject: object, /) -> Outcome[T]:
@@ -168,4 +176,4 @@ def named[T](held: Mapping[str, T], name: str, subject: object, /) -> Outcome[T]
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Choice", "Control", "Description", "Interface", "Listing", "Preset", "Record", "named"]
+__all__ = ["Choice", "Control", "Description", "Interface", "Listing", "Preset", "Record", "installed", "named"]

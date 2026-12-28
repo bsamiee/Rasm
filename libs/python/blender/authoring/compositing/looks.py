@@ -41,7 +41,7 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color import display_view, working_space
 from rasm.rasters.color.lattices import Lattice, Logarithmic
 from rasm.rasters.color.processors import called
-from rasm.rasters.files.luts import LutOutput
+from rasm.rasters.files.luts import LutFormat, LutOutput
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.files import atomic_write, read_bytes
 from rasm.records.hashes import content_hash
@@ -207,7 +207,16 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 next(held for held in metadata.getChildElements() if held.getElementName() == "Info").addChildElement(RECIPE, base64.b64encode(zlib.compress(recipe, 9)).decode())
                 return table
 
-            return lattice.samples().bind(sampled).bind(formed).map(lattice.transform).map(described).bind(lambda table: LutOutput.clf().written({path: table}, config=config)).map(lambda _: left)
+            return (
+                lattice
+                .samples()
+                .bind(sampled)
+                .bind(formed)
+                .map(lattice.transform)
+                .map(described)
+                .bind(lambda table: LutOutput(format=LutFormat.clf()).written({path: table}, config=config))
+                .map(lambda _: left)
+            )
 
         return self.of(addon, scene).bind(lambda file: catch(msgspec.json.encode, exception=TypeError)(file).map_error(partial(Fault.of, Reason.UNWRITABLE, path)).bind(partial(tabled, file)))
 

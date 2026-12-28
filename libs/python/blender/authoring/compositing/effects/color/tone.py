@@ -17,7 +17,7 @@ import PyOpenColorIO
 
 from rasm.compositing.color import tone_curves
 from rasm.compositing.color.luts import tabled, TILES
-from rasm.compositing.color.tone_curves import Hable, Logarithmic, PiecewisePower, Reinhard, Rendering, Sigmoid
+from rasm.compositing.color.tone_curves import Drago, Hable, PiecewisePower, Reinhard, Rendering, Sigmoid
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
@@ -59,21 +59,21 @@ class ToneCurve(StagedEffect, frozen=True, kw_only=True):
     space: Annotated[ColorspaceName, Fixed] = PyOpenColorIO.ROLE_SCENE_LINEAR
     sigmoid: Sigmoid = Sigmoid()
     piecewise_power: PiecewisePower = PiecewisePower()
-    logarithmic: Logarithmic = Logarithmic()
+    logarithmic: Drago = Drago()
     reinhard: Reinhard = Reinhard()
     hable: Hable = Hable()
     rendering: Rendering = Rendering()
 
     @property
-    def curves(self) -> Mapping[Curve, tone_curves.ToneCurve]:
+    def curves(self) -> Mapping[Curve, tone_curves.ToneScale]:
         """Controls of every curve."""
         return MappingProxyType({Curve.SIGMOID: self.sigmoid, Curve.PIECEWISE_POWER: self.piecewise_power, Curve.LOGARITHMIC: self.logarithmic, Curve.REINHARD: self.reinhard, Curve.HABLE: self.hable})
 
     @property
-    def whitening(self) -> Logarithmic | Reinhard | Hable | None:
+    def whitening(self) -> Drago | Reinhard | Hable | None:
         """Chosen curve where it has a scene white."""
         match self.curve:
-            case Curve() as chosen if isinstance(held := self.curves[chosen], Logarithmic | Reinhard | Hable):
+            case Curve() as chosen if isinstance(held := self.curves[chosen], Drago | Reinhard | Hable):
                 return held
             case _:
                 return None

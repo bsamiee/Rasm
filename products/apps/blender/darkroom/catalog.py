@@ -17,6 +17,7 @@ from rasm.compositing.effects.color.exposure import exposure, flicker, local_exp
 from rasm.compositing.effects.color.posterize import gradient_map, posterize
 from rasm.compositing.effects.color.primary import channel_mixer, primary_grade, saturation, tonal_zones, white_balance
 from rasm.compositing.effects.color.tone import neutral, photoreceptor, tone_curve, tony
+from rasm.compositing.effects.drawn import contour_halftone, datamosh, film_burn
 from rasm.compositing.effects.film.damage import film_damage, light_leak
 from rasm.compositing.effects.film.grain import film_grain
 from rasm.compositing.effects.film.halation import halation
@@ -111,12 +112,15 @@ effect_chain: Final = EffectChain(
                 posterize,
                 gradient_map,
                 halftone,
+                contour_halftone,
                 ascii_art,
                 pixel_sort,
                 outline,
                 film_damage,
+                film_burn,
                 jpeg_damage,
                 digital_glitch,
+                datamosh,
                 analog_damage,
                 letterbox,
                 (dither,),

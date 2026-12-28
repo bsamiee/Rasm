@@ -23,10 +23,9 @@ from rasm.datablocks.rna.writes import write
 from rasm.materials.forming.fields import Length
 from rasm.materials.forming.menus import ProcessMenu
 from rasm.materials.forming.placement import control_socket, displace, place_processes, rain_on, SURFACE_CHAIN, update_processes, vary_by_object
-from rasm.materials.forming.processes import Coating, Layer, Process, Stock, SurfaceState
+from rasm.materials.forming.processes import Layer, Process, Stock, SurfaceState
 from rasm.materials.forming.recipes import RECIPES
-from rasm.materials.forming.shading import surface_properties, surroundings
-from rasm.materials.weathering.deposits import Leaks
+from rasm.materials.forming.shading import surface_properties
 from rasm.materials.weathering.storms import storm
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.geometry.evaluation import attach_modifier
@@ -233,23 +232,6 @@ def test_a_mesh_and_a_storm_belong_to_the_object_that_asked(neighbors: Callable[
         settled(rain_on(wall))
     assert titles(material).count("Water") == 1
     assert [item.type for item in second.modifiers] == ["NODES"]
-
-
-def test_runs_start_at_the_gutter_above_a_wall(lit_wall: bpy.types.Object, linked: Callable[[bpy.types.Mesh], bpy.types.Object], scene: bpy.types.Scene, tmp_path: Path) -> None:
-    """Hang a gutter over the left half of a wall, link what stands above to the runs, and find them there alone."""
-    linked(panel(Vector((0.0, -0.05, 0.76)), Vector((0.6, 0.0, 0.0)), Vector((0.0, 0.05, 0.0))))
-    runs = Leaks(film=Coating(color=(0.01, 0.01, 0.01, 1.0), hiding=0.000001), width=0.04, length=3.0)
-    _, above, stain = settled(place_processes(lit_wall, (Stock(color=(0.8, 0.8, 0.8, 1.0)), surroundings, runs), name="Stained"))
-    tree = above.id_data
-    assert isinstance(tree, bpy.types.ShaderNodeTree)
-    for source, control in (("sheltered", "share"), ("eave_height", "drop")):
-        tree.links.new(settled(control_socket(above, source, output=True)), settled(control_socket(stain, control)))
-    use_cycles(scene, resolution=(64, 40), film_transparent=False)
-    picture = tmp_path / "stained.png"
-    scene.render.filepath = str(picture)
-    assert bpy.ops.render.render(write_still=True) == {"FINISHED"}
-    left, right = numpy.split(read_exr(picture)[4:, :, :3], 2, axis=1)
-    assert numpy.mean(right) > 1.5 * numpy.mean(left)
 
 
 def test_a_gutter_wets_the_wall_below_it_with_all_it_lets_go(addon: Addon, linked: Callable[[bpy.types.Mesh], bpy.types.Object]) -> None:

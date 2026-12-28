@@ -18,7 +18,7 @@ import msgspec
 
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.structs import Case
-from rasm.render_jobs.queues.inventory import Job, Task
+from rasm.render_jobs.queues.jobs import Job, Task
 from rasm.render_jobs.workers.processes import signal_group
 
 # --- [TYPES] ----------------------------------------------------------------------------

@@ -7778,6 +7778,12 @@ metal = [
     { name = "pyobjc-framework-metal", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
 ]
 
+[package.dev-dependencies]
+build = [
+    { name = "hatchling" },
+    { name = "packaging" },
+]
+
 [[package]]
 name = "rasm-bindings-tests"
 version = "0.1.0"
@@ -7935,6 +7941,12 @@ metal = [
     { name = "rasm-bindings", extra = ["metal"] },
 ]
 
+[package.dev-dependencies]
+build = [
+    { name = "hatchling" },
+    { name = "packaging" },
+]
+
 [[package]]
 name = "rasm-solvers-tests"
 version = "0.1.0"
@@ -8055,6 +8067,12 @@ metal = [
 ]
 scenes = [
     { name = "rasm-solvers" },
+]
+
+[package.dev-dependencies]
+build = [
+    { name = "hatchling" },
+    { name = "packaging" },
 ]
 
 [[package]]

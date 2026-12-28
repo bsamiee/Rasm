@@ -4,7 +4,6 @@ import datetime
 
 import bpy
 import pytest
-from rasm.render_jobs.queues.inventory import FixedCamera
 
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.scenes import use_cycles
@@ -12,6 +11,7 @@ from rasm.records.faults import Outcome, Reason
 from rasm.render.paths.templates import ScenePaths
 from rasm.render.queues.plans import JobScope, Plan
 from rasm.render.queues.temporal import temporal_denoise
+from rasm.render_jobs.queues.jobs import JobCamera
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -29,7 +29,7 @@ def test_a_scene_without_true_motion_vectors_is_refused_before_it_renders(regist
     settled(temporal_denoise.settings.read(addon, camera_scene)).enabled = True
     outputs = settled(paths.attachment.read(addon, camera_scene))
     outputs.template = "{layer}/v{version:3}/{frame:4}"
-    plan = Plan(moment=datetime.datetime(2026, 5, 1, tzinfo=datetime.UTC), scopes=(JobScope(scene=camera_scene.name, camera=FixedCamera(camera=camera.name)),))
+    plan = Plan(moment=datetime.datetime(2026, 5, 1, tzinfo=datetime.UTC), scopes=(JobScope(scene=camera_scene.name, camera=JobCamera(camera=camera.name)),))
 
     def planned() -> Outcome[Plan]:
         return temporal_denoise.planned(addon, plan)

@@ -207,7 +207,12 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def display_pixels(self) -> Outcome[NDArray[numpy.float32]]:
         """Places the data window on the display canvas, filling uncovered pixels with zero."""
-        return display_pixels(self.header, self.pixels) if self._positioned else Ok(self.pixels)
+        if not self._positioned or self.header.roi == self.header.roi_full:
+            return Ok(self.pixels)
+        image, canvas = OpenImageIO.ImageBuf(self.pixels), self.header.roi_full
+        image.set_origin(self.header.x, self.header.y, self.header.z)
+        canvas.chend = self.pixels.shape[-1]
+        return checked(OpenImageIO.ImageBufAlgo.cut(image, roi=canvas)).bind(pixels)
 
 
 class BandFile(msgspec.Struct, frozen=True, eq=False):
@@ -270,20 +275,6 @@ class BandFile(msgspec.Struct, frozen=True, eq=False):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [DISPLAY]
-
-
-def display_pixels(spec: OpenImageIO.ImageSpec, plane: NDArray[numpy.float32], /) -> Outcome[NDArray[numpy.float32]]:
-    """Crops or pads a selected float plane to the file's display window."""
-    if spec.roi == spec.roi_full:
-        return Ok(plane)
-    image = OpenImageIO.ImageBuf(plane)
-    image.set_origin(spec.x, spec.y, spec.z)
-    canvas = spec.roi_full
-    canvas.chend = plane.shape[-1]
-    return checked(OpenImageIO.ImageBufAlgo.cut(image, roi=canvas)).bind(pixels)
-
 
 # --- [READING]
 
@@ -501,11 +492,6 @@ def read_display(path: pathlib.Path, /, *, window: tuple[int, int, int, int] | N
         return filled.map(lambda _: numpy.ascontiguousarray(upright[:: -1 if part.flipped else 1, :: -1 if part.mirrored else 1]))
 
     return opened(path, lambda image: DisplayPart.of(path, image).bind(partial(displayed, image)), straight=True)
-
-
-def display_size(path: pathlib.Path, /) -> Outcome[tuple[int, int]]:
-    """Reads the upright columns and rows `read_display` returns for a whole picture from its headers alone."""
-    return opened(path, partial(DisplayPart.of, path)).map(lambda part: part.size)
 
 
 def _light(spec: OpenImageIO.ImageSpec, channels: tuple[int, ...]) -> Callable[[NDArray[numpy.float32]], NDArray[numpy.float32]] | None:
@@ -767,21 +753,4 @@ OpenImageIO.attribute("limits:imagesize_MB", 0)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "BandFile",
-    "ImageFile",
-    "Subimage",
-    "display_pixels",
-    "display_size",
-    "emitted",
-    "encode_subimages",
-    "headers",
-    "opened",
-    "profile",
-    "read_codes",
-    "read_display",
-    "read_file",
-    "read_pixels",
-    "write_codes",
-    "written",
-]
+__all__ = ["BandFile", "ImageFile", "Subimage", "emitted", "headers", "opened", "profile", "read_codes", "read_display", "read_file", "read_pixels", "write_codes"]

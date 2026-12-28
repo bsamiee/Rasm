@@ -11,10 +11,9 @@ from blender_asset_tracer.blendfile.exceptions import BlendFileError
 from blender_asset_tracer.file_usage import Options
 from blender_asset_tracer.pack import BATPacker, BATPackReporter, FileTransferProtocol
 from blender_asset_tracer.path_rewriting_process import BackgroundProcessNotRunningError
-from expression import Error, Ok, option
+from expression import Error, Ok
 import msgspec
 
-from rasm.blend_files.jobs import FileJob
 from rasm.blend_files.session import BlendFile
 from rasm.datablocks.errors import BlenderReason
 from rasm.records.faults import Fault, Outcome, Reason
@@ -83,20 +82,16 @@ class PackReport(BATPackReporter):
             case () if packer.is_aborted:
                 return Error(Fault.of(BlenderReason.CANCELLED, source))
             case _:
-                return Ok(
-                    Pack(
-                        blend=packer.blendfile_location_abspath(),
-                        files=tuple(sorted(self.copied)),
-                        skipped=tuple(fault for skipped, fault in missing if skipped),
-                        transferred=packer.num_files_to_transfer(),
-                    )
-                )
+                absent = tuple(fault for skipped, fault in missing if skipped)
+                return Ok(Pack(blend=packer.blendfile_location_abspath(), files=tuple(sorted(self.copied)), skipped=absent, transferred=packer.num_files_to_transfer()))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def pack(target: Path | FileTransferProtocol, /, *, project: Path | None = None, options: Options | None = None, optional: Callable[[Path], bool] = lambda _: False) -> Outcome[FileJob[Pack]]:
+def pack(
+    target: Path | FileTransferProtocol, /, *, project: Path | None = None, options: Options | None = None, optional: Callable[[Path], bool] = lambda _: False
+) -> Generator[float, None, Outcome[Pack]]:
     """Copies the saved session and every file it reads below a folder, rewriting each path to its copy.
 
     Args:
@@ -106,27 +101,28 @@ def pack(target: Path | FileTransferProtocol, /, *, project: Path | None = None,
         optional: Whether a missing file may stay missing. Any other fails the pack.
 
     Returns:
-        The job copying the files, or an `UNMET` fault for a session with unsaved changes or no file.
+        The packed file, or an `UNMET` fault for a session with unsaved changes or no file.
+
+    Yields:
+        Share of the files copied.
     """
-    session = BlendFile.current()
-
-    def copying(source: Path) -> Generator[None, None, Outcome[Pack]]:
-        root, report = Path(os.path.abspath(project or session.project or source.parent)), PackReport()
-        destination, transfer = (target.absolute(), None) if isinstance(target, Path) else (None, target)
-        try:
-            packer = BATPacker(root, Options() if options is None else options, report, pack_target_dir=destination, file_transfer=transfer)
-            with ExitStack() as abandoned:
-                abandoned.callback(packer.abort)
-                packer.start()
-                while packer.step():
-                    yield
-                abandoned.pop_all()
-        except (AssertionError, OSError, BlendFileError, BackgroundProcessNotRunningError, RuntimeError, ValueError) as error:
-            return Error(Fault.of(Reason.FAILED, source, error))
-        return report.receipt(packer, optional)
-
-    saved = option.of_optional(session.path).filter(lambda _: not session.is_dirty)
-    return saved.to_result_with(lambda: Fault.of(Reason.UNMET, "session", member="saved session file")).map(lambda source: FileJob(target=source, steps=copying(source)))
+    session, report = BlendFile.current(), PackReport()
+    if (source := session.path) is None or session.is_dirty:
+        return Error(Fault.of(Reason.UNMET, "session", member="saved session file"))
+    root = Path(os.path.abspath(project or session.project or source.parent))
+    destination, transfer = (target.absolute(), None) if isinstance(target, Path) else (None, target)
+    try:
+        packer = BATPacker(root, Options() if options is None else options, report, pack_target_dir=destination, file_transfer=transfer)
+        with ExitStack() as abandoned:
+            abandoned.callback(packer.abort)
+            packer.start()
+            while packer.step():
+                total, copied = packer.num_files_to_transfer()
+                yield copied / total if total > 0 else 0.0
+            abandoned.pop_all()
+    except (AssertionError, OSError, BlendFileError, BackgroundProcessNotRunningError, RuntimeError, ValueError) as error:
+        return Error(Fault.of(Reason.FAILED, source, error))
+    return report.receipt(packer, optional)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

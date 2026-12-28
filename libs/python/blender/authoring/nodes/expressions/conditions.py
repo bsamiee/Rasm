@@ -23,13 +23,8 @@ type CompareMode = Literal["ELEMENT", "LENGTH", "AVERAGE", "DOT_PRODUCT", "DIREC
 def switch(gate: Input[float], off: Input, on: Input, /) -> Expr:
     """Builds a native Switch with lazy evaluation for a single-value gate."""
     shape = socket_type_of(off, on)
-    return Expr(
-        kind=bpy.types.GeometryNodeSwitch,
-        inputs=(("Switch", gate), ("False", broadcast(off, shape)), ("True", broadcast(on, shape))),
-        members={"input_type": DATA_TYPES[shape]},
-        socket="Output",
-        socket_type=shape,
-    )
+    given = {"Switch": gate, "False": broadcast(off, shape), "True": broadcast(on, shape)}
+    return Expr.of(bpy.types.GeometryNodeSwitch, inputs=given, socket="Output", socket_type=shape, input_type=DATA_TYPES[shape])
 
 
 def menu_switch[C: MenuItem | Choice](selector: Input | C, cases: Mapping[C, Input], /, *, socket_type: type[bpy.types.NodeSocket] | None = None) -> Expr:
@@ -98,14 +93,8 @@ def compare(
             shape = bpy.types.NodeSocketVector
         case _:
             shape = carrier
-    thresholds = ((address, value) for address, value in (("Epsilon", epsilon), ("Angle", angle), ("C", dot)) if value is not None)
-    return Expr(
-        kind=bpy.types.FunctionNodeCompare,
-        inputs=(("A", broadcast(a, shape)), ("B", broadcast(b, shape)), *thresholds),
-        members={"data_type": DATA_TYPES[shape], "mode": mode, "operation": operation},
-        socket="Result",
-        socket_type=bpy.types.NodeSocketBool,
-    )
+    given = {"A": broadcast(a, shape), "B": broadcast(b, shape), "Epsilon": epsilon, "Angle": angle, "C": dot}
+    return Expr.of(bpy.types.FunctionNodeCompare, inputs=given, socket="Result", socket_type=bpy.types.NodeSocketBool, data_type=DATA_TYPES[shape], mode=mode, operation=operation)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

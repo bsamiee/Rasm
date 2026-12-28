@@ -60,10 +60,8 @@ def _listed(library: AssetLibrary, /) -> Generator[Outcome[None]]:
             lifetime.callback(lambda: seq.iter(rows.remove)(found()))
             if found():
                 return Ok(None)
-            created = bpy_call(rows, rows.new, name=library.name, directory=str(folder)).bind(
-                lambda row: option.of_optional(row).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=library.name))
-            )
-            return created.bind(lambda row: write(row, library.settings)).map(lambda _: None)
+            created = bpy_call(rows, rows.new, name=library.name, directory=str(folder)).map(option.of_optional)
+            return created.bind(lambda row: row.to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=library.name))).bind(lambda row: write(row, library.settings)).map(lambda _: None)
 
         folder = option.of_optional(library.folder).to_result_with(lambda: Fault.of(Reason.ABSENT, library.name, member="local folder"))
         yield combined(folder.bind(make_folder), context_member(bpy.context, bpy.types.Preferences)).bind(listed)

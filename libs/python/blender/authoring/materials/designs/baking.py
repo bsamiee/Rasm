@@ -21,7 +21,7 @@ from rasm.datablocks.rna.enums import enum_items
 from rasm.materials.baking.nodes import node_losses
 from rasm.materials.baking.objects import ObjectBake
 from rasm.materials.baking.surfaces import install_maps, ShownMaps
-from rasm.materials.designs.definitions import LIBRARY, Offered
+from rasm.materials.designs.definitions import LIBRARY
 from rasm.materials.designs.live import copied_material, LIVE, wearers
 from rasm.materials.designs.materials import active_item, MaterialDesign, scene_unit
 from rasm.materials.designs.trees import NAMESPACE
@@ -105,9 +105,9 @@ def _shown(shown: ShownMaps, losses: tuple[Fault, ...] = (), /) -> OperatorResul
 # --- [BAKES]
 
 
-@Operator.of(BakeChoices, condition=ACTIVE_OBJECT & Offered(), icon="RENDER_STILL")
-def bake_material_design(call: Call[BakeChoices]) -> Generator[float, None, Outcome[OperatorResult]]:
-    """Bakes every design the active object wears and shows it on the object, with the controls as they stand."""
+@Operator.of(BakeChoices, condition=ACTIVE_OBJECT, icon="RENDER_STILL")
+def bake_materials(call: Call[BakeChoices]) -> Generator[float, None, Outcome[OperatorResult]]:
+    """Bakes every design the active object wears and shows it with the controls as they stand. Where the active material has no design, its shader nodes and those of the others are baked, each shown on a new material that bakes them again."""
     form, live, unit = call.properties, LIVE[call.addon], scene_unit(call.context)
     draft, active, stale = form.draft, form.use_active_slot or form.advance, form.use_wearers
 
@@ -115,11 +115,14 @@ def bake_material_design(call: Call[BakeChoices]) -> Generator[float, None, Outc
         width = LIBRARY[call.addon]().bind(lambda library: design.repeating(library, unit)).map(lambda held: held.width / unit)
         return width.map(lambda shift: setattr(design, "origin", (design.origin[0] + shift, *design.origin[1:])))
 
+    def read(item: bpy.types.Object, /) -> Outcome[ObjectBake]:
+        designed = stale or item.active_material is None or _designed(item.active_material)
+        return _read(call.addon, item, lambda slot: slot.material is not None and _designed(slot.material) is designed and (not active or slot.slot_index == item.active_material_index))
+
     def shown(items: tuple[bpy.types.Object, ...], /) -> Generator[float, None, Outcome[OperatorResult]]:
         answers = list[Outcome[OperatorResult]]()
         for index, item in enumerate(items):
-            read = _read(call.addon, item, lambda slot, item=item: _designed(slot.material) and (not active or slot.slot_index == item.active_material_index))
-            answers.append((yield from portion(continued(read, baked), start=index / len(items), share=1.0 / len(items))))
+            answers.append((yield from portion(continued(read(item), baked), start=index / len(items), share=1.0 / len(items))))
         reports = tuple(entry for answer in answers for done in answer.to_list() if isinstance(done, Finished) for entry in done.reports)
         return answers[0] if len(answers) == 1 else Finished.of(answers, unchanged="No object shows a design", reports=reports)
 
@@ -129,24 +132,13 @@ def bake_material_design(call: Call[BakeChoices]) -> Generator[float, None, Outc
         if stale and live.shows(bake.item) == identity:
             return Ok(Finished())
         shown = yield from bake.show()
-        for held in shown.to_list():
+        for held in shown.to_list() if identity else ():
             live.note(bake.item, held, identity, in_place=len(bake.tiles) > 1)
         return shown.map(lambda held: _shown(held, bake.losses))
 
     moved = MaterialDesign.active(call.context).bind(advanced) if form.advance else Ok(None)
     items = Ok(wearers(call.context)) if stale else active_item(call.context).map(lambda item: (item,))
     return (yield from continued(moved.bind(lambda _: items), shown))
-
-
-@Operator.of(condition=ACTIVE_OBJECT, icon="NODE_MATERIAL")
-def bake_shader_nodes(call: Call) -> Generator[float, None, Outcome[OperatorResult]]:
-    """Bakes the shader nodes of the active object's materials to images, each shown on a new material that bakes the same nodes again. The nodes stay on the materials they are in."""
-
-    def baked(bake: ObjectBake, /) -> Generator[float, None, Outcome[OperatorResult]]:
-        return (yield from bake.show()).map(lambda shown: _shown(shown, bake.losses))
-
-    read = active_item(call.context).bind(lambda item: _read(call.addon, item, lambda slot: slot.material is not None and not _designed(slot.material)))
-    return (yield from continued(read, baked))
 
 
 # --- [FILES]

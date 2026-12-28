@@ -62,6 +62,7 @@ class Expr(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         kind: type[bpy.types.Node],
         /,
         *operands: "Input | tuple[Expr, ...]",
+        inputs: Mapping[str | int, Input] = MappingProxyType({}),
         socket: str | int = 0,
         socket_type: type[bpy.types.NodeSocket] | None = None,
         structure_type: StructureType = "AUTO",
@@ -73,6 +74,7 @@ class Expr(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         Args:
             kind: Node class.
             *operands: Input values and expressions. `None` leaves an input its own value, and a tuple of expressions links each of them into an input that takes several.
+            inputs: Input values and expressions by name or identifier, for a node whose modes show other inputs. `None` leaves an input its own value here too.
             socket: Output by position, name or identifier.
             socket_type: Class of the output, read from the node as Blender makes it by default. A node class built while Blender registers extensions states it.
             structure_type: Structure of the output where Blender is to be told.
@@ -84,7 +86,8 @@ class Expr(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """
         structured = structure_type != "AUTO" and "structure_type" in kind.bl_rna.properties
         stated = {**members, **settings, **({"structure_type": structure_type} if structured else {})}
-        addressed = tuple((index, term) for index, held in enumerate(operands) for term in (held if several(held) else (held,)) if term is not None)
+        placed = ((index, term) for index, held in enumerate(operands) for term in (held if several(held) else (held,)))
+        addressed = tuple((address, term) for address, term in (*placed, *inputs.items()) if term is not None)
         return cls(
             kind=kind,
             inputs=addressed,
@@ -282,21 +285,15 @@ def combine_color(red: Input[float], green: Input[float], blue: Input[float], al
 
 def set_alpha(image: Input, alpha: Input, /, *, mask: bool = False) -> Expr:
     """Builds the compositor's Set Alpha node, replacing an image's alpha, or scaling every channel by it as a mask."""
-    given = (("Image", image), ("Alpha", alpha), ("Type", "Apply Mask" if mask else "Replace Alpha"))
-    return Expr(kind=bpy.types.CompositorNodeSetAlpha, inputs=given, socket="Image", socket_type=bpy.types.NodeSocketColor)
+    given = {"Image": image, "Alpha": alpha, "Type": "Apply Mask" if mask else "Replace Alpha"}
+    return Expr.of(bpy.types.CompositorNodeSetAlpha, inputs=given, socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
 def vector_rotate(value: Input, turn: Input, axis: Input = (0.0, 0.0, 1.0), /, *, center: Input = None, inverted: bool = False) -> Expr:
     """Turns a vector counterclockwise by an angle about an axis, or by three XYZ Euler angles about none."""
     mode = ROTATION_AXES.get(axis, "AXIS_ANGLE")
-    given = (("Vector", value), ("Center", center), ("Axis", axis if mode == "AXIS_ANGLE" else None), ("Rotation" if mode == "EULER_XYZ" else "Angle", turn))
-    return Expr(
-        kind=bpy.types.ShaderNodeVectorRotate,
-        inputs=tuple((address, term) for address, term in given if term is not None),
-        members={"rotation_type": mode, "invert": inverted},
-        socket="Vector",
-        socket_type=bpy.types.NodeSocketVector,
-    )
+    given = {"Vector": value, "Center": center, "Axis": axis if mode == "AXIS_ANGLE" else None, "Rotation" if mode == "EULER_XYZ" else "Angle": turn}
+    return Expr.of(bpy.types.ShaderNodeVectorRotate, inputs=given, socket="Vector", socket_type=bpy.types.NodeSocketVector, rotation_type=mode, invert=inverted)
 
 
 # --- [MATRICES]
@@ -331,8 +328,8 @@ def project_point(value: Input, matrix: Expr, /) -> Expr:
 
 def combine_transform(*, translation: Input | None = None, rotation: Input | None = None, scale: Input | None = None) -> Expr:
     """Builds a 4x4 transform matrix via `FunctionNodeCombineTransform`."""
-    entries = tuple((name, value) for name, value in (("Translation", translation), ("Rotation", rotation), ("Scale", scale)) if value is not None)
-    return Expr(kind=bpy.types.FunctionNodeCombineTransform, inputs=entries, socket="Transform", socket_type=bpy.types.NodeSocketMatrix)
+    given = {"Translation": translation, "Rotation": rotation, "Scale": scale}
+    return Expr.of(bpy.types.FunctionNodeCombineTransform, inputs=given, socket="Transform", socket_type=bpy.types.NodeSocketMatrix)
 
 
 # --- [SHAPES]

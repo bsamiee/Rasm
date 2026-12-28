@@ -11,13 +11,14 @@ from typing import Final, override, Self
 
 import bpy
 from expression import Error, Ok
+from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
 
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry
 from rasm.compositing.effects.graphs import CameraFrame, effect_group, GroupContext
 from rasm.compositing.operations.blending import Blend
-from rasm.datablocks.animation.curves import animate, Animation, copy_animation
+from rasm.datablocks.animation.curves import animate, Animation, clear_animation, copy_animation
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct
@@ -35,7 +36,7 @@ from rasm.rasters.color.processors import called
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit, unwrap
-from rasm.render.compositor_effects import drop_lost_curves, Enabled
+from rasm.render.compositor_effects import Enabled
 from rasm.render.resolution.framing import stated_rasters
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -177,8 +178,9 @@ class Placed[T, O: GroupUser | bpy.types.CompositorNodeGroup = GroupUser | bpy.t
                 return commit(changed, rollback, scope).bind(settled)
 
         def settled(wrote: bool) -> Outcome[bool]:  # ruff: ignore[boolean-annotated-positional-parameter]
-            lost = drop_lost_curves(self.scene, self.owner) if scope is None and isinstance(self.owner, bpy.types.SceneCompositorEffect) else Ok(None)
-            return lost.map(lambda _: wrote)
+            if scope is not None or isinstance(self.owner, bpy.types.CompositorNodeGroup):
+                return Ok(wrote)
+            return clear_animation(self.owner, lambda path: catch(self.owner.path_resolve, exception=ValueError)(path).is_error(), shared=False).map(lambda _: wrote)
 
         return self.structure().bind(lambda prior: combined(self.values(prior), self._planned(wanted, prior)).bind(partial(revised, prior)))
 

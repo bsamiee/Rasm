@@ -366,14 +366,16 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def with_service[S, T: bpy.types.PropertyGroup](
-    bind: Callable[[Addon], Outcome[S]], step: Callable[[S, Call[T]], Outcome[OperatorResult | None]], /
-) -> Callable[[Call[T]], Outcome[OperatorResult | None]]:
+def with_service[S, T: bpy.types.PropertyGroup, R](bind: Callable[[Addon], Outcome[S]], step: Callable[[S, Call[T]], R], /) -> Callable[[Call[T]], R | Error[Faults]]:
     """Return an operator function running a step over what `bind` reads from the add-on. The step names and describes the operator."""
 
     @wraps(step)
-    def run(call: Call[T], /) -> Outcome[OperatorResult | None]:
-        return bind(call.addon).bind(lambda service: step(service, call))
+    def run(call: Call[T], /) -> R | Error[Faults]:
+        match bind(call.addon):
+            case Ok(service):
+                return step(service, call)
+            case Error(faults):
+                return Error(faults)
 
     return run
 

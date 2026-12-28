@@ -1,4 +1,4 @@
-"""Rectangles, pixel rasters, and quads from the bottom left, projective homographies, ST maps, filtered warps, displacement, and slopes and samples of a field."""
+"""Rectangles, pixel rasters, and quads from the bottom left, projective homographies, ST maps, filtered warps, and slopes and samples of a field."""
 
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable
@@ -285,23 +285,6 @@ def resampled(plane: NDArray[numpy.float32], source: Raster, target: Raster, /, 
     return checked(OpenImageIO.ImageBufAlgo.warp(OpenImageIO.ImageBuf(numpy.ascontiguousarray(plane)), transform, filtername, filterwidth, wrap="clamp", roi=roi)).bind(pixels)
 
 
-def displaced(
-    plane: NDArray[numpy.float32],
-    raster: Raster,
-    positions: NDArray[numpy.float64],
-    coverage: NDArray[numpy.float64],
-    extension: tuple[OpenImageIO.Wrap, OpenImageIO.Wrap],
-    *,
-    filtername: str = "triangle",
-    filterwidth: float = 2.0,
-) -> Outcome[NDArray[numpy.float32]]:
-    """Returns `plane` over `raster` sampled at each pixel's global source position through `extension`, weighted by `coverage`."""
-    bounds = raster.bounds
-    height, width = raster.shape
-    mapped = numpy.concatenate(((positions - (bounds.left, bounds.bottom)) / _size(bounds), coverage[..., None]), axis=-1)
-    return StMap.of(mapped, extension, source_size=(width, height)).warp(plane, filtername=filtername, filterwidth=filterwidth)
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Homography", "Quad", "Raster", "Rectangle", "StMap", "displaced", "resampled", "slope", "tapped"]
+__all__ = ["Homography", "Quad", "Raster", "Rectangle", "StMap", "resampled", "slope", "tapped"]

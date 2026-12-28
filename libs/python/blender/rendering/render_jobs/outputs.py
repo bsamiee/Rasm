@@ -203,7 +203,7 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     )
                 )
 
-    def path(self, root: Path, fields: Fields, *, suffix: str | None = None, written: Callable[[Field], Option[str]] = lambda _: NOTHING) -> Outcome[Path]:
+    def path(self, root: Path, fields: Fields, *, suffix: str | None = None) -> Outcome[Path]:
         """Composes path with its file suffix when one is given, refusing one resolving outside root."""
 
         def located(text: str) -> Outcome[Path]:
@@ -211,7 +211,7 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             resolved, base = path.resolve(), root.resolve()
             return Ok(path).filter_with(lambda _: resolved.is_relative_to(base), lambda _: Fault.of(Reason.OUTSIDE, base, resolved, member="paths beneath it"))
 
-        return self.compose(fields, written).bind(located)
+        return self.compose(fields).bind(located)
 
     def next_version(self, root: Path, fields: Fields | Iterable[Fields], *, stem_suffixes: tuple[str, ...] = ()) -> int:
         """Finds the next version free across every supplied selection in one directory traversal."""

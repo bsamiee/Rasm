@@ -28,7 +28,7 @@ from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.blend_files.assets.libraries import asset_libraries
 from rasm.blend_files.assets.publishing import AssetMetadata, publish_assets
-from rasm.compositing.color.working_space import unmanaged, WorkingSpace
+from rasm.compositing.color.working_space import group_users, unmanaged, WorkingSpace
 from rasm.compositing.effects.catalog import EffectCatalog, Offer, SceneEffects
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, FromFile
 from rasm.compositing.effects.entries import is_staged, placed_effects, PlacedEffect, Toward
@@ -49,7 +49,7 @@ from rasm.nodes.trees.traversal import dependent_trees
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import words
-from rasm.render.compositor_effects import group_users, strip_users
+from rasm.records.progress import continued
 from rasm.render.view_layers.passes import PassRequest
 
 if TYPE_CHECKING:
@@ -129,7 +129,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the effects of a scene, and those of each strip that is shown now or runs one of the `edited` groups, of every strip while `None`."""
 
         def due(strip: bpy.types.Strip) -> bool:
-            groups = {user.node_group.session_uid for user in strip_users(strip) if user.node_group is not None}
+            groups = _groups(strip)
             return bool(groups) and (edited is None or strip.left_handle <= scene.frame_current < strip.right_handle or not groups.isdisjoint(edited))
 
         strips = () if scene.sequence_editor is None else scene.sequence_editor.strips_all
@@ -320,7 +320,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             def updated(scene: bpy.types.Scene, updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
                 changed = tuple(original for update in updates if (source := update.id) is not None and isinstance(original := source.original, bpy.types.Image | bpy.types.CompositorNodeTree))
                 groups = groups_using(changed)
-                peers = (target for target in bpy.data.scenes if target != scene and any(tree.session_uid in groups for _, tree in group_users(target)))
+                peers = (target for target in bpy.data.scenes if target != scene and not groups.isdisjoint(_groups(target)))
                 return schedule((scene, *peers), groups)
 
             yield (
@@ -351,7 +351,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def save_effect(call: Call[Saving]) -> Outcome[OperatorResult]:
+def save_effect(call: Call[Saving]) -> Generator[float, None, Outcome[OperatorResult]]:
     """Save active effect to an asset library."""
     chosen, addon = call.properties, call.addon
 
@@ -359,30 +359,24 @@ def save_effect(call: Call[Saving]) -> Outcome[OperatorResult]:
         running = option.of_optional(scene.compositor_effects.active).bind(lambda entry: option.of_optional(entry.node_group))
         return running.to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member="active"))
 
-    def stored(metadata: AssetMetadata, group: bpy.types.NodeTree, folder: Path) -> Outcome[OperatorResult]:
-        name = group.name
-        published: list[Path] = []
-
-        def finished(result: Outcome[Path]) -> Outcome[object]:
-            def recorded(path: Path) -> None:
-                published.append(path)
-                addon.log.logger.info("Published compositor effect", effect=name, path=str(path))
-
-            return result.map(recorded)
-
-        return (
-            write(group, {"allow_usage_in_scene_compositor_effect": True})
-            .bind(lambda _: publish_assets(folder, bpy.path.clean_name(name), {group: metadata}, namespace=addon.manifest.id, keep_marked=True))
-            .bind(lambda job: addon.scheduler.run(job.then(finished)).map(lambda _: Finished(reports=(("INFO", f"{'Saved' if published else 'Publishing'} {name} to {job.target}"),))))
-        )
+    def stored(asset: tuple[AssetMetadata, bpy.types.NodeTree, Path]) -> Generator[float, None, Outcome[Path]]:
+        metadata, group, folder = asset
+        allowed = write(group, {"allow_usage_in_scene_compositor_effect": True})
+        return (yield from continued(allowed, lambda _: publish_assets(folder, bpy.path.clean_name(group.name), {group: metadata}, namespace=addon.manifest.id, keep_marked=True)))
 
     folder = next((library.folder for library in asset_libraries(call.context) if library.name == chosen.library), None)
     metadata = catch(lambda: AssetMetadata(key="save_effect", catalog=chosen.catalog), exception=msgspec.ValidationError)()
-    return combined(
+    asset = combined(
         metadata.map_error(partial(Fault.of, Reason.INVALID, chosen.catalog)),
         context_member(call.context, bpy.types.Scene).bind(active),
         option.of_optional(folder).to_result_with(partial(Fault.of, Reason.ABSENT, "Asset libraries", member=chosen.library)),
-    ).bind(stored)
+    ).outcome
+    return (yield from continued(asset, stored)).map(lambda path: Finished.wrote((path,)))
+
+
+def _groups(holder: bpy.types.Scene | bpy.types.Strip, /) -> frozenset[int]:
+    """Returns the session identifier of every group a scene or a strip runs."""
+    return frozenset(user.node_group.session_uid for user in group_users(holder) if user.node_group is not None)
 
 
 def searchable(row: Offer, target: OperatorType | OperatorCall, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon, /) -> None:

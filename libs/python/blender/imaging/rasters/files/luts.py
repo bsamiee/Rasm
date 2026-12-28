@@ -8,7 +8,7 @@ import math
 import pathlib
 from typing import Self
 
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, Ok, Option, Some
 from expression.collections import seq
 import msgspec
 import numpy
@@ -122,12 +122,7 @@ class LutOutput(msgspec.Struct, frozen=True, kw_only=True):
     """LUT file format, its sources resampled at lattice nodes when one is held, else written analytically operator for operator."""
 
     format: LutFormat
-    lattice: Option[Lattice] = NOTHING
-
-    @classmethod
-    def clf(cls, *, lattice: Option[Lattice] = NOTHING) -> Self:
-        """Returns an OCIO 2.5 `.clf` output writer (analytical when `lattice` is `NOTHING`)."""
-        return cls(format=LutFormat.clf(), lattice=lattice)
+    lattice: Lattice | None = None
 
     def written(self, sources: Mapping[pathlib.Path, PyOpenColorIO.GroupTransform], /, *, config: PyOpenColorIO.Config | None = None) -> Outcome[tuple[pathlib.Path, ...]]:
         """Encodes every source under OCIO 2.5 before publishing each path atomically in mapping order."""
@@ -154,12 +149,12 @@ class LutOutput(msgspec.Struct, frozen=True, kw_only=True):
             ).bake()
 
         def encoded(path: pathlib.Path, source: PyOpenColorIO.GroupTransform) -> Outcome[tuple[pathlib.Path, str]]:
-            return (
-                self.lattice
-                .map(lambda lattice: sampled(source, lattice).bind(partial(processor, context)).bind(lambda built: called(baked, path, built, lattice)))
-                .default_with(lambda: called(source.write, path, formatName=self.format.name, config=context))
-                .map(lambda text: (path, text))
+            text = (
+                called(source.write, path, formatName=self.format.name, config=context)
+                if (lattice := self.lattice) is None
+                else sampled(source, lattice).bind(partial(processor, context)).bind(lambda built: called(baked, path, built, lattice))
             )
+            return text.map(lambda held: (path, held))
 
         return accumulated(starmap(encoded, sources.items())).bind(lambda texts: accumulated(atomic_write(path, text.encode()) for path, text in texts))
 

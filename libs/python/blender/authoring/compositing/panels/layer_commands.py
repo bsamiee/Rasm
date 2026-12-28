@@ -28,7 +28,7 @@ from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import bpy_type, BpyStruct
 from rasm.datablocks.rna.writes import write
-from rasm.image_data.images import load_image
+from rasm.image_data.images import IMAGE_EXTENSIONS, load_image
 from rasm.nodes.trees.editing import group_tree, new_node, set_group_tree
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason, typed
@@ -355,7 +355,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
 
         effects = enum_items(row.item for row in self.accepted)
-        suffixes = tuple(sorted({*bpy.path.__dict__["extensions_image"], *bpy.path.__dict__["extensions_movie"]}))
+        suffixes = tuple(sorted({*IMAGE_EXTENSIONS, *bpy.path.__dict__["extensions_movie"]}))
         made: tuple[OperatorType, ...] = (
             *(Operator(run=run) for run in (self.new_stack, self.duplicate_stack, self.remove_stack, self.edit_nested_stack, self.clear_layers, self.add_adjustment_layer)),
             *(choosing(StackChoice, run, Popup.search()) for run in (self.switch_stack, self.copy_all_layers, self.add_nested_stack)),

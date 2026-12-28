@@ -9,8 +9,8 @@ import msgspec
 import pytest
 
 from rasm.render_jobs.queues.files import QueueFiles
-from rasm.render_jobs.queues.inventory import FixedCamera, Frames, Job, RenderQueue
-from rasm.render_jobs.workers.commands import HostCommands, RunCommand
+from rasm.render_jobs.queues.jobs import Frames, Job, JobCamera, RenderQueue
+from rasm.render_jobs.workers.supervision import HostCommands
 
 # --- [FIXTURES] -------------------------------------------------------------------------
 
@@ -24,7 +24,7 @@ def make_queue() -> Callable[..., RenderQueue]:
         scene="Main",
         engine="CYCLES",
         frames=Frames(start=1, end=3, step=1),
-        camera=FixedCamera(camera="Camera"),
+        camera=JobCamera(camera="Camera"),
         pixels=(100, 50),
         samples=10,
         output_root="/renders",
@@ -37,9 +37,7 @@ def make_queue() -> Callable[..., RenderQueue]:
 @pytest.fixture
 def host(tmp_path: Path) -> HostCommands:
     """Builds a host rooted in the case's temporary folder."""
-    return HostCommands(
-        binary=sys.executable, files=QueueFiles(folder=tmp_path / "runs"), commands={command: (command.value,) for command in RunCommand}, logs=logging.FileHandler, machine="A", directory=tmp_path
-    )
+    return HostCommands(binary=sys.executable, files=QueueFiles(folder=tmp_path / "runs"), supervise=("supervise",), work=("work",), logs=logging.FileHandler, machine="A", directory=tmp_path)
 
 
 @pytest.fixture

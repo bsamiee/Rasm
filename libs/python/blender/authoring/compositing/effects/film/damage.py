@@ -27,7 +27,7 @@ from rasm.rasters.color.processors import Stops
 from rasm.rasters.files.buffers import located, pixels
 from rasm.rasters.frames import Raster, Rectangle, resampled
 from rasm.rasters.sampling.integration import Estimate, footprints, Population, Precision
-from rasm.rasters.sampling.noise import Seed, stream, Stripes
+from rasm.rasters.sampling.noise import stream, Stripes
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import AtLeastOne, NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash
@@ -229,22 +229,19 @@ class LightLeak(CompositorRecord, frozen=True, kw_only=True):
     reach: Annotated[Input[NonNegative], msgspec.Meta(description="How far the light spills in, over greater frame side", extra={"usual": (0.05, 0.8)})] = 0.35
     color: Annotated[Input[SceneColor], msgspec.Meta(description="Scene-linear exposure of each layer")] = (1.0, 0.22, 0.03, 1.0)
     unevenness: Annotated[Input[Unit], msgspec.Meta(description="Share of the light the texture holds back")] = 0.8
-    texture: TextureBasis = TextureBasis(perlin=Perlin(texture=Noise(noise_dimensions="4D", scale=1.5, detail=1.0), cut=MapRange(from_min=0.3, from_max=0.7, interpolation_type="SMOOTHSTEP")))
-    drift: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Movement of the texture per clock unit, over greater frame side")] = (0.0, 0.1)
-    evolution: Annotated[Input[float], msgspec.Meta(description="Change of the texture per clock unit")] = 0.3
-    seed: Input[Seed] = 0
-    clock: Clock = Clock()
+    texture: TextureBasis = TextureBasis(
+        perlin=Perlin(texture=Noise(noise_dimensions="4D", scale=1.5, detail=1.0), cut=MapRange(from_min=0.3, from_max=0.7, interpolation_type="SMOOTHSTEP")), drift=(0.0, 0.1), clock=Clock(speed=0.3)
+    )
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Adds light falling from the farthest edge along the angle, broken up by the texture."""
-        frame, time = inputs.space, self.clock.time()
+        frame = inputs.space
         toward = combine_xyz(math("COSINE", self.direction), math("SINE", self.direction))
         edge = vector_math("DOT_PRODUCT", abs(toward), frame.extent) * 0.5
         inward = edge - vector_math("DOT_PRODUCT", frame.about(), toward)
         falling = smoothstep(math("SUBTRACT", 1.0, inward / self.reach, clamp=True))
-        point = frame.point - vector_math("SCALE", self.drift, time)
-        density, _ = self.texture.sampled(point, time * self.evolution, self.seed, stream=stream(LightLeak))
+        density, _ = self.texture.sampled(frame.point, stream=stream(LightLeak))
         light = falling * falling * (1.0 - (1.0 - density) * self.unevenness) * math("POWER", 2.0, self.intensity)
         return Ok(add_light(inputs.color, vector_math("SCALE", self.color, light)))
 

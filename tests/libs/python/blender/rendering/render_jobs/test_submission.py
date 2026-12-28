@@ -12,11 +12,10 @@ from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 import pytest
 
 from rasm.records.faults import Reason
-from rasm.render_jobs.queues.files import QueueFile, RunFile
-from rasm.render_jobs.queues.inventory import Frames, RenderQueue
+from rasm.render_jobs.queues.files import QueueFile
+from rasm.render_jobs.queues.jobs import Frames, RenderQueue
 from rasm.render_jobs.queues.progress import Progress
-from rasm.render_jobs.workers.commands import HostCommands, Program, RunCommand
-from rasm.render_jobs.workers.supervision import Run, RunSettings
+from rasm.render_jobs.workers.supervision import HostCommands, Run, RunSettings
 from rasm.render_jobs.workers.targets import JobFile, Machine, MachinePool, Renderon, Submission
 from rasm.testing.outcomes import refused, settled
 
@@ -39,7 +38,7 @@ def _printed(path: Path, count: int) -> list[list[str]]:
 def supervisor(host: HostCommands) -> HostCommands:
     """Starts supervisors that print the record they were given and what they inherit."""
     source = "import os, sys; print(sys.argv[-1], os.environ.get('TRACEPARENT'), os.environ.get('OCIO'), os.environ.get('NAME'))"
-    return msgspec.structs.replace(host, commands={RunCommand.SUPERVISE: ("-c", source)}, environment={"OCIO": "/show/color config.ocio"})
+    return msgspec.structs.replace(host, supervise=("-c", source), environment={"OCIO": "/show/color config.ocio"})
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -49,7 +48,7 @@ def supervisor(host: HostCommands) -> HostCommands:
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
 def test_a_queue_starts_on_every_machine_that_can_be_reached(supervisor: HostCommands, make_queue: Callable[..., RenderQueue], tmp_path: Path) -> None:
-    """Each gets the same run over paths with spaces, in the trace and environment of the sender, and one that is away is named with what it said."""
+    """Each gets the same run over paths with spaces, another machine from its own folder, in the trace and environment of the sender, and one that is away is named with what it said."""
     queue, folder = make_queue(), tmp_path / "shared drive"
     target = MachinePool(
         machines=(Machine(), Machine(command=("env", "NAME=render 02", "sh", "-c")), Machine(command=("sh", "-c", "echo no route to host >&2; exit 255"))),
@@ -61,10 +60,10 @@ def test_a_queue_starts_on_every_machine_that_can_be_reached(supervisor: HostCom
 
     assert sent.away == ("sh -c 'echo no route to host >&2; exit 255': no route to host · exit status 255",)
     assert sent.queue is not None
-    assert (sent.queue.path.parent, settled(sent.queue.inventory.read()), settled(sent.queue.progress.read()).machines) == (folder, queue, {})
+    assert (sent.queue.path.parent, settled(sent.queue.jobs.read()), settled(sent.queue.progress.read()).machines) == (folder, queue, {})
     assert msgspec.json.decode(msgspec.json.encode(sent), type=Submission) == sent
-    printed = _printed(sent.queue.folder / RunFile.SUPERVISORS, 2)
-    assert {msgspec.json.decode(base64.b64decode(record), type=Run) for record, _, _ in printed} == {Run(queue=sent.file, settings=target.settings)}
+    printed = _printed(sent.queue.supervisors, 2)
+    assert {msgspec.json.decode(base64.b64decode(record), type=Run) for record, _, _ in printed} == {Run(queue=path, settings=target.settings) for path in (sent.file, f"../{sent.queue.path.name}")}
     assert {trace.split("-")[1] for _, trace, _ in printed} == {f"{span.get_span_context().trace_id:032x}"}
     assert sorted(rest for _, _, rest in printed) == ["/show/color config.ocio None", "/show/color config.ocio render 02"]
 
@@ -80,7 +79,7 @@ def test_a_resumed_run_goes_on_in_the_trace_that_submitted_it(supervisor: HostCo
     first = submitted.get_span_context()
     assert isinstance(resumed, ReadableSpan)
     assert [link.context.span_id for link in resumed.links] == [first.span_id]
-    assert {trace.split("-")[1] for _, trace, _ in _printed(sent.queue.folder / RunFile.SUPERVISORS, 2)} == {f"{first.trace_id:032x}"}
+    assert {trace.split("-")[1] for _, trace, _ in _printed(sent.queue.supervisors, 2)} == {f"{first.trace_id:032x}"}
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
@@ -95,6 +94,7 @@ def test_a_queue_no_machine_can_start_is_refused(supervisor: HostCommands, tmp_p
 # --- [PROGRAMS]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
 def test_renderon_is_started_on_one_line_for_each_range_it_can_render(make_queue: Callable[..., RenderQueue], host: HostCommands, tmp_path: Path) -> None:
     """B-Renderon reads JSON lines of contiguous ranges, so strided frames each take a line, and its queue follows `-sq`."""
     queue = make_queue(
@@ -102,8 +102,10 @@ def test_renderon_is_started_on_one_line_for_each_range_it_can_render(make_queue
         {"file": "/shots/b.blend", "scene": "Main", "frames": Frames(start=2, end=6, step=2)},
         {"file": "/shots/c.blend", "scene": "Still", "frames": Frames(start=4, end=9, step=0)},
     )
-    starting = msgspec.structs.replace(host, commands={RunCommand.SUPERVISE: ("-c", "import sys; print(sys.argv[-1], file=open('program', 'w'))")})
-    sent = settled(Renderon(executable="/opt/b-renderon", blender="Blender5").submit(queue, starting))
+    program = tmp_path / "b-renderon"
+    program.write_text('#!/bin/sh\necho "$@"\n', encoding="utf-8")
+    program.chmod(0o755)
+    sent = settled(Renderon(executable=str(program), blender="Blender5").submit(queue, host))
     assert sent.queue is None
     rows = msgspec.json.Decoder(dict[str, str | list[str]]).decode_lines(Path(sent.file).read_bytes())
     assert all(row["tag_blender"] == "Blender5" and row["modo"] == "Animation" and row["propiedades_argumentar"] == ["escena"] for row in rows)
@@ -112,17 +114,14 @@ def test_renderon_is_started_on_one_line_for_each_range_it_can_render(make_queue
         *(("/shots", "b.blend", "Main", str(frame), str(frame)) for frame in (2, 4, 6)),
         ("/shots", "c.blend", "Still", "4", "4"),
     ]
-    ((record,),) = _printed(tmp_path / "program", 1)
-    log = host.files.queue(queue.stem).log(host.machine)
-    assert msgspec.json.decode(base64.b64decode(record), type=Program) == Program(log=str(log), argv=("/opt/b-renderon", "-sq", sent.file))
-    assert log.parent.is_dir()
+    assert _printed(host.files.queue(queue.key).log(host.machine), 1) == [["-sq", sent.file]]
 
 
 def test_renderon_refuses_what_it_cannot_render(make_queue: Callable[..., RenderQueue], host: HostCommands) -> None:
     """Prerequisites, negative frames and tiles are reported together, and nothing is written."""
     queue = make_queue({"frames": Frames(start=-5, end=-1, step=1)}, {"prerequisites": (0,)}, {"tile": 512})
     assert len(refused(Renderon().submit(queue, host), Reason.OUTSIDE)) == 3
-    assert not host.files.path(queue.stem, RunFile.RENDERON).exists()
+    assert not host.files.queue(queue.key).folder.exists()
 
 
 def test_a_job_file_goes_to_a_command_whose_output_is_logged(make_queue: Callable[..., RenderQueue], host: HostCommands, tmp_path: Path) -> None:
@@ -132,7 +131,7 @@ def test_a_job_file_goes_to_a_command_whose_output_is_logged(make_queue: Callabl
     assert Path(sent.file).parent == tmp_path / "exports"
     assert sent.queue is not None
     assert settled(sent.queue.read()) == (queue, Progress())
-    assert sent.file in host.files.queue(queue.stem).log(host.machine).read_text(encoding="utf-8")
+    assert sent.file in host.files.queue(queue.key).log(host.machine).read_text(encoding="utf-8")
 
 
 def test_a_program_that_cannot_run_or_be_logged_is_a_fault(host: HostCommands, tmp_path: Path) -> None:

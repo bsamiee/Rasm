@@ -5,7 +5,7 @@ from contextlib import ExitStack
 from functools import partial
 from itertools import takewhile
 from pathlib import Path
-from typing import Annotated, Final
+from typing import Annotated
 
 import bpy
 from expression import Ok
@@ -20,6 +20,7 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
+from rasm.image_data.images import IMAGE_EXTENSIONS
 from rasm.materials.baking.surfaces import install_maps
 from rasm.materials.designs.materials import active_item, scene_unit
 from rasm.materials.designs.trees import NAMESPACE
@@ -35,10 +36,6 @@ from rasm.textures.materials.maps import MaterialMaps
 from rasm.textures.materials.texture_sets import TextureSet
 from rasm.textures.synthesis.exemplars import Exemplar
 from rasm.textures.synthesis.solver import Synthesis
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_IMAGE_EXTENSIONS: Final[tuple[str, ...]] = tuple(sorted(bpy.path.__dict__["extensions_image"]))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -127,7 +124,7 @@ def _texture_controls(layout: bpy.types.UILayout, context: bpy.types.Context, se
     relief.prop(setup, "midlevel")
 
 
-@Operator.of(TextureImport, condition=ACTIVE_OBJECT, invoke=OpenFiles[TextureImport](extensions=lambda _: _IMAGE_EXTENSIONS), draw=_texture_controls)
+@Operator.of(TextureImport, condition=ACTIVE_OBJECT, invoke=OpenFiles[TextureImport](extensions=lambda _: IMAGE_EXTENSIONS), draw=_texture_controls)
 def import_texture_set(call: Call[TextureImport]) -> Outcome[OperatorResult]:
     """Shade the active object with the texture files chosen, a new material named by the words their names share."""
 
@@ -168,7 +165,7 @@ def _exemplar(paths: tuple[Path, ...], width: float, evened: float, /) -> Outcom
     return TextureSet.read(paths).bind(sized)
 
 
-@Operator.of(RepeatingTile, condition=ACTIVE_OBJECT, invoke=OpenFiles[RepeatingTile](extensions=lambda _: _IMAGE_EXTENSIONS), draw=_tile_controls, icon="TEXTURE")
+@Operator.of(RepeatingTile, condition=ACTIVE_OBJECT, invoke=OpenFiles[RepeatingTile](extensions=lambda _: IMAGE_EXTENSIONS), draw=_tile_controls, icon="TEXTURE")
 def make_repeating_material(call: Call[RepeatingTile]) -> Generator[float, None, Outcome[OperatorResult]]:
     """Makes a material that repeats without a seam from a photograph or a scanned set of maps, in the active slot of the active object."""
     form, paths = call.properties, call.paths

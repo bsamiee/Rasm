@@ -74,7 +74,7 @@ class Process(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Halftone(CompositorRecord, frozen=True, kw_only=True):
-    """Prints the picture in dots, as a press or a comic does."""
+    """Prints the picture in dots on a straight screen, as a press or a comic does."""
 
     ruling: Annotated[Input[float], msgspec.Meta(ge=1.0, description="Dots per inch of print: 45 to 65 in comics, 85 in newspapers, 133 and more in magazines", extra={"usual": (30.0, 175.0)})] = 45.0
     print_width: Annotated[Input[float], msgspec.Meta(ge=1.0, description="Greater side of the print in millimeters", extra={"usual": (50.0, 1000.0)})] = 100.0

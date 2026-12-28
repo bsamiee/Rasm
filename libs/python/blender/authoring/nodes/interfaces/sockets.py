@@ -250,19 +250,10 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
     def resolved(self, declared: Mapping[NodeInput, "Socket"], /) -> "Socket":
         """Takes what the socket leaves open from the input it is declared by."""
         given = declared.get(self.kind) if isinstance(self.kind, NodeInput) else None
-        return (
-            self
-            if given is None
-            else msgspec.structs.replace(
-                self,
-                kind=given.kind,
-                description=self.description or given.description,
-                min_value=given.min_value if self.min_value is None else self.min_value,
-                max_value=given.max_value if self.max_value is None else self.max_value,
-                default_value=given.default_value if self.default_value is None else self.default_value,
-                default_input=given.default_input if self.default_input is None else self.default_input,
-            )
-        )
+        if given is None:
+            return self
+        fields = ("description", "min_value", "max_value", "default_value", "default_input")
+        return msgspec.structs.replace(self, kind=given.kind, **{name: getattr(given, name) for name in fields if getattr(self, name) in {None, ""}})
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

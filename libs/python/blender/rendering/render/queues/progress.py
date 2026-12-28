@@ -3,6 +3,8 @@
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 import datetime
+from enum import auto, StrEnum
+import os
 from pathlib import Path
 from queue import SimpleQueue
 import subprocess
@@ -18,13 +20,30 @@ from rasm.addons.lifecycle.resources import Resource
 from rasm.datablocks.errors import bpy_call
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.files import RecordFile, remove_folder
-from rasm.render_jobs.queues.files import QueueFiles, RunFile, Watched
-from rasm.render_jobs.queues.progress import Liveness
-from rasm.render_jobs.workers.commands import HostCommands, RunCommand
+from rasm.render_jobs.queues.files import QueueFiles, Watched
+from rasm.render_jobs.queues.progress import Status
 from rasm.render_jobs.workers.processes import terminate_child
-from rasm.render_jobs.workers.targets import JobFile, Renderon, Submission, SUBMISSION_DECODER, Target
+from rasm.render_jobs.workers.supervision import HostCommands
+from rasm.render_jobs.workers.targets import JobFile, Renderon, Submission, Target
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+class RunCommand(StrEnum):
+    """Command line of an extension's queue, valued by its command key."""
+
+    PREPARE = auto()
+    SUPERVISE = auto()
+    WORK = auto()
+    RENDER = auto()
+
+
+class PlanFile(StrEnum):
+    """File in the folder of a plan."""
+
+    PLAN = "plan.json"
+    REFUSED = "refused.json"
+    SENT = "sent.json"
 
 
 class Refused(msgspec.Struct, frozen=True, kw_only=True):
@@ -40,6 +59,7 @@ class Refused(msgspec.Struct, frozen=True, kw_only=True):
 
 
 REFUSED_DECODER: Final = msgspec.json.Decoder(Refused)
+SUBMISSION_DECODER: Final = msgspec.json.Decoder(Submission)
 
 
 class PrepareArguments(msgspec.Struct, frozen=True, kw_only=True):
@@ -81,7 +101,7 @@ class Observed(msgspec.Struct, frozen=True, kw_only=True):
             case Some(Submission(target=Renderon())), _:
                 return False
             case Some(Submission(target=target)), Some(run):
-                return run.progress.ending is None and (isinstance(target, JobFile) or run.phase(stale) is not Liveness.STOPPED)
+                return run.progress.ending is None and (isinstance(target, JobFile) or run.status(stale) is not Status.STOPPED)
             case _:
                 return True
 
@@ -97,8 +117,11 @@ class QueueState:
             arguments=(access,) if bpy.app.online_access_override else (),
             binary=bpy.app.binary_path,
             files=QueueFiles(folder=addon.folder / "runs"),
-            commands={command: ("--command", addon.identifier(command)) for command in RunCommand},
+            supervise=("--command", addon.identifier(RunCommand.SUPERVISE)),
+            work=("--command", addon.identifier(RunCommand.WORK)),
             logs=addon.log.handler,
+            blender=bpy.app.version_string,
+            extension=addon.manifest.version,
         )
         self.observed: Option[Observed] = NOTHING
         self.observe: Callable[[], Outcome[float | None]] = lambda: Ok(None)
@@ -127,19 +150,19 @@ class QueueState:
                 def recorded(sent: Option[Submission]) -> Outcome[Option[Refused]]:
                     if sent.is_some():
                         return Ok(NOTHING)
-                    return (
-                        RecordFile(path=self.host.files.path(arguments.plan, RunFile.REFUSED), decoder=REFUSED_DECODER)
-                        .found()
-                        .bind(lambda refused: Ok(refused) if refused.is_some() else self.refused(arguments.plan, Refused.preparation(code)).map(Some))
-                    )
+                    return self.refusal(arguments.plan).found().bind(lambda refused: Ok(refused) if refused.is_some() else self.refused(arguments.plan, Refused.preparation(code)).map(Some))
 
-                return RecordFile(path=self.host.files.path(arguments.plan, RunFile.SENT), decoder=SUBMISSION_DECODER).found().bind(recorded)
+                return read_submission(self.host.files, arguments.plan).bind(recorded)
             case None:
                 return Ok(NOTHING)
 
+    def refusal(self, plan: str, /) -> RecordFile[Refused]:
+        """Returns the record of why a plan could not be prepared."""
+        return RecordFile(path=self.host.files.folder / plan / PlanFile.REFUSED, decoder=REFUSED_DECODER)
+
     def refused(self, plan: str, refusal: Refused, /, *, timeout: datetime.timedelta = datetime.timedelta(seconds=30)) -> Outcome[Refused]:
         """Record why the plan could not be prepared."""
-        return RecordFile(path=self.host.files.path(plan, RunFile.REFUSED), decoder=REFUSED_DECODER).write(refusal, timeout=timeout).map(lambda _: refusal)
+        return self.refusal(plan).write(refusal, timeout=timeout).map(lambda _: refusal)
 
     def exited(self) -> Option[tuple[str, int]]:
         """Release an exited process and return the plan and exit status."""
@@ -181,6 +204,17 @@ class QueueState:
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def submission_record(files: QueueFiles, plan: str, /) -> RecordFile[Submission]:
+    """Returns the record of where a plan went, in the folder it was prepared in or beside its job files."""
+    return RecordFile(path=files.folder / plan / PlanFile.SENT, decoder=SUBMISSION_DECODER)
+
+
+def read_submission(files: QueueFiles, plan: str, /) -> Outcome[Option[Submission]]:
+    """Reads where a plan went, a queue saved relative to the record found from there, `NOTHING` before the plan is sent."""
+    record = submission_record(files, plan)
+    return record.found().map(lambda held: held.map(lambda sent: msgspec.structs.replace(sent, file=os.path.normpath(record.path.parent / sent.file))))
 
 
 def no_trailing(command: str, trailing: tuple[str, ...]) -> Outcome[None]:

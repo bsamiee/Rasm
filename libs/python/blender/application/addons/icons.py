@@ -284,4 +284,4 @@ PREVIEWS: Final = Resource(made=_previews)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PREVIEWS", "Icon", "PreviewKey", "Previews"]
+__all__ = ["PREVIEWS", "Icon", "PreviewKey"]

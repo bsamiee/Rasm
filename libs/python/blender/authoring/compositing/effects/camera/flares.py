@@ -15,7 +15,7 @@ from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import dimensions, uv_mapped
 from rasm.compositing.operations.emission import Emission, Gradient, SpectrumKind, Tint
 from rasm.compositing.operations.filters import add_light, blurred, glare, Highlights, statistic
-from rasm.compositing.operations.motion import Clock, random_values
+from rasm.compositing.operations.motion import random_values
 from rasm.compositing.operations.optics import Iris, ProjectedPoint
 from rasm.compositing.operations.procedural import Perlin, TextureBasis
 from rasm.compositing.operations.shapes import coverage
@@ -123,7 +123,6 @@ class Starburst(msgspec.Struct, frozen=True, kw_only=True):
         kind=SpectrumKind.TINT, tint=Tint(start=(1.0, 0.9, 0.8, 1.0), end=(1.0, 0.9, 0.8, 1.0)), intensity=0.0
     )
     texture: Annotated[TextureBasis, msgspec.Meta(description="Texture the streaks are drawn from")] = TextureBasis(perlin=Perlin(texture=Noise(noise_dimensions="4D", scale=1.0, roughness=0.563)))
-    clock: Clock = Clock(speed=0.0)
 
 
 class AnamorphicStreak(msgspec.Struct, frozen=True, kw_only=True):
@@ -176,14 +175,14 @@ class GhostRow(msgspec.Struct, frozen=True, kw_only=True):
         intensity=0.0,
     )
     iris: Iris = Iris()
+    seed: Annotated[Input[Seed], msgspec.Meta(description="Number selecting sizes and spacing")] = 0
 
-    def lit(self, axis: Expr, offset: Expr, seed: Input[Seed], emit: Callable[[Expr], Expr]) -> Expr:
+    def lit(self, axis: Expr, offset: Expr, emit: Callable[[Expr], Expr]) -> Expr:
         """Sums the light of the row.
 
         Args:
             axis: The light's place about the frame center.
             offset: Each pixel's place about the frame center.
-            seed: Number selecting sizes and spacing.
             emit: Light of a tone.
 
         Returns:
@@ -196,7 +195,7 @@ class GhostRow(msgspec.Struct, frozen=True, kw_only=True):
         graded = math("DIVIDE", along - self.first, math("SUBTRACT", self.last, self.first), clamp=True)
 
         def reflected(index: Expr, held: Expr) -> Expr:
-            drawn = random_values(seed, float(stream(GhostRow)), instance=index)
+            drawn = random_values(self.seed, float(stream(GhostRow)), instance=index)
             shrink = 1.0 - drawn["X"] * self.variation
             slot = math("MULTIPLY_ADD", drawn["Y"] - 0.5, self.variation, index + 0.5) / self.count
             place = mix(slot, self.first, self.last)
@@ -218,7 +217,6 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
     anamorphic_streak: AnamorphicStreak = AnamorphicStreak()
     halo: Halo = Halo()
     ghosts: GhostRow = GhostRow()
-    seed: Input[Seed] = 0
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
@@ -239,7 +237,7 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
         visible = ahead * (1.0 - statistic(disc * occluded, "Mean") / statistic(disc, "Mean"))
 
         around = vector_math("SCALE", vector_math("NORMALIZE", offset), math("DIVIDE", burst.streaks, tau))
-        streak, _ = burst.texture.sampled(around, burst.clock.time(), self.seed, stream=stream(Starburst))
+        streak, _ = burst.texture.sampled(around, stream=stream(Starburst))
         burst_tone, burst_left = fading(distance, burst.length)
         turned = vector_rotate(offset, line.rotation, inverted=True)
         line_tone, line_left = fading(abs(turned["X"]), line.length)
@@ -254,7 +252,7 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
         def summed(emitters: tuple[Callable[[Expr], Expr], ...]) -> Expr:
             *emits, ghost = emitters
             first, *rest = (switch(part.use, (0.0, 0.0, 0.0), vector_math("SCALE", emit(tone), weight)) for (part, weight, tone), emit in zip(drawn, emits, strict=True))
-            ghosts = switch(self.ghosts.use, (0.0, 0.0, 0.0), self.ghosts.lit(axis, frame.about(), self.seed, ghost))
+            ghosts = switch(self.ghosts.use, (0.0, 0.0, 0.0), self.ghosts.lit(axis, frame.about(), ghost))
             return add_light(inputs.color, sum(rest, first) + ghosts, strength=visible)
 
         return accumulated(part.light.emitter(inputs.config) for part in (self.hotspot, burst, line, ring, self.ghosts)).map(summed)

@@ -50,7 +50,7 @@ class Finished(msgspec.Struct, frozen=True):
 
 
 class _Shipped(msgspec.Struct, frozen=True):
-    chains: Mapping[str, object]
+    chains: Mapping[str, object] = {}
 
 
 class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -88,7 +88,7 @@ class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def finished(self) -> Mapping[str, Finished]:
         """Finished materials the library ships by name."""
-        documents = (msgspec.json.decode(file.read_bytes(), type=_Shipped) for file in sorted(self.materials.rglob("chains.json")))
+        documents = (msgspec.json.decode(file.read_bytes(), type=_Shipped) for file in sorted(self.materials.rglob("*.json")))
         return {name: held for document in documents for name, held in Finished.named(document.chains).items()}
 
     @cached_property

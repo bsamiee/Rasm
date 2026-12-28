@@ -1,6 +1,6 @@
-"""Change which editors a screen shows, over as many host passes as Blender needs, and put them back."""
+"""Change which editors a screen shows, and put them back where that is refused or stopped."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
 from functools import partial
 from typing import Literal, Self, TYPE_CHECKING
 
@@ -15,6 +15,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, RnaOwner, struct_at
 from rasm.datablocks.rna.values import Value
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.transactions import unwrap
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -62,96 +63,74 @@ class EditorState(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class EditorPlacement(msgspec.Struct, frozen=True, kw_only=True):
-    """An editor type with its settings, shown in the area itself, in a share split off one edge, or in a new window."""
+    """An editor type shown in the area itself, in a share split off one edge, or in a new window, and what is then changed in it."""
 
     ui_type: str
-    state: EditorState = EditorState()
     where: tuple[Edge, float] | Literal["WINDOW"] | None = None
+    changes: "tuple[EditorChange, ...]" = ()
 
 
-class Arrangement(msgspec.Struct, frozen=True, kw_only=True):
-    """Editors and settings applied to one area in order, filling the window at the end when asked. `Scheduler.queued` runs it, and discarding it restores the screen."""
-
-    at: EditorArea
-    steps: "tuple[EditorPlacement | EditorState | Arrangement, ...]" = ()
-    fill: Literal["MAXIMIZED", "FULLSCREEN"] | None = None
-    target: Option[AreaRef] = NOTHING
-    undo: tuple[Callable[[], Outcome[None]], ...] = ()
-
-    def __post_init__(self) -> None:
-        """Holds the area's identity before the first change replaces its structs."""
-        if self.target.is_none():
-            msgspec.structs.force_setattr(self, "target", self.at.ref)
-
-    # --- [STEPS]
-
-    def advanced(self) -> Outcome[Option[Self]]:
-        """Applies the next change and returns what is left of the arrangement."""
-        match next(iter(self.steps), self.fill):
-            case None:
-                return Ok(NOTHING)
-            case Arrangement() as child:
-                return child.advanced().map(lambda moved: self._continued(*moved.to_list(), undo=child.undo if moved.is_none() else ()))
-            case step:
-                return (
-                    self.target
-                    .bind(AreaRef.resolve)
-                    .to_result_with(lambda: Fault.of(Reason.ABSENT, bpy.types.Area, member=self.target.default_value("arrangement editor")))
-                    .bind(partial(self._step, step))
-                )
-
-    def _continued(self, *steps: "EditorPlacement | EditorState | Arrangement", undo: tuple[Callable[[], Outcome[None]], ...] = ()) -> Option[Self]:
-        return Some(msgspec.structs.replace(self, steps=(*steps, *self.steps[1:]), undo=(*self.undo, *undo)))
-
-    def _step(self, step: EditorState | EditorPlacement | Literal["MAXIMIZED", "FULLSCREEN"], at: EditorArea) -> Outcome[Option[Self]]:
-        match step:
-            case EditorState() as state:
-                return state.applied(at).bind(
-                    lambda prior: prior.to_result_with(lambda: Fault.of(Reason.ABSENT, at.area, member=state.region or "active space")).map(
-                        lambda held: self._continued(undo=(partial(_undone, self.target, held.applied),) if held.values else ())
-                    )
-                )
-            case EditorPlacement(where="WINDOW") as editor:
-                return _opened(at).map(partial(self._placed, editor, at))
-            case EditorPlacement(where=(side, share)) as editor:
-                return _split(at, side, share).map(partial(self._placed, editor, at))
-            case EditorPlacement() as editor:
-                prior_type = at.area.ui_type
-                return at.retyped(editor.ui_type).map(
-                    lambda changed: self._continued(*((editor.state,) if editor.state.values else ()), undo=(partial(_undone, self.target, lambda live: live.retyped(prior_type)),) if changed else ())
-                )
-            case fill:
-                return self._filled(at, {"use_hide_panels": fill == "FULLSCREEN"})
-
-    def _placed(self, editor: EditorPlacement, source: EditorArea, added: EditorArea) -> Option[Self]:
-        child = Arrangement(at=added, steps=(msgspec.structs.replace(editor, where=None),))
-        undo = partial(_undone, self.target, partial(_joined, child.target)) if added.window == source.window else partial(_run_in_window, window_screen(added.window), bpy.ops.wm.window_close, {})
-        return self._continued(child, undo=(undo,))
-
-    def _filled(self, at: EditorArea, properties: Mapping[str, bool]) -> Outcome[Option[Self]]:
-        if at.window.screen.show_fullscreen:
-            return Error(Fault.of(Reason.UNMET, at.area, member="tiled screen"))
-        operator = bpy.ops.screen.screen_full_area
-        return at.run(operator, properties, accept=_FINISHED).map(
-            lambda _: Some(msgspec.structs.replace(self, fill=None, undo=(*self.undo, partial(_run_in_window, window_screen(at.window), operator, properties))))
-        )
-
-    # --- [RELEASE]
-
-    def reverted(self) -> Outcome[None]:
-        """Undoes every change made so far, last first."""
-        return accumulated((*(step.reverted() for step in self.steps[:1] if isinstance(step, Arrangement)), *(undo() for undo in reversed(self.undo)))).map(lambda _: None)
-
-    def close(self) -> None:
-        """Restores the screen when the scheduler discards the arrangement before its end."""
-        match self.reverted():
-            case Error(faults):
-                raise RuntimeError("\n".join(fault.message for fault in faults))
-            case _:
-                pass
+type EditorChange = EditorPlacement | EditorState | Literal["MAXIMIZED", "FULLSCREEN"]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def arrange(at: EditorArea, /, *changes: EditorChange) -> Generator[float, None, Outcome[None]]:
+    """Changes an area in order, one change on each pass of the main loop, as Blender lays out a new editor between them.
+
+    `addon.scheduler.run` takes the steps. A refused change puts the screen back as it was, and so does closing the generator.
+
+    Returns:
+        The fault of the refused change, with those of putting the screen back.
+
+    Yields:
+        Share of the changes made.
+    """
+    undo = list[Callable[[], Outcome[None]]]()
+    left = [(at.ref, change) for change in changes]
+
+    def reverted() -> Outcome[None]:
+        return accumulated(step() for step in reversed(undo)).map(lambda _: None)
+
+    try:
+        while left:
+            (ref, change), *left = left
+            live = ref.bind(AreaRef.resolve).to_result_with(partial(Fault.of, Reason.ABSENT, bpy.types.Area, member=ref.default_value("arranged editor")))
+            match live.bind(partial(_changed, ref, change)):
+                case Ok((revert, inside)):
+                    undo.append(revert)
+                    left = [*inside, *left]
+                case Error(faults):
+                    return Error((*faults, *reverted().swap().default_value(())))
+            if left:
+                yield len(undo) / (len(undo) + len(left))
+    except BaseException:
+        unwrap(reverted())
+        raise
+    return Ok(None)
+
+
+def _changed(ref: Option[AreaRef], change: EditorChange, at: EditorArea) -> Outcome[tuple[Callable[[], Outcome[None]], tuple[tuple[Option[AreaRef], EditorChange], ...]]]:
+    """Makes one change, and returns what takes it back with the changes it leaves to make in an editor it opened."""
+    match change:
+        case EditorState(region=region):
+            prior = change.applied(at).bind(lambda held: held.to_result_with(partial(Fault.of, Reason.ABSENT, at.area, member=region or "active space")))
+            return prior.map(lambda held: (partial(_undone, ref, held.applied), ()))
+        case EditorPlacement(where=None, ui_type=ui_type, changes=changes):
+            replaced = at.area.ui_type
+            return at.retyped(ui_type).map(lambda _: (partial(_undone, ref, lambda live: live.retyped(replaced)), tuple((ref, change) for change in changes)))
+        case EditorPlacement(where="WINDOW"):
+            inside = msgspec.structs.replace(change, where=None)
+            return _opened(at).map(lambda added: (partial(_run_in_window, window_screen(added.window), bpy.ops.wm.window_close, {}), ((added.ref, inside),)))
+        case EditorPlacement(where=(side, share)):
+            inside = msgspec.structs.replace(change, where=None)
+            return _split(at, side, share).map(lambda added: (partial(_undone, ref, partial(_joined, added.ref)), ((added.ref, inside),)))
+        case _ if at.window.screen.show_fullscreen:
+            return Error(Fault.of(Reason.UNMET, at.area, member="tiled screen"))
+        case fill:
+            operator, properties = bpy.ops.screen.screen_full_area, {"use_hide_panels": fill == "FULLSCREEN"}
+            return at.run(operator, properties, accept=_FINISHED).map(lambda _: (partial(_run_in_window, window_screen(at.window), operator, properties), ()))
 
 
 def _undone[T](ref: Option[AreaRef], revert: Callable[[EditorArea], Outcome[T]]) -> Outcome[None]:
@@ -215,4 +194,4 @@ def _opened(at: EditorArea) -> Outcome[EditorArea]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Arrangement", "EditorPlacement", "EditorState"]
+__all__ = ["EditorPlacement", "EditorState", "arrange"]

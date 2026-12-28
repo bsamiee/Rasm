@@ -11,6 +11,7 @@ from typing import Annotated, ClassVar, Final, Self
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
+from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -140,6 +141,10 @@ class OutputPath(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the path below another folder."""
         return msgspec.structs.replace(self, base=folder, root=_escaped(folder.as_posix()))
 
+    def beside(self, folder: Path) -> "OutputPath":
+        """Returns the path as a file saved in a folder names it, so a machine that mounts both elsewhere finds it from the file."""
+        return msgspec.structs.replace(self, root=_escaped(relative_text(str(self.base), folder)))
+
     @property
     def resolved(self) -> "OutputPath":
         """The path with its folder and file name written out, so a copy of the file saved elsewhere writes to the same place."""
@@ -191,9 +196,23 @@ class OutputPath(msgspec.Struct, frozen=True, kw_only=True):
     # --- [SCENE]
 
     @staticmethod
-    def read(scene: bpy.types.Scene, /, *, namespace: str) -> "Outcome[Option[OutputPath]]":
-        """Returns the path `write` gave a scene."""
-        return _stored(namespace).read(scene)
+    def read(scene: bpy.types.Scene, /, *, namespace: str, file: Path | None = None) -> "Outcome[Option[OutputPath]]":
+        """Returns the path `write` gave a scene, a folder named from the file it is in found from there. `file` is the one a copy was made of, `None` for the open one."""
+
+        def found(path: OutputPath) -> OutputPath:
+            if not path.root.startswith("//"):
+                return path
+            folder = bpy.path.abspath(path.root.format(), start=None if file is None else str(file.parent))
+            return msgspec.structs.replace(path, base=Path(os.path.abspath(folder)))
+
+        return _stored(namespace).read(scene).map(lambda held: held.map(found))
+
+    def keep(self, scene: bpy.types.Scene, /, *, namespace: str, scope: ExitStack) -> Outcome[Self]:
+        """Keeps the path with a scene until the scope closes, its picture staying where it goes."""
+        stored = _stored(namespace)
+        prior = stored.read(scene).default_value(NOTHING)
+        scope.callback(lambda: unwrap(prior.map(partial(stored.write, scene)).default_with(lambda: stored.remove(scene).map(lambda _: None))))
+        return stored.write(scene, self).map(lambda _: self)
 
     def write(self, scene: bpy.types.Scene, /, *, namespace: str, scope: ExitStack | None = None) -> Outcome[Self]:
         """Has a scene render its picture to the path and keeps the path with it.
@@ -206,13 +225,10 @@ class OutputPath(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             The path, or the faults of a field it cannot fill or of a refused write.
         """
-        stored = _stored(namespace)
-        prior = stored.read(scene).default_value(NOTHING)
 
         def placed(text: str) -> Outcome[Self]:
             with ExitStack() as rollback:
-                rollback.callback(lambda: unwrap(prior.map(partial(stored.write, scene)).default_with(lambda: stored.remove(scene).map(lambda _: None))))
-                return commit(write(scene.render, {"filepath": text}, scope=rollback).bind(lambda _: stored.write(scene, self)).map(lambda _: self), rollback, scope)
+                return commit(write(scene.render, {"filepath": text}, scope=rollback).bind(lambda _: self.keep(scene, namespace=namespace, scope=rollback)), rollback, scope)
 
         return self.picture(scene).bind(placed)
 
@@ -225,6 +241,12 @@ DECODER: Final = msgspec.msgpack.Decoder(OutputPath, dec_hook=lambda kind, value
 def today() -> datetime.date:
     """Returns the local calendar date."""
     return datetime.datetime.now(datetime.UTC).astimezone().date()
+
+
+def relative_text(path: str, folder: Path, /) -> str:
+    """Returns a path as a file in a folder names it, an absolute one on another drive as it is and a last slash kept."""
+    named = catch(lambda: bpy.path.relpath(path, start=str(folder)), exception=ValueError)().default_value(path).replace(os.sep, "/")
+    return f"{named}/" if path.endswith(("/", os.sep)) and not named.endswith("/") else named
 
 
 def _escaped(text: str, /) -> str:
@@ -331,7 +353,7 @@ class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
         def stated(held: Outputs) -> Outcome[OutputPath]:
             return OutputPath.of(scene, held.template, variable=held.variable if held.use_variable else None, stem=held.stem, version=held.version, file=file, day=day)
 
-        return OutputPath.read(scene, namespace=addon.manifest.id).bind(lambda kept: kept.map(Ok).default_with(lambda: cls.attachment.read(addon, scene).bind(stated)))
+        return OutputPath.read(scene, namespace=addon.manifest.id, file=file).bind(lambda kept: kept.map(Ok).default_with(lambda: cls.attachment.read(addon, scene).bind(stated)))
 
     @contextmanager
     def declarations(self, addon: Addon) -> Generator[Declarations]:

@@ -7,7 +7,7 @@ from typing import Annotated
 
 import msgspec
 
-from rasm.compositing.operations.motion import random_offset
+from rasm.compositing.operations.motion import Clock, random_offset
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions import textures
 from rasm.nodes.expressions.conditions import menu_switches, switch
@@ -69,9 +69,12 @@ class TextureKind(DescribedEnum):
 
 
 class TextureBasis(msgspec.Struct, frozen=True, kw_only=True):
-    """Texture and the range of it that becomes density."""
+    """Texture that moves and changes, and the range of it that becomes density."""
 
     kind: Annotated[Input[TextureKind], msgspec.Meta(description="Texture the pattern is drawn from")] = TextureKind.PERLIN
+    drift: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Movement per second over greater frame side")] = (0.0, 0.0)
+    seed: Input[Seed] = 0
+    clock: Annotated[Clock, msgspec.Meta(description="Change of the shapes in place")] = Clock(speed=0.0)
     perlin: Perlin = Perlin()
     voronoi: Voronoi = Voronoi()
     wave: Pattern = Pattern(texture=textures.Wave(rings_direction="Z", scale=pi))
@@ -93,25 +96,25 @@ class TextureBasis(msgspec.Struct, frozen=True, kw_only=True):
             case bound:
                 raise TypeError(f"kind reads {bound.kind.__name__}, not a value")
 
-    def sampled(self, point: Expr, time: Input[float], seed: Input[Seed], /, *, stream: int, loss: Input[float] = 0.0) -> tuple[Expr, Expr]:
+    def sampled(self, point: Expr, /, *, stream: int, loss: Input[float] = 0.0) -> tuple[Expr, Expr]:
         """Reads one pattern of the texture, as density from 0 to 1 and the tone that colors it."""
-        ((density, tone),) = self.patterns(point, time, seed, streams=(stream,), loss=loss)
+        ((density, tone),) = self.patterns(point, streams=(stream,), loss=loss)
         return density, tone
 
-    def patterns(self, point: Expr, time: Input[float], seed: Input[Seed], /, *, streams: tuple[int, *tuple[int, ...]], loss: Input[float] = 0.0) -> tuple[tuple[Expr, Expr], ...]:
+    def patterns(self, point: Expr, /, *, streams: tuple[int, *tuple[int, ...]], loss: Input[float] = 0.0) -> tuple[tuple[Expr, Expr], ...]:
         """Reads several unrelated patterns of the texture at one point.
 
         Args:
             point: Position in the texture, over greater frame sides.
-            time: How far the shapes have changed.
-            seed: Number selecting the patterns.
             streams: One number for each pattern, apart from every other effect's under the same seed.
             loss: Amount taken from the texture before it becomes density.
 
         Returns:
             Density from 0 to 1 and tone of each pattern.
         """
-        cases = {kind: tuple(part for stream in streams for part in drawn(texture, point, time, random_offset(seed, float(stream)), loss)) for kind, texture in self.textures.items()}
+        moved, time = point - vector_math("SCALE", self.drift, self.clock.seconds()), self.clock.time()
+        origins = tuple(random_offset(self.seed, float(stream)) for stream in streams)
+        cases = {kind: tuple(part for origin in origins for part in drawn(texture, moved, time, origin, loss)) for kind, texture in self.textures.items()}
         columns = menu_switches(self.kind, cases)
         return tuple(zip(columns[::2], columns[1::2], strict=True))
 

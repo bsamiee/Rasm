@@ -145,7 +145,7 @@ class DesignTree(MeasuredTree):
                 link = feeding.get(socket)
                 source = None if link is None or (link.is_muted and not isinstance(socket, ControlSocket)) else origin(link)
                 if link is not None and source is not None and (roles[source] is Role.FIELD) is isinstance(socket, FieldSocket):
-                    yield socket.identifier, source, link.is_muted
+                    yield socket.name if isinstance(socket, InputSocket) else socket.identifier, source, link.is_muted
 
         roles = {node: role(node) for node in nodes}
         held, names = {node: tuple(taken(node)) for node in nodes}, self.names
@@ -512,13 +512,13 @@ class _Writer(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         if not isinstance(inner, DesignTree):
             raise TypeError(inner)
         held = self.wirings[inner]
-        offered = {held.names[field]: (field, outer.sources[node].get(identifier)) for identifier, field in node.fields.items() if field in held.names}
-        sources = {name: source for name, (_, source) in offered.items() if source is not None and not self.waits(tree, source, given)}
-        handed = frozenset(name for name in sources if self.waits(inner, offered[name][0], frozenset()))
+        offered = {held.names[field]: field for field in node.fields.values() if field in held.names}
+        sources = {name: source for name, source in outer.sources[node].items() if name in offered and not self.waits(tree, source, given)}
+        handed = frozenset(name for name in sources if self.waits(inner, offered[name], frozenset()))
         rows, formed = self.rows(inner, handed)
         fields = self.fields(inner, handed)
         values = {
-            **{name: self.stage(inner, offered[name][0], handed, value) for name, value in node.varied.items() if name in offered},
+            **{name: self.stage(inner, offered[name], handed, value) for name, value in node.varied.items() if name in offered},
             **{name: self.field(tree, source, given) for name, source in sources.items()},
         }
         earlier, later = held.steps[: held.formation], held.steps[held.formation - (len(rows) > len(held.steps)) :]

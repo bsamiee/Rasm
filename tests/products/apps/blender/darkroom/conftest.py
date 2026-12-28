@@ -6,7 +6,6 @@ from pathlib import Path
 
 import bpy
 import pytest
-from rasm.render_jobs.queues.inventory import RenderQueue
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.compositing import EffectPlacement
@@ -14,8 +13,8 @@ from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import emission_plane
 from rasm.datablocks.operators import call_operator
 from rasm.render.queues.plans import RenderScope
-from rasm.render_jobs.workers.commands import HostCommands
-from rasm.render_jobs.workers.supervision import Run, RunSettings
+from rasm.render_jobs.queues.jobs import RenderQueue
+from rasm.render_jobs.workers.supervision import HostCommands, Run, RunSettings
 from rasm.render_jobs.workers.targets import JobFile
 from rasm.testing.outcomes import settled
 
@@ -81,7 +80,7 @@ def prepare_queue(extension: Extension, addon: Addon, tmp_path: Path) -> Iterato
             assert not observed.refused, observed
             (sent,) = observed.sent.to_list()
             run = run_type(queue=sent.file, settings=settings)
-            return settled(run.file.inventory.read()), run, state.host
+            return settled(run.file.jobs.read()), run, state.host
 
         yield prepared
 

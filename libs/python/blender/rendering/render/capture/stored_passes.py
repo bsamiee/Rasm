@@ -38,7 +38,7 @@ from rasm.render.formats import OutputFormat
 from rasm.render.resolution.framing import Framing
 from rasm.render.view_layers.passes import enable_passes, PassRequest
 from rasm.render.view_layers.selection import layer_of, rendered_layers
-from rasm.render_jobs.queues.inventory import tile_regions
+from rasm.render_jobs.queues.jobs import tile_regions
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

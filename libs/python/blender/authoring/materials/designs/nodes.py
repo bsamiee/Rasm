@@ -8,13 +8,13 @@ from types import MappingProxyType
 from typing import Annotated, ClassVar, Final, override
 
 import bpy
-from expression import Error, Ok
+from expression import Error, identity, Ok
 from expression.collections import seq
 import msgspec
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.structs import PropertyCollection
-from rasm.materials.designs.controls import control_value, hold, is_usual, list_lengths, Outline, outline, plain_value, stated
+from rasm.materials.designs.controls import control_value, hold, is_usual, list_lengths, Outline, outline, plain, plain_value, stated
 from rasm.materials.designs.sources import DRAWN, WAYPOINT
 from rasm.materials.designs.wiring import CONSTANT, distinct_names, followers, name_key, Text
 from rasm.nodes.settings.contents import NodeSettings
@@ -540,8 +540,9 @@ class StageNode(DesignNode, bpy.types.Node):
                 slot.respond(responses.get(slot.name, {}))
             seq.iter(self.controls.pop)(frozenset(self.controls.keys()).difference(held.controls))
             for path, control in held.controls.items():
-                usual = _plain(self, standard.get(path, "" if control.named else control.stated((0,) * control.lanes)))
-                value = _plain(self, own(path, usual))
+                shown = plain if self.stage == CONSTANT else identity
+                usual = shown(standard.get(path, "" if control.named else control.stated((0,) * control.lanes)))
+                value = shown(own(path, usual))
                 hold(self.controls, path, control, value, usual if not isinstance(authored, list) or path in authored else value, self.unit)
             self.settled = self._signature
         answers = dict(followers(step.document))
@@ -565,12 +566,14 @@ class StageNode(DesignNode, bpy.types.Node):
             before, after = ({} if held is None else held.document(preset) for held, preset in ((prior, bases.get("", "")), (stage, base)))
             if before:
                 self.tree.withdraw(self, listing, before)
-            given = dict(_stated(prior, before)) if prior is stage else {}
-            rows = (*followers(after), *((path, held) for path, held in self.stated() if prior is stage and given.get(path) != held), *_stated(stage, after))
+            given, brought = dict(_stated(prior, before)) if prior is stage else {}, dict(followers(after))
+            own = ((path, held) for path, held in self.stated() if prior is stage and given.get(path) != held and not any(f"{place}[".startswith(f"{path}[") for place in brought))
+            rows = (*brought.items(), *own, *_stated(stage, after))
         else:
             sizes = ((f"{slot.name}[{index}].name", "") for slot in self.slots if slot.drawn is None for index in range(slot.size))
             rows = (*((path, held) for path, held in self.stated() if self.settled == self._signature or path not in self.controls or not is_usual(self.controls, path)), *sizes)
-        document = {"stage": stage.name, "base": base, "source": self.source, **nested((path_steps(path), held) for path, held in rows)}
+        authored = [path for path in self.outline.controls if not is_usual(self.controls, path)]
+        document = {"stage": stage.name, "base": base, "source": self.source, "stated": authored, **nested((path_steps(path), held) for path, held in rows)}
         self.write(Step(place="", stage=stage, document=document), self.pointers if prior is stage else {})
         if chosen:
             self.tree.bring(self, listing, after)
@@ -869,11 +872,6 @@ def _presets(node: StageNode | None, path: str, /) -> tuple[tuple[str, str], ...
     """Presets of a stage or of a record inside it, with where each comes from."""
     part = None if node is None else node.outline.parts.get(path)
     return () if part is None else tuple((name, preset.source) for name, preset in part.bases.items())
-
-
-def _plain(node: StageNode, value: Value, /) -> Value:
-    """Returns the number a constant field gives in all of its lanes, and any other value as it is."""
-    return value[0] if isinstance(value, tuple) and node.stage == CONSTANT and len(set(value)) == 1 else value
 
 
 def _responses(stage: Stage, document: Mapping[str, object], /) -> dict[str, Mapping[str, object]]:

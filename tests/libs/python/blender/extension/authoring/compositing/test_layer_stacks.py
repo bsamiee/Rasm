@@ -3,7 +3,6 @@
 from typing import Annotated
 
 import bpy
-from bpy_extras import anim_utils
 import pytest
 
 from rasm.blender_host.addons import Registered
@@ -25,7 +24,7 @@ from rasm.compositing.stacks.looks import Look
 from rasm.compositing.stacks.recombination import LightGroup, LightGroups
 from rasm.compositing.stacks.store import SceneStacks
 from rasm.compositing.strips import StripEffects
-from rasm.datablocks.animation.curves import sample
+from rasm.datablocks.animation.curves import animated_paths, sample
 from rasm.image_data.color import display_view
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Fixed
@@ -91,11 +90,6 @@ def test_effects_keep_scene_light_ahead_of_the_formed_picture(scene: bpy.types.S
 def test_a_rival_takes_the_place_the_blend_and_the_keyframes_of_the_one_before(scene: bpy.types.Scene) -> None:
     """Trying another tone mapper keeps the finishing around it. Once it is removed, an effect of its name finds no keyframe left."""
 
-    def keyed() -> list[str]:
-        data = scene.animation_data
-        bag = None if data is None else anim_utils.animdata_get_channelbag_for_assigned_slot(data)
-        return [] if bag is None else [curve.data_path for curve in bag.fcurves]
-
     effects, share = SceneEffects(scene, CATALOG, STUDIO), item_key(Entry.blend, Blend.opacity)
     for record in (_Glare(), _Tail()):
         settled(effects.place(Entry(record)))
@@ -106,10 +100,10 @@ def test_a_rival_takes_the_place_the_blend_and_the_keyframes_of_the_one_before(s
     assert _order(effects) == ["glare", "rival_b", "tail"]
     assert settled(second.read()).blend == Blend(opacity=0.5)
     assert settled(sample(opacity, "value", (1.0,))).tolist() == [0.5]
-    assert keyed() == [opacity.path_from_id("value")]
+    assert settled(animated_paths(scene)) == (opacity.path_from_id("value"),)
     settled(effects.remove(second.owner.name))
     settled(effects.place(Entry(_RivalB())))
-    assert keyed() == []
+    assert settled(animated_paths(scene)) == ()
 
 
 def test_a_rival_on_a_strip_takes_the_place_and_the_blend_of_the_one_before(scene: bpy.types.Scene) -> None:

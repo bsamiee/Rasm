@@ -11,14 +11,12 @@ import msgspec
 from rasm.datablocks.rna.structs import owning_id
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.trees.editing import remove_item
-from rasm.nodes.trees.links import endpoints, set_links, SocketAddress, top_first
+from rasm.nodes.trees.links import link_rows, LinkRow, set_links, SocketAddress
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
 from rasm.records.iterables import grouped, reachable
 from rasm.records.transactions import commit
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-type Wire = tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, bool]
 
 
 class Chain(msgspec.Struct, frozen=True, kw_only=True):
@@ -50,7 +48,7 @@ class Chain(msgspec.Struct, frozen=True, kw_only=True):
         shown = self.nodes(tree) if isinstance(tree, bpy.types.NodeTree) else ()
         if node in shown or not isinstance(tree, bpy.types.NodeTree):
             return shown or (node,)
-        readers = grouped((source, target) for source, target, _ in _wires(tree))
+        readers = grouped((source, target) for source, target, _ in link_rows(tree))
 
         def onward(held: bpy.types.Node, /) -> tuple[bpy.types.Node, ...]:
             outlet = self.socket(held, output=True)
@@ -61,7 +59,7 @@ class Chain(msgspec.Struct, frozen=True, kw_only=True):
         return (*self._upstream(tree, self.socket(node)), *_visible(reachable((node,), onward)))
 
     def _upstream(self, tree: bpy.types.NodeTree, inlet: bpy.types.NodeSocket | None, /) -> tuple[bpy.types.Node, ...]:
-        feeding = grouped((target, source.node) for source, target, _ in _wires(tree) if source.node is not None)
+        feeding = grouped((target, source.node) for source, target, _ in link_rows(tree) if source.node is not None)
 
         def before(entry: bpy.types.NodeSocket | None, /) -> tuple[bpy.types.Node, ...]:
             return () if entry is None else feeding.get(entry, ())[:1]
@@ -92,7 +90,7 @@ class Chain(msgspec.Struct, frozen=True, kw_only=True):
             return self.socket(held, output=output) if isinstance(held, bpy.types.Node) else held
 
         def placed(tree: bpy.types.NodeTree, inlet: bpy.types.NodeSocket, outlet: bpy.types.NodeSocket, /) -> Outcome[bpy.types.Node]:
-            prior, rows = self.run(node), _without(_wires(tree), inlet, outlet, self.follows)
+            prior, rows = self.run(node), _without(link_rows(tree), inlet, outlet, self.follows)
             target = self.end(tree) if after is None and before is None else port(before, output=False)
             source = port(after, output=True) if after is not None else next((out for out, entry, _ in rows if entry == target), None)
             if (target if after is None else source) is None:
@@ -129,7 +127,7 @@ class Chain(msgspec.Struct, frozen=True, kw_only=True):
         """Takes a node out of its chain and deletes it, whatever read it then reading the node before it."""
 
         def parted(tree: bpy.types.NodeTree, inlet: bpy.types.NodeSocket, outlet: bpy.types.NodeSocket, /) -> Outcome[None]:
-            return set_links(tree, _without(_wires(tree), inlet, outlet, lambda _: True)).bind(lambda _: remove_item(tree, node))
+            return set_links(tree, _without(link_rows(tree), inlet, outlet, lambda _: True)).bind(lambda _: remove_item(tree, node))
 
         return self._ends(node).bind(lambda ends: parted(*ends))
 
@@ -161,12 +159,7 @@ class Chain(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _wires(tree: bpy.types.NodeTree, /) -> tuple[Wire, ...]:
-    """Links of a tree by the sockets they join, those into one multi-input socket top first."""
-    return tuple((source, target, link.is_muted) for link in top_first(tree) for _, source, _, target in (endpoints(link),))
-
-
-def _without(rows: tuple[Wire, ...], inlet: bpy.types.NodeSocket, outlet: bpy.types.NodeSocket, follows: Callable[[bpy.types.NodeSocket], bool], /) -> tuple[Wire, ...]:
+def _without(rows: tuple[LinkRow, ...], inlet: bpy.types.NodeSocket, outlet: bpy.types.NodeSocket, follows: Callable[[bpy.types.NodeSocket], bool], /) -> tuple[LinkRow, ...]:
     """Links around a node, those of its readers that follow the chain starting at the node before it."""
     source = next((out for out, entry, _ in rows if entry == inlet), None)
     held = tuple(row for row in rows if row[0] != source or row[1] != inlet)

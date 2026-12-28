@@ -8,7 +8,7 @@ from hypothesis import given, strategies
 import pytest
 
 from rasm.records.faults import Reason
-from rasm.render_jobs.queues.inventory import FixedCamera, Frames, MarkedCamera, Marker, RenderQueue, Task, tile_regions
+from rasm.render_jobs.queues.jobs import Frames, JobCamera, Marker, RenderQueue, Task, tile_regions
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -19,11 +19,11 @@ from rasm.testing.outcomes import refused, settled
 def test_a_frame_renders_through_the_last_marker_and_neighbors_stop_where_the_camera_changes() -> None:
     """Blender shows the first marker's camera before its frame too, and the scene's own only without markers. One that names the camera already shown cuts nothing."""
     markers = tuple(Marker(frame=frame, camera=camera) for frame, camera in ((6, "B"), (3, "A"), (8, "B"), (5, "A")))
-    frames, camera = Frames(start=1, end=9, step=4), MarkedCamera(camera="Scene", markers=markers)
+    frames, camera = Frames(start=1, end=9, step=4), JobCamera(camera="Scene", markers=markers)
     assert [camera.at(frame) for frame in (1, 3, 5, 6, 9)] == [Some("A"), Some("A"), Some("A"), Some("B"), Some("B")]
     assert [frames.neighbors(frame, camera) for frame in (1, 3, 5, 6, 8, 9)] == [(None, 2), (2, 4), (4, None), (None, 7), (7, 9), (8, None)]
-    assert frames.neighbors(6, FixedCamera(camera="A")) == (5, 7)
-    assert (MarkedCamera(camera="Scene").at(5), MarkedCamera().at(5)) == (Some("Scene"), NOTHING)
+    assert frames.neighbors(6, JobCamera(camera="A")) == (5, 7)
+    assert (JobCamera(camera="Scene").at(5), JobCamera().at(5)) == (Some("Scene"), NOTHING)
 
 
 # --- [JOBS]
@@ -80,7 +80,7 @@ def test_tiles_cover_every_pixel_once_in_rows_from_the_bottom_left(pixels: tuple
     assert max(max(region[2:]) for region in regions) <= side
 
 
-def test_lead_frames_of_ready_jobs_go_first_and_a_movie_is_one_task(make_queue: Callable[..., RenderQueue]) -> None:
+def test_scout_frames_of_ready_jobs_go_first_and_a_movie_is_one_task(make_queue: Callable[..., RenderQueue]) -> None:
     """Each job shows its first frames as soon as it is ready, before any other goes on, and a frame follows its tiles."""
     queue = make_queue(
         {"scene": "Wide", "pixels": (200, 100), "tile": 100, "frames": Frames(start=1, end=2, step=1)},
@@ -89,8 +89,8 @@ def test_lead_frames_of_ready_jobs_go_first_and_a_movie_is_one_task(make_queue: 
         {"scene": "After", "prerequisites": (0,), "frames": Frames(start=8, end=20, step=0)},
     )
 
-    def listed(lead_frames: int) -> list[tuple[str, int, int | None]]:
-        return [(queue.keyed[task.job].scene, task.frame, task.tile) for task in queue.tasks(lead_frames)]
+    def listed(scout_frames: int) -> list[tuple[str, int, int | None]]:
+        return [(queue.keyed[task.job].scene, task.frame, task.tile) for task in queue.tasks(scout_frames)]
 
     first, second = ([("Wide", frame, 0), ("Wide", frame, 1), ("Wide", frame, None)] for frame in (1, 2))
     after, movie = ("After", 8, None), ("Movie", 1, None)
@@ -98,8 +98,8 @@ def test_lead_frames_of_ready_jobs_go_first_and_a_movie_is_one_task(make_queue: 
     assert listed(0) == [*first, *second, *(("Plain", frame, None) for frame in (1, 2, 3)), movie, after]
 
 
-@given(data=strategies.data(), counts=strategies.lists(strategies.integers(1, 8), min_size=2, max_size=6), lead_frames=strategies.integers(0, 8))
-def test_tasks_keep_dependencies_and_frame_order(make_queue: Callable[..., RenderQueue], data: strategies.DataObject, counts: list[int], lead_frames: int) -> None:
+@given(data=strategies.data(), counts=strategies.lists(strategies.integers(1, 8), min_size=2, max_size=6), scout_frames=strategies.integers(0, 8))
+def test_tasks_keep_dependencies_and_frame_order(make_queue: Callable[..., RenderQueue], data: strategies.DataObject, counts: list[int], scout_frames: int) -> None:
     """Permuting job IDs makes a job's position independent of its prerequisites."""
     order = data.draw(strategies.permutations(range(len(counts))))
     edges = data.draw(strategies.sets(strategies.sampled_from(tuple(combinations(order, 2)))))
@@ -109,7 +109,7 @@ def test_tasks_keep_dependencies_and_frame_order(make_queue: Callable[..., Rende
             for index, count in enumerate(counts)
         )
     )
-    tasks = queue.tasks(lead_frames)
+    tasks = queue.tasks(scout_frames)
     positions = {task: index for index, task in enumerate(tasks)}
     expected = [Task(job=queue.keys[part], frame=3 * frame - 2) for part, count in enumerate(counts) for frame in range(count)]
     assert sorted(tasks, key=expected.index) == expected

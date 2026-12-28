@@ -136,16 +136,16 @@ class TurbulentDisplace(Warp, frozen=True, kw_only=True):
 
     amplitude: Annotated[Input[NonNegative], msgspec.Meta(description="Farthest shift over greater frame side", extra={"usual": (0.002, 0.05)})] = 0.02
     axes: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Strength of the shift sideways and upward")] = (1.0, 1.0)
-    texture: Annotated[TextureBasis, msgspec.Meta(description="Texture that pushes the picture")] = TextureBasis(perlin=Perlin(texture=Noise(noise_dimensions="4D", scale=2.0)))
-    seed: Input[Seed] = 0
-    clock: Clock = Clock(speed=0.4992)
+    texture: Annotated[TextureBasis, msgspec.Meta(description="Texture that pushes the picture")] = TextureBasis(
+        perlin=Perlin(texture=Noise(noise_dimensions="4D", scale=2.0)), clock=Clock(speed=0.4992)
+    )
 
     @override
     def read_from(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Reads one pattern for each axis, its middle leaving the picture where it is."""
         frame = inputs.space
         streams = (stream(TurbulentDisplace, 0), stream(TurbulentDisplace, 1))
-        (across, _), (up, _) = self.texture.patterns(frame.point, self.clock.time(), self.seed, streams=streams)
+        (across, _), (up, _) = self.texture.patterns(frame.point, streams=streams)
         shift = vector_math("MULTIPLY", combine_xyz(across * 2.0 - 1.0, up * 2.0 - 1.0), self.axes)
         return Ok(frame.shifted(vector_math("SCALE", shift, self.amplitude)))
 

@@ -12,7 +12,7 @@ import OpenImageIO
 import PyOpenColorIO
 import scipy
 
-from rasm.compositing.effects.declaration import CompositorEffect, EffectScale, Mix, Prepared, Stage, StagedEffect
+from rasm.compositing.effects.declaration import CompositorEffect, EffectScale, Mix, Prepared, Stage, StagedEffect, stated
 from rasm.compositing.operations.emission import Coloring, Incandescence, OptionalEmission, Spectrum, spectrum, SpectrumKind
 from rasm.compositing.operations.motion import Clock, random_offset, rate, Shutter
 from rasm.compositing.operations.procedural import drawn, Perlin, TextureBasis, Voronoi
@@ -46,6 +46,20 @@ class ParticleCover(Coloring, frozen=True, kw_only=True):
     kind: Annotated[Input[SpectrumKind], msgspec.Meta(description="What colors each particle, from the first of them to the last")] = SpectrumKind.TINT
 
 
+class Moment(msgspec.Struct, frozen=True, kw_only=True):
+    """Frame the particles are drawn at.
+
+    `traveled`, `gust` and `flicker` are the units of the clocks that move them, the wind and their light. `shutter` opens and closes in frames from the held one.
+    """
+
+    held: float
+    rate: float
+    shutter: tuple[float, float]
+    traveled: float
+    gust: float
+    flicker: float
+
+
 class Particles(StagedEffect, frozen=True, kw_only=True):
     """Rain, snow, sparks, dust or stars in layers of depth, blurred by the lens and by their own motion."""
 
@@ -55,7 +69,6 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
     depth: Annotated[AtLeastOne, msgspec.Meta(description="Distance of the farthest layer over the nearest")] = 4.0
     depth_variation: Annotated[Unit, msgspec.Meta(description="How far particles stray from their layer toward the next")] = 0.0
     turbulence: Annotated[NonNegative, msgspec.Meta(description="Sway of the nearest particles over greater frame side", extra={"usual": (0.0, 0.1)})] = 0.0
-    evolution: Annotated[Finite, msgspec.Meta(description="Change of the wind per second")] = 0.0
     focus: Annotated[Unit, msgspec.Meta(description="Depth in focus, the nearest layer at 0 and the farthest at 1")] = 1.0
     defocus: Annotated[NonNegative, msgspec.Meta(description="Blur away from that depth", extra={"usual": (0.0, 0.05)})] = 0.0
     motion_blur: Annotated[bool, msgspec.Meta(description="Streak each particle while the scene's shutter is open")] = True
@@ -107,16 +120,16 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         return float(self.depth ** (-self.focus))
 
     def layered(
-        self, bounds: Rectangle, held: float, shutter: tuple[float, float], reach: float, rate: float
+        self, bounds: Rectangle, moment: Moment, reach: float
     ) -> tuple[NDArray[numpy.int64], NDArray[numpy.float64], NDArray[numpy.float64], NDArray[numpy.float64], NDArray[numpy.float64], NDArray[numpy.float64]]:
         """Draws occupied cells that can reach bounds across shutter, ordered near to far by depth then lattice key.
 
         Returns:
             Lattice keys, depth scales, centers, radii, gains, and tones of the occupied cells.
         """
-        velocity, focal = self.heading * self.clock.elapsed(1.0, rate), self.focal
+        focal = self.focal
         crop = numpy.array(((bounds.left, bounds.bottom), (bounds.right, bounds.top)))
-        times = held + numpy.asarray(shutter)
+        traveled = moment.traveled + self.clock.elapsed(1.0, moment.rate) * numpy.asarray(moment.shutter)
 
         def layer(
             index: int,
@@ -126,7 +139,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
             spacing = self.population.spacing * self.depth ** (-midpoint)
             extent = self.population.spacing * near * self.population.size / 2.0 + self.defocus * max(abs(near - focal), abs(far - focal))
             support, sway = numpy.array((extent / self.squeeze, extent)), self.turbulence * near * reach
-            travel = numpy.outer((near, far), times).reshape(-1, 1) * velocity
+            travel = numpy.outer((near, far), traveled).reshape(-1, 1) * self.heading
             limits = (crop - (travel.max(axis=0) + sway + support, travel.min(axis=0) - sway - support)) / spacing
             columns, rows = (numpy.arange(floor(start) - 1, floor(stop) + 1, dtype=numpy.int64) for start, stop in limits.T)
             cells = numpy.stack(numpy.meshgrid(columns, rows), axis=-1).reshape(-1, 2)
@@ -186,9 +199,14 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         Returns:
             Estimated plane with replicate error, or image, color, and node evaluation faults. The image aliases the unchanged input when the population cannot contribute.
         """
-        held = self.clock.held(frame)
-        twinkle = 0.0 if self.light is None else self.twinkle
-        timing = (held, rate, shutter if self.motion_blur else (0.0, 0.0), self.scintillation.clock(frame, rate) if twinkle else 0.0)
+        moment = Moment(
+            held=self.clock.held(frame),
+            rate=rate,
+            shutter=shutter if self.motion_blur else (0.0, 0.0),
+            traveled=self.clock.clock(frame, rate),
+            gust=self.wind.clock.clock(frame, rate) if self.turbulence else 0.0,
+            flicker=self.scintillation.clock(frame, rate) if self.twinkle and self.light is not None else 0.0,
+        )
 
         def composited(values: NDArray[numpy.float32]) -> Outcome[Estimate[OpenImageIO.ImageBuf]]:
             source = values.astype(numpy.float64)
@@ -200,33 +218,25 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
                 estimate = Estimate.of(numpy.add(observations, scatter, out=observations), precision)
                 return located(estimate.value.astype(numpy.float32), plane).map(lambda image: estimate.holding(value=image))
 
-            return self._scattered(namespace, bounds, (source.shape[0], source.shape[1]), timing, precision, config, working).bind(rendered)
+            return self._scattered(namespace, bounds, (source.shape[0], source.shape[1]), moment, precision, config, working).bind(rendered)
 
         return pixels(plane).bind(composited)
 
     def _scattered(
-        self,
-        namespace: str,
-        bounds: Rectangle,
-        shape: tuple[int, int],
-        timing: tuple[float, float, tuple[float, float], float],
-        precision: Precision,
-        config: PyOpenColorIO.Config,
-        working: WorkingSpace | str,
+        self, namespace: str, bounds: Rectangle, shape: tuple[int, int], moment: Moment, precision: Precision, config: PyOpenColorIO.Config, working: WorkingSpace | str
     ) -> Outcome[NDArray[numpy.float64]]:
         def evaluated(reach: float) -> Outcome[NDArray[numpy.float64]]:
-            held, rate, shutter, _ = timing
-            keys, scales, centers, radii, gains, tones = self.layered(bounds, held, shutter, reach, rate)
+            keys, scales, centers, radii, gains, tones = self.layered(bounds, moment, reach)
             light = self.light
             paint = (self.coating, None if light is None else light[0], self.temperature if light is not None and self.incandescence else None)
             colors = accumulated(
                 spectrum(namespace, request, tones, config=config, working=working) if request is not None and len(tones) else Ok(numpy.full((len(tones), 3), default, dtype=numpy.float64))
                 for request, default in zip(paint, (0.0, 0.0, 1.0))
             )
-            return colors.bind(lambda parts: self._integrated(namespace, bounds, shape, timing, precision, reach, keys, scales, centers, radii, gains, *parts))
+            return colors.bind(lambda parts: self._integrated(namespace, bounds, shape, moment, precision, reach, keys, scales, centers, radii, gains, *parts))
 
         return sampled_plane(
-            lambda: content_hash(Particles, self, bounds, shape, timing, precision, config.getCacheID(), working, providers=(numpy, scipy, PyOpenColorIO)), lambda: self.reach.bind(evaluated)
+            lambda: content_hash(Particles, self, bounds, shape, moment, precision, config.getCacheID(), working, providers=(numpy, scipy, PyOpenColorIO)), lambda: self.reach.bind(evaluated)
         )
 
     def _integrated(
@@ -234,7 +244,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         namespace: str,
         bounds: Rectangle,
         shape: tuple[int, int],
-        timing: tuple[float, float, tuple[float, float], float],
+        moment: Moment,
         precision: Precision,
         reach: float,
         keys: NDArray[numpy.int64],
@@ -246,7 +256,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         light: NDArray[numpy.float64],
         thermal: NDArray[numpy.float64],
     ) -> Outcome[NDArray[numpy.float64]]:
-        held, rate, (opening, closing), scintillation_time = timing
+        held, rate, (opening, closing) = moment.held, moment.rate, moment.shutter
         speed, heading = self.clock.elapsed(1.0, rate), self.heading
         aperture = radii + self.defocus * numpy.abs(scales - self.focal)
         channels = numpy.array(fringed(numpy.asarray(self.fringe), ARRAYS))
@@ -257,23 +267,26 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
             numpy.divide(flux * light * (1.0 - self.incandescence + self.incandescence * thermal), numpy.square(aperture[:, None] * channels), out=emitted, where=channels > 0.0)
         splats = Splats(
             keys=keys,
-            centers=rest + held * heading * speed * scales[:, None],
+            centers=rest + moment.traveled * heading * scales[:, None],
             extents=aperture * max(1.0, 1.0 / self.squeeze) + scales * (speed * max(abs(opening), abs(closing))) + sqrt(2.0) * self.turbulence * reach * scales,
             radii=aperture,
             gains=gains,
             cover=gains[:, None] * numpy.column_stack((coating, numpy.full(len(coating), float(self.coating is not None)))),
             light=emitted,
         )
-        wind = tuple(drawn(self.wind.texture, POSITION, named_attribute("w"), random_offset(float(self.seed), float(stream(Particles.wind, axis))))[0] for axis in range(2)) if self.turbulence else ()
+        wind = tuple(drawn(self.wind.texture, POSITION, named_attribute("w"), random_offset(self.wind.seed, float(stream(Particles.wind, axis))))[0] for axis in range(2)) if self.turbulence else ()
         noise = Noise(noise_dimensions="4D", scale=1.0, detail=0.0).node(POSITION, named_attribute("w"))
+        drift, gusting = numpy.asarray(stated(self.wind.drift)) / rate, self.wind.clock.elapsed(1.0, rate)
 
         def moved(indices: NDArray[numpy.int32 | numpy.intp], times: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
             depths = scales[indices, None]
-            positions = rest[indices] + times[:, None] * heading * speed * depths
+            positions = rest[indices] + (moment.traveled + (times[:, None] - held) * speed) * heading * depths
             if not wind or not len(indices):
                 return Ok(positions)
             return (
-                evaluate_fields(namespace, {"position": numpy.column_stack((positions / depths, numpy.zeros(len(positions)))), "w": self.evolution * times / rate}, *wind)
+                evaluate_fields(
+                    namespace, {"position": numpy.column_stack((positions / depths - drift * times[:, None], numpy.zeros(len(positions)))), "w": moment.gust + gusting * (times - held)}, *wind
+                )
                 .map(lambda fields: numpy.stack(fields, axis=-1, dtype=numpy.float64))
                 .filter_with(lambda fields: bool(numpy.isfinite(fields).all()), partial(Fault.of, Reason.OUTSIDE, item_key(type(self), Particles.wind), member="finite density"))
                 .map(lambda fields: positions + self.turbulence * depths * (2.0 * fields - 1.0))
@@ -284,7 +297,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
             return numpy.where(channels > 0.0, self.iris.profile(x, y, self.population.softness, ARRAYS), 0.0)
 
         def flicker(indices: NDArray[numpy.int32 | numpy.intp], times: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
-            return evaluate_fields(namespace, {"position": keys[indices].astype(numpy.float64), "w": scintillation_time + self.scintillation.elapsed(1.0, rate) * (times - held)}, noise).map(
+            return evaluate_fields(namespace, {"position": keys[indices].astype(numpy.float64), "w": moment.flicker + self.scintillation.elapsed(1.0, rate) * (times - held)}, noise).map(
                 lambda fields: 1.0 - self.twinkle * fields[0].astype(numpy.float64)
             )
 

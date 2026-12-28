@@ -389,7 +389,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
                 middle = meter.middle if meter.center_weight else None
                 return rendered.bind(lambda _: LUMINANCE_REDUCERS[addon].reduce(target.texture_color, weights=weights, selection=middle))
 
-            return OFFSCREENS[addon].using(surface, drawn)
+            return surface.lent(addon, drawn)
 
         def scored(weights: tuple[float, float, float], gained: float, undone: Option[PyOpenColorIO.CPUProcessor], histogram: LuminanceHistogram) -> Option[Option[float]]:
             (low, high), bins, compensation = histogram.log_range, histogram.counts.size, math.exp2(-gained)

@@ -85,8 +85,8 @@ class DigitalGlitch(CompositorRecord, frozen=True, kw_only=True):
 
     coverage: Annotated[Input[Unit], msgspec.Meta(description="Share of blocks damaged at once")] = 0.2
     block: Annotated[Input[tuple[float, float]], msgspec.Meta(ge=1e-6, description="Block width and height over greater frame side")] = (0.03, 0.03)
-    displacement: Annotated[Input[NonNegative], msgspec.Meta(description="Farthest sideways shift of a block as a share of the frame", extra={"usual": (0.0, 0.1)})] = 0.02
-    split: Annotated[Input[NonNegative], msgspec.Meta(description="Distance between red and blue across the whole picture, as a share of the frame", extra={"usual": (0.0, 0.02)})] = 0.002
+    amplitude: Annotated[Input[NonNegative], msgspec.Meta(description="Farthest sideways shift of a block over greater frame side", extra={"usual": (0.0, 0.1)})] = 0.02
+    dispersion: Annotated[Input[NonNegative], msgspec.Meta(description="Distance between red and blue across the whole picture, over greater frame side", extra={"usual": (0.0, 0.02)})] = 0.002
     miscolor: Annotated[Input[Unit], msgspec.Meta(description="Change of the colors in damaged blocks")] = 0.6
     pattern: RandomPattern = RandomPattern(hold=2)
 
@@ -96,10 +96,11 @@ class DigitalGlitch(CompositorRecord, frozen=True, kw_only=True):
         scan = Scan(frame=inputs.space, pattern=self.pattern)
         draws = scan.white(DigitalGlitch.block, vector_math("FLOOR", vector_math("DIVIDE", scan.frame.point, self.block)))
         struck, tone = draws < self.coverage, draws.at("Color", bpy.types.NodeSocketColor)
-        source = scan.x + math("MULTIPLY_ADD", tone["Red"], 2.0, -1.0) * self.displacement * struck
+        width = scan.frame.extent["X"]
+        source = scan.x + math("MULTIPLY_ADD", tone["Red"], 2.0, -1.0) * self.amplitude * struck / width
 
         def channel(name: Component, direction: float) -> Expr:
-            return scan.sampled(inputs.color, math("MULTIPLY_ADD", self.split, direction, source), across=Border.PERIODIC, up=Border.BLACK)[name]
+            return scan.sampled(inputs.color, math("MULTIPLY_ADD", self.dispersion / width, direction, source), across=Border.PERIODIC, up=Border.BLACK)[name]
 
         luma, blue, red = ycc(combine_color(channel("Red", -0.5), channel("Green", 0.0), channel("Blue", 0.5)), LUMA)
         bend = 2.0 ** math("MULTIPLY_ADD", tone["Green"], 4.0, -2.0)
@@ -391,9 +392,7 @@ class AnalogDamage(CompositorRecord, frozen=True, kw_only=True):
 jpeg_damage: Final = CompositorEffect(
     JPEGDamage, category="Creative", mix=Mix.STRAIGHT, scale=EffectScale.FINE, synonyms=("compression", "jpeg", "artifacts", "blocks", "deep fried", "low quality", "4:2:0")
 )
-digital_glitch: Final = CompositorEffect(
-    DigitalGlitch, category="Creative", mix=Mix.STRAIGHT, scale=EffectScale.FINE, synonyms=("glitch", "datamosh", "corruption", "rgb split", "buffer", "blocks", "broken")
-)
+digital_glitch: Final = CompositorEffect(DigitalGlitch, category="Creative", mix=Mix.STRAIGHT, scale=EffectScale.FINE, synonyms=("glitch", "corruption", "rgb split", "buffer", "blocks", "broken"))
 analog_damage: Final = CompositorEffect(
     AnalogDamage,
     category="Creative",

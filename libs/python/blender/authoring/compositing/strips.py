@@ -20,6 +20,7 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.definitions import PropertyCallbacks
+from rasm.compositing.color.working_space import group_users
 from rasm.compositing.effects.catalog import EffectCatalog, EffectSequence, Offer
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry
 from rasm.compositing.effects.entries import place_group, PlacedEffect
@@ -40,7 +41,6 @@ from rasm.nodes.trees.keys import GroupUser
 from rasm.records.faults import combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit
-from rasm.render.compositor_effects import shares_action, strip_users
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -71,7 +71,7 @@ class StripEffects(EffectSequence[bpy.types.Strip], frozen=True, dict=True):
     @property
     @override
     def _users(self) -> Iterable[GroupUser]:
-        return strip_users(self.holder)
+        return group_users(self.holder)
 
     @property
     @override
@@ -106,8 +106,8 @@ class StripEffects(EffectSequence[bpy.types.Strip], frozen=True, dict=True):
 
     @override
     def _removed(self, held: PlacedEffect, /) -> Outcome[None]:
-        cleared, modifiers = Ok(0) if shares_action(self.scene) else clear_animation(held.owner), self.holder.modifiers
-        return cleared.bind(lambda _: catch(modifiers.remove, exception=RuntimeError)(modifiers[held.owner.name]).map_error(partial(Fault.of, BlenderReason.REFUSED, self.holder)))
+        modifiers = self.holder.modifiers
+        return clear_animation(held.owner, shared=False).bind(lambda _: catch(modifiers.remove, exception=RuntimeError)(modifiers[held.owner.name]).map_error(partial(Fault.of, BlenderReason.REFUSED, self.holder)))
 
     @override
     def settle(self, *, scope: ExitStack | None = None) -> Outcome[bool]:
