@@ -2,6 +2,7 @@
 
 #include "exposure.h"
 #include "graphics/shading/camera.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -41,9 +42,15 @@ typedef struct imaging_motion_tiles {
     uint32_t tile MEANING("Side of a tile in pixels");
     uint32_t width MEANING("Pixels of the picture");
     uint32_t height;
+    metal_grid_origin origin MEANING("First pixel of the picture in the whole one, whose tiles count from its own corner");
+    metal_grid_origin whole MEANING("Pixels of the whole picture");
+
+#ifdef __METAL_VERSION__
+    auto before() const -> uint2 { return uint2(origin.x, origin.y) % tile; }
+#endif
 } imaging_motion_tiles;
 
-static_assert(sizeof(imaging_motion_blur) == 108U && alignof(imaging_motion_blur) == 4U && sizeof(imaging_motion_tiles) == 24U && alignof(imaging_motion_tiles) == 4U);
+static_assert(sizeof(imaging_motion_blur) == 108U && alignof(imaging_motion_blur) == 4U && sizeof(imaging_motion_tiles) == 40U && alignof(imaging_motion_tiles) == 4U);
 static_assert(__builtin_offsetof(imaging_motion_blur, motion) == 24U && __builtin_offsetof(imaging_motion_blur, light) == 72U && __builtin_offsetof(imaging_motion_blur, seed) == 96U);
 
 #ifndef __METAL_VERSION__
@@ -59,7 +66,10 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_motion_blur_rol
 
 typedef struct imaging_motion_blur_scene {
     imaging_motion_blur blur;
-    const metal_packed_float4x4* _Nullable poses MEANING("Each takes a pixel of the finished picture to the place in the scene's picture the camera sees there at that moment, for row vectors");
+    const metal_packed_float4x4* _Nullable poses
+        MEANING("Each takes a pixel of the finished picture to the place in the scene's picture the camera sees there at that moment, for row vectors. Both count over the whole picture");
+    metal_grid_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it");
+    metal_grid_origin whole SUPPLIED("Pixels of the whole picture, by whose short side the reach counts. 0 where the picture is all of it");
 } imaging_motion_blur_scene;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -68,12 +78,10 @@ static inline imaging_motion_tiles imaging_motion_tiled(const packed_float2 span
     const float wanted = 0.125F * reach;
     const uint32_t tile = wanted <= 8.0F ? 8U : wanted < STATIC_CAST(float, imaging_motion_tile_limit) ? STATIC_CAST(uint32_t, __builtin_ceilf(wanted)) : imaging_motion_tile_limit;
     const float limit = STATIC_CAST(float, imaging_motion_neighbor_limit* tile);
-    const imaging_motion_tiles tiles = {.span = span, .reach = reach < limit ? reach : limit, .tile = tile, .width = width, .height = height};
+    const imaging_motion_tiles tiles = {
+        .span = span, .reach = reach < limit ? reach : limit, .tile = tile, .width = width, .height = height, .origin = {.x = 0U, .y = 0U}, .whole = {.x = width, .y = height}
+    };
     return tiles;
-}
-
-static inline imaging_motion_tiles imaging_motion_blur_tiles(const imaging_motion_blur blur, const uint32_t width, const uint32_t height) {
-    return imaging_motion_tiled(imaging_shutter_span(blur.shutter, blur.light), blur.reach * STATIC_CAST(float, width < height ? width : height), width, height);
 }
 
 static inline metal_packed_float4x4 imaging_camera_turned(const shading_camera_lens lens, const metal_packed_quaternion turn) {
@@ -164,7 +172,7 @@ struct Moving_picture {
     auto choice(const float2 at, const uint index) const -> float2 {
         const auto stored = [&] {
             const uint2 cells = texture_extent(choices) / uint2(1U, uint(imaging_motion_choice_limit) / 2U);
-            const uint2 cell = metal::min(uint2(metal::max(at, 0.0F)) / tiles.tile, cells - 1U);
+            const uint2 cell = metal::min((uint2(metal::max(at, 0.0F)) + tiles.before()) / tiles.tile, cells - 1U);
             const float4 pair = choices.read(cell + uint2(0U, cells.y * (index / 2U)));
             return (index & 1U) != 0U ? pair.zw : pair.xy;
         };
