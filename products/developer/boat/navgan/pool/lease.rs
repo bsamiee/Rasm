@@ -9,7 +9,6 @@ use rasm_boat::lifecycle::UpdateSandbox;
 use rasm_boat::{Client, ProviderError, Sandbox};
 
 use super::{Pool, PoolError, supply, wait};
-use crate::account::Settings;
 use crate::commands::route::HELPER;
 use crate::errors::AppError;
 use crate::runner::Host;
@@ -17,8 +16,6 @@ use crate::state::{AutoStop, Broken, Lease, Member, Service, Store};
 use crate::{output, sync, system};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-pub(super) fn idle_ttl(settings: &Settings, starts_refused: bool) -> Option<u64> { settings.idle_seconds().filter(|_| !starts_refused) }
 
 pub(crate) fn set_ttl(provider: &Client, store: &Store, id: &str, ttl_seconds: Option<u64>, extend_only: bool) -> Result<Sandbox, ProviderError> {
     let changes = UpdateSandbox { ttl_seconds: Some(ttl_seconds.into()), extend_only, ..UpdateSandbox::default() };

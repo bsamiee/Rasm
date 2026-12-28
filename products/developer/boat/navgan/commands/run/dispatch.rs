@@ -49,7 +49,6 @@ struct Watch<'run> {
     launched: &'run mut Option<Instant>,
     connection: &'run Connection<'run>,
     serve: Option<&'run ServeArgs>,
-    probe: &'run ServiceMonitor<'run>,
     seen: Progress,
 }
 
@@ -86,7 +85,6 @@ impl Sink for Watch<'_> {
             Event::Started => {
                 self.launched.get_or_insert_with(|| {
                     let at = Instant::now();
-                    self.probe.arm(self.connection);
                     store
                         .member(key, |member| {
                             member.commands += 1;
@@ -115,14 +113,13 @@ impl Sink for Watch<'_> {
 
 pub(super) fn drive(run: &mut Run<'_>, spec: Option<&Spec>, credentials: &RunCredentials, connection: &mut Connection<'_>) -> Result<Ran, AppError> {
     let interrupts = signals::install()?;
-    let probe = ServiceMonitor::new(&interrupts, run.serve.as_ref());
+    let mut probe = ServiceMonitor::new(&interrupts, run.serve.as_ref(), connection);
     run.lapped(|phases| &mut phases.load);
     let pool = connection.pool;
     let snapshot = pool.workspace.snapshot()?;
     run.lapped(|phases| &mut phases.snapshot);
     run.record.tree = Some(snapshot.tree);
-    let attempt = |active: &mut Run<'_>, held: &Connection<'_>| dispatch(active, &snapshot, spec, credentials, held, &probe);
-    let (mirrored, seen) = attempt(run, connection)?;
+    let (mirrored, seen) = dispatch(run, &snapshot, spec, credentials, connection, &probe)?;
     let lost = matches!((&mirrored.end, run.launched, mirrored.cancelled, interrupts.exit_status()), (RunEnd::Lost { status: Some(255) }, None, false, None));
     let repaired = lost && connection.taken.target.repair_master();
     let reconnect = lost && !repaired && connection.start.is_none();
@@ -140,13 +137,14 @@ pub(super) fn drive(run: &mut Run<'_>, spec: Option<&Spec>, credentials: &RunCre
     (reconnect || outdated)
         .then(|| {
             connection.again()?;
+            probe.stopped.clone_from(&connection.stopped);
             run.base_warning = member_warning(&connection.taken.member, connection.pool.store.load()?.base_chosen.as_deref());
             run.lapped(|phases| &mut phases.connect);
             Ok::<(), AppError>(())
         })
         .transpose()?;
     let retried = repaired || reconnect;
-    let (mirrored, seen) = (retried || outdated).then(|| attempt(run, connection)).transpose()?.unwrap_or((mirrored, seen));
+    let (mirrored, seen) = (retried || outdated).then(|| dispatch(run, &snapshot, spec, credentials, connection, &probe)).transpose()?.unwrap_or((mirrored, seen));
     let Taken { target, member, .. } = &connection.taken;
     let end = match mirrored.end {
         RunEnd::Done(finished) => Ok(Some(finished)),
@@ -208,7 +206,7 @@ fn dispatch(
     let mode = serve.map_or(RunMode::Run { reconnect: Some(Reconnect { repair: &repair, window: RECONNECT_FOR }) }, RunMode::Serve);
     let call = &run.record.execution.call;
     let input = RunInput { nonce, caller: &run.record.caller, command: &call.command, credentials, workspace: call.workspace.as_deref(), mode };
-    let mut watch = Watch { stream: &mut run.stream, launched: &mut run.launched, connection, serve, probe, seen: Progress::default() };
+    let mut watch = Watch { stream: &mut run.stream, launched: &mut run.launched, connection, serve, seen: Progress::default() };
     let mirrored = sync::run_command(&connection.pool.host(target, member, spec), &request, &input, &mut watch, probe);
     let mut seen = watch.seen;
     seen.listening.iter().for_each(|&port| forward(target, ForwardAction::Cancel, port).unwrap_or_else(|error| run.stream.note(format_args!("could not close the forward: {error}"))));

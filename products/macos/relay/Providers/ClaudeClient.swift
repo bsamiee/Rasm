@@ -278,9 +278,15 @@ actor ClaudeClient: ProviderClient {
     }
 
     private func readUsage(of account: Account, in store: LoginStore) async throws(AccountError) -> (AccountIdentity, AccountUsage) {
-        let held = try await identified(store).login(of: account, in: store)
+        let (entry, reading) = try await identified(store)
+        let held = try entry.login(of: account, in: store)
         do throws(AccountError) {
-            let usage = try await report(from: store, holding: held.token).usage(observedAt: .now, signInExpiresAt: held.token.loginEnds)
+            let result =
+                switch reading {
+                case let reading?: reading
+                case nil: try await report(from: store, holding: held.token)
+                }
+            let usage = try result.usage(observedAt: .now, signInExpiresAt: held.token.loginEnds)
             switch try credentials(in: store).identity() {
             case let current? where current.isSameAccount(as: account.identity): return (held.identity, usage)
             case .some, nil: throw AccountError.activeAccountChanged(.claude)
@@ -297,13 +303,13 @@ actor ClaudeClient: ProviderClient {
         try await children.withLock { () async throws(AccountError) in try await stores.async.forEach { store async throws(AccountError) in _ = try await identified(store) } }
     }
 
-    private func identified(_ store: LoginStore) async throws(AccountError) -> StoredLogin<ClaudeCredential> {
+    private func identified(_ store: LoginStore) async throws(AccountError) -> (StoredLogin<ClaudeCredential>, ClaudeUsageReport?) {
         let current = try await stored(in: store)
         switch current {
-        case .held, .ended: return current
+        case .held, .ended: return (current, nil)
         case .unidentified:
-            _ = try await report(from: store, holding: nil)
-            return try await stored(in: store)
+            let reading = try await report(from: store, holding: nil)
+            return (try await stored(in: store), reading)
         }
     }
 

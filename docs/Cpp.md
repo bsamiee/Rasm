@@ -22,7 +22,7 @@ Files of the C++ workspace, each the one place to edit what it owns:
 |  [12]   | `.config/metal-textures/`                          | Clang module that precompiles common Metal texture specializations               |
 |  [13]   | `.config/cmake/digest.cmake`                       | Interface and shader digests                                                     |
 |  [14]   | `.config/cmake/Find<package>.cmake`                | Imported targets of `rhino_sdk_cpp` and `compiler-rt` and their components       |
-|  [15]   | `assets/sdks/rhino/rhino/cpp/`                     | Reference Windows libraries, Mac link stubs, and Xcode settings                  |
+|  [15]   | `assets/sdks/rhino/cpp/`                           | McNeel SDK, Mac link stubs, Xcode settings, scripts and samples                  |
 |  [16]   | `libs/cpp/<package path>/CMakeLists.txt`           | Project, targets, and links of one package                                       |
 |  [17]   | `libs/cpp/<package path>/module.modulemap`         | Clang module of one package and the headers it leaves out                        |
 |  [18]   | `libs/cpp/data/parameters/listing/`               | Listings and preset constants from package headers and JSON                      |

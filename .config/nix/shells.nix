@@ -274,24 +274,28 @@
 
         # --- [PYTHON]
 
-        python-tools = {
-          requires = [
-            "native-build"
-            "fonts"
-          ];
-          packages = [
-            pkgs.local.blender-ext
-            pkgs.local.ruff
-            pkgs.local.ty
-          ]
-          ++ lib.optionals (isLinux && isx86_64) [
-            pkgs.local.blender-daily-linux
-            pkgs.weston
-          ];
-          variables = lib.optionalAttrs (isLinux && isx86_64) {
-            BLENDER_BIN = lib.getExe pkgs.local.blender-daily-linux;
+        python-tools =
+          let
+            inherit (pkgs.local) blender-daily blender-ext;
+            bundled = lib.meta.availableOn pkgs.stdenv.hostPlatform blender-daily;
+          in
+          {
+            requires = [
+              "native-build"
+              "fonts"
+            ];
+            packages = [
+              blender-ext
+              pkgs.local.ruff
+              pkgs.local.ty
+            ]
+            ++ lib.optional bundled blender-daily
+            ++ lib.optional (isLinux && isx86_64) pkgs.weston;
+            variables = {
+              BLENDER_BUILD_HASH = blender-ext.buildHash;
+            }
+            // lib.optionalAttrs bundled { BLENDER_BIN = lib.getExe blender-daily; };
           };
-        };
 
         python = {
           requires = [ "python-tools" ];

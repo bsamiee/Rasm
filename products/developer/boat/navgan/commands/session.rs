@@ -3,9 +3,12 @@ use core::mem::DropGuard;
 use core::time::Duration;
 use std::io::{self, Write as _};
 
+use rasm_boat::SandboxState;
 use rasm_worktrees::Snapshot;
+use tokio::sync::watch;
+use tokio_util::task::AbortOnDropHandle;
 
-use super::CommandError;
+use super::{CommandError, serve};
 use crate::errors::{AppError, Failure};
 use crate::pool::{Pool, PoolError, Taken, Want, lease};
 use crate::runner::Spec;
@@ -24,6 +27,8 @@ pub(super) struct Connection<'context> {
     want: Want,
     lease: Lease,
     pub(super) taken: Taken,
+    pub(super) stopped: watch::Receiver<Option<(String, SandboxState)>>,
+    polling: AbortOnDropHandle<()>,
     pub(super) start: Option<Start>,
 }
 
@@ -32,7 +37,9 @@ impl<'context> Connection<'context> {
         let opened = system::now_ms();
         let taken = pool.acquire(&want, Some(&lease))?;
         let start = taken.member.start.as_ref().filter(|start| start.at + start.starting_ms + start.connecting_ms >= opened).cloned();
-        let held = DropGuard::new(Self { pool, want, lease, taken, start }, |connection| connection.finish(|_| {}));
+        let (sender, stopped) = watch::channel(None);
+        let polling = serve::monitor(pool, taken.target.alias(), taken.member.role, sender);
+        let held = DropGuard::new(Self { pool, want, lease, taken, stopped, polling, start }, |connection| connection.finish(|_| {}));
         let Taken { member, target, .. } = &held.taken;
         let orphans = lease::cancel_orphaned_runs(&pool.store, member, &pool.host(target, member, None))?;
         (orphans > 0).then(|| output::note(format_args!("cancelled a run on {} whose client was gone", member.name)));
@@ -49,6 +56,8 @@ impl<'context> Connection<'context> {
         self.taken =
             Taken { acquired: self.taken.acquired, warm: self.taken.warm, waited: self.taken.waited + next.taken.waited, connected: self.taken.connected + next.taken.connected, ..next.taken };
         self.start = next.start.or(self.start.take());
+        self.stopped = next.stopped;
+        self.polling = next.polling;
         Ok(())
     }
 
@@ -57,6 +66,7 @@ impl<'context> Connection<'context> {
     }
 
     pub(super) fn finish(mut self, change: impl FnOnce(&mut Member)) {
+        drop(self.polling);
         self.taken.renewed();
         let changed = |member: &mut Member| {
             change(member);

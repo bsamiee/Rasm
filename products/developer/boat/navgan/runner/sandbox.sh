@@ -535,12 +535,6 @@ run_setup() {
     with_steps setup setup_step "${setup[@]}" && { restoring || stamp "${stamped_steps}" "${steps}"; }
 }
 
-hash_pathspec() {
-    local matched
-    staged ls-files -z --format='./%(path)' -- "$1" 2>/dev/null | mapfile -d '' matched || matched=()
-    sha256sum --zero -- "${matched[@]:-${1/#-/./-}}" 2>&1 || :
-}
-
 ensure_key() {
     local files=() probe=key:ensure.${step[name]}
     REPLY=${probed[${probe}]-}
@@ -549,7 +543,10 @@ ensure_key() {
         REPLY=${step[digest]}; return
     }
     eval "files=(${step[keys]})" || return
-    { printf '%s\0' "${step[digest]}" ${step[checkout]:+"${workspace}"} && each hash_pathspec "${files[@]}"; } | sha256sum | read -r REPLY
+    {
+        printf '%s\0' "${step[digest]}" ${step[checkout]:+"${workspace}"} || return
+        ((${#files[@]} == 0)) || staged ls-files --stage -z -- "${files[@]}"
+    } | sha256sum | read -r REPLY
 }
 
 schedule_probe() {
@@ -624,6 +621,7 @@ timed() {
 
 visit_step() {
     local -A step="($1)"
+    cd -P -- "${repo}" || return
     case ${section} in
         probe)
             "${visit}"

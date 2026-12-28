@@ -232,7 +232,7 @@ impl Acquisition<'_, '_> {
         let pool = self.pool;
         let target = transport::sandbox(pool.paths, id);
         let now = system::now_ms();
-        let idle_seconds = lease::idle_ttl(&pool.project.settings, pool.store.load()?.has_no_start(now));
+        let idle_seconds = pool.project.settings.idle_seconds();
         let remaining = member.auto_stop.map(|stop| stop.at_ms.saturating_sub(now));
         let renewal = idle_seconds
             .map_or(remaining.is_some(), |seconds| remaining.is_none_or(|left| left < millis(Duration::from_secs(seconds) / 2)))

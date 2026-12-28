@@ -71,6 +71,7 @@ internal import Observation
     func confirmUsage(_ isCurrent: Bool) { usageIsStale = usageIsStale || !isCurrent }
 
     func recordSignIn() {
+        (lastFailure, switchFailure, usageReadAt) = (nil, nil, nil)
         usage?.signInExpiresAt = nil
         usageIsStale = true
     }

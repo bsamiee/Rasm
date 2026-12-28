@@ -7,7 +7,7 @@ use rasm_worktrees::Snapshot;
 use uuid::Uuid;
 
 use crate::base::{self, BaseRecord, Recipe};
-use crate::commands::CommandError;
+use crate::commands::{CommandError, serve};
 use crate::errors::AppError;
 use crate::pool::{Pool, Provisioned, wait};
 use crate::provider::upload_timeout;
@@ -28,7 +28,9 @@ const SAVE_LIMIT: Duration = Duration::from_hours(1);
 pub(super) fn build(pool: &Pool<'_>, interrupts: &Interrupts, recipe: Recipe) -> Result<BaseRecord, AppError> {
     output::note(format_args!("building the base of {} from {}", pool.project.name, recipe.head));
     let up = pool.builder(&Lease::new(LeaseKind::Session, "base build"))?;
+    let polling = serve::monitor(pool, up.target.alias(), up.member.role, tokio::sync::watch::Sender::new(None));
     let built = prepare(pool, &up, recipe.head, interrupts).and_then(|sync| saved(pool, &up, sync, recipe, interrupts));
+    drop(polling);
     let cleaned = pool.release().and_then(|()| pool.discard(&up.member, Removal::Builder));
     built.and_then(|record| cleaned.map(|_| record).map_err(AppError::from))
 }
