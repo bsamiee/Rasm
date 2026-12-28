@@ -8,7 +8,7 @@ from typing import Final, override
 import bpy
 from expression import Error, NOTHING, Option
 
-from rasm.addons.registration.classes import registered
+from rasm.addons.registration.classes import registered_class
 from rasm.addons.settings.definitions import property_definitions
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.conditions import Condition
@@ -31,7 +31,7 @@ from rasm.materials.designs.nodes import (
     TREE,
 )
 from rasm.materials.designs.trees import DesignTree
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.textures.materials.listing import Listing
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -77,7 +77,7 @@ class _Offer:
                 setattr(bpy.types.Material, ATTRIBUTE, bpy.props.PointerProperty(type=self.classes[-1], override={"LIBRARY_OVERRIDABLE"}))
                 stack.callback(delattr, bpy.types.Material, ATTRIBUTE)
 
-            entered = stack.enter_context(registered(*self.classes)).bind(lambda _: bpy_call(ATTRIBUTE, attached, None))
+            entered = completed(registered_class(stack, kind) for kind in self.classes).bind(lambda _: bpy_call(ATTRIBUTE, attached, None))
             if entered.is_ok():
                 self._held.push(stack.pop_all())
             return entered

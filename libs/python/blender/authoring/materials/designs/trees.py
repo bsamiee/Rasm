@@ -752,7 +752,7 @@ def _settings(design: Design, step: Step, live: StageNode | None, supplied: _Sou
         for answer in (stated(document, path),)
         if isinstance(answer, Mapping | list) and not (path in held.controls and isinstance(answer, list))
     }
-    usual = held.usual({path: entry.base for path, entry in step.entries.items() if entry.base})
+    usual = held.usual({path: entry.base for path, entry in step.entries.items() if entry.base is not None})
 
     def value(path: str, standard: Value, /) -> Value:
         """Number, lanes or name a control holds, one number standing for all of its lanes."""
