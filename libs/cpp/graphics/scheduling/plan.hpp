@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/shading/fields/chain.h"
 #include "plan.h"
 
 #pragma clang assume_nonnull begin
@@ -628,6 +629,28 @@ template <typename Result>
 concept Written_result = requires(const Result& made, std::span<std::byte> room) {
     { made->write(room) } -> std::same_as<std::size_t>;
     { made.error() } -> std::same_as<const scheduling_refusal&>;
+};
+
+struct Field_chain {
+    std::vector<std::byte> bytes;
+    std::uint32_t pictures;
+
+    static auto of(const void* _Nullable fields) -> Field_chain {
+        const auto stated = [fields](std::size_t length) { return listed(static_cast<const std::byte*>(fields), length); };
+        field_chain_header header{};
+        std::ranges::copy(stated(sizeof(header)), std::as_writable_bytes(std::span{&header, 1UZ}).begin());
+        std::vector<std::byte> bytes(std::from_range, stated(header.bytes));
+        bytes.resize(std::max(bytes.size(), sizeof(header)) + header.pictures * sizeof(std::uint64_t));
+        return {.bytes = std::move(bytes), .pictures = header.pictures};
+    }
+
+    auto handles(Plan& plan, std::uint32_t first_role, std::size_t record, std::size_t start = 0UZ) const -> std::vector<Handle> {
+        const auto table = start + bytes.size() - pictures * sizeof(std::uint64_t);
+        const auto bound = [&](std::uint32_t slot) {
+            return Handle{.record = record, .offset = table + slot * sizeof(std::uint64_t), .texture = plan.supplied(first_role + slot, plane(scheduling_format_any, 0U, 0U))};
+        };
+        return std::views::indices(pictures) | std::views::transform(bound) | std::ranges::to<std::vector>();
+    }
 };
 
 template <std::invocable Operation>

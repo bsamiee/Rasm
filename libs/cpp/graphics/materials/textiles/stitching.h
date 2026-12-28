@@ -30,7 +30,8 @@ typedef struct material_stitch_lines {
     simd_float2 pitch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between the lines of each direction, 0 for a direction without") USUAL(0.002F, 0.15F);
     simd_float2 direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the lines run in");
     simd_float2 stagger PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Start of each line after the one before, in stitches");
-    simd_uint2 late MEANING("Lines of each direction that start half a stitch late, one bit each, repeated after 32 lines");
+    simd_uint2 late MEANING("Lines of each direction that start half a stitch late, one bit each");
+    simd_uint2 round PARAMETER(parameter_unit_one, 0, 32, "Lines after which that order comes back, 0 where every line starts alike");
 } material_stitch_lines;
 
 typedef struct ROLE(finish, 0.05F) material_stitching {
@@ -65,6 +66,8 @@ typedef struct ROLE(finish, 0.05F) material_stitching {
 
     auto breadth() const -> float;
 
+    auto spacings() const -> metal::array<Pattern_steps, 3>;
+
     auto lined(Pattern_period period) const -> struct Stitch_lines;
 
     template <typename State, typename Step>
@@ -97,12 +100,6 @@ typedef struct ROLE(finish, 0.3F) material_quilting {
 
 #ifdef __METAL_VERSION__
 
-struct Stitch_lines {
-    metal::array<Laid_rows, 2> rows;
-    float2 tile;
-    float2 scale;
-};
-
 struct Stitch_line {
     Dual<2> along;
     Dual<2> across;
@@ -110,7 +107,7 @@ struct Stitch_line {
     float stitch;
     float width;
     float count;
-    int2 row;
+    int2 row MEANING("Round of lines it belongs to, then its number, the same in every tile");
     uint way;
     uint key;
 
@@ -119,6 +116,21 @@ struct Stitch_line {
     auto within(const float reach) const -> Dual<2> { return count > 0.0F ? smoothstep(-reach, 0.0F, along) * smoothstep(-reach, 0.0F, run() - along) : Dual<2>(1.0F); }
 
     auto center(const float2 point, const float number) const -> float2 { return point + heading * ((number + 0.5F) * stitch - along.value) - float2(-heading.y, heading.x) * across.value; }
+};
+
+struct Stitch_lines {
+    metal::array<Laid_rows, 2> rows;
+    float2 tile;
+    float2 scale;
+
+    auto key(const Stitch_line line, const float number, const uint seed) const -> uint4 {
+        const auto sown = [&] {
+            const thread Laid_rows& laid = rows[line.way];
+            const int2 site = laid.repeat.wrapped(int2(int(number), line.row.x));
+            return pcg(uint4(as_type<uint2>(int2(site.x, line.row.y + (site.y - line.row.x) * int(laid.cycle))), seed, line.way));
+        };
+        return line.way < 2U ? sown() : pcg(uint4(line.key, uint(number), seed, 2U));
+    }
 };
 
 struct Drawn_cloth {
@@ -166,10 +178,24 @@ inline auto material_stitching::breadth() const -> float {
     return spread() * (path.waypoints.count > 1U ? metal::max(size.y, widest()) : size.y);
 }
 
+inline auto material_stitching::spacings() const -> metal::array<Pattern_steps, 3> {
+    const auto sown = [&](const uint way) {
+        const float2 next = float2(lines.stagger[way] * size.x, lines.pitch[way]) * float(metal::max(lines.round[way], 1U));
+        return lines.pitch[way] > 0.0F ? Pattern_steps{float2(size.x, 0.0F), next, lines.direction[way]} : Pattern_steps{};
+    };
+    const bool drawn_over = path.waypoints.count > 0U;
+    return {{sown(0U), sown(1U), drawn_over ? Pattern_steps{float2(path.period.x, 0.0F), float2(0.0F, path.period.y), 0.0F} : Pattern_steps{}}};
+}
+
 inline auto material_stitching::lined(const Pattern_period period) const -> Stitch_lines {
     const auto rowed = [&](const uint way) {
         const bool laid = lines.pitch[way] > 0.0F;
-        return Laid_rows::fitted(lines.direction[way], metal::max(size.x, FLT_EPSILON), laid ? lines.pitch[way] : 1.0F, laid ? period : Pattern_period{}, lines.stagger[way] * size.x);
+        return Laid_rows::fitted(lines.direction[way],
+            metal::max(size.x, FLT_EPSILON),
+            laid ? lines.pitch[way] : 1.0F,
+            laid ? period : Pattern_period{},
+            lines.stagger[way] * size.x,
+            float(metal::max(lines.round[way], 1U)));
     };
     const float2 stated(path.period);
     const float2 tile = Lattice_repeat::fitted(period, stated).pitch;
@@ -185,11 +211,14 @@ inline auto material_stitching::visited(const Dual_vector<2, 2> at, const Stitch
         const auto met = [&] {
             const thread Laid_rows& rows = laid.rows[way];
             const float number = metal::rint(metal::dot(point, rows.axes[1]) / rows.pitch) + float(index % beside) - 1.0F;
-            const int2 site = rows.repeat.wrapped(int2(0, int(number)));
-            const float late = 0.5F * float((lines.late[way] >> (as_type<uint>(int(number)) & 31U)) & 1U);
+            const float round = metal::floor(number / rows.cycle);
+            const uint place = uint(number - round * rows.cycle);
+            const int2 site = rows.repeat.wrapped(int2(0, int(round)));
+            const float late = 0.5F * float((lines.late[way] >> place) & uint(lines.round[way] > 0U));
             const Dual<2> across = dot(at, rows.axes[1]) - number * rows.pitch;
             const Dual<2> along = dot(at, rows.axes[0]) + (float(site.x) - late) * rows.step - number * rows.slide;
-            return metal::abs(across.value) < reach ? step(held, Stitch_line{along, across, rows.axes[0], rows.step, size.y, 0.0F, site, way, 0U}) : held;
+            return metal::abs(across.value) < reach ? step(held, Stitch_line{along, across, rows.axes[0], rows.step, size.y, 0.0F, int2(site.y, site.y * int(rows.cycle) + int(place)), way, 0U})
+                                                    : held;
         };
         return lines.pitch[way] > 0.0F ? met() : held;
     };
@@ -353,8 +382,7 @@ inline auto material_stitching::threaded(const Surface_state ground) const -> Su
             const auto stitched = [&](const uint index, const Cloth_sample stack) {
                 const float number = first + float(index);
                 const auto formed = [&] {
-                    const uint4 key =
-                        line.way < 2U ? pcg(uint4(as_type<uint2>(set.rows[line.way].repeat.wrapped(int2(int(number), line.row.y))), seed, line.way)) : pcg(uint4(line.key, uint(number), seed, 2U));
+                    const uint4 key = set.key(line, number, seed);
                     const float2 middle = line.center(point, number);
                     const metal::float2x2 sides(line.heading * line.stitch, float2(-line.heading.y, line.heading.x) * metal::max(line.width, thickness));
                     const float2 stray = unevenness * line.stitch * normal_quantile(unit_draws(key).xy);

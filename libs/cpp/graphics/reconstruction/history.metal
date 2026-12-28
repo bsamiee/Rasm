@@ -178,7 +178,8 @@ static inline auto reflectance(const float4 scattered, const float4 mirrored) ->
     const float2 window_point = seen.point / extent_of(before.camera.lens);
     const float4 profile(now.reach, now.growth, before.reach, before.growth);
     const bool retained = settings.accumulation.half_life > 0.0F && !metal::is_null_texture(mean) && !metal::is_null_texture(state) && metal::all(extent(mean) == extent(state));
-    const bool inside = retained && present(profile) && metal::all(profile > 0.0F) && seen.depth > 0.0F && share > 0.0F && share <= 1.0F && metal::all(window_point >= 0.0F && window_point < 1.0F);
+    const bool inside =
+        retained && present(profile) && metal::all(profile > 0.0F) && seen.depth > 0.0F && share > 0.0F && share < 1.0F + 0.5F / size.z && metal::all(window_point >= 0.0F && window_point < 1.0F);
     const auto held = [&] {
         const float3 texel = 1.0F / float3(extent(mean));
         const float3 place(window_point, shading::step_edge(share, 1.0F / before.growth) - 0.5F * texel.z);

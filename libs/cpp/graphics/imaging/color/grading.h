@@ -528,7 +528,7 @@ inline auto dyed(const float3 rgb, const float density) -> float3 {
 
 [[gnu::always_inline]] inline auto selective_grade_applied(const float4 color, const Step_site site, const Imaging_selective_grade grade, const Step_records records) -> float4 {
     const auto picked = [&]() __attribute__((always_inline)) {
-        const Field_textures textures{chain_pictures(records.first), grade.canvas.lengths(site.extent)};
+        const Field_textures textures = Field_textures::behind(records.first, grade.canvas.lengths(site.extent));
         return selected(records.first, grade.canvas.site(site.point, site.extent), Selection_host{textures, associated(color)});
     };
     return selective_graded(color, grade, grade.fields != 0U ? picked() : 1.0F);

@@ -36,7 +36,9 @@ inline constexpr simulation_fuel gas{
     .soot_yield = 0.0F,
     .soot_growth = 0.0F,
     .soot_burning = 0.0F,
-    .gas_absorption = 0.0F
+    .gas_absorption = 0.0F,
+    .mixing = 0.0F,
+    .weight = 0.0F
 };
 inline constexpr simulation_air air{.temperature = 293.0F, .density = 1.2F, .oxygen = 0.232F, .expansion = 0.0F};
 
@@ -69,7 +71,7 @@ struct Library {
         return checked(gpu.texture(MTLSizeMake(width, height, 1U), format, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, texels));
     }
 
-    auto read(id<MTLTexture> source) const -> std::vector<std::array<float, 4>> {
+    auto read(id<MTLTexture> source, NSUInteger slice = 0U) const -> std::vector<std::array<float, 4>> {
         const MTLSize size{.width = source.width, .height = source.height, .depth = source.depth};
         const auto lanes = source.pixelFormat == MTLPixelFormatRGBA16Float ? 4UZ : source.pixelFormat == MTLPixelFormatRG16Float ? 2UZ : 0UZ;
         REQUIRE(lanes > 0U);
@@ -78,7 +80,7 @@ struct Library {
         const id<MTLCommandBuffer> commands = [[gpu.device() newCommandQueue] commandBuffer];
         const id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
         [encoder copyFromTexture:source
-                         sourceSlice:0U
+                         sourceSlice:slice
                          sourceLevel:0U
                         sourceOrigin:MTLOriginMake(0U, 0U, 0U)
                           sourceSize:size

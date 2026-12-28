@@ -17,6 +17,8 @@
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 
+#include "graphics/reconstruction/accumulation.h"
+#include "graphics/reconstruction/history.h"
 #include "graphics/scheduling/plan.h"
 #endif
 
@@ -31,6 +33,7 @@ enum {
     effect_volume_most_shades = 8,
     effect_volume_most_cells = 64,
     effect_volume_most_noise_cells = 256,
+    effect_volume_most_layers = 8,
     effect_volume_most_slices = 256,
     effect_volume_most_shadow_samples = 128
 };
@@ -51,6 +54,9 @@ typedef enum effect_volume_role : uint32_t {
     effect_volume_role_froxel_light MEANING("Light from the eye to the far face of each slice, as Froxels reads it"),
     effect_volume_role_froxel_transmission MEANING("Share that passes up to there, as Froxels reads it"),
     effect_volume_role_froxel_fluence MEANING("Light that arrives from all sides at the far face of each slice, and the share of the first distant lamp in alpha, as Froxel_light reads it"),
+    effect_volume_role_froxel_light_state MEANING("Samples, drift and deviation of that light over the frames"),
+    effect_volume_role_froxel_transmission_state,
+    effect_volume_role_froxel_fluence_state,
     effect_volume_role_glow MEANING("Light of each fire by temperature, a row for each effect_fire_row and volume"),
     effect_volume_role_grid MEANING("Volumes the caller gives, one role for each number a field names from here on"),
     effect_volume_role_lamp MEANING("Pictures and profiles of the lamps and pictures of the masks, one role for each number a lamp or a mask names from here on") = effect_volume_role_grid
@@ -86,6 +92,10 @@ typedef struct effect_volume {
     float stretch PARAMETER(parameter_unit_one, 1.0F, 64.0F, "Length of a strand over its width, 1 for round billows") USUAL(1.0F, 20.0F) SUBJECT(variation);
     float calm PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Height above the base over which the variation grows from none, as a bank of fog lies even under its wisps. 0 for the same everywhere")
         SUBJECT(variation);
+    float sheet PARAMETER(
+        parameter_unit_meter, 0.0F, INFINITY, "Thickness of the thin sheets its matter folds into, as smoke from a wick does. A sheet draws a bright line where it turns edge-on. 0 for billows")
+        USUAL(0.0F, 0.01F) SUBJECT(variation);
+    uint32_t layers PARAMETER(parameter_unit_one, 1, effect_volume_most_layers, "Sheets that lie side by side across one swing of the noise") USUAL(1, 6) SUBJECT(variation);
     metal_seed_parameters seed SUBJECT(variation);
     uint32_t noise_cells PARAMETER(parameter_unit_one, 1, effect_volume_most_noise_cells, "Cells along the longest side that hold the noise") USUAL(64, 256) SUBJECT(quality);
     metal_medium_parameters medium SUBJECT(light);
@@ -143,10 +153,10 @@ typedef struct effect_volume_view {
     uint32_t frame MEANING("Number that moves every sample, so frames average");
 } effect_volume_view;
 
-static_assert(sizeof(effect_volume_role) == 4U && sizeof(effect_volume_form) == 4U && effect_volume_role_shade + effect_volume_most_shades <= 64);
-static_assert(sizeof(effect_volume) == 952U && alignof(effect_volume) == 8U);
-static_assert(__builtin_offsetof(effect_volume, form) == 448U && __builtin_offsetof(effect_volume, noise) == 512U && __builtin_offsetof(effect_volume, medium) == 704U
-              && __builtin_offsetof(effect_volume, flame) == 844U);
+static_assert(sizeof(effect_volume_role) == 4U && sizeof(effect_volume_form) == 4U && +effect_volume_role_shade + +effect_volume_most_shades <= 64);
+static_assert(sizeof(effect_volume) == 960U && alignof(effect_volume) == 8U);
+static_assert(__builtin_offsetof(effect_volume, form) == 448U && __builtin_offsetof(effect_volume, noise) == 512U && __builtin_offsetof(effect_volume, medium) == 712U
+              && __builtin_offsetof(effect_volume, flame) == 852U);
 static_assert(sizeof(effect_volume_mask) == 56U && alignof(effect_volume_mask) == 8U && __builtin_offsetof(effect_volume_mask, picture) == 48U);
 static_assert(sizeof(effect_volume_lamp) == 296U && alignof(effect_volume_lamp) == 8U && __builtin_offsetof(effect_volume_lamp, view) == 112U);
 static_assert(
@@ -164,6 +174,8 @@ typedef struct effect_volume_scene {
     const effect_volume_mask* _Nullable masks;
     uint32_t lamp_count PARAMETER(parameter_unit_one, 0, effect_volume_most_lamps, "Lamps, the sun among them");
     uint32_t mask_count PARAMETER(parameter_unit_one, 0, effect_volume_most_masks, "Masks, those of one lamp in a row");
+    metal_accumulation accumulation MEANING("How froxels average over the frames of a stream. A half life of 0 draws each frame alone");
+    Froxel_grid previous MEANING("Camera of the frame before, and the reach and growth effect_volume_froxels gave for it");
 } effect_volume_scene;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

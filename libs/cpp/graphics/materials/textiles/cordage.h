@@ -183,7 +183,7 @@ struct Cord_path {
     Dual<2> lift = 0.0F;
     uint key;
     float pitch = 0.0F;
-    Strand_crown crown;
+    Strand_crown crown = {};
     float round MEANING("Meters after which the cord comes back to its start on a tile, 0 for never") = 0.0F;
 };
 

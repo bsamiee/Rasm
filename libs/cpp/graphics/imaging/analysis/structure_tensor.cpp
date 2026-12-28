@@ -21,7 +21,7 @@ using scheduling::within;
 
 auto planned(const Imaging_structure& structure, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto most = double{std::numeric_limits<float>::max()};
-    return within("deviation", double{structure.deviation}, 0.0, most).and_then([&] { return within("faint", double{structure.faint}, 0.0, most); }).transform([&] {
+    return within("deviation", structure.deviation, 0.0, most).and_then([&] { return within("faint", structure.faint, 0.0, most); }).transform([&] {
         Plan plan{request, imaging_structure_role_form};
         const auto supplied = [&](Imaging_structure_role role) { return plan.supplied(role, plane(scheduling_format_any, request.width, request.height)); };
         static_cast<void>(form(plan,

@@ -47,7 +47,26 @@
             "seed": 52
         }
     },
-    "material_scrim": { "tape_gauze": { "pitch": [0.0013, 0.0032], "width": 0.3, "relief": 3e-5, "crossing": 0.3 }, "tarpaulin_weave": { "source": "10 by 10 tapes per inch, mipaindustries.com. Breadth of a tape assumed", "pitch": [0.00254, 0.00254], "width": 0.92, "relief": 6e-5, "crossing": 0.6 } },
+    "material_interlacing": {
+        "tape_gauze": {
+            "source": "Count, width and thickness of the threads assumed",
+            "ways": [
+                { "name": "warp", "width": 0.00096, "thickness": 8e-5, "pitch": 0.0032, "crimp": 0.5 },
+                { "name": "weft", "width": 0.00039, "thickness": 8e-5, "pitch": 0.0013, "direction": 1.5708, "crimp": 0.5 }
+            ],
+            "crossings": [{ "first": "warp", "second": "weft", "over": 1, "under": 1, "step": 1 }],
+            "seed": 41
+        },
+        "tarpaulin_weave": {
+            "source": "10 by 10 tapes per inch, mipaindustries.com. Breadth and thickness of a tape assumed",
+            "ways": [
+                { "name": "warp", "width": 0.00234, "thickness": 4e-5, "pitch": 0.00254, "crimp": 0.5 },
+                { "name": "weft", "width": 0.00234, "thickness": 4e-5, "pitch": 0.00254, "direction": 1.5708, "crimp": 0.5 }
+            ],
+            "crossings": [{ "first": "warp", "second": "weft", "over": 1, "under": 1, "step": 1 }],
+            "seed": 42
+        }
+    },
     "material_sheeting": {
         "stretch_wrap": {
             "source": "20.3 um drawn to 11.7 um at 200 %, udpackaging.com",
@@ -117,6 +136,7 @@
             "body": "silver_tape",
             "strip": { "place": [0.05, 0.05], "width": 0.048, "length": 0.08, "tear": 0.0006, "raggedness": 0.5, "fray": 0.004 },
             "scrim": "tape_gauze",
+            "print_through": 0.2,
             "thickness": 0.00019,
             "roughness": 0.42,
             "following": 0.35,
@@ -126,7 +146,7 @@
             "raggedness": 0.4,
             "seed": 4
         },
-        "tarpaulin": { "source": "Polyethylene of 200 g/m2 and 0.2 to 0.25 mm, mipaindustries.com. material_tension eyelets hangs it", "body": "blue_tarpaulin", "scrim": "tarpaulin_weave", "folding": "tarpaulin", "thickness": 0.00022, "roughness": 0.33, "pocket": 0.008, "loose": 1, "seed": 5 },
+        "tarpaulin": { "source": "Polyethylene of 200 g/m2 and 0.2 to 0.25 mm, mipaindustries.com. material_tension eyelets hangs it", "body": "blue_tarpaulin", "scrim": "tarpaulin_weave", "print_through": 0.75, "folding": "tarpaulin", "thickness": 0.00022, "roughness": 0.33, "pocket": 0.008, "loose": 1, "seed": 5 },
         "melamine_overlay": { "source": "Overlay of 14 to 50 g/m2, US7964270, in a resin of twice its weight. Press relief and gloss assumed", "body": "melamine_resin", "thickness": 0.0001, "roughness": 0.35, "flattening": 0.65, "following": 1.0, "matting": 0.4, "pocket": 0.008, "seed": 61 },
         "vinyl_wear_layer": { "source": "20 mil of the 8 to 22 sold. Press relief and gloss assumed", "body": "clear_vinyl", "thickness": 0.0005, "roughness": 0.28, "flattening": 0.2, "following": 1.0, "matting": 0.5, "pocket": 0.008, "seed": 62 },
         "wallcovering_vinyl": { "source": "Layer of 0.3 mm, assumed", "body": "cream_vinyl", "pulls": "linen_emboss", "thickness": 0.0003, "roughness": 0.52, "following": 0.15, "pocket": 0.02, "seed": 63 }

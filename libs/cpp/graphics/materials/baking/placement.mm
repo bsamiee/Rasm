@@ -45,8 +45,8 @@ auto integrate_normals(Recorder& recorder, id<MTLTexture> normals, const Relief_
 }
 
 auto leaves_of(const field_tree& tree) -> std::span<const field_tree_leaf> {
-    const auto* const nodes = static_cast<const field_tree_node*>(static_cast<const void*>(&tree + 1));
-    return {static_cast<const field_tree_leaf*>(static_cast<const void*>(nodes + tree.node_count)), tree.leaf_count};
+    const auto* const nodes = static_cast<const field_tree_node*>(__builtin_assume_aligned(&tree + 1, alignof(field_tree_node)));
+    return {static_cast<const field_tree_leaf*>(__builtin_assume_aligned(nodes + tree.node_count, alignof(field_tree_leaf))), tree.leaf_count};
 }
 
 auto map_mask(Recorder& recorder, const material_outline& outline) -> Placement_maps {
@@ -94,7 +94,7 @@ auto Environment::samples() const -> std::array<id<MTLTexture> _Nullable, 10U> {
 
 auto Environment::hold(scheduling::Storing& storing) -> void {
     std::ranges::for_each(data::outcomes::borrowed(outline ? std::exchange(outline->drawing, nullptr) : nullptr), [&](const material_drawing& drawing) {
-        outlines = storing.copy(std::span{static_cast<const std::byte*>(static_cast<const void*>(drawing.tree)), field_outline_tree_size(drawing.tree->leaf_count)});
+        outlines = storing.copy(std::span{static_cast<const std::byte*>(__builtin_assume_aligned(drawing.tree, alignof(field_tree))), field_outline_tree_size(drawing.tree->leaf_count)});
         units = storing.copy(std::span{drawing.units, drawing.unit_count});
     });
 }

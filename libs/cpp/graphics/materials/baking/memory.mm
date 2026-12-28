@@ -40,11 +40,9 @@ auto seconds_of(const Stages& stages, const Memory_plan& plan) -> double {
     std::vector<Step> steps{};
     const auto form = [&](std::size_t surface, const Window& over, std::size_t times) {
         const auto grid = MTLSizeMake(static_cast<std::size_t>(over.size.x), static_cast<std::size_t>(over.size.y) * times, 1U);
-        steps.emplace_back(Pass{.kernel = {.name = "material_placed"}, .grid = grid});
-        steps.append_range(program.upstream[surface] | std::views::transform([&](std::size_t index) {
-            const auto& node = program.surfaces.nodes[index];
-            return Step{Pass{.kernel = stage_kernel(node.stage, !node.made.controls.empty()), .grid = grid, .workload = stages.workloads[index]}};
-        }));
+        const auto dispatches = [&](const Forming_step& step) { return stages.dispatches_of(step); };
+        const auto priced = [&](const Dispatch& own) { return Step{Pass{.kernel = own.kernel, .grid = grid, .workload = own.workload}}; };
+        steps.append_range(stages.formings()[surface].steps | std::views::transform(dispatches) | std::views::join | std::views::transform(priced));
     };
     form(program.surfaces.nodes.size(), domain.all(), 1U);
     std::ranges::for_each(surveys.held, [&](const Relief_survey& survey) {
@@ -69,10 +67,9 @@ auto side_for(const Stages& stages, double budget, std::uint32_t reduction) -> s
 
 auto plan_memory(const Stages& stages, double budget) -> Memory_plan {
     const auto& surveys = stages.surveys;
-    const auto& program = *stages.program;
     const auto& domain = stages.recorder.domain;
     const auto locals = [&](Texels size) {
-        return std::ranges::fold_left(surveys.needs_of(program, centered(domain, size), program.surfaces.nodes.size()), Held_bytes{}, [&](Held_bytes held, const auto& entry) {
+        return std::ranges::fold_left(surveys.needs_of(centered(domain, size), stages.formings().size() - 1U), Held_bytes{}, [&](Held_bytes held, const auto& entry) {
             const auto& survey = surveys.held[entry.first];
             return surveys.whole(survey) ? held : held.beside(surveys.bytes_over(survey, surveys.window_over(survey, entry.second)));
         });

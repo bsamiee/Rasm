@@ -35,9 +35,9 @@ auto planned(const Imaging_copy_run& run, const scheduling_request& request) -> 
     return within("copies", copies, 1.0, most_copies)
         .and_then([&] { return within("columns", columns, 1.0, longest_side); })
         .and_then([&] { return within("rows", rows, 1.0, longest_side); })
-        .and_then([&] { return within("machine.texel_size", double{machine.texel_size}, smallest, unbounded); })
-        .and_then([&] { return within("machine.enlargement", double{machine.enlargement}, smallest, unbounded); })
-        .and_then([&] { return within("machine.drum_length", double{machine.drum_length}, machine.scar_spacing > 0.0F ? smallest : 0.0, unbounded); })
+        .and_then([&] { return within("machine.texel_size", machine.texel_size, smallest, unbounded); })
+        .and_then([&] { return within("machine.enlargement", machine.enlargement, smallest, unbounded); })
+        .and_then([&] { return within("machine.drum_length", machine.drum_length, machine.scar_spacing > 0.0F ? smallest : 0.0, unbounded); })
         .transform([&] {
             Plan plan{request, imaging_copy_role_picture};
             const auto original = plan.supplied(imaging_copy_role_original, plane(scheduling_format_any, columns, rows));

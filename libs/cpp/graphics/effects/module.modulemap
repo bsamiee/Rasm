@@ -1,5 +1,6 @@
 module EffectsLayout {
     use ImagingLayout
+    use ReconstructionLayout
     use SchedulingLayout
     use ShadingLayout
     use ViewportLayout

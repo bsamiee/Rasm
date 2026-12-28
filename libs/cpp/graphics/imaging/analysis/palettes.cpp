@@ -39,7 +39,7 @@ auto rows(const imaging_palette& palette, std::uint32_t count) -> scheduling_res
 auto sampled(Plan& plan, Resource quantities, const scheduling_resource& content, std::uint32_t most) -> Samples {
     const auto [width, height, _] = content.extent;
     const auto thinned = [&] {
-        const auto across = std::clamp(static_cast<std::uint32_t>(std::lround(std::sqrt(double{most} * width / height))), 1U, std::min(width, most));
+        const auto across = std::clamp(static_cast<std::uint32_t>(std::lround(std::sqrt(static_cast<double>(most) * width / height))), 1U, std::min(width, most));
         const auto image = plane(scheduling_format_rgba32_float, across, std::clamp(most / across, 1U, height));
         return Samples{.content = image, .picture = plan.run({.function = "imaging_palette_samples"}, image, {.resources = {quantities}})};
     };

@@ -4,12 +4,12 @@
 
 #include "comparison.h"
 #include "design.h"
-#include "layouts/unit_list.h"
 #include "library.h"
 #include "materials.h"
 #include "scene.h"
 #include "search.h"
 #include "spacings.h"
+#include "unit_lists.h"
 
 #ifdef __cplusplus
 extern "C" {

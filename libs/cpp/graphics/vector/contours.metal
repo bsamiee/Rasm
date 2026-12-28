@@ -381,7 +381,7 @@ struct Field_reader {
         });
     };
     static_cast<void>(last < first ? metal::atomic_fetch_or_explicit(&wrapped, 1U, metal::memory_order_relaxed) : 0U);
-    last > first&& firsts[uint(extent.x) * uint(extent.y)] <= view.capacity ? traced() : void();
+    (last > first && firsts[uint(extent.x) * uint(extent.y)] <= view.capacity) ? traced() : void();
 }
 
 [[kernel]] void vector_contour_held(device vector_contour_room& room [[buffer(0)]],
@@ -438,7 +438,7 @@ struct Field_reader {
         points[point + stride - 1U] = turned ? own.start : own.end;
         contour.closed != 0U && along + 1U == contour.curve_count ? void(verbs[verb + 1U] = vector_verb_close) : void();
     };
-    piece < count&& places[piece].contour != vector_none ? written(places[piece]) : void();
+    (piece < count && places[piece].contour != vector_none) ? written(places[piece]) : void();
 }
 
 [[kernel]] void vector_contour_totals(device vector_contour_counts& counts [[buffer(0)]],

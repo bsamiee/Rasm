@@ -20,6 +20,9 @@ MATERIAL_STAGE(material_quilting);
 MATERIAL_STAGE(material_sequins);
 MATERIAL_STAGE(material_stitching);
 
+MATERIAL_SPACINGS(material_cutwork);
 MATERIAL_SPACINGS(material_laid_work);
+MATERIAL_SPACINGS(material_netting);
 MATERIAL_SPACINGS(material_plaiting);
 MATERIAL_SPACINGS(material_sequins);
+MATERIAL_SPACINGS(material_stitching);

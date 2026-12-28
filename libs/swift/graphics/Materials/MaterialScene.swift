@@ -184,8 +184,24 @@ public enum MaterialSurface: Sendable {
         public var slots: [UInt32]?
         public var parts: [UInt32]?
         public var frame: mesh_frame?
+        @Init(.ignore) private var lent: (@Sendable () -> mesh_body)? = nil
+
+        @unsafe public init(lending body: @escaping @Sendable () -> mesh_body, frame: mesh_frame? = nil) {
+            self.init([], triangles: [], frame: frame)
+            unsafe lent = body
+        }
 
         @unsafe fileprivate func record(in arena: Arena) -> mesh_body {
+            switch unsafe lent {
+            case let lent?:
+                var body = unsafe lent()
+                unsafe body.frame = arena.stored(frame) ?? body.frame
+                return unsafe body
+            case nil: return unsafe stated(in: arena)
+            }
+        }
+
+        @unsafe private func stated(in arena: Arena) -> mesh_body {
             unsafe mesh_body(
                 positions: arena.buffer(positions), vertex_count: positions.count, triangles: arena.buffer(triangles), triangle_count: triangles.count / 3,
                 normals: normals.flatMap(arena.buffer), coordinates: coordinates.flatMap(arena.buffer), slots: slots.flatMap(arena.buffer), parts: parts.flatMap(arena.buffer),

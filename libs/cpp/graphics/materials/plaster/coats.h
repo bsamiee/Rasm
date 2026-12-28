@@ -9,6 +9,7 @@
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/shrinkage.h"
+#include "graphics/materials/structure/tool_marks.h"
 #include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 
@@ -100,14 +101,19 @@ struct Plaster_sample {
     const Application_sample hand = tool.laid(stock, 0.0F, tear * peak > 0.0F ? dragged() : Dual<2>(), ground.period, Application_ground::under(ground));
     const Dual<2> ridden = hand.rise + waves(stock, branch(mix.seed, waving));
     const float level = peak - struck;
-    const Dual<2> open = ridden + level - thrown.height;
-    const Dual<2> contact = struck > 0.0F ? shape_coverage(open) : Dual<2>(1.0F);
+    const Dual<2> plane = ridden + level;
+    const Planed_relief cut = Worked_relief{.height = thrown.height}.planed(1.0F, -plane);
+    const Dual<2> contact = struck > 0.0F ? positive_share(cut.above) : Dual<2>(1.0F);
     const Dual<2> closed = hand.closed * contact;
-    const Dual<2> deposit = hand.load * thickness + (struck > 0.0F ? min(thrown.height, ridden + level) - metal::min(level, 0.0F) : thrown.height + ridden);
+    const Dual<2> deposit = hand.load * thickness + (struck > 0.0F ? cut.height - metal::min(level, 0.0F) : thrown.height + ridden);
     const float batch = variety > 0.0F && hand.day != 0U ? lognormal(variety, normal_quantile(unit_draws(hand.day, batches).x)) : 1.0F;
     const auto paste = recolored(thrown.surface, thrown.surface.base.rgb * (batch * (1.0F + (hand.tone - 1.0F) * contact.value)), closed.value);
-    const auto set = thrown.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::pores, &Surface_state::pore_depth, &Surface_state::hardness>(
-        paste, deposit, deposit, thrown.pores * (1.0F - closed), struck > 0.0F ? positive_part(open) : Dual<2>(), thrown.hardness + (1.0F - thrown.hardness) * thrown.hardness * closed);
+    const auto set = thrown.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::pores, &Surface_state::pore_depth, &Surface_state::hardness>(paste,
+        deposit,
+        deposit,
+        thrown.pores * (1.0F - closed),
+        struck > 0.0F ? positive_part(plane - thrown.height) : Dual<2>(),
+        thrown.hardness + (1.0F - thrown.hardness) * thrown.hardness * closed);
     return {set, hand.cover};
 }
 

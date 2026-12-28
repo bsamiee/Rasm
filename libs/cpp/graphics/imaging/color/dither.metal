@@ -164,7 +164,7 @@ template <typename Weight>
                 threadgroup metal::packed_float3& target = carry[slot(local + step - uint2(before, 0U))];
                 target = metal::packed_float3(float3(target) + error * weight(tap));
             };
-            step.x >= first&& step.x < size.x + before - local.x ? spread() : void();
+            (step.x >= first && step.x < size.x + before - local.x) ? spread() : void();
         });
     };
     each(Steps<dither_tile_span + dither_tile_reach*(dither_tile_rows - 1U)>(size.x + lag * (size.y - 1U)), [&](const uint step) {

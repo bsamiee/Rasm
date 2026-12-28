@@ -48,7 +48,7 @@ struct Path_record {
             const auto place = used + bytes.size() <= room.size() ? room.subspan(used, bytes.size()) : std::span<std::byte>{};
             used += bytes.size();
             std::ranges::copy(bytes.first(place.size()), place.begin());
-            return place.empty() ? nullptr : static_cast<const Item*>(static_cast<const void*>(place.data()));
+            return place.empty() ? nullptr : static_cast<const Item*>(__builtin_assume_aligned(place.data(), alignof(Item)));
         };
         const auto* const held_paths = stored(paths);
         const auto* const held_points = stored(points);

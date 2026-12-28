@@ -45,11 +45,11 @@ public:
     auto joined(const Scene& held, const Scene& next) const -> Scene;
 
 private:
+    struct Plan : Planner<simulation_wave_step, simulation_waves_plan> {};
+
     struct Call {
         simulation_wave_step record;
         std::array<scheduling::Bound, simulation_wave_role_openness + 1U> resources{};
-
-        auto operation() -> scheduling::Operation;
     };
 
     Waves(const simulation_domain& domain, MTLSize cells)
@@ -73,8 +73,6 @@ namespace {
 using graphics::scheduling::Cause;
 using graphics::scheduling::Failure;
 using graphics::scheduling::filled;
-using graphics::scheduling::Operation;
-using graphics::scheduling::refused;
 using graphics::scheduling::reported;
 using graphics::scheduling::required;
 using graphics::scheduling::viewed;
@@ -101,9 +99,7 @@ auto Waves::scene(const simulation_wave_scene& stated, double frame) const -> st
         made.needs = {.named = made.bodies.fields, .passing = stated.passing != 0U};
         std::ranges::for_each(std::array{made.forcing, made.speeds, made.raised}, [&](id<MTLTexture> _Nullable held) { made.needs.named.append_range(filled(held)); });
         auto call = called(made, frame);
-        scheduling_refusal refusal{};
-        const bool planned = simulation_waves_plan(&call.record, &call.operation().request, nullptr, 0U, &refusal) > 0U;
-        return planned ? std::expected<Scene, Failure>{std::move(made)} : refused(refusal);
+        return Plan::accepted(call.record, Plan::operation(call.record, call.resources).request).transform([&] { return std::move(made); });
     });
 }
 
@@ -117,14 +113,6 @@ auto Waves::joined(const Scene& held, const Scene& next) const -> Scene {
 }
 
 // --- [STEPS] ---------------------------------------------------------------------------
-
-auto Waves::Call::operation() -> Operation {
-    const auto held = std::ranges::fold_left(std::views::enumerate(resources), std::uint64_t{}, [](std::uint64_t bits, const auto& row) static {
-        const auto& [role, bound] = row;
-        return bits | (bound.resource != nil ? std::uint64_t{1} << role : 0U);
-    });
-    return {.planner = reinterpret_cast<scheduling_planner>(simulation_waves_plan), .record = &record, .request = {.held = held}, .resources = resources};
-}
 
 auto Waves::called(const Scene& scene, double interval) const -> Call {
     Call call{
@@ -159,7 +147,7 @@ auto Waves::solved(Step& step, const Scene& scene, const State& before, double i
             auto call = called(scene, interval);
             call.resources[simulation_wave_role_openness].resource = next.openness;
             call.resources[simulation_wave_role_raised].resource = step.begins ? scene.raised : nil;
-            auto operation = call.operation();
+            auto operation = Plan::operation(call.record, call.resources);
             operation.stream = &next.frames;
             return step.run(std::move(operation), fresh).transform([&] { next.surface = static_cast<id<MTLTexture>>(call.resources[simulation_wave_role_surface].resource); });
         })

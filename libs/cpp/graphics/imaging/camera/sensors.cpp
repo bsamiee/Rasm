@@ -62,7 +62,7 @@ auto planned(const imaging_sensor_capture& stated, const scheduling_request& req
             {.resources = {scene, supplied(imaging_sensor_role_infrared), supplied(imaging_sensor_role_lamp), smear}, .records = {Record{capture}}});
         const auto develop = [&](const scheduling_resource& output) { return plan.run({.function = "imaging_sensor_develop"}, output, {.resources = {raw, scene}, .records = {Record{capture}}}); };
         const auto developed = [&] { return develop(as_role(imaging_sensor_role_developed, plane(scheduling_format_rgba16_float, width, capture.rows))); };
-        width == request.width&& capture.rows == request.height ? develop(picture) : plan.run({.function = "imaging_sensor_resolve"}, picture, {.resources = {developed()}});
+        (width == request.width && capture.rows == request.height) ? develop(picture) : plan.run({.function = "imaging_sensor_resolve"}, picture, {.resources = {developed()}});
         return plan;
     });
 }

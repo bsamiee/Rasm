@@ -80,8 +80,8 @@ auto transformed(Plan& plan, const imaging_diffraction& diffraction, Resource wa
 // --- [PLANS]
 
 auto planned(const imaging_diffraction& diffraction, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    constexpr double least = std::numeric_limits<float>::min();
-    constexpr double most = std::numeric_limits<float>::max();
+    constexpr auto least = std::numeric_limits<float>::min();
+    constexpr auto most = std::numeric_limits<float>::max();
     return within("width", request.width, 1.0, widest_texture)
         .and_then([&] { return within("height", request.height, 1.0, widest_texture); })
         .and_then([&] { return within("radius", diffraction.radius, least, most); })

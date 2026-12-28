@@ -112,9 +112,6 @@ auto specimens() {
             .region = {.origin = origin, .texel = texel, .width = first_square.width, .height = first_square.height, .pace = scheduling_pace_frame}
         };
     };
-    const auto grains = @{@"base" : @"dendritic", @"twinning" : @0.6};
-    const auto alloy = @{@"base" : @"aged_copper", @"grains" : grains};
-    const auto bronze = @{@"base" : @"cast_bronze", @"alloy" : alloy, @"prints" : @"hand"};
     const auto varnish = @"checked_varnish";
     const auto paint = @{@"primer" : varnish, @"color" : varnish, @"clear" : varnish};
     const auto birch = @{@"base" : @"lenticels_birch", @"share" : @0.2};
@@ -123,6 +120,7 @@ auto specimens() {
     const auto grog = @{@"base" : @"grog", @"share" : @0.2};
     const auto pinholes = @{@"base" : @"pinholes", @"share" : @0.15, @"running" : @2};
     const auto body = @{@"grit" : grog, @"sand" : @"pebbles"};
+    const auto grit = @{@"grit" : @"pebbles"};
     const auto cooling = @{@"base" : @"layered_rust", @"climate" : @{@"temperature" : @268.15}};
     constexpr std::array fingertip{0.041F, 0.060F};
     return std::array {
@@ -132,13 +130,14 @@ auto specimens() {
             observe(
                 @{@"stage" : @"material_painted_metal",
                     @"base" : @"peeling_steel",
-                    @"metal" : bronze,
                     @"paint" : paint,
                     @"age" : @0},
                 0x1p-13F,
-                fingertip),
-            observe(@{@"stage" : @"material_painted_metal", @"base" : @"peeling_steel", @"corrosion" : cooling}, 0x1p-9F),
-            observe(@{@"stage" : @"material_painted_metal", @"base" : @"peeling_steel", @"corrosion" : @"bronze_streaks"}, 0x1p-9F),
+                fingertip,
+                "cast_bronze"),
+            observe(@{@"stage" : @"material_painted_metal", @"base" : @"peeling_steel", @"corrosion" : cooling}, 0x1p-9F, {}, "material_alloy/carbon_steel+material_metal_finish/roll_ground"),
+            observe(
+                @{@"stage" : @"material_painted_metal", @"base" : @"peeling_steel", @"corrosion" : @"bronze_streaks"}, 0x1p-9F, {}, "material_alloy/carbon_steel+material_metal_finish/roll_ground"),
             observe(@{@"stage" : @"material_weld", @"base" : @"stick"}, 0x1p-11F), observe(@{@"stage" : @"material_glazing", @"base" : @"fritted_pane"}, 0x1p-10F, {-0.15F, 0.15F}),
             observe(@{@"stage" : @"material_sheeting", @"base" : @"clear_tape"}, 0x1p-10F, {0.04F, 0.04F}),
             observe(@{@"stage" : @"material_composite", @"base" : @"twill_carbon", @"cloth" : @"brocade"}, 0x1p-8F),
@@ -161,6 +160,11 @@ auto specimens() {
                 0x1p-12F,
                 {},
                 "material_units/wall_tile"),
+            observe(
+                @{@"stage" : @"material_rubble",
+                    @"base" : @"sandstone",
+                    @"pointing" : @{@"mortar" : grit}},
+                0x1p-12F),
             observe(
                 @{@"stage" : @"material_zoning",
                     @"base" : @"flowstone",
@@ -564,7 +568,6 @@ TEST_CASE("no command holds the screen, whatever the material, its size or its w
 TEST_CASE("a listing that differs from its shader library opens none", "[refusals][materials]") {
     const auto path = test::metal::companion_library();
     const id<MTLDevice> device = checked(test::metal::default_device());
-    const id<MTL4CommandQueue> queue = checked(test::metal::present([device newMTL4CommandQueue], test::metal::Compute_failure::queue, "Cannot create MTL4CommandQueue"));
     NSData* const beside = [NSData dataWithContentsOfFile:test::metal::ns_string(std::filesystem::path{path}.replace_extension("json").native())];
     REQUIRE(beside != nil);
     const auto opens = [&](std::string_view reason, material_status status, const auto& change) {
@@ -574,7 +577,7 @@ TEST_CASE("a listing that differs from its shader library opens none", "[refusal
         NSData* const stated = [NSJSONSerialization dataWithJSONObject:listing options:0U error:nil];
         const material_shaders shaders{.path = path.c_str(), .listing = static_cast<const char*>(stated.bytes), .listing_size = stated.length};
         material_library* made = nullptr;
-        const auto given = answer([&](const material_error** error) { return material_library_open(materials_interface_digest, (__bridge void*)queue, &shaders, 1U, nullptr, &made, error); });
+        const auto given = answer([&](const material_error** error) { return material_library_open(materials_interface_digest, (__bridge void*)device, &shaders, 1U, nullptr, &made, error); });
         const bool opened = made != nullptr;
         material_library_destroy(made);
         CAPTURE(reason, given.message);
@@ -824,12 +827,12 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
             REQUIRE_FALSE(tried.empty());
             const std::string_view name{stage.name};
             const bool panel = name == "material_panel" || name == "material_composite";
-            const bool joint = name == "material_pointing" || name == "material_bevel";
+            const bool joint = name == "material_pointing" || name == "material_bevel" || name == "material_stone_finish";
             const bool mill = name == "material_mail" || name == "material_profile" || name == "material_mesh";
             const std::string_view support = name == "material_zoning" || name == "material_inclusions" || name == "material_clefts" ? "material_solid/agate"
                                              : joint                                                                                 ? "material_units/wall_tile"
                                              : name == "material_frost_damage"                                                       ? "specimen_ground/soaked"
-                                             : name == "material_dressing"                                                           ? "material_units/ashlar+material_granite/rosa_porrino"
+                                             : name == "material_dressing"                                                           ? "material_concrete_form/steel"
                                              : name == "material_tension"                                                            ? "material_sheeting/stretch_wrap"
                                              : panel                                                                                 ? "material_sawing/panel_edge"
                                                                                                                                      : "";

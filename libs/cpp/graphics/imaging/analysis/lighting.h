@@ -68,7 +68,9 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_light_role : ui
     imaging_light_role_subject MEANING("Share of each pixel that belongs to the subject, in red. Only the subject is read then, and its outline stands in for its shape"),
     imaging_light_role_normals MEANING("Unit vectors of the surfaces"),
     imaging_light_role_depth MEANING("Distance of each pixel, in the coding of the view"),
-    imaging_light_role_present MEANING("Light on the scene as a share of the full light, as relighting estimates it. The way the light comes is read from it then, free of paint"),
+    imaging_light_role_present MEANING(
+        "Light on the scene as a share of the full light, where the caller knows it, as from a render or a lamp taken out of the scene. The way the light comes is read from it then. Leave it out "
+        "where the only source is imaging_present_light, whose estimate flattens the shading the way is read from"),
     imaging_light_role_readings MEANING("Table for imaging_light_read, 7 texels wide and a row for each imaging_light_row"),
     imaging_light_role_facings MEANING(
         "Light on surfaces that face each way: a ball lit as the scene is, 16 texels a side. A facing right by x, up by y and toward the viewer by z lies at (x, y) / (1 + z) from the middle, "

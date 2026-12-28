@@ -20,7 +20,7 @@ static inline auto mapped(const Site at) {
 }
 
 struct Guided_view {
-    Nearby_guided record;
+    Imaging_guided record;
 
     template <typename Layer>
     [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {

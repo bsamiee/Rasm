@@ -214,8 +214,7 @@ inline auto material_beadwork::operator()(const Surface_state held) const -> Sur
     const auto strung = [&](const Sewn_piece below, const Stitch_line line) {
         const float number = metal::floor(line.along.value / line.stitch);
         const auto threaded = [&]() -> Sewn_piece {
-            const uint4 key = line.way < 2U ? pcg(uint4(as_type<uint2>(lines.rows[line.way].repeat.wrapped(int2(int(number), line.row.y))), string.seed, line.way))
-                                            : pcg(uint4(line.key, uint(number), string.seed, 2U));
+            const uint4 key = lines.key(line, number, string.seed);
             const float2 stray = normal_quantile(unit_draws(key).xy);
             const float size = lognormal(size_spread, stray.x);
             const float2 turn = bearing(lean * stray.y);

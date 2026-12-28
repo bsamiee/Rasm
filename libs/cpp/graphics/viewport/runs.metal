@@ -365,7 +365,7 @@ static inline auto station_values(const float distance, const viewport_line_samp
         starting ? started() : void();
         ending ? ended() : void();
     };
-    index < count&& drawn > 0U && events[index + 1U] > before ? written() : void();
+    (index < count && drawn > 0U && events[index + 1U] > before) ? written() : void();
 }
 
 // --- [COUNTS]

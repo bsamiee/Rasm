@@ -245,7 +245,7 @@ inline auto material_poles::spacings() const -> metal::array<Pattern_steps, 1> {
     };
     const Dual<2> crack = jointed && splitting * split > 0.0F ? parted() : Dual<2>();
     const Dual<2> open = share * exposed;
-    const Lumen_sample pore{open + crack * (1.0F - open), cut.depth * exposed / max(cut.share, 1.0F) * (1.0F - crack) + crack * metal::min(4.0F * split, wall)};
+    const Lumen_sample pore = Lumen_sample{open, cut.depth * exposed / max(cut.share, 1.0F)}.crossed({crack, crack * metal::min(4.0F * split, wall)});
     const Dual<2> solid = saturate(mix(ground_density * (1.0F + bundle * fibers.contrast), Dual<2>(strand_density), max(share, covered)) * (1.0F / wall_density));
 
     // --- [COLOR]

@@ -20,12 +20,12 @@ using graphics::materials::answered;
 using graphics::materials::borrowed;
 using graphics::materials::Built;
 using graphics::materials::got;
+using graphics::materials::kernels_of;
 using graphics::materials::Library;
 using graphics::materials::Node;
 using graphics::materials::Picture_slot;
 using graphics::materials::Program;
 using graphics::materials::Refusal;
-using graphics::materials::stage_kernel;
 using graphics::materials::weathering_stage;
 using graphics::scheduling::Cause;
 using graphics::scheduling::contain;
@@ -49,10 +49,7 @@ auto graphics::materials::compile_program(const Library& library, Built made, id
                    ? failure(Cause::unsupported, node.place + " measures the whole surface with one set of process controls. Only burnish follows a field")
                    : std::expected<void, Failure>{};
     };
-    const auto prepare = [&] {
-        return library.queue->prepare(
-            made.nodes | std::views::transform([](const Node& node) static { return stage_kernel(node.stage, !node.made.controls.empty()); }) | std::ranges::to<std::vector>());
-    };
+    const auto prepare = [&] { return library.queue->prepare(kernels_of(library, made.nodes)); };
     return each(std::views::concat(made.nodes, made.fields), supported).and_then(prepare).transform([&] {
         return std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>{new material_program{std::make_shared<const Program>(library, std::move(made), backing)}};
     });

@@ -51,10 +51,11 @@
     "material_matrix": {
         "cast_paste": {
             "base": "cement_paste",
-            "source": "docs/metal/Surfaces.md, Diffuse albedo: construction concrete of ECOSTRESS. studies/evidence/masonry/cement.md, Skin at the form: paste of 0.1 mm over sand. The relief of a torn face is an estimate",
+            "source": "docs/metal/Surfaces.md, Diffuse albedo: construction concrete of ECOSTRESS. studies/evidence/masonry/cement.md, Skin at the form: paste of 0.1 mm over sand. The relief of a torn face and the tone between its crumbs are estimates",
             "skin": "cast",
             "mottle": 0.035,
             "patch": 0.5,
+            "speckle": 0.06,
             "pitch": 0.03,
             "relief": 0.0006,
             "hurst": 0.7,
@@ -82,6 +83,7 @@
         "rich": { "base": "cured", "source": "The lowest ratio of the void series in studies/evidence/masonry/cement.md, Voids: share of the face. How much set is an estimate", "water": 0.4, "hydration": 0.75, "dryness": 0.03 }
     },
     "material_aggregate": {
+        "against_form": { "base": "concrete", "source": "studies/evidence/masonry/cement.md, Skin at the form: 5 mm of mortar behind the paste and the mix of the body from 30 mm on. An exponential rise over 10 mm reaches 0.95 of it there", "packing": { "rolled": { "content": 0.05, "reach": 0.01 } } },
         "washed_stone": {
             "source": "Broken limestone and granite of 16 to 32 mm for a coarse wash. Shares are estimates",
             "packing": {
@@ -140,7 +142,7 @@
             "source": "Gray concrete of 19 mm stone against a smooth face with no joint in it. Time of vibration, stones a tear runs around and their film are estimates",
             "matrix": "cast_paste",
             "cement": "cured",
-            "aggregate": "concrete",
+            "aggregate": "against_form",
             "vibration": 15.0,
             "air": "air_on_steel",
             "voids_spread": 0.6,
@@ -254,7 +256,7 @@
             "matrix": { "base": "cast_paste", "skin": "trowelled", "mottle": 0.07, "patch": 0.9 },
             "cement": { "base": "lean", "water": 0.55, "laitance": 0.12 },
             "air": { "volume": 0.0002 },
-            "aggregate": { "base": "concrete", "packing": { "film": 0.003 } },
+            "aggregate": { "base": "against_form", "packing": { "film": 0.003 } },
             "cracks": { "base": "hairlines", "network": { "spacing": 0.9, "length": 0.9, "aperture": 0.0003, "share": 0.35 } },
             "joints": "slab",
             "seed": 19

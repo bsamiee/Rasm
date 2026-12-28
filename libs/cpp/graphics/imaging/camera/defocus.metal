@@ -278,8 +278,7 @@ static inline auto gather_defocus_layers(const metal::texture2d<float, metal::ac
     metal::texture2d<float, metal::access::read> radii [[texture(2)]],
     metal::texture2d<float, metal::access::sample> shares [[texture(3)]],
     constant imaging_defocus& record [[buffer(0)]],
-    const device uchar* fields [[buffer(1)]],
-    const device Texture_picture* pictures [[buffer(2)]]) {
+    const device uchar* fields [[buffer(1)]]) {
     constexpr metal::sampler linear(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
     const uint2 position = grid_position();
     const float2 at = shading::sample_position(position);
@@ -287,7 +286,7 @@ static inline auto gather_defocus_layers(const metal::texture2d<float, metal::ac
     const imaging_defocus plain = record;
     const auto stated = [&] {
         const Field_site site(Surface_location{float3(at, 0.0F), float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F)}, plain.time, plain.lens.exposure.shutter.seconds);
-        const imaging_defocus here = fields_followed(fields, shared_fields(), site, Field_textures{pictures, extent}, plain);
+        const imaging_defocus here = fields_followed(fields, shared_fields(), site, Field_textures::behind(fields, extent), plain);
         const auto measured = [&] { return lens_blur(here.lens, float2(here.zone), float2(here.strength), inverse_distance(depth.read(position).r), at / extent); };
         return metal::is_null_texture(depth) ? here.radius : measured();
     };

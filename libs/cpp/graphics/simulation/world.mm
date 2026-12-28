@@ -66,6 +66,8 @@ auto Step::run(scheduling::Operation operation, Fresh& fresh) -> std::expected<v
 
 // --- [MEMBERS] -------------------------------------------------------------------------
 
+Member::~Member() = default;
+
 // --- [SCENES]
 
 auto Member::scene_at(std::int64_t frame) const -> std::optional<const Scene_entry&> {
@@ -197,7 +199,7 @@ auto Member::keep() -> std::expected<void, Failure> {
 
 auto World::absorb(std::int64_t target) -> void {
     const auto taken = [&] {
-        const std::scoped_lock held{access_};
+        const std::unique_lock held{access_};
         return std::exchange(pending_, {});
     };
     std::ranges::for_each(taken(), [&](const std::function<void(std::int64_t)>& work) { work(target); });
@@ -218,7 +220,7 @@ auto World::changed(std::uint64_t order, std::int64_t frame) -> void {
 }
 
 auto World::prune() -> void {
-    const std::scoped_lock held{access_};
+    const std::unique_lock held{access_};
     const auto remove = [&](const std::set<std::uint64_t>& released) {
         const auto owned = [&](std::uint64_t order) { return !released.contains(order); };
         const auto needed = iterate(members_ | std::views::transform(&Member::order) | std::views::filter(owned) | std::ranges::to<std::set>(), [&](const std::set<std::uint64_t>& read) {
@@ -244,7 +246,7 @@ auto World::prune() -> void {
 
 auto World::release(std::uint64_t order) -> void {
     const auto noted = [&] {
-        const std::scoped_lock held{access_};
+        const std::unique_lock held{access_};
         released_.insert(order);
     };
     noted();
@@ -290,13 +292,13 @@ auto World::settle(const Present& present) -> void {
 }
 
 auto World::publish() -> void {
-    const auto stands = members_ | std::views::filter([&](const std::shared_ptr<Member>& member) { return member->made() <= standing_; });
+    auto stands = members_ | std::views::filter([&](const std::shared_ptr<Member>& member) { return member->made() <= standing_; });
     const auto reached = std::make_shared<const Frame>(Frame{.clock = clock_, .number = standing_, .states = stands | std::views::transform([&](const std::shared_ptr<Member>& member) {
                                                                  return std::pair{member->order(), member->state(standing_)};
                                                              }) | std::ranges::to<std::map>()});
     settle({.standing = standing_, .first = standing_ - 1, .last = standing_});
     const auto earliest = static_cast<double>(horizon()) * clock_->frame;
-    const std::scoped_lock held{access_};
+    const std::unique_lock held{access_};
     earliest_ = earliest;
     published_ = reached;
 }
@@ -338,9 +340,7 @@ auto World::solved(Schedule& schedule, std::span<const Run> runs, std::int64_t t
         };
     };
     const auto finished = [&](std::ranges::input_range auto& due, auto work) {
-        auto outcome = schedule.finish([&] { return each(due, work); }).and_then([&] { return each(due, [](const Run& run) static { return run.member->keep(); }); });
-        retained.clear();
-        return outcome;
+        return schedule.finish([&] { return each(due, work); }).and_then([&] { return each(due, [](const Run& run) static { return run.member->keep(); }); }).transform([&] { retained.clear(); });
     };
     const auto first = std::ranges::fold_left(runs, target, [](std::int64_t held, const Run& run) static { return std::min(held, run.start.frame); });
     const auto opened = [&](const Run& run) {
@@ -366,7 +366,7 @@ auto World::solved(Schedule& schedule, std::span<const Run> runs, std::int64_t t
 }
 
 auto World::advance(double time, scheduling_pace pace, const std::uint32_t* _Nullable cancelled, double* _Nullable share) -> std::expected<void, Failure> {
-    const std::scoped_lock solving{solving_};
+    const std::unique_lock solving{solving_};
     const auto wanted = std::round(std::max(time, 0.0) / clock_->frame);
     return valid({{.holds = wanted < std::exp2(std::numeric_limits<double>::digits), .reason = "a time is a finite number of frames"}}).and_then([&] -> std::expected<void, Failure> {
         const auto target = static_cast<std::int64_t>(wanted);
@@ -395,17 +395,18 @@ auto World::advance(double time, scheduling_pace pace, const std::uint32_t* _Nul
 // --- [READS]
 
 auto World::earliest() const -> double {
-    const std::scoped_lock held{access_};
+    const std::unique_lock held{access_};
     return earliest_;
 }
 
 auto World::frame() const -> std::shared_ptr<const Frame> {
-    const std::scoped_lock held{access_};
+    const std::unique_lock held{access_};
     return published_;
 }
 
 }
 
+using graphics::simulation::valid;
 using graphics::simulation::World;
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

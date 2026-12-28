@@ -10,7 +10,7 @@ include(listing.cmake)
 
 # --- [PATHS] ----------------------------------------------------------------------------
 
-file(GLOB implementations CONFIGURE_DEPENDS "*.cpp" "*.mm" "baking/*.mm" "layouts/*.cpp")
+file(GLOB implementations CONFIGURE_DEPENDS "*.cpp" "*.mm" "baking/*.cpp" "baking/*.mm" "layouts/*.cpp")
 get_target_property(relief rasm-imaging SOURCE_SET_kernels)
 list(FILTER relief INCLUDE REGEX "/relief/(erosion|heights|outlines|regions|sky_view|transport)\\.metal$")
 get_target_property(preparation rasm-shading SOURCE_SET_kernels)

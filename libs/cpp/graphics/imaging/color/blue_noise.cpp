@@ -35,8 +35,8 @@ auto planned(const imaging_noise_mask& mask, const scheduling_request& request) 
         .and_then([&] { return within("height", request.height, 1.0, noise_mask_limit_texels / request.width); })
         .and_then([&] { return within("frames", mask.frames, 1.0, request.height); })
         .and_then([&] { return within("height", request.height, request.height / mask.frames * mask.frames, request.height / mask.frames * mask.frames); })
-        .and_then([&] { return within("spread", double{mask.spread}, smallest, greatest); })
-        .and_then([&] { return within("persistence", double{mask.persistence}, smallest, greatest); })
+        .and_then([&] { return within("spread", mask.spread, smallest, greatest); })
+        .and_then([&] { return within("persistence", mask.persistence, smallest, greatest); })
         .transform([&] {
             Plan plan{request, imaging_noise_mask_role_mask};
             const auto content = plane(scheduling_format_rgba32_float, request.width, request.height);

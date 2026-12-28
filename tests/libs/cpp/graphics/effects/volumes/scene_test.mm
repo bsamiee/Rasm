@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <ranges>
@@ -18,7 +19,9 @@
 #include "graphics/effects/volumes/flames.h"
 #include "graphics/effects/volumes/scene.h"
 #include "graphics/scheduling/plan.h"
+#include "graphics/session/session.h"
 #include "graphics/shading/camera.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/primitives.h"
@@ -329,6 +332,76 @@ TEST_CASE("A flame gives the light its fuel gives, alone or in haze, and lights 
         CHECK_THAT(intensity[0], WithinRel(683.0 * double{energy} / (4 * std::numbers::pi) * burned, 0.05));
         const auto smoke = lit[(std::size_t{pixels} * pixels / 2U) + (pixels / 2U)];
         CHECK_THAT(double{smoke[1]}, WithinRel(double{scattering} * double{width} / (4 * std::numbers::pi) * intensity[1] / std::pow(double{apart}, 2.0), 0.05));
+    }
+}
+
+TEST_CASE("A sheet of smoke keeps its matter in any number of steps, and gathers it where it turns edge-on", "[gpu][volumes]") {
+    @autoreleasepool {
+        constexpr std::uint32_t pixels = 64U;
+        const auto samples = GENERATE(24U, 128U);
+        CAPTURE(samples);
+        const auto taken = [&](float sheet) {
+            auto wisp = filled({.x = -0.5F, .y = -0.5F, .z = -2}, {.x = 1, .y = 1, .z = 1}, {.absorption = {0.02F, 0.02F, 0.02F}, .scattering = {}});
+            wisp.variation = 1;
+            wisp.noise.scale_x = 1;
+            wisp.noise.scale_y = 1;
+            wisp.noise.octaves = {.detail = 0, .roughness = 0.5F, .lacunarity = 2, .damping = 0, .advection = 0, .turn = 0};
+            wisp.noise.dimensions = 3;
+            wisp.noise.basis = metal_noise_basis_code_perlin;
+            wisp.noise_cells = 64;
+            wisp.layers = 1;
+            wisp.sheet = sheet;
+            wisp.amount = 1 / sheet;
+            auto scene = scene_of(looking({}, {1, 1}, pixels, pixels), std::span{&wisp, 1UZ}, {});
+            scene.view.march.samples = samples;
+            return test::metal::Operation_stage{pixels, pixels}.picture(effect_volume_plan, scene, effect_volume_role_transmission)
+                   | std::views::transform([](const std::array<float, 4>& texel) static { return -std::log(double{texel[1]}); })
+                   | std::ranges::to<std::vector>();
+        };
+        const auto mean = [](const std::vector<double>& depths) static { return std::ranges::fold_left(depths, 0.0, std::plus{}) / static_cast<double>(depths.size()); };
+        const auto thin = taken(0.01F);
+        const auto thick = taken(0.04F);
+        REQUIRE(mean(thick) > 0.0);
+        CHECK_THAT(mean(thin), WithinRel(mean(thick), 0.03));
+        CHECK(std::ranges::max(thin) > 3 * mean(thin));
+    }
+}
+
+TEST_CASE("Froxels average over the frames of a stream and start anew at a cut", "[gpu][volumes]") {
+    @autoreleasepool {
+        const auto cut = GENERATE(false, true);
+        CAPTURE(cut);
+        test::metal::Operation_stage stage{side, side};
+        stage.stream.reset(graphics_stream_create());
+        const std::array volumes{filled(bank_corner, bank_size, fog)};
+        const auto drawn = [&](float irradiance) {
+            const std::array lamps{sun({.x = 0, .y = 1, .z = 0}, irradiance)};
+            auto scene = scene_of(looking({}, {2, 2}, side, side), volumes, lamps);
+            scene.view.reach = 10;
+            scene.view.pixels = side;
+            scene.accumulation = {
+                .interval = 1,
+                .half_life = 1,
+                .response = 1,
+                .clip = std::numeric_limits<float>::infinity(),
+                .certainty = std::numeric_limits<float>::infinity(),
+                .separation = 1,
+                .turn = 1,
+                .exposure = 1
+            };
+            const auto froxels = effect_volume_froxels(&scene);
+            scene.previous = {.camera = scene.view.camera.camera, .reach = froxels.reach, .growth = froxels.growth};
+            const auto held = solid(stage, MTLSizeMake(1, 1, 1), MTLPixelFormatRGBA32Float);
+            stage.run(effect_volume_plan, scene, {.role = effect_volume_role_froxel_light, .object = held});
+            std::array<float, 4> texel{};
+            [held getBytes:texel.data() bytesPerRow:sizeof texel bytesPerImage:sizeof texel fromRegion:MTLRegionMake3D(0, 0, 0, 1, 1, 1) mipmapLevel:0 slice:0];
+            return double{texel[1]};
+        };
+        const auto lit = bank_seen(5, 20, 2, 1).light;
+        CHECK_THAT(drawn(2), WithinRel(lit, 2e-3));
+        CHECK_THAT(drawn(2), WithinRel(lit, 2e-3));
+        std::ranges::for_each(std::vector(cut ? 1U : 0U, stage.stream.get()), graphics_stream_clear);
+        CHECK_THAT(drawn(0), WithinRel(cut ? 0 : lit / 2, 2e-3));
     }
 }
 

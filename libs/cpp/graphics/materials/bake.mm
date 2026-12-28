@@ -225,7 +225,7 @@ material_bake::material_bake(std::shared_ptr<const Program> stated, Host_object 
       steps_{recorder, paced, {.settle = [this] { stages.settle(); }, .stop = [this] { stop(); }, .forget = [this] { forget(); }}} {
     environment.hold(recorder.storing);
     stages.open(std::move(stated));
-    surveys.plan(*stages.program);
+    surveys.plan(*stages.program, stages.evaluations, stages.formings());
 }
 
 auto material_bake::create(const material_program& program,
@@ -266,10 +266,10 @@ auto material_bake::forget() -> void {
 
 // --- [WORK]
 
-auto material_bake::work_over(const Window& window, std::size_t surface) const -> double { return window.texels() * static_cast<double>(stages.program->upstream[surface].size() + 1U); }
+auto material_bake::work_over(const Window& window, std::size_t surface) const -> double { return window.texels() * static_cast<double>(stages.formings()[surface].steps.size()); }
 
 auto material_bake::surveys_over(const Window& window, std::size_t surface) const -> double {
-    return std::ranges::fold_left(surveys.needs_of(*stages.program, window, surface), work_over(window, surface), [&](double held, const auto& entry) {
+    return std::ranges::fold_left(surveys.needs_of(window, surface), work_over(window, surface), [&](double held, const auto& entry) {
         const auto& survey = surveys.held[entry.first];
         const auto over = surveys.window_over(survey, entry.second);
         return held + (surveys.covers(survey, entry.second) ? 0.0 : work_over(over, survey.source) + over.texels());
@@ -301,7 +301,6 @@ auto material_bake::survey_steps(std::size_t index, const Window& need) -> std::
     made.push_back(
         {.run =
                 [=, this] {
-                    stages.forget_controls();
                     surveys.begin(index, over);
                 },
             .lasts = true});
@@ -317,7 +316,7 @@ auto material_bake::survey_steps(std::size_t index, const Window& need) -> std::
 }
 
 auto material_bake::measuring_steps(const Window& window, std::size_t surface) -> std::vector<Forming_task> {
-    const auto needs = surveys.needs_of(*stages.program, window, surface);
+    const auto needs = surveys.needs_of(window, surface);
     return needs
            | std::views::filter([&](const auto& entry) { return !surveys.covers(surveys.held[entry.first], entry.second); })
            | std::views::transform([&](const auto& entry) { return survey_steps(entry.first, entry.second); })
@@ -325,9 +324,19 @@ auto material_bake::measuring_steps(const Window& window, std::size_t surface) -
            | std::ranges::to<std::vector>();
 }
 
+auto material_bake::prepare_fields(bool waits) -> Forming_task {
+    return {
+        .run = [this] { steps_.add(std::vector<Forming_task>(stages.evaluations.prepare() ? 1U : 0U, prepare_fields(true))); },
+        .undone = [this] { stages.evaluations.forget(); },
+        .lasts = true,
+        .waits = waits
+    };
+}
+
 auto material_bake::preparing_steps() -> std::vector<Forming_task> {
     std::vector<Forming_task> made{};
     const auto added = [&](bool due, Forming_task step) { made.insert(made.end(), due ? 1U : 0U, std::move(step)); };
+    added(!stages.evaluations.prepared(), prepare_fields(false));
     added(!stages.placement, {.run = [this] { stages.placement = graphics::materials::place(recorder, environment); }, .work = domain.all().texels(), .lasts = true});
     const auto cuts = seams.found ? std::array<metal_grid_origin, 2U>{} : seams.extents();
     std::ranges::for_each(std::views::indices(std::uint32_t{cuts.size()}), [&](std::uint32_t axis) {
@@ -558,7 +567,7 @@ auto material_bake::edit(const material_program& program, std::optional<const ma
         auto measured = std::exchange(surveys.held, {});
         surveys.forming.clear();
         stages.open(std::move(stated));
-        surveys.plan(*stages.program);
+        surveys.plan(*stages.program, stages.evaluations, stages.formings());
         surveys.inherit(std::move(measured), unchanged);
         surveys.measured = false;
         stages.keep_before(unchanged);

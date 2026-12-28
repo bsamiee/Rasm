@@ -115,6 +115,7 @@ Globals:
     - { Name: hatch_layer_engraved_crossing, SwiftName: Hatch_layer.engravedCrossing }
     - { Name: hatch_layer_pen, SwiftName: Hatch_layer.pen }
     - { Name: hatch_layer_dotted, SwiftName: Hatch_layer.dotted }
+    - { Name: hatch_layer_engraved_between, SwiftName: Hatch_layer.engravedBetween }
     - { Name: hatch_layer_engraved_dots, SwiftName: Hatch_layer.engravedDots }
     - { Name: film_gauge_super35, SwiftName: Film_gauge.super35 }
     - { Name: film_gauge_academy35, SwiftName: Film_gauge.academy35 }

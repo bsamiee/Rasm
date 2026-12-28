@@ -6,14 +6,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <functional>
 #include <limits>
 #include <ranges>
 #include <vector>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
-#include "graphics/shading/fields/chain.h"
 #include "lens.h"
 
 namespace graphics::imaging {
@@ -21,9 +19,8 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::Field_chain;
 using scheduling::halved;
-using scheduling::Handle;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -181,27 +178,17 @@ auto prepared_opening(Plan& plan, const Lens_pupil& pupil, const Lens_glass& gla
 
 // --- [RADIUS]
 
-auto chain_length(const imaging_defocus_shot& shot, std::uint32_t field_chain_header::* length) -> std::uint32_t {
-    return std::ranges::fold_left(listed(static_cast<const field_chain_header*>(shot.fields), 1UZ) | std::views::transform(length), 0U, std::plus{});
-}
-
 auto measured_radius(Plan& plan, const imaging_defocus_shot& shot, const scheduling_request& request) -> Resource {
     const auto any = plane(scheduling_format_any, request.width, request.height);
     const auto made = plane(scheduling_format_r16_float, request.width, request.height);
     const auto depth = plan.supplied(imaging_defocus_role_depth, any);
     const auto radius = plan.supplied(imaging_defocus_role_radius, any);
     const auto share = plan.supplied(imaging_defocus_role_share, plane(scheduling_format_any, 0U, 0U));
-    const auto pictures = chain_length(shot, &field_chain_header::pictures);
-    const auto handle = [&](std::uint32_t index) {
-        return Handle{.record = 2U, .offset = sizeof(std::uint64_t) * index, .texture = plan.supplied(imaging_defocus_role_followed + index, plane(scheduling_format_any, 0U, 0U))};
-    };
+    const auto chain = Field_chain::of(shot.fields);
     const auto measured = [&] {
         return plan.run({.function = "imaging_defocus_radii"},
             radius == Resource::none ? as_role(imaging_defocus_role_radius, made) : made,
-            {.resources = {depth, radius, share},
-                .records =
-                    {Record{shot.defocus}, Record{listed(static_cast<const std::byte*>(shot.fields), chain_length(shot, &field_chain_header::bytes))}, Record{std::vector<std::uint64_t>(pictures)}},
-                .handles = std::views::indices(pictures) | std::views::transform(handle) | std::ranges::to<std::vector>()});
+            {.resources = {depth, radius, share}, .records = {Record{shot.defocus}, Record{chain.bytes}}, .handles = chain.handles(plan, imaging_defocus_role_followed, 1U)});
     };
     return radius != Resource::none && share == Resource::none ? radius : measured();
 }
@@ -220,7 +207,7 @@ auto accepted(const imaging_defocus_shot& shot, const scheduling_request& reques
     return within("width", request.width, 1.0, longest)
         .and_then([&] { return within("height", request.height, 1.0, longest); })
         .and_then([&] { return within("scene", plan.holds(imaging_defocus_role_scene) ? 1.0 : 0.0, plan.wants(imaging_defocus_role_picture) ? 1.0 : 0.0, 1.0); })
-        .and_then([&] { return within("fields", chain_length(shot, &field_chain_header::pictures), 0.0, most_pictures); })
+        .and_then([&] { return within("fields", Field_chain::of(shot.fields).pictures, 0.0, most_pictures); })
         .and_then([&] { return within("defocus.detail", defocus.detail, 4.0, defocus_reach_limit); })
         .and_then([&] { return within("defocus.limit", defocus.limit, 0.0, 1.0); })
         .and_then([&] { return within("defocus.lens.pupil", widest_reach(defocus), least, most); })

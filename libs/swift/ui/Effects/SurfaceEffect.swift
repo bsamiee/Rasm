@@ -90,6 +90,7 @@ public protocol Effect: Sendable {
     var authoredColors: Set<Color> { get }
     var degradesOnReduceTransparency: Bool { get }
     var withoutFlashes: Self { get }
+    var withoutTransparency: Self { get }
 }
 
 public protocol SurfaceEffect: Effect, Equatable {
@@ -252,6 +253,7 @@ public struct ImageEffectChain: ComputeEffect, MaskedEffect {
     }
 
     public var withoutFlashes: Self { Self(effects.map { effect in effect.withoutFlashes }) }
+    public var withoutTransparency: Self { Self(effects.map { effect in effect.withoutTransparency }) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try encode(textures, encodedAs: metal_pixel_encoding(space: frame.context.destination), in: frame, into: &graph)
@@ -329,7 +331,8 @@ extension EffectChain: ComputeEffect, MaskedEffect {
 }
 
 extension PassGraph {
-    public mutating func encode(_ effect: some ComputeEffect, _ textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) {
+    public mutating func encode(_ stated: some ComputeEffect, _ textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) {
+        let effect = stated.settled(in: frame.context)
         switch (effect.isEnabled(context: frame.context, budget: frame.budget), textures.source, textures.mask == nil || effect is any MaskedEffect) {
         case (false, let source?, _): try transferEffect(source, into: textures.destination, context: frame.context)
         case (false, nil, _): try renderPass(descriptor: .color(textures.destination, load: .clear), label: "Effects.Clear") { _ in }
@@ -434,6 +437,12 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceE
         var steady = self
         steady.chain = { [chain] time in chain(time).withoutFlashes }
         return steady
+    }
+
+    public var withoutTransparency: Self {
+        var solid = self
+        solid.chain = { [chain] time in chain(time).withoutTransparency }
+        return solid
     }
 
     internal func animationWindows(in _: EffectFrame) -> [Range<Double>]? {

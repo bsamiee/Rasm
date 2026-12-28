@@ -71,8 +71,8 @@ auto carried(const imaging_match& match, const scheduling_request& request) -> s
         .and_then([&] { return within("fit.rounds", fit.rounds, 1.0, most_rounds); })
         .and_then([&] { return within("fit.side", fit.side, 2.0, longest_table); })
         .and_then([&] { return within("fit.smoothing", fit.smoothing, 0.0, most_smoothing); })
-        .and_then([&] { return within("fit.span", double{fit.span}, smallest, greatest); })
-        .and_then([&] { return within("fit.peak", double{fit.peak}, smallest, greatest); });
+        .and_then([&] { return within("fit.span", fit.span, smallest, greatest); })
+        .and_then([&] { return within("fit.peak", fit.peak, smallest, greatest); });
 }
 
 // --- [TABLES]

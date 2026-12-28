@@ -59,18 +59,36 @@ public import ShadingLayout
         }
     }
 
-    @MemberwiseInit(.public) public struct Outline: Sendable {
-        @Init(label: "_") public var mask: any MTLTexture
+    @MemberwiseInit(.public) public struct Mask: Sendable {
+        @Init(label: "_") public var picture: any MTLTexture
         public var channel: UInt32 = 0
         public var level: Float = 0
         public var joinsCorners: Bool = false
         public var capacity: UInt32 = 0
+    }
+
+    @MemberwiseInit(.public) public struct Drawing: Sendable {
+        public var tree: [UInt32]
+        public var units: [material_set_unit]
+    }
+
+    @MemberwiseInit(.public) public struct Outline: Sendable {
+        public enum Source: Sendable { case mask(Mask), drawing(Drawing) }
+
+        @Init(label: "_") public var source: Source
         public var stock: Region_stock = Region_stock()
 
-        @unsafe fileprivate func record(in library: MaterialLibrary) throws(RenderingError) -> material_outline {
+        @unsafe fileprivate func record(in library: MaterialLibrary, arena: Arena) throws(RenderingError) -> material_outline {
             var outline = unsafe material_outline()
-            unsafe outline.mask = try library.opaque(mask)
-            unsafe (outline.channel, outline.level, outline.diagonal, outline.capacity, outline.stock) = (channel, level, joinsCorners ? 1 : 0, capacity, stock)
+            unsafe outline.stock = stock
+            switch source {
+            case .mask(let mask):
+                unsafe outline.mask = try library.opaque(mask.picture)
+                unsafe (outline.channel, outline.level, outline.diagonal, outline.capacity) = (mask.channel, mask.level, mask.joinsCorners ? 1 : 0, mask.capacity)
+            case .drawing(let drawing):
+                let tree = unsafe UnsafeRawPointer(arena.copy(drawing.tree)).assumingMemoryBound(to: field_tree.self)
+                unsafe outline.drawing = arena.stored(material_drawing(tree: tree, units: arena.copy(drawing.units), unit_count: drawing.units.count))
+            }
             return unsafe outline
         }
     }
@@ -88,7 +106,7 @@ public import ShadingLayout
         @unsafe func record(in library: MaterialLibrary, arena: Arena) throws(RenderingError) -> material_environment {
             let passes = try unsafe material_passes(
                 relaxation: arena.stored(relaxation), exposure: arena.stored(exposure), weathering: arena.stored(weathering), wash: arena.stored(wash), grouping: arena.stored(grouping),
-                outline: arena.stored(outline.map { outline throws(RenderingError) in try unsafe outline.record(in: library) }), finest: finest, reserved: 0)
+                outline: arena.stored(outline.map { outline throws(RenderingError) in try unsafe outline.record(in: library, arena: arena) }), finest: finest, reserved: 0)
             return try unsafe material_environment(given: given.record(in: library), passes: passes)
         }
     }

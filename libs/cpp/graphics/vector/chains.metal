@@ -135,5 +135,5 @@ auto key_of(const vector_chain_walk walk) -> uint { return walk.link != vector_n
         stored != 0U && end.turned == (key & 1U) ? joined() : void();
     };
     piece < count ? void(places[piece] = {vector_none, 0U}) : void();
-    piece < count&& contour_count > 0U ? each_way(piece, undirected, placed) : void();
+    (piece < count && contour_count > 0U) ? each_way(piece, undirected, placed) : void();
 }

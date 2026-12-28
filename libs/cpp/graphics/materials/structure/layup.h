@@ -113,9 +113,7 @@ struct Laid_ply {
     float turn;
 
     auto seat(const Surface_location at, const float turned = 0.0F, const float above = 0.0F) const -> Surface_location {
-        const auto axis = rotation(turned - turn);
-        const auto into = [&](const float3 way) { return float3(axis * way.xy, way.z); };
-        return {into(at.point) + float3(0.0F, 0.0F, top - above), into(at.dx), into(at.dy)};
+        return (lay_axes(turn - turned, 1.0F) * at).moved(float3(0.0F, 0.0F, 1.0F), top - above);
     }
 
     auto piece(const Surface_location seat, const uint key) const -> Ply_piece;
@@ -177,7 +175,7 @@ inline auto Laid_ply::piece(const Surface_location seat, const uint key) const -
     const float column = divided.x ? metal::floor(seat.point.x / size.x + stagger) : 0.0F;
     const float2 middle = metal::select(float2(0.0F), (float2(column - stagger, row) + 0.5F) * size, divided);
     const auto edge = [&](const int axis) {
-        const Dual<2> place(seat.point[axis] - middle[axis], float2(seat.dx[axis], seat.dy[axis]));
+        const Dual<2> place = plane_axis(seat, float2(float(axis == 0), float(axis == 1))) - middle[axis];
         return divided[axis] ? 0.5F * (size[axis] - ply.opening) - abs(place) : Dual<2>(INFINITY);
     };
     return {middle, min(edge(0), edge(1)), metal::any(divided) ? pcg(uint3(key, as_type<uint2>(int2(float2(column, row))))).x : key};
@@ -185,7 +183,7 @@ inline auto Laid_ply::piece(const Surface_location seat, const uint key) const -
 
 template <typename Form>
 [[gnu::always_inline]] inline auto material_layup::cut(const Surface_state held, const uint joint, const Form form) const -> Surface_state {
-    return cut(held, joint, form, Dual<2>(-held.stock.point.z, float2(-held.stock.dx.z, -held.stock.dy.z)));
+    return cut(held, joint, form, -held.stock.along(float3(0.0F, 0.0F, 1.0F)));
 }
 
 template <typename Form>
@@ -200,7 +198,8 @@ template <typename Form>
         return below + waves(at, branch(pressed, ~0U)).without_unresolved_variance() * room;
     };
     const Dual<2> level = waves.active() ? wandered() : below;
-    const Surface_location flat{float3(at.point.xy, -level.value), float3(at.dx.xy, -level.slope.x), float3(at.dy.xy, -level.slope.y)};
+    const float3 through(0.0F, 0.0F, 1.0F);
+    const Surface_location flat = at.moved(through, -level - at.along(through));
 
     const Laid_ply own = laid(met(level.value, stack), stack);
     const Dual<2> upper = own.index > 0U ? level - own.top : Dual<2>(INFINITY);
@@ -226,7 +225,7 @@ template <typename Form>
         const Laid_ply ply = step > 0U ? laid(beside, stack) : own;
         const Surface_location seat = ply.seat(flat);
         const Ply_piece piece = ply.piece(seat, branch(pressed, 2U * ply.index));
-        const Surface_location within = {seat.point - float3(piece.middle, 0.0F), seat.dx, seat.dy};
+        const Surface_location within{seat.point - float3(piece.middle, 0.0F), seat.dx, seat.dy, seat.curvature};
         const auto unit = with<&Surface_unit::within>(held.unit, within * float3(1.0F, -1.0F, 1.0F));
         const Dual<2> open = shape_coverage(piece.inside) - shape_coverage(piece.inside + ply.ply.opening);
         const Surface_state solid = form(ply, held.with<&Surface_state::stock, &Surface_state::element, &Surface_state::unit>(seat, piece.key, unit));

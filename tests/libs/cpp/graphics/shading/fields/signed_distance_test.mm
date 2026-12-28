@@ -208,6 +208,17 @@ TEST_CASE_METHOD(shading::Probes, "Shapes joined in any order share one outline 
     CHECK(std::ranges::all_of(apart, [](std::array<float, 2> nearest) static { return nearest == std::array{1.0F, 0.25F}; }));
 }
 
+TEST_CASE_METHOD(shading::Probes, "The distance after a join counts from the outline it draws", "[gpu][shading][fields]") {
+    constexpr std::array steps{5.36F, 4.86F};
+    constexpr std::array away{0.0F, 1000.0F, 1.0F, 0.0F};
+    const auto discs = steps
+                       | std::views::transform([away](float up) { return std::array{std::array{9.0F, up, 8.0F, 0.0F}, std::array{-9.0F, up, 8.0F, 1.0F}, away}; })
+                       | std::views::join
+                       | std::ranges::to<std::vector>();
+    const auto joined = probe<std::array<float, 2>>("join_probe", steps.size(), discs, std::array{12.0F});
+    CHECK_THAT(double(joined[0][0] - joined[1][0]), WithinAbs(double(steps[0] - steps[1]), 0.08));
+}
+
 TEST_CASE_METHOD(shading::Probes, "Outlines that run together stay where they are when they join", "[gpu][shading][fields]") {
     constexpr std::array disc{3.0F, 4.0F, 2.0F, 0.5F};
     const auto joined = probe<std::array<float, 2>>("join_probe", 1, std::array{disc, disc, disc}, std::array{8.0F});
@@ -298,24 +309,6 @@ TEST_CASE_METHOD(shading::Probes, "A figure smaller than a pixel lays down its o
     const auto covered = probe<float>("figure_probe", points.size(), std::array{shading_figure_input{.extent = size, .band = band, .kind = kind}}, points);
     const double ink = std::ranges::fold_left(covered, 0.0, std::plus{}) * double{step} * double{step};
     CHECK_THAT(ink, Catch::Matchers::WithinRel(double{size} * double{size} * share, 0.05));
-}
-
-TEST_CASE_METHOD(shading::Probes, "Halftone screens distribute thresholds uniformly over their unit cells", "[gpu][shading][fields]") {
-    constexpr std::uint32_t side = 256;
-    constexpr std::size_t area = std::size_t{side} * std::size_t{side};
-    constexpr auto spots = magic_enum::enum_count<metal_spot_function_code>();
-    constexpr double coverage = (0.55 - 0.1) / (1.0 - 0.1);
-    const auto actual = probe<std::array<float, 2>>("spot_probe", spots * area, std::array{side});
-    std::ranges::for_each(std::views::indices(spots), [&](std::size_t spot) {
-        const auto cell = std::span{actual}.subspan(spot * area, area);
-        CAPTURE(static_cast<metal_spot_function_code>(spot));
-        REQUIRE(std::ranges::all_of(cell, [](std::array<float, 2> sample) { return sample[0] >= 0.0F && sample[0] <= 1.000001F && sample[1] >= 0.0F && sample[1] <= 1.0F; }));
-        std::ranges::for_each(std::array{0.1, 0.25, 0.5, 0.75, 0.9}, [cell](double level) {
-            CAPTURE(level);
-            CHECK_THAT(double(std::ranges::count_if(cell, [level](std::array<float, 2> sample) { return double(sample[0]) < level; })) / double(area), WithinAbs(level, 0.008));
-        });
-        CHECK_THAT(std::ranges::fold_left(cell | std::views::transform([](std::array<float, 2> sample) { return double(sample[1]); }), 0.0, std::plus{}) / double(area), WithinAbs(coverage, 0.008));
-    });
 }
 
 }

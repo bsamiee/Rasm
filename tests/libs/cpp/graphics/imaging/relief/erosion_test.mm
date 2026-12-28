@@ -72,7 +72,7 @@ auto weathered(const Image& image, const imaging_erosion& asked, std::map<std::u
     };
     std::vector<std::max_align_t> storage(imaging_erosion_plan(&asked, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t) + 1U);
     REQUIRE(imaging_erosion_plan(&asked, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr) > 0U);
-    const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
+    const auto& plan = *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)));
     const Relief_passes passes{image};
     const auto placed = [&](const scheduling_resource& content) -> id<MTLTexture> {
         const auto made = [&] { return passes.target(MTLSizeMake(content.extent[0], content.extent[1], 1U), MTLPixelFormatRGBA32Float); };

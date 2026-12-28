@@ -6,6 +6,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "baking/placement.h"
 #include "baking/region.h"
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/shading/fields/evaluation.h"
@@ -135,11 +136,10 @@ struct Material_host {
     [[gnu::always_inline]] auto surface(const uint number) const -> Surface_state { return number != 0U ? surfaces[number - 1U].texels[texel.index] : held; }
 
     auto measured(const metal_table_texture map, const float4 absent) const -> Field_sample {
-        const bool windowed = region.windowed != 0U;
-        const uint2 place = windowed ? texel.pixel - uint2(region.first.x, region.first.y) + uint2(region.mapped.x, region.mapped.y) : texel.pixel;
+        const Raster_place seat = raster_place(texel.pixel, held.site, region);
         const auto found = [&]() -> Field_sample {
-            const auto lanes = image_duals(map, windowed ? region.measured : region.domain, shading::sample_position(place));
-            return {lanes[0], lanes[1], lanes[2], lanes[3]};
+            const auto lanes = image_duals(map, region.windowed != 0U ? region.measured : region.domain, seat.at + float2(region.windowed != 0U ? window_origin(region) : int2(0)));
+            return {seat.seen(lanes[0]), seat.seen(lanes[1]), seat.seen(lanes[2]), seat.seen(lanes[3])};
         };
         return metal::is_null_texture(map) ? Field_sample(absent) : found();
     }
@@ -222,6 +222,7 @@ template <typename Stage, bool Loses = false, auto... Part>
     const auto past = [&] { return Stage_history{history, index}; };
     const auto run = [&]() __attribute__((always_inline)) {
         const Surface_location stock = before[index].stock;
+        const Dual<2> ground = before[index].coat;
         const Surface_state held = material_has_losses ? past().given(before[index]) : before[index];
         const auto form = [&](const Stage& own) __attribute__((always_inline)) {
             const Stage whole = stated<Part...>(own);
@@ -233,7 +234,7 @@ template <typename Stage, bool Loses = false, auto... Part>
             }
         };
         material_is_varied ? formed_following(Stage_controls<Stage>{record, following, index}, after[index], form) : void(after[index] = form(record));
-        material_has_losses ? past().settle(stock, held.stock, after[index]) : void();
+        material_has_losses ? past().settle(stock, ground, held.stock, after[index]) : void();
     };
     const bool skips = material_has_losses ? past().skipped() : false;
     skips ? void() : run();
@@ -244,13 +245,13 @@ template <typename Stage, auto... Part>
     constant material_following& following [[buffer(1), function_constant(material_is_varied)]],
     constant Material_region& region [[buffer(2)]],
     const device Surface_state* before [[buffer(3)]],
-    device Differential* losses [[buffer(4)]],
+    device Stored_loss* losses [[buffer(4)]],
     device Surface_location* places [[buffer(5)]]) {
     const uint index = Bake_pixel{region}.index;
     const Surface_state held = before[index];
     const auto controls = [&] { return Stage_controls<Stage>{record, following, index}; };
     const auto loss = material_is_varied ? stated<Part...>(controls().at(~0U, 0.0F)).lost(held) : stated<Part...>(Stage(record)).lost(held);
-    losses[index] = material_is_varied ? depth_following<Part...>(controls(), held, depth_in(loss)) : depth_in(loss);
+    losses[index] = Stored_loss::of(material_is_varied ? depth_following<Part...>(controls(), held, depth_in(loss)) : depth_in(loss));
     keep_place(loss, places, index);
 }
 
@@ -261,18 +262,24 @@ template <typename... Type>
     const device Surface_state* before [[buffer(3)]],
     device Field_sample* after [[buffer(4)]],
     const device Texture_picture* pictures [[buffer(5)]],
-    const device material_held_surface* surfaces [[buffer(6)]]) {
+    const device material_held_surface* surfaces [[buffer(6)]],
+    constant Material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]]) {
     const Bake_pixel texel{region};
-    const Surface_state held = before[texel.index];
-    const bool whole = reach == field_reach_piece && present(float3(held.unit.half_extent));
-    const float2 extent = float2(region.extent.x, region.extent.y) * region.texel;
-    const Material_host host{held, surfaces, region, {pictures, extent}, texel};
-    const Field_site at(whole ? whole_piece(held) : held.site);
-    fields_read(chain, Field_types<Type...>{}, at, host, 0U, [&](const uint count, const auto read, const Field_sample found) __attribute__((always_inline)) {
-        const uint place = read.step().result;
-        place != 0U ? void(after[(place - 1U) * region.stride * region.stride + texel.index] = whole ? Field_sample(found.value) : found) : void();
-        return count + 1U;
-    });
+    const auto past = [&] { return Stage_history{history, texel.index}; };
+    const auto run = [&]() __attribute__((always_inline)) {
+        const Surface_state held = material_has_losses ? past().given(before[texel.index]) : before[texel.index];
+        const bool whole = reach == field_reach_piece && present(float3(held.unit.half_extent));
+        const float2 extent = float2(region.extent.x, region.extent.y) * region.texel;
+        const Material_host host{held, surfaces, region, {pictures, extent}, texel};
+        const Field_site at(whole ? whole_piece(held) : held.site);
+        fields_read(chain, Field_types<Type...>{}, at, host, 0U, [&](const uint count, const auto read, const Field_sample found) __attribute__((always_inline)) {
+            const uint place = read.step().result;
+            place != 0U ? void(after[(place - 1U) * region.stride * region.stride + texel.index] = whole ? Field_sample(found.value) : found) : void();
+            return count + 1U;
+        });
+    };
+    const bool skips = material_has_losses ? past().skipped() : false;
+    skips ? void() : run();
 }
 
 #define MATERIAL_STAGE(stage, ...) INSTANTIATE(#stage, kernel, material_formed, stage, false __VA_OPT__(, ) __VA_ARGS__)

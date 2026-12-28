@@ -427,7 +427,7 @@ template <typename Stage>
         .oxide = held.oxide,
         .deposit = held.deposit,
         .wear = held.wear,
-        .worn = around.worn.value,
+        .worn = held.taken,
         .edge_distance = held.edge.value,
         .corner_distance = near(held.corner_distance),
         .boundary_distance = near(held.boundary_distance),

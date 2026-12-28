@@ -196,16 +196,6 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
     output[index] = pulse_mean(pulse, rows[index].x, rows[index].y);
 }
 
-[[kernel]] void spot_probe(device packed_float2* output [[buffer(0)]], constant uint& side [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const uint count = side * side;
-    const uint cell = index % count;
-    const float2 pixel = float2(cell % side, cell / side) + 0.5F;
-    const auto code = static_cast<metal_spot_function_code>(index / count);
-    const float step = 1.0F / float(side);
-    const metal_packed_float3x2 screen = {{packed_float2(step, 0.0F), packed_float2(0.0F, step), packed_float2(0.0F)}};
-    output[index] = packed_float2(spot_threshold(code, pixel * step), spot_coverage(code, pixel, 0.55F, screen, 0.1F));
-}
-
 [[kernel]] void exponential_probe(device packed_float2* output [[buffer(0)]], const device float* depths [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     output[index] = packed_float2(-expm1(-depths[index]), exprel(-depths[index]));
 }

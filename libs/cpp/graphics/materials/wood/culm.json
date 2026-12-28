@@ -47,7 +47,7 @@
             "bud": 0.007,
             "groove": 0.05
         },
-        "young": { "base": "green", "bloom": [0.62, 0.66, 0.55], "dusting": 0.9, "dust_reach": 0.05, "lip": 0.001, "scar": [0.2, 0.16, 0.07] },
+        "young": { "base": "green", "color": [0.105, 0.11, 0.052], "bloom": [0.62, 0.66, 0.55], "dusting": 0.9, "dust_reach": 0.05, "lip": 0.001, "scar": [0.2, 0.16, 0.07] },
         "dried": {
             "source": "Rim: reddest hundredth of Poly Haven bamboo_wall. Rim and ridge alike, as on most other Phyllostachys: McClure, USDA Agriculture Handbook 114. Heights estimated",
             "color": [0.13, 0.075, 0.038],

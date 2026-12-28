@@ -79,7 +79,8 @@
             "thickness": 0.009,
             "struck": 0.0012,
             "source": "studies/evidence/masonry/cement.md, Lime float coat of 8 to 10 mm, sand to 3 or 4 mm. Hardness is an estimate",
-            "leveling": 0.9
+            "leveling": 0.9,
+            "waves": "ruled_wall"
         },
         "sponge_floated": { "base": "floated", "tool": "sponge_float", "struck": 0.0 },
         "knockdown": {
@@ -135,7 +136,8 @@
             "thickness": 0.002,
             "struck": 0.0012,
             "source": "Gypsum skim of 2 mm. The thickness is an estimate, as no source opened gives one. How the trowel is pressed in and comes back is an estimate, as for the trowel preset",
-            "leveling": 1.0
+            "leveling": 1.0,
+            "waves": "troweled_wall"
         },
         "tadelakt": {
             "mix": {
@@ -173,7 +175,8 @@
             "thickness": 0.0025,
             "struck": 0.0004,
             "leveling": 1.0,
-            "tool": { "burnish": 0.15, "darkening": -0.04 }
+            "tool": { "burnish": 0.15, "darkening": -0.04 },
+            "waves": { "amplitude": 0.0 }
         },
         "cement_render": {
             "base": "floated",
@@ -206,7 +209,7 @@
             "struck": 0.0004
         },
         "kahgel": {
-            "source": "studies/evidence/masonry/cement.md, Kahgel of 30 to 50 mm with straw 5 to 20 mm long at 50 kg to the cubic meter, Munsell 10YR 7/3. Pieces 3.6 thicknesses apart, shrinkage of mud with fiber 1 to 5% by volume. Hardness is an estimate",
+            "source": "studies/evidence/masonry/cement.md, Kahgel of 30 to 50 mm with straw 5 to 20 mm long at 50 kg to the cubic meter, Munsell 10YR 7/3. Pieces 3.6 thicknesses apart, shrinkage of mud with fiber 1 to 5% by volume. Hardness, the slip of clay a hand leaves over the straw and the waves of the wall are estimates",
             "mix": {
                 "sand": { "color": [0.6994, 0.5226, 0.3341], "dark": [0.269, 0.201, 0.1285], "opacity": 0.4, "raggedness": 0.2, "roughness": 0.85, "halvings": 2, "size": 0.0018, "share": 0.25, "relief": 0.25, "seed": 151 },
                 "body": { "color": [0.538, 0.402, 0.257], "roughness": 0.94, "ior": 1.5, "hardness": 0.12 },
@@ -217,7 +220,8 @@
                 "mottle": 0.07,
                 "patch": 0.2,
                 "mottle_hurst": 0.51,
-                "seed": 150
+                "seed": 150,
+                "skin": { "thickness": 0.0003, "leveling": 0.6 }
             },
             "fibers": { "base": "chopped_straw", "strands": { "orientation_spread": 1.1 } },
             "tool": {
@@ -242,8 +246,9 @@
             "drying": { "base": "gripped_coat", "pattern": { "network": { "spread": 0.85, "seed": 153 } }, "loss": 0.008, "curl": 0.1 },
             "thickness": 0.04,
             "leveling": 0.85,
-            "struck": 0.0006,
-            "tear": 0.002
+            "struck": 0.0004,
+            "tear": 0.002,
+            "waves": "hand_wall"
         },
         "mud_render": {
             "base": "kahgel",
@@ -256,14 +261,15 @@
         "tile_adhesive": {
             "base": "cement_render",
             "source": "Thin bed combed with square notches of 10 mm. The film left under the ribs, its sand and its color are estimates",
-            "mix": { "sand": { "size": 0.0003, "share": 0.3, "relief": 0.1 }, "relief": 0.00005, "pitch": 0.004, "seed": 191 },
+            "mix": { "sand": { "size": 0.0003, "share": 0.3, "relief": 0.1 }, "relief": 5e-5, "pitch": 0.004, "seed": 191 },
             "drying": { "loss": 0.0 },
             "tool": "notched_trowel",
             "thickness": 0.0005,
             "struck": 0.0,
-            "leveling": 1.0
+            "leveling": 1.0,
+            "waves": { "amplitude": 0.0 }
         },
-        "tile_back": { "base": "tile_adhesive", "source": "Ribs that came off with a tile, which shows between them. Thickness is an estimate", "tool": "tile_back", "thickness": 0.00005 }
+        "tile_back": { "base": "tile_adhesive", "source": "Ribs that came off with a tile, which shows between them. Thickness is an estimate", "tool": "tile_back", "thickness": 5e-5 }
     },
     "material_plaster": {
         "sand_float": { "source": "studies/evidence/masonry/cement.md, Lime scratch, float and finish of 8 to 12, 8 to 10 and 2 to 3 mm, the finish floated in its own sand", "coats": [{ "name": "undercoat", "base": "floated" }] },
@@ -377,7 +383,8 @@
         },
         "stucco_coarse": {
             "coats": [
-                { "name": "undercoat", "base": "floated", "mix": { "sand": { "color": [0.56025, 0.5292, 0.4914], "dark": [0.2075, 0.196, 0.2002], "size": 0.0015 }, "body": { "color": [0.415, 0.392, 0.364] } } },
+                { "name": "undercoat", "base": "floated", "mix": { "sand": { "color": [0.56025, 0.5292, 0.4914], "dark": [0.2075, 0.196, 0.2002], "size": 0.0015 }, "body": { "color": [0.415, 0.392, 0.364] } }, "thickness": 0.0095 },
+                { "name": "brown", "base": "cement_render", "drying": { "loss": 0.0 }, "mix": { "seed": 84 }, "thickness": 0.0032, "leveling": 1.0, "waves": { "amplitude": 0.0 } },
                 {
                     "name": "finish",
                     "mix": {
@@ -393,7 +400,7 @@
                         "seed": 81
                     },
                     "tool": { "pass": [0.4, 0.2], "overlap": 0.3, "direction": 0.5, "swing": 0.5, "bow": 1.0, "feather": 0.02, "burnish": 0.15, "darkening": -0.04, "seed": 82 },
-                    "thickness": 0.004,
+                    "thickness": 0.0032,
                     "struck": 0.0102,
                     "leveling": 1.0
                 }
@@ -404,6 +411,7 @@
             "base": "stucco_coarse",
             "coats": [
                 { "name": "undercoat", "mix": { "sand": { "color": [0.56025, 0.5346, 0.50625], "dark": [0.2075, 0.198, 0.20625001] }, "body": { "color": [0.415, 0.396, 0.375] } } },
+                { "name": "brown" },
                 { "name": "finish", "mix": { "grit": { "size": 0.014, "share": 0.7, "halvings": 1 }, "body": { "color": [0.425, 0.407, 0.386] }, "relief": 0.0006, "pitch": 0.16, "seed": 91 }, "tool": { "seed": 92 }, "thickness": 0.0002, "struck": 0.0042 }
             ]
         },
@@ -431,7 +439,7 @@
             ]
         },
         "checked_lime": { "base": "tadelakt", "coats": [{ "name": "undercoat" }, { "name": "finish", "base": "checked_lime" }] },
-        "kahgel": { "coats": [{ "name": "undercoat", "base": "kahgel" }] },
+        "kahgel": { "coats": [{ "name": "undercoat", "base": "kahgel" }], "synonyms": ["kah-gel", "kahgil", "straw and clay plaster"] },
         "mud_render": {
             "source": "studies/evidence/masonry/cement.md, Mud plaster in two coats, the first of 20 mm at most, straw cut 20 to 50 mm at 35 to 70 kg to the cubic meter. Munsell 10YR 6/3",
             "coats": [
@@ -460,16 +468,188 @@
             ]
         },
         "sgraffito": {
-            "source": "mvm-ag.ch, Sgraffito: a mortar colored through, 5 mm at most, under one in the natural color, scratched while both are soft. The upper coat is at the low end of the 2 to 4 mm an intonachino takes. Colors are estimates",
+            "source": "mvm-ag.ch, Sgraffito: a mortar colored through, 5 mm at most, under one in the natural color, scratched while both are soft. The upper coat is at the low end of the 2 to 4 mm an intonachino takes. Colors are estimates. The medallion of a star, eight petals and two rings is drawn here, one to a square meter. A design hands the figure a drawing of its own",
             "coats": [
                 { "name": "undercoat", "base": "floated" },
                 { "name": "float", "base": "lime_finish", "mix": { "body": { "color": [0.085, 0.07, 0.062] }, "sand": { "color": [0.2, 0.175, 0.15], "dark": [0.05, 0.042, 0.038] }, "seed": 181 }, "thickness": 0.005 },
-                { "name": "finish", "base": "lime_finish", "mix": { "seed": 182 }, "thickness": 0.002 }
+                {
+                    "name": "finish",
+                    "base": "lime_finish",
+                    "mix": { "seed": 182 },
+                    "thickness": 0.002,
+                    "figure": {
+                        "field": {
+                            "stage": "field_shape",
+                            "figures": [
+                                { "base": "ring", "shape": { "first": [0.37, 0.37, 2.0, 0.05] } },
+                                { "base": "ring", "shape": { "first": [0.42, 0.42, 2.0, 0.02] } },
+                                { "base": "star", "shape": { "first": [0.17, 0.17, 8.0, 0.235] } },
+                                { "base": "petal", "shape": { "first": [0.2033, 0.0842, 0.2679, 0.111], "second": [0.008, 0.026, 0.0, 0.0] } },
+                                { "base": "petal", "shape": { "first": [0.0842, 0.2033, 0.111, 0.2679], "second": [0.008, 0.026, 0.0, 0.0] } },
+                                { "base": "petal", "shape": { "first": [-0.0842, 0.2033, -0.111, 0.2679], "second": [0.008, 0.026, 0.0, 0.0] } },
+                                { "base": "petal", "shape": { "first": [-0.2033, 0.0842, -0.2679, 0.111], "second": [0.008, 0.026, 0.0, 0.0] } },
+                                { "base": "petal", "shape": { "first": [-0.2033, -0.0842, -0.2679, -0.111], "second": [0.008, 0.026, 0.0, 0.0] } },
+                                { "base": "petal", "shape": { "first": [-0.0842, -0.2033, -0.111, -0.2679], "second": [0.008, 0.026, 0.0, 0.0] } },
+                                { "base": "petal", "shape": { "first": [0.0842, -0.2033, 0.111, -0.2679], "second": [0.008, 0.026, 0.0, 0.0] } },
+                                { "base": "petal", "shape": { "first": [0.2033, -0.0842, 0.2679, -0.111], "second": [0.008, 0.026, 0.0, 0.0] } }
+                            ],
+                            "place": { "origin": [0.5, 0.5, 0.0] }
+                        }
+                    }
+                }
             ]
         },
         "scaffold_days": { "base": "three_coat_lime", "source": "A finish floated in days of one scaffold lift of 2 m by 6 m, each day lapping the last. Sizes and tone are estimates", "coats": [{ "name": "undercoat" }, { "name": "float" }, { "name": "finish", "tool": { "day": [6.0, 2.0] }, "variety": 0.05 }] },
         "tile_adhesive": { "coats": [{ "name": "undercoat", "base": "tile_adhesive" }] },
         "tile_back": { "coats": [{ "name": "undercoat", "base": "tile_back" }] },
-        "two_tone_venetian": { "base": "venetian", "source": "Two plasters loaded on one trowel and streaked along each pass. Colors and shares are estimates", "coats": [{ "name": "undercoat" }, { "name": "finish", "tool": { "tint": [0.7, 0.64, 0.54], "second": 0.4, "parting": 0.02, "mixing": 0.5 } }] }
+        "two_tone_venetian": { "base": "venetian", "source": "Two plasters loaded on one trowel and streaked along each pass. Colors and shares are estimates", "coats": [{ "name": "undercoat" }, { "name": "finish", "tool": { "tint": [0.7, 0.64, 0.54], "second": 0.4, "parting": 0.02, "mixing": 0.5 } }] },
+        "fallen_kahgel": {
+            "base": "kahgel",
+            "source": "Half of the coat gone in forty years, and more where the wall behind it is soft. Its speeds aim at that and were never drawn. Straw ties the last flakes past the edge",
+            "coats": [{ "name": "undercoat", "detachment": { "base": "old_render", "fronts": { "sites": { "spacing": 0.8, "speed": 0.011, "delay": 20.0 } }, "age": 40.0, "seed": 174 }, "drums": "drummy" }]
+        },
+        "mended_kahgel": {
+            "base": "fallen_kahgel",
+            "source": "The same wall mended in its tenth year with earth from another pit, which stayed where it was laid while the coat around it went on falling. The color of that earth is Munsell 10YR 6/3 of studies/evidence/masonry/cement.md, its lap an estimate",
+            "coats": [
+                { "name": "undercoat" },
+                { "name": "mend", "base": "kahgel", "mix": { "body": { "color": [0.388, 0.278, 0.169] }, "seed": 176 }, "fibers": { "aging": 0.2 }, "tool": { "seed": 177 }, "waves": { "amplitude": 0.0 }, "drying": { "pattern": { "network": { "seed": 178 } } }, "mended": 30.0, "lap": 0.05 }
+            ]
+        },
+        "mended_render": {
+            "base": "fallen_render",
+            "source": "An old lime render patched in cement ten years ago, harder and grayer than what it mends. An estimate",
+            "coats": [{ "name": "undercoat" }, { "name": "float" }, { "name": "finish" }, { "name": "mend", "base": "cement_render", "drying": { "loss": 0.0015 }, "mix": { "seed": 179 }, "tool": { "seed": 179 }, "waves": { "amplitude": 0.0 }, "thickness": 0.02, "mended": 10.0, "lap": 0.03 }]
+        }
+    },
+    "material_roughness": {
+        "ruled_wall": {
+            "source": "EN 13914-2 allows 3 mm under a rule of 2 m in a class of its flatness table, read in an excerpt, and none for thin coats, which follow what they lie on. Waves of 3 mm from crest to hollow here, the most it allows",
+            "amplitude": 0.00106,
+            "wavelength": 1.6,
+            "finest": 1.0,
+            "hurst": 1.0,
+            "ductility": 1.0
+        },
+        "troweled_wall": { "base": "ruled_wall", "source": "EN 13914-2 allows 3 mm under a rule of 2 m in a class of its flatness table, read in an excerpt, and none for thin coats, which follow what they lie on. Half of that here", "amplitude": 0.0005 },
+        "hand_wall": { "base": "ruled_wall", "source": "A coat followed by hand without a rule. An estimate", "amplitude": 0.003, "finest": 0.4 }
+    },
+    "material_terrazzo_mix": {
+        "scagliola_dough": {
+            "source": "buildingconservation.com and designingbuildings.co.uk on scagliola, by a search summary: batches of gypsum colored through, worked to a stiff dough, torn in knobs and rolled in a darker veining color. Sizes, shares and colors are estimates",
+            "matrix": { "body": { "color": [0.075, 0.05, 0.038], "roughness": 0.14, "ior": 1.52, "hardness": 0.2 }, "porosity": 0.06, "mottle": 0.12, "patch": 0.05, "mottle_hurst": 0.6, "seed": 201 },
+            "chips": {
+                "packing": {
+                    "grading": {
+                        "sieves": [
+                            { "opening": 0.09, "passing": 1.0 },
+                            { "opening": 0.055, "passing": 0.55 },
+                            { "opening": 0.03, "passing": 0.25 },
+                            { "opening": 0.016, "passing": 0.08 }
+                        ],
+                        "finest": 0.01
+                    },
+                    "shape": { "flatness": 0.55, "flatness_spread": 0.2, "elongation": 0.62, "elongation_spread": 0.2, "roundness": 0.55, "roundness_spread": 0.2, "facets": 0.12, "facets_spread": 0.1, "breakage": 0.2 },
+                    "volume": 0.78,
+                    "film": 0.0004,
+                    "alignment": 0.4,
+                    "patch": 0.4,
+                    "segregation": 0.15,
+                    "seed": 202
+                },
+                "parts": [
+                    {
+                        "name": "rose",
+                        "kind": {
+                            "body": { "color": [0.42, 0.17, 0.115], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 },
+                            "figure": { "color": [0.231, 0.0935, 0.0633], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 },
+                            "variety": 0.18,
+                            "clouding": 0.25,
+                            "veining": 0.03,
+                            "pitch": 0.018,
+                            "stretch": 3.0,
+                            "abrasion": 1.0
+                        },
+                        "share": 0.5
+                    },
+                    {
+                        "name": "ochre",
+                        "kind": {
+                            "body": { "color": [0.55, 0.33, 0.13], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 },
+                            "figure": { "color": [0.3025, 0.1815, 0.0715], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 },
+                            "variety": 0.18,
+                            "clouding": 0.25,
+                            "veining": 0.03,
+                            "pitch": 0.018,
+                            "stretch": 3.0,
+                            "abrasion": 1.0
+                        },
+                        "share": 0.2
+                    },
+                    {
+                        "name": "cream",
+                        "kind": {
+                            "body": { "color": [0.66, 0.58, 0.44], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 },
+                            "figure": { "color": [0.363, 0.319, 0.242], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 },
+                            "variety": 0.18,
+                            "clouding": 0.25,
+                            "veining": 0.03,
+                            "pitch": 0.018,
+                            "stretch": 3.0,
+                            "abrasion": 1.0
+                        },
+                        "share": 0.2
+                    },
+                    {
+                        "name": "gray",
+                        "kind": {
+                            "body": { "color": [0.21, 0.2, 0.19], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 },
+                            "figure": { "color": [0.1155, 0.11, 0.1045], "roughness": 0.12, "ior": 1.52, "hardness": 0.2 },
+                            "variety": 0.18,
+                            "clouding": 0.25,
+                            "veining": 0.03,
+                            "pitch": 0.018,
+                            "stretch": 3.0,
+                            "abrasion": 1.0
+                        },
+                        "share": 0.1
+                    }
+                ]
+            }
+        }
+    },
+    "material_terrazzo": { "scagliola": { "source": "A slab of kneaded gypsum with nothing between its lumps but the color they were rolled in", "mixes": [{ "name": "slab", "base": "scagliola_dough" }], "exposure": { "hold": 0.0 } } },
+    "chains": {
+        "scagliola": {
+            "source": "buildingconservation.com on scagliola, by a search summary: ground and polished with pumice, then oiled. How much each step takes is an estimate",
+            "width": 0.6,
+            "synonyms": ["imitation marble", "stucco marble", "stuccomarmo"],
+            "stages": [
+                { "stage": "material_terrazzo", "base": "scagliola" },
+                { "stage": "material_abrasion", "passes": [{ "base": "first_grind", "removal": 0.004 }, "second_grind", "honed", "fine_honed", "polished"], "load": 1.0 }
+            ]
+        },
+        "kahgel_on_rammed_earth": {
+            "source": "A wall below a parapet after forty years. Its kahgel fell from half of it, was mended once in the tenth year, and rain cut the soft foot of each lift it bared, the second storms running where the first had cut",
+            "width": 3.0,
+            "synonyms": ["weathered earth wall"],
+            "stages": [
+                { "stage": "material_rammed_earth", "base": "ochre" },
+                { "stage": "material_plaster", "base": "mended_kahgel" },
+                { "stage": "material_weathering", "base": "wall_rain", "name": "first_rain" },
+                { "stage": "material_weathering", "base": "wall_rain", "name": "later_rain" }
+            ]
+        },
+        "kahgel_on_adobe": {
+            "source": "Kahgel over mud brick, as the walls of a Persian house are finished",
+            "width": 2.0,
+            "synonyms": ["Persian house wall"],
+            "stages": [
+                { "stage": "material_units", "base": "mud_brick" },
+                { "stage": "material_mud", "base": "chineh" },
+                { "stage": "material_joint_filler", "share": 1.0, "section": { "recess": 0.004, "fullness": 2.0, "feather": 1.0 }, "with": [{ "stage": "material_mud", "base": "clay_mortar" }] },
+                { "stage": "material_plaster", "base": "fallen_kahgel" }
+            ]
+        }
     }
 }

@@ -6,6 +6,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "maps.h"
+#include "meshes.h"
 #include "resampling.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -24,6 +25,12 @@ struct Source {
     Warp_sampling sampling;
     float2 extent;
     float2 size;
+    bool colored;
+
+    auto taken(const metal::texture2d<float> picture, const float2 at) const -> float4 {
+        const bool even = !colored && sampling.sampling == metal_sampling_code_cubic;
+        return even ? texture_slopes(picture, at, sampling.across, sampling.down, Catmull_rom{}).value : sampled(picture, at, sampling.filter());
+    }
 
     auto recalled(const float2 at, const float delay) const -> float4 {
         const float back = metal::clamp(delay, 0.0F, float(sampling.frames - 1U));
@@ -34,9 +41,9 @@ struct Source {
             const Warp_frame earlier = frames[metal::min(first + 1U, sampling.frames - 1U)];
             const shading::Motion moved = shading::Motion_reader::over(later.motion, later.field, size)(at, sampling.interval);
             const float2 way = moved.confidence * moved.offset;
-            return metal::mix(sampled(later.picture, at + share * way, sampling.filter()), sampled(earlier.picture, at - (1.0F - share) * way, sampling.filter()), share);
+            return metal::mix(taken(later.picture, at + share * way), taken(earlier.picture, at - (1.0F - share) * way), share);
         };
-        return share > 0.0F ? between() : sampled(later.picture, at, sampling.filter());
+        return share > 0.0F ? between() : taken(later.picture, at);
     }
 
     auto operator()(const float2 at, const float delay) const -> float4 {
@@ -112,7 +119,7 @@ auto holds(const Warp_content content) -> bool {
 
     each(Steps<uint(warp_most_planes)>((uint(sizeof(uint) * CHAR_BIT) - metal::clz(warp_contents) + 3U) / 4U), [&](const uint plane) __attribute__((always_inline)) {
         const device Warp_frame* const own = frames + plane * metal::max(sampling.frames, 1U);
-        const Source source{own, with<&Warp_sampling::frames>(sampling, metal::max(sampling.frames, 1U)), extent, float2(texture_extent(own[0].picture))};
+        const Source source{own, with<&Warp_sampling::frames>(sampling, metal::max(sampling.frames, 1U)), extent, float2(texture_extent(own[0].picture)), content_of(plane) == warp_content_color};
         const auto exact = [&] {
             return source.nearest(with<&Warp_point::coverage>(path.during(0.5F), path.gathered([](const float2, const float, const metal::float2x2) { return float4(0.0F); }).covered));
         };

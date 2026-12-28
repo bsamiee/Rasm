@@ -26,6 +26,9 @@ typedef struct ROLE(finish, 0.05F) material_cutwork {
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of the cloth, doubled where the edge is turned") USUAL(0.0001F, 0.001F);
     uint32_t seed MEANING("Draw of the cut");
     STAGE
+#ifdef __METAL_VERSION__
+    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{radius > 0.0F ? Pattern_steps{float2(pitch.x, 0.0F), float2(0.0F, 2.0F * pitch.y), 0.0F} : Pattern_steps{}}}; }
+#endif
 } material_cutwork;
 
 typedef struct ROLE(join, 1.0F) material_applique {

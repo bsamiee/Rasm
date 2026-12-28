@@ -16,6 +16,7 @@
 #include "graphics/scheduling/outcome.hpp"
 #include "layouts/unit_list.h"
 #include "layouts/unit_tally.hpp"
+#include "unit_lists.h"
 
 #pragma clang assume_nonnull begin
 

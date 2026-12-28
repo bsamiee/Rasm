@@ -219,7 +219,7 @@ auto carried(const imaging_mosaic_work& work, const scheduling_request& request,
     const bool drawn = !brought && work.arrangement == imaging_mosaic_arrangement_drawing;
     const bool measured = !brought && !drawn;
     const bool cuts = measured && work.arrangement != imaging_mosaic_arrangement_lattice;
-    const auto searched = [&] { return cuts ? double{longest_reach(work)} / (double{request.width} / Stripe_grid::over(request.width, request.height, least_spacing(work)).width) : 0.0; };
+    const auto searched = [&] { return cuts ? double{longest_reach(work)} / (static_cast<double>(request.width) / Stripe_grid::over(request.width, request.height, least_spacing(work)).width) : 0.0; };
     const auto needs = [&](bool wanted, imaging_mosaic_role role, const char* control) { return within(control, plan.holds(role) ? 1.0 : 0.0, wanted ? 1.0 : 0.0, 1.0); };
     return within("width", request.width, 1.0, widest)
         .and_then([&] { return within("height", request.height, 1.0, widest); })

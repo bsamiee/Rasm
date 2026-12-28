@@ -19,6 +19,7 @@
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/symmetry.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/dual.h"
@@ -81,6 +82,9 @@ typedef struct ROLE(substance, 0.3F) material_composite {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the cured face");
     material_marks pinholes MEANING("Holes air left in that face, crowding at the corners between tows");
     material_packing air MEANING("Bubbles caught in the resin, seen through a clear face and opened by a cut");
+#ifdef __METAL_VERSION__
+    auto spacings() const -> metal::array<Pattern_steps, 2>;
+#endif
     STAGE
 } material_composite;
 
@@ -271,6 +275,13 @@ static inline auto between_tows(const float2 pitch) {
 
 // --- [PLATE]
 
+inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 2> {
+    const float2 repeat = float2(cloth.ground.repeat()) * float2(cloth.warp.pitch, cloth.weft.pitch);
+    const Pattern_steps weave{float2(repeat.x, 0.0F), float2(0.0F, repeat.y), layup.laid(0U, layup.whole()).turn};
+    const Pattern_steps comb{float2(core.cell, 0.0F), core.cell * bearing(M_PI_F / 3.0F), 0.0F};
+    return {{layup.holds(material_ply_body_sheet) ? weave : Pattern_steps{}, layup.holds(material_ply_body_core) ? comb : Pattern_steps{}}};
+}
+
 [[gnu::always_inline]] inline auto material_composite::operator()(const Surface_state held) const -> Surface_state {
     constexpr float tilted = 0x1p-6F;
     constexpr float finest = 1.0e-6F;
@@ -370,7 +381,7 @@ static inline auto between_tows(const float2 pitch) {
         const auto stacked = [&](const Laid_ply ply, const Surface_state before) -> Surface_state {
             const Surface_state body = before.with<&Surface_state::surface, &Surface_state::constituent>(matrix, 0U);
             const float2 repeat = ply.index > 0U ? (tows + float2(chopped.chips.length, chopped.chips.width)) * unit_draws(before.element, 4U).xy : float2(0.0F);
-            const Surface_location seat{before.stock.point + float3(repeat, 0.0F), before.stock.dx, before.stock.dy};
+            const Surface_location seat{before.stock.point + float3(repeat, 0.0F), before.stock.dx, before.stock.dy, before.stock.curvature};
             const float load = fiber_volume * stack.depth;
             const Dual<2> above(seat.point.z, float2(seat.dx.z, seat.dy.z));
             const auto sheet = [&] {

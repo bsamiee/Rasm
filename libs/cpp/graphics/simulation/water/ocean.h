@@ -7,7 +7,7 @@
 #include "graphics/shading/weather.h"
 #ifndef __METAL_VERSION__
 #include "graphics/scheduling/plan.h"
-#include "graphics/simulation/library.h"
+#include "graphics/simulation/world.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -145,11 +145,12 @@ static_assert(sizeof(ocean_motion) == 24U && sizeof(ocean_crests) == 32U);
 
 typedef struct simulation_ocean simulation_ocean;
 
-typedef struct simulation_foam {
-    packed_float2 breaking PARAMETER("1", 0.0F, 10.0F, "Squeeze of the surface at which foam starts and is full");
-    packed_float2 drift PARAMETER("m/s", -100.0F, 100.0F, "Way foam travels over the water");
-    float half_life PARAMETER("s", 0.0F, __FLT_MAX__, "Time in which half the foam is gone. 0 keeps it on breaking crests alone");
-} simulation_foam;
+typedef struct simulation_ocean_planes {
+    METAL_OBJECT(MTLTexture) waves MEANING("Planes of simulation_ocean_role_waves, two for each band");
+    METAL_OBJECT(MTLTexture) motion MEANING("Planes of simulation_ocean_role_motion, one for each band");
+    effect_water_bands bands MEANING("Side and slopes of each band, longest first, and the slopes of ripples too short for them");
+    double time PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Moment the waves belong to");
+} simulation_ocean_planes;
 
 #pragma clang assume_nonnull end
 
@@ -230,19 +231,17 @@ extern "C" {
 [[gnu::nothrow]] MEANING("The waves of one moment, with their motion where it is wanted. The spectrum is drawn anew only when the sea, its bands or its draw change") size_t
     simulation_ocean_plan(const simulation_ocean_frame* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] scheduling_status simulation_ocean_create(
-    simulation_library* library, const ocean_sea* sea, uint32_t side, simulation_ocean* _Nullable* _Nonnull ocean, void* _Nullable* _Nullable error);
+[[gnu::nothrow]] scheduling_status simulation_ocean_create(simulation_world* world,
+    const simulation_ocean_sea* sea,
+    uint32_t side PARAMETER(parameter_unit_one, ocean_radix, ocean_longest_side, "Waves along a side of each band, a power of 2") USUAL(128, 512),
+    simulation_ocean* _Nullable* _Nonnull ocean,
+    void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] scheduling_status simulation_ocean_advance(
-    simulation_ocean* ocean, double time, float choppiness, const simulation_foam* _Nullable foam, scheduling_pace pace, void* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Holds from the next frame the world solves. The same draw grows and turns with the wind, and can change how many bands the sea has") scheduling_status
+    simulation_ocean_edit(simulation_ocean* ocean, const simulation_ocean_sea* sea, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("The ocean_maps layers that render_ocean draws until the next advance, null before the first successful advance") void* _Nullable simulation_ocean_waves_read(
-    const simulation_ocean* ocean);
-
-[[gnu::nothrow]] MEANING("Bands from the first successful advance until destruction, otherwise null. The first texel holds slope variance") void* _Nullable simulation_ocean_spectrum_read(
-    const simulation_ocean* ocean);
-
-[[gnu::nothrow]] MEANING("Array texture of foam, null after an advance without foam") void* _Nullable simulation_ocean_foam_read(const simulation_ocean* ocean);
+[[gnu::nothrow]] MEANING("Names the planes of a frame, which the frame keeps") scheduling_status
+    simulation_ocean_planes_read(const simulation_ocean* ocean, const simulation_frame* frame, simulation_ocean_planes* planes, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void simulation_ocean_destroy(simulation_ocean* _Nullable ocean);
 

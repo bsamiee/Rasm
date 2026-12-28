@@ -1,8 +1,8 @@
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/imaging/relief/regions.h"
+#include "graphics/materials/forming.h"
 #include "graphics/materials/layouts/drawn.h"
 #include "graphics/materials/layouts/unit_list.h"
-#include "graphics/materials/program.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/kernel.h"
@@ -25,29 +25,32 @@
     constant Region_stock* stock [[buffer(3)]],
     device Surface_state* after [[buffer(4)]],
     const device material_set_unit* rows [[buffer(5)]],
-    const device field_tree* outlines [[buffer(6)]]) {
+    const device field_tree* outlines [[buffer(6)]],
+    const device Surface_location* places [[buffer(7)]]) {
     const Bake_pixel texel{region};
-    const uint2 raster = texel.pixel % extent_of(region);
     const auto stated = [&] {
         return region.footprint > 0.0F ? planar(positions.read(texel.pixel).xyz, region.footprint)
                                        : surface_steps(positions, texel.pixel, positions.read(texel.pixel), same_chart(charts, texel.pixel));
     };
     const auto flat = [&] { return planar(float3(shading::sample_position(continued_pixel(region, texel.pixel)) * region.texel, 0.0F), region.texel); };
-    const auto rise = [&] { return image_duals(relief, region.domain, shading::sample_position(raster))[0]; };
+    const Surface_location place = places != nullptr ? places[texel.index] : placed(metal::is_null_texture(positions) ? flat() : stated(), region);
+    const Raster_place seat = raster_place(texel.pixel % extent_of(region), place, region);
+    const uint2 raster = seat.texel(region.domain, extent_of(region));
+    const auto rise = [&] { return seat.seen(image_duals(relief, region.domain, seat.at)[0]); };
     const float3 shape = read_or(mesh, raster, float4(0.0F, 0.0F, 1.0F, 0.0F)).xyz;
     const Surface_surroundings around{.sky = float3(0.0F, 0.0F, 1.0F), .visibility = Dual<2>(shape.z), .shapes = {{{float2(0.0F), shape.xy}}}};
-    const Surface_location place = placed(metal::is_null_texture(positions) ? flat() : stated(), region);
     const Pattern_period period = period_of(region);
     const Surface_state bare = unformed(place, around, period).with<&Surface_state::object>(Surface_object{region.object, region.instance, region.face});
     const Surface_state risen = metal::is_null_texture(relief) ? bare : bare.raised(rise());
     const auto drawn = [&] {
         const bool pictured = outlines == nullptr;
-        const Surface_location own = pictured ? planar(float3(shading::sample_position(raster) * region.texel, 0.0F), region.texel) : place;
+        const Surface_location own = pictured ? Surface_location{float3(seat.at * region.texel, 0.0F), float3(seat.steps[0] * region.texel, 0.0F), float3(seat.steps[1] * region.texel, 0.0F)} : place;
         const auto texels = [&]() -> Drawn_edge {
             const float4 edge = distances.read(raster);
             const uint4 entry = units.read(raster);
+            const float2 slope = edge.yz * float2(region.domain.texel_size);
             return {
-                Dual<2>(metal::clamp(edge.x, -FLT_MAX, FLT_MAX), edge.yz * float2(region.domain.texel_size)),
+                seat.seen(Dual<2>(metal::clamp(edge.x, -FLT_MAX, FLT_MAX) + metal::dot(slope, seat.beside()), slope)),
                 entry.x != 0U ? entry.x : uint(field_none),
                 raster_up(float3(float2(as_type<int2>(entry.yz)) * float2(region.extent.x, region.extent.y) * region.texel, 0.0F)).xy
             };

@@ -32,7 +32,7 @@ namespace imaging {
 auto with_plan(const imaging_convolution& convolution, const scheduling_request& request, std::invocable<const scheduling_plan&> auto read) {
     std::vector<std::max_align_t> storage(imaging_convolution_plan(&convolution, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t) + 1U);
     REQUIRE(imaging_convolution_plan(&convolution, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr) > 0U);
-    return std::invoke(read, *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data())));
+    return std::invoke(read, *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan))));
 }
 
 auto named(const scheduling_plan& plan, std::string_view function) -> std::vector<scheduling_pass> {
