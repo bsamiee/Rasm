@@ -35,7 +35,6 @@ internal static class PictureOperations {
             ImageFilter.Crop crop => Work.Transform(pass.Input, crop, static (scope, held, source, destination) => scope.Copy(destination, [(source, held.Region, Point.Empty)]),
                 static (held, source) => Fault.Unless(new Rectangle(0, 0, source.Width, source.Height).Contains(held.Region), ImagingReason.Range, (held.Region, source))
                     .Bind(_ => PixelExtent.Validated(held.Region.Width, held.Region.Height))),
-            ImageFilter.Worn worn => Films.Worn(pass.Input, worn),
             ImageFilter.Traced traced => WarpMaps.Traced(pass.Input, traced.Warp),
             ImageFilter.LocalTone { Whole.IsSome: true, SurveysWholePicture: true } tone => LocalContrast.Parted(pass.Input, tone),
             ImageFilter.ReliefMap { Measure.Halved: not 0 } relief => Reliefs.Leveled(pass.Input, relief),
@@ -51,7 +50,6 @@ internal static class PictureOperations {
     [Description("How far a step over a picture of a size reads around a pixel, refused where the whole picture decides")]
     internal static Fin<EffectReach> Reach(PictureStep step, PixelExtent whole)
         => step switch {
-            ImageFilter.Worn worn => Films.Reach(worn),
             ImageFilter.Outlines outlines => Contours.Reach(outlines, whole),
             ImageFilter filter => Stated(filter, new Picture.Frame(), whole, Unread).Bind(operation => operation.Reach(whole, filter.GetType())),
             ProceduralField.STMap map => WarpMaps.Reach(map, whole),
@@ -81,6 +79,7 @@ internal static class PictureOperations {
             ImageFilter.NormalScores => Statistics.Lanes(input, imaging_measurement_role.scores),
             ImageFilter.Photographed film => Films.Stated(film, input),
             ImageFilter.Burned film => Films.Stated(film, input),
+            ImageFilter.Worn worn => Films.Stated(worn, input),
             ImageFilter.Captured captured => Sensors.Stated(captured, input),
             ImageFilter.BrightPass bright => Lenses.Stated(bright, input),
             ImageFilter.Defocused lens => Lenses.Stated(lens, input, size),
@@ -135,7 +134,7 @@ internal static class PictureOperations {
                 imaging_flicker_role.restored, [(imaging_flicker_role.picture, input), (imaging_flicker_role.levels, flicker.Levels), (imaging_flicker_role.steady, flicker.Steady)]),
             ImageFilter.Residual residual => PlannedOperation.Of(nameof(Planners.imaging_detail_plan), new imaging_detail { denoised = (residual.Estimate is Picture.Denoised).Flag },
                 imaging_detail_role.restored, [(imaging_detail_role.picture, input), (imaging_detail_role.reference, residual.Reference), (imaging_detail_role.estimate, residual.Estimate)]),
-            ImageFilter.Crop or ImageFilter.Worn or ImageFilter.Traced => Fault.Of(ImagingReason.Unsupported, filter.GetType()),
+            ImageFilter.Crop or ImageFilter.Traced => Fault.Of(ImagingReason.Unsupported, filter.GetType()),
         };
 
     // --- [BLUR]
