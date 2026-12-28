@@ -71,7 +71,7 @@ public struct TextureProfile: Equatable, Sendable {
     func holds(_ property: material_property, lane: Int) -> Bool { files.contains { file in file.lanes.contains { held in held.address == Int(property.rawValue) + lane } } }
 }
 
-// --- [TAKING_IN] -----------------------------------------------------------------------
+// --- [TAKING_IN]
 
 extension TextureProfile {
     struct Surface: Sendable {
@@ -119,7 +119,7 @@ extension TextureProfile {
     }
 }
 
-// --- [LISTING] -------------------------------------------------------------------------
+// --- [LISTING]
 
 extension TextureProfile {
     struct Row: Decodable {
@@ -146,7 +146,7 @@ extension TextureProfile.Lane {
     }
 }
 
-// --- [OPEN_PBR] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MaterialLibrary {
     public var openPbr: TextureProfile {

@@ -66,8 +66,6 @@ struct SurfaceGraph: Equatable, Sendable {
     init(_ name: String, stating statement: OrderedDictionary<String, String> = [:]) { (self.name, self.statement) = (name, statement) }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension SurfaceGraph {
     @discardableResult mutating func add(_ name: String, _ category: String, _ type: String, _ inputs: OrderedDictionary<String, Value> = [:]) -> Value {
         nodes[name] = Node(category, type, inputs)
@@ -78,6 +76,8 @@ extension SurfaceGraph {
         picture.map { picture in add("\(name)_scaled", "multiply", factor.type, ["in1": picture, "in2": factor]) } ?? factor
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension OrderedDictionary<String, String> {
     var json: String {

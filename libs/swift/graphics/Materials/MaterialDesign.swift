@@ -193,7 +193,7 @@ extension MaterialDesign: Equatable {
     }
 }
 
-// --- [READING] -------------------------------------------------------------------------
+// --- [READING]
 
 extension MaterialDesign {
     public struct Entry: Hashable, Sendable {
@@ -405,31 +405,7 @@ extension MaterialDesign.Entry {
     }
 }
 
-extension MaterialLibrary {
-    fileprivate func layout(of stage: Stage) -> RecordLayout {
-        RecordLayout(
-            stride: stage.size,
-            listing: stage.parameters.values.map { parameter in
-                let part = parameter.kind == .part ? parameter.part.flatMap { part in stages[part]?.size } : nil
-                let lanes = max(1, parameter.lanes)
-                return (
-                    parameter: parameter.listed, scalar: parameter.isNumeric ? parameter.scalar : nil, offset: parameter.offset, lanes: lanes, count: parameter.count,
-                    stride: part ?? lanes * Int(parameter_scalar_size(parameter.scalar))
-                )
-            })
-    }
-}
-
-extension MaterialLibrary.Parameter {
-    fileprivate var isNumeric: Bool {
-        switch listed.kind {
-        case .number, .color, .choice, .entry, .surface, .field, .word: true
-        case .picture, .guide, .response, .part, .rows: false
-        }
-    }
-}
-
-// --- [WRITING] -------------------------------------------------------------------------
+// --- [WRITING]
 
 extension MaterialDesign {
     public struct Edit: Sendable {
@@ -527,7 +503,33 @@ extension MaterialDesign {
     }
 }
 
-// --- [CONVERSIONS] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MaterialLibrary {
+    fileprivate func layout(of stage: Stage) -> RecordLayout {
+        RecordLayout(
+            stride: stage.size,
+            listing: stage.parameters.values.map { parameter in
+                let part = parameter.kind == .part ? parameter.part.flatMap { part in stages[part]?.size } : nil
+                let lanes = max(1, parameter.lanes)
+                return (
+                    parameter: parameter.listed, scalar: parameter.isNumeric ? parameter.scalar : nil, offset: parameter.offset, lanes: lanes, count: parameter.count,
+                    stride: part ?? lanes * Int(parameter_scalar_size(parameter.scalar))
+                )
+            })
+    }
+}
+
+extension MaterialLibrary.Parameter {
+    fileprivate var isNumeric: Bool {
+        switch listed.kind {
+        case .number, .color, .choice, .entry, .surface, .field, .word: true
+        case .picture, .guide, .response, .part, .rows: false
+        }
+    }
+}
+
+// --- [CONVERSIONS]
 
 extension FieldResponse {
     fileprivate init(_ held: field_response) {

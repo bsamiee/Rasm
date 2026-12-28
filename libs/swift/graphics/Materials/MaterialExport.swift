@@ -167,7 +167,7 @@ extension MTLTexture {
     }
 }
 
-// --- [FIELDS] --------------------------------------------------------------------------
+// --- [FIELDS]
 
 extension MaterialFindings {
     fileprivate struct Description: Encodable {

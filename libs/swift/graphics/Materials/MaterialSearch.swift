@@ -131,7 +131,7 @@ public import Rendering
     }
 }
 
-// --- [READING] -------------------------------------------------------------------------
+// --- [READING]
 
 extension MaterialSearch.Origin {
     fileprivate init(_ record: material_search_match) {

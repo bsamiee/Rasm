@@ -5,63 +5,7 @@ internal import OrderedCollections
 internal import ParametersLayout
 internal import Rendering
 
-// --- [TEXT] ----------------------------------------------------------------------------
-
-extension SurfaceGraph.Node {
-    var definition: String {
-        switch category {
-        case _ where category.hasPrefix("Usd"): category
-        case "displacement", "normalmap": "ND_\(category)_float"
-        case "extract", "magnitude": "ND_\(category)_\(inputs["in"]?.type ?? type)"
-        case "add", "subtract", "multiply", "divide", "clamp", "remap", "invert": "ND_\(category)_\(type)\(type != "float" && inputs.values.contains { value in value.type == "float" } ? "FA" : "")"
-        default: "ND_\(category)_\(type)"
-        }
-    }
-}
-
-extension SurfaceGraph {
-    var text: String {
-        let ports = [surface.map { value in Self.input("surfaceshader", value) }, displacement.map { value in Self.input("displacementshader", value) }].compactMap(\.self)
-        let stated: [(String, String)] = statement.isEmpty ? [] : [("statement", statement.json)]
-        let kinds = stated.map { name, _ in Self.element("attributedef", [("name", "AD_\(name)"), ("attrname", name), ("type", "string"), ("value", ""), ("elements", "surfacematerial")]) }
-        let rows = nodes.map { name, node in Self.element(node.category, [("name", name), ("type", node.type)], node.inputs.map { name, value in Self.input(name, value) }) }
-        let material = Self.element("surfacematerial", [("name", "material_\(name.identifier)"), ("type", "material")] + stated, ports)
-        let document = XMLDocument(rootElement: Self.element("materialx", [("version", "1.39"), ("colorspace", "lin_rec709")], kinds + rows + [material]))
-        (document.version, document.characterEncoding) = ("1.0", "UTF-8")
-        return document.xmlString(options: [.nodePrettyPrint, .nodeCompactEmptyElement])
-    }
-
-    private static func input(_ name: String, _ value: Value) -> XMLElement { element("input", [("name", name), ("type", value.type)] + value.attributes) }
-
-    private static func element(_ name: String, _ attributes: [(String, String)], _ children: [XMLElement] = []) -> XMLElement {
-        let element = XMLElement(name: name)
-        attributes.compactMap { key, value in XMLNode.attribute(withName: key, stringValue: value) as? XMLNode }.forEach(element.addAttribute)
-        children.forEach(element.addChild)
-        return element
-    }
-}
-
-extension SurfaceGraph.Value {
-    fileprivate var attributes: [(String, String)] {
-        let meters = [("unittype", "distance"), ("unit", "meter")]
-        func stated(_ key: String, _ text: String?) -> [(String, String)] { text.map { text in [(key, text)] } ?? [] }
-        return switch self {
-        case .number(let value): [("value", "\(value)")]
-        case .integer(let value): [("value", "\(value)")]
-        case .flag(let value): [("value", "\(value)")]
-        case .color(let value), .vector(let value): [("value", "\(value.x), \(value.y), \(value.z)")]
-        case .pair(let value): [("value", "\(value.x), \(value.y)")]
-        case .lanes(let value): [("value", "\(value.x), \(value.y), \(value.z), \(value.w)")]
-        case .length(let value): [("value", "\(value)")] + meters
-        case .size(let value): [("value", "\(value.x), \(value.y)")] + meters
-        case .text(let value): [("value", value)]
-        case .file(let value, let space): [("value", value)] + stated("colorspace", space)
-        case .link(let link): [("nodename", link.node)] + stated("output", link.outlet)
-        }
-    }
-}
-
-// --- [OPEN_PBR] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 private struct OpenPbrMap {
     enum Kind {
@@ -248,6 +192,62 @@ private struct OpenPbrGraph {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [TEXT]
+
+extension SurfaceGraph.Node {
+    var definition: String {
+        switch category {
+        case _ where category.hasPrefix("Usd"): category
+        case "displacement", "normalmap": "ND_\(category)_float"
+        case "extract", "magnitude": "ND_\(category)_\(inputs["in"]?.type ?? type)"
+        case "add", "subtract", "multiply", "divide", "clamp", "remap", "invert": "ND_\(category)_\(type)\(type != "float" && inputs.values.contains { value in value.type == "float" } ? "FA" : "")"
+        default: "ND_\(category)_\(type)"
+        }
+    }
+}
+
+extension SurfaceGraph {
+    var text: String {
+        let ports = [surface.map { value in Self.input("surfaceshader", value) }, displacement.map { value in Self.input("displacementshader", value) }].compactMap(\.self)
+        let stated: [(String, String)] = statement.isEmpty ? [] : [("statement", statement.json)]
+        let kinds = stated.map { name, _ in Self.element("attributedef", [("name", "AD_\(name)"), ("attrname", name), ("type", "string"), ("value", ""), ("elements", "surfacematerial")]) }
+        let rows = nodes.map { name, node in Self.element(node.category, [("name", name), ("type", node.type)], node.inputs.map { name, value in Self.input(name, value) }) }
+        let material = Self.element("surfacematerial", [("name", "material_\(name.identifier)"), ("type", "material")] + stated, ports)
+        let document = XMLDocument(rootElement: Self.element("materialx", [("version", "1.39"), ("colorspace", "lin_rec709")], kinds + rows + [material]))
+        (document.version, document.characterEncoding) = ("1.0", "UTF-8")
+        return document.xmlString(options: [.nodePrettyPrint, .nodeCompactEmptyElement])
+    }
+
+    private static func input(_ name: String, _ value: Value) -> XMLElement { element("input", [("name", name), ("type", value.type)] + value.attributes) }
+
+    private static func element(_ name: String, _ attributes: [(String, String)], _ children: [XMLElement] = []) -> XMLElement {
+        let element = XMLElement(name: name)
+        attributes.compactMap { key, value in XMLNode.attribute(withName: key, stringValue: value) as? XMLNode }.forEach(element.addAttribute)
+        children.forEach(element.addChild)
+        return element
+    }
+}
+
+extension SurfaceGraph.Value {
+    fileprivate var attributes: [(String, String)] {
+        let meters = [("unittype", "distance"), ("unit", "meter")]
+        func stated(_ key: String, _ text: String?) -> [(String, String)] { text.map { text in [(key, text)] } ?? [] }
+        return switch self {
+        case .number(let value): [("value", "\(value)")]
+        case .integer(let value): [("value", "\(value)")]
+        case .flag(let value): [("value", "\(value)")]
+        case .color(let value), .vector(let value): [("value", "\(value.x), \(value.y), \(value.z)")]
+        case .pair(let value): [("value", "\(value.x), \(value.y)")]
+        case .lanes(let value): [("value", "\(value.x), \(value.y), \(value.z), \(value.w)")]
+        case .length(let value): [("value", "\(value)")] + meters
+        case .size(let value): [("value", "\(value.x), \(value.y)")] + meters
+        case .text(let value): [("value", value)]
+        case .file(let value, let space): [("value", value)] + stated("colorspace", space)
+        case .link(let link): [("nodename", link.node)] + stated("output", link.outlet)
+        }
+    }
+}
 
 extension MaterialBake {
     func writeMaterialX(to url: URL, from found: MaterialFindings, progress: (@Sendable (Double) async -> Void)?) async throws(RenderingError) -> [URL] {

@@ -82,8 +82,6 @@ public struct MaterialMember<Record: BitwiseCopyable>: Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension MaterialMember {
     public static func set<Value: BitwiseCopyable>(_ value: Value, at member: KeyPath<Record, Value>) -> Self {
         let bytes = withUnsafeBytes(of: value) { bytes in unsafe Data(bytes) }
@@ -153,7 +151,7 @@ extension MaterialMember {
     ) -> Self { varying(member, following: field.field, at: knots, blend: blend, measure: measure, lane: lane, reach: reach) }
 }
 
-// --- [STATING] -------------------------------------------------------------------------
+// --- [STATING]
 
 final class MaterialStatement {
     private struct Stage {

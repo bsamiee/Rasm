@@ -203,26 +203,6 @@ extension MaterialLibrary.Parameter {
     }
 }
 
-extension RecordParameter.Kind {
-    fileprivate init(_ kind: material_parameter_kind) {
-        self =
-            switch kind {
-            case .number: .number
-            case .color: .color
-            case .choice: .choice
-            case .entry: .entry
-            case .surface: .surface
-            case .field: .field
-            case .word: .word
-            case .part: .part
-            case .picture: .picture
-            case .guide: .guide
-            case .response: .response
-            case .rows: .rows
-            }
-    }
-}
-
 extension MaterialLibrary.Preset {
     fileprivate init(_ record: material_preset) {
         let node = unsafe record.node.pointee
@@ -276,12 +256,41 @@ extension MaterialLibrary.Channel {
     }
 }
 
-// --- [NATIVE] --------------------------------------------------------------------------
+// --- [NATIVE]
 
 protocol LibraryRecord {
     associatedtype Record: BitwiseCopyable
 
     @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> Record
+}
+
+extension MaterialLibrary {
+    @unsafe func opaque(_ resource: any MTLResource) throws(RenderingError) -> UnsafeMutableRawPointer {
+        try RenderingError.require(resource.device === device, .sameDevice)
+        return unsafe Unmanaged.passUnretained(resource as AnyObject).toOpaque()
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension RecordParameter.Kind {
+    fileprivate init(_ kind: material_parameter_kind) {
+        self =
+            switch kind {
+            case .number: .number
+            case .color: .color
+            case .choice: .choice
+            case .entry: .entry
+            case .surface: .surface
+            case .field: .field
+            case .word: .word
+            case .part: .part
+            case .picture: .picture
+            case .guide: .guide
+            case .response: .response
+            case .rows: .rows
+            }
+    }
 }
 
 extension RecordArena {
@@ -322,14 +331,5 @@ extension material_interface {
 
     @unsafe func made<Handle>(_ call: (UnsafeMutablePointer<Handle?>, UnsafeMutablePointer<UnsafePointer<material_error>?>) -> material_status) throws(RenderingError) -> Handle {
         try unsafe RenderingError.made(.materials) { made throws(RenderingError) in try unsafe settled { error in unsafe call(made, error) } }
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension MaterialLibrary {
-    @unsafe func opaque(_ resource: any MTLResource) throws(RenderingError) -> UnsafeMutableRawPointer {
-        try RenderingError.require(resource.device === device, .sameDevice)
-        return unsafe Unmanaged.passUnretained(resource as AnyObject).toOpaque()
     }
 }

@@ -114,7 +114,7 @@ struct MaterialFindings: Sendable {
     }
 }
 
-// --- [LISTING] -------------------------------------------------------------------------
+// --- [LISTING]
 
 struct Interchange: Decodable {
     struct Weighed: Decodable {
@@ -140,6 +140,8 @@ extension MaterialDelivery {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension MaterialLibrary {
     struct Weight: Sendable {
         let lane: TextureProfile.Lane
@@ -156,8 +158,6 @@ extension MaterialLibrary {
         return Dictionary(rows.joined()) { first, _ in first }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MaterialLibrary.Channel { var isStored: Bool { Int(property.rawValue) * MemoryLayout<Float>.size < MemoryLayout<material_texel>.size } }
 

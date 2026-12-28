@@ -113,39 +113,7 @@ public struct MaterialUnits: Sendable {
     public func outline(of unit: material_set_unit) -> ArraySlice<material_set_corner> { corners[Int(unit.first_corner)..<Int(unit.first_corner + unit.corner_count)] }
 }
 
-// --- [READING] -------------------------------------------------------------------------
-
-extension MaterialDesign {
-    @concurrent public func units(_ request: MaterialUnits.Request = .init(), as instance: MaterialBake.Instance? = nil) async throws(RenderingError) -> MaterialUnits {
-        try RenderingError.checkCancellation()
-        return try listed(request, as: instance, in: .usual)
-    }
-
-    @concurrent public func starts(_ request: MaterialUnits.Request = .init(), as instance: MaterialBake.Instance) async throws(RenderingError) -> [material_unit_start] {
-        try RenderingError.checkCancellation()
-        return try started(request, as: instance, room: 16)
-    }
-
-    private func listed(_ request: MaterialUnits.Request, as instance: MaterialBake.Instance?, in room: UnitRoom) throws(RenderingError) -> MaterialUnits {
-        let arena = RecordArena()
-        defer { withExtendedLifetime((self, instance, arena)) {} }
-        let (given, asked) = try unsafe (arena.lowered(instance, in: library), arena.copy(CollectionOfOne(request.record(in: arena))))
-        var list = unsafe room.list(in: arena)
-        try unsafe library.runtime.settled { error in unsafe library.runtime.design_units_read(handle, given, asked, &list, error) }
-        let found = unsafe UnitRoom(list)
-        return try unsafe room.holds(found) ? MaterialUnits(list, on: instance?.walls ?? []) : listed(request, as: instance, in: found)
-    }
-
-    private func started(_ request: MaterialUnits.Request, as instance: MaterialBake.Instance, room: Int) throws(RenderingError) -> [material_unit_start] {
-        let arena = RecordArena()
-        defer { withExtendedLifetime((self, instance, arena)) {} }
-        let (given, asked) = try unsafe (arena.lowered(instance, in: library), arena.copy(CollectionOfOne(request.record(in: arena))))
-        var starts = [material_unit_start](repeating: material_unit_start(), count: room)
-        var count = 0
-        try unsafe library.runtime.settled { error in unsafe library.runtime.design_starts_read(handle, given, asked, &starts, room, &count, error) }
-        return try count <= room ? Array(starts.prefix(count)) : started(request, as: instance, room: count)
-    }
-}
+// --- [READING]
 
 private struct UnitRoom {
     static let usual = Self(units: 4096, corners: 16384, joints: 16384, zones: 64, tallies: 64, orders: 64)
@@ -180,8 +148,6 @@ extension UnitRoom {
     }
 }
 
-extension RecordArena { @unsafe fileprivate func rows<Row>(_ count: Int) -> UnsafeMutablePointer<Row> { unsafe room(count * MemoryLayout<Row>.stride).bindMemory(to: Row.self, capacity: count) } }
-
 extension MaterialUnits {
     @unsafe fileprivate init(_ list: material_unit_list, on walls: [MaterialWall]) {
         let given = Self.numbered(walls.flatMap(\.zones).compactMap(\.name).filter { name in name.text != nil })
@@ -208,7 +174,7 @@ extension MaterialUnits {
     private static func numbered(_ names: [MaterialName]) -> [UInt32: MaterialName] { Dictionary(names.map { name in (name.number, name) }) { first, _ in first } }
 }
 
-// --- [LOWERING] ------------------------------------------------------------------------
+// --- [LOWERING]
 
 extension MaterialUnits.Request {
     @unsafe fileprivate func record(in arena: RecordArena) -> material_unit_request {
@@ -244,8 +210,6 @@ extension MaterialWall.Zone {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension MaterialWall.Zone: Equatable {
     public static func == (one: Self, other: Self) -> Bool {
         let rows = one.curve.elementsEqual(other.curve, by: identical) && one.rings.elementsEqual(other.rings, by: identical)
@@ -263,3 +227,39 @@ extension MaterialWall: Equatable {
         return rows && ends && box && (one.along, one.up, one.object, one.fewestPieces) == (other.along, other.up, other.object, other.fewestPieces)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MaterialDesign {
+    @concurrent public func units(_ request: MaterialUnits.Request = .init(), as instance: MaterialBake.Instance? = nil) async throws(RenderingError) -> MaterialUnits {
+        try RenderingError.checkCancellation()
+        return try listed(request, as: instance, in: .usual)
+    }
+
+    @concurrent public func starts(_ request: MaterialUnits.Request = .init(), as instance: MaterialBake.Instance) async throws(RenderingError) -> [material_unit_start] {
+        try RenderingError.checkCancellation()
+        return try started(request, as: instance, room: 16)
+    }
+
+    private func listed(_ request: MaterialUnits.Request, as instance: MaterialBake.Instance?, in room: UnitRoom) throws(RenderingError) -> MaterialUnits {
+        let arena = RecordArena()
+        defer { withExtendedLifetime((self, instance, arena)) {} }
+        let (given, asked) = try unsafe (arena.lowered(instance, in: library), arena.copy(CollectionOfOne(request.record(in: arena))))
+        var list = unsafe room.list(in: arena)
+        try unsafe library.runtime.settled { error in unsafe library.runtime.design_units_read(handle, given, asked, &list, error) }
+        let found = unsafe UnitRoom(list)
+        return try unsafe room.holds(found) ? MaterialUnits(list, on: instance?.walls ?? []) : listed(request, as: instance, in: found)
+    }
+
+    private func started(_ request: MaterialUnits.Request, as instance: MaterialBake.Instance, room: Int) throws(RenderingError) -> [material_unit_start] {
+        let arena = RecordArena()
+        defer { withExtendedLifetime((self, instance, arena)) {} }
+        let (given, asked) = try unsafe (arena.lowered(instance, in: library), arena.copy(CollectionOfOne(request.record(in: arena))))
+        var starts = [material_unit_start](repeating: material_unit_start(), count: room)
+        var count = 0
+        try unsafe library.runtime.settled { error in unsafe library.runtime.design_starts_read(handle, given, asked, &starts, room, &count, error) }
+        return try count <= room ? Array(starts.prefix(count)) : started(request, as: instance, room: count)
+    }
+}
+
+extension RecordArena { @unsafe fileprivate func rows<Row>(_ count: Int) -> UnsafeMutablePointer<Row> { unsafe room(count * MemoryLayout<Row>.stride).bindMemory(to: Row.self, capacity: count) } }

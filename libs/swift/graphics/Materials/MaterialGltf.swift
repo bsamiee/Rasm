@@ -274,9 +274,11 @@ private struct GltfAsset {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension JSONValue { fileprivate init(_ value: Float) { self = .number(Double("\(value)") ?? 0) } }
 
-// --- [PICTURES] ------------------------------------------------------------------------
+// --- [PICTURES]
 
 extension ExchangePicture {
     fileprivate static func gltf(facing index: Float) -> [Self] {
@@ -313,8 +315,6 @@ extension ExchangePicture {
         return Array([body, light, coats, layers, read].joined())
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MaterialBake {
     func writeGltf(to url: URL, on vertices: ShapeVertices?, from found: MaterialFindings, progress: (@Sendable (Double) async -> Void)?) async throws(RenderingError) -> [URL] {

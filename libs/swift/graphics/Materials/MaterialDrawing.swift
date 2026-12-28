@@ -81,7 +81,7 @@ extension MaterialDesign {
     }
 }
 
-// --- [READING] -------------------------------------------------------------------------
+// --- [READING]
 
 private struct DrawingMembers: Sendable {
     static let known: [String: Self] = unsafe [
@@ -101,6 +101,8 @@ private struct DrawingMembers: Sendable {
 
     private static func place<Record>(_ member: PartialKeyPath<Record>) -> Int? { MemoryLayout<Record>.offset(of: member) }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MaterialDesign.Step {
     public func drawing(of controls: [MaterialDesign.Control], in part: MaterialLibrary.Stage, at place: String) -> MaterialDesign.Drawing? {

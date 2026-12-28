@@ -110,6 +110,8 @@ private struct UsdScene {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension USDPrim {
     @discardableResult fileprivate func state(
         _ name: String, _ value: some USDPrim.Attribute.Value, as type: USDPrim.Attribute.ValueType, _ variability: USDPrim.Property.Variability = .varying
@@ -120,7 +122,7 @@ extension USDPrim {
     }
 }
 
-// --- [GRAPHS] --------------------------------------------------------------------------
+// --- [GRAPHS]
 
 extension SurfaceGraph {
     fileprivate init(preview pictures: [String: MeasuredPicture], named stem: String, found: MaterialFindings, over domain: MaterialProgram.Domain) {
@@ -170,7 +172,7 @@ extension SurfaceGraph {
     }
 }
 
-// --- [PICTURES] ------------------------------------------------------------------------
+// --- [PICTURES]
 
 extension ExchangePicture {
     fileprivate static func usd(index: Float, isSplit: Bool) -> [Self] {
@@ -191,8 +193,6 @@ extension ExchangePicture {
         return (isSplit ? parted : joined) + shared
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MaterialBake {
     func writeUsd(to url: URL, on vertices: ShapeVertices?, from found: MaterialFindings, progress: (@Sendable (Double) async -> Void)?) async throws(RenderingError) -> [URL] {

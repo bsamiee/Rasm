@@ -16,8 +16,6 @@ public struct SurfaceField: Hashable, Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 // --- [SOURCES]
 
 extension SurfaceField {

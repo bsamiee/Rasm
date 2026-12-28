@@ -4,7 +4,9 @@ internal import OrderedCollections
 internal import Rendering
 internal import SchedulingLayout
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [ERRORS]
 
 extension RenderingError {
     @unsafe init(_ status: scheduling_status, _ error: material_error) {
@@ -50,7 +52,7 @@ extension scheduling_status {
     }
 }
 
-// --- [PLACES] --------------------------------------------------------------------------
+// --- [PLACES]
 
 extension MaterialLibrary {
     func parameters(along path: some StringProtocol, of stage: String) -> [(parameter: Parameter, row: Int?)] {

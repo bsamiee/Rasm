@@ -76,8 +76,6 @@ struct MaterialInspector: View {
     }
 }
 
-extension MaterialDesign { func shown(in variant: String?) -> MaterialDesign { variant.flatMap { name in try? showing(variant: name) } ?? self } }
-
 @MainActor private struct MaterialEditing {
     let design: MaterialDesign
     let refusal: RenderingError.Refusal?
@@ -394,6 +392,10 @@ private struct MaterialResponse: View {
             })
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MaterialDesign { func shown(in variant: String?) -> MaterialDesign { variant.flatMap { name in try? showing(variant: name) } ?? self } }
 
 extension SIMD4 {
     fileprivate func replacing(_ lane: Int, with value: Scalar) -> Self {

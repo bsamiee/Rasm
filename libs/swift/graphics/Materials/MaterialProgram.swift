@@ -202,8 +202,6 @@ public import VectorLayout
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension MaterialProgram.Supply: Equatable {
     public static func == (one: Self, other: Self) -> Bool { one.texture === other.texture && one.lanes == other.lanes && one.radius == other.radius && one.basis == other.basis }
 }
