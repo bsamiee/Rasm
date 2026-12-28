@@ -203,6 +203,7 @@ typedef struct ROLE(substance, 0.25F) SUBJECT(form) material_leaf {
     material_leaf_tissue young MEANING("Tissue of a blade as it leaves the bud");
     material_leaf_tissue wood MEANING("Tissue of the veins and the stalk");
     float unturned PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the changes that start everywhere it has yet to go through, 1 for a leaf still green on a tree in autumn");
+    float downed PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Distance from the larger veins of its lower face within which its hairs stand too, 0 for a margin alone") USUAL(0.0F, 0.001F);
     material_hairs hairs MEANING("Hairs that stand out along its margin, in air as the silk of young beech");
     material_leaf_change_rows changes MEANING("What turned it, each over the ones before: pale sectors, autumn, scorch, bites, mildew, rust, spots and galls");
     float skeleton PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the tissue between the finest veins that has rotted away");
@@ -259,6 +260,9 @@ typedef struct SUBJECT(age) material_leaf_fall {
 
 typedef struct ROLE(substance, 0.4F) SUBJECT(pattern) material_shoot {
     material_leaf leaf MEANING("Leaf at its full size");
+    float beading PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Mean distance between the drops that hang along the lower side of its stem, as large as those of its leaves at most, 0 for a dry one")
+        USUAL(0.01F, 0.05F);
+    uint32_t reserved;
     material_leaf_fall fall MEANING("Day on which each leaf turns and falls");
     packed_float2 tip PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Place of the tip of the stem, right and down");
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the stem runs back in from there");
@@ -594,7 +598,20 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
             formed, min(blade.margin, blade.stalk(veins.midrib)), uint(kind), -min(net.veins.nearest, FLT_MAX));
         const auto kept =
             with<&material_strands::density, &material_strands::seed>(hairs.strands, hairs.strands.density * metal::mix(1.0F - shedding, 1.0F, youth), branch(hairs.strands.seed, veins.seed));
-        const Surface_state opened = pierced(tissued, turned.eaten).raised(rise * size);
+        const Surface_state bared = pierced(tissued, turned.eaten).raised(rise * size);
+        const auto downy = [&]() -> Surface_state {
+            const float apart = kept.pitch * kept.pitch;
+            const auto strewn = with<&material_strands::pitch, &material_strands::density>(kept, 0.0F, safe_div(kept.density * kept.length * kept.width, apart));
+            const float told = frequency_clamp(pixel / veins.spacing);
+            const float2 rate = net.veins.nearest.pulled_back(inverted(metal::float2x2(at.dx.xy, at.dy.xy))).slope;
+            const auto rooted = [&](const float2 root) {
+                const float near = metal::saturate(1.0F - (net.veins.nearest.value + metal::dot(rate, root / size - at.point.xy)) / downed);
+                return metal::mix(metal::min(downed / veins.spacing, 1.0F), near, told);
+            };
+            const Surface_state silk = bared.with<&Surface_state::stock>(at * float3(size));
+            return with<&material_hairs::strands>(hairs, strewn).brushed(silk, silk.surface.opacity, rooted).state.with<&Surface_state::stock>(bared.stock);
+        };
+        const Surface_state opened = downed > 0.0F && beneath > 0U && within && kept.active() && metal::isfinite(net.veins.nearest.value) ? by_reference(downy) : bared;
         return with<&material_hairs::strands>(hairs, kept).fringed(opened.with<&Surface_state::edge>(opened.edge * size));
     });
 }
@@ -623,7 +640,7 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
     const uint nodes = Steps<material_shoot_nodes>(length / internode).count;
     const float2 end = leaf.form.stalk_end();
     const float span = leaf.form.stalk + leaf.form.length + 0.5F * leaf.form.width;
-    return fold(Steps<2U * material_shoot_nodes>(2U * nodes), bare, [&](const uint index, const thread Surface_state& under) __attribute__((always_inline)) -> Surface_state {
+    const Surface_state leaved = fold(Steps<2U * material_shoot_nodes>(2U * nodes), bare, [&](const uint index, const thread Surface_state& under) __attribute__((always_inline)) -> Surface_state {
         const uint node = nodes - 1U - index / 2U;
         const uint side = index & 1U;
         const uint name = branch(branch(seed, node), side);
@@ -650,6 +667,25 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
         };
         return size > 0.0F && (paired > 0U || (node & 1U) == side) && metal::distance(place.value(), foot) < size * span + pixel ? grown() : under;
     });
+    const auto beaded = [&]() -> Surface_state {
+        constexpr float straying = 0.8F;
+        constexpr float flattest = 0.3F;
+        const float2 gravity = (surface_axes(held.stock) * float3(held.surroundings.facing.xy, 0.0F)).xy;
+        const float2 down = safe_normalize(gravity);
+        const float first = metal::floor(stem[0].value / beading) - 1.0F;
+        const material_constituent water{.absorption = float3(material_constituent::clearest), .ior = held.moisture_ior};
+        return fold(Steps<3U>(), leaved, [&](const uint index, const thread Surface_state& below) __attribute__((always_inline)) -> Surface_state {
+            const float number = first + float(index);
+            const float4 draw = unit_draws(branch(seed, 90U), as_type<uint>(int(number)));
+            const float distance = (number + 0.5F + straying * (draw.x - 0.5F)) * beading;
+            const float2 way = axes * bearing(distance * bend);
+            const float level = metal::abs(way.x * down.y - way.y * down.x);
+            const float size = leaf.drop * metal::powr(draw.y, 1.0F / 3.0F) * level * metal::length(gravity);
+            const float2 from = float2(tip) + axes * arc_point(distance, bend) + down * (0.5F * (width + thickening * distance) / metal::max(level, flattest));
+            return distance > 0.0F && distance < length && size > 0.0F ? hung(below, water, held.stock, from - held.stock.point.xy, down, size) : below;
+        });
+    };
+    return beading * leaf.drop > 0.0F ? by_reference(beaded) : leaved;
 }
 
 #endif

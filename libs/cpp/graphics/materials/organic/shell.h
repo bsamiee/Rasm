@@ -88,6 +88,7 @@ inline auto material_shell_growth::grown(const Surface_location at) const -> Sur
 [[gnu::always_inline]] inline auto material_nacre::operator()(const Surface_state held) const -> Surface_state {
     constexpr float faintest = 0.2F;
     constexpr float oblique = 0.5F;
+    const auto slanted = [](const float index) { return metal::sqrt(index * index - 1.0F + oblique * oblique); };
     const float3 across = layers.attitude()[0] * surface_axes(held.stock);
     const float facing = across.z;
     const auto lustrous = [&] {
@@ -103,7 +104,7 @@ inline auto material_shell_growth::grown(const Surface_location at) const -> Sur
             flashing(held.surface, flash, metal::max(held.surface.roughness, mosaic), across.xy * metal::sign(facing)),
             metal::max(1.0F + (tilted - 1.0F) * ((1.0F - conductor_edge_cosine * conductor_edge_cosine) / (1.0F - oblique * oblique)), 0.0F),
             1.0F,
-            (ior * thickness.value + organic_ior * organic) / held.surface.ior,
+            (slanted(ior) * thickness.value + slanted(organic_ior) * organic) / slanted(held.surface.ior),
             held.surface.ior);
         return held.with<&Surface_state::surface>(pearly);
     };

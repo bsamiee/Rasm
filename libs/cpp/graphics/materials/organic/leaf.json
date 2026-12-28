@@ -241,6 +241,7 @@
             "form": "beech",
             "veins": "beech",
             "hairs": "silky",
+            "downed": 0.0006,
             "shedding": 0.9,
             "changes": ["tanning", { "base": "oak_withering", "share": 0.6 }],
             "mass": 0.05,
@@ -321,6 +322,16 @@
         },
         "oak_shoot": { "base": "laurel_shoot", "leaf": { "base": "oak", "wood": "pale_wood", "form": { "length": 0.1, "width": 0.062 }, "changes": ["third_leaf_eaten"] }, "length": 0.16, "internode": 0.018, "angle": 1.0, "seed": 2, "source": "Quercus robur in June, the third leaf eaten" },
         "beech_shoot": { "base": "laurel_shoot", "leaf": "beech_autumn", "bend": -0.8, "length": 0.18, "width": 0.0012, "thickening": 0.006, "internode": 0.024, "angle": 0.95, "disorder": 0.15, "growth": [], "youth": [], "seed": 3, "source": "Fagus sylvatica in October. Distances assumed" },
+        "rained_on_beech": {
+            "title": "Beech twig in the rain",
+            "synonyms": ["wet twig", "dripping branch"],
+            "source": "Drops of up to 4.9 mm, the largest that hang before they fall, from the tips of its leaves and along its stem. How far apart is an estimate",
+            "base": "beech_shoot",
+            "leaf": { "living": "thin_green", "wood": "pale_wood", "changes": [], "drop": 0.0049 },
+            "beading": 0.021,
+            "direction": 2.9,
+            "seed": 6
+        },
         "birch_turning": {
             "synonyms": ["birch in autumn", "yellowing birch twig"],
             "source": "Betula pendula: green until 5 to 10 days before a leaf falls, each leaf on a day of its own over some two months, Mattila 2018 (PMC6007487). Distances assumed",
