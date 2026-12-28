@@ -11,7 +11,7 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/metals/heat.h"
+#include "graphics/materials/metals/alloys.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"

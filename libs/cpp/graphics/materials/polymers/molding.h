@@ -81,9 +81,6 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_molding {
     material_jetting jet MEANING("Thread each gate threw in");
     uint32_t seed SEED("Draw of the shot");
     STAGE
-#ifdef __METAL_VERSION__
-    auto reached(const Dual_vector<2, 2> place, const Pattern_period period) const -> struct Melt_fronts;
-#endif
 } material_molding;
 
 // --- [REGISTER]
@@ -124,25 +121,20 @@ struct Melt_fronts {
         surface, rougher(surface.roughness, bare), rougher(surface.haze_roughness, bare), rougher(surface.coat_roughness, share * surface.coat.a));
 }
 
-inline auto material_molding::reached(const Dual_vector<2, 2> place, const Pattern_period period) const -> Melt_fronts {
-    return fold(Steps<field_rows_limit>(components.count), Melt_fronts{}, [&](const uint index, const Melt_fronts found) {
-        const material_mold_component gate = components.first[index];
-        const auto entered = [&] {
-            return over_copies(place - float2(gate.position), copy_steps(period, float2(gate.pitch)), found, [&](const Dual_vector<2, 2> offset, const Melt_fronts ahead) {
-                const Melt_front front{length(offset) / gate.rate + gate.delay, offset, gate.rate, index};
-                const auto met = [&] { return front.time.value < ahead.second.time.value ? Melt_fronts{ahead.first, front} : ahead; };
-                return front.time.value < ahead.first.time.value ? Melt_fronts{front, ahead.first} : met();
-            });
-        };
-        return gate.rate > 0.0F ? entered() : found;
-    });
-}
-
 [[gnu::always_inline]] inline auto material_molding::operator()(const Surface_state held) const -> Surface_state {
     const Surface_location at = held.site;
     const float pixel = at.footprint();
     const auto place = in_plane(at);
-    const Melt_fronts melt = reached(place, held.period);
+    const Melt_fronts melt = fold(Steps<field_rows_limit>(components.count), Melt_fronts{}, [&](const uint index, const Melt_fronts found) {
+        const material_mold_component gate = components.first[index];
+        const auto entered = [&] {
+            return over_copies(place - float2(gate.position), copy_steps(held.period, float2(gate.pitch)), found, [&](const Dual_vector<2, 2> offset, const Melt_fronts ahead) {
+                const Melt_front front{length(offset) / gate.rate + gate.delay, offset, gate.rate, index};
+                return front.time.value < ahead.first.time.value ? Melt_fronts{front, ahead.first} : front.time.value < ahead.second.time.value ? Melt_fronts{ahead.first, front} : ahead;
+            });
+        };
+        return gate.rate > 0.0F ? entered() : found;
+    });
     const Melt_front filling = melt.first;
     const auto toward = filling.direction();
     const auto wave = [&](const float size, const uint stream) { return undulation(at, float3(size), branch(seed, stream)); };

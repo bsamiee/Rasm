@@ -385,7 +385,7 @@ static inline auto undulating(const Strand_guide lay, const float wavelength, co
 
 [[gnu::always_inline]] static inline auto undulating(const Surface_location at, const float direction, const float wavelength, const float stretch, const uint field, const Pattern_period period)
     -> Dual<2> {
-    const Repeating_lattice tile = repeating(metal::float2x2(float2(wavelength * stretch, 0.0F), float2(0.0F, wavelength)), period, stretch == 1.0F ? 0.0F : direction);
+    const Repeating_lattice tile = repeating(metal::float2x2(float2(wavelength * stretch, 0.0F), float2(0.0F, wavelength)), period.on(at), stretch == 1.0F ? 0.0F : direction);
     const metal::float2x2 axes = metal::transpose(tile.inverse);
     const int2 taken = metal::abs(tile.steps[0]) + metal::abs(tile.steps[1]);
     const int area = metal::abs(tile.steps[0].x * tile.steps[1].y - tile.steps[0].y * tile.steps[1].x);
@@ -406,10 +406,6 @@ MEANING("Line a face was laid or last planed to, which a chip or a dent leaves a
 
 MEANING("Frame a face is worked in, that of its board or block where one is laid") static inline auto worked_frame(const Surface_state held) -> Surface_location {
     return held.unit.own.element != 0U ? held.unit.within : held.site;
-}
-
-MEANING("Tile that frame closes on, none for a piece, which ends at its own edges") static inline auto worked_period(const Surface_state held) -> Pattern_period {
-    return held.unit.own.element != 0U ? Pattern_period() : held.period;
 }
 
 MEANING("Surface as an event met it, from the one that is left without what it took") [[gnu::always_inline]] static inline auto restored(const Surface_state held, const Dual<2> taken)
@@ -523,7 +519,7 @@ material_tool_marks::along(const Drawn_stroke way, const Surface_location at, co
 [[gnu::always_inline]] inline auto material_tool_marks::path(const Surface_state held, const Surface_location ground, const Pattern_period tile, const uint field) const -> Tool_path {
     const bool following = lay.path.waypoints.count > 0U;
     const Surface_location at = following ? held.site : ground;
-    const Pattern_period period = following ? held.period : tile;
+    const Pattern_period period = tile.on(at);
     const float seen = lay.pitch > 0.0F ? frequency_clamp(at.footprint() / lay.pitch) : 1.0F;
     const auto leaning = [&](const Surface_location own, const uint key) -> Dual<2> {
         const float4 draw = unit_draws(key, field, 0U, 1U);
@@ -578,7 +574,7 @@ material_tool_marks::along(const Drawn_stroke way, const Surface_location at, co
         const int2 count(frame.columns(), frame.rows());
         const metal::float2x2 axes = metal::transpose(frame.stated);
         const metal::float2x2 ahead = steps.angle == lay.direction ? axes : metal::float2x2(-axes[1], axes[0]);
-        const Strand_guide feed = Strand_guide{plane_axis(at, ahead[0]), plane_axis(at, ahead[1]), false}.closing(period, ahead);
+        const Strand_guide feed = straight_guide(at, ahead, period);
         const bool stroked = lay.sweep <= 0.0F && steps.up.x == 0.0F && steps.up.y > 0.0F;
         const int2 cuts = stroked ? count.yy : int(metal::max(cut.teeth, 1U)) * (steps.up.x < 0.0F ? count : count.xx);
         const auto laned = [&]() -> Tool_path {
@@ -858,11 +854,10 @@ template <uint Visits>
 
 MEANING("Face a list of tools leaves, each cutting through the marks before it, all of them led round by the same turn") [[gnu::always_inline]] static inline auto worked_by(
     const material_tool_marks_rows tools, const Surface_state held, const Tool_contact met, const Surface_location frame, const uint seed, const float turn = 0.0F) -> Worked_relief {
-    const Pattern_period tile = worked_period(held);
     return fold(Steps<field_rows_limit>(tools.count), met.relief, [&](const uint index, const Worked_relief before) -> Worked_relief {
         const material_tool_marks stated = tools.first[index];
         const auto led = with<&material_tool_marks::lay>(stated, with<&material_lay::direction>(stated.lay, stated.lay.direction + turn));
-        return stated.share > 0.0F ? led.over(with<&Tool_contact::relief>(met, before), led.path(held, frame, tile, branch(seed, index)), frame).relief : before;
+        return stated.share > 0.0F ? led.over(with<&Tool_contact::relief>(met, before), led.path(held, frame, held.period, branch(seed, index)), frame).relief : before;
     });
 }
 

@@ -6,9 +6,12 @@ public import Rendering
 
 extension imaging_sensor_capture {
     public func plan(
-        of scene: any MTLTexture, infrared: (any MTLTexture)? = nil, lamp: (any MTLTexture)? = nil, into picture: (any MTLTexture)? = nil, making made: Set<imaging_sensor_role> = []
+        of scene: any MTLTexture, infrared: (any MTLTexture)? = nil, lamp: (any MTLTexture)? = nil, smearing columns: (any MTLTexture)? = nil, into picture: (any MTLTexture)? = nil,
+        making made: Set<imaging_sensor_role> = []
     ) -> Pass.Plan {
-        let reading: [imaging_sensor_role: Pass.Plan.Resource?] = [.scene: .texture(scene), .infrared: infrared.map { .texture($0) }, .lamp: lamp.map { .texture($0) }]
+        let reading: [imaging_sensor_role: Pass.Plan.Resource?] = [
+            .scene: .texture(scene), .infrared: infrared.map { .texture($0) }, .lamp: lamp.map { .texture($0) }, .columns: columns.map { .texture($0) }
+        ]
         let shown = picture ?? scene
         return Pass.Plan(
             imaging_sensor_plan, self, size: SIMD2(shown.width, shown.height), reading: reading, writing: picture.map { [.picture: .texture($0)] } ?? [:], making: made, library: .imaging)

@@ -29,8 +29,8 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/lookup.hpp"
 #include "graphics/imaging/analysis/appearance.h"
-#include "graphics/materials/catalog.hpp"
 #include "graphics/materials/interface.h"
 #include "graphics/materials/interface_digest.h"
 #include "graphics/materials/library.h"
@@ -252,11 +252,19 @@ auto write_looks(const material_library& library, const std::filesystem::path& l
     std::filesystem::create_directories(pictures);
     std::ifstream source{listed, std::ios::binary};
     const auto earlier = glz::read_json<glz::generic>(std::string{std::istreambuf_iterator<char>{source}, {}}).value_or(glz::generic{});
+    const auto member = [](const glz::generic& held [[clang::lifetimebound]], std::string_view key) static {
+        return data::outcomes::borrowed(held.get_if<glz::generic::object_t>()).and_then([key](const glz::generic::object_t& object [[clang::lifetimebound]]) {
+            return data::outcomes::find(object, key);
+        });
+    };
     const auto kept = [&](const Shown& shown, std::string_view digest) {
-        const auto of = [](std::string_view key [[clang::lifetimebound]]) static { return [key](const glz::generic& held [[clang::lifetimebound]]) { return member(held, key); }; };
+        const auto of = [&member](std::string_view key [[clang::lifetimebound]]) { return [&member, key](const glz::generic& held [[clang::lifetimebound]]) { return member(held, key); }; };
         const auto group = shown.stage.empty() ? member(earlier, "chains") : member(earlier, "stages").and_then(of(shown.stage));
         return group.and_then(of(shown.name)).and_then([&](const glz::generic& look [[clang::lifetimebound]]) {
-            const bool same = text_in(look, "digest") == digest && std::filesystem::exists(pictures / text_in(look, "picture"));
+            const auto text = [&](std::string_view key) {
+                return member(look, key).and_then([](const glz::generic& held [[clang::lifetimebound]]) static { return data::outcomes::borrowed(held.get_if<std::string>()); });
+            };
+            const bool same = text("digest") == digest && text("picture").transform([&](const std::string& name) { return std::filesystem::exists(pictures / name); }).value_or(false);
             return same ? std::optional<const glz::generic&>{look} : std::nullopt;
         });
     };

@@ -216,7 +216,8 @@ typedef struct SUBJECT(light) imaging_flare_scene {
     imaging_flare flare;
     imaging_lamp_rows lamps SUPPLIED("Lamps seen through the lens");
     imaging_flare_element_rows elements MEANING("Elements drawn about each lamp");
-    Lens_prescription glass MEANING("Faces whose reflections of the lamps are traced. None traces nothing");
+    Lens_prescription glass
+        MEANING("Faces whose reflections of the lamps are traced, with a focal length of their own. None traces nothing. A lamp as white as the picture leaves no ghost one could see, the sun does");
     imaging_ghost_copies ghosts MEANING("Images of the whole picture in the glass");
     imaging_shafts shafts MEANING("Shafts around what stands before each lamp");
     float size PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on the size of all that is drawn by hand") USUAL(0.25F, 4.0F);

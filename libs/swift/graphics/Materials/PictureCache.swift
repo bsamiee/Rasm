@@ -74,7 +74,7 @@ final class PictureCache: Sendable {
     }
 
     private let queue: any MTLCommandQueue
-    private let context: CIContext
+    let context: CIContext
     private let pictures = Mutex<[Key: Held]>([:])
     private let decoding = SharedTasks<Key, MaterialProgram.ImageBinding, RenderingError>()
 

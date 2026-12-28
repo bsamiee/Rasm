@@ -82,7 +82,6 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(form) material_tension {
     uint32_t seed SEED("Draw of the wrinkles");
 #ifdef __METAL_VERSION__
     auto laid(const Surface_location at, const Pattern_period period, const float stated) const -> struct Taut_sheet;
-
     MEANING("Substance once it was stretched so far, clouded by the voids that opened") auto drawn(const material_constituent body, const float reached) const -> material_constituent;
 
     MEANING("Thickness it keeps there over the one it was drawn to") auto thinned(const float reached) const -> float { return (1.0F + strain) / (1.0F + reached); }

@@ -3,7 +3,6 @@
 #include "fabrication.h"
 #include "finishes.h"
 #include "graphics/materials/forming.h"
-#include "heat.h"
 #include "mail.h"
 #include "pattern_welding.h"
 #include "solidification.h"
@@ -14,7 +13,6 @@ MATERIAL_STAGE(material_alloy);
 MATERIAL_STAGE(material_corrosion);
 MATERIAL_STAGE(material_glow);
 MATERIAL_STAGE(material_grain_structure);
-MATERIAL_STAGE(material_heat_tint);
 MATERIAL_STAGE(material_mail);
 MATERIAL_SPACINGS(material_mail);
 MATERIAL_STAGE(material_mesh);

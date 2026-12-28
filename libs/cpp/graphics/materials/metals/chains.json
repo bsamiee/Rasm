@@ -245,7 +245,7 @@
             "stages": [
                 { "stage": "material_alloy", "base": "carbon_steel" },
                 { "stage": "material_metal_finish", "base": "polish" },
-                { "stage": "material_heat_tint", "base": "temper" }
+                { "stage": "material_tarnish", "base": "temper" }
             ]
         },
         "blued_steel": {
@@ -254,14 +254,14 @@
             "stages": [
                 { "stage": "material_alloy", "base": "carbon_steel" },
                 { "stage": "material_metal_finish", "base": "mirror_polish" },
-                { "stage": "material_heat_tint", "base": "blued" }
+                { "stage": "material_tarnish", "base": "blued" }
             ]
         },
         "worn_blued_steel": { "synonyms": ["worn gun blue", "blued receiver worn at its edges"], "width": 0.1, "stages": [{ "chain": "blued_steel" }, { "stage": "material_abrasion", "base": "carried" }, { "chain": "handling_marks" }] },
         "weld_tinted_stainless": { "synonyms": ["heat-affected stainless", "TIG welded stainless"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "stainless_steel" }, { "chain": "satin_finish" }, { "stage": "material_weld", "base": "gas_tungsten_arc" }] },
         "weld_tinted_titanium": {
             "synonyms": ["titanium exhaust weld", "rainbow titanium pipe", "blued titanium weld"],
-            "source": "The colors follow the measured law of material_heat_tint/titanium. The run lies across a tube of 50 mm unrolled, with a finish of 180 grit",
+            "source": "The colors follow the measured law of material_tarnish/titanium. The run lies across a tube of 50 mm unrolled, with a finish of 180 grit",
             "width": 0.16,
             "stages": [{ "stage": "material_alloy", "base": "titanium" }, { "chain": "satin_finish" }, { "stage": "material_weld", "base": "titanium_tube" }, { "stage": "material_fingerprints", "base": "carried" }]
         },
