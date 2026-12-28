@@ -261,8 +261,9 @@ public static unsafe class Grips {
         => IO.lift(() => Conversions.Known(commit)).Bind(valid => Commits.Record(doc, name, Published(doc, owners, valid, keepStationary: true), redraw));
 
     private static IO<GripPublication> Published(RhinoDoc doc, ObjectTarget owners, GripCommit commit, bool keepStationary)
-        => owners.In(doc).Bind(found => IO.lift(() => PublishOwners(doc, toSeq(found.DistinctBy(static owner => owner.RuntimeSerialNumber))
-            .Map(static owner => (ObjectRevision.Of(owner), Grip: 0u)).Strict(), commit, keepStationary))).OnMainThread;
+        => owners.In(doc).Bind(found => EditTransaction.Rewriting(doc, found.Map(static owner => owner.Id).Distinct().Strict(), IO.lift(() =>
+            PublishOwners(doc, toSeq(found.DistinctBy(static owner => owner.RuntimeSerialNumber))
+                .Map(static owner => (ObjectRevision.Of(owner), Grip: 0u)).Strict(), commit, keepStationary)))).OnMainThread;
 
     private static Fin<GripPublication> PublishOwners(
         RhinoDoc doc, Seq<(ObjectRevision Owner, uint Grip)> targets, GripCommit commit, bool keepStationary, Func<uint, Fin<Unit>>? prepare = null)
@@ -353,7 +354,8 @@ public static unsafe class Grips {
         Option<Redraw> redraw = default, Option<Seq<Point3d>> expectedCurrent = default)
         => IO.lift(() => Conversions.Known(commit))
             .Bind(valid => PlanMotion(doc, grips, motion, origin, expectedCurrent).Bind(edits => Commits.Record(doc, name,
-                IO.lift(() => PublishMotion(doc, edits, valid)), redraw))).OnMainThread;
+                EditTransaction.Rewriting(doc, edits.Map(static edit => edit.Address.OwnerId).Distinct().Strict(), IO.lift(() => PublishMotion(doc, edits, valid))),
+                redraw))).OnMainThread;
 
     private static IO<Seq<GripEdit>> PlanMotion(RhinoDoc doc, Seq<GripReference> grips, GripMotion motion, GripOrigin origin, Option<Seq<Point3d>> expectedCurrent = default) {
         Fin<(GripReference.Installed Address, GripPose Before)> CapturePose(GripObject grip, int index)

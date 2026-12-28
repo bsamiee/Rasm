@@ -35,17 +35,20 @@ public sealed class ObjectEditsTests(Fixtures fixtures) {
                 select unit));
 
     [Fact]
-    public async Task AnEditIsRefusedWhenItsObjectWasReplacedUnderTheSameIdWhileItRan() {
+    public async Task ARefusedEditLeavesTheObjectSomethingElsePutUnderTheSameIdWhileItRan() {
+        Point3d revision = new(2, 11, 0);
         (Guid original, Fin<Seq<Guid>> result, Point3d surviving) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from id in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
+            from elsewhere in IO.lift(static () => Assert.IsType<ExecutionContext>(ExecutionContext.Capture()))
             from write in ObjectEdits.Edit<Point>(doc, new ObjectTarget.Ids([id]), _ => [Step.Of<Point>(point => {
+                ExecutionContext.Run(elsewhere, _ => Assert.True(doc.Objects.Replace(id, revision)), state: null);
                 point.Location = new Point3d(3, 5, 7);
-                return doc.Objects.Replace(id, new Point3d(2, 11, 0));
+                return true;
             })]).Try().Run().As()
             select (id, write, Assert.IsType<PointObject>(doc.Objects.FindId(id)).PointGeometry.Location)));
 
         Assert.Equal(original, Assert.IsType<Guid>(Expect.FailedReason(result, RhinoReason.Mismatched).Subject));
-        Assert.Equal(Point3d.Origin, surviving);
+        Assert.Equal(revision, surviving);
     }
 
     [Fact]
