@@ -352,11 +352,23 @@ public closed record Primitive {
         };
 
     internal T WithOutline<T>(ScalarScope scope, double tolerance, Func<Seq<Curve>, T> use, T absent) {
-        Seq<Curve> loops = this is Path path ? Optional(path.CurveAt(scope)).ToSeq() : this is Sector sector ? sector.Boundaries(scope, tolerance) : [];
-        try {
-            return loops.IsEmpty ? absent : use(loops);
-        } finally {
-            loops.Iter(static curve => curve.Dispose());
+        return this switch {
+            Path path => Drawn(path),
+            Sector sector => Swept(sector.Boundaries(scope, tolerance)),
+            Geometry or Built or Ruler or Shape or Label or Field or Burst or Inset or Painting or Image or Object or Grip or CameraPicture => absent,
+        };
+
+        T Drawn(Path path) {
+            using Curve? curve = path.CurveAt(scope);
+            return curve is null ? absent : use([curve]);
+        }
+
+        T Swept(Seq<Curve> loops) {
+            try {
+                return loops.IsEmpty ? absent : use(loops);
+            } finally {
+                loops.Iter(static curve => curve.Dispose());
+            }
         }
     }
 

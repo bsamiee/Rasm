@@ -188,7 +188,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            from units in DocumentUnits.Read(document)
            from presence in source.Presence
            from state in IO.lift(() => new WidgetState<TState>(snapshot,
-               commit => live.ValueIO.Bind(active => when(active, source.Source.Apply(commit, snapshot.Selection)).As()),
+               commit => live.ValueIO.Bind(active => when(active, source.Source.Write(commit with { Selection = commit.Selection || snapshot.Selection })).As()),
                document, units, source.Theme | hosting.Value, source.Highlighted, source.Session, history, fonts) {
                Inspecting = source.Inspecting.Value, Pointer = source.Pointer.Value, Captured = snapshot.Held.Bind(_ => source.Captured.Value), Transitions = transitions,
                Focus = source.Focus.Value, Field = source.Field.Value,

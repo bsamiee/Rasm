@@ -61,7 +61,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         (_source, _document, _defined, _cameras, _paintings, _edits) = (source, document, defined, cameras, paintings, edits);
         _adopted = adopted;
         _focus = new WidgetFocus(source.Focus);
-        _control = new(() => new PartControl(this) { BoundToActiveView = ActiveView, DisplayOrder = 1 });
+        _control = new(() => new PartControl(this) { BoundToActiveView = source.Host is WidgetHost.Overlay overlay && overlay.In.FollowsActive, DisplayOrder = 1 });
         Scope = edits.Scoped(ScalarScope.Resting((part, state) => Stated(None, part, state), () => _modifiers.Value, 1d) with {
             Control = (pane, control, at) => source.Controls.Find((pane, control)).Map(box =>
                 new Point2d(box.Left + box.Width * (float)at.X, box.Top + box.Height * (float)at.Y)).IfNone(Point2d.Unset),
@@ -168,8 +168,9 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                    .Bind(static open => open.Traverse(static menu => MainLoop.Post(menu.Close.Ran([], Point3d.Unset))).As())
                    .Map(static dismissed => dismissed.IsSome),
                IO.lift(_focus.Release).Map(static _ => true)).ExistsM(identity).Map(unit).OnMainThread)
-           from pointed in Scopes.Acquired(Calls.Accepted(() => overlay.Document.IsNone ? _control.Value.RegisterForAllDocuments() : _document.ViewUserInterface.Add(_control.Value)),
-               _ => IO.lift(_control.Value.Unregister).OnMainThread).OnMainThread
+           from control in IO.lift(() => _control.Value).OnMainThread
+           from pointed in Scopes.Acquired(Calls.Accepted(() => overlay.Document.IsNone ? control.RegisterForAllDocuments() : _document.ViewUserInterface.Add(control)),
+               _ => IO.lift(control.Unregister).OnMainThread).OnMainThread
            from drawn in overlay.Document.Match(Some: Drawn, None: () => DocumentEvents.Each(Drawn))
            select unit;
 
@@ -208,8 +209,6 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private static IO<Unit> Redrawn(Seq<uint> views)
         => IO.lift(() => views.Distinct().Choose(serial => Optional(RhinoView.FromRuntimeSerialNumber(serial)))
             .Iter(static view => view.Redraw())).OnMainThread;
-
-    private bool ActiveView => _source.Host is WidgetHost.Overlay overlay && overlay.In.FollowsActive;
 
     private IO<Unit> Refreshed(Func<object> request)
         => (from token in IO.lift(request)
@@ -406,9 +405,9 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         }
 
         internal bool Disarm(Func<Contact, bool> matches) {
-            (bool armed, bool submitted) = (_armed.Exists(press => matches(press.Contact)), Submitted.Exists(press => matches(press.Contact)));
-            (_armed, Submitted) = (armed ? None : _armed, submitted ? None : Submitted);
-            return armed || submitted;
+            bool armed = _armed.Exists(press => matches(press.Contact));
+            _armed = armed ? None : _armed;
+            return Take(press => matches(press.Contact)).IsSome || armed;
         }
 
         protected override bool IsMouseOver(MouseState mouse) {

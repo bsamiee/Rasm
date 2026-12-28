@@ -27,11 +27,11 @@ internal sealed record WallGeometry(string LayerName, string Mark) {
                .Where(definition => definition.Description == Mark).Select(static definition => definition.Id))
            from cleared in unless(stale.IsEmpty, ObjectEdits.Remove(doc, new ObjectTarget.Ids(stale.Map(static part => part.Id).Strict()), Prune.Delete, Some(ObjectModes.Ignored)).Map(unit)).As()
            let groups = toSeq(made.Choose(part => part.Block.Map(block => (block.Name, block.Places, Part: part))).GroupBy(static row => row.Name, StringComparer.Ordinal)).Strict()
-           from series in groups.MapM(group => toSeq(group).MapM(row => Tagged(doc, layer.Index, row.Part).Map(attributes => (row.Places, Attributes: attributes)))
-               .Map(sets => new InstanceSeries(new DefinitionMetadata(group.Key) { Description = Mark }, group.First().Part.Shape, layer.Index, sets)))
+           from series in groups.MapM(block => toSeq(block).MapM(row => Tagged(doc, layer.Index, row.Part).Map(attributes => (row.Places, Attributes: attributes)))
+               .Map(sets => new InstanceSeries(new DefinitionMetadata(block.Key) { Description = Mark }, block.First().Part.Shape, layer.Index, sets)))
            from placed in Instances.Place(doc, series)
-           from added in toSeq(made.Filter(static part => part.Block.IsNone).GroupBy(static part => part.Wall)).MapM(group => (
-               from pairs in toSeq(group).MapM(part => Tagged(doc, layer.Index, part).Map(attributes => new GeometryPair(part.Shape, Some(attributes))))
+           from added in toSeq(made.Filter(static part => part.Block.IsNone).GroupBy(static part => part.Wall)).MapM(wall => (
+               from pairs in toSeq(wall).MapM(part => Tagged(doc, layer.Index, part).Map(attributes => new GeometryPair(part.Shape, Some(attributes))))
                from added in ObjectEdits.Add(doc, pairs)
                select added.Count).Bracket())
            from removed in unless(prior.IsEmpty, DefinitionGraph.Read(doc).Bind(graph =>

@@ -267,7 +267,7 @@ internal sealed class ViewportArea : IDisposable {
 
     internal IO<Unit> Captured(IO<Presentation> presented)
         => new ViewConduit(_doc) {
-            Graphics = Atom(Seq<Graphic>(new Graphic.Custom(static () => BoundingBox.Empty, display => ignore(Session.Run(Captured(presented, display)))) { Stage = GraphicStage.Foreground })),
+            Graphics = Atom(Seq<Graphic>(new Graphic.Custom(static () => BoundingBox.Empty, display => Session.Run(Captured(presented, display))) { Stage = GraphicStage.Foreground })),
             Views = [new ViewportSet.Every(ViewTypeFilter.All, Details: false)],
         }.Enable(new Redraw.Silent());
 

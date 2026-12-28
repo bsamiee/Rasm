@@ -200,7 +200,7 @@ public sealed record GuideGeometry(GeometryBase Geometry) {
 [Description("A plane the view under the pointer decides")]
 public sealed record ViewPlane {
     internal rhino_constraint_kind Kind { get; }
-    internal Option<Plane> Crossed { get; }
+    public Option<Plane> Crossed { get; }
     internal bool ThroughBase { get; }
 
     private ViewPlane(rhino_constraint_kind kind, Option<Plane> crossed = default, bool throughBase = false) => (Kind, Crossed, ThroughBase) = (kind, crossed, throughBase);

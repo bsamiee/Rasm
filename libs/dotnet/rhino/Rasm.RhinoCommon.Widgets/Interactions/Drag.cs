@@ -98,9 +98,6 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
 
     private sealed record PointerReading(PointPick Pointer, Seq<DragReading> Values, Option<Transform> Preview);
 
-    private static bool Exact(PointPick pointer)
-        => pointer.GotDefault || pointer.WindowPoint.IsNone || pointer.Snap.Exists(static snap => snap.Mode is not OsnapModes.None || snap.At.IsSome);
-
     internal IO<(PointRequest Request, Func<PointPick, IO<Unit>> Commit)> Requested(PartHold held, Rhino.RhinoDoc doc, bool onMouseUp)
         => (from supported in IO.lift(() => Fault.Unless(Pressure.IsNone, RhinoReason.Unsupported, Pressure))
             from pressed in IO.lift(() => AtPress(held.Scope, held.Part.Motions))
@@ -182,7 +179,7 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
                 from screen in Viewports.Screen(port)
                 from parent in pointer.WindowPoint.Filter(static at => at.X is not Rhino.RhinoMath.UnsetIntIndex && at.Y is not Rhino.RhinoMath.UnsetIntIndex)
                 select (port, screen, Viewports.ToLocal(screen.Port, new Point2d(parent.X, parent.Y)), Dpi(port));
-            Option<Point3d> snapped = Exact(pointer)
+            Option<Point3d> snapped = pointer.GotDefault || pointer.WindowPoint.IsNone || pointer.Snap.Exists(static snap => snap.Mode is not OsnapModes.None || snap.At.IsSome)
                 ? Some(pointer.Point)
                 : client.Filter(_ => !snaps.IsEmpty && Guide.Permits.HasFlag(GuidePermits.ObjectSnap))
                     .Bind(at => ClosestSnap(snaps, basis.IfNone(start), pointer.Point, at.Viewport, at.Screen, at.Client, at.Dpi));

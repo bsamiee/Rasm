@@ -399,7 +399,9 @@ file sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, Solv
 
         Option<(Positioned Pin, OrientedBox Bounds)> Placed() {
             float stem = Theme.Stem;
-            float halo = float.Max(0f, lettering.Halo.Map(static halo => halo.Width + halo.Blur).IfNone(stem));
+            Seq<Shadow> shadows = lettering.Shadows.IfNone(() => Seq(new Shadow(new ColorValue.Fixed(
+                new Unicolour(paper.Configuration, ColourSpace.Rgb, paper.Rgb.Tuple, 0.75d)), 0f) { Spread = stem }));
+            float halo = Shadow.Outset(shadows);
             TextStyle measured = textStyle with { Size = size, LetterSpacing = textStyle.LetterSpacing.IfNone(0f) + type.Tracking * size };
             SKSize extent = LetterSize(Theme.Host.Fonts.Layout([text], measured, Format.Culture));
             double width = extent.Width / 2d + halo;
@@ -450,9 +452,7 @@ file sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, Solv
                 Style = Styled(s_lettered, ViewStyle.Unpainted with {
                     Text = new ColorValue.Fixed(ink),
                     TextStyle = authored with { Size = size },
-                    TextPaint = lettering with {
-                        Halo = lettering.Halo | Some(new Halo(new ColorValue.Fixed(new Unicolour(paper.Configuration, ColourSpace.Rgb, paper.Rgb.Tuple, 0.75d)), stem, 0f)),
-                    },
+                    TextPaint = lettering with { Shadows = shadows },
                 }) with { Transform = SKMatrix.CreateRotation((float)(cosine < 0d ? double.Pi - mark.Angle : -mark.Angle)).PostConcat(SKMatrix.CreateScale(scale, scale)) },
             }) { Align = UnitPoint.Center };
         }

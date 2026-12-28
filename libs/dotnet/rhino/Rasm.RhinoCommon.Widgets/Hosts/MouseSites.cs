@@ -18,24 +18,28 @@ internal readonly record struct ViewportIdentity(uint Document, uint View, Guid 
 
 internal abstract class ViewControl<T>()
     : UserInterfaceControl(System.Drawing.Point.Empty, new Size((int)Screen.DisplayBounds.Width, (int)Screen.DisplayBounds.Height)) {
-    protected Option<T> Submitted { get; set; }
+    private readonly Ref<Option<T>> _submitted = Ref(Option<T>.None);
+
+    protected Option<T> Take(Func<T, bool> matches)
+        => atomic(() => {
+            Option<T> submitted = _submitted.Value.Filter(matches);
+            _ = submitted.Iter(_ => ignore(_submitted.Swap(static _ => None)));
+            return submitted;
+        });
 
     protected Unit Submit(MouseState mouse, T work) {
-        Submitted = work;
+        _ = atomic(() => _submitted.Swap(_ => Some(work)));
         RunCommand(mouse);
         return unit;
     }
 
     protected abstract IO<Unit> Ran(RhinoDoc doc, T work);
 
-    protected sealed override Result OnRunCommand(RhinoDoc doc, RunMode mode, MouseState mouse) {
-        Option<T> submitted = Submitted;
-        Submitted = None;
-        return submitted.Match(
+    protected sealed override Result OnRunCommand(RhinoDoc doc, RunMode mode, MouseState mouse)
+        => Take(static _ => true).Match(
             Some: work => Session.Run(Ran(doc, work)).Match(Succ: static _ => Result.Success,
                 Fail: static error => error.IsCancellation || error.Only(RhinoReason.Declined) ? Result.Cancel : Result.Failure),
             None: static () => Result.Nothing);
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

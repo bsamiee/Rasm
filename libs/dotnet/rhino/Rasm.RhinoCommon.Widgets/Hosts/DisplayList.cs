@@ -84,7 +84,7 @@ internal sealed unsafe class DisplayList {
         using DimensionStyle dimension = doc.DimStyles.Current;
         _styles.FormatWith(dimension.AngleFormat, environment.Culture);
         _programs.Controls(controls);
-        _primitives.Units = doc.ModelUnits;
+        LengthUnit units = doc.ModelUnits;
         Targets = widget.Targets(ScalarScope.Still);
         ILookup<object, (WidgetPart Part, uint Offset)> ordinals = authored.Parts.Map(static (part, offset) => (Part: part, Offset: (uint)offset))
             .ToLookup(static row => row.Part.Identity, ReferenceEqualityComparer.Instance);
@@ -95,7 +95,7 @@ internal sealed unsafe class DisplayList {
         Dictionary<DisplayIdentity.TargetKey, int> targets = entries.Choose(static row => DisplayIdentity.Target(row.Part))
             .AsEnumerable().CountBy(static target => target).ToDictionary();
         _parts.Add(entries.Map(static (entry, index) => (entry.Part, Index: (uint)index)), row => _programs.In(_programs.Context(row.Part, row.Index),
-            () => Lowered(row.Part, row.Index, widget.SheetFor(row.Part, presence.StyleSheet), widget, environment, image)) with {
+            () => Lowered(row.Part, row.Index, widget.SheetFor(row.Part, presence.StyleSheet), widget, environment, units, image)) with {
             id = DisplayIdentity.Target(row.Part).Filter(target => targets[target] is 1).Map(_identity.Part).IfNone(0ul),
         });
         uint alternate = _styles.Rows(environment);
@@ -149,7 +149,7 @@ internal sealed unsafe class DisplayList {
     }
 
     private rhino_part Lowered(WidgetPart part, uint index, WidgetStyleSheet sheet, Widget widget,
-        StyleEnvironment environment, Func<DisplayImage, rhino_handle> image) {
+        StyleEnvironment environment, LengthUnit units, Func<DisplayImage, rhino_handle> image) {
         WidgetStyle own = Styled(part, sheet);
         bool heads = part.Primitives.Exists(static primitive => (primitive is Primitive.Path { Closed: false } path && Heads(path.Start, path.End))
             || (primitive is Primitive.Sector sector && Heads(sector.Start, sector.End)));
@@ -171,7 +171,7 @@ internal sealed unsafe class DisplayList {
             repeat_offset = part.Repeat.Map(held => _programs.Lowered(held.Offset)).IfNone(default(rhino_place)),
             repeat_rotation = part.Repeat.Map(held => _programs.Lowered(held.Rotation)).IfNone(default(rhino_scalar)),
             input = Lowered(part.Input, candidate),
-            primitives = _primitives.Primitives(part.Primitives, style, label, environment, image),
+            primitives = _primitives.Primitives(part.Primitives, style, label, environment, units, image),
             motions = _primitives.Motions(part.Motions),
             readout = part.Readout.Map(text => _styles.Readout(text, _styles[readout], environment)).IfNone(default(rhino_range)),
             tooltip = (part.Tooltip | part.Input.Held.Map(static held => held.Name)).Map(static held => LocalText.Of(held).Local).Map(_styles.Text).IfNone(default(rhino_range)),

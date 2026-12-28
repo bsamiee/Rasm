@@ -119,28 +119,25 @@ public sealed record Readout {
                 || runs[held.Run].Run.Refused.Value(scope) > 0d).Map(static held => held.Box).Strict();
             bool shadows = !theme.Exists(static look => look.Host.Choices.Contains(DisplayChoice.LessTransparency));
             return place => {
-                SKPoint aligned = Alignment(letters, box, place);
+                SKPoint aligned = new(place.Horizontal switch {
+                    TextHorizontalAlignment.Center => box.MidX,
+                    TextHorizontalAlignment.Right => box.Right,
+                    _ => box.Left,
+                }, place.Vertical switch {
+                    TextVerticalAlignment.Top => 0f,
+                    TextVerticalAlignment.MiddleOfTop => letters.Lines.Head.Map(static line => line.Baseline).IfNone(0f) / 2f,
+                    TextVerticalAlignment.BottomOfTop => letters.Lines.Head.Map(static line => line.Baseline).IfNone(box.Top),
+                    TextVerticalAlignment.Middle => box.MidY,
+                    TextVerticalAlignment.MiddleOfBottom => letters.Lines.Last.Map(static line => (line.Top + line.Baseline) / 2f).IfNone(box.Bottom),
+                    TextVerticalAlignment.Bottom => letters.Lines.Last.Map(static line => line.Baseline).IfNone(box.Bottom),
+                    TextVerticalAlignment.BottomOfBoundingBox => box.Bottom,
+                });
                 SKMatrix transform = oriented.PreConcat(SKMatrix.CreateScaleTranslation(scale, scale,
                     scale * ((float)place.Offset.X - aligned.X), scale * (-(float)place.Offset.Y - aligned.Y)));
                 return PlacedReadout.Of(appearance, letters, box, transform, key, colors, underlines, focused, shadows);
             };
         }
     }
-
-    private static SKPoint Alignment(TextLayout text, SKRect box, LabelPlace place)
-        => new(place.Horizontal switch {
-            TextHorizontalAlignment.Center => box.MidX,
-            TextHorizontalAlignment.Right => box.Right,
-            _ => box.Left,
-        }, place.Vertical switch {
-            TextVerticalAlignment.Top => 0f,
-            TextVerticalAlignment.MiddleOfTop => text.Lines.Head.Map(static line => line.Baseline).IfNone(0f) / 2f,
-            TextVerticalAlignment.BottomOfTop => text.Lines.Head.Map(static line => line.Baseline).IfNone(box.Top),
-            TextVerticalAlignment.Middle => box.MidY,
-            TextVerticalAlignment.MiddleOfBottom => text.Lines.Last.Map(static line => (line.Top + line.Baseline) / 2f).IfNone(box.Bottom),
-            TextVerticalAlignment.Bottom => text.Lines.Last.Map(static line => line.Baseline).IfNone(box.Bottom),
-            TextVerticalAlignment.BottomOfBoundingBox => box.Bottom,
-        });
 
     private (Seq<(ReadoutRun Run, TextRun Written)> Runs, TextStyle Style) Lettered(
         Option<SolvedTheme> theme, WidgetStyle style, ScalarScope scope, QuantityFormat format) {
@@ -229,7 +226,7 @@ internal sealed record PlacedReadout(System.Drawing.RectangleF Bounds, System.Dr
             paint.Style = SKPaintStyle.Fill;
             canvas.Concat(in at);
             _ = letters.Draw(canvas, SKPoint.Empty, ordinal => {
-                paint.Color = colors[ordinal];
+                paint.Color = ordinal.Map(index => colors[index]).IfNone(() => appearance.LetterColor(accented: false));
                 return paint;
             });
             paint.Color = accent;

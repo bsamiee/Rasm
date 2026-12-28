@@ -232,16 +232,16 @@ internal static class ArchEditing {
            from source in Scopes.Acquired(Calls.Of(() => owner.Attributes.Duplicate()).OnMainThread)
            let profile = source.Name is { Length: > 0 } name ? name : LocalText.Of(arch.Shape.Type.Title).Local
            let parts = rows.Map((row, index) => (row.Row, row.Stone, Number: index + 1, Form: row.Stone.Form(source.LayerIndex, tolerances.Absolute)))
-           let groups = output.Blocks ? toSeq(parts.GroupBy(static part => part.Form.Definition)).Map(static group => toSeq(group).Strict()) : parts.Map(static part => Seq(part))
-           from pieces in groups.MapM(group => (
-               from body in Scopes.Acquired(ArchGeometry.Solid(tolerances, group[0].Stone))
-               from volume in IO.lift(() => body.GetVolume() is > 0d and<double.PositiveInfinity and var held ? Fin.Succ(held) : Fault.Of(RhinoReason.Unreadable, id, group[0].Number))
-               from attributes in Scopes.Acquired(Scopes.Transfer(group.Map(part =>
+           let groups = output.Blocks ? toSeq(parts.GroupBy(static part => part.Form.Definition)).Map(static stones => toSeq(stones).Strict()) : parts.Map(static part => Seq(part))
+           from pieces in groups.MapM(stones => (
+               from body in Scopes.Acquired(ArchGeometry.Solid(tolerances, stones[0].Stone))
+               from volume in IO.lift(() => body.GetVolume() is > 0d and < double.PositiveInfinity and var held ? Fin.Succ(held) : Fault.Of(RhinoReason.Unreadable, id, stones[0].Number))
+               from attributes in Scopes.Acquired(Scopes.Transfer(stones.Map(part =>
                    Numbered(source, part.Number, measured(volume), next => part.Stone.Describe(next, part.Row, volume)))))
-               from moved in when(group.Count > 1, Calls.Accepted(() => body.Transform(Transform.PlaneToPlane(group[0].Form.Frame, Plane.WorldXY)))).As()
-               select(Loose: group.Count is 1 ? Some(new GeometryPair(body, attributes[0])) : None,
-                   Block: group.Count is 1 ? None : Some(new InstanceSeries(group[0].Form.Definition, body, source.LayerIndex,
-                       group.Zip(attributes, static (part, data) => (Seq(Transform.PlaneToPlane(Plane.WorldXY, part.Form.Frame)), data)).Strict())))))
+               from moved in when(stones.Count > 1, Calls.Accepted(() => body.Transform(Transform.PlaneToPlane(stones[0].Form.Frame, Plane.WorldXY)))).As()
+               select (Loose: stones.Count is 1 ? Some(new GeometryPair(body, attributes[0])) : None,
+                   Block: stones.Count is 1 ? None : Some(new InstanceSeries(stones[0].Form.Definition, body, source.LayerIndex,
+                       stones.Zip(attributes, static (part, data) => (Seq(Transform.PlaneToPlane(Plane.WorldXY, part.Form.Frame)), data)).Strict())))))
            select new CutStones(members, LocalText.Of("Stones of {0}", profile).Local,
                pieces.Choose(static piece => piece.Loose).Strict(), pieces.Choose(static piece => piece.Block).Strict(),
                rows.Map(static row => row.Stone.Unit.Placed(0d, row.Stone.Bay.Length) with { Depth = row.Stone.Through.Length }).Strict());

@@ -6,6 +6,7 @@ using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.Skia.Input;
 using SkiaSharp;
 

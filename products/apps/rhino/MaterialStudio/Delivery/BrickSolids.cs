@@ -58,9 +58,9 @@ internal static class BrickSolids {
             let colors = Blend.Colors(state, finish.Design)
             let parts = walls.Bind(wall => wall.Bricks.Map(brick => (wall.Wall, Brick: brick)))
             let groups = toSeq(parts.Map(static (part, index) => (Part: part, Cut: part.Brick.Piece.IsCut ? index : -1))
-                .GroupBy(static row => (row.Part.Brick.Body, row.Cut), static row => row.Part)).Map(static group => toSeq(group).Strict()).Strict()
-            from solids in Scopes.Acquired(Scopes.Transfer(groups.Map(group => Made(group[0].Brick, group.Count > 1, state.Units.Tolerances)).Strict()).OffMainThread)
-            let made = groups.Zip(solids, (group, solid) => Placed(group, solid, colors)).Flatten().Strict()
+                .GroupBy(static row => (row.Part.Brick.Body, row.Cut), static row => row.Part)).Map(static bricks => toSeq(bricks).Strict()).Strict()
+            from solids in Scopes.Acquired(Scopes.Transfer(groups.Map(bricks => Made(bricks[0].Brick, bricks.Count > 1, state.Units.Tolerances)).Strict()).OffMainThread)
+            let made = groups.Zip(solids, (bricks, solid) => Placed(bricks, solid, colors)).Flatten().Strict()
             from written in Commits.Commit(state.Document, "Model the Bricks", s_bricks.Replace(state.Document, walls.Map(static wall => wall.Wall), made))
             from told in Notice.Tell(LocalText.Write(
                 "{count, plural, =0 {There is no brick to model on these walls.} one {{count, number} brick is on the layer Bricks. Hide the wall to see it alone.} other {{count, number} bricks are on the layer Bricks. Hide the walls to see them alone.}}", ("count", written))

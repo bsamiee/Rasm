@@ -9,6 +9,7 @@ using Rasm.Traversals;
 using Rhino;
 using Rhino.Input;
 using Rhino.UI;
+using Rhino.UI.Gumball;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
 
@@ -136,7 +137,7 @@ internal static class Holds {
     private static IO<Unit> Gumball(RhinoDoc doc)
         => Scopes.Acquired(IO.lift(static () => new object()), Ended)
         .Bind(holder => Pointer.Events.In(doc).Choose(mouse => mouse.Kind switch {
-            MouseEventKind.Down => Conversions.Present(mouse.Args.MouseButton is MouseButton.Left && mouse.Args.IsOverGumball(), Began(holder, doc.RuntimeSerialNumber)),
+            MouseEventKind.Down => Conversions.Present(mouse.Args.MouseButton is MouseButton.Left && mouse.Args.IsOverGumball() is not GumballMode.None, Began(holder, doc.RuntimeSerialNumber)),
             MouseEventKind.Up or MouseEventKind.EndUp => Some(Ended(holder)),
             MouseEventKind.Move when s_holders.Value.ContainsKey(holder)
                 => Some(HeldKeys.Read.Bind(keys => unless(keys.HasFlag(HeldKey.LeftButton), Ended(holder)).As())),

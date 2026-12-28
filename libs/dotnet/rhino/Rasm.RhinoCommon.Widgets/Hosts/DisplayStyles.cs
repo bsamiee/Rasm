@@ -101,20 +101,15 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
                 digits = places.IfNone(-1),
                 suffix = Text(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(unit, key.Language)),
             },
-            ReadoutFormat.Split { Pieces: var pieces } => Split(pieces),
+            ReadoutFormat.Split { Pieces: var pieces } => new rhino_format {
+                kind = rhino_format_kind.split, dimension = 1, digits = -1,
+                pieces = _pieces.Add(pieces, piece => new rhino_piece { radix = piece.Radix, separator = Text(piece.Separator), padding = piece.Padding }),
+            },
             ReadoutFormat.Named { Labels: var labels } => new rhino_format {
                 kind = rhino_format_kind.item,
                 dimension = 1, digits = -1, items = _texts.Add(labels, Text),
             },
         }) with { zero = key.Language.NumberFormat.NativeDigits[0] is [not '0' and var zero] ? zero : default(ushort) }));
-
-    private rhino_format Split(Seq<(double Radix, string Separator, int Padding)> pieces)
-        => new() {
-            kind = rhino_format_kind.split,
-            dimension = 1,
-            digits = -1,
-            pieces = _pieces.Add(pieces, piece => new rhino_piece { radix = piece.Radix, separator = Text(piece.Separator), padding = piece.Padding }),
-        };
 
     internal rhino_range Readout(Readout readout, WidgetStyle style, StyleEnvironment environment)
         => _readoutRuns.Add(readout.Runs, run => (run switch {

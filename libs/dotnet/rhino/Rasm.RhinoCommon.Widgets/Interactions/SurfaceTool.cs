@@ -9,6 +9,7 @@ using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Input;
 using Rhino.UI;
+using Rhino.UI.Gumball;
 
 namespace Rasm.RhinoCommon.Widgets.Interactions;
 
@@ -48,7 +49,7 @@ public sealed record SurfaceTool(Func<FaceHit, bool> Accepts, Func<FaceHit, Held
         => (from surfaces in IO.lift(() => new Surfaces(this, doc) { DisplayOrder = 0 })
             from added in Scopes.Acquired(Calls.Accepted(() => doc.ViewUserInterface.Add(surfaces)),
                 _ => IO.lift(surfaces.Unregister).Ensuring(IO.lift(() => (surfaces.Abandoned(), surfaces.Reported(None)))).OnMainThread)
-            from moved in Pointer.Events.In(doc).Within(mouse => IO.lift(() => ignore(surfaces.Yields = mouse.Kind is not MouseEventKind.Leave && mouse.Args.IsOverGumball())))
+            from moved in Pointer.Events.In(doc).Within(mouse => IO.lift(() => ignore(surfaces.Yields = mouse.Kind is not MouseEventKind.Leave && mouse.Args.IsOverGumball() is not GumballMode.None)))
             from escaped in HeldKeys.Escaped.Within(_ => IO.lift(() => !surfaces.Abandoned() && IsIdle(doc)).Bind(ends => when(ends, ended).As()))
             select unit).OnMainThread;
 
@@ -114,6 +115,6 @@ public sealed record SurfaceTool(Func<FaceHit, bool> Accepts, Func<FaceHit, Held
             _ = released.Iter(work => Submit(mouse, work));
         }
 
-        protected override IO<Unit> Ran(RhinoDoc document, IO<Unit> work) => work;
+        protected override IO<Unit> Ran(RhinoDoc doc, IO<Unit> work) => work;
     }
 }

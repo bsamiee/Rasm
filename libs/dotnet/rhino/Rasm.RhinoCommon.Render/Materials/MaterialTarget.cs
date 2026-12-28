@@ -274,7 +274,7 @@ public closed record MaterialTarget {
                     ? Some((row.Owner, row.Part, row.Material.Id, held.MappingChannel)) : None).Distinct().Strict())
                let own = before.Map(static row => row.Id).Distinct().Strict()
                from changed in unless(pieces.IsEmpty, Instances.Edit(doc, pieces, _ => [inherit])).As()
-               from owners in toSeq(targets).MapM(group => Calls.Of(() => doc.Objects.FindId(group.Key)))
+               from owners in toSeq(targets).MapM(target => Calls.Of(() => doc.Objects.FindId(target.Key)))
                let definitions = owners.Exists(static owner => owner.IsInstanceDefinitionGeometry)
                from objects in owners.Filter(static owner => !owner.IsInstanceDefinitionGeometry).Strict().IterM(owner => ClearObject(owner, owner.Id))
                from blocks in definitions ? Definitions.Live(doc) : IO.pure(Seq<InstanceDefinition>())

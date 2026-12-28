@@ -50,9 +50,14 @@ public sealed class CameraFrame : IDisposable {
         => Optional(Volatile.Read(ref _shares)).Filter(static shares => shares.Taken())
             .Map(shares => new CameraFrame(Texture, shares) { Tones = Tones, ColorSpace = ColorSpace, EdrHeadroom = EdrHeadroom });
 
-    internal bool ReadableOn(nint device)
-        => OperatingSystem.IsMacOS() && Texture is { TextureType: MTLTextureType.k2D, FramebufferOnly: false, StorageMode: not MTLStorageMode.Memoryless, Usage: var usage }
-            && Texture.Device.Handle == device && (usage is MTLTextureUsage.Unknown || usage.HasFlag(MTLTextureUsage.ShaderRead));
+    internal static bool Readable(IMTLTexture texture)
+        => OperatingSystem.IsMacOS() && texture is {
+            TextureType: MTLTextureType.k2D, FramebufferOnly: false,
+            StorageMode: MTLStorageMode.Shared or MTLStorageMode.Managed or MTLStorageMode.Private, Usage: var usage
+        }
+            && (usage is MTLTextureUsage.Unknown || usage.HasFlag(MTLTextureUsage.ShaderRead));
+
+    internal bool ReadableOn(nint device) => OperatingSystem.IsMacOS() && Readable(Texture) && Texture.Device.Handle == device;
 
     internal unsafe rhino_picture_frame Lowered(Option<CameraFrame> depth) {
         (rhino_picture_primaries primaries, bool linear) = (from space in ColorSpace

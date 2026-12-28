@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.Versioning;
-using Metal;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Bindings;
@@ -45,8 +44,6 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
     private readonly Dictionary<Seq<LabelPlace>, rhino_range> _placed = rows.Cache<Seq<LabelPlace>, rhino_range>();
     private readonly Dictionary<uint, (Mesh Mesh, GrasshopperDisplayMaterial Material)> _patterns = rows.Cache<uint, (Mesh, GrasshopperDisplayMaterial)>();
     private readonly Dictionary<uint, CameraPicture> _pictures = rows.Cache<uint, CameraPicture>();
-
-    internal LengthUnit Units { private get; set; }
 
     // --- [PLACEMENT]
 
@@ -136,7 +133,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
 
     // --- [PRIMITIVES]
 
-    internal rhino_range Primitives(Seq<Primitive> primitives, uint style, uint label, StyleEnvironment environment, Func<DisplayImage, rhino_handle> image) {
+    internal rhino_range Primitives(Seq<Primitive> primitives, uint style, uint label, StyleEnvironment environment, LengthUnit units, Func<DisplayImage, rhino_handle> image) {
         return _primitives.Each(primitives, primitive => {
             _ = primitive switch {
                 Primitive.Geometry { Value: Point point } => At(DisplayPrograms.At(point.Location)),
@@ -227,7 +224,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
         });
 
         Unit Pictured(CameraPicture picture) {
-            CameraView camera = picture.Camera.In(Units);
+            CameraView camera = picture.Camera.In(units);
             Rectangle3d sheet = camera.Sheet;
             UnitRect crop = picture.Clip.IfNone(UnitRect.Unit);
             (Vector2 from, Vector2 to) = picture.Side.Map(static edge => (edge.From.Vector, edge.To.Vector)).IfNone((Vector2.Zero, Vector2.Zero));
@@ -310,7 +307,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
                 data = new() { drawing = new() { drawing = image(pixels.Picture), sample = new Vector2d(pixels.Sample.Vector.X, pixels.Sample.Vector.Y) } },
             },
             Primitive.Inset.Texture texture when (nint)texture.Surface.Handle is 0 => rows.Failing(Fault.Of(RhinoReason.Missing, texture), frame),
-            Primitive.Inset.Texture texture when texture.Surface.FramebufferOnly || texture.Surface.StorageMode is MTLStorageMode.Memoryless
+            Primitive.Inset.Texture texture when !CameraFrame.Readable(texture.Surface)
                 => rows.Failing(Fault.Of(RhinoReason.Unsupported, texture), frame),
             Primitive.Inset.Texture texture => frame with {
                 source = rhino_inset_source.texture,

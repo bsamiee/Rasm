@@ -126,7 +126,7 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
         (Axes.Z, Setting(static () => GumballSettings.ZAxisColor, Legible(3d))),
     ];
 
-    private static ColorBinding Text(ColorModifier legible)
+    private static ColorBinding.Inherit Text(ColorModifier legible)
         => new ColorBinding.Inherit(new ThemeKey.Entry($"{nameof(Rhino.UI.ThemeSettings.Content)}.{nameof(ThemeZone.Text)}.{nameof(TextThemeElement.Enabled)}")) { Modifiers = [legible] };
 
     private static ColorModifier.Legible Legible(double ratio) => new(ratio);

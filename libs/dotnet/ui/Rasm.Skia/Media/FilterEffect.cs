@@ -252,7 +252,7 @@ public sealed record Shadow(ColorValue Color, float Blur) {
     internal float Growth => Inside ? -Spread : Spread;
     internal float Reach => float.Max(float.Abs(X), float.Abs(Y)) + FilterFunction.Blur.Reach * Blur + (Inside ? float.Abs(Spread) : Spread);
 
-    internal static float Outset(Seq<Shadow> shadows) => shadows.Filter(static shadow => !shadow.Inside).Map(static shadow => shadow.Reach).Max(0f);
+    public static float Outset(Seq<Shadow> shadows) => shadows.Filter(static shadow => !shadow.Inside).Map(static shadow => shadow.Reach).Max(0f);
 
     private static float Sigma(float blur) => blur is > 0f and < float.PositiveInfinity ? blur : 0f;
 

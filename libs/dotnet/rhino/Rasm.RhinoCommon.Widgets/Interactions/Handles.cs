@@ -9,6 +9,7 @@ using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.RhinoCommon.Widgets.Gumballs;
 using Rasm.Skia.Input;
 using Rhino;
@@ -258,11 +259,11 @@ public sealed record Handle(WidgetPart Grip) {
     }
 
     private Primitive Colored(Primitive primitive)
-        => (Ramp.IsEmpty, primitive) switch {
-            (false, Primitive.Path { Closed: false, Through.Count: > 1 } path) =>
-                path with { Fill = new Gradient(path.Through[0], path.Through[^1], GradientType.Linear, Ramp) },
-            (false, Primitive.Ruler { Track.Ends: var ends } ruler) => ruler with { Stroke = new Gradient(ends.Start, ends.End, GradientType.Linear, Ramp) },
-            _ => primitive,
+        => Ramp.IsEmpty ? primitive : primitive switch {
+            Primitive.Path { Closed: false, Through.Count: > 1 } path => path with { Fill = new Gradient(path.Through[0], path.Through[^1], GradientType.Linear, Ramp) },
+            Primitive.Ruler { Track.Ends: var ends } ruler => ruler with { Stroke = new Gradient(ends.Start, ends.End, GradientType.Linear, Ramp) },
+            Primitive.Geometry or Primitive.Built or Primitive.Sector or Primitive.Path or Primitive.Shape or Primitive.Label or Primitive.Field or Primitive.Burst
+                or Primitive.Inset or Primitive.Painting or Primitive.Image or Primitive.Object or Primitive.Grip or CameraPicture => primitive,
         };
 
     private WidgetPaint Stroke => Paint.IfNone(() => Ramp.IsEmpty ? WidgetStyleSheet.Directed(Axis) : new WidgetPaint.Ramp(0d, Ramp));

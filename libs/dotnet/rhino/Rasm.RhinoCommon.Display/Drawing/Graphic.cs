@@ -103,7 +103,7 @@ public closed record Graphic {
     public sealed record TechnicalWires(RhinoObject Subject, Color Color, DrawnLength Border, DrawnLength Contour, DrawnLength Crease) : Graphic;
     public sealed record Held(DrawState State, params Seq<Graphic> Graphics) : Graphic;
     public sealed record Custom(Func<BoundingBox> Area, Func<DisplayPipeline, Fin<Unit>> Draw) : Graphic {
-        internal Func<rhino_handle> List { get; init; } = static () => default;
+        public Func<rhino_handle> List { get; init; } = static () => default;
     }
 
     public Option<GraphicStage> Stage { get; init; }

@@ -185,7 +185,8 @@ public sealed record Track {
     private static Fin<Seq<double>> Measured(Curve curve, Seq<double> shares) {
         double[] ordered = [.. shares.Distinct().Order()];
         return Optional(curve.NormalizedLengthParameters(ordered, absoluteTolerance: 0d)).Filter(found => found.Length == ordered.Length)
-            .Map(found => shares.Map(share => found[System.Array.BinarySearch(ordered, share)]).Strict()).ToFin(Fault.Of(RhinoReason.Declined, shares));
+            .Map(found => toHashMap(ordered.Zip(found))).Map(parameters => shares.Map(share => parameters[share]).Strict())
+            .ToFin(Fault.Of(RhinoReason.Declined, shares));
     }
 
     private static double Bounded(double share, bool closed) => closed ? share - double.Floor(share) : double.Clamp(share, 0d, 1d);

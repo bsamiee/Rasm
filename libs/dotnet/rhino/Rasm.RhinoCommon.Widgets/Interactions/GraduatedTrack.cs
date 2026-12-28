@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rhino.DocObjects;
 

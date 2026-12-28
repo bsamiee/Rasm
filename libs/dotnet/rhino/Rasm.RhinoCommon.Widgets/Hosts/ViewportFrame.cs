@@ -74,8 +74,8 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     private readonly ILookup<object, WidgetPart> _sites = widget.Parts.Bind(static part => part.Group.ToSeq().Add(part))
         .DistinctBy(static part => (part.Identity, DisplayIdentity.Site.Of(part)))
         .ToLookup(static part => part.Identity, System.Collections.Generic.ReferenceEqualityComparer.Instance);
-    private readonly AtomHashMap<Guid, ILookup<object, Lettering>> _spaced =
-        AtomHashMap<Guid, ILookup<object, Lettering>>();
+    private readonly AtomHashMap<Guid, ILookup<WidgetPart, Lettering>> _spaced =
+        AtomHashMap<Guid, ILookup<WidgetPart, Lettering>>();
 
     internal Widget Shown { get; } = widget;
     internal WidgetPresence Presence { get; } = presence;
@@ -412,7 +412,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
                 Rulers = row.Part.Primitives.Choose(primitive => primitive is Primitive.Ruler ruler && (overlay && ruler.Labeled || stage.ForAll(pass => pass == Layer(row, ruler)))
                     ? Ruled(pipeline, row, ruler, overlay) : None).Strict(),
             }).Tail.Strict();
-        Option<ILookup<object, Lettering>> spaced = overlay ? Viewports.Screen(viewport).Map(screen => Spaced(pipeline, viewport, screen, rows)) : None;
+        Option<ILookup<WidgetPart, Lettering>> spaced = overlay ? Viewports.Screen(viewport).Map(screen => Spaced(pipeline, viewport, screen, rows)) : None;
         spaced.Filter(_ => !complete).Iter(held => _spaced.AddOrUpdate(viewport.Id, held));
         return Spaced(spaced, rows).Iter(row => row.Part.Primitives.Iter(primitive => {
             _ = stage.ForAll(pass => pass == Layer(row, primitive))
@@ -673,12 +673,12 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
 
     // --- [TEXT]
 
-    private static Seq<Placement> Spaced(Option<ILookup<object, Lettering>> spaced, Seq<Placement> rows)
+    private static Seq<Placement> Spaced(Option<ILookup<WidgetPart, Lettering>> spaced, Seq<Placement> rows)
         => spaced.Match(Some: held => rows.Map(row => row with { Spaced = Some(toSeq(held[row.Part]).Strict()) }), None: () => rows);
 
     [Description("Labels and ruler numbers share places by priority, then nearness. A plate reserves its area for its own words and those standing on it. A label moves when another free place saves more than its height")]
-    private ILookup<object, Lettering> Spaced(DisplayPipeline pipeline, RhinoViewport viewport, ViewportScreen screen, Seq<Placement> rows) {
-        Option<ILookup<object, Lettering>> before = pipeline.IsCapturing ? None : _spaced.Find(viewport.Id);
+    private ILookup<WidgetPart, Lettering> Spaced(DisplayPipeline pipeline, RhinoViewport viewport, ViewportScreen screen, Seq<Placement> rows) {
+        Option<ILookup<WidgetPart, Lettering>> before = pipeline.IsCapturing ? None : _spaced.Find(viewport.Id);
         (Point3d camera, Vector3d gaze) = (viewport.CameraLocation, viewport.CameraDirection);
         double dpi = pipeline.DpiScale * Presence.EffectiveScale;
         RectangleF room = new(PointF.Empty, screen.Port.Size);
@@ -692,13 +692,14 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             Primitive.Label label => Seq(new Caption(label, label.Readout, row.Model * label.At.Value(row.Appearance.Scope),
                 label.Along.Map(direction => row.Model * direction), row.Appearance)),
             Primitive.Ruler ruler => row.Rulers.Filter(held => ReferenceEquals(held.Ruler, ruler)).Bind(static held => held.Numbers),
-            _ => Seq<Caption>(),
+            Primitive.Geometry or Primitive.Built or Primitive.Sector or Primitive.Path or Primitive.Shape or Primitive.Field or Primitive.Burst
+                or Primitive.Inset or Primitive.Painting or Primitive.Image or Primitive.Object or Primitive.Grip or CameraPicture => [],
         }).Map(text => (Row: row, Text: text, At: model * text.At, Priority: text.Source is Primitive.Label label ? label.Priority : 0)))
                 .OrderBy(held => (-(long)held.Priority, (held.At - camera) * gaze)))
             .Fold(Seq<(WidgetPart Part, Lettering Text)>(), (kept, next) => screen.Project(next.At)
                 .Bind(root => Best(next.Row, next.Text, next.At, root, kept))
                 .Map(best => kept.Add((next.Row.Part, best))).IfNone(kept))
-            .ToLookup(static held => held.Part, static held => held.Text, System.Collections.Generic.ReferenceEqualityComparer.Instance);
+            .ToLookup<(WidgetPart Part, Lettering Text), WidgetPart, Lettering>(static held => held.Part, static held => held.Text, System.Collections.Generic.ReferenceEqualityComparer.Instance);
 
         Option<Lettering> Best(Placement row, Caption text, Point3d at, Point2d root, Seq<(WidgetPart Part, Lettering Text)> taken) {
             double most = text.Source is Primitive.Ruler ruler ? double.Max(ruler.TickSpacing, text.Appearance.Style.Gap.IfNone(0d))
