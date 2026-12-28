@@ -1,4 +1,3 @@
 M:Rasm.Storage.Store.DisposeAsync;SuspendingDisposal
-M:Rasm.Storage.Watching.LiveSnapshot`1.DisposeAsync;SuspendingDisposal
 M:Rasm.Storage.Watching.LiveView`1.DisposeAsync;SuspendingDisposal
 M:Rasm.Storage.Watching.WatchSubscription.DisposeAsync;SuspendingDisposal
