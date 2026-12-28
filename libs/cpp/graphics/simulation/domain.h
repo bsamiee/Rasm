@@ -30,7 +30,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_shape_measur
     simulation_shape_measure_distance MEANING("The field gives the meters to a surface, below 0 inside it")
 } simulation_shape_measure;
 
-typedef struct simulation_shape {
+typedef struct SUBJECT(form) simulation_shape {
     uint32_t field ENTRY("fields", "Field that cuts a shape out of its box, as a picture, a stroke, a volume or a noise does. 0 fills the whole box");
     field_lane lane MEANING("Lane of that field, as the fourth of a picture with an alpha");
     simulation_shape_measure measure;
@@ -40,14 +40,14 @@ typedef struct simulation_shape {
     metal_packed_quaternion turn MEANING("Rotation of the box about its center. All zeros leave it upright");
 } simulation_shape;
 
-typedef struct simulation_domain {
+typedef struct SUBJECT(form) simulation_domain {
     packed_float3 origin PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "First corner of the box in the scene, in which shapes, forces and results are placed");
     packed_float3 size PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Extent of the box. Cells divide it evenly, and a grid one cell deep is flat");
     simulation_side lower MEANING("What holds matter in at the start of each axis")[3];
     simulation_side upper MEANING("What holds matter in at the end of each axis")[3];
 } simulation_domain;
 
-typedef struct simulation_body {
+typedef struct SUBJECT(form) simulation_body {
     simulation_shape shape;
     packed_float3 velocity PARAMETER(parameter_unit_meter_per_second, -__FLT_MAX__, __FLT_MAX__, "Travel of the body");
     packed_float3 spin PARAMETER(parameter_unit_radian_per_second, -__FLT_MAX__, __FLT_MAX__, "Turning rate about its center");
@@ -56,7 +56,7 @@ typedef struct simulation_body {
     float warming PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "How quickly matter beside it takes that temperature. 0 for a body that gives no heat") USUAL(0.0F, 50.0F);
 } simulation_body;
 
-typedef struct simulation_standing {
+typedef struct SUBJECT(form) simulation_standing {
     simulation_domain domain;
     uint32_t bodies PARAMETER(parameter_unit_one, 0, simulation_most_bodies, "Bodies bound beside the record");
     float time PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time fields are read at");

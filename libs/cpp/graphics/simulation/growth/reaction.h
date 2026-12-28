@@ -23,7 +23,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_reaction_mod
     simulation_reaction_model_fitzhugh_nagumo MEANING("Pulses that travel as rings and spirals and leave the ground as it was")
 } simulation_reaction_model;
 
-typedef struct simulation_reaction_parameters {
+typedef struct SUBJECT(pattern) simulation_reaction_parameters {
     simulation_reaction_model model;
     float spacing PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Distance between neighboring marks of a grown pattern, or between the arms of a spiral");
     float speed PARAMETER(
@@ -37,7 +37,7 @@ typedef struct simulation_reaction_parameters {
     float period PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time from one start to the next, which sends rings from it. 0 starts once");
 } simulation_reaction_parameters;
 
-typedef struct simulation_reaction_step {
+typedef struct SUBJECT(pattern) simulation_reaction_step {
     simulation_domain domain;
     uint32_t cells PARAMETER(parameter_unit_one, 1, simulation_most_side, "Cells along each axis, 1 through the sheet")[3];
     simulation_reaction_parameters parameters;
@@ -107,7 +107,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_reaction_qua
     simulation_reaction_quantities
 } simulation_reaction_quantity;
 
-typedef struct simulation_reaction_scene {
+typedef struct SUBJECT(pattern) simulation_reaction_scene {
     simulation_reaction_parameters parameters;
     uint32_t passing MEANING("1 where a texture named here is written again after the frame it served. Its frames are then solved once, and a time that needs them again is refused");
     const simulation_body* _Nullable bodies MEANING("What the pattern cannot enter");

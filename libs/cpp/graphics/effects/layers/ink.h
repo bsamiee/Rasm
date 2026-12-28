@@ -15,7 +15,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct effect_layer_bleed {
+typedef struct SUBJECT(form) effect_layer_bleed {
     simd_float4 color;
     packed_float2 heading MEANING("Unit direction of the fibers of the page, right and down");
     float fiber PARAMETER(parameter_unit_drawing, 0x1p-10F, INFINITY, "Points from one fiber to the next") USUAL(0.5F, 8.0F);

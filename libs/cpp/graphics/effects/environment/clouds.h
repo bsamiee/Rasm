@@ -30,7 +30,7 @@ struct Cloud_sample {
 extern "C" {
 #endif
 
-typedef struct metal_cloud_parameters {
+typedef struct SUBJECT(form) metal_cloud_parameters {
     float condensation PARAMETER(parameter_unit_meter, 0.0F, 12000.0F, "Mean height where rising air turns to cloud, about 125 m per kelvin between temperature and dew point") USUAL(300.0F, 2500.0F);
     float condensation_spread PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Largest change of that height with the moisture of an updraft") USUAL(30.0F, 200.0F);
     float growth PARAMETER(parameter_unit_meter, 10.0F, 12000.0F, "Rise of the tallest updraft above its base") USUAL(200.0F, 8000.0F);
@@ -67,7 +67,7 @@ typedef struct metal_cloud_parameters {
 #endif
 } metal_cloud_parameters;
 
-typedef struct metal_cloud_layer {
+typedef struct SUBJECT(form) metal_cloud_layer {
     metal_cloud_parameters cloud;
     metal_march_parameters march;
     packed_float2 travel MEANING("Meters from the eye to the origin of the cloud along x and z, which wind and a moving camera change");

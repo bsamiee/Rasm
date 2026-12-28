@@ -13,7 +13,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct simulation_discharge_parameters {
+typedef struct SUBJECT(pattern) simulation_discharge_parameters {
     float step PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Length of one piece. Finer bends are put in afterwards");
     float speed PARAMETER(parameter_unit_meter_per_second, 0.0F, __FLT_MAX__, "Speed of its tips");
     float duration PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time it grows. Infinite until it reaches its targets");

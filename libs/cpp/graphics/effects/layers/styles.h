@@ -47,7 +47,7 @@ typedef enum effect_layer_ink : uint32_t {
     effect_layer_ink_content MEANING("The layer itself, carried from the edge of each region into the joint between them")
 } effect_layer_ink;
 
-typedef struct effect_layer_style {
+typedef struct SUBJECT(light) effect_layer_style {
     packed_float4 color MEANING("Linear Rec.709 and opacity, a factor on the ink of regions and content. A shadow from lamps shows it where light is missing, black for the light alone");
     packed_float2 offset MEANING("Points right and down from the shape to its copy");
     packed_float2 facing MEANING("Direction right and down from which the style is lit. It shows on the side turned that way, 0 for all around");

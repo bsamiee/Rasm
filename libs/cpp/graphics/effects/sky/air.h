@@ -32,7 +32,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_sky_datum : uint
     effect_sky_datum_ground MEANING("The ground of the site, which fog and the haze of a town follow")
 } effect_sky_datum;
 
-typedef struct effect_sky_matter {
+typedef struct SUBJECT(light) effect_sky_matter {
     float extinction PARAMETER(parameter_unit_per_meter, 0.0F, INFINITY, "Light lost along a meter at 0.55 um where the matter is densest. 3.912 over the distance at which a dark hill fades")
         USUAL(1.0e-6F, 0.05F);
     float power PARAMETER(parameter_unit_one, -1.0F, 4.0F, "Power of wavelength by which that loss falls. 4 for molecules, 1.3 for haze, 0 for fog");
@@ -45,7 +45,7 @@ typedef struct effect_sky_matter {
     metal_phase_parameters phase MEANING("Directions it scatters into");
 } effect_sky_matter;
 
-typedef struct effect_sky_air {
+typedef struct SUBJECT(light) effect_sky_air {
     effect_sky_matter matter[effect_sky_most_matter];
     uint32_t count PARAMETER(parameter_unit_one, 0, effect_sky_most_matter, "Kinds of matter in the air");
     packed_float3 ground COLOR("Share of light the ground sends back");
@@ -56,7 +56,7 @@ typedef struct effect_sky_air {
 
 // --- [SOURCES]
 
-typedef struct effect_sky_body {
+typedef struct SUBJECT(light) effect_sky_body {
     packed_float3 direction MEANING("Unit direction toward it, y up");
     float angular_radius PARAMETER(parameter_unit_radian, 0.0F, 0.8F, "Half the angle it covers. 0.00465 for the sun and 0.0045 for the moon from Earth");
     packed_float3 light PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light above the air over that of the sun at Earth. 2.4e-6 for a full moon") USUAL(0.0F, 4.0F);
@@ -65,7 +65,7 @@ typedef struct effect_sky_body {
     packed_float3 north MEANING("Direction of its north pole, which turns the picture of its disc a caller gives");
 } effect_sky_body;
 
-typedef struct effect_sky_town {
+typedef struct SUBJECT(light) effect_sky_town {
     packed_float2 center PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Middle of its lit ground along x and z of the scene") USUAL(-50000.0F, 50000.0F);
     float radius PARAMETER(parameter_unit_meter, 1.0F, INFINITY, "Distance from there to its edge. Infinite for ground that glows everywhere") USUAL(500.0F, 30000.0F);
     packed_float3 light PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, INFINITY, "Light its ground sends up, 0.3 in the middle of a large city") USUAL(0.0F, 2.0F);
@@ -113,7 +113,7 @@ typedef struct effect_sky_glow {
 #endif
 } effect_sky_glow;
 
-typedef struct effect_sky_sight {
+typedef struct SUBJECT(light) effect_sky_sight {
     effect_sky_source bodies MEANING("The one whose light reaches the eye strongest comes first")[effect_sky_most_bodies];
     effect_sky_glow glows[effect_sky_most_towns];
     uint32_t count;

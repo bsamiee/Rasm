@@ -16,7 +16,7 @@ enum { stipple_sum_words = 6U, imaging_stipple_levels = 15U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Stippling {
+typedef struct SUBJECT(pattern) Stippling {
     packed_float4 ink;
     packed_float4 paper;
     packed_float3 luminance;
@@ -50,7 +50,7 @@ typedef struct Stippling {
 
 static_assert(sizeof(Stippling) == 92U && alignof(Stippling) == 4U);
 
-typedef struct imaging_stipple {
+typedef struct SUBJECT(pattern) imaging_stipple {
     packed_float4 ink MEANING("Color of a dot, premultiplied");
     packed_float4 paper MEANING("Color between dots, premultiplied. Clear for one ink of several");
     packed_float3 luminance MEANING("Share of red, green and blue in the light a dot stands against, one of them alone for a plate of one ink");

@@ -28,9 +28,9 @@ typedef enum vector_ribbon_constant : uint32_t {
                                            "premultiplied color over the target"),
     vector_ribbon_constant_identified MEANING("The third color attachment receives the identity of the line on top"),
     vector_ribbon_constant_inked MEANING("Lines are laid by their medium on the page. Without it they are even"),
-    vector_ribbon_constant_moves MEANING(
-        "Lines are drawn as a picture of motion in place of color, without gathering or blending: the unit way each was drawn, right and down, then coverage times pressure. A "
-        "motion_field reads it with confident at 1, and its across and down say how many pixels a stroke pushes. The surer stroke stays on top"),
+    vector_ribbon_constant_moves
+    MEANING("Lines are drawn as a picture of motion in place of color, without gathering or blending: the unit way each was drawn, right and down, then coverage times pressure. A "
+            "motion_field reads it with confident at 1, and its across and down say how many pixels a stroke pushes. The surer stroke stays on top"),
     vector_ribbon_constant_sketched MEANING("Lines are drawn by hand, as their vector_sketch says")
 } vector_ribbon_constant;
 
@@ -50,13 +50,13 @@ typedef struct vector_ribbon_path {
     uint32_t closed MEANING("1 where the last joint runs on to the first");
 } vector_ribbon_path;
 
-typedef struct vector_ribbon_end {
+typedef struct SUBJECT(form) vector_ribbon_end {
     uint32_t piece MEANING("Piece between two joints, counted from the first of the path. A run over the seam of a closed path counts on past the last piece");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way along that piece");
     packed_float4 values MEANING("The four numbers at the end itself, where they can differ from those between its joints");
 } vector_ribbon_end;
 
-typedef struct vector_sketch {
+typedef struct SUBJECT(variation) vector_sketch {
     uint32_t passes PARAMETER(parameter_unit_one, 0U, 8U, "Times a line is drawn over, each a little beside the others. 0 for once") USUAL(1U, 3U);
     float overshoot MEANING("Farthest a pass runs on past an end of its path, in units of the stroke. The end of a stretch that goes into hiding stays where it is");
     float wobble MEANING("Standard deviation by which a pass strays to a side, in equal parts for its whole length and on its way, in units of the stroke");

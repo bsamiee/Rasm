@@ -16,7 +16,7 @@
 
 enum { metal_star_budget = 2048, metal_star_most_spikes = 64 };
 
-typedef struct metal_star_parameters {
+typedef struct SUBJECT(light) metal_star_parameters {
     metal_population_parameters population MEANING("Places, core radii and central light of the stars");
 #ifdef __METAL_VERSION__
     metal::texture2d<float, metal::access::sample> instrument;

@@ -27,7 +27,7 @@ typedef enum effect_sprite_order : uint32_t {
     effect_sprite_order_none MEANING("As they come, for sprites that all have opacity 0 and only add light")
 } effect_sprite_order;
 
-typedef struct effect_sprite {
+typedef struct SUBJECT(form) effect_sprite {
     packed_float2 place MEANING("Middle as the shutter closes, in pixels to the right and down");
     float depth PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance of the middle along the view axis");
     uint32_t number MEANING("Identity, which the picture of identities holds");
@@ -42,7 +42,7 @@ typedef struct effect_sprite {
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light from behind that it holds back there. 0 adds light alone");
 } effect_sprite;
 
-typedef struct effect_sprites {
+typedef struct SUBJECT(form) effect_sprites {
     uint32_t capacity MEANING("Most sprites the buffer holds");
     uint32_t tiles PARAMETER(parameter_unit_one,
         4,

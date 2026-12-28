@@ -33,7 +33,7 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_camera_projecti
     shading_camera_projection_panini MEANING("A cylinder seen from behind its axis, so a wide view keeps upright lines straight")
 } shading_camera_projection;
 
-typedef struct shading_camera_distortion {
+typedef struct SUBJECT(form) shading_camera_distortion {
     float k1 PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Share of its radius by which a point moves outward, for each squared radius on the image plane");
     float k2 PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "The same for the fourth power");
     float p1 PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Shift down from a lens that stands aslant to the sensor, for each squared radius");
@@ -43,7 +43,7 @@ typedef struct shading_camera_distortion {
     float fold PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Squared radius from which the picture would turn back over itself, as shading_camera_folding finds it. 0 for a lens that never does");
 } shading_camera_distortion;
 
-typedef struct shading_camera_lens {
+typedef struct SUBJECT(form) shading_camera_lens {
     shading_camera_projection kind;
     uint32_t width MEANING("Pixels across the picture");
     uint32_t height;

@@ -18,7 +18,7 @@ enum { field_star_crack_forks = 4, field_star_crack_radials = 128 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct field_star_crack {
+typedef struct SUBJECT(pattern) field_star_crack {
     packed_float2 center PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Place of the blow, from the middle of the piece where the surface is laid in pieces");
     uint32_t radials PARAMETER(parameter_unit_one, 0, field_star_crack_radials, "Cracks that run out from it, more for a faster blow and a thicker plate") USUAL(3U, 40U);
     float length PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Median length of those cracks, 0 for cracks that run to the edge") USUAL(0.0F, 0.5F);

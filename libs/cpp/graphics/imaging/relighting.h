@@ -19,7 +19,7 @@ enum { relighting_most_lamps = 256, relighting_most_taps = 256 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Relighting_lamp {
+typedef struct SUBJECT(light) Relighting_lamp {
     packed_float3 place MEANING("Meters in the world, or the direction toward a lamp without a range");
     float range PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance to which the lamp shines, 0 for light from one direction");
     packed_float3 radiance MEANING("Light that falls on a surface facing the lamp. A white matte one then shows a pi-th of it in the picture");
@@ -28,10 +28,10 @@ typedef struct Relighting_lamp {
     float rim PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light kept for edges that turn away");
 } Relighting_lamp;
 
-typedef struct Relighting {
+typedef struct SUBJECT(light) Relighting {
     shading_camera_view view;
-    packed_float3 level MEANING(
-        "What a white matte surface turned to the full light shows in the scene as it was taken, a pi-th of the light that falls on it. Albedo is found by it where none is bound");
+    packed_float3 level
+        MEANING("What a white matte surface turned to the full light shows in the scene as it was taken, a pi-th of the light that falls on it. Albedo is found by it where none is bound");
     float retained PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the old light that stays with its shadows. 1 adds the lamps to the scene, 0 evens the old light out first");
     float ambient PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the full light left everywhere once it is evened out");
     float discontinuity PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance between surfaces that hide one another");
@@ -40,7 +40,7 @@ typedef struct Relighting {
     uint32_t lamps PARAMETER(parameter_unit_one, 0, relighting_most_lamps, "Lamps bound");
 } Relighting;
 
-typedef struct Present_light {
+typedef struct SUBJECT(light) Present_light {
     shading_camera_depth depth;
     float discontinuity PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance between surfaces that hide one another");
     float reach PARAMETER(parameter_unit_short_side, 0.0F, 2.0F, "Distance over which places of one hue are compared. The brightest of them count as fully lit") USUAL(0.1F, 0.6F);
@@ -60,15 +60,15 @@ typedef enum __attribute__((enum_extensibility(closed))) relighting_role : uint3
     relighting_role_depth MEANING("Distance of each pixel, in the coding the record states"),
     relighting_role_normals MEANING("Unit vectors in the world. Left out, the slope of the depth gives them"),
     relighting_role_albedo MEANING("Share of light each surface returns. Left out, the scene over its present light gives it"),
-    relighting_role_light MEANING(
-        "Light already on the scene, as a share of the full light in each channel, 1 where nothing shades it. An old lamp drawn over a white scene gives it, or the estimate"),
+    relighting_role_light
+    MEANING("Light already on the scene, as a share of the full light in each channel, 1 where nothing shades it. An old lamp drawn over a white scene gives it, or the estimate"),
     relighting_role_picture
 } relighting_role;
 
 typedef struct Relit_scene {
     Relighting relighting;
-    Present_light present MEANING(
-        "How the light already there is estimated where the caller supplies none. Two paints of one hue read as light and shade. The plan fills its depth, distance between surfaces and spacing");
+    Present_light present MEANING("How the light already there is estimated where the caller supplies none. Two paints of one hue read as light and shade. The plan fills its depth, distance between "
+                                  "surfaces and spacing");
     const Relighting_lamp* _Nullable lamps;
 } Relit_scene;
 
@@ -78,8 +78,9 @@ typedef struct Relit_scene {
 extern "C" {
 #endif
 
-[[gnu::nothrow]] MEANING("Passes that light a scene again from its depth. It starts from the scene and its depth, with normals, albedo and present light where the caller holds them") size_t
-    imaging_relight_plan(const Relit_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]]
+MEANING("Passes that light a scene again from its depth. It starts from the scene and its depth, with normals, albedo and present light where the caller holds them") size_t imaging_relight_plan(
+    const Relit_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

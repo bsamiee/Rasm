@@ -41,7 +41,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_particle_for
 
 #undef SIMULATION_PARTICLE_FORCE_KIND
 
-typedef struct simulation_medium {
+typedef struct SUBJECT(motion) simulation_medium {
     float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0F, INFINITY, "Mass of the air over its volume") USUAL(0.2F, 1000.0F);
     float viscosity PARAMETER(parameter_unit_pascal_second, 0.0F, INFINITY, "Dynamic viscosity of the air") USUAL(1e-5F, 1e-3F);
 } simulation_medium;
@@ -121,12 +121,12 @@ struct Particle_surroundings {
 #define FORCE
 #endif
 
-typedef struct simulation_particle_gravity {
+typedef struct SUBJECT(motion) simulation_particle_gravity {
     packed_float3 acceleration PARAMETER(parameter_unit_meter_per_second_squared, -INFINITY, INFINITY, "Acceleration of a free particle") USUAL(-9.81F, 9.81F);
     FORCE
 } simulation_particle_gravity;
 
-typedef struct simulation_particle_air {
+typedef struct SUBJECT(motion) simulation_particle_air {
     packed_float3 wind PARAMETER(parameter_unit_meter_per_second, -INFINITY, INFINITY, "Velocity of the air, over that of the fluid the particles follow") USUAL(-10.0F, 10.0F);
     float rate PARAMETER(parameter_unit_per_second,
         0.0F,
@@ -142,7 +142,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_turbulence_f
     simulation_turbulence_form_air MEANING("A velocity of the air in m/s, which the row for the air must follow")
 } simulation_turbulence_form;
 
-typedef struct simulation_particle_turbulence {
+typedef struct SUBJECT(motion) simulation_particle_turbulence {
     float strength PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Root mean square of the largest swirls, in the unit of its form") USUAL(0.0F, 10.0F);
     float size PARAMETER(parameter_unit_meter, 1e-6F, INFINITY, "Width of the largest swirls") USUAL(0.05F, 5.0F);
     float turnover PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time in which the largest swirls change, 0 for swirls that stand still") USUAL(0.1F, 10.0F);
@@ -153,7 +153,7 @@ typedef struct simulation_particle_turbulence {
     FORCE
 } simulation_particle_turbulence;
 
-typedef struct simulation_particle_attraction {
+typedef struct SUBJECT(motion) simulation_particle_attraction {
     packed_float3 center PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Place it pulls toward");
     float pull PARAMETER(parameter_unit_meter_per_second_squared, -INFINITY, INFINITY, "Acceleration toward it at its core. Below 0 it pushes away") USUAL(-20.0F, 20.0F);
     packed_float3 axis MEANING("Direction the swirl turns about. With line it is also the line the particles are drawn to");
@@ -165,7 +165,7 @@ typedef struct simulation_particle_attraction {
     FORCE
 } simulation_particle_attraction;
 
-typedef struct simulation_particle_flock {
+typedef struct SUBJECT(motion) simulation_particle_flock {
     float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance within which it heeds others. A field it follows can shorten it alone") USUAL(0.01F, 5.0F);
     float separation PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Push away from each, in m2/s2, stronger the nearer it is") USUAL(0.0F, 5.0F);
     float alignment PARAMETER(parameter_unit_per_second, 0.0F, INFINITY, "Pull toward their velocity") USUAL(0.0F, 10.0F);
@@ -176,14 +176,14 @@ typedef struct simulation_particle_flock {
     FORCE
 } simulation_particle_flock;
 
-typedef struct simulation_particle_limit {
+typedef struct SUBJECT(motion) simulation_particle_limit {
     float least PARAMETER(parameter_unit_meter_per_second, 0.0F, INFINITY, "Least speed");
     float most PARAMETER(parameter_unit_meter_per_second, 0.0F, INFINITY, "Greatest speed");
     packed_float3 normal MEANING("Direction in which nothing moves, which keeps particles in a plane. All zeros for none");
     FORCE
 } simulation_particle_limit;
 
-typedef struct simulation_particle_burning {
+typedef struct SUBJECT(light) simulation_particle_burning {
     float ignition PARAMETER(parameter_unit_kelvin, 0.0F, 6000.0F, "Temperature from which it burns") USUAL(500.0F, 1500.0F);
     float heat PARAMETER(parameter_unit_joule_per_kilogram, 0.0F, INFINITY, "Heat a kilogram of fuel gives as it burns") USUAL(1e6F, 5e7F);
     float supply PARAMETER(parameter_unit_pascal_second,
@@ -204,25 +204,25 @@ typedef struct simulation_particle_burning {
 #endif
 } simulation_particle_burning;
 
-typedef struct simulation_particle_heat {
+typedef struct SUBJECT(light) simulation_particle_heat {
     float surroundings PARAMETER(parameter_unit_kelvin, 0.0F, 6000.0F, "Temperature it cools to") USUAL(250.0F, 320.0F);
     float capacity PARAMETER(parameter_unit_joule_per_kilogram_kelvin, 1.0F, INFINITY, "Heat that warms one kilogram by one kelvin") USUAL(400.0F, 2000.0F);
     float emissivity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the heat of a black body it radiates") USUAL(0.3F, 0.95F);
     FORCE
 } simulation_particle_heat;
 
-typedef struct simulation_particle_move {
+typedef struct SUBJECT(motion) simulation_particle_move {
     float pace PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Time that passes for it against that of the scene") USUAL(0.0F, 1.0F);
     FORCE
 } simulation_particle_move;
 
-typedef struct simulation_particle_collision {
+typedef struct SUBJECT(motion) simulation_particle_collision {
     float bounce PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the speed into a surface it keeps as it leaves");
     float grip PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the speed along a surface lost at each touch");
     FORCE
 } simulation_particle_collision;
 
-typedef struct simulation_particle_end {
+typedef struct SUBJECT(motion) simulation_particle_end {
     float when PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Ends it from one half on. A field through a step answers when, as its speed, heat or place");
     FORCE
 } simulation_particle_end;

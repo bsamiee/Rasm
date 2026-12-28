@@ -32,7 +32,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_glare_role : ui
     imaging_glare_role_picture MEANING("The finished picture")
 } imaging_glare_role;
 
-typedef struct imaging_glare_lobe {
+typedef struct SUBJECT(light) imaging_glare_lobe {
     packed_float3 share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Red, green and blue light the lobe takes from the place it was headed for");
     float core MEANING("Distance over which the lobe is even, in the unit of the spread");
     float slope PARAMETER(parameter_unit_one,
@@ -50,7 +50,7 @@ typedef struct imaging_glare_spread {
     uint32_t count;
 } imaging_glare_spread;
 
-typedef struct imaging_glare_air {
+typedef struct SUBJECT(light) imaging_glare_air {
     packed_float3 extinction PARAMETER(parameter_unit_per_meter, 0.0F, 10.0F, "Red, green and blue light a meter of air scatters, 0 where nothing lies between the scene and the lens")
         USUAL(0.0F, 0.1F);
     float distance PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance to the lamps where no picture states it") USUAL(1.0F, 1000.0F);
@@ -58,7 +58,7 @@ typedef struct imaging_glare_air {
     float scale MEANING("Pixels of the picture for each radian, the focal length over the pitch of a pixel");
 } imaging_glare_air;
 
-typedef struct imaging_glare {
+typedef struct SUBJECT(light) imaging_glare {
     imaging_glare_spread spread;
     imaging_glare_air air MEANING("What the air before the lens adds to the lobes");
     float threshold PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light at which a value starts to spread, 0 for all of it, as light does by itself") USUAL(0.0F, 4.0F);

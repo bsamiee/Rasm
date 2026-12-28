@@ -25,7 +25,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_layer_outline_so
     effect_layer_outline_source_shape
 } effect_layer_outline_source;
 
-typedef struct effect_layer_region {
+typedef struct SUBJECT(form) effect_layer_region {
     simd_float4 rectangle MEANING("Origin and size in points");
     simd_float4 radii MEANING("Corners in points: top left, top right, bottom left, bottom right");
     packed_float2 arc MEANING("Middle, in turns clockwise from the top, and share of a turn kept around the center, 0 for all of it");

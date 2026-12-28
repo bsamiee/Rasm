@@ -32,7 +32,7 @@ typedef struct population_element {
     uint32_t key MEANING("Identity that stays while it lives");
 } population_element;
 
-typedef struct population_emission {
+typedef struct SUBJECT(motion) population_emission {
     metal_population_parameters population;
     metal_packed_float3x2 within MEANING("Places of the field over the maps that vary density, size and gain");
     packed_float2 origin MEANING("Corner of the first tile");
@@ -61,14 +61,14 @@ typedef struct population_draw {
     uint32_t groups MEANING("Groups of population_batch that cover those held, as an indirect dispatch or mesh draw reads them")[3];
 } population_draw;
 
-typedef struct population_relaxation {
+typedef struct SUBJECT(motion) population_relaxation {
     uint32_t seed;
     uint32_t round MEANING("Rounds run so far. The first one draws the sites");
     float reach PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Distance over which sites push each other apart");
     float step PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest a site moves in one round");
 } population_relaxation;
 
-typedef struct population_lens {
+typedef struct SUBJECT(light) population_lens {
     metal_iris_parameters iris MEANING("Opening the light of an element spreads over. A circumradius of 0 leaves elements in focus");
     float defocus PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Radius an element gains for each unit its scale departs from the focal one");
     float focus PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Scale of elements in focus, 1 for the nearest layer");
@@ -79,13 +79,13 @@ typedef struct population_lens {
     float rim_width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius that rim takes") USUAL(0.1F, 0.4F);
 } population_lens;
 
-typedef struct population_wind {
+typedef struct SUBJECT(motion) population_wind {
     float strength PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Farthest an eddy carries an element from its place");
     float eddy PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Size of the eddies that carry neighbors together");
     float evolution MEANING("Turns the eddies have taken");
 } population_wind;
 
-typedef struct population_sprite {
+typedef struct SUBJECT(form) population_sprite {
     metal_packed_float3x2 frame MEANING("Pixels to places of the field");
     metal_packed_float3x2 within MEANING("Places of the field over the maps that vary density, size and gain");
     packed_float2 extent MEANING("Pixels of the target along each axis");

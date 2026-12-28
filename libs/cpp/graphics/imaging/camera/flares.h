@@ -43,7 +43,7 @@ typedef struct Anchor_parameters {
 
 // --- [LAMP]
 
-typedef struct imaging_lamp {
+typedef struct SUBJECT(light) imaging_lamp {
     Anchor_parameters anchor MEANING("Place on the picture, or a target the camera sees");
     packed_float3 light MEANING("Light of its disc, in the scale of the picture");
     float radius MEANING("Radius of its disc in short sides of the picture, which lights the ghosts, softens their edges and widens the spikes of a star");
@@ -68,7 +68,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_flare_measure :
     imaging_flare_measure_shown MEANING("Share of the lamp that shows")
 } imaging_flare_measure;
 
-typedef struct imaging_flare_answer {
+typedef struct SUBJECT(light) imaging_flare_answer {
     imaging_flare_measure measure MEANING("What the element answers as the lamp moves or hides");
     packed_float2 point MEANING("The stated point in short sides from the middle, right and down");
     packed_float2 range MEANING("Measures at which the answer starts and is whole, in either order");
@@ -83,7 +83,7 @@ typedef struct imaging_flare_ramp {
     float offset;
 } imaging_flare_ramp;
 
-typedef struct imaging_flare_element {
+typedef struct SUBJECT(light) imaging_flare_element {
     imaging_flare_shape shape;
     uint32_t copies PARAMETER(
         parameter_unit_one, 1, imaging_flare_copy_limit, "Times it shows along the line from the lamp through the axis of the lens, the middle of the picture unless the lens is shifted or tilted");
@@ -124,7 +124,7 @@ typedef struct imaging_flare {
 
 // --- [GHOSTS_OF_A_PICTURE]
 
-typedef struct imaging_ghost_copies {
+typedef struct SUBJECT(light) imaging_ghost_copies {
     uint32_t count PARAMETER(parameter_unit_one, 1, imaging_ghost_limit, "Reflections between pairs of faces, each an image of the whole picture");
     packed_float2 sizes MEANING("Size of the first and the last image over that of the picture, below 0 upside down");
     packed_float2 softness MEANING("Short sides by which the first and the last image are out of focus, as a standard deviation");
@@ -134,7 +134,7 @@ typedef struct imaging_ghost_copies {
 
 // --- [SHAFTS]
 
-typedef struct imaging_shafts {
+typedef struct SUBJECT(light) imaging_shafts {
     imaging_lamp lamp MEANING("The lamp behind what casts the shafts. Its light is a factor on what the source holds, and its disc softens an edge the more the farther it stands from what cast it");
     float reach MEANING("Short sides over which light gathers toward the lamp");
     float density PARAMETER(parameter_unit_one, 0.0F, 1.5F, "Share of the way to the lamp over which light gathers, above 1 for past it") USUAL(0.0F, 1.0F);

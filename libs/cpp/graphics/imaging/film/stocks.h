@@ -38,14 +38,14 @@ typedef enum __attribute__((enum_extensibility(closed))) film_evidence_code : ui
     film_evidence_code_measured
 } film_evidence_code;
 
-typedef struct Film_spectrum {
+typedef struct SUBJECT(tone) Film_spectrum {
     float shortest PARAMETER(parameter_unit_micrometer, 0.3F, 1.0F, "Wavelength of the first value");
     float interval PARAMETER(parameter_unit_micrometer, 0.0F, 1.0F, "Step between values");
     uint32_t count COUNTS("values");
     float values PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Quantity at each wavelength, evenly spaced from the first")[film_spectrum_limit];
 } Film_spectrum;
 
-typedef struct Film_characteristic {
+typedef struct SUBJECT(tone) Film_characteristic {
     float toe PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Log exposure in lux seconds where the straight line starts");
     float shoulder PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Log exposure in lux seconds where it ends");
     float contrast PARAMETER(parameter_unit_one, 0.0F, 15.0F, "Image formed for a tenfold exposure on the straight line, 0 for a layer the stock lacks");
@@ -53,12 +53,12 @@ typedef struct Film_characteristic {
     float shoulder_width PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Log exposure over which the shoulder bends");
 } Film_characteristic;
 
-typedef struct Film_population {
+typedef struct SUBJECT(pattern) Film_population {
     float mass PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Image one crystal forms times its area in um2");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the layer's image these crystals form against its other populations, at most half for the fast and for the slow ones");
 } Film_population;
 
-typedef struct Film_layer {
+typedef struct SUBJECT(tone) Film_layer {
     Film_spectrum sensitivity MEANING("Sensitivity to energy, 1 at its peak, and none outside the values");
     Film_characteristic curve MEANING("Image the exposed crystals form, which rises with exposure in every stock");
     packed_float3 dyes PARAMETER(parameter_unit_one, 0.0F, 4.0F, "First, second and third dye a unit of this image forms, all 0 for a layer that only holds others back");
@@ -69,30 +69,30 @@ typedef struct Film_layer {
     float reciprocity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Exponent by which an exposure past one second loses effect");
 } Film_layer;
 
-typedef struct Film_layer_crystals {
+typedef struct SUBJECT(pattern) Film_layer_crystals {
     Film_population speeds MEANING("Fast, medium and slow crystals, which develop in that order")[film_population_count];
     float fog PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Variance of the clear layer times its area in um2, which fades as the layer fills");
 } Film_layer_crystals;
 
-typedef struct Film_granularity {
+typedef struct SUBJECT(pattern) Film_granularity {
     Film_layer_crystals layers MEANING("Crystals of each layer")[film_layer_limit];
     float size_spread PARAMETER(parameter_unit_one, 0.0F, 1.5F, "Deviation of the logarithm of crystal area among crystals of one speed");
     float cloud_density PARAMETER(parameter_unit_one, 0.01F, 4.0F, "Density at the center of one dye cloud, which sets its radius");
 } Film_granularity;
 
-typedef struct Film_halation {
+typedef struct SUBJECT(light) Film_halation {
     packed_float4 shares PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its light that a clear base returns to the first to the fourth layer");
     float thickness PARAMETER(parameter_unit_micrometer, 10.0F, 500.0F, "Thickness of the base");
     float index PARAMETER(parameter_unit_one, 1.0F, 2.0F, "Refractive index of the base");
     float antihalation PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Density of the backing that light crosses before it returns");
 } Film_halation;
 
-typedef struct Film_support {
+typedef struct SUBJECT(light) Film_support {
     float reflectance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light a white base such as paper returns without an image, 0 for a clear one");
     Film_spectrum density MEANING("Density of the base with its tint, its fog and the colored couplers of clear film");
 } Film_support;
 
-typedef struct Film_developer {
+typedef struct SUBJECT(tone) Film_developer {
     float seconds PARAMETER(parameter_unit_second, 1.0F, 1.0e+5F, "Published time in the developer that sets the contrast");
     float temperature PARAMETER(parameter_unit_kelvin, 250.0F, 400.0F, "Published temperature of that developer");
     float activation PARAMETER(parameter_unit_kelvin, 0.0F, 2.0e+4F, "Activation energy per mole divided by the gas constant");
@@ -113,7 +113,7 @@ typedef struct Film_evidence {
     film_evidence_code reciprocity;
 } Film_evidence;
 
-typedef struct Film_stock {
+typedef struct SUBJECT(tone) Film_stock {
     Film_layer layers MEANING("Layers that record light. The first three stand for red, green and blue where a control names those")[film_layer_limit];
     Film_spectrum dyes MEANING("Density of a unit of each dye, cyan, magenta and yellow in most stocks and silver alone in a black and white one")[film_dye_count];
     Film_support support;

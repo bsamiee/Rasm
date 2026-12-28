@@ -12,7 +12,7 @@ extern "C" {
 
 // --- [PLACE]
 
-typedef struct shading_climate {
+typedef struct SUBJECT(age) shading_climate {
     float latitude PARAMETER(parameter_unit_radian, -1.5707963F, 1.5707963F, "Latitude, below 0 south of the equator");
     float elevation PARAMETER(parameter_unit_meter, -500.0F, 9000.0F, "Height above sea level");
     float temperature PARAMETER(parameter_unit_kelvin, 220.0F, 320.0F, "Mean of the year");

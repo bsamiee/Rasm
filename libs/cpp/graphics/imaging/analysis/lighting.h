@@ -40,7 +40,7 @@ static_assert(sizeof(Lighting_band) == 20U && alignof(Lighting_band) == 4U);
 
 // --- [LIGHT_OF_A_PICTURE]
 
-typedef struct imaging_lighting {
+typedef struct SUBJECT(light) imaging_lighting {
     Light_weights light;
     metal_packed_float3x3 to_xyz MEANING("Columns are the primaries of the picture as XYZ, by which the warmth of the light is found");
     shading_camera_view view MEANING("Camera the picture was taken with, for normals or a depth in the world. Left at 0, normals already count right, up and toward the viewer");

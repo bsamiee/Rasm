@@ -18,13 +18,13 @@ enum { effect_sky_most_stars = 1048576 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct effect_sky_star {
+typedef struct SUBJECT(light) effect_sky_star {
     packed_float3 direction MEANING("Unit direction toward it at the equator and equinox of 2000. x points to that equinox and z to the north pole");
     float magnitude PARAMETER(parameter_unit_one, -5.0F, 25.0F, "Brightness to the eye above the air. A star 2.5 less is ten times brighter. -1.46 for Sirius") USUAL(-1.5F, 9.0F);
     float temperature PARAMETER(parameter_unit_kelvin, 1000.0F, 60000.0F, "Temperature of its face, which gives its color") USUAL(3000.0F, 20000.0F);
 } effect_sky_star;
 
-typedef struct effect_sky_night {
+typedef struct SUBJECT(light) effect_sky_night {
     metal_packed_float3x3 turn MEANING("Turn of a star's direction into the scene, as effect_sky_bodies gives it");
     uint32_t count PARAMETER(parameter_unit_one, 0, effect_sky_most_stars, "Stars in the list given. 0 draws at random as many as the sky holds down to the faintest");
     float faintest PARAMETER(parameter_unit_one, -1.0F, 10.9F, "Magnitude of the faintest star drawn at random. 6.5 is where the eye ends, with 8,800 stars over the whole sky") USUAL(4.0F, 9.0F);

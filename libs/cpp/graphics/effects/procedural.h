@@ -38,7 +38,7 @@ typedef struct shader_starfield {
     uint32_t colors MEANING("Colors of the stars, then of the nebula, bound with the view");
 } shader_starfield;
 
-typedef struct shader_shape {
+typedef struct SUBJECT(form) shader_shape {
     Shape_layer style;
     packed_float2 half_size MEANING("Half the sides of the panel in the middle of the frame");
     float corner;

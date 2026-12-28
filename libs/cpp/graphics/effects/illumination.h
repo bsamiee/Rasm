@@ -14,7 +14,7 @@ enum { shader_most_lamps = 32, shader_shadow_deviations = 3 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct shader_illumination {
+typedef struct SUBJECT(light) shader_illumination {
     metal_studio studio MEANING("Room a surface mirrors, its sky toward the top of the screen");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the surface") USUAL(0.05F, 0.5F);
     uint32_t lamps PARAMETER(parameter_unit_one, 0.0F, shader_most_lamps, "Lights read after the record of the effect");

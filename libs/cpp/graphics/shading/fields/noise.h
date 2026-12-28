@@ -63,7 +63,7 @@ typedef enum metal_octaves_limit : uint32_t { metal_octaves_limit_count = 24U, m
 
 typedef enum metal_noise_limit : uint32_t { metal_noise_limit_stages = 4U, metal_noise_limit_shards = 8U } metal_noise_limit;
 
-typedef struct metal_octaves_parameters {
+typedef struct SUBJECT(pattern) metal_octaves_parameters {
     float detail PARAMETER(parameter_unit_one, 0.0F, metal_octaves_limit_count - 1U, "Octaves over the first, the last of them faded in by its fraction") USUAL(0.0F, 8.0F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Height of an octave over the one below it") USUAL(0.3F, 0.7F);
     float lacunarity PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Frequency of an octave over the one below it") USUAL(1.8F, 2.2F);
@@ -72,26 +72,26 @@ typedef struct metal_octaves_parameters {
     float turn PARAMETER(parameter_unit_radian, -6.2832F, 6.2832F, "Turn of an octave against the one below it");
 } metal_octaves_parameters;
 
-typedef struct metal_perlin_parameters {
+typedef struct SUBJECT(pattern) metal_perlin_parameters {
     metal_fractal_code fractal;
     float offset PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Level added to each octave before the next multiplies it, for the kinds that multiply. It raises the valleys") USUAL(0.0F, 2.0F);
     float gain PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Weight a high octave gives the one above it, for ridges and hybrids") USUAL(0.0F, 4.0F);
 } metal_perlin_parameters;
 
-typedef struct metal_voronoi_parameters {
+typedef struct SUBJECT(pattern) metal_voronoi_parameters {
     metal_voronoi_feature_code feature;
     float exponent PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Exponent of the distance: 1 for diamonds, 2 for round cells, more toward squares") USUAL(0.5F, 8.0F);
     float randomness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the points stray from a square grid");
     float smoothness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How softly neighboring cells run together");
 } metal_voronoi_parameters;
 
-typedef struct metal_gabor_parameters {
+typedef struct SUBJECT(pattern) metal_gabor_parameters {
     float frequency PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Waves in one cell") USUAL(1.0F, 8.0F);
     float anisotropy PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How closely the waves keep to one heading, 0 for every heading");
     float orientation PARAMETER(parameter_unit_radian, -6.2832F, 6.2832F, "Heading of the waves");
 } metal_gabor_parameters;
 
-typedef struct metal_shard_parameters {
+typedef struct SUBJECT(pattern) metal_shard_parameters {
     float sharpness PARAMETER(parameter_unit_one, 0.015625F, 1000.0F, "Steepness of a break over that of the ground around it") USUAL(2.0F, 30.0F);
     uint32_t count PARAMETER(parameter_unit_one, 1, metal_noise_limit_shards, "Breaks that start in a cell");
 } metal_shard_parameters;
@@ -100,14 +100,14 @@ typedef struct metal_magic_parameters {
     uint32_t depth;
 } metal_magic_parameters;
 
-typedef struct metal_wave_noise_parameters {
+typedef struct SUBJECT(pattern) metal_wave_noise_parameters {
     metal_wave_type_code type;
     metal_wave_profile_code profile;
     float phase PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Place along a wave at which the pattern starts") USUAL(-3.1416F, 3.1416F);
     float detail_scale PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Frequency of the noise that bends the waves, over theirs") USUAL(0.0F, 4.0F);
 } metal_wave_noise_parameters;
 
-typedef struct metal_noise_source_parameters {
+typedef struct SUBJECT(pattern) metal_noise_source_parameters {
     float scale_x PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance from one swell or cell to the next across");
     float scale_y PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "The same distance down");
     float drift_x PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Length the pattern has moved across");
@@ -146,7 +146,7 @@ typedef struct metal_tiled_parameters {
     metal_seed_parameters seed;
 } metal_tiled_parameters;
 
-typedef struct LANES("level", "rank", "phase", "draw") field_noise {
+typedef struct LANES("level", "rank", "phase", "draw") SUBJECT(pattern) field_noise {
     field_placement place;
     packed_float3 wavelength PARAMETER(parameter_unit_drawing,
         0.0F,

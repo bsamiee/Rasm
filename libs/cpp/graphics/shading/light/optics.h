@@ -13,7 +13,7 @@ constexpr constant float conductor_edge_cosine = 1.0F / 7.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct metal_lens_glass {
+typedef struct SUBJECT(light) metal_lens_glass {
     metal_refractive_index curve MEANING("Refractive index by wavelength");
     float index PARAMETER(parameter_unit_one, 0.0F, 5.0F, "Index at the helium d line in place of the curve's own, 0 to keep that") USUAL(1.3F, 2.5F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Factor on the dispersion of the curve, 1 as measured and 0 for none") USUAL(0.0F, 5.0F);

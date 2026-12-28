@@ -15,7 +15,7 @@ enum { hatch_most_dashes = 6 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Stroke_marks {
+typedef struct SUBJECT(form) Stroke_marks {
     float length PARAMETER(parameter_unit_one, 0.0F, 256.0F, "Longest stroke in spacings of its rows, 0 for a line without ends") USUAL(0.0F, 14.0F);
     float width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Widest stroke as a share of the spacing");
     float onset PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Darkness the strokes begin at");
@@ -32,7 +32,7 @@ typedef struct Stroke_marks {
 
 static_assert(sizeof(Stroke_marks) == 56U && alignof(Stroke_marks) == 4U);
 
-typedef struct hatch_family {
+typedef struct SUBJECT(form) hatch_family {
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of the lines, turning from the right of the paper to its top") USUAL(-1.5707963F, 1.5707963F);
     packed_float2 origin MEANING("Point of the paper one line passes through and its first dash begins at");
     float spacing PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance from one line to the next. One line is left where it is wider than the paper");

@@ -41,7 +41,7 @@ typedef enum convolution_lanes : uint32_t {
     convolution_lanes_all MEANING("All four, of either sign. Coverage spreads by the mean of the three lanes of the spread")
 } convolution_lanes;
 
-typedef struct imaging_convolution {
+typedef struct SUBJECT(quality) imaging_convolution {
     uint32_t width MEANING("Columns of the spread. The pixel itself stands on column width / 2");
     uint32_t height;
     metal_wrap_mode_code across MEANING("What lies beyond the sides of the picture");
@@ -60,7 +60,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_deconvolution_r
     imaging_deconvolution_role_restored
 } imaging_deconvolution_role;
 
-typedef struct imaging_restoring_filter {
+typedef struct SUBJECT(quality) imaging_restoring_filter {
     uint32_t width PARAMETER(parameter_unit_pixel, 1, imaging_deconvolution_most_taps, "Columns of the spread. The pixel itself stands on column width / 2");
     uint32_t height PARAMETER(parameter_unit_pixel, 1, imaging_deconvolution_most_taps, "Rows of the spread. The pixel itself stands on row height / 2");
     float noise PARAMETER(parameter_unit_one, 0.000001F, 1.0F, "Power of the noise against that of the picture. Detail the spread passed more weakly than this stays blurred") USUAL(0.001F, 0.01F);
@@ -68,7 +68,7 @@ typedef struct imaging_restoring_filter {
         parameter_unit_one, 0.0F, 1000.0F, "Times the noise counts more at one cycle for each pixel, by the square of the frequency, as pictures hold less fine detail than coarse") USUAL(0.0F, 60.0F);
 } imaging_restoring_filter;
 
-typedef struct imaging_deconvolution {
+typedef struct SUBJECT(quality) imaging_deconvolution {
     imaging_restoring_filter filter;
     float overshoot PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Times the range of light within the spread by which a restored pixel may pass it. 0 leaves no ringing and keeps points of light dim")
         USUAL(0.1F, 1.0F);

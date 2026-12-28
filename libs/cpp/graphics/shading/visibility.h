@@ -30,7 +30,7 @@ constexpr constant float occlusion_sector_angle = M_PI_F / float(occlusion_secto
 extern "C" {
 #endif
 
-typedef struct metal_occlusion_parameters {
+typedef struct SUBJECT(light) metal_occlusion_parameters {
     float radius PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Farthest surface that hides light") USUAL(0.1F, 3.0F);
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Depth given to a surface seen from one side") USUAL(0.05F, 1.0F);
     float power PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Exponent on the light that arrives. 1 is physical") USUAL(1.0F, 3.0F);
@@ -40,13 +40,13 @@ typedef struct metal_occlusion_parameters {
     uint32_t frame;
 } metal_occlusion_parameters;
 
-typedef struct metal_occlusion_filter {
+typedef struct SUBJECT(light) metal_occlusion_filter {
     float smoothing PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Distance over which neighbors share light. 0 ignores distance");
     float normal_power PARAMETER(parameter_unit_one, 0.0F, 1024.0F, "Sharpness of the limit at a change of direction") USUAL(2.0F, 64.0F);
     uint32_t stride PARAMETER(parameter_unit_pixel, 0, 64, "Pixels between samples. 0 passes the input through") USUAL(1, 4);
 } metal_occlusion_filter;
 
-typedef struct metal_contact_parameters {
+typedef struct SUBJECT(light) metal_contact_parameters {
     float bias PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Depth behind a surface where its shadow starts");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Depth behind a surface where its shadow ends");
     float growth PARAMETER(parameter_unit_one, 0.125F, 8.0F, "Exponent of distance over the steps. 1 keeps them even") USUAL(1.0F, 3.0F);

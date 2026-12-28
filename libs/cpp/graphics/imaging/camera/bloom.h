@@ -18,7 +18,7 @@ typedef struct Bloom_downsample {
     uint32_t weighted MEANING("1 holds back single bright pixels, which would flicker");
 } Bloom_downsample;
 
-typedef struct Bloom_merge {
+typedef struct SUBJECT(light) Bloom_merge {
     float weight PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the wider level in the sum");
     packed_float3 tint;
 } Bloom_merge;

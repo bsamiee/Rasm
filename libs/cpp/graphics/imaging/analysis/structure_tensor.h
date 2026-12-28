@@ -33,11 +33,11 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_structure_role 
     imaging_structure_role_normals MEANING("Normal map that leads where neither says anything"),
     imaging_structure_role_picture MEANING("Picture that leads where none of these does"),
     imaging_structure_role_outlines MEANING("Red on the near side of an outline and green on its far side, as the outlines kernels write them, and both on a drawn line. No direction crosses"),
-    imaging_structure_role_form MEANING(
-        "Structure tensor of a trace of 1 in red, green and blue, as sharp as its direction is sure. Alpha is the share a place shows by itself, the rest came from around it")
+    imaging_structure_role_form
+    MEANING("Structure tensor of a trace of 1 in red, green and blue, as sharp as its direction is sure. Alpha is the share a place shows by itself, the rest came from around it")
 } imaging_structure_role;
 
-typedef struct imaging_structure {
+typedef struct SUBJECT(pattern) imaging_structure {
     float deviation PARAMETER(parameter_unit_pixel, 0.0F, 4096.0F, "Pixels over which directions are averaged") USUAL(1.0F, 8.0F);
     float faint PARAMETER(parameter_unit_one,
         0.0F,

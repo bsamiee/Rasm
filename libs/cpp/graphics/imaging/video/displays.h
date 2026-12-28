@@ -10,7 +10,7 @@ enum { display_aperture_capacity = 16, display_opening_limit = 6 * display_apert
 
 // --- [MASK]
 
-typedef struct Display_aperture {
+typedef struct SUBJECT(light) Display_aperture {
     packed_float2 center PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Middle of the opening in pitches from a corner of the tile") LANES("right", "down") USUAL(0.0F, 1.5F);
     packed_float2 half_extent PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Half its width and height in pitches") LANES("width", "height") USUAL(0.0F, 0.5F);
     packed_float3 light COLOR("Share of the red, green and blue drive it passes, 0 for white");
@@ -18,7 +18,7 @@ typedef struct Display_aperture {
     float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the opening");
 } Display_aperture;
 
-typedef struct Display_layout {
+typedef struct SUBJECT(pattern) Display_layout {
     float aspect PARAMETER(parameter_unit_one, 0.01F, 100.0F, "Height of the tile that repeats over its width");
     float slant PARAMETER(parameter_unit_radian, -1.0F, 1.0F, "Lean of the tile, which slants digits");
     packed_float2 triad PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Step in pitches from each red opening to its green one and on to its blue one, 0 for single openings") LANES("right", "down")
@@ -31,7 +31,7 @@ typedef struct Display_layout {
     Display_aperture apertures[display_aperture_capacity];
 } Display_layout;
 
-typedef struct Display_primaries {
+typedef struct SUBJECT(color) Display_primaries {
     packed_float2 red PARAMETER(parameter_unit_one, -1.0F, 1.0F, "CIE 1931 xy of a full red drive, 0 for a display of one color") LANES("x", "y") USUAL(0.0F, 0.85F);
     packed_float2 green PARAMETER(parameter_unit_one, -1.0F, 1.0F, "CIE 1931 xy of a full green drive") LANES("x", "y") USUAL(0.0F, 0.85F);
     packed_float2 blue PARAMETER(parameter_unit_one, -1.0F, 1.0F, "CIE 1931 xy of a full blue drive") LANES("x", "y") USUAL(0.0F, 0.85F);
@@ -40,14 +40,14 @@ typedef struct Display_primaries {
 
 // --- [HOUSING]
 
-typedef struct Display_glass {
+typedef struct SUBJECT(light) Display_glass {
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Thickness of the faceplate, whose inner reflections make a halo");
     float index PARAMETER(parameter_unit_one, 1.0F, 2.5F, "Refractive index");
     float coating PARAMETER(parameter_unit_radian, 0.0F, 1.5707964F, "Spread an etched or coated face gives reflections");
     float reflectance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Room light the unlit screen returns behind its face, whose own reflection follows from the index");
 } Display_glass;
 
-typedef struct Display_face {
+typedef struct SUBJECT(form) Display_face {
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Width and height of the picture") LANES("width", "height") USUAL(0.005F, 3.0F);
     packed_float2 curvature PARAMETER(parameter_unit_per_meter, -100.0F, 100.0F, "Inverse radius of the face, 0 flat and less than 0 hollow") LANES("across", "down") USUAL(0.0F, 2.0F);
     float corner PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius of the picture corners");
@@ -57,7 +57,7 @@ typedef struct Display_face {
     Display_glass glass;
 } Display_face;
 
-typedef struct Display_wall {
+typedef struct SUBJECT(pattern) Display_wall {
     uint32_t columns MEANING("Faces side by side, 0 or 1 for one alone");
     uint32_t rows MEANING("Faces above each other");
     packed_float2 gap PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Room between neighboring pictures, which holds their frames. 0 for the cabinets of a seamless wall") LANES("across", "down")
@@ -69,7 +69,7 @@ typedef struct Display_wall {
     uint32_t seed SEED("Draw of those differences and of bad cells");
 } Display_wall;
 
-typedef struct Display_screen {
+typedef struct SUBJECT(light) Display_screen {
     Display_face face;
     Display_wall wall;
     float rate PARAMETER(parameter_unit_hertz, 0.0F, 10000.0F, "Whole pictures shown each second, both fields of an interlaced one among them") USUAL(24.0F, 240.0F);
@@ -82,19 +82,19 @@ typedef struct Display_screen {
 
 // --- [BEAM]
 
-typedef struct Display_phosphor {
+typedef struct SUBJECT(light) Display_phosphor {
     packed_float3 decay PARAMETER(parameter_unit_second, 0.0F, 100.0F, "Time each color glows on until it falls to 1/e, 0 for light that ends with its drive") LANES("red", "green", "blue")
         USUAL(0.0F, 0.1F);
     Display_primaries primaries;
 } Display_phosphor;
 
-typedef struct Display_magnet {
+typedef struct SUBJECT(age) Display_magnet {
     packed_float2 center PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Middle of the magnetized part of the mask from the middle of the face") LANES("right", "down") USUAL(-0.3F, 0.3F);
     float radius PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance over which its pull falls to 1/e, 0 for a mask free of it");
     float shift PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Colors the beams land beside their own at its middle, 1 the next one of the mask");
 } Display_magnet;
 
-typedef struct Display_beam {
+typedef struct SUBJECT(form) Display_beam {
     uint32_t lines MEANING("Lines the beam draws down the picture, 0 for a display of cells");
     uint32_t fields MEANING("Passes the beam takes over a picture, 2 where it is interlaced");
     packed_float2 overscan PARAMETER(parameter_unit_one, -1.0F, 10.0F, "Share of the face the beam sweeps past its edges, -1 collapsed to a line or a dot") LANES("across", "down") USUAL(-0.1F, 0.1F);
@@ -112,7 +112,7 @@ typedef struct Display_beam {
 
 // --- [CELLS]
 
-typedef struct Display_backlight {
+typedef struct SUBJECT(light) Display_backlight {
     uint32_t columns MEANING("Zones across that dim apart, 0 for a light that never dims");
     uint32_t rows MEANING("Zones down that dim apart");
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of brightness over the face") USUAL(0.0F, 0.15F);
@@ -121,7 +121,7 @@ typedef struct Display_backlight {
     float edge_width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance over which that glow falls to 1/e");
 } Display_backlight;
 
-typedef struct Display_response {
+typedef struct SUBJECT(motion) Display_response {
     packed_float3 rise PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time each color takes to brighten by 1 - 1/e") LANES("red", "green", "blue") USUAL(0.0F, 0.15F);
     packed_float3 fall PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time each color takes to darken to 1/e") LANES("red", "green", "blue") USUAL(0.0F, 0.15F);
     float interval PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time since the state before");
@@ -129,7 +129,7 @@ typedef struct Display_response {
     float residue PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the last picture that stays however long the new one stands, as in ink") USUAL(0.0F, 0.1F);
 } Display_response;
 
-typedef struct Display_cells {
+typedef struct SUBJECT(light) Display_cells {
     float emission PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Light of its own a lit cell shows, 0 for a panel lit by the room");
     packed_float2 core PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its light a lit cell gives from a bright middle, a die behind its lens, and the size of that middle over the cell")
         LANES("light", "size");
@@ -155,7 +155,7 @@ typedef struct Display_cells {
 
 // --- [PROJECTION]
 
-typedef struct Display_projection {
+typedef struct SUBJECT(form) Display_projection {
     float distance PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Distance from the lens to the wall, 0 for a face looked at itself");
     packed_float2 aim PARAMETER(parameter_unit_radian, -1.5F, 1.5F, "Turn of the projector away from square to the wall") LANES("upright axis", "level axis") USUAL(-0.6F, 0.6F);
     float falloff PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light lost at the corners of the picture") USUAL(0.0F, 0.4F);
@@ -177,7 +177,7 @@ typedef struct imaging_display {
 
 // --- [VIEWING]
 
-typedef struct Display_view {
+typedef struct SUBJECT(form) Display_view {
     float distance PARAMETER(parameter_unit_meter, 1e-3F, 1e4F, "Distance from the eye to the face");
     float zoom PARAMETER(parameter_unit_one, 1e-3F, 1e4F, "Picture height as a share of the view height");
     packed_float2 center PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Point of the face in the middle of the view, from its center") LANES("right", "down") USUAL(-1.0F, 1.0F);

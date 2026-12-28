@@ -22,7 +22,7 @@ typedef enum simulation_wave_role : uint32_t {
     simulation_wave_role_openness MEANING("Share of each cell that is open, in the fourth value. Waves reflect where it is a half or less")
 } simulation_wave_role;
 
-typedef struct simulation_wave_step {
+typedef struct SUBJECT(motion) simulation_wave_step {
     simulation_domain domain;
     uint32_t cells PARAMETER(parameter_unit_one, 1, simulation_most_side, "Cells along each axis, 1 on an axis the waves do not run along")[3];
     float speed PARAMETER(parameter_unit_meter_per_second, 0.0F, __FLT_MAX__, "How fast a wave travels. On a drum, the root of tension over mass for each square meter");
@@ -45,7 +45,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_wave_quantit
     simulation_wave_quantities
 } simulation_wave_quantity;
 
-typedef struct simulation_wave_scene {
+typedef struct SUBJECT(motion) simulation_wave_scene {
     float speed PARAMETER(parameter_unit_meter_per_second, 0.0F, __FLT_MAX__, "How fast a wave travels. On a drum, the root of tension over mass for each square meter");
     float damping PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "Rate at which motion dies") USUAL(0.0F, 5.0F);
     float absorption PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Width of the layer before an open side that takes in waves");

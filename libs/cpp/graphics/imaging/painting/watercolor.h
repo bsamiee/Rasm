@@ -5,7 +5,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Watercolor {
+typedef struct SUBJECT(pattern) Watercolor {
     float water PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Water laid with the paint, in depths of a usual wash") USUAL(0.3F, 1.5F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which the water varies from place to place, whose fronts leave backruns") USUAL(0.0F, 0.8F);
     float wavelength PARAMETER(parameter_unit_pixel, 1.0F, INFINITY, "Distance between pools of the water");

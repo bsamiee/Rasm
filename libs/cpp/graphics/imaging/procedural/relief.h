@@ -1,13 +1,13 @@
 #pragma once
 
-#include "graphics/shading/random/hash.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/fields/scatter.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/random/hash.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Glass_texture {
+typedef struct SUBJECT(relief) Glass_texture {
     metal_seed_parameters seed;
     float cell MEANING("Width of a cell in short sides");
     float edge PARAMETER(parameter_unit_one, 0.5F, 32.0F, "Power by which a cell falls toward its sides, 2 for round shoulders, more for a flat top");

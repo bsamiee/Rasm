@@ -79,7 +79,7 @@ typedef struct Code_curve {
 #endif
 } Code_curve;
 
-typedef struct Dither_parameters {
+typedef struct SUBJECT(pattern) Dither_parameters {
     metal_table_texture thresholds MEANING("One screen of offsets around 0, or noise masks of 4 channels stacked by frame");
     metal_table_texture weights MEANING("Share of an error each later neighbor takes, row by row");
     int32_t offset MEANING("Column of the weights that holds the pixel itself");
@@ -114,7 +114,7 @@ typedef struct Dither_parameters {
 #endif
 } Dither_parameters;
 
-typedef struct Quantized {
+typedef struct SUBJECT(pattern) Quantized {
     float max_code PARAMETER(parameter_unit_one, 1.0F, 65535.0F, "Highest code of a channel, one below its number of levels. A palette takes its place");
     float amount PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Width of the dither in steps, where 1 keeps the mean light, or the share of an error that is passed on") USUAL(0.0F, 1.0F);
     float evenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of triangular noise, which looks equally strong at every level and shifts the mean light slightly");
@@ -171,7 +171,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_dither_role : u
     imaging_dither_role_thresholds MEANING("Screen, picture or noise mask the thresholds come from. A mask nobody supplies is made once and kept")
 } imaging_dither_role;
 
-typedef struct imaging_dither {
+typedef struct SUBJECT(pattern) imaging_dither {
     Quantized rounding MEANING("Levels, strength and source of the thresholds. Its pictures are the roles");
     const float* _Nullable weights
         MEANING("Share of an error that each later neighbor takes, row by row, to pass errors on in place of thresholds. The first row starts with the pixels before this one and "

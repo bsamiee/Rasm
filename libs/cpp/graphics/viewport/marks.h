@@ -40,7 +40,7 @@ typedef struct viewport_mark {
     uint32_t cut MEANING("Cutting plane whose surfaces are marked, counted from 1, 0 for surfaces no plane opened, viewport_every_surface for all");
 } viewport_mark;
 
-typedef struct viewport_marks {
+typedef struct SUBJECT(form) viewport_marks {
     shading_camera_view camera;
     viewport_plane frame MEANING("Plane the marks lie on. A plan works it out from the first sheet");
     viewport_paper paper;
@@ -70,7 +70,7 @@ typedef struct viewport_sheet {
     double up MEANING("Unit direction up the sheet, square to the one across")[3];
 } viewport_sheet;
 
-typedef struct viewport_marking {
+typedef struct SUBJECT(form) viewport_marking {
     viewport_marks marks;
     const viewport_mark* _Nonnull rows;
     const viewport_sheet* _Nullable sheets MEANING("The plane of the marks, then the plane of each cut. None for marks on the picture");

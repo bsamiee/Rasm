@@ -23,13 +23,13 @@ typedef struct shader_glyph_tile {
     float weight MEANING("Texels the outline grows");
 } shader_glyph_tile;
 
-typedef struct shader_glyph_halo {
+typedef struct SUBJECT(form) shader_glyph_halo {
     float radius MEANING("Texels from the edge at which the glow ends");
     float falloff MEANING("Times the glow halves over that radius");
     float shoulder PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius after which it fades to nothing");
 } shader_glyph_halo;
 
-typedef struct shader_glyph_solid {
+typedef struct SUBJECT(form) shader_glyph_solid {
     simd_float4 face;
     simd_float4 wall;
     simd_float4 outline;
@@ -118,7 +118,7 @@ typedef struct shader_stroke_piece {
     uint32_t vertex_index MEANING("First vertex of the segment, all bits set for the quad that resolves the track");
 } shader_stroke_piece;
 
-typedef struct shader_stroke_track {
+typedef struct SUBJECT(form) shader_stroke_track {
     simd_float4 color;
     simd_float4 highlight;
     simd_float2 origin;

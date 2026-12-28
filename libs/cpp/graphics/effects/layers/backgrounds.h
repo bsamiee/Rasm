@@ -47,7 +47,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_background_mixin
     effect_background_mixing_encoded MEANING("As drawing programs mix stored values, with grayed colors between opposite hues")
 } effect_background_mixing;
 
-typedef struct effect_background_grain {
+typedef struct SUBJECT(variation) effect_background_grain {
     float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the grain in stored values. 0.002 hides banding, 0.06 shows as paper does") USUAL(0.0F, 0.1F);
     float size PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points across a grain, a pixel at least") USUAL(0.0F, 4.0F);
     float color PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which red, green and blue vary apart");
@@ -58,7 +58,7 @@ typedef struct effect_background_point {
     packed_float2 position MEANING("Share of the bounds the color of the same index sits at");
 } effect_background_point;
 
-typedef struct effect_background_points {
+typedef struct SUBJECT(pattern) effect_background_points {
     effect_background_grain grain;
     effect_background_mixing mixing;
     float falloff PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Rate at which a color fades from its point, per square of the shorter side") USUAL(1.0F, 16.0F);
@@ -67,13 +67,13 @@ typedef struct effect_background_points {
 
 // --- [ORNAMENT]
 
-typedef struct effect_background_wave {
+typedef struct SUBJECT(pattern) effect_background_wave {
     packed_float2 origin MEANING("Points right and down from the corner of the layer to where it starts");
     float elapsed MEANING("Seconds since it started");
     float strength PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light of the wave") USUAL(0.0F, 2.0F);
 } effect_background_wave;
 
-typedef struct effect_background_ornament {
+typedef struct SUBJECT(pattern) effect_background_ornament {
     shading_ornament_strap strap MEANING("Look of the straps, or of the joints between cells");
     packed_float2 origin MEANING("Points right and down from the corner of the layer to where the pattern starts");
     float size PARAMETER(parameter_unit_drawing, 1.0F, INFINITY, "Points along the side of a tile") USUAL(8.0F, 256.0F);
@@ -90,7 +90,7 @@ typedef struct effect_background_ornament {
 
 // --- [SCENES]
 
-typedef struct effect_background_studio {
+typedef struct SUBJECT(light) effect_background_studio {
     effect_background_grain grain;
     effect_background_mixing mixing;
     packed_float2 pool MEANING("Share of the bounds the light on the floor sits at");
@@ -103,7 +103,7 @@ typedef struct effect_background_studio {
     float blend PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light in the color of the floor");
 } effect_background_studio;
 
-typedef struct effect_background_curtains {
+typedef struct SUBJECT(pattern) effect_background_curtains {
     float altitude MEANING("Share of the height at which the first curtain ends");
     float height PARAMETER(parameter_unit_one, 0.0001F, INFINITY, "Share of the height over which a curtain fades upward") USUAL(0.02F, 0.6F);
     float folds PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Folds across the width") USUAL(0.5F, 12.0F);
@@ -125,13 +125,13 @@ typedef struct effect_background_curtains {
     metal_octaves_parameters octaves;
 } effect_background_curtains;
 
-typedef struct effect_background_bend {
+typedef struct SUBJECT(pattern) effect_background_bend {
     float depth PARAMETER(parameter_unit_one, 0.0F, INFINITY, "How far the bends shift a fold: shares of the height for the wide ones, radians for the narrow") USUAL(0.0F, 4.0F);
     float rate PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Bends across the height") USUAL(0.5F, 12.0F);
     float drift PARAMETER(parameter_unit_one, 0.0F, INFINITY, "How far they wander over a loop") USUAL(0.0F, 2.0F);
 } effect_background_bend;
 
-typedef struct effect_background_silk {
+typedef struct SUBJECT(pattern) effect_background_silk {
     effect_background_grain grain;
     effect_background_mixing mixing;
     uint32_t colors PARAMETER(parameter_unit_one, 1, effect_background_most_colors, "Colors from the trough of a fold to its crest, evenly spaced and as sharp as they are stated");
@@ -152,7 +152,7 @@ typedef struct effect_background_silk {
     float contrast PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the colors the folds run through");
 } effect_background_silk;
 
-typedef struct effect_background_strands {
+typedef struct SUBJECT(pattern) effect_background_strands {
     float spread PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Share of the height the strands cover") USUAL(0.0F, 1.0F);
     float amplitude MEANING("Share of the height a strand swings");
     float width PARAMETER(parameter_unit_one, 0.0001F, INFINITY, "Share of the height of a strand") USUAL(0.0005F, 0.02F);
@@ -171,7 +171,7 @@ typedef struct effect_background_strands {
     packed_float2 last MEANING("The same for the last strand");
 } effect_background_strands;
 
-typedef struct effect_background_ridges {
+typedef struct SUBJECT(pattern) effect_background_ridges {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of each octave the next one keeps");
     float haze PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Optical depth of the air to the farthest ridge") USUAL(0.0F, 4.0F);
     float frequency PARAMETER(parameter_unit_one, 0.0001F, INFINITY, "Peaks across the width") USUAL(0.5F, 8.0F);

@@ -28,7 +28,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_particle_ori
 
 #undef SIMULATION_PARTICLE_ORIGIN
 
-typedef struct simulation_particle_emission {
+typedef struct SUBJECT(motion) simulation_particle_emission {
     float rate PARAMETER(parameter_unit_per_second, 0.0F, INFINITY, "Births a second") USUAL(1.0F, 100000.0F);
     uint32_t burst MEANING("Births at once as it starts, and at the start of each pulse");
     float start PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time at which it starts");
@@ -38,7 +38,7 @@ typedef struct simulation_particle_emission {
     uint32_t most MEANING("Births it ever gives, 0 for no end");
 } simulation_particle_emission;
 
-typedef struct simulation_particle_birth {
+typedef struct SUBJECT(motion) simulation_particle_birth {
     float life PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Median life, infinite for particles that something else ends") USUAL(0.1F, 20.0F);
     float life_spread PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Halvings and doublings within which two lives of three lie") USUAL(0.0F, 1.0F);
     float radius PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Median radius") USUAL(1e-6F, 1e-2F);
@@ -53,7 +53,7 @@ typedef struct simulation_particle_birth {
     float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0F, INFINITY, "Mass over volume") USUAL(1.0F, 10000.0F);
 } simulation_particle_birth;
 
-typedef struct simulation_source_table {
+typedef struct SUBJECT(motion) simulation_source_table {
     uint32_t first MEANING("Place of the first cell of this source among those of all");
     uint32_t whole MEANING("Weight of a cell that lies inside in full");
     float time PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time the field of the shape is read at");
@@ -72,7 +72,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_particle_occ
     simulation_particle_occasion_flight MEANING("Again and again as it lives")
 } simulation_particle_occasion;
 
-typedef struct simulation_particle_child_source {
+typedef struct SUBJECT(motion) simulation_particle_child_source {
     uint32_t parents MEANING("A bit for each source whose particles give birth, by its place in the design. Children can have children");
     simulation_particle_occasion occasion;
     uint32_t count PARAMETER(parameter_unit_one, 0, 65535, "Children at each occasion") USUAL(1, 200);

@@ -17,7 +17,7 @@ extern "C" {
 
 // --- [WIND]
 
-typedef struct shading_weather_wind {
+typedef struct SUBJECT(motion) shading_weather_wind {
     packed_float3 velocity PARAMETER(parameter_unit_meter_per_second, -100.0F, 100.0F, "Mean velocity 10 m above the ground, y up");
     float roughness PARAMETER(parameter_unit_meter, 0.00001F, 10.0F, "Height at which the mean wind ends. 0.0002 over open water, 0.03 over grass, 1 in a town") USUAL(0.0002F, 1.0F);
     float gustiness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of the speed over its mean") USUAL(0.05F, 0.3F);
@@ -29,7 +29,7 @@ typedef struct shading_weather_wind {
 #endif
 } shading_weather_wind;
 
-typedef struct shading_weather_level {
+typedef struct SUBJECT(motion) shading_weather_level {
     float height PARAMETER(parameter_unit_meter, -500.0F, 30000.0F, "Height above sea level. Rows rise, and the first stands on the ground");
     float temperature PARAMETER(parameter_unit_kelvin, 150.0F, 340.0F, "Temperature of the air");
     float dew_point PARAMETER(parameter_unit_kelvin, 100.0F, 340.0F, "Temperature at which that air would be saturated");
@@ -40,7 +40,7 @@ typedef struct shading_weather_level {
 
 typedef enum __attribute__((enum_extensibility(closed))) shading_weather_form : uint32_t { shading_weather_form_rain, shading_weather_form_snow } shading_weather_form;
 
-typedef struct shading_weather_precipitation {
+typedef struct SUBJECT(motion) shading_weather_precipitation {
     float rate PARAMETER(parameter_unit_millimeter_per_hour, 0.0F, 500.0F, "Depth of water level ground receives in an hour") USUAL(0.5F, 50.0F);
     float frozen PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that water that falls as snow. Between the ends it is sleet");
     float temperature PARAMETER(parameter_unit_kelvin, 200.0F, 300.0F, "Air in which the crystals grew. Plates near 271 and 261, needles near 268, stars at 258") USUAL(250.0F, 273.0F);
@@ -52,7 +52,7 @@ typedef struct shading_weather_precipitation {
 
 enum { shading_weather_most_spells = 8 };
 
-typedef struct shading_weather_spell {
+typedef struct SUBJECT(motion) shading_weather_spell {
     shading_weather_wind wind;
     shading_weather_precipitation fall;
     float seconds PARAMETER(parameter_unit_second, 0.0F, 1.0e9F, "How long it lasts") USUAL(60.0F, 36000.0F);
@@ -62,7 +62,7 @@ typedef struct shading_weather_spell {
     float sunshine PARAMETER(parameter_unit_watt_per_square_meter, 0.0F, 1500.0F, "Sunlight on a face turned to the sun, which thaws snow in such air where it strikes") USUAL(0.0F, 1000.0F);
 } shading_weather_spell;
 
-typedef struct shading_weather_storm {
+typedef struct SUBJECT(motion) shading_weather_storm {
     shading_weather_spell spells MEANING("Spells of weather one after another, as drizzle, a downpour, a night of snow and a thaw. The last goes on for good")[shading_weather_most_spells];
     uint32_t count PARAMETER(parameter_unit_one, 1, shading_weather_most_spells, "Spells in the storm");
 } shading_weather_storm;

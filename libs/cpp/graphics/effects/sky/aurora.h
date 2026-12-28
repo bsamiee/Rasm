@@ -24,20 +24,20 @@ enum { effect_aurora_curtain_limit = 16, effect_aurora_sample_limit = 512, effec
 extern "C" {
 #endif
 
-typedef struct effect_aurora_electrons {
+typedef struct SUBJECT(light) effect_aurora_electrons {
     float flux PARAMETER(parameter_unit_watt_per_square_meter, 0.0F, 10.0F, "Energy they bring down, which sets the light") USUAL(0.001F, 0.1F);
     float energy PARAMETER(
         parameter_unit_one, 0.1F, 100.0F, "Energy of one of them in keV, which sets how deep they reach. 1 ends the curtain at 137 km, 5 at 107 km and 20 at 94 km, where its hem turns violet")
         USUAL(0.1F, 20.0F);
 } effect_aurora_electrons;
 
-typedef struct effect_aurora_sway {
+typedef struct SUBJECT(motion) effect_aurora_sway {
     float depth PARAMETER(parameter_unit_one, 0.0F, 4.0F, "How far the curtain sways, over the distance from one fold to the next") USUAL(0.0F, 0.5F);
     float length PARAMETER(parameter_unit_meter, 1.0F, 1.0e+7F, "Distance from one fold to the next") USUAL(2000.0F, 300000.0F);
     float life PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time in which the folds pass from one shape to another, 0 to hold them still") USUAL(1.0F, 300.0F);
 } effect_aurora_sway;
 
-typedef struct effect_aurora_curtains {
+typedef struct SUBJECT(form) effect_aurora_curtains {
     float thickness PARAMETER(parameter_unit_meter, 1.0F, 1.0e+6F, "Thickness of a curtain at half its light wherever its way states no width") USUAL(100.0F, 5000.0F);
     uint32_t count PARAMETER(parameter_unit_one, 1, effect_aurora_curtain_limit, "Curtains side by side along the way") USUAL(1, 5);
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance from one of them to the next") USUAL(5000.0F, 50000.0F);
@@ -69,7 +69,7 @@ static_assert(sizeof(effect_aurora_drawing) == 336U && alignof(effect_aurora_dra
 
 #ifndef __METAL_VERSION__
 
-typedef struct effect_aurora {
+typedef struct SUBJECT(light) effect_aurora {
     const field_waypoint* _Nullable way
         MEANING("Places a curtain hangs over, in meters along x and z of the scene, as seen from above. The pressure is the share of the light there. Several ways hang "
                 "several curtains, and none leaves it to the painted current");

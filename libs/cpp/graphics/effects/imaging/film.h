@@ -14,7 +14,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct effect_film_strip {
+typedef struct SUBJECT(age) effect_film_strip {
     Film_damage wear MEANING("Age and dirt of the strip, and its stock, none for no strip. The number of its marks is the amount of its marking, and its own frame can stand while the others run");
     packed_float3 grain PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Grain of its fast, medium and slow crystals against the published one. The fast ones carry the shadows of a negative")
         USUAL(0.0F, 3.0F);
@@ -23,7 +23,7 @@ typedef struct effect_film_strip {
     uint32_t rows MEANING("Bytes from the leaks that follow the record to the marks, events and points of this strip");
 } effect_film_strip;
 
-typedef struct effect_worn_film {
+typedef struct SUBJECT(age) effect_worn_film {
     effect_film_strip camera MEANING("Film in the camera. Light that leaked in lies under its grain, and its dust prints white where it is a negative");
     effect_film_strip print MEANING("Film in the projector, whose dust is dark");
     float fogged PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Strength of the light that leaked in, at each place of the scene");

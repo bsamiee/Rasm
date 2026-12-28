@@ -43,7 +43,7 @@ struct Glitch_place {
 };
 #endif
 
-typedef struct Glitch {
+typedef struct SUBJECT(age) Glitch {
     metal_scatter_parameters blocks MEANING("Damaged blocks over the frame, in short sides of it from its center. Gain is the strength of their damage");
     imaging_glitch_layout layout;
     float divided PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of nested blocks that divide in four again, down to the finest level");

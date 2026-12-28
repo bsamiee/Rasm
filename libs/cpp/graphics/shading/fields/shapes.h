@@ -80,7 +80,7 @@ static_assert(sizeof(metal_field_program_parameters) == 8U && alignof(metal_fiel
 static_assert(sizeof(metal_field_instruction_parameters) == 60U && alignof(metal_field_instruction_parameters) == 4U);
 static_assert(sizeof(metal_focus_parameters) == 20U && alignof(metal_focus_parameters) == 4U);
 
-typedef struct periodic_pulse {
+typedef struct SUBJECT(form) periodic_pulse {
     float rise PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a period over which it rises");
     float hold PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a period it stays at its height, whose middle lies at a whole turn");
     float fall PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a period over which it falls");
@@ -90,7 +90,7 @@ static_assert(sizeof(periodic_pulse) == 12U && alignof(periodic_pulse) == 4U);
 
 // --- [SHAPE_FIELDS]
 
-typedef struct field_figure {
+typedef struct SUBJECT(form) field_figure {
     metal_field_instruction_parameters shape MEANING("A shape in a frame of its own, or in a list with joins of its own, how the shapes before it join");
     float carried PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Number it brings along, as the height, color or opacity of what it cuts out. Figures that run together mix theirs")
         USUAL(0.0F, 1.0F) SUBJECT(pattern);
@@ -98,7 +98,7 @@ typedef struct field_figure {
 
 ROWS(field_figure);
 
-typedef struct LANES("distance", "carried", "width", "covered") field_shape {
+typedef struct LANES("distance", "carried", "width", "covered") SUBJECT(form) field_shape {
     field_figure_rows figures;
     field_placement place SUBJECT(pattern);
     float joined PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance apart at which two figures of a plain list still run together, in any order, 0 to keep their corners") SUBJECT(pattern);
@@ -114,7 +114,7 @@ static_assert(sizeof(field_shape) == 56U && alignof(field_shape) == 8U && __buil
 
 // --- [TOUCHES]
 
-typedef struct field_touch {
+typedef struct SUBJECT(form) field_touch {
     packed_float3 place PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Where it lands, in the lengths of the basis of its list");
     float began PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Moment it lands");
     float ended PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Moment it lifts, infinite while it rests");
@@ -123,7 +123,7 @@ typedef struct field_touch {
 
 ROWS(field_touch);
 
-typedef struct LANES("ring", "glow", "distance", "seconds") field_touches {
+typedef struct LANES("ring", "glow", "distance", "seconds") SUBJECT(form) field_touches {
     field_touch_rows touches MEANING("Fingers, drops, steps or blows, in any order");
     field_basis basis;
     uint32_t clock FIELD("Field whose seconds they are timed by, counted from 1, 0 for the time of the picture");

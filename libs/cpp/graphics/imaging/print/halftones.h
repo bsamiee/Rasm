@@ -35,7 +35,7 @@ constexpr constant float meters_per_inch = 0.0254F;
 
 typedef enum __attribute__((enum_extensibility(closed))) Mark_outline : uint32_t { mark_outline_ellipse, mark_outline_box, mark_outline_star, mark_outline_cross, mark_outline_heart } Mark_outline;
 
-typedef struct Screen_mark {
+typedef struct SUBJECT(pattern) Screen_mark {
     Mark_outline outline MEANING("Shape every mark of the screen has, unless a picture gives it");
     packed_float2 size PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Width and height of a full mark in pitches") USUAL(0.2F, 4.0F);
     packed_float2 growth PARAMETER(parameter_unit_one, 0.0F, 4.0F, "How width and height follow the tone, 0 for a fixed measure and 1 for even growth") USUAL(0.0F, 1.0F);
@@ -48,21 +48,21 @@ typedef struct Screen_mark {
     float crossing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the tones a second set across the first prints in, 0 for one set");
 } Screen_mark;
 
-typedef struct Screen_lattice {
+typedef struct SUBJECT(pattern) Screen_lattice {
     uint32_t columns PARAMETER(parameter_unit_one, 1.0F, 256.0F, "Marks along a side of the threshold tile, after which the screen repeats. For grain the tile's side over the distance between grains")
         USUAL(4.0F, 32.0F);
     float aspect PARAMETER(parameter_unit_one, 0.1F, 10.0F, "Distance between rows in pitches, 0.866 with half a pitch of stagger for a hexagonal screen");
     float stagger PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of each row along the last, in pitches");
 } Screen_lattice;
 
-typedef struct Screen_sequence {
+typedef struct SUBJECT(pattern) Screen_sequence {
     float dispersion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 grows all marks together, 1 prints full marks that multiply. Between them both happen");
     float disorder PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Order in which marks start, 0 for the even order of a dither matrix and 1 for chance");
     float jitter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest shift of a mark from its place, in pitches");
     uint32_t seed SEED("Order marks start in and the way each strays");
 } Screen_sequence;
 
-typedef struct Screen_grain {
+typedef struct SUBJECT(variation) Screen_grain {
     float dot PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Diameter of one grain in texels of the threshold tile, 0 for marks on a lattice") USUAL(1.0F, 8.0F);
     float spacing PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Reach over which grains repel, in grain diameters") USUAL(1.5F, 3.0F);
     float elongation PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Length of a grain over its width");
@@ -80,18 +80,18 @@ typedef enum __attribute__((enum_extensibility(closed))) Screen_layout : uint32_
     screen_layout_form MEANING("Rows solved along the form of the picture, straight where no solved field is bound")
 } Screen_layout;
 
-typedef struct Screen_wave {
+typedef struct SUBJECT(pattern) Screen_wave {
     float amplitude PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height of the waves the rows run in");
     float length PARAMETER(parameter_unit_meter, 1.0e-5F, 1.0F, "Distance from crest to crest");
     float sharpness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 for round waves, 1 for a zigzag");
 } Screen_wave;
 
-typedef struct Screen_wander {
+typedef struct SUBJECT(variation) Screen_wander {
     float amplitude PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of a row from its place");
     float size PARAMETER(parameter_unit_meter, 1.0e-5F, 1.0F, "Distance between bends");
 } Screen_wander;
 
-typedef struct Print_screen {
+typedef struct SUBJECT(pattern) Print_screen {
     float ruling PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Marks along an inch, 0 for a plate cut by hand") USUAL(30.0F, 200.0F);
     float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of the rows of marks, from the form where they follow it");
     packed_float2 phase PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Shift of the screen in marks") USUAL(-0.5F, 0.5F);
@@ -116,7 +116,7 @@ typedef struct Print_screen {
         parameter_unit_one, 0.0F, 1.0F, "Share of the tone that rows, and marks in a row along the form, take by moving closer. 0 for an even ruling, 1 along a row for dots of one size that slide");
 } Print_screen;
 
-typedef struct Plate_diffusion {
+typedef struct SUBJECT(pattern) Plate_diffusion {
     float jitter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Random part of the threshold, which breaks up worms") USUAL(0.0F, 0.4F);
     float clustering PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Pull of a printed dot on its neighbors, which joins single dots into grains");
     uint32_t seed SEED("Random part of the thresholds");
@@ -125,7 +125,7 @@ typedef struct Plate_diffusion {
     uint32_t sizes PARAMETER(parameter_unit_one, 1.0F, 15.0F, "Sizes of dot the device lays down");
 } Plate_diffusion;
 
-typedef struct Print_raster {
+typedef struct SUBJECT(pattern) Print_raster {
     packed_float2 resolution LANES("across", "down") PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Addressable dots along an inch, 0 without a print head") USUAL(72.0F, 1200.0F);
     float dot PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of the mark one dot leaves");
     float roundness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 for the square elements of a thermal head, 1 for pins, drops and beams");

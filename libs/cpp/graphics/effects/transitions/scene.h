@@ -56,7 +56,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_transition_role 
 
 // --- [PICTURES]
 
-typedef struct effect_transition_frame {
+typedef struct SUBJECT(motion) effect_transition_frame {
     simd_float4 surround MEANING("Light beside a picture that does not fill the frame, linear and premultiplied");
     packed_float4 window MEANING("Rectangle of the output the pictures fill, as origin and size in shares of it, beside which the output stays clear. Empty for the whole output");
     metal_pixel_encoding source MEANING("Form of the first picture. One with mip levels is linear and premultiplied");
@@ -72,7 +72,7 @@ typedef struct effect_transition_frame {
     uint32_t reserved[3];
 } effect_transition_frame;
 
-typedef struct effect_transition_timing {
+typedef struct SUBJECT(motion) effect_transition_timing {
     float progress PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the transition done, eased by the host. 0 is the first picture and 1 the second");
     float rate PARAMETER(parameter_unit_per_second, -__FLT_MAX__, __FLT_MAX__, "Change of progress in a second at this moment, which motion blur follows. 0 at rest");
     float stagger PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Share of the transition the last piece waits, where the picture moves in pieces");
@@ -86,12 +86,12 @@ typedef struct effect_transition_timing {
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_transition_border : uint32_t { effect_transition_border_mirrored, effect_transition_border_open } effect_transition_border;
 
-typedef struct effect_transition_dissolve {
+typedef struct SUBJECT(motion) effect_transition_dissolve {
     packed_float2 leaving PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Start and end of the first picture fading out, in shares of the transition. Both 0 to keep it");
     packed_float2 arriving PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Start and end of the second picture fading in. Both 0 for one that waits behind the first");
 } effect_transition_dissolve;
 
-typedef struct effect_transition_camera {
+typedef struct SUBJECT(motion) effect_transition_camera {
     simd_float4 veil MEANING("Linear light the pictures pass through at the middle, with its share in alpha");
     packed_float2 center PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Point a zoom and a roll hold still, in shares of the frame");
     packed_float2 travel PARAMETER(parameter_unit_one, -64.0F, 64.0F, "Path of the camera across the transition, in frames. 1 lays the pictures side by side");
@@ -111,7 +111,7 @@ typedef struct effect_transition_camera {
 
 // --- [CHANGE]
 
-typedef struct effect_transition_wipe {
+typedef struct SUBJECT(motion) effect_transition_wipe {
     simd_float2 center PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Point the wipe grows from, in shares of the frame");
     simd_float2 modes PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Half waves of a standing wave across and down the short side. Above 0 the wipe gathers on its still lines");
     float angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Heading of the first side, and the ray a turn starts from where its center lies inside the frame");
@@ -139,7 +139,7 @@ typedef struct effect_transition_wipe {
     uint32_t reserved;
 } effect_transition_wipe;
 
-typedef struct effect_transition_front {
+typedef struct SUBJECT(motion) effect_transition_front {
     simd_float4 emission MEANING("Linear light at the front, with the share of the picture it hides in alpha");
     simd_float4 stain MEANING("Color light keeps passing the changed picture, with its amount in alpha");
     float duration PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the transition one place takes to change");
@@ -152,7 +152,7 @@ typedef struct effect_transition_front {
     float relief PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Height the sheet stands at the edge the last front opens") USUAL(0.0F, 0.03F);
 } effect_transition_front;
 
-typedef struct effect_transition_flow {
+typedef struct SUBJECT(motion) effect_transition_flow {
     simd_float2 drift PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Travel of a place while it changes, right and down");
     simd_float2 center PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Eye of the vortex, in shares of the frame");
     float streak PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width of the streaks along the drift. 0 for none") USUAL(0.0F, 0.1F);
@@ -171,7 +171,7 @@ typedef struct effect_transition_flow {
 
 // --- [MATTER]
 
-typedef struct effect_transition_stock {
+typedef struct SUBJECT(relief) effect_transition_stock {
     simd_float4 back MEANING("Back of the sheet, linear, with the share it hides of the picture shining through");
     simd_float4 edge MEANING("Color of the cut edge, linear, which glass gives the light it lets through, with its share on chipped rims in alpha");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Thickness of the sheet, the pane or the wet film") USUAL(0.0F, 0.05F);
@@ -182,7 +182,7 @@ typedef struct effect_transition_stock {
     uint32_t reserved[3];
 } effect_transition_stock;
 
-typedef struct effect_transition_light {
+typedef struct SUBJECT(light) effect_transition_light {
     simd_float4 direction MEANING("Toward the lamp (right, down, viewer), with its angular radius in radians in w");
     simd_float4 color MEANING("Light of the lamp in highlights, linear");
     float ambient PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light arriving from all around");
@@ -192,7 +192,7 @@ typedef struct effect_transition_light {
 
 // --- [SCENE]
 
-typedef struct effect_transition_scene {
+typedef struct SUBJECT(motion) effect_transition_scene {
     effect_transition_frame frame;
     effect_transition_timing timing;
     uint32_t front_count PARAMETER(parameter_unit_one, 0U, effect_transition_limit_fronts, "Fronts in use, on whatever sheet bears the first picture. The last one opens what lies behind it");
@@ -229,7 +229,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_transition_edge 
     effect_transition_edge_right
 } effect_transition_edge;
 
-typedef struct effect_transition_prisms {
+typedef struct SUBJECT(form) effect_transition_prisms {
     simd_float4 ground MEANING("Wall and floor behind the prisms, linear, clear at alpha 0");
     simd_float2 count PARAMETER(parameter_unit_one, 0.0F, effect_transition_limit_prisms, "Prisms across and down, in rows that follow the angle. 0 down for square ones");
     simd_float2 extent MEANING("Size of the drawing surface used to place the prism delays");
@@ -242,7 +242,7 @@ typedef struct effect_transition_prisms {
     COSTS(4U, 384U)
 } effect_transition_prisms;
 
-typedef struct effect_transition_panels {
+typedef struct SUBJECT(form) effect_transition_panels {
     float angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Heading the panels close toward");
     float count PARAMETER(parameter_unit_one, 1.0F, effect_transition_limit_folds, "Folds of a screen, or leaves of a door, which has 1 or 2");
     float swing PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Turn of a door leaf about its outer edge, at least a quarter turn to leave the frame. 0 folds a screen");
@@ -250,14 +250,14 @@ typedef struct effect_transition_panels {
     COSTS(4U, 192U)
 } effect_transition_panels;
 
-typedef struct effect_transition_page {
+typedef struct SUBJECT(form) effect_transition_page {
     simd_float2 corner PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Corner lifted first, in shares of the frame");
     float angle PARAMETER(parameter_unit_radian, -1.5707963F, 1.5707963F, "Turn of the peel away from the opposite corner");
     float radius PARAMETER(parameter_unit_meter, 0.0001F, 100.0F, "Radius of the curl") USUAL(0.01F, 0.5F);
     COSTS(4U, 8U)
 } effect_transition_page;
 
-typedef struct effect_transition_curtain {
+typedef struct SUBJECT(form) effect_transition_curtain {
     float angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Heading the cloth is drawn toward");
     float folds PARAMETER(parameter_unit_one, 1.0F, 64.0F, "Folds across the cloth");
     float fullness PARAMETER(parameter_unit_one, 1.1F, 16.0F, "Width of the cloth over the width it gathers to");
@@ -267,14 +267,14 @@ typedef struct effect_transition_curtain {
     COSTS(4U, 384U)
 } effect_transition_curtain;
 
-typedef struct effect_transition_melt {
+typedef struct SUBJECT(motion) effect_transition_melt {
     float run PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width of a run. 0 for one pixel") USUAL(0.01F, 1.0F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Extra speed of the fastest run");
     float stretch PARAMETER(parameter_unit_one, 0.0F, 0.9F, "How far the lower part runs ahead of the upper");
     COSTS(4U, 4U)
 } effect_transition_melt;
 
-typedef struct effect_transition_genie {
+typedef struct SUBJECT(motion) effect_transition_genie {
     packed_float4 into MEANING("Rectangle the picture is drawn into, as origin and size in shares of the frame, which can lie outside it");
     packed_float2 near PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Start and end of the side by the edge moving and narrowing, in shares of the transition");
     packed_float2 far PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Start and end of the opposite side following it");
@@ -282,7 +282,7 @@ typedef struct effect_transition_genie {
     COSTS(1U, 2U)
 } effect_transition_genie;
 
-typedef struct effect_transition_container {
+typedef struct SUBJECT(form) effect_transition_container {
     simd_float4 from_rect MEANING("Origin and size at the start, in shares of the frame");
     simd_float4 to_rect MEANING("Origin and size at the end, in shares of the frame");
     simd_float4 shadow MEANING("Linear color of the shadow, with its depth in alpha");
@@ -293,14 +293,14 @@ typedef struct effect_transition_container {
     COSTS(1U, 2U)
 } effect_transition_container;
 
-typedef struct effect_transition_morph {
+typedef struct SUBJECT(motion) effect_transition_morph {
     float consistency PARAMETER(parameter_unit_one, 0.0001F, 1.0F, "Disagreement of the motions there and back at which trust ends, in frames");
     float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the motion followed");
     float longest PARAMETER(parameter_unit_one, 0.0001F, 1.0F, "Longest motion followed, in frames");
     COSTS(1U, 15U)
 } effect_transition_morph;
 
-typedef struct effect_transition_shatter {
+typedef struct SUBJECT(motion) effect_transition_shatter {
     simd_float2 impact PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Point struck, in shares of the frame");
     float energy PARAMETER(parameter_unit_joule, 0.0F, 1000.0F, "Energy of the blow that goes into cracks. More of it makes more and smaller pieces") USUAL(0.2F, 5.0F);
     float toughness PARAMETER(parameter_unit_joule_per_square_meter, 0.1F, 10000.0F, "Energy a square meter of crack takes. 8 for glass, 100 for acrylic") USUAL(4.0F, 200.0F);

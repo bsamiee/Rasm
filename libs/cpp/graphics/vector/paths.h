@@ -42,7 +42,7 @@ typedef struct vector_path {
     uint32_t revision MEANING("Raised by the caller when the path changes, so an update compares no points");
 } vector_path;
 
-typedef struct vector_pen_sample {
+typedef struct SUBJECT(form) vector_pen_sample {
     float distance MEANING("Distance along the path, which counts on through its contours");
     float pressure PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Pressure of the hand");
     float altitude PARAMETER(parameter_unit_radian, 0.0F, 1.5707964F, "Angle between the pen and the page, a quarter turn upright");
@@ -97,13 +97,13 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_join : uint16_t 
 
 typedef enum __attribute__((enum_extensibility(closed))) vector_width_space : uint16_t { vector_width_space_path, vector_width_space_pixels } vector_width_space;
 
-typedef struct vector_width {
+typedef struct SUBJECT(form) vector_width {
     float position MEANING("Share of the contour's length");
     float left PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Half width on the left, 1 at the stroke's own width");
     float right PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Half width on the right, 1 at the stroke's own width");
 } vector_width;
 
-typedef struct vector_stroke {
+typedef struct SUBJECT(form) vector_stroke {
     float width MEANING("Lengths of a stroke are units of the path or pixels, as its space says");
     float offset MEANING("Distance of the stroke's middle from the path, positive on its left");
     float miter_limit PARAMETER(parameter_unit_one, 1.0F, 1000.0F, "Longest miter as a multiple of the width, a bevel beyond it");
@@ -214,7 +214,7 @@ vector_paths_measure(const vector_curve* _Nullable curves,
 
 // --- [HANDS]
 
-typedef struct vector_smoothing {
+typedef struct SUBJECT(quality) vector_smoothing {
     float window PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time over which a place is averaged. 0 keeps every place the hand was seen at. It needs the times of the samples") USUAL(0.0F, 0.4F);
     float trimmed PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of the places in the window that lie farthest out and are left out of the average") USUAL(0.0F, 0.4F);
     float returned PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the wobble taken out that is given back") USUAL(0.0F, 0.5F);
@@ -223,7 +223,7 @@ typedef struct vector_smoothing {
     uint32_t closed MEANING("1 where the end joins the start");
 } vector_smoothing;
 
-typedef struct vector_hand {
+typedef struct SUBJECT(variation) vector_hand {
     float unit PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Meters of paper for one unit of the paths");
     float duration PARAMETER(parameter_unit_second, 0.0F, 600.0F, "Time a straight line of 0.1 m takes") USUAL(0.2F, 0.5F);
     float lengthening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Power by which that time grows with the length. 1 draws at one speed, 0 in one time") USUAL(0.24F, 0.56F);
@@ -272,7 +272,7 @@ vector_paths_draw_by_hand(const vector_paths* paths, const vector_hand* hand, vo
 
 enum : uint32_t { vector_marks_width_count = 18U };
 
-typedef struct vector_hatch {
+typedef struct SUBJECT(pattern) vector_hatch {
     hatch_family family MEANING("Direction, spacing and dashes of the lines. Unevenness moves a whole line and leaning turns it, dashed and solid ones too. The stroke that draws them states their "
                                 "width, pressure and tone");
     float drift PARAMETER(parameter_unit_radian, 0.0F, 0.5F, "Deviation of a slow turn that builds over ten lines") USUAL(0.0F, 0.044F);

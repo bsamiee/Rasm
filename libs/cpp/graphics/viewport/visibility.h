@@ -38,7 +38,7 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_occlusion_role
     viewport_occlusion_role_picture MEANING("The scene darkened. Without a scene, the share hidden and its coverage")
 } viewport_occlusion_role;
 
-typedef struct viewport_shadow {
+typedef struct SUBJECT(light) viewport_shadow {
     shading_camera_view camera;
     metal_contact_parameters contact;
     packed_float3 sun MEANING("Unit direction toward the middle of the light");
@@ -58,7 +58,7 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_shadow_role : 
     viewport_shadow_role_picture MEANING("The scene in shadow. Without a scene, the share of light taken away and its coverage")
 } viewport_shadow_role;
 
-typedef struct viewport_reflection {
+typedef struct SUBJECT(light) viewport_reflection {
     shading_camera_view camera;
     viewport_plane plane MEANING("Plane that mirrors. An infinite tolerance and an alignment of 0 let every surface mirror");
     packed_float4 environment MEANING("Color where a mirrored ray meets nothing in the picture");
@@ -90,7 +90,7 @@ typedef struct viewport_sun {
     float light MEANING("Hours it stands there or the energy it sends in them, divided by the passes that repeat it");
 } viewport_sun;
 
-typedef struct viewport_exposure {
+typedef struct SUBJECT(light) viewport_exposure {
     shading_camera_view camera;
     packed_float3 up MEANING("Unit direction away from the ground, below which neither sun nor sky sends light");
     viewport_exposure_reading reading MEANING("Number written after each pass");

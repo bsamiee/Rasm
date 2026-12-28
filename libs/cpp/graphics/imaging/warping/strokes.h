@@ -26,7 +26,7 @@ struct Warp_brushed {
 };
 #endif
 
-typedef struct Warp_stroke {
+typedef struct SUBJECT(form) Warp_stroke {
     packed_float2 center MEANING("Middle of the way the brush went, as shares of the width and height");
     packed_float2 travel MEANING("Way the brush went while it pressed, in short sides");
     float radius PARAMETER(parameter_unit_short_side, 0.0F, 100.0F, "Radius of the brush in short sides") USUAL(0.01F, 0.5F);
@@ -53,7 +53,7 @@ typedef struct Warp_box {
     packed_float2 high;
 } Warp_box;
 
-typedef struct Warp_brushwork {
+typedef struct SUBJECT(form) Warp_brushwork {
     uint32_t width MEANING("Pixels of the picture the plane lies over, 0 for those of the plane");
     uint32_t height;
     uint32_t count PARAMETER(parameter_unit_one, 0, warp_most_strokes, "Strokes laid over the plane, the oldest first");
@@ -95,14 +95,15 @@ static inline packed_float2 warp_stroke_farthest(const Warp_stroke stroke) {
 extern "C" {
 #endif
 
-[[gnu::nothrow]] MEANING("Passes that lay strokes over a plane of offsets, whose size the request states. A stroke that freezes holds against every stroke after it") size_t
-    imaging_warp_strokes_plan(const Warp_brushing* _Nonnull brushing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that lay strokes over a plane of offsets, whose size the request states. A stroke that freezes holds against every stroke after it") size_t imaging_warp_strokes_plan(
+    const Warp_brushing* _Nonnull brushing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Texels along a short side by which a plane holds the finest brush, at most as many as the picture has. A print and its preview then read one "
-                         "plane") float imaging_warp_strokes_detail(const Warp_brushing* _Nonnull brushing);
+                         "plane") float
+imaging_warp_strokes_detail(const Warp_brushing* _Nonnull brushing);
 
 [[gnu::nothrow]] MEANING("Farthest the strokes move a point of a part of the picture, in short sides right and down, as a picture map states it. The part is in pixels") packed_float2
-    imaging_warp_strokes_farthest(const Warp_brushing* _Nonnull brushing, Warp_box part);
+imaging_warp_strokes_farthest(const Warp_brushing* _Nonnull brushing, Warp_box part);
 
 #ifdef __cplusplus
 }

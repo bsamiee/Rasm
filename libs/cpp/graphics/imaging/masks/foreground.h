@@ -23,7 +23,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_foreground_role
     imaging_foreground_role_cutout MEANING("The subject under its matte, premultiplied")
 } imaging_foreground_role;
 
-typedef struct imaging_foreground {
+typedef struct SUBJECT(quality) imaging_foreground {
     float smoothness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Weight that keeps colors even where the matte is flat") USUAL(0.001F, 0.02F);
     float edge_weight PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Added weight for each unit the matte changes between neighbors") USUAL(0.5F, 2.0F);
     uint32_t sweeps PARAMETER(parameter_unit_one, 1, 64, "Rounds at each size, three times as many at the coarse ones") USUAL(1, 4);

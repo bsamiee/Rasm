@@ -18,7 +18,7 @@ enum { nucleation_generations = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct nucleation_sites {
+typedef struct SUBJECT(pattern) nucleation_sites {
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between the starting sites of the largest colonies, one standing in each square of it, 0 for none");
     float delay PARAMETER(parameter_unit_one, 0.0F, 1000000.0F, "Mean wait of a site before it starts, in the unit of the dose");
     float speed PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance a front covers in one unit of dose, 0 for none");

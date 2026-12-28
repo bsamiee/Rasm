@@ -36,7 +36,7 @@ typedef enum __attribute__((enum_extensibility(closed))) Video_wiring : uint32_t
 
 typedef enum __attribute__((enum_extensibility(closed))) Video_scan_mode : uint32_t { video_scan_mode_progressive = 1U, video_scan_mode_top_first, video_scan_mode_bottom_first } Video_scan_mode;
 
-typedef struct Video_raster {
+typedef struct SUBJECT(tone) Video_raster {
     float line PARAMETER(parameter_unit_second, 1e-6F, 1e-3F, "Time from one line to the next, the width of every signal texture");
     float picture PARAMETER(parameter_unit_second, 1e-6F, 1e-3F, "Part of a line that holds picture");
     float lead PARAMETER(parameter_unit_second, 0.0F, 1e-3F, "Time from the sync edge, where a line starts, to the picture");
@@ -53,7 +53,7 @@ typedef struct Video_carrier {
     uint32_t run MEANING("Lines in that run");
 } Video_carrier;
 
-typedef struct Video_band {
+typedef struct SUBJECT(tone) Video_band {
     float luma PARAMETER(parameter_unit_hertz, 0.0F, 1e9F, "Luma bandwidth at half amplitude, 0 without limit");
     packed_float2 chroma PARAMETER(parameter_unit_hertz, 0.0F, 1e9F, "Bandwidth of the wide and the narrow color axis at half amplitude, 0 without limit") LANES("wide", "narrow") USUAL(3e5F, 1.5e6F);
     float axis PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the wide color axis from V, 33 degrees for I and Q");
@@ -61,7 +61,7 @@ typedef struct Video_band {
     float delay PARAMETER(parameter_unit_second, -1e-5F, 1e-5F, "Time color lags behind luma") USUAL(0.0F, 6e-7F);
 } Video_band;
 
-typedef struct Video_standard {
+typedef struct SUBJECT(tone) Video_standard {
     Video_raster raster;
     Video_carrier carrier;
     Video_band band MEANING("Bandwidth of the signal the camera sends");
@@ -78,7 +78,7 @@ typedef struct Video_signal {
 
 // --- [CAMERA]
 
-typedef struct Video_camera {
+typedef struct SUBJECT(tone) Video_camera {
     float exposure PARAMETER(parameter_unit_one, -20.0F, 20.0F, "Stops the scene is exposed by") USUAL(-4.0F, 4.0F);
     float clip PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Signal level highlights are cut at, picture white at 1 and 0 without limit") USUAL(0.8F, 1.2F);
     float setup PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Level of black over blanking, 0.075 in North America");
@@ -92,7 +92,7 @@ typedef struct Video_camera {
 
 // --- [PATCH]
 
-typedef struct Video_patch {
+typedef struct SUBJECT(tone) Video_patch {
     float gain PARAMETER(parameter_unit_one, -9.0F, 7.0F, "Gain of the signal and its sync less 1, -1 silencing it and -2 turning it upside down") USUAL(-2.0F, 2.0F);
     float bias PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Level added, picture white at 1 and the tip of sync at -0.4") USUAL(-0.5F, 0.5F);
     float fold PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Level the waveform turns back from on both sides of black, 0 for none") USUAL(0.2F, 1.0F);
@@ -111,7 +111,7 @@ typedef struct Video_patch {
 
 // --- [CHANNEL]
 
-typedef struct Video_channel {
+typedef struct SUBJECT(tone) Video_channel {
     Video_wiring wiring MEANING("Wires between two devices, which decide what color and luma share");
     float loss PARAMETER(parameter_unit_one, -8.0F, 20.0F, "Halvings of the signal on the way") USUAL(0.0F, 2.0F);
     float carrier_noise PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Receiver noise over the carrier, more than 1 an empty channel") USUAL(0.0F, 0.3F);
@@ -128,7 +128,7 @@ typedef struct Video_channel {
 
 // --- [DECODER]
 
-typedef struct Video_decoder {
+typedef struct SUBJECT(tone) Video_decoder {
     Video_band band;
     float comb PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of color averaged with neighboring lines");
     float comb_luma PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the carrier the comb takes from luma, a trap taking the rest");
@@ -139,7 +139,7 @@ typedef struct Video_decoder {
 
 // --- [TAPE]
 
-typedef struct Video_transport {
+typedef struct SUBJECT(motion) Video_transport {
     float head_step PARAMETER(parameter_unit_second, -3e-5F, 3e-5F, "Time a line jumps by where one head takes over from the other, which stretched tape gives back over the field");
     float head_lines PARAMETER(parameter_unit_one, 0.0F, 2048.0F, "Lines before the end of a field where one head takes over from the other, at any height of the picture") USUAL(0.0F, 20.0F);
     float head_bow PARAMETER(parameter_unit_second, -3e-5F, 3e-5F, "Time lines lean the other way in the middle of a pass, as where the guide that presses tape to the heads stands wrong")
@@ -160,7 +160,7 @@ typedef struct Video_transport {
     float driven_tracking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Signal lost where the driving picture is white");
 } Video_transport;
 
-typedef struct Video_tape {
+typedef struct SUBJECT(age) Video_tape {
     Video_decoder input MEANING("How the deck tells color from luma on composite or separate wires");
     Video_band band;
     Video_transport transport;
@@ -180,7 +180,7 @@ typedef struct Video_tape {
 
 // --- [RECEIVER]
 
-typedef struct Video_receiver {
+typedef struct SUBJECT(tone) Video_receiver {
     Video_decoder decoder;
     float leveling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a wrong level the set takes out, which it reads from the depth of sync");
     float color_gain PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Most gain given to weak color to bring its burst back, 0 without color control") USUAL(1.0F, 8.0F);
@@ -210,7 +210,7 @@ typedef enum __attribute__((enum_extensibility(closed))) Video_drive : uint32_t 
     video_drive_shown MEANING("The picture the set drew a frame before")
 } Video_drive;
 
-typedef struct Video_link {
+typedef struct SUBJECT(tone) Video_link {
     Video_patch patch MEANING("Bend of the signal before it leaves");
     Video_channel channel MEANING("Wires or air it crosses");
     Video_tape tape MEANING("Tape it is copied to at their end, played into the wires of the next link, or of this one where it is the last");
@@ -218,7 +218,7 @@ typedef struct Video_link {
     uint32_t copies PARAMETER(parameter_unit_one, 0U, video_copy_limit, "Times the signal goes through the link, each on the result of the one before. 0 leaves the link out");
 } Video_link;
 
-typedef struct Video_path {
+typedef struct SUBJECT(tone) Video_path {
     Video_standard standard;
     Video_camera camera;
     Video_link links[video_link_limit];

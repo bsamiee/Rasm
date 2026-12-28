@@ -33,7 +33,7 @@ typedef struct Color_match_round {
     float clipping MEANING("Light at which a channel stops recording. Clipped pixels are left out, as their color is unknown");
 } Color_match_round;
 
-typedef struct Color_match {
+typedef struct SUBJECT(color) Color_match {
     float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the whole match applied");
     float tone PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light and contrast taken from the reference");
     float color PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of cast and palette taken from the reference");
@@ -45,7 +45,7 @@ typedef struct Color_match {
     float protection PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the change kept off that color");
 } Color_match;
 
-typedef struct imaging_match_fit {
+typedef struct SUBJECT(color) imaging_match_fit {
     uint32_t rounds PARAMETER(parameter_unit_one, 1U, 256U, "Directions of color matched in turn") USUAL(8U, 32U);
     uint32_t side PARAMETER(parameter_unit_one, 2U, 128U, "Entries along a side of the table of changes") USUAL(17U, 33U);
     uint32_t smoothing PARAMETER(parameter_unit_one, 0U, 64U, "Times the table is smoothed, which keeps neighboring colors together") USUAL(0U, 4U);
@@ -88,8 +88,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_match_role : ui
     imaging_match_role_picture MEANING("The finished picture") = 1U,
     imaging_match_role_kept MEANING("Share of each pixel, in red, that keeps its own color") = 2U,
     imaging_match_role_mattes MEANING("First of the mattes, one for each region: its share of each pixel, in red. A region without one takes what the others leave") = 3U,
-    imaging_match_role_changes MEANING(
-        "First of the tables, one for each region: the change of each color in Oklab. Taken from one frame and given to the rest of a shot, it keeps the match from drifting") =
+    imaging_match_role_changes
+        MEANING("First of the tables, one for each region: the change of each color in Oklab. Taken from one frame and given to the rest of a shot, it keeps the match from drifting") =
             imaging_match_role_mattes
         + imaging_match_regions,
     imaging_match_role_references MEANING("First of the reference pictures, in light as the scene") = imaging_match_role_changes + imaging_match_regions,
@@ -106,13 +106,13 @@ typedef struct imaging_match {
     imaging_match_fit fit;
     const imaging_match_region* _Nullable regions;
     size_t region_count;
-    const Imaging_color_move* _Nullable anchors MEANING(
-        "Oklab color in the picture, the color it is in the reference, and how far around it the rest follows. An infinite reach carries the whole region. No protection holds an anchor back");
+    const Imaging_color_move* _Nullable anchors
+        MEANING("Oklab color in the picture, the color it is in the reference, and how far around it the rest follows. An infinite reach carries the whole region. No protection holds an anchor back");
     size_t anchor_count;
 } imaging_match;
 
-[[gnu::nothrow]] MEANING("Gives each region of a picture the colors of its own references, in one pass over the picture") size_t
-    imaging_match_plan(const imaging_match* match, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Gives each region of a picture the colors of its own references, in one pass over the picture") size_t imaging_match_plan(
+    const imaging_match* match, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

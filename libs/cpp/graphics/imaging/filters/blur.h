@@ -55,7 +55,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_blur_opening : 
 
 // --- [BLURS]
 
-typedef struct imaging_blur {
+typedef struct SUBJECT(form) imaging_blur {
     packed_float2 radius MEANING("Reach in points along the axis and across it. Equal for an even blur, 0 on one of them for one direction alone");
     float angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn of the axis");
     imaging_blur_opening opening;
@@ -66,7 +66,7 @@ typedef struct imaging_blur {
     imaging_blur_edge edge;
 } imaging_blur;
 
-typedef struct imaging_path_blur {
+typedef struct SUBJECT(form) imaging_path_blur {
     packed_float2 travel MEANING("Points from the middle of the path to its end, the same at every place");
     packed_float2 center MEANING("Place the zoom and the spin leave still, as a share of the picture");
     float zoom MEANING("Points the path adds away from the center at the rim, toward it below 0");
@@ -89,7 +89,7 @@ typedef struct imaging_path_blur {
 
 // --- [PICTURES]
 
-typedef struct imaging_blur_frame {
+typedef struct SUBJECT(form) imaging_blur_frame {
     float pixel MEANING("Points a pixel of the picture spans");
     uint32_t reads PARAMETER(parameter_unit_one, 1, imaging_blur_most_reads, "Most reads one pass takes for a pixel of the picture") USUAL(32, 256);
     shading_color_primaries primaries MEANING("Colors of the picture, by which light parts into its wavelengths");
@@ -123,18 +123,15 @@ static_assert(sizeof(imaging_blur_work) == 44U + sizeof(Lens_pupil) && sizeof(im
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Lines that give an even blur one after the other, 0 for a shape no two lines make")
-
-static inline uint32_t imaging_blur_lines(const imaging_blur blur) {
+MEANING("Lines that give an even blur one after the other, 0 for a shape no two lines make") static inline uint32_t imaging_blur_lines(const imaging_blur blur) {
     const float wide = __builtin_fabsf(blur.radius.x);
     const float narrow = __builtin_fabsf(blur.radius.y);
     const uint32_t crossed = wide > 0.0F && narrow > 0.0F ? 2U : 1U;
     return blur.opening != imaging_blur_opening_even || (crossed > 1U && blur.softness > 0.6F) ? 0U : crossed;
 }
 
-MEANING("One of those lines, the longer first, so that a share that changes from place to place shows along the shorter alone")
-
-static inline imaging_path_blur imaging_blur_line(const imaging_blur blur, const uint32_t index) {
+MEANING("One of those lines, the longer first, so that a share that changes from place to place shows along the shorter alone") static inline imaging_path_blur imaging_blur_line(
+    const imaging_blur blur, const uint32_t index) {
     const uint32_t upright = __builtin_fabsf(blur.radius.y) > __builtin_fabsf(blur.radius.x) ? 1U : 0U;
     const uint32_t across = index != 0U ? 1U - upright : upright;
     const float cosine = __builtin_cosf(blur.angle);
@@ -171,16 +168,16 @@ static inline float imaging_blur_octave(const float variance, const float reads,
 
 #ifndef __METAL_VERSION__
 
-[[gnu::nothrow]] MEANING("Standard deviation of an even falloff of a softness as a share of its reach, by which a deviation a caller holds becomes a reach") float imaging_blur_deviation(
-    float softness);
+[[gnu::nothrow]]
+MEANING("Standard deviation of an even falloff of a softness as a share of its reach, by which a deviation a caller holds becomes a reach") float imaging_blur_deviation(float softness);
 
 // --- [PLANS]
 
-[[gnu::nothrow]] MEANING("Passes that soften a picture around each place, evenly, along an axis or through an opening") size_t
-    imaging_blur_plan(const imaging_blur_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that soften a picture around each place, evenly, along an axis or through an opening") size_t imaging_blur_plan(
+    const imaging_blur_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING("Passes that smear a picture along a path, around a center or after a picture of motion") size_t
-    imaging_path_blur_plan(const imaging_path_blur_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that smear a picture along a path, around a center or after a picture of motion") size_t imaging_path_blur_plan(
+    const imaging_path_blur_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

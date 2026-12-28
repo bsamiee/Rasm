@@ -14,7 +14,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct imaging_density_transfer {
+typedef struct SUBJECT(form) imaging_density_transfer {
     metal_table_texture colors MEANING("Color and opacity, straight, from the lowest tone to the highest");
     metal_table_texture glow MEANING("Light by opacity in place of the color, none to keep the color");
     packed_float3 extinction PARAMETER(parameter_unit_one, -1.0F, INFINITY, "Optical depth of full density in red, green and blue. Below 0 takes density as opacity") USUAL(0.5F, 8.0F);
@@ -32,7 +32,7 @@ typedef struct imaging_density_transfer {
 #endif
 } imaging_density_transfer;
 
-typedef struct imaging_noise_density {
+typedef struct SUBJECT(form) imaging_noise_density {
     metal_noise_source_parameters noise;
     metal_noise_source_parameters bend MEANING("Noise that moves the places the first is read at");
     metal_seed_parameters seed;

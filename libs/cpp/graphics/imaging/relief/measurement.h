@@ -54,7 +54,7 @@ typedef struct imaging_relief_part {
     uint32_t height MEANING("Texels down, 0 for all up to the bottom edge");
 } imaging_relief_part;
 
-typedef struct imaging_relief {
+typedef struct SUBJECT(relief) imaging_relief {
     Relief_domain domain;
     Relief_relaxation relaxation MEANING("Passes that settle heights found from normals");
     Relief_sky_view sky_view;

@@ -8,7 +8,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Lens_vignette {
+typedef struct SUBJECT(tone) Lens_vignette {
     metal_table_texture color;
     Lens lens MEANING("Lens that lets less light through toward its edge. One whose projection has no width covers any picture. Its size then scales the sides of that picture, taken in half "
                       "diagonals, and its center is in shares of them");
@@ -17,7 +17,7 @@ typedef struct Lens_vignette {
     float highlights PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the brightest light that keeps its level");
 } Lens_vignette;
 
-typedef struct Shape_vignette {
+typedef struct SUBJECT(tone) Shape_vignette {
     metal_table_texture color;
     metal_field_program_parameters program;
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the color the darkening reaches");

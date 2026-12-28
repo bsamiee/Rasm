@@ -19,12 +19,12 @@ enum { effect_layer_most_tube_breaks = 256 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct effect_layer_tube_break {
+typedef struct SUBJECT(age) effect_layer_tube_break {
     packed_float2 center MEANING("Points from the corner of the layer");
     float radius PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points around it in which the gas is dark");
 } effect_layer_tube_break;
 
-typedef struct effect_layer_tube {
+typedef struct SUBJECT(light) effect_layer_tube {
     simd_float4 gas MEANING("Light of the gas where it is deepest, and its opacity there");
     simd_float4 core MEANING("Light of the hot middle, and its opacity");
     simd_float4 glass MEANING("Color of the tube, and its opacity at the rim, where it is seen without lit gas");

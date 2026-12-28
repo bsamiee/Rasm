@@ -23,7 +23,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_sky_role : uint
     imaging_sky_role_sky MEANING("Coverage of the sky at the size of the picture")
 } imaging_sky_role;
 
-typedef struct imaging_sky {
+typedef struct SUBJECT(quality) imaging_sky {
     float band PARAMETER(parameter_unit_one, 0.001F, 1.0F, "Share of the height, from the top, that the colors of the sky are read from. A matte has them read from all it marks");
     float retention PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its strength a sky keeps from one side of the picture to the other, behind wires and branches");
 } imaging_sky;
