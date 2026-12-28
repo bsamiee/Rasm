@@ -41,7 +41,7 @@
             "bond": "stack",
             "joint": [0.002, 0.002],
             "depth": 0.004,
-            "tolerance": { "shift": [0.0002, 0.0002], "size": [0.0002, 0.0002], "tilt": [0.0015, 0.0015], "turn": 0.0008, "thickness": 0.0002 },
+            "tolerance": { "source": "ANSI A108.02 narrow-joint tile lippage allowance of 1/32 inch excluding warpage. Estimated end and seating errors in meters.", "shift": [0.0002, 0.0002], "size": [0.0002, 0.0002], "lippage": [0.00015, 0.0001], "end_rise": 0.00018, "thickness": 0.00012 },
             "edge": { "width": 0.0014, "depth": 0.0008, "fullness": 2.0, "corner": 0.0006 },
             "size": [0.123, 0.123],
             "cut": [1.0, 1.0, 1.0],
@@ -52,7 +52,7 @@
             "bond": "stack",
             "joint": [0.003, 0.003],
             "depth": 0.004,
-            "tolerance": { "shift": [0.0003, 0.0003], "size": [0.0003, 0.0003], "tilt": [0.004, 0.0015], "turn": 0.001, "thickness": 0.0004, "wander": 0.0001, "reach": 0.05 },
+            "tolerance": { "shift": [0.0003, 0.0003], "size": [0.0003, 0.0003], "lippage": [0.00015, 0.0001], "end_rise": 0.00018, "thickness": 0.00012, "wander": 0.0001, "reach": 0.05 },
             "edge": { "width": 0.002, "depth": 0.001, "fullness": 2.0, "corner": 0.001 },
             "size": [0.0803, 0.3541],
             "cut": [1.0, 1.0, 1.0],
@@ -65,7 +65,7 @@
             "size": [0.0238, 0.0238],
             "joint": [0.0016, 0.0016],
             "depth": 0.003,
-            "tolerance": { "shift": [0.0003, 0.0003], "tilt": [0.006, 0.006], "turn": 0.004 },
+            "tolerance": { "shift": [0.0003, 0.0003], "lippage": [0.00015, 0.0001], "end_rise": 0.00018, "thickness": 0.00012 },
             "edge": { "width": 0.002, "depth": 0.0006, "corner": 0.001 },
             "seed": 67
         },
@@ -73,7 +73,7 @@
             "bond": "stack",
             "joint": [0.0014, 0.0014],
             "depth": 0.004,
-            "tolerance": { "shift": [0.0004, 0.0004], "size": [0.0006, 0.0006], "tilt": [0.012, 0.012], "turn": 0.005, "thickness": 0.0008, "wander": 0.0004, "reach": 0.03 },
+            "tolerance": { "shift": [0.0004, 0.0004], "size": [0.0006, 0.0006], "lippage": [0.00015, 0.0001], "end_rise": 0.00018, "thickness": 0.00012, "wander": 0.0004, "reach": 0.03 },
             "edge": { "chips": { "share": 0.2, "size": 0.01, "slope": 0.25, "jag": 0.4, "hurst": 0.74, "halvings": 3 }, "width": 0.0012, "depth": 0.0006, "fullness": 1.4, "corner": 0.0008 },
             "size": [0.0996, 0.0996],
             "cut": [1.0, 1.0, 1.0],
@@ -82,7 +82,7 @@
         },
         "fishscale_tile": {
             "bond": "fishscale",
-            "tolerance": { "shift": [0.0003, 0.0003], "tilt": [0.004, 0.004], "turn": 0.002, "thickness": 0.0002, "wander": 0.00012, "reach": 0.03, "raggedness": 0.5 },
+            "tolerance": { "shift": [0.0003, 0.0003], "lippage": [0.00015, 0.0001], "end_rise": 0.00018, "thickness": 0.00012, "wander": 0.00012, "reach": 0.03, "raggedness": 0.5 },
             "edge": { "width": 0.0025, "depth": 0.0014, "fullness": 2.0, "corner": 0.0008 },
             "size": [0.076, 0.1765],
             "joint": [0.002, 0.002],
@@ -98,7 +98,7 @@
             "bond": "octagon",
             "size": [0.0993, 0.0993],
             "joint": [0.0007, 0.0007],
-            "tolerance": { "shift": [0.0002, 0.0002], "size": [0.0003, 0.0003], "tilt": [0.012, 0.012], "turn": 0.006, "thickness": 0.0005, "wander": 0.00025, "reach": 0.02, "raggedness": 0.6 },
+            "tolerance": { "shift": [0.0002, 0.0002], "size": [0.0003, 0.0003], "lippage": [0.00015, 0.0001], "end_rise": 0.00018, "thickness": 0.00012, "wander": 0.00025, "reach": 0.02, "raggedness": 0.6 },
             "edge": { "chips": { "share": 0.12, "size": 0.0025, "slope": 0.4, "jag": 0.3, "hurst": 0.74, "halvings": 2 }, "width": 0.0, "depth": 0.0, "corner": 0.0003 },
             "turns": 1,
             "seed": 64
@@ -150,7 +150,7 @@
             "units": {
                 "size": [0.127, 0.127],
                 "joint": [0.0085, 0.0085],
-                "tolerance": { "shift": [0.0012, 0.0012], "size": [0.001, 0.001], "turn": 0.006 },
+                "tolerance": { "shift": [0.0012, 0.0012], "size": [0.001, 0.001], "end_rise": 0.00066 },
                 "lots": [
                     { "name": "ship", "share": 0.5 },
                     { "name": "mill", "share": 0.5 }

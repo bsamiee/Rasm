@@ -643,7 +643,7 @@ MATERIAL_LOSS(material_lost_units);
     const material_tolerance by = laid.worked<&material_unit_work::tolerance, &material_units::tolerance>(unit.kind);
     const float2 period(seat.period);
     const float2 home = local * (relative - period * metal::floor(safe_div(relative, period) + 0x1p-14F));
-    const auto pose = Unit_layout<Unit_distortion>::Unit_pose::of(by, cell_words(unit.element), 0.5F * frame.joint, laid.course_offset(home, period.x, frame.joint.y));
+    const auto pose = Unit_layout<Unit_distortion>::Unit_pose::of(by, cell_words(unit.element), frame, laid.course_offset(home, period.x, frame.joint.y));
     const auto fired = [&] {
         const material_kiln kiln = firing->kiln;
         const material_clay_rows clays = firing->clays;

@@ -36,7 +36,7 @@
         "half_log": { "base": "log", "source": "Split logs, their flat side in view where they lie pith side up", "flipped": 0.5 },
         "oyster": { "source": "Across a branch at 50 degrees to it", "leaf": [0.09, 0.07], "dip": 0.87, "stem_scatter": 3.0, "turn_scatter": 6.2832, "match": "random", "seed": 3 }
     },
-    "material_tolerance": { "floor": { "tilt": [0.0, 0.0003], "thickness": 4e-5, "reach": 1.0, "span": 10.0 } },
+    "material_tolerance": { "floor": { "lippage": [0.0, 2.1e-05], "thickness": 4e-05, "reach": 1.0, "span": 10.0 } },
     "material_edge_section": { "floor": { "width": 0.0012, "depth": 0.0005, "fullness": 1.4 } },
     "material_joint": { "floor": { "recess": 0.0012, "fullness": 2.0, "feather": 2.0 }, "cladding": { "recess": 0.012, "fullness": 2.0, "feather": 4.0 } },
     "material_units": {
@@ -46,7 +46,7 @@
         "blocks": { "bond": "running", "tolerance": "floor", "edge": "floor", "size": [0.1196, 0.0796], "joint": [0.0004, 0.0004], "depth": 0.003, "turns": 4, "seed": 44 },
         "cladding": {
             "base": "plank_floor",
-            "tolerance": { "size": [0.0, 0.0012], "tilt": [0.0, 0.012], "turn": 0.0008, "thickness": 0.0008, "wander": 0.0004, "reach": 0.12, "span": 10.0 },
+            "tolerance": { "size": [0.0, 0.0012], "lippage": [0.0, 0.00096], "end_rise": 0.00048, "thickness": 0.0008, "wander": 0.0004, "reach": 0.12, "span": 10.0 },
             "edge": { "chips": { "share": 0.15, "size": 0.02, "slope": 0.3, "jag": 0.25, "hurst": 0.74, "halvings": 2 }, "width": 0.003, "depth": 0.0022, "fullness": 1.8 },
             "size": [2.397, 0.14],
             "joint": [0.003, 0.005],
@@ -65,10 +65,10 @@
         "chevron": { "bond": "chevron", "tolerance": "floor", "edge": "floor", "size": [0.42, 0.127], "joint": [0.0004, 0.0004], "depth": 0.003, "angle": 1.5708, "turns": 2, "seed": 47 },
         "chevron_veneer": { "bond": "chevron", "tolerance": { "reach": 1.0, "span": 10.0 }, "edge": "square", "size": [0.05, 0.022], "depth": 0.0001, "turns": 2, "seed": 48 },
         "lamellae": { "bond": { "base": "running", "divisions": { "stretchers": { "scatter": [0.4, 0, 0] }, "lapped": { "scatter": [0.4, 0, 0] } } }, "tolerance": { "reach": 1.0, "span": 10.0 }, "edge": "square", "size": [0.32, 0.0125], "depth": 0.0002, "turns": 2, "seed": 49 },
-        "waney": { "bond": "running", "tolerance": { "size": [0.0, 0.006], "tilt": [0.0, 0.004], "thickness": 0.0008, "wander": 0.005, "reach": 0.16, "span": 10.0 }, "edge": { "width": 0.006, "depth": 0.005, "fullness": 1.8 }, "size": [2.4, 0.115], "joint": [0.002, 0.006], "depth": 0.02, "turns": 2, "seed": 50 },
+        "waney": { "bond": "running", "tolerance": { "size": [0.0, 0.006], "lippage": [0.0, 0.00032], "thickness": 0.0008, "wander": 0.005, "reach": 0.16, "span": 10.0 }, "edge": { "width": 0.006, "depth": 0.005, "fullness": 1.8 }, "size": [2.4, 0.115], "joint": [0.002, 0.006], "depth": 0.02, "turns": 2, "seed": 50 },
         "fence": {
             "bond": "running",
-            "tolerance": { "size": [0.0, 0.003], "tilt": [0.0, 0.015], "turn": 0.002, "thickness": 0.001, "wander": 0.0008, "reach": 0.2, "span": 10.0 },
+            "tolerance": { "size": [0.0, 0.003], "lippage": [0.0, 0.0012], "end_rise": 0.0012, "thickness": 0.001, "wander": 0.0008, "reach": 0.2, "span": 10.0 },
             "edge": { "chips": { "share": 0.2, "size": 0.02, "slope": 0.3, "jag": 0.25, "hurst": 0.74, "halvings": 2 }, "width": 0.004, "depth": 0.003, "fullness": 1.8 },
             "size": [2.4, 0.195],
             "joint": [0.004, 0.03],

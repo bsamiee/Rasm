@@ -4,7 +4,7 @@
             "source": "Pressed fiber on a 600 mm grid with 24 mm rails. Grid, rail width, fissures, pinholes, color and relief are estimates",
             "tiles": {
                 "bond": "stack",
-                "tolerance": { "shift": [0.0006, 0.0006], "tilt": [0.0015, 0.0015], "thickness": 0.0004, "reach": 0.05, "span": 1.0 },
+                "tolerance": { "shift": [0.0006, 0.0006], "lippage": [0.00045, 0.00045], "thickness": 0.0004, "reach": 0.05, "span": 1.0 },
                 "edge": { "width": 0.0015, "depth": 0.0012, "fullness": 1.0 },
                 "size": [0.576, 0.576],
                 "joint": [0.024, 0.024],
@@ -30,7 +30,7 @@
         "punched_round": {
             "base": "fissured",
             "source": "studies/evidence/masonry/cement.md, Round holes of 8 mm at 18 mm, 15.5% open over the perforated field. Thirty rows of thirty holes leave 12.6% open over a 600 mm module",
-            "tiles": { "tolerance": { "tilt": [0.0005, 0.0005] }, "edge": { "width": 0.0005, "depth": 0.0004 }, "seed": 11 },
+            "tiles": { "tolerance": { "lippage": [0.00015, 0.00015] }, "edge": { "width": 0.0005, "depth": 0.0004 }, "seed": 11 },
             "body": { "body": { "color": [0.8, 0.8, 0.78], "roughness": 0.75 }, "porosity": 0.1, "relief": 2e-5, "seed": 12 },
             "fissures": { "marks": { "share": 0.0 } },
             "pinholes": { "marks": { "share": 0.0 } },
@@ -43,7 +43,7 @@
         "wood_wool": {
             "base": "fissured",
             "source": "studies/evidence/masonry/cement.md, Wood wool in strands of 1.0 mm, panel 600 mm wide. Strand length, curl and color are estimates",
-            "tiles": { "tolerance": { "tilt": [0.001, 0.001] }, "edge": { "width": 0.005, "depth": 0.005 }, "seed": 21 },
+            "tiles": { "tolerance": { "lippage": [0.0003, 0.0003] }, "edge": { "width": 0.005, "depth": 0.005 }, "seed": 21 },
             "body": { "body": { "color": [0.2, 0.18, 0.15], "roughness": 0.95 }, "porosity": 0.7, "relief": 0.0012, "pitch": 0.012, "hurst": 0.74, "seed": 22 },
             "fissures": { "marks": { "share": 0.0 } },
             "pinholes": { "marks": { "share": 0.0 } },

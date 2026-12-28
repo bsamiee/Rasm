@@ -65,14 +65,14 @@
             "joint": [0.0004, 0.0],
             "depth": 0.0006,
             "crown": { "rise": [0.0009, 0.0], "fullness": 1.5, "share": 1.0, "rolls": 1 },
-            "tolerance": { "shift": [0.0002, 0.0], "tilt": [0.012, 0.012], "turn": 0.01 },
+            "tolerance": { "shift": [0.0002, 0.0], "lippage": [0.002, 0.002], "end_rise": 0.0016 },
             "edge": { "width": 0.0003, "depth": 0.0002, "fullness": 2.0 },
             "lap": [0.0, 0.12],
             "cut": [6.0, 6.0, 0.0],
             "seed": 11,
             "breadth": 0.0006
         },
-        "sheets": { "family": "metals", "source": "Sheets laid edge to edge. How far each leans and turns is an estimate", "bond": "stack", "size": [1.0, 2.0], "tolerance": { "tilt": [0.0004, 0.0002], "turn": 0.0003, "wander": 0.0003, "reach": 0.3, "raggedness": 0.5 }, "cut": [8.0, 8.0, 0.0], "seed": 31 },
+        "sheets": { "family": "metals", "source": "Sheets laid edge to edge. How far each leans and turns is an estimate", "bond": "stack", "size": [1.0, 2.0], "tolerance": { "lippage": [0.0002, 0.0001], "end_rise": 0.00015, "wander": 0.0003, "reach": 0.3, "raggedness": 0.5 }, "cut": [8.0, 8.0, 0.0], "seed": 31 },
         "corrugated_sheets": { "family": "metals", "source": "32 in. of cover, 12 ft. long, lapped by their gauge", "base": "sheets", "size": [0.8128, 3.6576], "lap": [0.00074, 0.000164] }
     },
     "material_profile": {

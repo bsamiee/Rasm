@@ -48,7 +48,7 @@ class Tolerance(msgspec.Struct, frozen=True, kw_only=True):
     """Standard deviations by which units miss their place, size and plane."""
 
     shift: Annotated[Length, msgspec.Meta(description="Departure of a bed or a head joint from its line"), usual(0.0, 0.003)] = 0.0012
-    tilt: Annotated[Angle, msgspec.Meta(description="Slope of a unit's face"), usual(0.0, 0.04)] = 0.008
+    lippage: Annotated[Length, msgspec.Meta(description="Maximum end departure from the face plane"), usual(0.0, 0.0016)] = 0.0005
     thickness: Annotated[Length, msgspec.Meta(description="How far a unit stands proud"), usual(0.0, 0.005)] = 0.0008
     outline: Annotated[Relief, msgspec.Meta(description="Departure of an outline from its straight line")] = Relief(height=0.0009, wavelength=0.06)
 
@@ -106,7 +106,8 @@ class Units(Process, frozen=True, kw_only=True):
         nook = combine_xyz(corner, corner) - inward
         inset = corner - vector_math("LENGTH", vector_math("MAXIMUM", nook, 0.0)) - math("MINIMUM", math("MAXIMUM", nook["X"], nook["Y"]), 0.0) + stray
         shoulder = (1.0 - math("DIVIDE", positive(inset), math("MAXIMUM", edge.width, 0.000001), clamp=True)) ** edge.fullness * edge.depth
-        slope = combine_xyz(deviate(seat["Red"]), deviate(seat["Green"])) * tolerance.tilt
+        ends = (combine_xyz(seat["Red"], seat["Green"]) * 2.0 - 1.0) * math("MINIMUM", tolerance.lippage, math("MINIMUM", self.head_joint, self.bed_joint) * 0.5)
+        slope = vector_math("DIVIDE", ends, half)
         rise = deviate(seat["Blue"]) * tolerance.thickness + vector_math("DOT_PRODUCT", slope, within) + header * self.projection
         fallen = profile(inset * -1.0, (0.0, math("MAXIMUM", held.step * 2.0, self.depth * 0.2)))
         unit = msgspec.structs.replace(

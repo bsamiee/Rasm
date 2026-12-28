@@ -102,7 +102,7 @@
             {
                 "stage": "material_fired_clay",
                 "base": "sandfaced",
-                "units": { "size": [0.287, 0.082], "joint": [0.013, 0.012], "bond": "running", "tolerance": { "base": "molded", "thickness": 0.0024, "tilt": [0.015, 0.02] }, "edge": { "base": "worn", "width": 0.006, "depth": 0.004 } },
+                "units": { "size": [0.287, 0.082], "joint": [0.013, 0.012], "bond": "running", "tolerance": "molded", "edge": { "base": "worn", "width": 0.006, "depth": 0.004 } },
                 "clays": { "limy": { "body": { "matrix": { "body": { "color": [0.263, 0.175, 0.104] }, "mottle": 0.12, "patch": 0.025 } } } },
                 "kiln": { "base": "clamp", "gradient": 31, "drift": 9, "flames": [] }
             },
@@ -117,7 +117,7 @@
             {
                 "stage": "material_fired_clay",
                 "base": "handmade",
-                "units": { "size": [0.225, 0.0703], "joint": [0.013, 0.013], "edge": "worn", "tolerance": { "base": "salvaged", "thickness": 0.002, "turn": 0.017 }, "lots": { "burnt": { "share": 0.005 } } },
+                "units": { "size": [0.225, 0.0703], "joint": [0.013, 0.013], "edge": "worn", "tolerance": "salvaged", "lots": { "burnt": { "share": 0.005 } } },
                 "clays": { "red": { "body": { "matrix": { "body": { "color": [0.1, 0.052, 0.043] } } } } }
             },
             {
@@ -172,7 +172,7 @@
             {
                 "stage": "material_fired_clay",
                 "base": "sandfaced",
-                "units": { "bond": "running", "zones": [{ "base": "segmental", "place": [1.25, -1.47], "span": 2.23, "curve": [{ "place": [-0.5, 0], "bulge": -0.95 }, { "place": [0.5, 0] }] }], "size": [0.261, 0.084], "tolerance": { "base": "molded", "tilt": [0.015, 0.015], "thickness": 0.0009 }, "edge": "bevelled" },
+                "units": { "bond": "running", "zones": [{ "base": "segmental", "place": [1.25, -1.47], "span": 2.23, "curve": [{ "place": [-0.5, 0], "bulge": -0.95 }, { "place": [0.5, 0] }] }], "size": [0.261, 0.084], "tolerance": "molded", "edge": "bevelled" },
                 "clays": { "limy": { "body": { "matrix": { "porosity": 0.18, "body": { "color": [0.39, 0.24, 0.126] } } } } },
                 "formings": { "sandfaced": { "sand": { "marks": { "size": 0.0013 } } } },
                 "kiln": "even"
@@ -255,7 +255,7 @@
             {
                 "stage": "material_fired_clay",
                 "base": "waterstruck",
-                "units": { "bond": { "base": "raking", "divisions": { "stretchers": { "advance": [0.375, 0.0, 0.0] } } }, "size": [0.0907, 0.127], "joint": [0.0028, 0.003], "depth": 0.006, "tolerance": { "base": "molded", "tilt": [0.06, 0.08] } },
+                "units": { "bond": { "base": "raking", "divisions": { "stretchers": { "advance": [0.375, 0.0, 0.0] } } }, "size": [0.0907, 0.127], "joint": [0.0028, 0.003], "depth": 0.006, "tolerance": "molded" },
                 "clays": { "red": { "body": { "matrix": { "body": { "color": [0.214, 0.107, 0.079] } } } } },
                 "kiln": { "base": "flashed", "kissed": { "heat": 0 }, "flames": { "lick": { "licked": { "border": 0.12 }, "reduction": 0.48 } } }
             },
@@ -276,7 +276,7 @@
                     "joint": [0.014, 0.014],
                     "lots": { "burnt": { "share": 0.012 } },
                     "edge": { "base": "worn", "chips": { "share": 0.64, "jag": 0.38 }, "width": 0.014, "depth": 0.005, "corner": 0.014 },
-                    "tolerance": { "base": "salvaged", "wander": 0.0032, "turn": 0.04, "drift": 0.007 }
+                    "tolerance": { "base": "salvaged", "wander": 0.0032 }
                 },
                 "clays": { "red": { "body": { "matrix": { "body": { "color": [0.188, 0.076, 0.045] }, "mottle": 0.18, "patch": 0.035, "relief": 0.00065, "pitch": 0.017, "speckle": 0.15 } } } },
                 "formings": [{ "base": "handmade", "swell": { "amplitude": 0.0011, "wavelength": 0.095 }, "pores": { "marks": { "share": 0.09, "size": 0.007 } } }]
@@ -293,7 +293,7 @@
             {
                 "stage": "material_fired_clay",
                 "base": "tumbled",
-                "units": { "size": [0.2173, 0.049], "joint": [0.018, 0.0177], "lots": { "burnt": { "share": 0 }, "brown": { "share": 0.04 } }, "tolerance": { "base": "salvaged", "thickness": 0.002 } },
+                "units": { "size": [0.2173, 0.049], "joint": [0.018, 0.0177], "lots": { "burnt": { "share": 0 }, "brown": { "share": 0.04 } }, "tolerance": "salvaged" },
                 "clays": { "red": { "body": { "matrix": { "body": { "color": [0.154, 0.075, 0.056] }, "mottle": 0.14, "patch": 0.033 } } } },
                 "formings": ["handmade"]
             },
@@ -380,7 +380,7 @@
             {
                 "stage": "material_fired_clay",
                 "base": "reclaimed",
-                "units": { "size": [0.146, 0.043], "joint": [0.024, 0.024], "bond": "wild", "lots": { "burnt": { "share": 0 }, "brown": { "share": 0.08 } }, "tolerance": { "base": "salvaged", "thickness": 0.002, "turn": 0.011 } },
+                "units": { "size": [0.146, 0.043], "joint": [0.024, 0.024], "bond": "wild", "lots": { "burnt": { "share": 0 }, "brown": { "share": 0.08 } }, "tolerance": "salvaged" },
                 "clays": { "red": { "body": { "matrix": { "body": { "color": [0.279, 0.124, 0.067] } } } } }
             },
             {

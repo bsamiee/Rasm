@@ -31,8 +31,8 @@
 typedef struct SUBJECT(variation) material_tolerance {
     simd_float2 shift PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of a unit's place") USUAL(0.0F, 0.003F);
     simd_float2 size PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of a unit's length and height") USUAL(0.0F, 0.004F);
-    simd_float2 tilt PARAMETER(parameter_unit_radian, 0.0F, 0.5F, "Standard deviation of the slope of a unit's face") USUAL(0.0F, 0.04F);
-    float turn PARAMETER(parameter_unit_radian, 0.0F, 0.5F, "Standard deviation of a unit's turn in the plane") USUAL(0.0F, 0.03F);
+    simd_float2 lippage PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Maximum departure from the face plane at either end along each axis, limited by the joint") USUAL(0.0F, 0.0016F);
+    float end_rise PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Maximum in-plane rise from center to end, limited by the space left in the joints") USUAL(0.0F, 0.0016F);
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of how far a unit stands proud") USUAL(0.0F, 0.005F);
     float wander PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Standard deviation of an outline from its straight line") USUAL(0.0F, 0.002F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Longest distance between departures of an outline") USUAL(0.01F, 0.1F);
@@ -142,7 +142,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
     }
 
     MEANING("Meters an outline strays from its place at most, that of the kind which strays farthest") auto straying() const -> float {
-        const auto strayed = [](const material_tolerance by) { return farthest_deviation * (metal::length(by.shift) + metal::length(by.size) + by.wander); };
+        const auto strayed = [](const material_tolerance by) { return farthest_deviation * (metal::length(by.shift) + metal::length(by.size) + by.wander) + by.end_rise; };
         return tolerance.drift + fold(Steps<field_rows_limit>(works.count), strayed(tolerance), [&](const uint index, const float held) { return metal::max(held, strayed(works.first[index].tolerance)); });
     }
 
@@ -396,12 +396,21 @@ struct Unit_layout {
         float proud;
         metal::float2x2 turned;
 
-        static auto of(const material_tolerance by, const uint4 key, const float2 slack, const float offset = 0.0F) -> Unit_pose {
+        static auto of(const material_tolerance by, const uint4 key, const Unit_frame frame, const float offset = 0.0F) -> Unit_pose {
             const uint4 further = pcg(key);
             const float4 set = normal_quantile(unit_draws(key));
-            const float4 leant = normal_quantile(unit_draws(further));
+            const float4 leant = unit_draws(further);
             const float4 taken = unit_draws(pcg(further));
-            return {key, taken.xyz, taken.w, metal::clamp(set.xy * by.shift + float2(0.0F, offset), -slack, slack), 0.5F * set.zw * by.size, leant.yz * by.tilt, leant.w * by.thickness, rotation(leant.x * by.turn)};
+            const float2 slack = 0.5F * metal::max(frame.joint, 0.0F);
+            const float2 shift = metal::clamp(set.xy * by.shift + float2(0.0F, offset), -slack, slack);
+            const float2 left = slack - metal::abs(shift);
+            const float2 growth = metal::min(0.5F * set.zw * by.size, left);
+            const float2 free = left - metal::max(growth, 0.0F);
+            const float2 extent = metal::max(spanned(rotation(frame.axis), frame.half_extent) + growth, finest_relief);
+            const float radius = metal::length(extent);
+            const float rise = metal::min(by.end_rise, metal::min(free.x, free.y));
+            const float2 lean = (2.0F * leant.yz - 1.0F) * metal::min(by.lippage, slack) / extent;
+            return {key, taken.xyz, taken.w, shift, growth, lean, normal_quantile(leant.w) * by.thickness, rotation((2.0F * leant.x - 1.0F) * rise / radius)};
         }
 
         auto setback(const Unit_frame frame, const Unit_distortion distortion, const Dual_vector<2, 2>& normal) const -> Dual<2> {
@@ -543,7 +552,7 @@ public:
 
     [[gnu::always_inline]] auto projected(const uint element, const Unit_frame frame, const Surface_location& place) const -> Projection {
         const float offset = lanes.y == 1 ? units.course_offset(grid.tile.homed(frame.middle), grid.tile.period.x, frame.joint.y) : 0.0F;
-        const Unit_pose pose = Unit_pose::of(units.worked<&material_unit_work::tolerance, &material_units::tolerance>(frame.kind), cell_words(element), 0.5F * frame.joint, offset);
+        const Unit_pose pose = Unit_pose::of(units.worked<&material_unit_work::tolerance, &material_units::tolerance>(frame.kind), cell_words(element), frame, offset);
         return by_reference([&]() __attribute__((always_inline)) -> Projection {
             return {pose, turned_by(metal::transpose(pose.turned), place.shifted(float3(-frame.middle, 0.0F)).shifted(float3(-pose.shift, 0.0F)))};
         });
@@ -1322,7 +1331,7 @@ template <typename Distort>
                 const float2 extent = float3(raw.half_extent).xy;
                 const Unit_frame frame{0.0F, extent, float2(1.0F, 0.0F), joint, raw.own.kind};
                 const material_tolerance by = worked<&material_unit_work::tolerance, &material_units::tolerance>(frame.kind);
-                const auto pose = Unit_layout<Distort>::Unit_pose::of(by, cell_words(raw.own.element), 0.5F * joint);
+                const auto pose = Unit_layout<Distort>::Unit_pose::of(by, cell_words(raw.own.element), frame);
                 const Surface_location local = turned_by(metal::transpose(pose.turned), raw.within.shifted(float3(-pose.shift, 0.0F)));
                 const auto normal = border_normal(raw.within, distance);
                 const Dual<2> setback = distance + plane_axis(local, normal.value()) - plane_axis(raw.within, normal.value()) + pose.setback(frame, change, normal);

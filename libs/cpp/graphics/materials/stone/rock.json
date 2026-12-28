@@ -1610,9 +1610,9 @@
         }
     },
     "material_tolerance": {
-        "ashlar": { "shift": [0.0004, 0.0002], "size": [0.0003, 0.0003], "tilt": [0.0015, 0.0015], "turn": 0.0005, "thickness": 0.0008, "wander": 0.0002, "reach": 0.1, "raggedness": 0.5 },
-        "squared": { "shift": [0.002, 0.0015], "size": [0.003, 0.002], "tilt": [0.015, 0.015], "turn": 0.005, "thickness": 0.005, "wander": 0.0018, "reach": 0.12, "raggedness": 0.55, "drift": 0.002, "span": 1.5 },
-        "rubble": { "shift": [0.004, 0.004], "size": [0.007, 0.006], "tilt": [0.035, 0.035], "turn": 0.022, "thickness": 0.008, "wander": 0.005, "reach": 0.14, "raggedness": 0.57, "drift": 0.005, "span": 1.2 }
+        "ashlar": { "shift": [0.0004, 0.0002], "size": [0.0003, 0.0003], "lippage": [0.000673, 0.000223], "end_rise": 0.000224, "thickness": 0.0008, "wander": 0.0002, "reach": 0.1, "raggedness": 0.5 },
+        "squared": { "shift": [0.002, 0.0015], "size": [0.003, 0.002], "lippage": [0.00285, 0.001275], "end_rise": 0.00095, "thickness": 0.005, "wander": 0.0018, "reach": 0.12, "raggedness": 0.55, "drift": 0.0016, "span": 1.5 },
+        "rubble": { "shift": [0.004, 0.004], "size": [0.007, 0.006], "lippage": [0.004, 0.003675], "end_rise": 0.0016, "thickness": 0.008, "wander": 0.005, "reach": 0.14, "raggedness": 0.57, "drift": 0.0016, "span": 1.2 }
     },
     "material_edge_section": {
         "arrised": { "chips": { "share": 0.03, "size": 0.006, "slope": 0.4, "jag": 0.2, "hurst": 0.86, "halvings": 2 }, "width": 0.0012, "depth": 0.0007, "fullness": 2.0 },
@@ -1631,7 +1631,7 @@
         "flags": {
             "base": "paving",
             "source": "PavingExpert, Natural Stone Paving: old flags 18 to 36 inches wide with lengths that vary, here courses of two feet. studies/evidence/masonry/ground.md [03]: riven flags with joints of 9 to 15 mm. How far they settled is an estimate",
-            "tolerance": { "tilt": [0.004, 0.004], "turn": 0.002, "thickness": 0.0015, "wander": 0.0012 },
+            "tolerance": { "lippage": [0.0008, 0.0004], "end_rise": 0.0004, "thickness": 0.0015, "wander": 0.0012 },
             "edge": "handled",
             "size": [0.738, 0.588],
             "joint": [0.012, 0.012],
@@ -1679,7 +1679,7 @@
             "base": "random_rubble",
             "source": "e-Zbornik 26, 2023, e-zbornik.gf.sum.ba/images/radovi/e-Zbornik_26_07_en.pdf, read in a search excerpt: stones about 1 m long and 600 to 800 mm high. Bulge, corners and joints are estimates",
             "bond": "cyclopean",
-            "tolerance": { "base": "rubble", "tilt": [0.05, 0.05], "thickness": 0.04, "wander": 0.014, "reach": 0.35 },
+            "tolerance": { "base": "rubble", "lippage": [0.004, 0.004], "thickness": 0.04, "wander": 0.014, "reach": 0.35 },
             "edge": "boulder",
             "crown": { "rise": [0.06, 0.05], "fullness": 2.6, "share": 1.0, "rolls": 1 },
             "size": [1.02, 0.77],
@@ -1711,7 +1711,7 @@
                     }
                 }
             },
-            "tolerance": { "base": "machined", "tilt": [0.01, 0.01], "turn": 0.015, "thickness": 0.0012 },
+            "tolerance": { "base": "machined", "lippage": [0.002, 0.001], "end_rise": 0.0016, "thickness": 0.0012 },
             "edge": "eased",
             "size": [0.12, 0.12],
             "joint": [0.006, 0.006],
@@ -1737,7 +1737,7 @@
                     }
                 }
             },
-            "tolerance": { "shift": [0.0001, 0.0001], "size": [0.0001, 0.0001], "tilt": [0.002, 0.002], "turn": 0.002, "thickness": 0.0001, "wander": 0.0001, "reach": 0.01, "raggedness": 0.6 },
+            "tolerance": { "shift": [0.0001, 0.0001], "size": [0.0001, 0.0001], "lippage": [0.0004, 0.0002], "end_rise": 0.0004, "thickness": 0.0001, "wander": 0.0001, "reach": 0.01, "raggedness": 0.6 },
             "edge": "square",
             "size": [0.048, 0.048],
             "joint": [0.00045, 0.00045],

@@ -147,17 +147,7 @@
                     0,
                     0.004
                 ],
-                "tolerance": {
-                    "size": [
-                        0,
-                        0.00034
-                    ],
-                    "tilt": [
-                        0,
-                        0.002
-                    ],
-                    "wander": 0.00035
-                },
+                "tolerance": { "size": [0, 0.00034], "lippage": [0.0, 0.00016], "wander": 0.00035 },
                 "edge": {
                     "width": 0.00056,
                     "depth": 0.00053
@@ -924,7 +914,7 @@
         "reference": "Rough Wood 3_Textures",
         "width": 1.19,
         "formed": [
-            { "stage": "material_units", "base": "cladding", "size": [3, 0.084], "joint": [0, 0.001], "tolerance": { "size": [0, 0.00034], "tilt": [0, 0.002], "wander": 0.00035 }, "edge": { "width": 0.00056, "depth": 0.00053 }, "depth": 0.009, "bond": "stack" },
+            { "stage": "material_units", "base": "cladding", "size": [3, 0.084], "joint": [0, 0.001], "tolerance": { "size": [0, 0.00034], "lippage": [0.0, 0.00016], "wander": 0.00035 }, "edge": { "width": 0.00056, "depth": 0.00053 }, "depth": 0.009, "bond": "stack" },
             { "stage": "material_sawing", "base": "plain", "dip_scatter": 0.037, "angle": 0.53, "angle_scatter": 0.38 },
             { "stage": "material_log", "base": "pine", "grain": { "fibers": { "bundle": 0.00097, "length": 0.014, "contrast": 0.56, "variety": 0.095, "clouding": 0.38, "cloud": 0.025, "cloud_length": 4.6, "fray": 0.00042 } }, "wood": { "ring": 0.0026 } },
             { "stage": "material_tooling", "base": "bandsawn", "proud": 0.00041 },

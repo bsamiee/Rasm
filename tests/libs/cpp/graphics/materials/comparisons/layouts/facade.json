@@ -4,7 +4,7 @@
         "reference": "Facade 001_ambientCG#procedural",
         "width": 20,
         "formed": [
-            { "stage": "material_units", "base": "panes", "turns": 1, "size": [1.207, 1.917], "joint": [0.043, 0.083], "depth": 0.02, "bond": "stack", "tolerance": { "base": "machined", "tilt": [0.004, 0.004] }, "edge": "square" },
+            { "stage": "material_units", "base": "panes", "turns": 1, "size": [1.207, 1.917], "joint": [0.043, 0.083], "depth": 0.02, "bond": "stack", "tolerance": "machined", "edge": "square" },
             { "stage": "material_glass", "base": "grey", "sheet": { "thickness": 0.018 } },
             { "stage": "material_glass_coating", "body": { "color": [0.053, 0.067, 0.085], "roughness": 0.14, "metalness": 0.23 }, "share": 1, "thickness": 50, "depth": 1 },
             { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.19, 0.18, 0.18] } } },

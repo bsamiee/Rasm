@@ -1,10 +1,10 @@
 {
     "material_units": {
-        "glass_blocks": { "bond": "stack", "tolerance": { "shift": [0.0008, 0.0008], "tilt": [0.002, 0.002], "reach": 0.1, "span": 1.0 }, "edge": { "width": 0.012, "depth": 0.004, "fullness": 2.0, "corner": 0.006 }, "size": [0.19, 0.19], "joint": [0.01, 0.01], "depth": 0.02, "turns": 4 },
+        "glass_blocks": { "bond": "stack", "tolerance": { "shift": [0.0008, 0.0008], "lippage": [0.00016, 0.00016], "reach": 0.1, "span": 1.0 }, "edge": { "width": 0.012, "depth": 0.004, "fullness": 2.0, "corner": 0.006 }, "size": [0.19, 0.19], "joint": [0.01, 0.01], "depth": 0.02, "turns": 4 },
         "glass_channels": { "bond": "stack", "tolerance": { "reach": 0.1, "span": 1.0 }, "edge": { "width": 0.007, "depth": 0.004, "fullness": 2.0 }, "size": [0.262, 3.0], "joint": [0.003, 0.0], "depth": 0.02, "turns": 1 },
         "panes": { "bond": "stack", "tolerance": { "reach": 0.1, "span": 1.0 }, "edge": "eased", "size": [0.6, 1.2], "joint": [0.006, 0.006], "depth": 0.008, "turns": 1 },
         "double_panes": { "base": "panes", "size": [1.2, 1.5], "joint": [0.02, 0.02] },
-        "quarries": { "bond": "stack", "tolerance": { "tilt": [0.012, 0.012], "reach": 0.1, "span": 1.0 }, "edge": { "fullness": 2.0 }, "size": [0.106, 0.106], "joint": [0.0015, 0.0015], "depth": 0.002, "angle": 0.7854, "cut": [0.6, 0.6, 0.1], "turns": 4 }
+        "quarries": { "bond": "stack", "tolerance": { "lippage": [0.00096, 0.00096], "reach": 0.1, "span": 1.0 }, "edge": { "fullness": 2.0 }, "size": [0.106, 0.106], "joint": [0.0015, 0.0015], "depth": 0.002, "angle": 0.7854, "cut": [0.6, 0.6, 0.1], "turns": 4 }
     },
     "material_pointing": {
         "block_mortar": { "mortar": { "matrix": { "body": { "color": [0.62, 0.61, 0.58], "roughness": 0.85 } } }, "joint": { "recess": 0.003, "hollow": 0.002, "fullness": 2.0, "feather": 2.0 } },

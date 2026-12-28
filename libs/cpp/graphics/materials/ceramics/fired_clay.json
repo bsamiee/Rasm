@@ -426,7 +426,7 @@
             "breadth": 0.11275,
             "joint": [0.0015, 0.0015],
             "depth": 0.006,
-            "tolerance": { "shift": [0.0001, 0.0001], "size": [0.0002, 0.0002], "tilt": [0.0015, 0.002], "turn": 0.0008, "thickness": 0.0003, "wander": 0.0002, "reach": 0.03, "raggedness": 0.5, "drift": 0.0003, "span": 1.5 },
+            "tolerance": { "shift": [0.0001, 0.0001], "size": [0.0002, 0.0002], "lippage": [0.000165, 0.0001], "end_rise": 8.8e-05, "thickness": 0.0003, "wander": 0.0002, "reach": 0.03, "raggedness": 0.5, "drift": 0.0003, "span": 1.5 },
             "edge": { "chips": { "share": 0.04, "size": 0.004, "slope": 0.4, "jag": 0.25, "hurst": 0.74, "halvings": 2 }, "width": 0.0005, "depth": 0.0004, "fullness": 2.0, "corner": 0.0004 },
             "lots": ["run"]
         },
@@ -532,7 +532,7 @@
         },
         "split": { "base": "dragged", "source": "Bricks split by hammer, so the break shows the steps of the auger and a heart starved of air. Estimates", "units": { "edge": "split" }, "kiln": "quick" },
         "pressed": {
-            "units": { "base": "modular_brick", "joint": [0.006, 0.006], "tolerance": { "tilt": [0.005, 0.011], "thickness": 0.00065 } },
+            "units": { "base": "modular_brick", "joint": [0.006, 0.006], "tolerance": { "lippage": [0.00055, 0.00055], "thickness": 0.00065 } },
             "clays": [{ "base": "red", "body": { "base": "clay_shale", "matrix": { "skin": "pressed" } } }],
             "formings": ["pressed"],
             "kiln": { "base": "even", "temperature": 1343.0 }

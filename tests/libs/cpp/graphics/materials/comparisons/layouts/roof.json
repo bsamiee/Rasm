@@ -9,7 +9,7 @@
                 "base": "barrel_tile",
                 "clays": { "red": { "body": { "matrix": { "body": { "color": [0.447, 0.122, 0.039] } } } } },
                 "kiln": { "lots": { "red": { "spread": 40.0 } } },
-                "units": { "size": [0.104, 0.168], "lap": [0, 0.037], "crown": { "base": "barrel", "rise": [0, 0.035] }, "tolerance": { "shift": [0.006, 0.033], "turn": 0.07 } }
+                "units": { "size": [0.104, 0.168], "lap": [0, 0.037], "crown": { "base": "barrel", "rise": [0, 0.035] }, "tolerance": { "shift": [0.006, 0.033], "end_rise": 0.0016 } }
             },
             { "stage": "material_growth", "base": "soot", "years": { "age": 2.2, "fallout": 140 }, "cover": { "thickness": 0.000014, "stain": 0.000001 } }
         ]
@@ -19,7 +19,7 @@
         "reference": "Grey Roof Tiles_Poly Haven",
         "width": 3.0,
         "formed": [
-            { "stage": "material_units", "base": "pantiles", "size": [0.185, 0.3], "crown": { "base": "pantile", "rise": [0, 0.032] }, "tolerance": { "shift": [0.002, 0.009], "turn": 0.063 } },
+            { "stage": "material_units", "base": "pantiles", "size": [0.185, 0.3], "crown": { "base": "pantile", "rise": [0, 0.032] }, "tolerance": { "shift": [0.002, 0.009], "end_rise": 0.0016 } },
             { "stage": "material_concrete", "base": "washed_sand", "matrix": { "body": { "color": [0.148, 0.144, 0.129] }, "mottle": 0.085, "patch": 0.076 } },
             { "stage": "material_growth", "base": "lichen", "years": { "age": 14 } },
             { "stage": "material_growth", "base": "orange_lichen", "years": { "age": 10 } }
@@ -37,7 +37,7 @@
                 "joint": [0, 0],
                 "depth": 0.006,
                 "bond": { "base": "raking", "divisions": { "stretchers": { "scatter": [0.25, 0, 0] } } },
-                "tolerance": { "size": [0.022, 0.0007], "shift": [0.016, 0.0004], "tilt": [0.03, 0.15], "turn": 0.08, "thickness": 0.003, "reach": 0.015, "span": 0.25, "drift": 0.003 },
+                "tolerance": { "size": [0.022, 0.0007], "shift": [0.016, 0.0004], "lippage": [0.002, 0.002], "end_rise": 0.0016, "thickness": 0.003, "reach": 0.015, "span": 0.25, "drift": 0.0016 },
                 "edge": "square",
                 "lap": [0.024, 0.0012],
                 "angle": 1.5708

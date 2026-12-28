@@ -155,7 +155,7 @@
                 "joint": [0, 0],
                 "depth": 0.006,
                 "bond": { "base": "raking", "divisions": { "stretchers": { "scatter": [0.25, 0, 0] } } },
-                "tolerance": { "size": [0.018, 0.0008], "shift": [0.016, 0.0004], "tilt": [0.03, 0.15], "turn": 0.13, "thickness": 0.003, "reach": 0.015, "span": 0.17, "drift": 0.004 },
+                "tolerance": { "size": [0.018, 0.0008], "shift": [0.016, 0.0004], "lippage": [0.002, 0.002], "end_rise": 0.0016, "thickness": 0.003, "reach": 0.015, "span": 0.17, "drift": 0.0016 },
                 "edge": "square",
                 "lap": [0.021, 0.0012],
                 "angle": 1.5708
@@ -179,7 +179,7 @@
                 "depth": 0.012,
                 "bond": { "base": "stack", "divisions": { "courses": { "scatter": [0, 0.01, 0] }, "stretchers": { "scatter": [0.3, 0, 0] } } },
                 "lap": [0, 0.03],
-                "tolerance": { "shift": [0.001, 0.006], "turn": 0.014, "wander": 0.0009, "reach": 0.024, "span": 0.36 }
+                "tolerance": { "shift": [0.001, 0.006], "end_rise": 0.00154, "wander": 0.0009, "reach": 0.024, "span": 0.36 }
             },
             { "stage": "material_sawing", "base": "rift" },
             { "stage": "material_log", "base": "cedar", "drying": 0.04 },
@@ -204,7 +204,7 @@
                 "depth": 0.008,
                 "bond": { "base": "stack", "divisions": { "courses": { "scatter": [0, 0.03, 0] }, "stretchers": { "scatter": [0.35, 0, 0] } } },
                 "lap": [0, 0.03],
-                "tolerance": { "shift": [0.001, 0.003], "thickness": 0.0015, "turn": 0.022, "tilt": [0.015, 0.012], "wander": 0.00062, "reach": 0.022, "span": 0.3 },
+                "tolerance": { "shift": [0.001, 0.003], "thickness": 0.0015, "end_rise": 0.0016, "lippage": [0.00165, 0.0006], "wander": 0.00062, "reach": 0.022, "span": 0.3 },
                 "edge": { "base": "handled", "chips": { "share": 0.12, "size": 0.008 }, "width": 0.0012, "depth": 0.001 }
             },
             { "stage": "material_sawing", "base": "quarter" },

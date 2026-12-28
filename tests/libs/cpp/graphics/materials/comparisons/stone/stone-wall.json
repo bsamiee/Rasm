@@ -56,7 +56,7 @@
                 "joint": [0.017, 0.018],
                 "edge": { "base": "tumbled", "width": 0.007, "depth": 0.004, "corner": 0.021 },
                 "crown": { "base": "cobble", "rise": [0.004, 0.004] },
-                "tolerance": { "base": "rubble", "drift": 0.004, "thickness": 0.003 }
+                "tolerance": { "base": "rubble", "drift": 0.0016, "thickness": 0.003 }
             },
             {
                 "stage": "material_rock",
@@ -83,7 +83,7 @@
                 "base": "coursed_rubble",
                 "size": [0.1875, 0.045],
                 "joint": [0.006, 0.006],
-                "tolerance": { "base": "squared", "wander": 0.0018, "drift": 0.003 },
+                "tolerance": { "base": "squared", "wander": 0.0018, "drift": 0.0016 },
                 "crown": { "base": "split_courses", "rise": [0.004, 0.004] },
                 "edge": { "base": "hammer_dressed", "width": 0.007, "depth": 0.004, "corner": 0.005 }
             },
