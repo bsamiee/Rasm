@@ -146,9 +146,9 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
             None: () => PartsOf(pear).Match(
                 Some: static parts => parts.Bind(static part => TypeDefinition.Placed(part, Rhino.Geometry.Transform.Identity)),
                 None: () => definition.Shapes(pear).Map(static shape => (Shape: shape, HasMaterial: false)))
-                .Iter(row => row.HasMaterial && row.Shape is Brep or Surface or SubD or Mesh
+                .Iter(row => ignore(row.HasMaterial && row.Shape is Brep or Surface or SubD or Mesh
                     ? fun(() => bag.AddCurves(Wires(row.Shape).Map(curve => Garden.Pear(curve, pear.Meta))))()
-                    : Assistant(row.Shape).Filter(static assistant => assistant.ZupportsDraw).Iter(assistant => assistant.Draw(Garden.IPear(row.Shape, pear.Meta), bag))));
+                    : Assistant(row.Shape).Filter(static assistant => assistant.ZupportsDraw).Iter(assistant => assistant.Draw(Garden.IPear(row.Shape, pear.Meta), bag)))));
 
     public Option<Seq<ModelPart>> PartsOf(IPear pear) => definition.HasParts && pear is Pear<T> held ? Some(definition.Parts(held)) : None;
 

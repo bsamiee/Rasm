@@ -137,7 +137,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
         });
         _ = Conversions.Present(!s_definition.Settings.IsEmpty, s_definition.Settings).Iter(settings => {
             using IDisposable category = panel.BeginCategory(nameof(s_definition.Settings));
-            return settings.Choose(setting => setting.Port.Row(this)).Iter(panel.Add);
+            _ = settings.Choose(setting => setting.Port.Row(this)).Iter(panel.Add);
         });
     }
 

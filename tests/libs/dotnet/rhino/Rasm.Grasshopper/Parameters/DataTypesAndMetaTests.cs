@@ -128,10 +128,10 @@ public sealed class DataTypesAndMetaTests {
             from second in IO.lift(s_second.Write(archive, "Second", new Crack(3)))
             from third in IO.lift(s_third.Write(archive, "Third", new Fissure(4, 5)))
             let read = Reopened(archive)
-            from widths in Seq("First", "Second", "Third").MapM(name => IO.lift(s_third.Read(read, name)))
+            from widths in IO.lift(() => Seq("First", "Second", "Third").Traverse(name => s_third.Read(read, name)).As())
             from observed in IO.lift(() => {
                 Assert.Equal(2, read.Number64("First"));
-                Assert.Equal([new(2, 20), new(3, 30), new(4, 5)], widths);
+                Assert.Equal([new Fissure(2, 20), new Fissure(3, 30), new Fissure(4, 5)], widths);
             })
             select unit);
 
