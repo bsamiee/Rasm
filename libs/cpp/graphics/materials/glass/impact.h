@@ -209,7 +209,7 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
         return boolean_fold<2>(Boolean_model{.share = 1.0F, .size = crumb, .least = 0.25F, .levels = 2U}, at, branch(key, 8U), Dual<2>(), domed, joined);
     };
     const float thinned = blow.haired > 0.0F ? metal::exp(-star.radius.value / blow.haired) : 0.0F;
-    const auto splayed = [&] { return with<&material_strands::seed>(hairs, branch(hairs.seed, key)).contact(round_guide(at, float2(blow.cracks.center))).area() * thinned; };
+    const auto splayed = [&] { return with<&material_strands::seed>(hairs, branch(hairs.seed, key)).sampled(round_guide(at, float2(blow.cracks.center))).area() * thinned; };
     const bool through = pane.over_piece && blow.cracks.radials > 0U && star.radius.value < blow.beneath;
     return with<&Broken_glass::pieces, &Broken_glass::open, &Broken_glass::beneath, &Broken_glass::crushed, &Broken_glass::crumbs, &Broken_glass::gone, &Broken_glass::spalled, &Broken_glass::rim>(
         before,

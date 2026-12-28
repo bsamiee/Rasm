@@ -4,6 +4,7 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/attitude.h"
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/solids.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/parameter.h"
@@ -114,7 +115,8 @@ static inline auto growth_frame(const material_attitude growth) -> metal::float3
         const uint field = branch(seed, held.element);
         const float front = grown_past(held, frame[2]).value;
         const float seen = frequency_clamp(pixel / diameter);
-        const Wander outline = raggedness > 0.0F && seen > 0.0F ? wander(at.point, 0.5F * diameter, brownian, 1.0F, pixel, branch(field, 1U)) : Wander{};
+        const auto strayed = [&](const uint lane) { return raggedness > 0.0F && seen > 0.0F ? rough(at, diameter, brownian, branch(field, lane + 1U)) * (raggedness / farthest_deviation) : Dual<2>(); };
+        const Dual<2> strays[lanes / 2U]{strayed(0U), strayed(1U)};
 
         const auto train = [&](const uint place, const Embedded_body before) {
             const int2 step = window[place];
@@ -129,8 +131,8 @@ static inline auto growth_frame(const material_attitude growth) -> metal::float3
                 const float below = metal::dot(middle, pole);
                 const auto offset = [&](const float3 side) { return with<&Dual<2>::value>(at.along(side), -metal::dot(middle, side)); };
                 const auto rim_of = [&] {
-                    const Dual<2> round = length(offset(heading) / (radius * across_view), offset(across) / radius);
-                    return raggedness > 0.0F ? round + along(outline.relief(int((words.z + layer) % lanes)), at) * (raggedness / (farthest_deviation * outline.deviation)) : round;
+                    const uint lane = (words.z + layer) % lanes;
+                    return length(offset(heading) / (radius * across_view), offset(across) / radius) + strays[lane / 2U] * (lane % 2U == 0U ? 1.0F : -1.0F);
                 };
                 const auto lit = [&] {
                     const Dual<2> rim = rim_of();
@@ -166,7 +168,7 @@ static inline auto growth_frame(const material_attitude growth) -> metal::float3
         const float window = smootherstep(from, metal::mix(from, to, eased), passed.value) * (1.0F - smootherstep(metal::mix(to, from, eased), to, passed.value));
         const auto drawn = [&] {
             const Strand_guide path{passed, plane_axis(at, float2(-inward.y, inward.x)), false};
-            const float share = window * frosting * strands.contact(path).coverage();
+            const float share = window * frosting * strands.sampled(path).coverage();
             return Embedded_body{}.behind(float3(1.0F), share, metal::min(from, held.surface.thickness)).seen_in(held, uint(material_solid_constituent_inclusion));
         };
         return window > 0.0F ? drawn() : held;
