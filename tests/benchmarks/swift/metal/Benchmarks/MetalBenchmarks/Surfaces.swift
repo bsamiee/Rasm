@@ -198,13 +198,16 @@ internal func distanceTexture(device: any MTLDevice, width: Int, height: Int, fr
     }
 }
 
-extension SelectionAnts.Distance {
+internal enum DistancePicture: Sendable {
+    case signed
+    case normalized(range: Float)
+
     internal func mask(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
         try distanceTexture(device: device, width: width, height: height, frame: frame) { distance in
             let red =
                 switch self {
                 case .signed: distance
-                case .normalized(let range): min(1, max(0, 0.5 + distance / (2 * max(1, Float(range)))))
+                case .normalized(let range): min(1, max(0, 0.5 + distance / (2 * max(1, range))))
                 }
             return SIMD4(Float16(red), Float16(max(0, distance)), Float16(max(0, -distance)), distance < 0 ? 1 : 0)
         }

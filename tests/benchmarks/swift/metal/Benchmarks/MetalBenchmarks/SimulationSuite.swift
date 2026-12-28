@@ -162,7 +162,7 @@ internal enum SimulationSuite {
 
         registerMetalWorkload("FieldImageEffect.signedDistance", tags: ["resolution": resolution.label]) { () async throws(RenderingError) in
             let output = try resolution.output()
-            let masks = try resolution.textures(on: output.device, SelectionAnts.Distance.signed.mask)
+            let masks = try resolution.textures(on: output.device, DistancePicture.signed.mask)
             let effect = FieldImageEffect.signedDistance()
             let session = ComputeEffectSession(device: output.device)
             return WorkloadDescriptor(label: "Sim.signedDistance", outputTexture: output, inputs: masks) { frame, graph throws(RenderingError) in
@@ -185,7 +185,7 @@ internal enum SimulationSuite {
         strokePositions.forEach { name, position in
             registerMetalWorkload("AlphaOutline.encode", tags: ["position": name, "resolution": resolution.label]) { () async throws(RenderingError) in
                 let output = try resolution.output()
-                let masks = try resolution.textures(on: output.device, SelectionAnts.Distance.signed.mask)
+                let masks = try resolution.textures(on: output.device, DistancePicture.signed.mask)
                 let session = ComputeEffectSession(device: output.device)
                 let outline = AlphaOutline(position: position)
                 return WorkloadDescriptor(label: "Sim.alphaOutline", outputTexture: output, inputs: masks) { frame, graph throws(RenderingError) in

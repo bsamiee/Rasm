@@ -1,66 +1,25 @@
-internal import Color
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
 internal import Interface
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
-public import Rendering
 public import SwiftUI
-internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum InterfaceFunction: String, EffectFunction {
-    case controlMerge = "control_merge"
-    case contentMerge = "content_merge"
     case pointerLight = "pointer_light"
     case spotlight
     case spotlightColor = "spotlight_color"
-    case selectionAnts = "selection_ants"
     case voiceOrb = "voice_orb"
     case holdFill = "hold_fill"
     case scanReveal = "scan_reveal"
 
     var usage: Shader.UsageType {
         switch self {
-        case .contentMerge, .spotlight: .layerEffect
-        case .controlMerge, .pointerLight, .spotlightColor, .selectionAnts, .voiceOrb, .holdFill, .scanReveal: .colorEffect
+        case .spotlight: .layerEffect
+        case .pointerLight, .spotlightColor, .voiceOrb, .holdFill, .scanReveal: .colorEffect
         }
-    }
-}
-
-@MemberwiseInit(.public) public struct SelectionAnts: Equatable, Sendable {
-    public enum Distance: Equatable, Sendable {
-        case signed
-        case normalized(range: CGFloat)
-    }
-
-    public var first: Color = .white
-    public var second: Color = .black
-    public var dash: CGFloat = 5
-    public var width: CGFloat = 1
-    public var speed: CGFloat = 18
-
-    fileprivate func record(phase: CGFloat, pixel: CGFloat, distance: Distance, context: EffectContext) -> shader_selection_ants {
-        let range: CGFloat =
-            switch distance {
-            case .signed: 0
-            case .normalized(let range): max(pixel, range)
-            }
-        let dash = max(pixel, dash)
-        return shader_selection_ants(
-            first: context.resolveLinearSRGB(first), second: context.resolveLinearSRGB(second), phase: Float((phase + context.time * speed).truncatingRemainder(dividingBy: 2 * dash)),
-            dash: Float(dash), width: Float(max(0, width)), range: Float(range))
-    }
-
-    public func encode(
-        distance: any MTLTexture, into output: any MTLTexture, graph: inout PassGraph, encoding: Distance = .signed, over source: (any MTLTexture)? = nil, phase: CGFloat = 0,
-        context: EffectContext = .idle
-    ) throws(RenderingError) {
-        let record = record(phase: phase, pixel: 1, distance: encoding, context: context)
-        let frame = shader_effect_frame(pixel: 1, encoding: context.destination.stored(in: output.pixelFormat).displayEncoding, size: Int32(MemoryLayout<shader_selection_ants>.size))
-        try EffectLibrary.encode([EffectLibrary.pass("selection_ants_field", textures: [output, distance, source], buffers: [.value(frame), .value(record)])], into: &graph)
     }
 }
 
@@ -133,16 +92,6 @@ extension VoiceOrbActivity.State {
 public enum InterfaceEffect: Sendable {
     fileprivate static let mostRegions = Int(effect_layer_most_regions)
 
-    public struct MergeRegion: Equatable, Sendable {
-        public let shape: SurfaceRegion
-        public let fill: Color?
-
-        public init(_ shape: SurfaceRegion, fill: Color? = nil) {
-            self.shape = shape
-            self.fill = fill
-        }
-    }
-
     @MemberwiseInit(.public) public struct Pointer: Equatable, Sendable {
         public var position: CGPoint
         public var presence: CGFloat = 1
@@ -151,46 +100,6 @@ public enum InterfaceEffect: Sendable {
     public enum SpotlightSource: Equatable, Sendable {
         case color
         case layer
-    }
-
-    // --- [MERGING]
-
-    @MemberwiseInit(.public) public struct MergeRim: Equatable, Sendable {
-        public var color: Color = .clear
-        public var width: CGFloat = 0
-        public var light: Angle = .degrees(53.13)
-        public var lightShare: CGFloat = 0.12
-        public var relief: CGFloat? = nil
-        public var refractiveIndex: Float = 1.5
-    }
-
-    @MemberwiseInit(.public) public struct ControlMerge: DrawnEffect {
-        public var regions: [MergeRegion]
-        public var radius: CGFloat = 10
-        public var fill: Color = .clear
-        public var rim: MergeRim = MergeRim()
-
-        public var authoredColors: Set<Color> { Set(regions.compactMap(\.fill)).union([fill, rim.color]) }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            let records = regions.filter(\.shape.isDrawable).prefix(mostRegions).map { region in
-                shader_merge_region(region: region.shape.record(isRTL: frame.context.isRTL), fill: frame.context.resolveLinearSRGB(region.fill ?? fill))
-            }
-            return rim.draw(records, function: .controlMerge, radius: radius, context: frame.context)
-        }
-    }
-
-    @MemberwiseInit(.public) public struct MergedContent: DrawnEffect {
-        public var regions: [SurfaceRegion]
-        public var radius: CGFloat = 10
-        public var rim: MergeRim = MergeRim()
-
-        public var authoredColors: Set<Color> { [rim.color] }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            let records = regions.filter(\.isDrawable).prefix(mostRegions).map { region in shader_merge_region(region: region.record(isRTL: frame.context.isRTL), fill: .zero) }
-            return rim.draw(records, function: .contentMerge, radius: radius, context: frame.context)
-        }
     }
 
     // --- [LIGHTS]
@@ -242,28 +151,6 @@ public enum InterfaceEffect: Sendable {
     }
 
     // --- [INDICATORS]
-
-    @MemberwiseInit(.public) public struct SelectionOutline: DrawnEffect {
-        public var distance: Image
-        public var range: CGFloat
-        public var style: SelectionAnts = SelectionAnts()
-        public var phase: CGFloat = 0
-
-        public var drivers: EffectDriver { style.speed != 0 ? .clock : [] }
-        public var authoredColors: Set<Color> { [style.first, style.second] }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            EffectDraw(InterfaceFunction.selectionAnts, style.record(phase: phase, pixel: frame.context.pixelLength, distance: .normalized(range: range), context: frame.context), images: [distance])
-        }
-
-        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            let source = try textures.content()
-            switch textures.picture {
-            case let measured?: try style.encode(distance: measured, into: textures.destination, graph: &graph, encoding: .normalized(range: range), over: source, phase: phase, context: frame.context)
-            case nil: throw .unmet(.requiredInput)
-            }
-        }
-    }
 
     @MemberwiseInit(.public) public struct VoiceOrb: DrawnEffect {
         public var activity: VoiceOrbActivity
@@ -393,22 +280,6 @@ extension SurfaceRegion {
             return area < target ? (radius, range.upper) : (range.lower, radius)
         }
         return (interval.lower + interval.upper) / 2
-    }
-}
-
-extension InterfaceEffect.MergeRim {
-    fileprivate func draw(_ regions: [shader_merge_region], function: InterfaceFunction, radius: CGFloat, context: EffectContext) -> EffectDraw {
-        let radius = max(0, radius)
-        let pixel = context.pixelLength
-        let support = radius * log(CGFloat(max(1, regions.count)) / CGFloat(Float16.ulpOfOne))
-        let reach = function == .contentMerge ? support + max(width, pixel) + pixel : 0
-        let edge = SIMD2(Float(cos(light.radians)), Float(sin(light.radians)))
-        let lamp = MaterialLighting.Light(direction: SIMD3(edge.x, edge.y, 1), intensity: .pi * unit(lightShare))
-        let room = MaterialLighting(roughness: 0.4, environment: 0, lights: [lamp]).illumination(in: context)
-        let record = EffectsLayout.shader_control_merge(
-            rim_color: context.resolveLinearSRGB(color), room: room.record, radius: Float(radius), rim: positive(width), reach: Float(reach),
-            relief: relief.map(positive) ?? Float(radius) * unit(lightShare), index: max(1, refractiveIndex), regions: UInt32(regions.count))
-        return EffectDraw(function, record, payload: Data(elements: regions) + room.lamps, reach: CGSize(width: reach, height: reach))
     }
 }
 

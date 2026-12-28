@@ -18,22 +18,6 @@ enum { shader_orb_steps = 12 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct shader_merge_region {
-    effect_layer_region region;
-    simd_float4 fill;
-} shader_merge_region;
-
-typedef struct shader_control_merge {
-    simd_float4 rim_color;
-    shader_illumination room;
-    float radius MEANING("Points over which neighboring shapes flow together");
-    float rim;
-    float reach MEANING("Points content may move into a joint");
-    float relief MEANING("Points the middle of a control rises above its edge");
-    float index PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Refractive index of the glossy skin") USUAL(1.3F, 1.8F);
-    uint32_t regions PARAMETER(parameter_unit_one, 0.0F, effect_layer_most_regions, "Shapes read after the record");
-} shader_control_merge;
-
 typedef struct shader_pointer_light {
     simd_float4 color;
     simd_float4 radii;
@@ -54,15 +38,6 @@ typedef struct shader_spotlight {
     float falloff;
     uint32_t regions;
 } shader_spotlight;
-
-typedef struct shader_selection_ants {
-    simd_float4 first;
-    simd_float4 second;
-    float phase;
-    float dash;
-    float width;
-    float range;
-} shader_selection_ants;
 
 typedef struct shader_voice_orb {
     simd_float4 color;
@@ -113,11 +88,8 @@ typedef struct shader_scan_reveal {
     float fade MEANING("Share of the progress over which the scan leaves");
 } shader_scan_reveal;
 
-static_assert(sizeof(shader_merge_region) == 80U && alignof(shader_merge_region) == 16U);
-static_assert(sizeof(shader_control_merge) == 128U && alignof(shader_control_merge) == 16U);
 static_assert(sizeof(shader_pointer_light) == 64U && alignof(shader_pointer_light) == 16U);
 static_assert(sizeof(shader_spotlight) == 64U && alignof(shader_spotlight) == 16U);
-static_assert(sizeof(shader_selection_ants) == 48U && alignof(shader_selection_ants) == 16U);
 static_assert(sizeof(shader_voice_orb) == 208U && alignof(shader_voice_orb) == 16U);
 static_assert(sizeof(shader_hold_fill) == 128U && alignof(shader_hold_fill) == 16U);
 static_assert(sizeof(shader_scan_reveal) == 80U && alignof(shader_scan_reveal) == 16U);

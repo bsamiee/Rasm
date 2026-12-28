@@ -227,6 +227,9 @@ PRESET effect_layer_line effect_layer_line_sheen = {
 PRESET effect_layer_line effect_layer_line_ring = {.wave = {.turns = {0.0F, 0.0F, 0.0F, 1.0F}, .pulse = {0.25F, 0.0F, 0.25F}}, PAINTED(1.0F)};
 PRESET effect_layer_line effect_layer_line_chromatic = {.wave = {.turns = {0.0F, 0.0F, 0.0F, 0.5F}, .offset = 0.375F, .pulse = {0.5F, 0.25F, 0.0F}, .split = 0.175F}, PAINTED(1.0F)};
 PRESET effect_layer_line effect_layer_line_dashed = {.wave = {.period = 6.0F, .drift = 1.0F, .pulse = {0.0F, 0.6F, 0.0F}}, PAINTED(0.0F)};
+PRESET effect_layer_line effect_layer_line_ants = {
+    .wave = {.turns = {0.0F, 0.0F, 0.1F, 0.0F}, .heading = {0.70710678F, 0.70710678F}, .drift = -1.0F, .pulse = {0.0F, 0.5F, 0.0F}}, .across = {0.0F, 0.0F, 1.0F, 1.0F}, PAINTED(0.0F)
+};
 PRESET effect_layer_line effect_layer_line_breathing = {.wave = {.drift = 1.0F, SWUNG}, PAINTED(0.55F), HALO};
 PRESET effect_layer_line effect_layer_line_brackets = {.wave = {EVEN}, PAINTED(0.0F), .corner = {0.2F, 4.0F}};
 PRESET effect_layer_line effect_layer_line_snap = {.wave = {.drift = 1.0F, SWUNG, .trough = 0.65F}, PAINTED(0.65F), .corner = {0.16F, 4.0F}};

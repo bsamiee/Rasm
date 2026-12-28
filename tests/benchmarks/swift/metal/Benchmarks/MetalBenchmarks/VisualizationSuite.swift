@@ -110,10 +110,13 @@ private func interfaceEffects(_ resolution: Resolution) -> KeyValuePairs<String,
     let region = { (origin: CGFloat, share: CGFloat) in
         SurfaceRegion(CGRect(x: origin * extent.width, y: origin * extent.height, width: share * extent.width, height: share * extent.height), radius: 12)
     }
-    let rim = InterfaceEffect.MergeRim(color: .white, width: 1.5)
+    let joined = LayerOutline.joined([region(0.1, 0.3), region(0.3, 0.3)], flow: 64)
+    let rim = LayerStyle.stroke(RegionLine(thickness: 1.5), color: .white)
+    var carried = LayerStyle.fill(.white)
+    carried.ink = .content(pull: 64)
     return [
-        "controlMerge": InterfaceEffect.ControlMerge(regions: [.init(region(0.1, 0.3)), .init(region(0.3, 0.3))], radius: 16, fill: .blue, rim: rim),
-        "mergedContent": InterfaceEffect.MergedContent(regions: [region(0.1, 0.3), region(0.3, 0.3)], radius: 16, rim: rim),
+        "joined": LayerBody(outline: joined, surface: nil, styles: [.fill(regions: [.blue, .red]), rim]),
+        "carried": LayerBody(outline: joined, surface: nil, styles: [carried, rim]),
         "pointerLight": InterfaceEffect.PointerLight(pointer: .init(position: center)), "scrim": Scrim(text: .white),
         "spotlight": InterfaceEffect.Spotlight(regions: [region(0.3, 0.4)]), "voiceOrb": InterfaceEffect.VoiceOrb(activity: VoiceOrbActivity(state: .speaking, level: 0.6)),
         "pixelLoupe": PixelLoupe(center: center, zoom: 8), "liquidLevel": LiquidLevel(level: 0.55), "holdFill": InterfaceEffect.HoldFill(progress: 0.6, press: center)
@@ -275,12 +278,13 @@ internal enum VisualizationSuite {
         interfaceEffects(resolution).forEach { name, effect in registerEffect("InterfaceEffect.encode", tags: ["variant": name]) { _ in effect } }
 
         let marker = Image(size: CGSize(width: 1, height: 1)) { _ in }
-        let outline = InterfaceEffect.SelectionOutline(distance: marker, range: 8)
-        let normalized = SelectionAnts.Distance.normalized(range: outline.range)
-        registerEffect(
-            "InterfaceEffect.encode", tags: ["variant": "selectionAnts"],
-            reading: { surfaces throws(RenderingError) in try normalized.mask(device: surfaces.device, width: surfaces.width, height: surfaces.height, frame: 0) }
-        ) { _ in outline }
+        let distances: KeyValuePairs<String, (picture: DistancePicture, range: CGFloat)> = ["signed": (.signed, 0), "normalized": (.normalized(range: 8), 8)]
+        distances.forEach { name, stated in
+            registerEffect(
+                "LayerBody.encode", tags: ["variant": "ants", "distance": name],
+                reading: { surfaces throws(RenderingError) in try stated.picture.mask(device: surfaces.device, width: surfaces.width, height: surfaces.height, frame: 0) }
+            ) { _ in LayerBody(outline: .shape(marker, range: stated.range), surface: nil, styles: .ants()) }
+        }
         let scan = InterfaceEffect.ScanReveal(progress: 0.5, analysis: marker)
         registerEffect(
             "InterfaceEffect.encode", tags: ["variant": "scanReveal"],
@@ -290,18 +294,6 @@ internal enum VisualizationSuite {
                 }
             }
         ) { _ in scan }
-
-        let antsDistances: KeyValuePairs<String, SelectionAnts.Distance> = ["signed": .signed, "normalized": normalized]
-        antsDistances.forEach { name, encoding in
-            registerMetalWorkload("SelectionAnts.encode", tags: ["distance": name, "resolution": resolution.label]) { () async throws(RenderingError) in
-                let surfaces = try sharedSurfaces(resolution)
-                let distances = try resolution.textures(on: surfaces.device, encoding.mask)
-                let ants = SelectionAnts()
-                return WorkloadDescriptor(label: "Viz.selectionAnts", outputTexture: surfaces.output, inputs: surfaces.natural + distances) { frame, graph throws(RenderingError) in
-                    try ants.encode(distance: distances[frame], into: surfaces.output, graph: &graph, encoding: encoding, over: surfaces.natural[frame])
-                }
-            }
-        }
 
         [false, true].forEach { pictured in
             registerMetalWorkload("VectorDeposit.drawn", tags: ["page": pictured ? "picture" : "felt", "resolution": resolution.label]) { () async throws(RenderingError) in
