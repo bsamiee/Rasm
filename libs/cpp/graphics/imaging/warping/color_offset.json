@@ -1,0 +1,6 @@
+{
+    "imaging_color_offset": {
+        "focus": { "source": "Chosen. The form, colors apart in place of a blur with green down and right of red, is that of the Spider-Verse films by Imageworks", "offsets": [-1.0, 1.0, 0.0], "direction": 0.7853982, "focus": 1.0, "limit": 0.02 },
+        "trail": { "base": "focus", "source": "Chosen. Red lags behind a moving thing by a frame of film and blue by half of one", "offsets": [1.0, 0.0, 0.5], "focus": 0.0, "trail": -0.0416667, "limit": 0.05 }
+    }
+}
