@@ -270,8 +270,17 @@ public closed record SceneMethod {
         [Description("Samples of every pixel with which a picture at rest is finished")] public uint Settled { get; init; } = 256u;
     }
 
+    [Description("What a denoiser reads beside a traced picture, seen through clear panes: the color of the surfaces as the light of a picture, and their normals from -1 to 1 as its reflected part. Both gather over the samples, 32 for a still")]
+    public sealed record Surfaces : SceneMethod;
+
     internal material_method Code
-        => this switch { Shaded => material_method.shaded, Formed => material_method.formed, Traced => material_method.traced, Denoised => material_method.denoised };
+        => this switch {
+            Shaded => material_method.shaded,
+            Formed => material_method.formed,
+            Traced => material_method.traced,
+            Denoised => material_method.denoised,
+            Surfaces => material_method.surfaces,
+        };
 }
 
 [Description("How light is followed to the camera, as for a quick picture until stated otherwise")]
