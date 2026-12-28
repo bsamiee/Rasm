@@ -21,7 +21,7 @@ extern "C" {
 #include "graphics/imaging/analysis/measurement.h"
 #include "graphics/imaging/analysis/palettes.h"
 #include "graphics/imaging/analysis/scopes.h"
-#include "graphics/imaging/analysis/statistics.h"
+#include "graphics/imaging/analysis/tones.h"
 }
 
 namespace bench::imaging {
