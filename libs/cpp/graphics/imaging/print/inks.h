@@ -376,6 +376,11 @@ static inline auto solid_darkness(const Ink_layer ink) -> float {
 
 // --- [LAMPS]
 
+struct Lamp_light {
+    float3 color MEANING("Light seen, with what the inks give off");
+    float4 emission MEANING("Light the inks give off alone, then the mean wavelength of what excites them, um");
+};
+
 struct Lamp_response {
     metal::texture2d<float, metal::access::read> table;
     metal::texture2d<float, metal::access::read> inks;
@@ -389,10 +394,12 @@ struct Lamp_response {
     }
 
     template <typename Film>
-    auto operator()(const Band_spectrum reflected, const Film film) const -> float3 {
+    auto operator()(const Band_spectrum reflected, const Film film, const bool apart) const -> Lamp_light {
         struct Emitted {
             Band_spectrum through;
             float3 color;
+            float3 emission;
+            float2 excited;
         };
 
         const auto over = [&](const uint index, const Emitted held) {
@@ -400,12 +407,21 @@ struct Lamp_response {
             const float2 laid = film(plate);
             const auto glowing = [&] {
                 const float4 light = lit(plate + 1U, held.through);
-                return Emitted{held.through * filmed(solved_ink(inks, plate), laid.x, safe_div(laid.y, laid.x)).passed, held.color + light.rgb * (light.a * laid.x)};
+                const float2 whole = apart ? laid.x * lit(count + 1U + plate, held.through).xy : float2(0.0F);
+                return Emitted{
+                    held.through * filmed(solved_ink(inks, plate), laid.x, safe_div(laid.y, laid.x)).passed,
+                    held.color + light.rgb * (light.a * laid.x),
+                    held.emission + light.rgb * whole.x,
+                    held.excited + whole
+                };
             };
             return laid.x > 0.0F ? glowing() : held;
         };
-        const auto seen = [&] { return fold(Steps<plate_limit_count>(count), Emitted{1.0F, lit(0U, reflected).rgb}, over).color; };
-        return metal::is_null_texture(table) ? reflected.color() : seen();
+        const auto seen = [&] {
+            const Emitted total = fold(Steps<plate_limit_count>(count), Emitted{1.0F, lit(0U, reflected).rgb, float3(0.0F), float2(0.0F)}, over);
+            return Lamp_light{total.color, float4(total.emission, safe_div(total.excited.y, total.excited.x))};
+        };
+        return metal::is_null_texture(table) ? Lamp_light{reflected.color(), float4(0.0F)} : seen();
     }
 };
 

@@ -80,6 +80,7 @@ struct Rip_tip {
 
 struct Sheet_face {
     float3 color;
+    float3 emitted MEANING("Part of that color its inks give off");
     float height;
     float2 slope;
     float3 specular;
@@ -97,6 +98,7 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
     const float wire = held.metal * held.held;
     return {
         metal::mix(face.color * tint, held.color.rgb, hides) * (1.0F - wire),
+        face.emitted * tint * ((1.0F - hides) * (1.0F - wire)),
         face.height + held.height * held.held,
         metal::mix(face.slope, 0.4F * face.slope + held.slope, held.held),
         metal::mix(face.specular, held.color.rgb, wire),
@@ -121,7 +123,7 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
     const Paper_rows rows{&sheet};
     const Paper_rip rip = rows.rips()[row];
     const float2 grain = bearing(process.stock.grain);
-    const float tooth = float2(process.stock.tooth.size).y;
+    const float fiber = process.stock.fiber;
     const uint field = branch(seeded(sheet.seed), 32U + row);
     const Drawn_line line{rows.points() + rip.first, metal::max(rip.count, 1U) - 1U};
     const float2 measure = line.measured();
@@ -140,12 +142,12 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
         const Line_place drawn = line.at(walked);
         const float2 pull = drawn.point + ahead * stride * drawn.heading - tip.point;
         const float2 aim = safe_normalize(pull);
-        const float2 fiber = metal::dot(aim, grain) < 0.0F ? -grain : grain;
+        const float2 toward = metal::dot(aim, grain) < 0.0F ? -grain : grain;
         const float flocs = gradient_noise(tip.point / rip.straying, branch(field, 0U));
-        const float strands = gradient_noise(tip.point / metal::max(4.0F * tooth, stride), branch(field, 1U));
+        const float strands = gradient_noise(tip.point / metal::max(4.0F * fiber, stride), branch(field, 1U));
         const float strayed = metal::saturate(metal::distance(tip.point, drawn.point) / rip.straying);
         const float caught = metal::saturate(rip.following * (1.0F + 0.5F * flocs) * (1.0F - strayed * strayed));
-        const float2 heading = safe_normalize(metal::mix(aim, fiber, caught) + 0.35F * strands * float2(-aim.y, aim.x));
+        const float2 heading = safe_normalize(metal::mix(aim, toward, caught) + 0.35F * strands * float2(-aim.y, aim.x));
         const float pace = metal::clamp(metal::length(pull) / (ahead * stride), 0.5F, 2.0F);
         const float2 moved = tip.point + stride * pace * heading;
         const float eased = closed ? metal::saturate(float(rip_table_steps - 2U - index) / closing) : 1.0F;
@@ -217,18 +219,19 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
     metal::texture2d<float, metal::access::write> specular [[texture(2)]],
     metal::texture2d<float, metal::access::write> transmission [[texture(3)]],
     metal::texture2d<float, metal::access::write> passed [[texture(4)]],
-    metal::texture2d<float, metal::access::read> form [[texture(5)]],
-    metal::texture2d<float, metal::access::read> place [[texture(6)]],
-    metal::texture2d<float, metal::access::read> stain [[texture(7)]],
-    metal::texture2d_array<float, metal::access::sample> impressions [[texture(8)]],
-    metal::texture2d_array<float, metal::access::sample> scattered [[texture(9)]],
-    metal::texture2d<float, metal::access::read> inks [[texture(10)]],
-    metal::texture2d<float, metal::access::sample> tooth_relief [[texture(11)]],
-    metal::texture2d<float, metal::access::sample> ink_relief [[texture(12)]],
-    metal::texture2d<float, metal::access::read> lamp [[texture(13)]],
-    metal::texture2d<float, metal::access::read> beneath [[texture(14)]],
-    metal::texture2d<float, metal::access::read> beneath_relief [[texture(15)]],
-    metal::texture2d<float, metal::access::sample> back [[texture(16)]],
+    metal::texture2d<float, metal::access::write> emission [[texture(5)]],
+    metal::texture2d<float, metal::access::read> form [[texture(6)]],
+    metal::texture2d<float, metal::access::read> place [[texture(7)]],
+    metal::texture2d<float, metal::access::read> stain [[texture(8)]],
+    metal::texture2d_array<float, metal::access::sample> impressions [[texture(9)]],
+    metal::texture2d_array<float, metal::access::sample> scattered [[texture(10)]],
+    metal::texture2d<float, metal::access::read> inks [[texture(11)]],
+    metal::texture2d<float, metal::access::sample> tooth_relief [[texture(12)]],
+    metal::texture2d<float, metal::access::sample> ink_relief [[texture(13)]],
+    metal::texture2d<float, metal::access::read> lamp [[texture(14)]],
+    metal::texture2d<float, metal::access::read> beneath [[texture(15)]],
+    metal::texture2d<float, metal::access::read> beneath_relief [[texture(16)]],
+    metal::texture2d<float, metal::access::sample> back [[texture(17)]],
     const device Print_process& process [[buffer(0)]],
     const device Paper_sheet& sheet [[buffer(2)]]) {
     const uint2 position = grid_position();
@@ -287,7 +290,12 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
     const float4 under = metal::is_null_texture(beneath_relief) ? float4(0.0F) : beneath_relief.read(position);
 
     const Film_variation clouds{stock.formation, stock.formation_size, stock.formation_size, 0.0F};
-    const float mass = metal::max(1.0F + stock.formation * varied(clouds, point, texel, branch(field, 13U)), 0.0F) * metal::abs(origin.w);
+    const auto molded = [&] {
+        const auto wires = with<&Paper_stock::tooth>(stock, with<&paper_tooth::height>(stock.tooth, 0.0F));
+        return tooth_of(wires, tooth_relief, point, texel, 0U).seen.value / caliper(stock);
+    };
+    const float thickened = stock.tooth.mark > 0.0F ? molded() : 0.0F;
+    const float mass = metal::max(1.0F + stock.formation * varied(clouds, point, texel, branch(field, 13U)) + thickened, 0.0F) * metal::abs(origin.w);
     const Band_spectrum aged = Band_spectrum::reflecting(float3(sheet.age.color)).mapped([](const float4 seen) { return kubelka_munk_ratio(seen); });
     const Paper_body dry = sheet_body(stock).stained(aged, dose.x).stained(Band_spectrum::reflecting(tar_absorption), dose.y).stained(Band_spectrum::reflecting(char_absorption), dose.z).thinned(mass);
     constexpr float cellulose_index = 1.53F;
@@ -307,13 +315,16 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
 
     const Print_face face = print_face(process, inks, look);
     const Lamp_response seen{lamp, inks, metal::min(process.count, uint(plate_limit_count))};
-    const float3 color =
-        seen(printed_reflectance(body.reflected(ground) * (front ? Band_spectrum(1.0F) : twice), face.light), [&](const uint plate) { return looked(impressions, plate / 4U)[plate % 4U]; });
+    const Lamp_light light = seen(
+        printed_reflectance(body.reflected(ground) * (front ? Band_spectrum(1.0F) : twice), face.light),
+        [&](const uint plate) { return looked(impressions, plate / 4U)[plate % 4U]; },
+        !metal::is_null_texture(emission));
     const Band_spectrum once = face.light.passed.mapped([](const float4 returned) { return metal::sqrt(metal::saturate(returned)); });
     const float binder = dielectric_fresnel(1.0F, print_binder_index);
     const float caliper_here = caliper(stock) * metal::abs(origin.w);
     const Sheet_face bare_face{
-        color * (1.0F - face.mirrored),
+        light.color * (1.0F - face.mirrored),
+        light.emission.rgb * (1.0F - face.mirrored),
         shape.x + metal::dot(raised_at(float2(0.0F)), fine) + pressed * tooth.value + caliper_here + sheet.contact * under.x,
         shape.yz + float2(metal::dot(across, fine), metal::dot(down, fine)) + pressed * tooth.slope + sheet.contact * under.yz,
         binder * (1.0F - face.mirrored) + face.facing,
@@ -326,6 +337,7 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
     const float share = safe_div(shape.w, whole);
     const Sheet_face laid{
         metal::mix(below.rgb, bare_face.color, share),
+        bare_face.emitted * share,
         metal::mix(under.x, bare_face.height, share),
         metal::mix(under.yz, bare_face.slope, share),
         metal::mix(float3(binder), bare_face.specular, share),
@@ -344,6 +356,7 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
     write_bound(specular, float4(finished.specular, finished.roughness), position);
     write_bound(transmission, float4(finished.transmitted, finished.mirrored), position);
     write_bound(passed, float4(once.color(), 1.0F), position);
+    write_bound(emission, float4(finished.emitted, light.emission.a), position);
 }
 
 // --- [LIGHT]

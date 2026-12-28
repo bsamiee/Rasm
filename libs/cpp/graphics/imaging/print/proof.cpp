@@ -167,7 +167,8 @@ auto creased(const Shop& shop) -> std::expected<void, scheduling_refusal> {
         within("wave_count", shop.sheet.wave_count, 0.0, double{paper_limit_waves}),
         within("mark_count", shop.sheet.mark_count, 0.0, double{paper_limit_marks}),
         within("sheet.size", std::min(shop.sheet.size.x, shop.sheet.size.y), least_normal, greatest_finite),
-        within("process.stock.density", shop.process.stock.density, least_normal, greatest_finite))
+        within("process.stock.density", shop.process.stock.density, least_normal, greatest_finite),
+        within("process.stock.fiber", shop.process.stock.fiber, least_normal, greatest_finite))
         .and_then(drawn);
 }
 
@@ -308,7 +309,8 @@ auto shadow_margin(const Shop& shop, const scheduling_request& request) -> Margi
     constexpr float lowest = 0.02F;
     constexpr std::uint64_t handed = (std::uint64_t{2} << std::to_underlying(print_role_transmission)) - (std::uint64_t{1} << std::to_underlying(print_role_beneath))
                                      | std::uint64_t{1} << std::to_underlying(print_role_passed)
-                                     | std::uint64_t{1} << std::to_underlying(print_role_back);
+                                     | std::uint64_t{1} << std::to_underlying(print_role_back)
+                                     | std::uint64_t{1} << std::to_underlying(print_role_emission);
     const auto& toward = shop.sheet.light.toward;
     const float level = std::hypot(toward.x, toward.y);
     const float cast = highest(shop) * level / std::max(toward.z, lowest * std::hypot(level, toward.z));
@@ -510,13 +512,14 @@ auto surfaced(Plan& plan, const Shop& shop, const scheduling_resource& image, co
         as_role(print_role_surface, plane(scheduling_format_rgba32_float, image.extent[0], image.extent[1])),
         as_role(print_role_specular, image),
         as_role(print_role_transmission, image),
-        plan.wants(print_role_passed) ? as_role(print_role_passed, image) : scheduling_resource{}
+        plan.wants(print_role_passed) ? as_role(print_role_passed, image) : scheduling_resource{},
+        plan.wants(print_role_emission) ? as_role(print_role_emission, image) : scheduling_resource{}
     };
     auto surface = plan.run({.function = "imaging_sheet_surface", .weight = static_cast<float>(shop.process.count)},
         planes,
         {.resources = {form[0], form[1], form[2], inked.impressions, spread, inked.inks, inked.tooth, inked.relief, inked.lamp, beneath, beneath_relief, plan.supplied(print_role_back, image)},
             .records = {shop.job(), Record{}, sheet_record(shop)}});
-    surface.pop_back();
+    surface.resize(std::to_underlying(print_role_transmission) - std::to_underlying(print_role_reflectance) + 1U);
     return surface;
 }
 
@@ -558,7 +561,7 @@ auto printed(const Shop& shop, const scheduling_request& request) -> Plan {
     const auto relief = plan.run(
         {.function = "imaging_print_relief"}, as_role(print_role_relief, plane(scheduling_format_r32_float, shown.extent[0], shown.extent[1])), {.resources = {impressions}, .records = {shop.job()}});
     const auto lamp = plan.run(
-        {.function = "imaging_lamp_table"}, plane(scheduling_format_rgba32_float, metal_spectral_bands, shop.process.count + 1U), {.records = {solved_job(shop), Record{}, Record{proof.lamp}}});
+        {.function = "imaging_lamp_table"}, plane(scheduling_format_rgba32_float, metal_spectral_bands, (2U * shop.process.count) + 1U), {.records = {solved_job(shop), Record{}, Record{proof.lamp}}});
     light_sheet(plan, shop, surfaced(plan, shop, image, {.films = films, .impressions = impressions, .relief = relief, .inks = inks, .tooth = tooth, .lamp = lamp}));
     std::ranges::for_each(listed(proof.setter, 1UZ), [&](const Plate_setter& setter) { expose_bits(plan, shop, setter, tones, thresholds, bends, rows); });
     chart_overprints(plan, shop, inks);

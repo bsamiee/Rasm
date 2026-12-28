@@ -58,6 +58,9 @@ typedef enum __attribute__((enum_extensibility(closed))) print_role : uint32_t {
     print_role_normals MEANING("Normal map that leads where neither says anything. The picture leads where none of these does"),
     print_role_outlines MEANING("Red on the near side of an outline and green on its far side, as the outlines kernels write them, and both on a drawn line. No row of a screen passes"),
     print_role_motion MEANING("Motion that carries the rows of the frame before"),
+    print_role_emission
+    MEANING("Light its fluorescent inks give off under the lamp, which print_role_reflectance holds too, then the mean wavelength of what excites them, um. A renderer with lamps of "
+            "its own takes it off that color and adds it by their light at that wavelength"),
     print_role_rows MEANING("Rows of the first solved field, kept from frame to frame. Each of the eight takes two roles, its rows and then their waves")
 } print_role;
 
@@ -110,7 +113,8 @@ typedef enum __attribute__((enum_extensibility(closed))) Imaging_scan_role : uin
 typedef enum __attribute__((enum_extensibility(closed))) Imaging_copy_role : uint32_t {
     imaging_copy_role_original MEANING("Picture on the glass as reflectance with coverage in alpha, linear and premultiplied"),
     imaging_copy_role_charge MEANING("Darkness the drum holds before toner, of the last copy"),
-    imaging_copy_role_picture MEANING("The last copy as reflectance, linear")
+    imaging_copy_role_picture MEANING("The last copy as reflectance, linear"),
+    imaging_copy_role_toner MEANING("Toner of the last copy as print_role_impressions holds one plate, so the plan of a print goes on from it and the copy can be folded, torn and wetted")
 } Imaging_copy_role;
 
 typedef struct Imaging_copy_run {

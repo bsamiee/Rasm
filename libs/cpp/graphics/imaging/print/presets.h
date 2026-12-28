@@ -73,7 +73,7 @@ PRESET Paper_waves Whole_sheet_burned_waves[] = {{.height = 0.0005F, .width = 0.
 PRESET Paper_sheet Paper_sheet_aged = {
     .size = {0.21F, 0.297F},
     .contact = 1.0F,
-    .age = {.color = {0.93F, 0.8F, 0.5F}, .yellowing = 0.9F, .edge = 1.6F, .edge_reach = 0.012F},
+    .age = {.color = {0.93F, 0.8F, 0.5F}, .yellowing = 0.9F, .edge = 1.6F, .edge_reach = 0.012F, .crease = 7.5F, .grime = 0.1F},
     .light = {.toward = {-0.7F, -0.6F, 1.0F}, .ambient = 0.5F, .spread = 0.05F}
 };
 
@@ -94,6 +94,8 @@ PRESET Paper_waves Whole_sheet_pasted_waves[] = {{.height = 0.0001F, .width = 0.
 
 PRESET Paper_marks Whole_sheet_pasted_marks[] = {
     {.scattered = {.shape = mark_shape_lap, .spacing = 0.22F, .size = 0.2F, .size_spread = 0.3F, .width = 0.008F, .curl = 0.48F, .angle = -1.1F, .angle_spread = 0.2F}, .height = 0.00035F},
+    {.scattered = {.shape = mark_shape_lap, .spacing = 0.4F, .size = 0.2F, .size_spread = 0.3F, .width = 0.008F, .curl = 0.2F, .fork = 0.48F, .angle = -1.1F, .angle_spread = 0.2F, .seed = 1U},
+        .height = 0.00035F},
     {.scattered = {.shape = mark_shape_line, .spacing = 0.055F, .size = 0.032F, .size_spread = 0.3F, .width = 0.0006F, .curl = 0.48F, .fork = 0.31F, .angle = -1.1F, .angle_spread = 0.2F},
         .height = 0.00025F}
 };
@@ -108,6 +110,8 @@ PRESET Paper_marks Whole_sheet_freshly_pasted_marks[] = {
     {.scattered = {.shape = mark_shape_spot, .spacing = 0.1F, .size = 0.16F, .size_spread = 0.4F, .roughness = 0.2F}, .water = 1.0F},
     {.scattered = {.shape = mark_shape_spot, .spacing = 0.012F, .size = 0.0012F, .size_spread = 0.4F, .roughness = 0.2F}, .water = -1.0F},
     {.scattered = {.shape = mark_shape_lap, .spacing = 0.22F, .size = 0.2F, .size_spread = 0.3F, .width = 0.008F, .curl = 0.48F, .angle = -1.1F, .angle_spread = 0.2F}, .height = 0.00035F},
+    {.scattered = {.shape = mark_shape_lap, .spacing = 0.4F, .size = 0.2F, .size_spread = 0.3F, .width = 0.008F, .curl = 0.2F, .fork = 0.48F, .angle = -1.1F, .angle_spread = 0.2F, .seed = 1U},
+        .height = 0.00035F},
     {.scattered = {.shape = mark_shape_line, .spacing = 0.055F, .size = 0.032F, .size_spread = 0.3F, .width = 0.0006F, .curl = 0.48F, .fork = 0.31F, .angle = -1.1F, .angle_spread = 0.2F},
         .height = 0.00025F}
 };
@@ -171,11 +175,12 @@ PRESET Imaging_scan Imaging_scan_flatbed = {
     .drag_length = 0.05F,
     .streaks = 0.006F,
     .streak_width = 0.004F,
+    .fringe = {2e-06F, 6.5e-06F},
     .white = 1.0F,
     .wipes = {.amount = 0.004F, .width = 0.002F, .length = 0.06F, .angle = 0.4F},
     .debris = {
         .color = {0.22F, 0.2F, 0.18F},
-        .dust = {.shape = mark_shape_spot, .spacing = 0.014F, .clear = 0.5F, .burst = 0.04F, .size = 4.2e-05F, .size_spread = 0.5F, .roughness = 0.24F},
+        .dust = {.shape = mark_shape_spot, .spacing = 0.012F, .clear = 0.3F, .burst = 0.04F, .size = 2.4e-05F, .size_spread = 0.9F, .roughness = 0.24F},
         .hairs = {
             .shape = mark_shape_line,
             .spacing = 0.18F,
@@ -206,11 +211,12 @@ PRESET Imaging_scan Imaging_scan_book = {
     .drag_length = 0.05F,
     .streaks = 0.01F,
     .streak_width = 0.004F,
+    .fringe = {2e-06F, 6.5e-06F},
     .white = 0.92F,
     .wipes = {.amount = 0.0F, .width = 0.002F, .length = 0.06F, .angle = 0.4F},
     .debris = {
         .color = {0.22F, 0.2F, 0.18F},
-        .dust = {.shape = mark_shape_spot, .spacing = 0.011F, .clear = 0.5F, .burst = 0.04F, .size = 4.9e-05F, .size_spread = 0.5F, .roughness = 0.24F},
+        .dust = {.shape = mark_shape_spot, .spacing = 0.0094F, .clear = 0.3F, .burst = 0.04F, .size = 2.8e-05F, .size_spread = 0.9F, .roughness = 0.24F},
         .hairs = {
             .shape = mark_shape_line,
             .spacing = 0.155F,
@@ -242,12 +248,13 @@ PRESET Imaging_scan Imaging_scan_dragged = {
     .streak_width = 0.006F,
     .banding = 0.05F,
     .split = 0.0002F,
+    .fringe = {2e-06F, 6.5e-06F},
     .black = 0.01F,
     .white = 0.95F,
     .wipes = {.amount = 0.008F, .width = 0.0025F, .length = 0.08F, .angle = 1.2F},
     .debris = {
         .color = {0.22F, 0.2F, 0.18F},
-        .dust = {.shape = mark_shape_spot, .spacing = 0.006F, .clear = 0.5F, .burst = 0.04F, .size = 5.6e-05F, .size_spread = 0.5F, .roughness = 0.24F},
+        .dust = {.shape = mark_shape_spot, .spacing = 0.0051F, .clear = 0.3F, .burst = 0.04F, .size = 3.2e-05F, .size_spread = 0.9F, .roughness = 0.24F},
         .hairs = {
             .shape = mark_shape_line,
             .spacing = 0.082F,
@@ -263,6 +270,39 @@ PRESET Imaging_scan Imaging_scan_dragged = {
     }
 };
 
+PRESET Imaging_scan Imaging_scan_dirty = {
+    .lid = {0.78F, 0.78F, 0.76F},
+    .skew = 0.006F,
+    .gutter_reach = 0.03F,
+    .lamp = 0.012F,
+    .lamp_lean = 0.7F,
+    .lamp_return = 0.55F,
+    .lift = 0.0025F,
+    .shadow = 0.7F,
+    .drag_length = 0.05F,
+    .streaks = 0.006F,
+    .streak_width = 0.004F,
+    .fringe = {2e-06F, 6.5e-06F},
+    .white = 1.0F,
+    .wipes = {.amount = 0.004F, .width = 0.002F, .length = 0.06F, .angle = 0.4F},
+    .debris = {
+        .color = {0.22F, 0.2F, 0.18F},
+        .dust = {.shape = mark_shape_spot, .spacing = 0.0014F, .clear = 0.3F, .burst = 0.04F, .size = 2.4e-05F, .size_spread = 0.9F, .roughness = 0.24F},
+        .hairs =
+            {.shape = mark_shape_line,
+                .spacing = 0.18F,
+                .clear = 0.5F,
+                .burst = 0.04F,
+                .size = 0.0015F,
+                .size_spread = 0.35F,
+                .width = 6e-05F,
+                .curl = 3.0F,
+                .angle_spread = 3.1415927F,
+                .variation = 1.0F},
+        .flakes = {.shape = mark_shape_spot, .spacing = 0.07F, .size = 0.0012F, .size_spread = 0.5F, .roughness = 0.35F}
+    }
+};
+
 PRESET Imaging_scan Imaging_scan_open_lid = {
     .lid = {0.0F, 0.0F, 0.0F},
     .skew = 0.006F,
@@ -275,12 +315,13 @@ PRESET Imaging_scan Imaging_scan_open_lid = {
     .drag_length = 0.05F,
     .streaks = 0.006F,
     .streak_width = 0.004F,
+    .fringe = {2e-06F, 6.5e-06F},
     .veil = {0.009F, 0.0095F, 0.0065F},
     .white = 1.0F,
     .wipes = {.amount = 0.004F, .width = 0.002F, .length = 0.06F, .angle = 0.4F},
     .debris = {
         .color = {0.22F, 0.2F, 0.18F},
-        .dust = {.shape = mark_shape_spot, .spacing = 0.014F, .clear = 0.5F, .burst = 0.04F, .size = 4.2e-05F, .size_spread = 0.5F, .roughness = 0.24F},
+        .dust = {.shape = mark_shape_spot, .spacing = 0.012F, .clear = 0.3F, .burst = 0.04F, .size = 2.4e-05F, .size_spread = 0.9F, .roughness = 0.24F},
         .hairs = {
             .shape = mark_shape_line,
             .spacing = 0.18F,
@@ -346,7 +387,7 @@ PRESET Photocopier Photocopier_office = {
     .enlargement = 1.0F,
     .skew_spread = 0.001F,
     .shift_spread = 0.0003F,
-    .glass = {.color = {0.3F, 0.3F, 0.3F}, .dust = {.shape = mark_shape_spot, .spacing = 0.032F, .clear = 0.5F, .burst = 0.05F, .size = 5.6e-05F, .size_spread = 0.5F, .roughness = 0.24F}}
+    .glass = {.color = {0.3F, 0.3F, 0.3F}, .dust = {.shape = mark_shape_spot, .spacing = 0.027F, .clear = 0.3F, .burst = 0.05F, .size = 3.2e-05F, .size_spread = 0.9F, .roughness = 0.24F}}
 };
 
 PRESET Photocopier Photocopier_worn = {
@@ -372,7 +413,7 @@ PRESET Photocopier Photocopier_worn = {
     .lid_reach = 0.006F,
     .glass = {
         .color = {0.2F, 0.2F, 0.2F},
-        .dust = {.shape = mark_shape_spot, .spacing = 0.011F, .clear = 0.5F, .burst = 0.05F, .size = 7.7e-05F, .size_spread = 0.5F, .roughness = 0.24F},
+        .dust = {.shape = mark_shape_spot, .spacing = 0.0094F, .clear = 0.3F, .burst = 0.05F, .size = 4.4e-05F, .size_spread = 0.9F, .roughness = 0.24F},
         .hairs = {
             .shape = mark_shape_line,
             .spacing = 0.17F,

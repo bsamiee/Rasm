@@ -13,7 +13,7 @@ public import ShadingLayout
     }
 
     @MemberwiseInit(.public) public struct Sheet: Sendable {
-        public var paper: Paper_sheet = .flat
+        public var paper: Paper_sheet = unsafe Whole_sheet.flat.paper
         public var folds: [Sheet_crease] = []
         public var curls: [Paper_curl] = []
         public var rips: [Paper_rip] = []
@@ -73,12 +73,16 @@ public import ShadingLayout
 
     // --- [PLANS]
 
-    public func plan(of picture: (any MTLTexture)? = nil, reading held: [print_role: any MTLTexture] = [:], writing planes: [print_role: any MTLTexture], window: SIMD2<Int>? = nil, on stream: Pass.Plan.Stream? = nil) -> Pass.Plan {
+    public func plan(
+        of picture: (any MTLTexture)? = nil, reading held: [print_role: any MTLTexture] = [:], writing planes: [print_role: any MTLTexture], window: SIMD2<Int>? = nil,
+        on stream: Pass.Plan.Stream? = nil
+    ) -> Pass.Plan {
         let reading = held.merging([picture].compactMap(\.self).map { (.picture, $0) }) { stated, _ in stated }
         let drawn = [print_role.picture, .separations, .artwork, .form, .bends].lazy.compactMap { role in reading[role] ?? planes[role] }.first
         let shown = planes.first { role, _ in role.rawValue >= print_role.bare_sheet.rawValue && role != .inks }?.value ?? drawn
-        return Pass.Plan(size: window ?? SIMD2(shown?.width ?? 1, shown?.height ?? 1), reading: reading.mapValues { .texture($0) }, writing: planes.mapValues { .texture($0) }, stream: stream, library: .imaging) {
-            [self] request, storage, size, refusal in
+        return Pass.Plan(
+            size: window ?? SIMD2(shown?.width ?? 1, shown?.height ?? 1), reading: reading.mapValues { .texture($0) }, writing: planes.mapValues { .texture($0) }, stream: stream, library: .imaging
+        ) { [self] request, storage, size, refusal in
             let arena = RecordArena()
             let proof = unsafe Print_proof(
                 process: process, plates: .init(first: arena.list(plates.map(\.record)), count: UInt32(clamping: plates.count), offset: 0), columns: UInt32(clamping: drawn?.width ?? 1),
@@ -102,25 +106,34 @@ public import ShadingLayout
 // --- [PRESSES]
 
 extension ImagePrint {
-    public init(_ process: Print_process, plates rows: some BitwiseCopyable, on sheet: Sheet = Sheet()) {
-        let plates = withUnsafeBytes(of: rows) { bytes in unsafe Array(bytes.bindMemory(to: Print_plate.self)) }
-        self.init(process: process, plates: plates.enumerated().map { index, record in Plate(name: "\(index + 1)", record: record) }, sheet: sheet)
+    public init(_ press: Print_proof, inks: [Print_ink] = [], on stock: Paper_stock? = nil) {
+        let own = unsafe listed(press.plates.first, press.plates.count)
+        let inked =
+            own.isEmpty
+            ? []
+            : inks.enumerated().map { index, ink in
+                var plate = own[index % own.count]
+                (plate.ink, plate.neutral) = (ink, 0)
+                return plate
+            }
+        var process = unsafe press.process
+        process.stock = stock ?? process.stock
+        self.init(
+            process: process, plates: (inks.isEmpty ? own : inked).enumerated().map { index, record in Plate(name: "\(index + 1)", record: record) }, sheet: unsafe Sheet(press.sheet),
+            lamp: unsafe press.lamp, head: unsafe press.head.marks.resolution.x > 0 ? press.head : nil)
     }
-
-    public static let offset = Self(.offset, plates: Print_plate.offset)
-    public static let newsprint = Self(.newsprint, plates: Print_plate.newsprint)
-    public static let risograph = Self(.risograph, plates: Print_plate.risograph)
-    public static let screenPrint = Self(.screenPrint, plates: Print_plate.screenPrint)
-    public static let letterpress = Self(.letterpress, plates: Print_plate.letterpress)
-    public static let engraving = Self(.engraving, plates: Print_plate.engraving)
-    public static let mezzotint = Self(.mezzotint, plates: Print_plate.mezzotint)
-    public static let linocut = Self(.linocut, plates: Print_plate.linocut)
-    public static let woodblock = Self(.woodblock, plates: Print_plate.woodblock)
-    public static let thermal = Self(.thermal, plates: Print_plate.thermal)
-    public static let photocopy = Self(.photocopy, plates: Print_plate.photocopy)
-    public static let dotMatrix = Self(.dotMatrix, plates: Print_plate.dotMatrix)
-    public static let screenPrintOnDark = Self(.screenPrintOnDark, plates: Print_plate.screenPrintOnDark)
 }
+
+extension ImagePrint.Sheet {
+    public init(_ sheet: Whole_sheet) {
+        self = unsafe Self(
+            paper: sheet.paper, folds: listed(sheet.folds.first, sheet.folds.count), curls: listed(sheet.curls.first, sheet.curls.count), rips: listed(sheet.rips.first, sheet.rips.count),
+            points: listed(sheet.points.first, sheet.points.count), fasteners: listed(sheet.fasteners.first, sheet.fasteners.count), waves: listed(sheet.waves.first, sheet.waves.count),
+            marks: listed(sheet.marks.first, sheet.marks.count))
+    }
+}
+
+@unsafe private func listed<Row>(_ first: UnsafePointer<Row>?, _ count: UInt32) -> [Row] { unsafe Array(UnsafeBufferPointer(start: first, count: first == nil ? 0 : Int(count))) }
 
 // --- [CAPTURES]
 
@@ -144,10 +157,10 @@ extension Imaging_page_photograph {
 }
 
 extension Photocopier {
-    public func plan(of original: any MTLTexture, copies: Int = 1, into picture: any MTLTexture) -> Pass.Plan {
+    public func plan(of original: any MTLTexture, copies: Int = 1, into picture: (any MTLTexture)? = nil, toner: (any MTLTexture)? = nil) -> Pass.Plan {
+        let made: [Imaging_copy_role: (any MTLTexture)?] = [.imaging_copy_role_picture: picture, .imaging_copy_role_toner: toner]
         let run = Imaging_copy_run(machine: self, copies: UInt32(clamping: copies), columns: UInt32(clamping: original.width), rows: UInt32(clamping: original.height))
-        return Pass.Plan(
-            imaging_copy_plan, run, reading: [Imaging_copy_role.imaging_copy_role_original: .texture(original)], writing: [.imaging_copy_role_picture: .texture(picture)], library: .imaging)
+        return Pass.Plan(imaging_copy_plan, run, reading: [.imaging_copy_role_original: .texture(original)], writing: made.compactMapValues(\.self).mapValues { .texture($0) }, library: .imaging)
     }
 }
 

@@ -22,9 +22,11 @@ private let engravings = [
 ]
 
 private let sheets = [
-    EffectCase(PrintedSheet(print: .risograph), ["press": "risograph"], answer: changes(light: 0.3...3, detail: 0.3...12, touched: 0.95...1, balance: nil)),
+    EffectCase(PrintedSheet(print: unsafe ImagePrint(.risograph)), ["press": "risograph"], answer: changes(light: 0.3...3, detail: 0.3...12, touched: 0.95...1, balance: nil)),
     EffectCase(PrintedSheet(copier: .office, copies: 2), ["press": "copier"], answer: changes(light: 0.2...4, detail: 0.05...12, touched: 0.95...1, balance: nil)),
-    EffectCase(PrintedSheet(print: .newsprint, capture: .scan(.flatbed)), ["press": "newsprint", "capture": "scan"], answer: changes(light: 0.3...3, detail: 0.1...12, touched: 0.95...1, balance: nil))
+    EffectCase(
+        PrintedSheet(print: unsafe ImagePrint(.newsprint), capture: .scan(.flatbed)), ["press": "newsprint", "capture": "scan"],
+        answer: changes(light: 0.3...3, detail: 0.1...12, touched: 0.95...1, balance: nil))
 ]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -33,7 +35,7 @@ internal func registerPrint() {
     registerEffects(engravings + sheets)
     registerMetalWorkload(encodeName(HalftonePrint.self), tags: ["press": "newsprint"]) { resolution async throws(RenderingError) in
         let surfaces = try sharedSurfaces(resolution)
-        let print = HalftonePrint(screens: try await ImagePrint.newsprint.screens(using: Renderer.shared(for: surfaces.device)))
+        let print = HalftonePrint(screens: try await unsafe ImagePrint(.newsprint).screens(using: Renderer.shared(for: surfaces.device)))
         let (session, frame) = (ComputeEffectSession(device: surfaces.device), EffectFrame(covering: surfaces.output))
         return Workload(from: surfaces.natural, into: surfaces.output, answer: changes(light: 0.3...3, detail: 0.3...12, touched: 0.95...1, balance: nil)) { source, _, graph throws(RenderingError) in
             try print.encode(EffectTextures(source: source, destination: surfaces.output, session: session), in: frame, into: &graph)

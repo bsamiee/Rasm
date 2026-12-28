@@ -158,7 +158,6 @@ typedef struct SUBJECT(tone) Print_process {
     metal_seed_parameters press MEANING("Draw of clouds, streaks, starvation, washes and drops");
     Print_separation separation;
     Paper_stock stock;
-    uint32_t reserved;
 } Print_process;
 
 typedef enum __attribute__((enum_extensibility(closed))) Separation_table {
@@ -179,7 +178,7 @@ static_assert(sizeof(Print_press) == 228U && alignof(Print_press) == 4U && __bui
 static_assert(sizeof(Print_plate) == sizeof(Print_ink) + sizeof(Print_screen) + sizeof(Print_press) + 52U && alignof(Print_plate) == 4U);
 static_assert(sizeof(Plate_curve) == 12U && sizeof(Plate_marks) == 24U && sizeof(Plate_setter) == 52U && __builtin_offsetof(Plate_setter, marks) == 28U);
 static_assert(sizeof(Print_separation) == 20U && alignof(Print_separation) == 4U);
-static_assert(sizeof(Print_process) % 16U == 0U && sizeof(Print_process) == 56U + 4U * sizeof(metal_seed_parameters) + sizeof(Paper_stock));
+static_assert(sizeof(Print_process) % 16U == 0U && sizeof(Print_process) == 52U + 4U * sizeof(metal_seed_parameters) + sizeof(Paper_stock));
 static_assert(sizeof(Halftone) == 32U + sizeof(Print_process) && alignof(Halftone) == 8U && sizeof(Halftone) % 16U == 0U && __builtin_offsetof(Halftone, process) == 32U);
 
 #ifdef __METAL_VERSION__
@@ -275,6 +274,7 @@ PRESET Print_process print_process_offset = {
         .scattering = 70.0F,
         .spread = 4e-5F,
         .tooth = {.height = 1e-6F, .size = {0.00018F, 6e-5F}, .crossings = 3U},
+        .fiber = 6e-5F,
         .formation = 0.004F,
         .formation_size = 0.003F,
         .roughness = 0.35F,
@@ -322,7 +322,8 @@ PRESET Print_process print_process_newsprint = {
         .density = 667.0F,
         .scattering = 54.0F,
         .spread = 0.0001F,
-        .tooth = {.height = 6e-6F, .size = {0.00033F, 0.00011F}, .crossings = 3U},
+        .tooth = {.height = 3.6e-6F, .size = {0.0005F, 0.0005F}, .detail = 5.0F, .roughness = 0.71F, .seed = 1U},
+        .fiber = 0.00011F,
         .formation = 0.035F,
         .formation_size = 0.0012F,
         .roughness = 0.95F,
@@ -370,7 +371,8 @@ PRESET Print_process print_process_risograph = {
         .density = 755.0F,
         .scattering = 67.0F,
         .spread = 8e-5F,
-        .tooth = {.height = 8e-6F, .size = {0.00039F, 0.00013F}, .crossings = 3U},
+        .tooth = {.height = 4.8e-6F, .size = {0.00047F, 0.00047F}, .detail = 5.0F, .roughness = 0.71F},
+        .fiber = 0.00013F,
         .formation = 0.02F,
         .formation_size = 0.002F,
         .roughness = 0.95F,
@@ -421,6 +423,7 @@ PRESET Print_process print_process_screen_print = {
         .scattering = 45.0F,
         .spread = 7e-5F,
         .tooth = {.height = 9e-6F, .size = {0.00048F, 0.00016F}, .crossings = 3U},
+        .fiber = 0.00016F,
         .formation = 0.012F,
         .formation_size = 0.003F,
         .roughness = 0.9F,
@@ -465,6 +468,7 @@ PRESET Print_process print_process_letterpress = {
         .scattering = 40.0F,
         .spread = 9e-5F,
         .tooth = {.height = 1.6e-5F, .size = {0.00072F, 0.00024F}, .crossings = 3U},
+        .fiber = 0.00024F,
         .formation = 0.015F,
         .formation_size = 0.004F,
         .roughness = 0.95F,
@@ -502,6 +506,7 @@ PRESET Print_process print_process_engraving = {
         .scattering = 40.0F,
         .spread = 8.0e-5F,
         .tooth = {.height = 8.0e-6F, .size = {0.00048F, 1.6e-4F}, .crossings = 3U},
+        .fiber = 1.6e-4F,
         .formation = 0.02F,
         .formation_size = 3.0e-3F,
         .roughness = 0.95F,
@@ -532,6 +537,7 @@ PRESET Print_process print_process_mezzotint = {
         .scattering = 40.0F,
         .spread = 1.0e-4F,
         .tooth = {.height = 1.0e-5F, .size = {0.0006F, 2.0e-4F}, .crossings = 3U},
+        .fiber = 2.0e-4F,
         .formation = 0.02F,
         .formation_size = 3.0e-3F,
         .roughness = 0.95F,
@@ -574,7 +580,8 @@ PRESET Print_process print_process_linocut = {
         .density = 600.0F,
         .scattering = 40.0F,
         .spread = 9e-5F,
-        .tooth = {.height = 1.8e-5F, .size = {0.00078F, 0.00026F}, .crossings = 3U},
+        .tooth = {.height = 5.6e-6F, .size = {0.0008F, 0.0008F}, .detail = 5.0F, .roughness = 0.71F, .laid = 0.0011F, .chain = 0.027F, .mark = 2e-5F, .seed = 3U},
+        .fiber = 0.00026F,
         .formation = 0.03F,
         .formation_size = 0.003F,
         .roughness = 0.95F,
@@ -620,7 +627,8 @@ PRESET Print_process print_process_woodblock = {
         .density = 380.0F,
         .scattering = 30.0F,
         .spread = 0.00013F,
-        .tooth = {.height = 1.4e-5F, .size = {0.0009F, 0.0003F}, .crossings = 3U},
+        .tooth = {.height = 1.4e-5F, .size = {0.0009F, 0.0003F}, .crossings = 3U, .detail = 5.0F, .roughness = 0.71F, .laid = 0.0011F, .chain = 0.027F, .mark = 1e-5F, .seed = 3U},
+        .fiber = 0.0003F,
         .formation = 0.05F,
         .formation_size = 0.0025F,
         .roughness = 1.0F,
@@ -661,6 +669,7 @@ PRESET Print_process print_process_thermal = {
         .scattering = 70.0F,
         .spread = 5e-5F,
         .tooth = {.height = 2e-6F, .size = {0.00024F, 8e-5F}, .crossings = 3U},
+        .fiber = 8e-5F,
         .formation = 0.012F,
         .formation_size = 0.002F,
         .roughness = 0.4F,
@@ -688,7 +697,8 @@ PRESET Print_process print_process_photocopy = {
         .density = 755.0F,
         .scattering = 67.0F,
         .spread = 7e-5F,
-        .tooth = {.height = 5e-6F, .size = {0.00033F, 0.00011F}, .crossings = 3U},
+        .tooth = {.height = 3e-6F, .size = {0.0004F, 0.0004F}, .detail = 5.0F, .roughness = 0.71F},
+        .fiber = 0.00011F,
         .formation = 0.02F,
         .formation_size = 0.0025F,
         .roughness = 0.9F,
@@ -727,7 +737,8 @@ PRESET Print_process print_process_dot_matrix = {
         .density = 750.0F,
         .scattering = 60.0F,
         .spread = 8e-5F,
-        .tooth = {.height = 6e-6F, .size = {0.00036F, 0.00012F}, .crossings = 3U},
+        .tooth = {.height = 3.6e-6F, .size = {0.00044F, 0.00044F}, .detail = 5.0F, .roughness = 0.71F},
+        .fiber = 0.00012F,
         .formation = 0.03F,
         .formation_size = 0.0025F,
         .roughness = 0.95F,
@@ -761,6 +772,7 @@ PRESET Print_process print_process_screen_print_on_dark = {
         .scattering = 45.0F,
         .spread = 7e-5F,
         .tooth = {.height = 9e-6F, .size = {0.00048F, 0.00016F}, .crossings = 3U},
+        .fiber = 0.00016F,
         .formation = 0.012F,
         .formation_size = 0.003F,
         .roughness = 0.9F,

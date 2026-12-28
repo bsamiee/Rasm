@@ -1,6 +1,7 @@
 #include "copying.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -113,6 +114,7 @@ auto planned(const Imaging_copy_run& run, const scheduling_request& request) -> 
             Plan plan{request, imaging_copy_role_picture};
             const auto original = plan.supplied(imaging_copy_role_original, plane(scheduling_format_any, columns, rows));
             const auto charged = plan.picture(scheduling_format_r16_float);
+            const scheduling_resource toner{.kind = scheduling_resource_kind_planes, .format = scheduling_format_rgba16_float, .extent = {request.width, request.height, 2U}};
             const float widest = std::max({machine.blur, machine.starvation > 0.0F ? machine.starvation_reach : 0.0F, machine.stray_reach}) / machine.texel_size;
             const auto reduction = std::max(static_cast<float>(columns) / static_cast<float>(request.width), static_cast<float>(rows) / static_cast<float>(request.height)) / machine.enlargement;
             const auto glass = softenable(plan, original, plane(scheduling_format_rgba16_float, columns, rows), reduction > 1.0F ? reduction : 0.0F);
@@ -121,9 +123,17 @@ auto planned(const Imaging_copy_run& run, const scheduling_request& request) -> 
                 auto turn = machine;
                 turn.seed.draw += copy;
                 const auto charge = plan.run({.function = "imaging_copy_exposure"}, last ? as_role(imaging_copy_role_charge, charged) : charged, {.resources = {held}, .records = {Record{turn}}});
-                return plan.run({.function = "imaging_copy_toner"},
-                    last ? as_role(imaging_copy_role_picture, plan.picture(scheduling_format_any)) : plan.picture(scheduling_format_rgba16_float),
-                    {.resources = {softenable(plan, charge, charged, widest)}, .records = {Record{turn}}});
+                const std::array laid{
+                    !last                                   ? plan.picture(scheduling_format_rgba16_float)
+                    : plan.wants(imaging_copy_role_picture) ? as_role(imaging_copy_role_picture, plan.picture(scheduling_format_any))
+                                                            : scheduling_resource{},
+                    last && plan.wants(imaging_copy_role_toner) ? as_role(imaging_copy_role_toner, toner) : scheduling_resource{}
+                };
+                return plan
+                    .run({.function = "imaging_copy_toner", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
+                        laid,
+                        {.resources = {softenable(plan, charge, charged, widest)}, .records = {Record{turn}}})
+                    .front();
             });
             return plan;
         });

@@ -496,9 +496,10 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
     const Sheet_window exposed{center, float2(texture_extent(edges)) * texel};
     const Paper_stock stock = process.stock;
     const auto carried = [&] {
-        const float height = tooth.sample(smooth, Sheet_window{center, float2(texture_extent(tooth)) * texel}(point)).r;
+        const auto height = [&](const float2 at) { return tooth.sample(smooth, Sheet_window{center, float2(texture_extent(tooth)) * texel}(at)).r; };
+        const float2 slope = 0.5F / texel * central_difference(height, point, texel);
         const float finer = stock.tooth.height * metal::min(texel / float2(stock.tooth.size).y, 1.0F);
-        return Paper_relief{Dual<2>(height, float2(0.0F), metal::float2x2(0.0F), finer * finer), Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), stock.tooth.height * stock.tooth.height)};
+        return Paper_relief{Dual<2>(height(point), slope, metal::float2x2(0.0F), finer * finer), Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), stock.tooth.height * stock.tooth.height)};
     };
     const bool measured = !metal::is_null_texture(tooth) && !stock.tooth.pictured();
     const Paper_relief relief = measured ? carried() : tooth_of(stock, tooth, point, texel, seeded(process.paper));
@@ -509,7 +510,7 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
         const device Print_press& press = plate.press;
         const Print_screen screen = plate.screen;
         const uint own = branch(seeded(process.press), index);
-        const float band = texel * metal::length(float2(1.0F, 2.0F * press.raggedness / float2(stock.tooth.size).y));
+        const float band = metal::length(float3(texel, press.raggedness * texel * metal::length(level.slope), press.raggedness * metal::sqrt(12.0F * level.variance)));
         const auto edge_at = [&](const float2 at) { return edges.sample(smooth, exposed(at), group)[index % 4U]; };
         const auto smeared = [&] {
             constexpr uint taps = 4U;

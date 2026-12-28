@@ -51,6 +51,7 @@ auto proof_of(std::span<const Print_plate> plates) -> Print_proof {
                         .scattering = 70.0F,
                         .spread = 4.0e-5F,
                         .tooth = {.size = {1.8e-4F, 6.0e-5F}},
+                        .fiber = 6.0e-5F,
                         .formation_size = 3.0e-3F,
                         .roughness = 0.35F,
                         .relaxation = 0.02F,
