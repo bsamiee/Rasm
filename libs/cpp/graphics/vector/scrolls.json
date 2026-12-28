@@ -1,0 +1,39 @@
+{
+    "vector_scroll": {
+        "islimi": {
+            "source": "One unit is a millimeter. Cleveland 2013.343.b (CC0), 0.7 mm stems, 43 degrees at the median of 40 joints and gaps up to twice the median. Opposing curls from Hamekasi and Samavati 2012, https://www.scitepress.org/papers/2012/38501/38501.pdf. Reach, turn, clearance and rank limits are design choices.",
+            "width": 0.7,
+            "clearance": 1.4,
+            "reach": 40,
+            "leaf": 17,
+            "angle": 0.75049156,
+            "turn": 9.424778,
+            "shrink": 0.65,
+            "taper": 1,
+            "balance": 2,
+            "ranks": 5,
+            "order": "rank"
+        },
+        "rinceau": {
+            "base": "islimi",
+            "source": "A continuous run of alternating volutes on the outside of the previous curl. A construction after the Italian frieze in the ornament study, with a reduction from 3.4 to 1.2 mm over three forks after the Tuscan initial. Turn, joint and spacing are estimates.",
+            "width": 3.4,
+            "taper": 0.707,
+            "shrink": 1,
+            "ranks": 4,
+            "order": "tip",
+            "turn": 6.2831855
+        },
+        "acanthus": {
+            "base": "islimi",
+            "source": "New construction in millimeters with room for a lobed leaf at the eye of each broad curl, after the Italian frieze in the ornament study. Dimensions and angles are estimates.",
+            "width": 5,
+            "clearance": 2,
+            "leaf": 23,
+            "angle": 1.134464,
+            "turn": 5.2359877,
+            "shrink": 0.78,
+            "order": "longest"
+        }
+    }
+}
