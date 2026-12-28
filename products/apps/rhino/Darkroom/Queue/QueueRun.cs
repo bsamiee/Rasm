@@ -51,13 +51,13 @@ internal static partial class QueueRun {
            from other in IO.lift(() => Other(jobs, doc, views.Priority)).OnMainThread
            from visible in QueueInspection.Visible(doc)
            from planned in !review || !visible || session.IsSome || work.Exists(static run => !run.Ended)
-               ? IO.pure((Findings: new RenderFindings([]), RequiredBytes: 0L))
+               ? IO.pure((Findings: Seq<RenderFinding>(), RequiredBytes: 0L))
                : ViewSet.Of(doc, views).Bind(set => QueueInspection.Measure(doc, set, views.Target, settings, other.IsSome))
            from chosen in work.ToSeq().Bind(static run => run.Jobs).MapM(static job =>
                KeptFrames.Chosen(job.Job.Id, job.Entry.Id).Map(frames => (job.Entry.Id, frames)))
            let active = views.Entries.Filter(static entry => entry.Active).Strict()
-           let current = new RunReading(work, new RenderFindings(planned.Findings.Found + found.Match(Succ: static _ => Seq<RenderFinding>(),
-                   Fail: error => [new RenderFinding(CheckGrade.Refusal, Fault.Of(FinishingReason.QueueFolder, queue.Folder, inner: error))])), active.Map(static entry => entry.Id).Strict()) {
+           let current = new RunReading(work, planned.Findings + found.Match(Succ: static _ => Seq<RenderFinding>(),
+                   Fail: error => [new RenderFinding(Fault.Of(FinishingReason.QueueFolder, queue.Folder, inner: error), Refuses: true)]), active.Map(static entry => entry.Id).Strict()) {
                Settings = settings,
                Working = working,
                CanControlRenderer = local.IsSome,
@@ -180,9 +180,9 @@ internal static partial class QueueRun {
            let busy = views.Target is not QueueTarget.OtherRhino { Quits: true } && !running.IsEmpty
            from plan in QueuePlan.Inspect(doc, set, settings)
            from findings in QueueChecks.Find(plan, set, views.Target, settings, busy ? Seq(RenderCheck.RhinoIdle) : [])
-           let refused = QueueChecks.Refused(findings.Found)
+           let refused = QueueChecks.Refused(findings)
            from accepted in IO.lift((plan.Without(refused).Entries.IsEmpty ? findings : QueueChecks.Global(findings)).Accepted)
-           from cautioned in IO.lift(() => Session.Logger.Iter(logger => findings.Found.Iter(found => Cautioned(logger, found.Reason.Message))))
+           from cautioned in IO.lift(() => Session.Logger.Iter(logger => findings.Iter(found => Cautioned(logger, found.Reason.Message))))
            from works in plan.Works(run.IfNone(static () => Guid.CreateVersion7()), set, refused)
            from now in IO.lift(static () => DarkroomPlugIn.Now)
            let submitted = fun((RenderQueue queue) => ViewRendering.Submit(doc, queue, works, views.Priority, Delay(views.Starts, now)).Uninterrupted)

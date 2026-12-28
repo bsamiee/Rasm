@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -35,8 +36,14 @@ public enum SessionControl {
     Close = (int)rhino_render_session_command.close,
 }
 
-public sealed record RenderSessionState(RenderStatus Status, bool Canceled, Guid Renderer, NodaTime.Duration Elapsed, bool Valuable, bool CanPause);
+public sealed record RenderSessionState(RenderStatus Status, bool Canceled, Guid Renderer, NodaTime.Duration Elapsed, bool Valuable, bool CanPause) {
+    [Description("Whether the render has begun and has not ended, a paused one included")]
+    public bool Runs => Status is RenderStatus.Initializing or RenderStatus.Rendering or RenderStatus.Paused or RenderStatus.Waiting;
 
+    internal bool Open => Runs || Status is RenderStatus.Quiescent;
+}
+
+[Description("One render, from its start until its window is closed: the picture so far, how far it is, and the job it draws")]
 public sealed unsafe record RenderSession {
     private readonly uint _document;
 
@@ -45,6 +52,12 @@ public sealed unsafe record RenderSession {
     public Guid Id { get; }
     public RenderFrame Frame { get; }
     public Rectangle DataWindow { get; init; }
+
+    [Description("The job this is a render of. None for one that Rhino or another plug-in started")]
+    public Option<RenderJob> Job { get; init; }
+
+    [Description("Which tile of the picture it draws, where the job is cut into tiles")]
+    public Option<(int Index, int Count)> Tile { get; init; }
     internal Option<CameraView> SourceCamera { get; init; }
     internal Func<CameraView, Fin<CameraView>> Placed { get; init; } = Fin.Succ;
 
@@ -82,9 +95,9 @@ public sealed unsafe record RenderSession {
         return State.Bind(state => (control, state.Status) switch {
             (SessionControl.Close, _) => commanded.Map(static _ => Option<RenderSessionState>.None),
             (SessionControl.Pause, RenderStatus.Paused) => IO.pure(Some(state)),
-            (SessionControl.Resume, not RenderStatus.Paused) when state.Status.Live => IO.pure(Some(state)),
-            (SessionControl.Stop, _) when !state.Status.Live => IO.pure(Some(state)),
-            (SessionControl.Pause or SessionControl.Resume, _) when !state.Status.Live => IO.fail<Option<RenderSessionState>>(Fault.Of(RhinoReason.Unavailable, (Id, state.Status))),
+            (SessionControl.Resume, not RenderStatus.Paused) when state.Open => IO.pure(Some(state)),
+            (SessionControl.Stop, _) when !state.Open => IO.pure(Some(state)),
+            (SessionControl.Pause or SessionControl.Resume, _) when !state.Open => IO.fail<Option<RenderSessionState>>(Fault.Of(RhinoReason.Unavailable, (Id, state.Status))),
             (SessionControl.Pause, _) when !state.CanPause => IO.fail<Option<RenderSessionState>>(Fault.Of(RhinoReason.Unsupported, (Id, state.Status))),
             _ => commanded.Bind(_ => State.Map(Some)),
         });
@@ -97,13 +110,13 @@ public sealed unsafe record RenderSession {
 
     public static IO<Option<RenderSession>> Find(Guid session) => Rows(new() { id = session }).Map(static rows => rows.Head.Bind(Opened)).OnMainThread;
 
-    public static IO<Seq<RenderSession>> Of(Renderer renderer, Option<RhinoDoc> document = default, bool includeQuiescent = true, bool includeInitializing = true)
+    public static IO<Seq<RenderSession>> Of(Renderer renderer = default, Option<RhinoDoc> document = default, bool includeQuiescent = true, bool includeInitializing = true)
         => Listed(renderer, document, includeQuiescent, includeInitializing).Map(static rows => rows.Choose(Opened).Strict()).OnMainThread;
 
-    public static IO<Option<RenderSession>> Latest(Renderer renderer, Option<RhinoDoc> document = default, bool includeQuiescent = true, bool includeInitializing = true)
+    public static IO<Option<RenderSession>> Latest(Renderer renderer = default, Option<RhinoDoc> document = default, bool includeQuiescent = true, bool includeInitializing = true)
         => Listed(renderer, document, includeQuiescent, includeInitializing).Bind(rows => End(rows, static row => row.newest, static row => row.oldest)).OnMainThread;
 
-    public static IO<Option<RenderSession>> Oldest(Renderer renderer, Option<RhinoDoc> document = default, bool includeQuiescent = true, bool includeInitializing = true)
+    public static IO<Option<RenderSession>> Oldest(Renderer renderer = default, Option<RhinoDoc> document = default, bool includeQuiescent = true, bool includeInitializing = true)
         => Listed(renderer, document, includeQuiescent, includeInitializing).Bind(rows => End(rows, static row => row.oldest, static row => row.newest)).OnMainThread;
 
     private static IO<Option<RenderSession>> End(Seq<rhino_render_session> rows, Func<rhino_render_session, bool> wanted, Func<rhino_render_session, bool> opposite)
@@ -122,19 +135,11 @@ public sealed unsafe record RenderSession {
 
     private static Option<RenderSession> Opened(rhino_render_session row)
         => Optional(RenderWindow.FromSessionId(row.id))
-            .Map(window => new RenderSession(row.id, row.document, RenderFrame.Of(window), new Rectangle(System.Drawing.Point.Empty, window.Size())));
+            .Map(window => RenderJob.Described(new RenderSession(row.id, row.document, RenderFrame.Of(window), new Rectangle(System.Drawing.Point.Empty, window.Size()))));
 
     private static IO<Seq<rhino_render_session>> Rows(rhino_render_session_request request)
         => (IO.lift(() => Native.Rows<rhino_render_session, rhino_render_session>(request.id, identity, rows => Called(request, rows)))
             | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Seq<rhino_render_session>()))).As().OnMainThread;
 
     private static rhino_status Called(rhino_render_session_request request, rhino_rows* rows) => HostNative.rhino_render_sessions_read(&request, *rows);
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class RenderStatuses {
-    extension(RenderStatus status) {
-        public bool Live => status is RenderStatus.Initializing or RenderStatus.Rendering or RenderStatus.Paused or RenderStatus.Waiting or RenderStatus.Quiescent;
-    }
 }

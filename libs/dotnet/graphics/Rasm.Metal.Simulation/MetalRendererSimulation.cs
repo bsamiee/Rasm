@@ -2,6 +2,9 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Metal;
+using Rasm.ClangSharp;
+using Rasm.Imaging.Pixels;
+using Rasm.Metal.Textures;
 
 namespace Rasm.Metal.Simulation;
 
@@ -41,19 +44,26 @@ public sealed record GradientPicture([property: Description("Texture that receiv
     [Description("Multigrid cycles. 8 leave under a thousandth of the error, whatever the mask")]
     [Range(1, 32)] public uint Cycles { get; init; } = 8u;
 
-    internal unsafe Fin<Unit> Solved(SimulationLibrary library) {
-        Fin<Unit> solved = library.Native.Retained(native => SimulationLibrary.Called(error => {
-            simulation_potential stated = new() {
-                problem = new simulation_potential_problem {
-                    load = Load, pitch = (float)Pixel.Meters, screening = Fading.Map(static reach => (float)reach.Meters).Map(static meters => 1f / (meters * meters)).IfNone(0f), edge = (simulation_side)Edge, channels = Channels, cycles = Cycles,
-                },
-                source = SimulationLibrary.Pointer(Curvature), slopes = SimulationLibrary.Pointer(Slopes), guide = SimulationLibrary.Pointer(Guide),
-                mask = SimulationLibrary.Pointer(Mask), held = SimulationLibrary.Pointer(Held), result = SimulationLibrary.Pointer(Result),
-            };
-            return NativeMethods.simulation_potential_solve((simulation_library*)native, &stated, library.Pace, error);
-        }, nameof(GradientPicture)));
-        GC.KeepAlive(this);
-        return solved;
+    [Description("The run that solves it, for the commands of a host, a place on its Metal 4 queue or a kernel that goes on from the result. Every texture has the pixels of the result")]
+    public KernelRun Run()
+        => new(new KernelPlan(typeof(GradientPicture).Assembly, BundledNativeLibrary.Export(nameof(NativeMethods.simulation_potential_plan)),
+            PixelExtent.Validated((int)Result.Width, (int)Result.Height).ThrowIfFail(), Stated) {
+            Reads = Seq((Role: simulation_potential_role.source, Texture: Curvature), (simulation_potential_role.slopes, Slopes), (simulation_potential_role.guide, Guide),
+                    (simulation_potential_role.mask, Mask), (simulation_potential_role.held, Held))
+                .Choose(static row => row.Texture.Map(texture => ((uint)row.Role, Lent(texture)))).Strict(),
+            Writes = [(uint)simulation_potential_role.result],
+        }, new KernelOutput.Updated(Lent(Result)));
+
+    private static KernelResource Lent(IMTLTexture texture) => new KernelVolume.Held(TextureLease.Lent(texture));
+
+    private unsafe (nint Address, IDisposable Owner) Stated() {
+        PinnedMemory pins = new();
+        return ((nint)pins.Of<simulation_potential_problem>(new[] {
+            new simulation_potential_problem {
+                load = Load, pitch = (float)Pixel.Meters, screening = Fading.Map(static reach => (float)reach.Meters).Map(static meters => 1f / (meters * meters)).IfNone(0f),
+                edge = (simulation_side)Edge, channels = Channels, cycles = Cycles,
+            },
+        }), pins);
     }
 }
 
@@ -67,7 +77,7 @@ public static class MetalRendererSimulation {
         public IO<SimulationWorld> World(Option<NodaTime.Duration> interval = default, ulong history = 1UL << 30, PipelineFiles? pipelines = null, Seq<string> shaderLibraries = default)
             => SimulationWorld.Of(renderer, interval.IfNone(static () => NodaTime.Duration.FromSeconds(1d / 24d)), history, pipelines ?? new PipelineFiles(), shaderLibraries);
 
-        public IO<Unit> Solve(GradientPicture picture, PipelineFiles? pipelines = null, Seq<string> shaderLibraries = default)
-            => SimulationLibrary.Of(renderer, pipelines ?? new PipelineFiles(), shaderLibraries).Bind(library => IO.lift(() => picture.Solved(library)));
+        [Description("Solves a picture and waits until the GPU has")]
+        public IO<Unit> Solve(GradientPicture picture) => use(renderer.Submit(picture.Run())).Bind(static submission => submission.Completed).Bracket();
     }
 }

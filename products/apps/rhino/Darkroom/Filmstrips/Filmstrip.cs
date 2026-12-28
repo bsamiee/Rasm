@@ -334,7 +334,7 @@ internal static class Filmstrip {
         RunTimeline timeline = workspace.Run.Timeline(entries, DarkroomPlugIn.Now, weighted ? TimelinePhase.Run : TimelinePhase.Plan);
         Option<Guid> active = weighted ? workspace.View.Entry || workspace.Run.Rendering
             : workspace.View.Entry || entries.Find(entry => entry.Id == workspace.Picture.SourceId).Map(static entry => entry.Id)
-            || entries.Find(entry => entry.View is RenderView.Active && !workspace.Run.Kept.ContainsKey(entry.Id)).Map(static entry => entry.Id);
+            || entries.Find(entry => entry.View == RenderView.Active && !workspace.Run.Kept.ContainsKey(entry.Id)).Map(static entry => entry.Id);
         HashMap<Guid, float> spans = weighted ? timeline.Weights : [];
         float total = Enumerable.Sum(spans.Values);
         Item<QueuedRender> Face(QueuedRender entry) {

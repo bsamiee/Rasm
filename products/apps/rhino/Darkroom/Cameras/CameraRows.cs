@@ -17,6 +17,7 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 using Rhino;
+using Rhino.Render;
 
 namespace Darkroom.Cameras;
 
@@ -35,10 +36,10 @@ internal static class CameraRows {
     private static string Timed(double seconds) => new QuantityFormat(LocalText.Culture).Write(s_cueTime, seconds);
 
     internal static Seq<Guid> NamedViews(Workspace workspace)
-        => workspace.Queue.Sources.Choose(static source => source.View is RenderView.Named ? source.Id : None).Strict();
+        => workspace.Queue.Sources.Choose(static source => source.View.Source is RenderSettings.RenderingSources.NamedView ? source.Id : None).Strict();
 
     internal static string NameOf(Workspace workspace, Guid view)
-        => workspace.Queue.Sources.Find(source => source.Id == Some(view)).Bind(static source => source.View is RenderView.Named named ? Some(named.View) : None)
+        => workspace.Queue.Sources.Find(source => source.Id == Some(view)).Bind(static source => Conversions.Present(source.View.Source is RenderSettings.RenderingSources.NamedView, source.View.Name))
             .IfNone(static () => Wording.Write(LocalText.Culture, "Camera.KeyMissing"));
 
     internal static string CueLabel(Workspace workspace, QueuedRender entry, ScheduledCue cue, string key = "Camera.CueAt") {
@@ -47,12 +48,12 @@ internal static class CameraRows {
     }
 
     internal static string Source(RenderView source)
-        => source switch {
-            RenderView.Active => Wording.Write(LocalText.Culture, "Camera.Active"),
-            RenderView.Specific { Viewport: var name } => Wording.Write(LocalText.Culture, "Camera.Viewport", ("name", name)),
-            RenderView.Named { View: var name } => Wording.Write(LocalText.Culture, "Camera.Named", ("name", name)),
-            RenderView.Snapshot { State: var name } => Wording.Write(LocalText.Culture, "Camera.Snapshot", ("name", name)),
-        };
+        => Wording.Write(LocalText.Culture, source.Source switch {
+            RenderSettings.RenderingSources.ActiveViewport => "Camera.Active",
+            RenderSettings.RenderingSources.SpecificViewport => "Camera.Viewport",
+            RenderSettings.RenderingSources.NamedView => "Camera.Named",
+            RenderSettings.RenderingSources.SnapShot => "Camera.Snapshot",
+        }, ("name", source.Name));
 
     internal static string Projection(CameraView camera)
         => Wording.Write(LocalText.Culture, camera.Lens switch {
@@ -123,7 +124,7 @@ internal static class CameraRows {
 
     internal static Func<QueuedRender, Option<CameraView>> PlannedCameras(Workspace workspace) {
         HashMap<Key, CameraView> planned = toHashMap(KeyPlanSnapshot.Held(workspace).ToSeq().Bind(static plan => plan.Cameras).Map(static camera => (camera.Key, camera.Camera)));
-        return entry => planned.Find(PanelInterface.KeyOf(entry.Id)) || workspace.Picture.LiveCamera.Filter(_ => entry.View is RenderView.Active && entry.Opening.IsNone);
+        return entry => planned.Find(PanelInterface.KeyOf(entry.Id)) || workspace.Picture.LiveCamera.Filter(_ => entry.View == RenderView.Active && entry.Opening.IsNone);
     }
 
     // --- [CUES]

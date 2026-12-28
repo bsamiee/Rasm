@@ -300,7 +300,7 @@ internal static class ViewportHandles {
         using RenderSettings settings = doc.RenderSettings;
         using SafeFrame configured = settings.SafeFrame;
         using SafeFrame safe = new(configured) { Enabled = true, ActionFrameOn = true, TitleFrameOn = true };
-        return PixelExtent.Validated(pixels.Width, pixels.Height).ToOption().ToSeq().Bind(extent => Seq<RenderRegion>(new RenderRegion.Action(), new RenderRegion.Title())
+        return PixelExtent.Validated(pixels.Width, pixels.Height).ToOption().ToSeq().Bind(extent => Seq(RenderRegion.ActionFrame, RenderRegion.TitleFrame)
             .Choose(region => region.Of(pixels, safe).ToOption()).Map(extent.Area)).Strict();
     }
 
@@ -327,7 +327,7 @@ internal static class ViewportHandles {
             return finding.Objects.Map(id => Leader(state.Document, id, caption, WidgetStyleSheet.Refused, finding.Remedy));
         }));
 
-    private static Widget Leader(RhinoDoc doc, Guid id, string label, WidgetPaint ink, Option<Remedy> remedy)
+    private static Widget Leader(RhinoDoc doc, Guid id, string label, WidgetPaint ink, Option<(string Caption, IO<Unit> Run)> remedy)
         => Optional(doc.Objects.FindId(id)).Map(item => {
             BoundingBox box = item.Geometry.GetBoundingBox(accurate: false);
             PartFrame.Facing frame = new(box.Center);

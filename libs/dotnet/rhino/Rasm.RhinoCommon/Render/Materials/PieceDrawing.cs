@@ -70,7 +70,7 @@ public sealed record PieceDrawing(Seq<DrawnPiece> Pieces) {
                 .Map(static box => new Complex(-box.Min.X, box.Max.Y)).ToFin(Fault.Of(RhinoReason.Missing, nameof(VectorPath))))
             select (VectorDrawing)new VectorDrawing.Group(paths.Map(path => (VectorDrawing)new VectorDrawing.Shape(path.Transformed(Complex.One, -Complex.ImaginaryOne, corner), [
                 .. path.Subpaths.ForAll(static ring => ring.Closed) ? Seq<VectorInk>(s_ink) : [], new VectorStroke(s_ink, UnitsNet.Length.Zero),
-            ]) { Rule = vector_fill_rule.even_odd }).Strict()) { Unit = Some(Quantities.From(1d, doc.ModelUnits)) }).Bracket().OnMainThread;
+            ]) { Rule = VectorFillRule.EvenOdd }).Strict()) { Unit = Some(Quantities.From(1d, doc.ModelUnits)) }).Bracket().OnMainThread;
 
     private static Plane Seen(RhinoDoc doc, Plane plane) {
         Vector3d outward = Optional(doc.Views.ActiveView).Exists(view => plane.Normal * view.ActiveViewport.CameraDirection > 0d) ? -plane.Normal : plane.Normal;

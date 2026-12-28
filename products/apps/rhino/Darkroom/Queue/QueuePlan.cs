@@ -96,8 +96,7 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
                from resolved in IO.lift(graded[row.Look])
                from placed in IO.lift(naming.Traverse(name => name(row.Entry)).As())
                from job in Opened(doc, settings.PreviewSide, row.Entry, resolved.Grade, resolved.Frozen, set.Output, placed, retention)
-               from moments in row.Entry.Moments(doc, job.Job.Camera)
-               select new PlannedView(row.Index, row.Entry, resolved.Grade, resolved.Frozen, job with { Frames = moments }))))
+               select new PlannedView(row.Index, row.Entry, resolved.Grade, resolved.Frozen, job))))
            select new QueuePlan(doc, planned.Ready, Conversions.Present(set.Output.Delivers, set.Output.Output).ToSeq(), planned.Refused);
 
     private static IO<(Seq<PlannedView> Ready, Seq<RenderFinding> Refused)> Reviewed(RhinoDoc doc, Seq<(QueuedRender Entry, int Index, IO<PlannedView> Work)> rows)
@@ -116,23 +115,27 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
     private static IO<JobPlan> Opened(RhinoDoc doc, int side, QueuedRender entry, EffectChain stack, EncodedBytes frozen, OutputCapture output, Option<FileOutput> placed, Retention? retention)
         => from frames in IO.lift(Fault.Unless(entry.Frames > 0, RhinoReason.OutOfRange, entry.Frames))
            from job in entry.JobFor(doc)
+           from moments in entry.Moments(doc, job.Camera)
            from opening in retention is null ? IO.pure(Option<CameraView>.None) : job.Camera.Match(
                Some: camera => IO.pure(Some(camera)),
                None: () => Recover(entry.Camera(doc).Map(Some), static _ => Option<CameraView>.None))
            let attempt = fun((JobFrame moment) => IO.lift((from held in Optional(retention) from camera in moment.Camera || opening select held.Attempt(entry.Id, frozen, camera)).Traverse(static tried => tried).As()))
            let record = fun((KeptGeneration kept) => retention?.Record(kept) ?? unitIO)
-           let files = fun((RenderedView print) => placed.IsSome ? IO.lift(output.Files(print, stack, entry.Print)) : IO.pure(Seq<StagedFile>()))
-           select new JobPlan(job with { Closes = job.Start is not RenderStart.Region { Output: RegionOutput.Viewport } }, placed, (moment, view) =>
+           let found = fun((JobFrame moment) => attempt(moment).Bind(tried => (from held in Optional(retention) from id in tried select KeptFrames.Recover(entry.Id, moment.Position, held.Stamp, id))
+               .IfNone(static () => IO.pure(Option<KeptGeneration>.None))))
+           let shot = fun((KeptGeneration kept) => entry.Series.Filter(_ => retention is not null).Match(
+               Some: series => moments.MapM(Environment.ProcessorCount, found).Bind(rendered => KeptFrames.Shot(series, rendered.Somes())).Map(Some),
+               None: () => KeptFrames.Shot(doc, kept)))
+           let files = fun((RenderedView print, KeptGeneration kept) => placed.IsSome ? IO.lift(output.Files(print with { Shot = shot(kept) }, stack, entry.Print)) : IO.pure(Seq<StagedFile>()))
+           select new JobPlan(job with { Closes = job.Region.IsNone || job.Output is not RegionOutput.Viewport }, placed, (moment, view) =>
                from tried in attempt(moment)
                from kept in KeptFrames.Capture(view, entry.Id, moment.Position, side, stack, Optional(retention).Map(static held => held.Stamp), tried)
                from recorded in record(kept)
-               from made in files(view with { Shot = KeptFrames.Shot(doc, kept) })
+               from made in files(view, kept)
                select made) {
-               RecoverFiles = retention is null ? null : moment =>
-                   from tried in attempt(moment)
-                   from found in tried.Traverse(id => KeptFrames.Recover(entry.Id, moment.Position, retention.Stamp, id)).As()
-                   from made in found.Flatten().Traverse(kept => record(kept) >> KeptFrames.Reading(doc, kept, KeptSize.Print, files)).As()
-                   select made,
+               Frames = moments,
+               RecoverFiles = retention is null ? null : moment => found(moment).Bind(held => held.Traverse(kept =>
+                   record(kept) >> KeptFrames.Reading(doc, kept, KeptSize.Print, print => files(print, kept))).As()),
            };
 
     // --- [SIZES]

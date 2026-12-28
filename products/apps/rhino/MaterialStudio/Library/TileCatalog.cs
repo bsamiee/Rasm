@@ -91,16 +91,16 @@ internal sealed class TileCatalog {
            }).Strict());
 
     private static Seq<string> Named(MaterialMatch match)
-        => match.Why.Filter(static clue => clue is MaterialClue.Told { Fact: MaterialFact.Name }).Bind(static clue => clue.Words).Strict();
+        => match.Why.Filter(static clue => clue is MaterialClue.Told { Kind: MaterialAnswerKind.Name }).Bind(static clue => clue.Words).Strict();
 
     private static bool Answers(MaterialMatch body, string word)
-        => body.Why.Exists(clue => clue is MaterialClue.Told { Fact: MaterialFact.Name or MaterialFact.Look or MaterialFact.Layer }
+        => body.Why.Exists(clue => clue is MaterialClue.Told { Kind: MaterialAnswerKind.Name or MaterialAnswerKind.Look or MaterialAnswerKind.Layer }
             && clue.Words.Exists(held => string.Equals(held, word, StringComparison.Ordinal)));
 
     // --- [LAYERS]
 
     private static Seq<string> Layers(MaterialMatch match)
-        => match.Why.Choose(static clue => clue is MaterialClue.Told { Fact: MaterialFact.Layer, Text: var layer } ? Some(layer) : None).Distinct().Strict();
+        => match.Why.Choose(static clue => clue is MaterialClue.Told { Kind: MaterialAnswerKind.Layer, Text: var layer } ? Some(layer) : None).Distinct().Strict();
 
     private static Option<MaterialTile> Over((Key Key, string Title, MaterialDesign Design) body, MaterialMatch match)
         => match.Material.List.Map(list => MaterialTile.Laid(body.Key, body.Title, "On the material in hand", (body.Design, match.Material.Design), match.Material.Title.Cons(Layers(match)),

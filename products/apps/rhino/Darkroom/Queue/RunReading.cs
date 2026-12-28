@@ -17,10 +17,10 @@ namespace Darkroom.Queue;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record RunReading(Option<ViewRun> Work, RenderFindings Findings, Seq<Guid> Planned) {
+internal sealed record RunReading(Option<ViewRun> Work, Seq<RenderFinding> Findings, Seq<Guid> Planned) {
     private sealed record CheckIndex(HashMap<Guid, Seq<RenderFinding>> Refusals, HashMap<string, Seq<Guid>> Affected, Seq<RenderFinding> MissingAssets);
 
-    private readonly (RenderFindings Findings, Seq<Guid> Planned, CheckIndex Index) _checks = (Findings, Planned, Indexed(Findings, Planned));
+    private readonly (Seq<RenderFinding> Findings, Seq<Guid> Planned, CheckIndex Index) _checks = (Findings, Planned, Indexed(Findings, Planned));
 
     public QueueSettings Settings { get; init; } = new();
     public bool Working { get; init; }
@@ -146,7 +146,7 @@ internal sealed record RunReading(Option<ViewRun> Work, RenderFindings Findings,
     public Option<(long MissingFrames, long MissingBytes)> SpaceShortage {
         get {
             long frames = PlannedFrames > 0 ? PlannedFrames : Planned.Count;
-            return Findings.Found.Bind(finding => finding.Reason.FoldM(leaf => leaf is Fault<RhinoReason> {
+            return Findings.Bind(finding => finding.Reason.FoldM(leaf => leaf is Fault<RhinoReason> {
                 Reason: var reason,
                 Subject: ValueTuple<FolderPath, long, long>(_, var free, var needed),
             } && reason == Some(RhinoReason.Unwritable) && needed > free
@@ -161,16 +161,16 @@ internal sealed record RunReading(Option<ViewRun> Work, RenderFindings Findings,
 
     private CheckIndex Checks => _checks.Findings == Findings && _checks.Planned == Planned ? _checks.Index : Indexed(Findings, Planned);
 
-    private static CheckIndex Indexed(RenderFindings findings, Seq<Guid> planned) {
-        Seq<(Guid Entry, RenderFinding Finding)> rows = findings.Found
+    private static CheckIndex Indexed(Seq<RenderFinding> findings, Seq<Guid> planned) {
+        Seq<(Guid Entry, RenderFinding Finding)> rows = findings
             .Bind(finding => finding.Jobs.Choose(index => planned.At(index)).Map(entry => (entry, finding))).Strict();
         return new CheckIndex(
-            toHashMap(rows.Filter(static row => row.Finding.Grade is CheckGrade.Refusal)
+            toHashMap(rows.Filter(static row => row.Finding.Refuses)
                 .GroupBy(static row => row.Entry, static row => row.Finding).Select(static group => (group.Key, toSeq(group).Strict()))),
             toHashMap(rows.Choose(static row => row.Finding.Asset.Map(asset => (Asset: asset, row.Entry)))
                 .GroupBy(static row => row.Asset, static row => row.Entry, StringComparer.Ordinal)
                 .Select(static group => (group.Key, toSeq(group).Distinct().Strict()))),
-            toSeq(findings.Found.Filter(static finding => finding.Asset.IsSome && finding.Grade is CheckGrade.Refusal)
+            toSeq(findings.Filter(static finding => finding.Asset.IsSome && finding.Refuses)
                 .DistinctBy(static finding => finding.Asset)).Strict());
     }
 

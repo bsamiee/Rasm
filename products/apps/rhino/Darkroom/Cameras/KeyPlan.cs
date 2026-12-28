@@ -24,6 +24,7 @@ using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
+using Rhino.Render;
 using SkiaSharp;
 using Wacton.Unicolour;
 
@@ -84,10 +85,10 @@ internal sealed record KeyPlanSnapshot(KeyPlanSnapshot.Site Model, Option<Camera
                 View: new QueuedRender(entry.Id, entry.View) {
                     SourceId = entry.SourceId, Series = entry.Series.Filter(static series => series.Moves), Framing = entry.Framing, Subject = entry.Subject, Size = entry.Size,
                 },
-                Port: entry.Opening.IsNone && entry.View is RenderView.Specific ? entry.SourceId.Bind(workspace.Picture.PlanPorts.Find) : None)).Strict(),
+                Port: entry.Opening.IsNone && entry.View.Source is RenderSettings.RenderingSources.SpecificViewport ? entry.SourceId.Bind(workspace.Picture.PlanPorts.Find) : None)).Strict(),
                 workspace.Queue.Entries.IsEmpty ? workspace.View.ShowViewport ? workspace.Picture.LiveCamera || workspace.Picture.Frame.Map(static frame => frame.Camera)
                     : workspace.Picture.Frame.Map(static frame => frame.Camera) || workspace.Picture.LiveCamera
-                    : workspace.Queue.Entries.Exists(static entry => entry.Opening.IsNone && entry.View is RenderView.Active) ? workspace.Picture.LiveCamera : None,
+                    : workspace.Queue.Entries.Exists(static entry => entry.Opening.IsNone && entry.View == RenderView.Active) ? workspace.Picture.LiveCamera : None,
                 workspace.Chosen.Filter(entry => entry.Series.Exists(static series => series.Moves)).Map(static entry => entry.Id)) {
                 Steady = workspace.View.PlanPath.Exists(held => workspace.View.Entry == Some(held.Entry)),
             });

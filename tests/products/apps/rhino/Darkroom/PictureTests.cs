@@ -46,13 +46,13 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
         Seq<FrameRatio.Paper> imperial = FrameRatio.Regional(CultureInfo.GetCultureInfo("en-US"));
         FrameRatio.Paper a2 = Assert.Single(metric, static paper => paper.Size == SheetSize.A2) with { Orientation = SheetOrientation.Landscape };
         FrameRatio.Paper arch = Assert.Single(imperial, static paper => paper.Size == SheetSize.ArchD) with { Orientation = SheetOrientation.Portrait, Dpi = 144d };
-        QueuedRender view = Studio.Shot("Plan") with { Region = new RenderRegion.Share(Assert.Single(a2.Area(new Size(1024, 768)).ToSeq())) };
+        QueuedRender view = Studio.Shot("Plan") with { Region = Some<RenderRegion>(new RenderRegion.Share(Assert.Single(a2.Area(new Size(1024, 768)).ToSeq()))) };
 
         Assert.DoesNotContain(metric, static paper => paper.Size == SheetSize.ArchD);
         Assert.DoesNotContain(imperial, static paper => paper.Size == SheetSize.A2);
         Assert.Equal((new Size(7016, 4961), new Size(24 * 144, 36 * 144)), (a2.Pixels, arch.Pixels));
-        Assert.Equal(RegionOutput.Window, Assert.IsType<RenderStart.Region>(view.Job.Start).Output);
-        Assert.Equal(RegionOutput.Enlarged, Assert.IsType<RenderStart.Region>((view with { Size = a2.RenderSize }).Job.Start).Output);
+        Assert.Equal((view.Region, RegionOutput.Window), (view.Job.Region, view.Job.Output));
+        Assert.Equal(RegionOutput.Enlarged, (view with { Size = a2.RenderSize }).Job.Output);
     }
 
     [Fact]

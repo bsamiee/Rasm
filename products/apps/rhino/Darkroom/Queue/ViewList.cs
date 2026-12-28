@@ -24,6 +24,7 @@ using Rasm.Storage.Serialization;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino.Render;
 
 namespace Darkroom.Queue;
 
@@ -36,7 +37,7 @@ internal sealed record ViewList(Seq<QueuedRender> Entries, OutputCapture Output)
     [JsonIgnore] internal Seq<(Option<Guid> Id, RenderView View)> Sources { get; init; }
     [JsonIgnore] public Seq<RenderView> Offered => Sources.Map(static source => source.View);
     [JsonIgnore] public Seq<RenderSize> Sizes { get; init; }
-    [JsonIgnore] public RenderSize DocumentSize { get; init; } = new RenderSize.Viewport();
+    [JsonIgnore] public RenderSize DocumentSize { get; init; } = new();
     public QueueTarget Target { get; init; } = new QueueTarget.Here();
     public int Priority { get; init; }
     public Option<LocalTime> Starts { get; init; }
@@ -78,20 +79,20 @@ internal sealed record ViewList(Seq<QueuedRender> Entries, OutputCapture Output)
 
     public static IO<ViewList> Read(RhinoDoc doc)
         => from source in RenderSettingsSource.Read(doc, static settings =>
-               RenderSettingsSource.Dictionary(new RenderSettingsSource.Detached(settings)).Load(s_codec)
+               RenderSettingsSource.Dictionary(settings).Load(s_codec)
                    .Map(held => (Queue: held.IfNone(Empty), Size: RenderSize.Of(settings)))).OnMainThread
            from named in s_named.Read(doc)
            from queue in IO.lift(() => {
                ViewList stored = source.Queue;
                Seq<(Option<Guid> Id, RenderView View)> sources = Conversions.Rows(doc.Views.GetViewList(ViewTypeFilter.Model))
-                   .Map(static view => (Id: Conversions.Present(view.ActiveViewport.Id), View: (RenderView)new RenderView.Specific(view.ActiveViewport.Name)))
+                   .Map(static view => (Id: Conversions.Present(view.ActiveViewport.Id), View: RenderView.Viewport(view.ActiveViewport.Name)))
                    .Strict() + named.Map(static state => (state.Id, View: state is SnapshotState
-                       ? (RenderView)new RenderView.Snapshot(state.Name) : new RenderView.Named(state.Name)));
+                       ? RenderView.Snapshot(state.Name) : RenderView.Named(state.Name)));
                return stored with {
                    Entries = stored.Entries.Map(entry => sources.Find(source => entry.SourceId.Match(Some: id => source.Id == Some(id),
                            None: () => source.View == entry.View))
                        .Map(source => entry with { View = source.View, SourceId = source.Id }).IfNone(entry)).Strict(),
-                   Sources = [(None, new RenderView.Active()), .. sources],
+                   Sources = [(None, RenderView.Active), .. sources],
                    Sizes = RenderSize.Offered(doc.CustomRenderSizes),
                    DocumentSize = source.Size,
                };
@@ -105,11 +106,11 @@ internal sealed record ViewList(Seq<QueuedRender> Entries, OutputCapture Output)
            select added;
 
     internal static IO<QueuedRender> AddedAnimation(RhinoDoc doc, AnimationSequence sequence, QueuedRender draft)
-        => from source in IO.pure(sequence.ViewportName.Map<RenderView>(static name => new RenderView.Specific(name)).IfNone(draft.View))
+        => from source in IO.pure(sequence.ViewportName.Map<RenderView>(static name => RenderView.Viewport(name)).IfNone(draft.View))
            from id in QueuedRender.Identify(doc, source)
            let entry = draft with { View = source, SourceId = id }
            let series = new AnimationSeries(sequence)
-           from opening in series.Moves && source is RenderView.Active or RenderView.Specific
+           from opening in series.Moves && source.Source is RenderSettings.RenderingSources.ActiveViewport or RenderSettings.RenderingSources.SpecificViewport
                ? entry.SourceCamera(doc).Map(Some) : IO.pure(Option<CameraView>.None)
            from added in Add(doc, entry with { Series = Some(series with { Opening = opening }) })
            select added;

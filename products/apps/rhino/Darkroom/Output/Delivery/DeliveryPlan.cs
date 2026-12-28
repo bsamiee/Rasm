@@ -183,7 +183,7 @@ internal sealed record DeliveryPlan(DeliveryRequest Request, Guid Key, FolderPat
     private static Fin<Seq<PlannedFile>> Prints(DeliveryRequest request, FolderPath folder, Seq<(OutputTarget Target, FileExtension Extension, Seq<NamePart> Parts)> parts,
         DeliveryView view, Option<EffectChain> grade, Seq<(KeptGeneration Saved, Option<FrameArchive> Archive)> frames) {
         PrintResolution resolution = view.Entry.Print.IfNone(request.Print);
-        Option<Size> asked = view.Entry.Size is RenderSize.Fixed { Pixels: var pixels } ? Some(pixels) : None;
+        Option<Size> asked = view.Entry.Size.Pixels;
         return view.Output.Bind(output => output.Stem.Of(request.Document).Map(stem => frames.Bind(frame => Planned(frame.Saved, frame.Archive, output, stem)).Strict()));
 
         Seq<PlannedFile> Planned(KeptGeneration saved, Option<FrameArchive> archive, FileOutput output, NamePart stem) {

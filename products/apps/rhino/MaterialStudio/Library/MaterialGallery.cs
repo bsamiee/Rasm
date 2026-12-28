@@ -322,7 +322,7 @@ internal static class MaterialGallery {
 
     private static Seq<SearchFact> Reasons(StudioState state, MaterialTile tile, MaterialClue clue) {
         return clue switch {
-            MaterialClue.Told { Fact: MaterialFact.Layer } => [],
+            MaterialClue.Told { Kind: MaterialAnswerKind.Layer } => [],
             MaterialClue.Told { Text: var text, Place: var place } => tile.Name.Contains(text, StringComparison.OrdinalIgnoreCase) ? []
                 : [new SearchFact(text) { Place = Conversions.Present(place.Length > 0, place) }],
             MaterialClue.Alike { Words: { IsEmpty: false } words, Difference.Color: var difference } => [new SearchFact(string.Join(' ', words)) {

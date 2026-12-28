@@ -13,6 +13,7 @@ namespace Rasm.RhinoCommon.Render.Queues;
 
 public sealed record JobPlan(RenderJob Job, Option<FileOutput> Output, Func<JobFrame, RenderedView, IO<Seq<StagedFile>>> Files) {
     public Seq<JobFrame> Frames { get; init; }
+    [Description("Files of a frame that is kept from before, none where it isn't. With it a frame whose files read another frame waits until that one is rendered and kept, instead of failing")]
     public Func<JobFrame, IO<Option<Seq<StagedFile>>>>? RecoverFiles { get; init; }
 
     [Description("Its frames, or the one of a still")]

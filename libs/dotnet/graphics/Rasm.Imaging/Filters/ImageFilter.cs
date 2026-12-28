@@ -240,8 +240,12 @@ public closed record ImageFilter {
     }
     public sealed record FringeRemoval(float Radius, float Contrast, float Amount, float Hue, float HueWidth, Gamut Working) : ImageFilter;
     public sealed record FlickerRemoval(Picture Levels, Picture Steady, float Amount, float Limit) : ImageFilter;
-    public sealed record Foreground(Picture Matte, float Smoothness = 0.005f, float EdgeWeight = 0.1f, int Sweeps = 3) : ImageFilter {
+    [Description("Parts a picture into a subject and what lies behind it, from a matte of any size")]
+    public sealed record Foreground(Picture Matte, Masks.Foreground Edge) : ImageFilter {
         public ForegroundPart Part { get; init; } = ForegroundPart.Cutout;
+        [Description("Premultiplied picture of any size that takes the place of what lay behind, for the composed part")] public Option<Picture> Scene { get; init; }
+        [Description("The premultiplied subject once it is lit again, with the colors of what lay behind it. The picture gives both where none are stated")]
+        public Option<(Picture Cutout, Picture Backdrop)> Lit { get; init; }
     }
     [Description("Calm patches along the form of the picture, as a broad dry brush leaves them")]
     public sealed record Flattened(Kuwahara Brush) : ImageFilter {
@@ -391,6 +395,8 @@ public sealed partial class ForegroundPart {
     [Description("The subject under its matte, over nothing")] public static readonly ForegroundPart Cutout = new();
     [Description("Colors of the subject everywhere, without what lay behind it")] public static readonly ForegroundPart Subject = new();
     [Description("Colors of what lay behind the subject")] public static readonly ForegroundPart Backdrop = new();
+    [Description("Share of each pixel the subject covers, down to single hairs")] public static readonly ForegroundPart Coverage = new();
+    [Description("The subject before another scene, whose light its edge takes in place of the old one's")] public static readonly ForegroundPart Composed = new();
 }
 
 [SmartEnum]

@@ -30,12 +30,12 @@ internal static class Statistics {
     private sealed record Sample(Target Target, Rectangle Region, Option<MPSImage> Within, Gamut Working, bool Stored) {
         internal Imaging_measured Colors => Statistics.Colors(Region, Working, Stored);
 
-        internal Imaging_measured Levels(imaging_measure ranged)
+        internal Imaging_measured Levels(PixelMeasure ranged)
             => Pixels(imaging_reading.measures, Region, ranged, Working, Stored) with {
-                measures = new imaging_measures { x = ranged, y = imaging_measure.peak, z = imaging_measure.least, w = imaging_measure.spread },
+                measures = new imaging_measures { x = ranged, y = PixelMeasure.Peak, z = PixelMeasure.Least, w = PixelMeasure.Spread },
             };
 
-        internal Imaging_measured Read(imaging_reading reading) => Pixels(reading, Region, imaging_measure.peak, None, Stored);
+        internal Imaging_measured Read(imaging_reading reading) => Pixels(reading, Region, PixelMeasure.Peak, None, Stored);
 
         internal Sample Into(MPSImage destination) => this with { Target = Target with { Destination = destination } };
     }
@@ -62,15 +62,15 @@ internal static class Statistics {
             var empty => Fault.Of(ImagingReason.NoSamples, empty),
         };
 
-    private static Imaging_measured Pixels(imaging_reading reading, Rectangle region, imaging_measure ranged, Option<Gamut> working, bool stored)
+    private static Imaging_measured Pixels(imaging_reading reading, Rectangle region, PixelMeasure ranged, Option<Gamut> working, bool stored)
         => new() {
             reading = reading, ranged = ranged, alpha = Held(stored), region = Region(region), floor = FrameStatistic.Floor, light = working.Map(Weights).IfNone(default(Light_weights)),
         };
 
     internal static Imaging_measured Colors(Rectangle region, Option<Gamut> working, bool stored) {
-        imaging_measure ranged = working.IsSome ? imaging_measure.light : imaging_measure.peak;
+        PixelMeasure ranged = working.IsSome ? PixelMeasure.Light : PixelMeasure.Peak;
         return Pixels(imaging_reading.measures, region, ranged, working, stored) with {
-            measures = new imaging_measures { x = imaging_measure.red, y = imaging_measure.green, z = imaging_measure.blue, w = ranged },
+            measures = new imaging_measures { x = PixelMeasure.Red, y = PixelMeasure.Green, z = PixelMeasure.Blue, w = ranged },
         };
     }
 
@@ -192,7 +192,7 @@ internal static class Statistics {
     }
 
     private static IO<Unit> Summarize(Sample sample, FrameStatistic statistic) {
-        Imaging_measured pixels = (statistic.PerChannel ? sample.Colors : sample.Levels(imaging_measure.light)) with { stops = statistic.Logarithmic.Flag };
+        Imaging_measured pixels = (statistic.PerChannel ? sample.Colors : sample.Levels(PixelMeasure.Light)) with { stops = statistic.Logarithmic.Flag };
         return statistic.Quantile.Match(
             Some: rank => rank switch {
                 0f => Column(Measured_column.least),
@@ -205,7 +205,7 @@ internal static class Statistics {
     }
 
     private static unsafe IO<Unit> Toned(Sample sample, Measurement.Tones tones)
-        => Answered(sample, imaging_measurement_role.tones, [sample.Levels(imaging_measure.light)], (pins, asked) => asked with {
+        => Answered(sample, imaging_measurement_role.tones, [sample.Levels(PixelMeasure.Light)], (pins, asked) => asked with {
             tiles = pins.Of<imaging_tiles>(new[] { new imaging_tiles { columns = (uint)tones.Grid.Width, rows = (uint)tones.Grid.Height, low = (float)tones.Low, high = (float)tones.High } }),
         });
 

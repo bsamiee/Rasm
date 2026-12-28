@@ -133,7 +133,7 @@ public sealed partial record Mosaic : IEffect<Mosaic> {
 
 public sealed partial record GlyphPage : IEffect<GlyphPage> {
     public static Seq<EffectLook<GlyphPage>> Looks => [
-        .. Presets.Map(static preset => new EffectLook<GlyphPage>(preset.Key, preset.Value) { Caption = preset.Title }),
+        .. Presets.Map<EffectLook<GlyphPage>>(static preset => preset),
         new("Binary", Default with { Characters = " 01" }),
         new("Numbers", Default with { Characters = " 0123456789" }),
         new("Arithmetic", Default with { Characters = " +-*/=<>^%" }),

@@ -1,4 +1,5 @@
 using System.Collections;
+using System.ComponentModel;
 using PolyType.Abstractions;
 using PolyType.ReflectionProvider;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -20,13 +21,8 @@ namespace Rasm.RhinoCommon.Render;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record RenderSettingsSource {
-    public sealed record Live(RhinoDoc Document) : RenderSettingsSource;
-    public sealed record Section(ICollapsibleSection Host) : RenderSettingsSource;
-    public sealed record Archive(File3dm File) : RenderSettingsSource;
-    public sealed record Detached(RenderSettings Settings) : RenderSettingsSource;
-
-    public static implicit operator RenderSettingsSource(RhinoDoc document) => new Live(document);
+[Description("Where render settings are kept: in an open model, a section of Rhino's own page for them, a file, or settings held apart")]
+public readonly union RenderSettingsSource(RhinoDoc, ICollapsibleSection, File3dm, RenderSettings) {
 
     // --- [REPLAY]
 
@@ -60,12 +56,12 @@ public closed record RenderSettingsSource {
 
     public static IO<T> Read<T>(RenderSettingsSource source, Func<RenderSettings, IO<T>> read)
         => source switch {
-            Live { Document: var document } => Opened(document, live => s_replay.Value.Find(document.RuntimeSerialNumber).Match(
+            RhinoDoc document => Opened(document, live => s_replay.Value.Find(document.RuntimeSerialNumber).Match(
                 Some: replay => use(Copied(live)).Bind(merged => Restore(replay.Desired, replay.Original, merged).Bind(_ => read(merged))).Bracket(),
                 None: () => read(live))).OnMainThread,
-            Section { Host: var host } => SectionModels.Read(host, Provider.RhinoSettings, data => use(Calls.Of(data.GetRenderSettings)).Bind(read).Bracket()),
-            Archive { File: var file } => IO.lift(() => file.Settings.RenderSettings).Bind(read),
-            Detached { Settings: var settings } => read(settings),
+            ICollapsibleSection section => SectionModels.Read(section, Provider.RhinoSettings, data => use(Calls.Of(data.GetRenderSettings)).Bind(read).Bracket()),
+            File3dm file => IO.lift(() => file.Settings.RenderSettings).Bind(read),
+            RenderSettings settings => read(settings),
         };
 
     public static IO<T> Read<TPart, T>(RenderSettingsSource source, Func<RenderSettings, TPart> part, Func<TPart, Fin<T>> read) where TPart : class, IDisposable
@@ -82,14 +78,14 @@ public closed record RenderSettingsSource {
     public static IO<LanguageExt.Unit> Edit(RenderSettingsSource source, params Seq<Step<RenderSettings>> steps) {
         IO<RenderSettings> Apply(RenderSettings settings) => EditStage.InPlace<RenderSettings>().Apply(settings, steps);
         return source switch {
-            Live { Document: var doc } => use(Snapshot(doc)).Bind(Apply)
+            RhinoDoc doc => use(Snapshot(doc)).Bind(Apply)
                 .Bind(edited => doc.UndoRecordingIsActive ? Recorded(doc, edited) : Written(doc, edited)).Bracket().OnMainThread,
-            Section { Host: var host } => SectionModels.Write(host, Provider.RhinoSettings, data =>
+            ICollapsibleSection section => SectionModels.Write(section, Provider.RhinoSettings, data =>
                 use(Calls.Of(data.GetRenderSettings)).Bind(Apply).Bind(edited => IO.lift(() => {
                     data.SetRenderSettings(edited);
                     data.CustomImageSizeIsPreset = !edited.UseViewportSize && data.GetCustomRenderSizes().Contains(edited.ImageSize);
                 })).Bracket()),
-            Archive or Detached => Read(source, Apply).Map(unit),
+            File3dm or RenderSettings => Read(source, Apply).Map(unit),
         };
     }
 
@@ -136,7 +132,7 @@ public closed record RenderSettingsSource {
     public static DictionaryOwner Dictionary(RenderSettingsSource source)
         => new(Read(source, static settings => IO.lift(() => settings.AttachedDictionary.Clone())),
             edit => Edit(source, Step.Write<RenderSettings>(settings => IO.lift(() => edit(settings.UserDictionary))))) {
-            Changed = source is Live { Document: var doc } ? Some(EffectList.Changed(doc)) : None,
+            Changed = source is RhinoDoc doc ? Some(EffectList.Changed(doc)) : None,
         };
 
     // --- [RESTORATION]

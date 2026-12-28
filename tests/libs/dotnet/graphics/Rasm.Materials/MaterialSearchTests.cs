@@ -20,6 +20,6 @@ public sealed class MaterialSearchTests {
         return new MaterialAnswers(asked.Map(static _ => double.Log(3d)).Strict(), HashMap((0, Told("oak")), (1, Told("lacquer", "gloss"))));
 
         MaterialReading Told(params Seq<string> known)
-            => new(None, asked.Map(word => known.Exists(told => string.Equals(told, word, StringComparison.Ordinal)) ? Some(new MaterialAnswer(new MaterialClue.Told(MaterialFact.Name, word, ""), 1d)) : None).Strict());
+            => new(None, asked.Map(word => known.Exists(told => string.Equals(told, word, StringComparison.Ordinal)) ? Some(new MaterialAnswer(new MaterialClue.Told(MaterialAnswerKind.Name, word, ""), 1d)) : None).Strict());
     }
 }

@@ -21,14 +21,14 @@ namespace Rasm.Imaging.Filters;
 
 [SmartEnum<string>]
 public sealed partial class EdgeChannel {
-    public static readonly EdgeChannel Luma = new("luma", imaging_measure.light);
-    public static readonly EdgeChannel Color = new("color", imaging_measure.power);
-    public static readonly EdgeChannel Hue = new("hue", imaging_measure.hue);
-    public static readonly EdgeChannel Saturation = new("saturation", imaging_measure.saturation);
-    public static readonly EdgeChannel Value = new("value", imaging_measure.peak);
-    public static readonly EdgeChannel Alpha = new("alpha", imaging_measure.coverage);
+    public static readonly EdgeChannel Luma = new("luma", PixelMeasure.Light);
+    public static readonly EdgeChannel Color = new("color", PixelMeasure.Power);
+    public static readonly EdgeChannel Hue = new("hue", PixelMeasure.Hue);
+    public static readonly EdgeChannel Saturation = new("saturation", PixelMeasure.Saturation);
+    public static readonly EdgeChannel Value = new("value", PixelMeasure.Peak);
+    public static readonly EdgeChannel Alpha = new("alpha", PixelMeasure.Coverage);
 
-    public imaging_measure Measure { get; }
+    public PixelMeasure Measure { get; }
 }
 
 [Description("What a line follows in a picture of its own")]

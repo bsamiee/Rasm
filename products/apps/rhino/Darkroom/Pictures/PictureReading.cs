@@ -294,7 +294,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 PlanRevision = plan.Value,
                 PlanPorts = ports.Value,
                 Tolerance = Some(tolerances),
-                Active = state.Filter(static item => item.State.Status is RenderStatus.Waiting or RenderStatus.Initializing or RenderStatus.Rendering or RenderStatus.Paused),
+                Active = state.Filter(static item => item.State.Runs),
                 Stopped = stopped.Filter(item => item.Id == result.SourceId),
                 Reaches = cache.Reaches(result.SourceId, result.Revision, stack),
             };
@@ -322,7 +322,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         Picture shown = frame.Converted(ColorEncoding.Linear(picture.Working), ColorEncoding.Srgb);
         Reading<PictureReading> reading = (
                 frame.Read(new Measurement.Percentiles(ScopeKind.HighlightQuantile) { Working = picture.Working }),
-                shown.Read(new Measurement.Statistics(imaging_measure.spread)),
+                shown.Read(new Measurement.Statistics(PixelMeasure.Spread)),
                 shown.Read(new Measurement.Statistics { LightPower = 1f, ChromaPower = 1f }).ToOption())
             .Apply((levels, spread, vivid) => picture with {
                 HighlightStops = levels.Head.Filter(static light => light is > 0f and < float.PositiveInfinity).Map(Metering.Stops),

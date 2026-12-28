@@ -29,7 +29,7 @@ internal static class Storms {
     [Description("Moves the drops on and shows the scene through them. One on the way to another moves them alone, and one that goes on from what its viewer saw last measures the time since then")]
     internal static IO<Unit> Shown(CommandScope scope, PaneFrame pane, PixelExtent extent, MPSImage destination, bool keeps)
         => from whole in pane.Whole.Traverse(scope.Leveled).As()
-           from passed in keeps && scope.Coding.IsNone ? scope.Elapsed(nameof(effect_drops), pane.Time.TotalSeconds) : IO.pure(pane.Interval.Map(static held => held.TotalSeconds).IfNone(0d))
+           from passed in Streams.Passed(scope, pane, keeps)
            let elapsed = (float)double.Min(passed, pane.Settings.Step.TotalSeconds)
            from drawn in scope.Record(nameof(NativeMethods.effect_drops_plan), pins => Struck(pane, elapsed, extent, pins), extent,
                pane.Passing.IsSome
@@ -46,7 +46,7 @@ internal static class Storms {
         ]);
 
     internal static PlannedOperation Planned(PaneFrame pane, PixelExtent size)
-        => PlannedOperation.Asked(nameof(NativeMethods.effect_drops_plan), pins => Struck(pane, (float)pane.Interval.Map(static held => held.TotalSeconds).IfNone(0d), size, pins), size, effect_drops_role.picture, [
+        => PlannedOperation.Asked(nameof(NativeMethods.effect_drops_plan), pins => Struck(pane, (float)Streams.Interval(pane), size, pins), size, effect_drops_role.picture, [
             effect_drops_role.scene, .. pane.Whole.Map(static _ => effect_drops_role.whole).ToSeq(), .. pane.Form.Map(static _ => effect_drops_role.form).ToSeq(),
         ]);
 

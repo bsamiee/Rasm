@@ -48,7 +48,8 @@ public sealed partial record FilmGauge {
         NodaTime.Duration stood = stop.Map(held => held.Stood(time)).IfNone(NodaTime.Duration.Zero);
         NodaTime.Duration began = Runs ? NodaTime.Duration.FromSeconds(Shown(time - stood) / (double)Rate.Hertz) : time - stood;
         return clock.When(context, began).Filter(shown => (Runs || stood > NodaTime.Duration.Zero) && context.Numbered(shown) != context.Number)
-            .Map(shown => stood > NodaTime.Duration.Zero ? context.At(shown) : context.At(shown).IfFail(_ => (input, context)))
+            .Map(shown => stood > NodaTime.Duration.Zero ? context.At(shown)
+                : context.Neighbor(context.Numbered(shown)).Map(found => found.Map(static held => (held.Input, held.Context)).IfNone((input, context))))
             .IfNone((input, context));
     }
 }

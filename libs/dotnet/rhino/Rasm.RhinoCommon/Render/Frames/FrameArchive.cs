@@ -115,8 +115,8 @@ public sealed class FrameArchive : IRenderedFrame {
                     number => held.Find(number).Map(static saved => saved.Fold(new XxHash128(), static (digest, file) => digest.Integer(file.Key)).GetCurrentHashAsUInt128()).IfNone(UInt128.Zero),
                     (number, size) => held.Find(number)
                         .Bind(saved => saved.Find(file => size.IfNone(drawn) is var asked && file.Extent.Width >= asked.Width && file.Extent.Height >= asked.Height) || saved.Last)
-                        .ToFin(Fault.Of(RhinoReason.Missing, (nameof(FrameSequence), number)))
-                        .Bind(file => build(file, size)));
+                        .Match(Some: file => build(file, size), None: () => SequenceNumber.From(number).Bind(absent =>
+                            Fin.Fail<(Picture Input, EffectContext Context)>(Fault.Of(RhinoReason.Missing, (nameof(FrameSequence), absent)))))) { Frames = frames.Frames };
             });
 
     // --- [KEEPING]

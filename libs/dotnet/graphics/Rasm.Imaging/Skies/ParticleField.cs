@@ -204,7 +204,7 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
                select (from plane in scene
                        from near in Nearest
                        let meters = (float)near.Meters * distance
-                       select (Picture)new Picture.Masked(laid, [new Mask(MaskOperation.Multiply, MaskKey.Rising(imaging_measure.red, meters, meters * spread), Some(plane), Inverted: false)])).IfNone(laid);
+                       select (Picture)new Picture.Masked(laid, [new Mask(MaskOperation.Multiply, MaskKey.Rising(PixelMeasure.Red, meters, meters * spread), Some(plane), Inverted: false)])).IfNone(laid);
     }
 
     [Description("A layer whose elements travel so many short sides a second, right and down, as the shutter exposes it")]

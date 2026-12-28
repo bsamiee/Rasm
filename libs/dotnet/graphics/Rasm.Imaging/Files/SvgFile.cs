@@ -145,12 +145,12 @@ public static class SvgFile {
 
     private static VectorStroke Stroked(SKPaint paint, VectorPaint color, UnitsNet.Length unit) {
         (float[] lengths, float phase) = paint.PathEffect is DashPathEffect { Intervals: { } intervals, Phase: var start } ? (intervals, start) : ([], 0f);
-        vector_cap cap = paint.StrokeCap switch { SKStrokeCap.Round => vector_cap.round, SKStrokeCap.Square => vector_cap.square, _ => vector_cap.butt };
+        VectorCap cap = paint.StrokeCap switch { SKStrokeCap.Round => VectorCap.Round, SKStrokeCap.Square => VectorCap.Square, _ => VectorCap.Butt };
         return new VectorStroke(color, unit * paint.StrokeWidth) {
             NonScaling = paint.IsStrokeNonScaling,
             StartCap = cap,
             EndCap = cap,
-            Join = paint.StrokeJoin switch { SKStrokeJoin.Round => vector_join.round, SKStrokeJoin.Bevel => vector_join.bevel, _ => vector_join.miter },
+            Join = paint.StrokeJoin switch { SKStrokeJoin.Round => VectorJoin.Round, SKStrokeJoin.Bevel => VectorJoin.Bevel, _ => VectorJoin.Miter },
             MiterLimit = paint.StrokeMiter,
             Dashes = toSeq(lengths).Map(length => unit * length).Strict(),
             DashPhase = unit * phase,
@@ -268,7 +268,7 @@ public static class SvgFile {
 
     private static VectorSegment.Arc Turned(float across, float down, Complex end) => new(across, down, 0d, Large: false, Sweep: true, end);
 
-    private static vector_fill_rule Ruled(SKPath path) => path.FillType is SKPathFillType.EvenOdd ? vector_fill_rule.even_odd : vector_fill_rule.nonzero;
+    private static VectorFillRule Ruled(SKPath path) => path.FillType is SKPathFillType.EvenOdd ? VectorFillRule.EvenOdd : VectorFillRule.Nonzero;
 
     private static Complex At(SKPoint point) => new(point.X, point.Y);
 

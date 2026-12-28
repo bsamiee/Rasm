@@ -72,13 +72,8 @@ public sealed record MotionPath(CameraPath Path, bool Target, Func<CameraPath, A
 public closed record AnimationKind {
     public sealed record Orbit(Point3d Pivot, Vector3d Axis, [property: Unit(AngleUnit.Radian)] double Sweep) : AnimationKind;
 
-    public sealed record Turntable(Seq<Point3d> Camera, Seq<Point3d> Target) : AnimationKind {
-        public static Fin<Turntable> Around(Point3d eye, Point3d target, int frames, Option<Vector3d> axis = default)
-            => from valid in Fault.Unless(frames > 0 && frames <= System.Array.MaxLength, RhinoReason.OutOfRange, frames)
-               from rail in CameraRail.Around(eye, target, axis.IfNone(Vector3d.ZAxis), double.Tau)
-               from eyes in toSeq(Range(0, frames)).Traverse(frame => rail.At((double)frame / frames)).As()
-               select new Turntable(eyes.Strict(), toSeq(Enumerable.Repeat(target, frames)));
-    }
+    [Description("A whole turn as Rhino recorded it, one eye and one target for each frame. Orbit makes one")]
+    public sealed record Turntable(Seq<Point3d> Camera, Seq<Point3d> Target) : AnimationKind;
 
     public sealed record CameraAndTarget(CameraPath Camera, CameraPath Target) : AnimationKind;
 
@@ -153,15 +148,19 @@ public closed record AnimationKind {
     }
 }
 
-public sealed record AnimationOutput(FolderPath Folder, FileExtension Extension, NamePart Name) {
-    internal static Fin<Option<AnimationOutput>> Read(AnimationProperties held)
-        => Conversions.Present(held.FolderName).Traverse(folder =>
-            (FolderPath.From(folder), FileExtension.Named(held.FileExtension), NamePart.From(held.AnimationName))
-                .Apply(static (path, extension, name) => new AnimationOutput(path, extension, name)).As()).As();
-}
+[Description("A motion with its frames, as a model keeps it for Rhino's own recorder")]
+public sealed record AnimationSequence(AnimationKind Kind, int Frames) : IDomains<AnimationSequence> {
+    [Description("The viewport it starts from. The active one without a name")]
+    public Option<string> ViewportName { get; init; }
 
-public sealed record AnimationSequence(AnimationKind Kind, int Frames, Option<string> ViewportName, Option<Guid> DisplayMode, Option<AnimationOutput> Output, AnimationQuality Quality)
-    : IDomains<AnimationSequence> {
+    public AnimationQuality Quality { get; init; } = AnimationQuality.Rendered;
+
+    [Description("Display mode of the frames Rhino captures as a draft")]
+    public Option<Guid> DisplayMode { get; init; }
+
+    [Description("Where Rhino saves the frames. Each takes a number behind the name")]
+    public Option<FilePath> Output { get; init; }
+
     public static Seq<DomainRule<AnimationSequence>> Domains { get; } = [
         DomainRule.Of(static (AnimationSequence state) => state.Frames, static state => Scale.Count.Above(state.Kind.LeastFrames)),
     ];
@@ -246,10 +245,14 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, Option<st
         => (from held in use(Calls.Of(() => doc.AnimationProperties))
             from capture in IO.lift(Conversions.Known(held.CaptureType))
             from found in IO.lift(asKind.ForAll(kind => kind == capture) ? AnimationKind.Read(held) : Option<AnimationKind>.None)
-            from sequence in IO.lift(found.Traverse(kind => (AnimationOutput.Read(held), AnimationQuality.Read(held))
-                .Apply((output, quality) => new AnimationSequence(kind, held.FrameCount, Conversions.Present(held.ViewportName), Conversions.Present(held.DisplayMode), output, quality))
-                .As()).As())
+            from sequence in IO.lift(found.Traverse(kind => (Saved(held), AnimationQuality.Read(held)).Apply((output, quality) => new AnimationSequence(kind, held.FrameCount) {
+                ViewportName = Conversions.Present(held.ViewportName), DisplayMode = Conversions.Present(held.DisplayMode), Output = output, Quality = quality,
+            }).As()).As())
             select sequence).Bracket().OnMainThread;
+
+    private static Fin<Option<FilePath>> Saved(AnimationProperties held)
+        => Conversions.Present(held.FolderName).Traverse(folder => (FolderPath.From(folder), NamePart.From(held.AnimationName), FileExtension.Named(held.FileExtension))
+            .Apply(static (place, name, extension) => place[name, extension]).As()).As();
 
     public IO<Unit> Write(RhinoDoc doc)
         => (from valid in IO.lift(Fault.Unless(Frames is > 0 && Frames <= System.Array.MaxLength, RhinoReason.OutOfRange, Frames))
@@ -260,7 +263,7 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, Option<st
                 (held.FrameCount, held.ViewportName, held.DisplayMode) = (Frames, Conversions.Unset(ViewportName), Conversions.Unset(DisplayMode));
                 (held.CaptureMethod, held.RenderFull, held.RenderPreview) = (Quality.CaptureMethod, Quality.RenderFull, Quality.RenderPreview);
                 (held.FolderName, held.FileExtension, held.AnimationName) = Output
-                    .Map(static output => (output.Folder.To(), output.Extension.Name, output.Name.To())).IfNone(("", "", ""));
+                    .Map(static output => (output.Folder.To(), output.Extension.Map(static held => held.Name).IfNone(""), Path.GetFileNameWithoutExtension(output.To()))).IfNone(("", "", ""));
                 (held.CaptureType, held.CameraPathId, held.TargetPathId) = native;
                 (held.CameraPoints, held.TargetPoints) = (System.Array.ConvertAll(frames, static frame => frame.Eye), System.Array.ConvertAll(frames, static frame => frame.Target));
                 Optional(Kind as AnimationKind.Sun).Iter(sun => {

@@ -163,7 +163,7 @@ internal static partial class ViewRendering {
            from stamp in DocumentStamp.Of(doc)
            let view = turn.Work.Alone with { Saved = HashMap((turn.Work.Entry.Id, toHashSet(turn.Job.Rendered.Map(static frame => frame.Number)))) }
            from draft in QueuePlan.Inspect(doc, view, settings, new QueuePlan.Retention(turn.Job.Id, stamp,
-               frame => turn.Keep(held => held.IfNone(static () => new ViewFrames([])).With(frame))))
+               frame => when(!turn.Job.Rendered.Exists(saved => saved.Number == frame.Moment), turn.Keep(held => held.IfNone(static () => new ViewFrames([])).With(frame))).As()))
            from found in QueueChecks.Find(draft, view, new QueueTarget.Here(), settings)
            from accepted in IO.lift(found.Accepted)
            from planned in IO.lift(draft.Entries.Head.ToFin(Fault.Of(FinishingReason.Missing, turn.Work.Entry.Id)))
