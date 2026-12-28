@@ -640,13 +640,13 @@ template <bool Embedded>
             const auto crossings = held.stock.mapped([&](const float3 step) { return float3((taken * step.xy) / pitch, step.z); }, metal::determinant(taken));
             const float share = 1.0F / grain_population(crossings, 1.0F);
             const Dual<2> draw = plane_field(held.stock, grain_deviation(crossings, 1.0F, 0.0F, 0.0F, seed));
-            const auto averaged = [&](const Cloth_sample yarn) {
+            const auto unequal = [&](const Cloth_sample yarn) {
                 const float variance = metal::fdim(yarn.cover * yarn.relief, yarn.height * yarn.height);
                 const Dual<2> delta = draw * metal::sqrt(variance);
                 const float remaining = yarn.relief + safe_div(delta.value * (2.0F * yarn.height + delta.value) - share * variance, yarn.cover);
                 return with<&Cloth_sample::height, &Cloth_sample::grade, &Cloth_sample::relief>(yarn, yarn.height + delta.value, yarn.grade + delta.slope, remaining);
             };
-            return Crossed_sample{averaged(cloth.first), averaged(cloth.second)};
+            return Crossed_sample{unequal(cloth.first), unequal(cloth.second)};
         };
 
         // --- [FACE]
