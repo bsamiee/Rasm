@@ -80,7 +80,8 @@ typedef enum __attribute__((flag_enum)) material_parameter_flags : uint32_t {
     material_parameter_flags_supplied MEANING("Filled by the operation, no control") = 1U << 3U,
     material_parameter_flags_combined MEANING("Cases that add up, any number of them at once") = 1U << 4U,
     material_parameter_flags_surface MEANING("Read once for the whole surface, as it lays a pattern across every piece. On a part, so is each number of it that is read once for a piece") = 1U << 5U,
-    material_parameter_flags_own MEANING("Name an entry has where it states one itself and never from its preset, as what is stored beside a design finds the entry by it") = 1U << 6U
+    material_parameter_flags_own MEANING("Name an entry has where it states one itself and never from its preset, as what is stored beside a design finds the entry by it") = 1U << 6U,
+    material_parameter_flags_spread MEANING("Standard deviation between pieces of the logarithm of color or tone, for which a design can name a measured color") = 1U << 7U
 } material_parameter_flags;
 
 typedef struct material_case {

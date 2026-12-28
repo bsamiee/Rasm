@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -63,7 +64,8 @@ auto flags_of(const glz::generic& row) -> std::uint32_t {
         std::pair{"supplied", material_parameter_flags_supplied},
         std::pair{"flags", material_parameter_flags_combined},
         std::pair{"per_surface", material_parameter_flags_surface},
-        std::pair{"own_name", material_parameter_flags_own}
+        std::pair{"own_name", material_parameter_flags_own},
+        std::pair{"color_spread", material_parameter_flags_spread}
     };
     return std::ranges::fold_left(flags, 0U, [&](std::uint32_t held, const auto& flag) { return held | (member(row, flag.first) ? std::to_underlying(flag.second) : 0U); });
 }
@@ -377,14 +379,25 @@ auto Catalog::read(std::string_view listing) -> std::expected<Listed, Failure> {
     };
     const auto shipped = as<glz::generic::object_t>(member(document, "chains"));
     std::ranges::for_each(shipped, [&](const auto& held) { std::ranges::for_each(held, [&](const auto& row) { chains.insert_or_assign(row.first, row.second); }); });
-    const auto measured = member(document, "colors");
-    std::ranges::for_each(as<glz::generic::object_t>(measured), [&](const auto& held) {
-        std::ranges::for_each(held | std::views::keys, [&](const std::string& name) {
-            std::ranges::transform(rows_in(*measured, name) | std::views::take(3U), colors[name].begin(), [](const glz::generic& lane) static {
-                const auto number = as<double>(std::optional<const glz::generic&>{lane});
-                return number ? double{static_cast<float>(*number)} : 0.0;
+    const auto each_color = [&](std::string_view group, auto keep) {
+        const auto table = member(document, group);
+        std::ranges::for_each(as<glz::generic::object_t>(table), [&](const auto& held) {
+            std::ranges::for_each(held | std::views::keys, [&](const std::string& name) {
+                std::array<double, 3U> lanes{};
+                std::ranges::transform(rows_in(*table, name) | std::views::take(lanes.size()), lanes.begin(), [](const glz::generic& lane) static {
+                    const auto number = as<double>(std::optional<const glz::generic&>{lane});
+                    return number ? double{static_cast<float>(*number)} : 0.0;
+                });
+                keep(name, lanes);
             });
         });
+    };
+    each_color("colors", [&](const std::string& name, const std::array<double, 3U>& mean) { colors.insert_or_assign(name, mean); });
+    each_color("deviations", [&](const std::string& name, const std::array<double, 3U>& deviation) {
+        const auto mean = find(colors, name).transform([](const std::array<double, 3U>& held) static { return held; }).value_or(std::array<double, 3U>{});
+        std::array<double, 3U> spread{};
+        std::ranges::transform(deviation, mean, spread.begin(), [](double strayed, double middle) static { return middle > 0.0 ? std::sqrt(std::log1p(strayed / middle * (strayed / middle))) : 0.0; });
+        spreads.insert_or_assign(name, spread);
     });
     return fault ? failure(Cause::invalid, std::format("the listing is no JSON: {}", glz::format_error(fault, listing)))
                  : describe_channels().and_then([&] { return each(rows_in(document, "records"), remember); }).transform([&] { return std::move(found); });

@@ -378,7 +378,7 @@ typedef struct SUBJECT(form) material_particle_kind {
     material_grain_color coloring MEANING("Where the color of its body comes from. Its figure keeps its own");
     packed_float3 pale TINT("Color of its palest grain over that of the host, where it takes that");
     packed_float3 dark TINT("Color of its darkest grain over that of the host");
-    float variety PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of tone between particles") USUAL(0.05F, 0.5F);
+    float variety PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of tone between particles") USUAL(0.05F, 0.5F) COLOR_SPREAD;
     float roughness_variety PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of roughness between particles, as one takes a polish its neighbor does not")
         USUAL(0.0F, 0.6F);
     float hardness_variety PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of hardness between particles") USUAL(0.0F, 0.15F);

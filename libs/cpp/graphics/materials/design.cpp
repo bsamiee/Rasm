@@ -443,25 +443,37 @@ struct Builder {
         const auto known = [](this const auto& self, const std::string& name, const Laying& scope) -> bool {
             return scope.fields->contains(name) || (scope.handed != nullptr && scope.handed->contains(name)) || (scope.around != nullptr && self(name, *scope.around));
         };
+        const auto spreads = [](const material_parameter& parameter) static { return (parameter.flags & material_parameter_flags_spread) != 0U; };
         const auto names_color = [&](const material_parameter& parameter, const Control& control) {
-            const bool whole = parameter.kind == material_parameter_kind_color && control.followers.size() == 1U && control.followers.front().lanes == parameter.lanes;
+            const bool measured = parameter.kind == material_parameter_kind_color || spreads(parameter);
+            const bool whole = measured && control.followers.size() == 1U && control.followers.front().lanes == parameter.lanes;
             return whole && control.followers.front().source.own.empty() && control.followers.front().response.knots.empty() && !known(control.followers.front().source.name, laying);
         };
-        const auto paint = [&](const std::string& at, Control& control) -> std::expected<void, Refusal> {
+        const auto paint = [&](const std::string& at, const material_parameter& parameter, Control& control) -> std::expected<void, Refusal> {
             const auto follower = std::exchange(control.followers, {}).front();
-            const auto measured = colors.find(follower.source.name);
+            const auto& name = follower.source.name;
+            const auto& table = spreads(parameter) ? catalog.get().spreads : colors;
+            const auto measured = table.find(name);
+            const auto lay = [&] {
+                const auto& lanes = measured->second;
+                const double mean = std::ranges::fold_left(lanes, 0.0, std::plus{}) / static_cast<double>(lanes.size());
+                std::ranges::copy(lanes | std::views::take(follower.follows && parameter.lanes > 1U ? lanes.size() : 0UZ), control.lanes.begin());
+                control.lanes[0] = follower.follows && parameter.lanes == 1U ? mean : control.lanes[0];
+                return accepted();
+            };
             const auto offers = [&] {
                 auto names = keys_of(*laying.fields);
-                names.append_range(colors | std::views::keys);
-                return offered(follower.source.name, std::move(names));
+                names.append_range(table | std::views::keys);
+                return offered(name, std::move(names));
             };
-            std::ranges::copy(measured != colors.end() && follower.follows ? std::span{measured->second} : std::span<const double>{}, control.lanes.begin());
-            return measured != colors.end()
-                       ? accepted()
-                       : refused(material_refusal_unknown, joined(place, at), std::format("is \"{}\", no field of the design and no measured color. {}", follower.source.name, offers()));
+            const bool varies = measured != table.end() && std::ranges::any_of(measured->second, [](double lane) static { return lane > 0.0; });
+            return measured == table.end() ? refused(material_refusal_unknown, joined(place, at), std::format("is \"{}\", no field of the design and no measured color. {}", name, offers()))
+                   : spreads(parameter) && !varies
+                       ? refused(material_refusal_unfit, joined(place, at), std::format("is \"{}\", which was measured on one sample, so nobody knows how far it varies", name))
+                       : lay();
         };
         const auto each_color = [&](const auto& held) {
-            return each(held.value.get().controls, [&](Control& control) { return names_color(held.parameter, control) ? paint(held.seat.place, control) : accepted(); });
+            return each(held.value.get().controls, [&](Control& control) { return names_color(held.parameter, control) ? paint(held.seat.place, held.parameter, control) : accepted(); });
         };
         return each(values_in(record), each_color).transform([&] { return std::move(record); });
     }

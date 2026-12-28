@@ -29,6 +29,9 @@ def channels($book): [$book.enumerations.material_property.cases[]? | .notes as 
 def colors($book): [$book.constants | to_entries[] | .key as $type | (if $book.scalars[$type] == null then $book.records[$type].fields[0]? // {} | {type, place: ".\(.name)"} else {type: $type, place: ""} end) as $first
     | ($book.scalars[$first.type // ""] // {}) as $scalar | select($scalar.scalar == "float32" and $scalar.lanes == 3) | .value | keys[] | {key: ., value: [range(3) as $lane | lane($scalar.lane; "\(.)\($first.place)"; $lane)]}] | from_entries;
 
+def deviations($book): [$book.constants | to_entries[] | .key as $type | first($book.records[$type].fields[]? | select(.name == "deviation")) as $field
+    | ($book.scalars[$field.type] // {}) as $scalar | select($scalar.scalar == "float32" and $scalar.lanes == 3) | .value | keys[] | {key: ., value: [range(3) as $lane | lane($scalar.lane; "\(.).deviation"; $lane)]}] | from_entries;
+
 def deliveries($book): $book.claims.deliveries[0].value // {} | . as $deliveries
     | ([.[].properties | keys_unsorted[]] | unique - [$book.enumerations.material_property.cases[]?.name]) as $strangers
     | ([.[].properties[][] | .conversion | strings] | unique - $book.operations) as $unknown
@@ -55,6 +58,6 @@ def chains($book): ([$book.claims.chains[]?.value] | add) as $laid
     )) catch {refused: located($book; "chains.\($name)")}]
     | {chains: (map(select(.refused == null)) | from_entries), faults: map(.refused | values)};
 
-def extended($book): [[chains($book)], (select($book.enumerations.material_property != null) | [{state: "const material_texel unformed = material_texel_unformed();", channels: channels($book), colors: colors($book)}],
+def extended($book): [[chains($book)], (select($book.enumerations.material_property != null) | [{state: "const material_texel unformed = material_texel_unformed();", channels: channels($book), colors: colors($book), deviations: deviations($book)}],
         attempted($book; null; {deliveries: deliveries($book), weights: weights($book), models: ($book.claims.models[0].value // {})}), attempted($book; null; pictures($book)))]
     | ([.[] | arrays[]] | add) + {faults: [.[] | arrays[].faults, objects.refused | values | arrays[], objects]};

@@ -187,6 +187,7 @@ struct Catalog {
     std::vector<material_chain> histories{};
     std::map<std::string, glz::generic, std::less<>> chains{};
     std::map<std::string, std::array<double, 3U>, std::less<>> colors{};
+    std::map<std::string, std::array<double, 3U>, std::less<>> spreads{};
     std::set<std::string, std::less<>> lists{};
     std::deque<glz::generic> documents{};
     std::deque<std::string> texts{};
