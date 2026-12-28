@@ -11,7 +11,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <bit>
 #include <cmath>
 #include <concepts>
 #include <cstddef>
@@ -21,24 +20,20 @@
 #include <limits>
 #include <memory>
 #include <new>
-#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/traversal.hpp"
 #include "graphics/shading/primitives.h"
 #include "scene.h"
-
-struct mesh_lines;
+#include "topology.hpp"
 
 namespace geometry::meshes {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-inline constexpr auto absent = std::numeric_limits<std::uint32_t>::max();
 inline constexpr std::size_t sites_per_task = 256UZ;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -57,26 +52,12 @@ private:
     mutable std::optional<Value> value_;
 };
 
-struct Edge {
-    std::array<std::uint32_t, 2> ends;
-    std::array<std::uint32_t, 2> faces;
-    Eigen::Vector3f normal;
-    float turn;
-    std::uint32_t uses;
+struct Hit {
+    mesh_site site;
+    float distance;
 };
 
-struct Topology {
-    std::vector<Edge> edges;
-    std::vector<mesh_edge> stated;
-    std::vector<std::array<std::uint32_t, 3>> sides;
-    std::vector<Eigen::Vector3f> normals;
-    std::vector<float> areas;
-    std::vector<std::uint32_t> fan_starts;
-    std::vector<std::uint32_t> fans;
-
-    auto fan(std::uint32_t point) const [[clang::lifetimebound]] -> std::span<const std::uint32_t> { return std::span{fans}.subspan(fan_starts[point], fan_starts[point + 1U] - fan_starts[point]); }
-};
-
+struct Charts;
 struct Clusters;
 
 struct Shape {
@@ -92,15 +73,24 @@ struct Shape {
     std::shared_ptr<RTCDeviceTy> device;
     std::unique_ptr<RTCSceneTy, std::constant_wrapper<rtcReleaseScene>> tree;
     Deferred<Topology> topology;
+    Deferred<Fans> fans;
+    Deferred<std::vector<mesh_edge>> stated_edges;
+    Deferred<std::vector<std::uint32_t>> named_parts;
+    Deferred<std::shared_ptr<const Charts>> charts;
     Deferred<std::shared_ptr<const Clusters>> clusters;
-    Deferred<std::shared_ptr<const mesh_lines>> edges_shed;
 
     auto corners(std::uint32_t triangle) const -> Eigen::Matrix3f;
     auto face(std::uint32_t triangle) const -> Eigen::Vector3f;
     auto corner_normal(std::uint32_t triangle, std::size_t corner) const -> Eigen::Vector3f;
+    auto normal(std::uint32_t triangle, const Eigen::Vector3f& weights) const -> Eigen::Vector3f;
     auto texture_axes(std::uint32_t triangle, const Eigen::Vector3f& out) const -> Eigen::Matrix3f;
+
+    auto slot(std::uint32_t triangle) const -> std::uint32_t { return slots.empty() ? 0U : slots[triangle]; }
+
+    auto part(std::uint32_t triangle) const -> std::uint32_t;
     auto edges() const [[clang::lifetimebound]] -> const Topology&;
-    auto rims() const [[clang::lifetimebound]] -> const mesh_lines&;
+    auto fan(std::uint32_t point) const [[clang::lifetimebound]] -> std::span<const std::uint32_t>;
+    auto way_out(const Eigen::Vector3f& origin, const Eigen::Vector3f& direction, float reach) const -> std::optional<Hit>;
 };
 
 struct Placed {
@@ -108,6 +98,7 @@ struct Placed {
     Eigen::Matrix3f turn;
     Eigen::Vector3f origin;
     std::uint32_t identity;
+    bool shelters;
 
     auto outside(const Eigen::Vector3f& place) const -> Eigen::Vector3f { return turn * place + origin; }
 
@@ -116,6 +107,8 @@ struct Placed {
     auto corners(std::uint32_t triangle) const -> Eigen::Matrix3f { return (turn * shape->corners(triangle)).colwise() + origin; }
 
     auto face(std::uint32_t triangle) const -> Eigen::Vector3f { return turn * shape->face(triangle); }
+
+    auto bounds() const -> Eigen::AlignedBox3f;
 };
 
 struct Surface_point {
@@ -129,25 +122,36 @@ struct Surface_point {
 
     auto face() const -> Eigen::Vector3f { return body.get().face(triangle).stableNormalized(); }
 
-    auto normal() const -> Eigen::Vector3f;
+    auto normal() const -> Eigen::Vector3f { return body.get().turn * body.get().shape->normal(triangle, weights); }
+
+    auto textured() const -> Eigen::Matrix3f;
     auto axes(mesh_space space) const -> Eigen::Matrix3f;
     auto part() const -> std::uint32_t;
 };
 
-struct Hit {
-    mesh_site site;
-    float distance;
+struct Scene {
+    std::vector<Placed> bodies;
+    std::unique_ptr<RTCDeviceTy, std::constant_wrapper<rtcReleaseDevice>> device;
+    std::unique_ptr<RTCSceneTy, std::constant_wrapper<rtcReleaseScene>> tree;
+
+    auto at(const mesh_site& site) const [[clang::lifetimebound]] -> std::optional<Surface_point>;
+    auto cast(const Eigen::Vector3f& origin, const Eigen::Vector3f& direction, float reach) const -> std::optional<Hit>;
+    auto blocked(const Eigen::Vector3f& origin, const Eigen::Vector3f& direction, float reach) const -> bool;
+    auto nearest(const Eigen::Vector3f& point, std::uint32_t body, std::uint32_t except, float reach) const -> std::optional<Hit>;
+    auto near(const Eigen::Vector3f& point, float reach, const std::function<float(std::uint32_t, std::uint32_t, float)>& visit) const -> void;
 };
 
 struct Progress {
     const std::uint32_t* _Nullable cancelled{};
     double* _Nullable share{};
+    double start{};
+    double part{1.0};
 
     auto stopped() const noexcept -> bool { return cancelled != nullptr && __atomic_load_n(cancelled, __ATOMIC_RELAXED) != 0U; }
 
-    auto report(double done) const noexcept -> void {
-        std::ranges::for_each(share != nullptr ? std::optional{std::ref(*share)} : std::nullopt, [&](double& held) { std::atomic_ref{held}.store(done, std::memory_order_relaxed); });
-    }
+    auto over(double first, double last) const noexcept -> Progress { return {.cancelled = cancelled, .share = share, .start = start + part * first, .part = part * (last - first)}; }
+
+    auto report(double done) const noexcept -> void;
 };
 
 }
@@ -157,20 +161,14 @@ struct mesh_shape {
 };
 
 struct mesh_scene {
-    std::vector<geometry::meshes::Placed> bodies;
-    std::unique_ptr<RTCDeviceTy, std::constant_wrapper<rtcReleaseDevice>> device;
-    std::unique_ptr<RTCSceneTy, std::constant_wrapper<rtcReleaseScene>> tree;
-
-    auto at(const mesh_site& site) const [[clang::lifetimebound]] -> std::optional<geometry::meshes::Surface_point>;
-    auto cast(const Eigen::Vector3f& origin, const Eigen::Vector3f& direction, float reach) const -> std::optional<geometry::meshes::Hit>;
-    auto blocked(const Eigen::Vector3f& origin, const Eigen::Vector3f& direction, float reach) const -> bool;
-    auto nearest(const Eigen::Vector3f& point, std::uint32_t body, std::uint32_t except, float reach) const -> std::optional<geometry::meshes::Hit>;
-    auto near(const Eigen::Vector3f& point, float reach, const std::function<float(std::uint32_t, std::uint32_t, float)>& visit) const -> void;
+    std::shared_ptr<const geometry::meshes::Scene> held;
 };
 
 namespace geometry::meshes {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto moved(const Scene& before, const Scene& after) -> std::vector<Eigen::AlignedBox3f>;
 
 // --- [BOUNDARIES]
 
@@ -200,11 +198,32 @@ auto put(std::span<Item> rows, std::size_t index, const Make& make) -> void {
     std::ranges::for_each(rows.subspan(std::min(index, rows.size())) | std::views::take(1), [&](Item& row) { row = std::invoke(make); });
 }
 
+template <typename Item>
+auto listed(std::span<const Item> found, std::span<Item> rows, std::size_t& count) -> mesh_status {
+    std::ranges::copy(found | std::views::take(static_cast<std::ptrdiff_t>(rows.size())), rows.begin());
+    count = found.size();
+    return mesh_status_done;
+}
+
+inline auto Progress::report(double done) const noexcept -> void {
+    std::ranges::for_each(wanted(share, 1UZ), [&](double& held) { std::atomic_ref{held}.store(start + part * done, std::memory_order_relaxed); });
+}
+
 inline auto vector_of(packed_float3 value) -> Eigen::Vector3f { return {value.x, value.y, value.z}; }
 
 inline auto packed(const Eigen::Vector3f& value) -> packed_float3 { return {.x = value.x(), .y = value.y(), .z = value.z()}; }
 
+inline auto packed(const Eigen::Vector3f& value, float fourth) -> packed_float4 { return {value.x(), value.y(), value.z(), fourth}; }
+
+inline auto weights_of(const mesh_site& site) -> Eigen::Vector3f { return {1.0F - site.weights.x - site.weights.y, site.weights.x, site.weights.y}; }
+
 // --- [TRAVERSAL]
+
+template <std::invocable<std::size_t> Work>
+auto each(std::size_t count, std::size_t grain, const Work& work) -> void {
+    oneapi::tbb::parallel_for(oneapi::tbb::blocked_range<std::size_t>{0UZ, count, grain},
+        [&](const oneapi::tbb::blocked_range<std::size_t>& range) { std::ranges::for_each(std::views::iota(range.begin(), range.end()), std::ref(work)); });
+}
 
 template <std::invocable<std::size_t> Work>
 auto each(std::size_t count, std::size_t grain, const Progress& progress, const Work& work) -> mesh_status {
@@ -222,8 +241,8 @@ auto each(std::size_t count, std::size_t grain, const Progress& progress, const 
 }
 
 template <typename Result, std::invocable<const Surface_point&> Measure>
-auto measured(const mesh_scene& scene, std::optional<std::span<const mesh_site>> sites, std::optional<std::span<Result>> results, const Result& elsewhere, const Measure& measure) -> mesh_status {
-    return sites && results ? each(sites->size(), sites_per_task, {}, [&](std::size_t index) { (*results)[index] = scene.at((*sites)[index]).transform(measure).value_or(elsewhere); })
+auto measured(const Scene& scene, std::optional<std::span<const mesh_site>> sites, std::optional<std::span<Result>> results, const Result& elsewhere, const Measure& measure) -> mesh_status {
+    return sites && results ? each(sites->size(), sites_per_task, Progress{}, [&](std::size_t index) { (*results)[index] = scene.at((*sites)[index]).transform(measure).value_or(elsewhere); })
                             : mesh_status_invalid;
 }
 
@@ -236,12 +255,9 @@ constexpr auto mixed(std::uint64_t held, std::uint64_t next) -> std::uint64_t {
     return third ^ (third >> 31U);
 }
 
-constexpr auto draw(std::uint64_t key) -> float { return static_cast<float>(key >> 40U) * 0x1p-24F; }
-
-inline auto spread_point(std::uint64_t key, std::uint32_t index) -> Eigen::Vector2f {
+inline auto spread_point(std::uint32_t index) -> Eigen::Vector2f {
     const Eigen::Vector2d steps{0.754877666246692760, 0.569840290998053266};
-    const Eigen::Vector2d shift{static_cast<double>(draw(key)), static_cast<double>(draw(mixed(key, 1U)))};
-    const Eigen::Vector2d place = shift + (index + 0.5) * steps;
+    const Eigen::Vector2d place = (index + 0.5) * steps;
     return (place.array() - place.array().floor()).cast<float>().matrix();
 }
 
@@ -251,30 +267,10 @@ inline auto direction_about(const Eigen::Vector3f& axis, float cosine, float tur
     return sine * (std::cos(turn) * across + std::sin(turn) * axis.cross(across)) + cosine * axis;
 }
 
+inline auto turned_to(const Eigen::Vector3f& axis) -> Eigen::Matrix3f { return Eigen::Quaternionf::FromTwoVectors(Eigen::Vector3f::UnitZ(), axis).toRotationMatrix(); }
+
 inline auto lifted(const Eigen::Vector3f& place, const Eigen::Vector3f& way) -> Eigen::Vector3f {
     return place + (8.0F * std::numeric_limits<float>::epsilon() * (1.0F + place.cwiseAbs().maxCoeff())) * way;
 }
-
-// --- [SETS]
-
-struct Disjoint_sets {
-    std::vector<std::uint32_t> parents;
-
-    explicit Disjoint_sets(std::size_t count)
-        : parents(std::from_range, std::views::indices(static_cast<std::uint32_t>(count))) {}
-
-    auto root(std::uint32_t member) -> std::uint32_t {
-        return data::outcomes::iterate(member, [this](std::uint32_t at) {
-            const auto above = parents[at];
-            parents[at] = parents[above];
-            return above == at ? std::nullopt : std::optional{parents[at]};
-        });
-    }
-
-    auto join(std::uint32_t first, std::uint32_t second) -> void {
-        const auto [low, high] = std::minmax({root(first), root(second)});
-        parents[high] = low;
-    }
-};
 
 }

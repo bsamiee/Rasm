@@ -452,7 +452,8 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - Explicit `SOURCES` use the include roots of all `INCLUDE_TARGETS`. Otherwise each provider's `kernels` set compiles with its own include roots
 - The materials project supplies its stage declarations and public headers in `INTERFACE`. Their contents pair the shader library with its listing
 - The precompiled textures module records the SDK modules it imports in its dependency file. Their signatures can change when the system rebuilds the module cache
-- `EMBEDDED_IN` names the sources that use `#embed "<target>.metallib"`
+- `EMBEDDED_IN` names the sources that use `#embed "<target>.metallib"`, and adds its folder to where they look
+- `LINK_OPTIONS` reaches the link alone. `LINK_LIBRARIES` names targets whose Metal libraries this one links against
 - Use `docs/Swift.md` for Metal compiler flags in `.config/metal.cfg`
 
 ### [06.3]-[FUZZERS]

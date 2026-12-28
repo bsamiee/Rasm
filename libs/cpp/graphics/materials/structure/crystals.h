@@ -1,5 +1,6 @@
 #pragma once
 
+#include "attitude.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -57,14 +58,16 @@ typedef struct material_crystal_phase {
 } material_crystal_phase;
 
 typedef struct material_crystals {
-    float inclination PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Angle from the depth of the block to the pole tabular crystals face");
-    float azimuth PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of that pole across the face of the block");
+    material_attitude attitude MEANING("Direction tabular crystals lie along, their pole square to it");
     float domain PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of a patch whose crystals share their enrichment and their fabric, 0 for one patch") USUAL(0.01F, 0.1F);
     float clustering PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the enrichment between patches");
     float swing PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Largest turn of the fabric from patch to patch");
     float merging PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth over which two crystals show through each other where they meet") USUAL(0.0F, 0.0003F);
     uint32_t confluent PARAMETER(parameter_unit_one, 0, 1, "Last generation growing until its crystals meet at 1, or stopping at its size at 0");
     uint32_t seed MEANING("Draw of the block");
+#ifdef __METAL_VERSION__
+    auto setting() const -> struct Crystal_setting;
+#endif
 } material_crystals;
 
 typedef struct material_grain {
@@ -93,7 +96,7 @@ typedef struct material_dendrite {
 
 struct Crystal_setting {
     float3 pole;
-    Dual<3> enrichment;
+    Dual<3> enrichment = 0.0F;
     float3 upright = 0.0F;
 };
 
@@ -289,12 +292,7 @@ static inline auto arm_axes(const float arms, const float2 at) -> metal::float2x
 
 // --- [NUCLEATION]
 
-static inline auto fabric_pole(const float inclination, const float azimuth) -> float3 {
-    const float2 dip = bearing(inclination);
-    return float3(dip.y * bearing(azimuth), dip.x);
-}
-
-static inline auto fabric_setting(const material_crystals& crystals) -> Crystal_setting { return {fabric_pole(crystals.inclination, crystals.azimuth), 0.0F}; }
+inline auto material_crystals::setting() const -> Crystal_setting { return {attitude()[0]}; }
 
 template <typename T>
 static inline auto enriched(const float affinity, const T richness) -> T {
@@ -639,7 +637,7 @@ inline auto material_grain::operator()(const Strata_point at, const uint field) 
         const auto shared = [&] { return with<&Grain_sample::other, &Grain_sample::beyond>(held, crystal.draw, share); };
         return crystal.reach <= 0.0F ? with<&Grain_sample::seen>(held, held.seen * (1.0F - share.value)) : held.seen > 0.0F ? shared() : entered();
     };
-    return size > 0.0F ? grown<3, 1U>(growth, [&](const uint) { return phase; }, flat, Crystal_setting{float3(0.0F, 1.0F, 0.0F), 0.0F}, unseen, met) : unseen;
+    return size > 0.0F ? grown<3, 1U>(growth, [&](const uint) { return phase; }, flat, growth.setting(), unseen, met) : unseen;
 }
 
 static inline auto grained(const material_grain grain, const Grain_sample lump, const material_constituent body) -> material_constituent {

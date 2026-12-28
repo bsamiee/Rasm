@@ -151,48 +151,6 @@
         ]
     },
     {
-        "name": "ambientcg-terrazzo-005",
-        "title": "Terrazzo 005_ambientCG",
-        "formed": [
-            {
-                "stage": "material_terrazzo",
-                "base": "standard",
-                "mixes": {
-                    "floor": {
-                        "matrix": { "body": { "color": [0.8, 0.755, 0.735] } },
-                        "chips": {
-                            "packing": {
-                                "volume": 0.3,
-                                "grading": {
-                                    "sieves": [
-                                        { "opening": 0.04, "passing": 1 },
-                                        { "opening": 0.02, "passing": 0.4 },
-                                        { "opening": 0.009, "passing": 0.18 },
-                                        { "opening": 0.004, "passing": 0.08 },
-                                        { "opening": 0.002, "passing": 0.0 }
-                                    ]
-                                }
-                            },
-                            "parts": [
-                                {
-                                    "kind": { "base": "basalt", "body": { "color": [0.065, 0.065, 0.066], "roughness": 0.05, "ior": 1.55 }, "figure": { "color": [0.12, 0.12, 0.12], "roughness": 0.05, "ior": 1.55 }, "variety": 0.4, "clouding": 0.3, "veining": 0.03, "pitch": 0.006, "stretch": 1.6 },
-                                    "share": 0.8,
-                                    "fining": 0
-                                },
-                                {
-                                    "kind": { "base": "botticino", "body": { "color": [0.5, 0.44, 0.4], "roughness": 0.05, "ior": 1.55 }, "figure": { "color": [0.75, 0.66, 0.6], "roughness": 0.05, "ior": 1.55 }, "variety": 0.15, "clouding": 0.3, "veining": 0.03, "pitch": 0.006, "stretch": 1.6 },
-                                    "share": 0.2,
-                                    "fining": 0.9
-                                }
-                            ]
-                        }
-                    }
-                }
-            },
-            { "stage": "material_abrasion", "base": "deep_polished" }
-        ]
-    },
-    {
         "name": "stone-chip",
         "title": "Terrazzo Stone_Textures",
         "width": 0.5,
@@ -274,6 +232,7 @@
     {
         "name": "polyhaven-terrazzo-tiles",
         "title": "Terrazzo Tiles_Poly Haven",
+        "width": 2.0,
         "formed": [
             {
                 "stage": "material_terrazzo",

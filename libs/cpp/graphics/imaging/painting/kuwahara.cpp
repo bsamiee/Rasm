@@ -66,7 +66,7 @@ auto planned(const imaging_kuwahara& kuwahara, const scheduling_request& request
         const auto flat = plan.run({.function = "imaging_kuwahara_flatten", .constants = constants.data(), .constant_count = constants.size()},
             whole ? finished : content,
             {.resources = {read, along, supplied(imaging_kuwahara_role_radii), regions}, .records = {Record{kuwahara}}});
-        plan.run({.function = "imaging_kuwahara_widen"}, whole ? full : finished, {.resources = {picture, flat}, .records = {Record{kuwahara}}});
+        plan.output({.function = "imaging_kuwahara_widen"}, whole ? full : finished, {.resources = {picture, flat}, .records = {Record{kuwahara}}});
         return std::move(plan);
     });
 }

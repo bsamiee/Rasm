@@ -101,7 +101,7 @@ auto planned(const imaging_stipple& stipple, const scheduling_request& request) 
         const auto along = given != Resource::none || !turns
                                ? given
                                : form(plan, {{.picture = picture}}, plane(scheduling_format_rgba16_float, width, height), stipple.uniformity * static_cast<float>(std::min(width, height)));
-        plan.run({.function = "imaging_stipple_draw"},
+        plan.output({.function = "imaging_stipple_draw"},
             as_role(imaging_stipple_role_finished, plane(scheduling_format_any, width, height)),
             {.resources = {picture, darkness, around.nearest, sites, along, supplied(imaging_stipple_role_stamp), around.owners, around.sums}, .records = {Record{stipple}, Record{cells}}});
         return std::move(plan);

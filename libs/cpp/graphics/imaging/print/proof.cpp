@@ -426,14 +426,14 @@ auto expose_bits(Plan& plan, const Shop& shop, const Plate_setter& setter, Resou
     const auto rows = shop.proof.exposed_rows > 0U ? std::min(shop.proof.exposed_rows, left) : left;
     const auto columns = (whole.columns - std::min(setter.first_column, whole.columns) + 7U) / 8U;
     const auto labels = plan.supplied(print_role_labels, stacked(scheduling_format_any, 1U, 1U, shop.process.count));
-    plan.run({.function = "imaging_plate_bits", .grid = {0U, 0U, shop.process.count}},
+    plan.output({.function = "imaging_plate_bits", .grid = {0U, 0U, shop.process.count}},
         as_role(print_role_bits, stacked(scheduling_format_r8_unorm, columns, rows, shop.process.count)),
         {.resources = with_rows({tones, thresholds, Resource::none, bends, labels}, followed), .records = {shop.job(), Record{}, Record{setter}}});
 }
 
 auto chart_overprints(Plan& plan, const Shop& shop, Resource inks) -> void {
     const auto across = (shop.process.count + 1U) / 2U;
-    plan.run({.function = "imaging_overprint_chart"},
+    plan.output({.function = "imaging_overprint_chart"},
         as_role(print_role_chart, plane(scheduling_format_rgba32_float, 1U << across, 1U << (shop.process.count - across))),
         {.resources = {inks}, .records = {shop.job()}});
 }
@@ -482,7 +482,7 @@ auto surfaced(Plan& plan, const Shop& shop, const scheduling_resource& image, co
 
 auto light_sheet(Plan& plan, const Shop& shop, const scheduling_resource& image, const std::vector<Resource>& surface) -> void {
     const Imaging_sheet_light lighting{.light = shop.sheet.light, .texel_size = shop.process.texel_size, .highest = highest(shop)};
-    plan.run({.function = "imaging_sheet_light"}, as_role(print_role_sheet, plane(scheduling_format_any, image.extent[0], image.extent[1])), {.resources = surface, .records = {Record{lighting}}});
+    plan.output({.function = "imaging_sheet_light"}, as_role(print_role_sheet, plane(scheduling_format_any, image.extent[0], image.extent[1])), {.resources = surface, .records = {Record{lighting}}});
 }
 
 // --- [PRINT]

@@ -87,11 +87,11 @@ typedef struct Lens_prescription {
 } Lens_prescription;
 
 static_assert(sizeof(Lens_focus) == 28U && alignof(Lens_focus) == 4U);
-static_assert(sizeof(Lens_pupil) == 48U && alignof(Lens_pupil) == 4U);
+static_assert(sizeof(Lens_pupil) == 60U && alignof(Lens_pupil) == 4U);
 static_assert(sizeof(Lens_glass) == 36U && alignof(Lens_glass) == 4U);
-static_assert(sizeof(Lens) == 180U && alignof(Lens) == 4U);
+static_assert(sizeof(Lens) == 192U && alignof(Lens) == 4U);
 static_assert(sizeof(Lens_face) == 40U && alignof(Lens_face) == 4U && sizeof(Lens_prescription) == 964U);
-static_assert(__builtin_offsetof(Lens, focus) == 72U && __builtin_offsetof(Lens, pupil) == 100U && __builtin_offsetof(Lens, exposure) == 148U && __builtin_offsetof(Lens_face, blades) == 36U);
+static_assert(__builtin_offsetof(Lens, focus) == 72U && __builtin_offsetof(Lens, pupil) == 100U && __builtin_offsetof(Lens, exposure) == 160U && __builtin_offsetof(Lens_face, blades) == 36U);
 
 // --- [PRESCRIPTIONS]
 

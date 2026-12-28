@@ -124,7 +124,7 @@ auto frame_of(const effect_drops_scene& scene, const scheduling_request& request
 
 auto drawable(const effect_drops_scene& scene) -> std::expected<void, scheduling_refusal> {
     constexpr auto most_cells = 1024.0;
-    constexpr double least = std::numeric_limits<float>::min();
+    constexpr auto least = std::numeric_limits<float>::min();
     const auto& drops = scene.drops;
     return within("drops.size.x", drops.size.x, 0.001, most_cells * 0.002)
         .and_then([&] { return within("drops.size.y", drops.size.y, 0.001, most_cells * 0.002); })
@@ -187,7 +187,7 @@ auto planned(const effect_drops_scene& scene, const scheduling_request& request)
         const auto levels = static_cast<std::uint32_t>(std::bit_width(std::max(request.width, request.height)));
         const bool seen = picture != Resource::none;
         const auto softened = seen ? imaging::leveled(plan, picture, light, levels, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .restraint = 0.0F}) : Resource::none;
-        plan.run({.function = "effect_drops_drawn"},
+        plan.output({.function = "effect_drops_drawn"},
             as_role(effect_drops_role_picture, plane(scheduling_format_any, request.width, request.height)),
             {.resources = {softened, form}, .records = {Record{frame}}});
         return plan;

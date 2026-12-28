@@ -229,7 +229,7 @@ auto planned(const Tone_by_area& settings, const scheduling_request& request) ->
             std::views::indices(static_cast<std::uint32_t>(levels.size())) | std::views::transform([&](std::uint32_t index) { return is_read(index + 1U) ? levels[index] : Resource::none; }));
         auto weights = gains;
         weights.resize(std::max(pass.levels, 1U));
-        plan.run({.function = "imaging_tone_by_area", .weight = 1.0F + static_cast<float>(pass.levels) + (pass.levels > 0U && is_read(1U) ? 6.0F : 0.0F)},
+        plan.output({.function = "imaging_tone_by_area", .weight = 1.0F + static_cast<float>(pass.levels) + (pass.levels > 0U && is_read(1U) ? 6.0F : 0.0F)},
             as_role(local_tone_role_picture, image(scheduling_format_any)),
             {.resources = std::move(reads), .records = {Record{pass}, Record{weights}}});
         return plan;

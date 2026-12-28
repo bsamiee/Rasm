@@ -81,16 +81,18 @@ static_assert(sizeof(graphics_opening) == 32U && sizeof(graphics_resource) == 32
 [[gnu::nothrow]] MEANING("Opens the library on a queue the caller owns. Libraries opened on one queue share its order and its clock") scheduling_status
     graphics_session_open(METAL_OBJECT(MTL4CommandQueue) queue, const graphics_opening* _Nullable opening, graphics_session* _Nullable* _Nonnull session, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Compiles every pipeline and makes every prepared resource whose sources are given, so the first frame does neither. seconds receives the GPU time the operations are "
-                         "predicted to take, by which a caller chooses to record or to run them") scheduling_status
+[[gnu::nothrow]] MEANING(
+    "Compiles every pipeline, makes every prepared resource whose sources are given with their version, and times what this device has never run, on small parts of blank "
+    "pictures of its own. seconds receives a first guess of the GPU time of the operations, which their first run corrects, for choosing to record or to run them") scheduling_status
     graphics_session_prepare(graphics_session* session, const graphics_operation* operations, size_t count, double* _Nullable seconds, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Runs the operations in order on the queue of the session, cut to the pace, and returns once the GPU has finished. A failure starts their streams again") scheduling_status
     graphics_session_run(graphics_session* session, const graphics_operation* operations, size_t count, const graphics_submission* _Nullable submission, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Writes the operations into the commands of the caller, after what they hold. It never waits for a run on another thread. retained receives one object to release once the "
-                         "last buffer has ended, after a failure too, or null for Metal 3 command buffers, which release it themselves. unsupported answers work that fits no buffer, and leaves it as "
-                         "it was. After any other failure the buffer can hold a part of the work and is not to be committed") scheduling_status
+[[gnu::nothrow]] MEANING(
+    "Writes the operations into the commands of the caller, after what they hold. It never waits for a run on another thread. retained receives one object to release once the "
+    "last buffer has ended, after a failure too, or null for Metal 3 command buffers, which release it themselves. unsupported answers work that fits no buffer, or that was "
+    "neither prepared nor run before, and leaves the buffer as it was. After any other failure the buffer can hold a part of the work and is not to be committed") scheduling_status
     graphics_session_record(
         graphics_session* session, const graphics_operation* operations, size_t count, scheduling_commands* commands, void* _Nullable* _Nullable retained, void* _Nullable* _Nullable error);
 

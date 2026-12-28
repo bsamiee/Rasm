@@ -39,7 +39,7 @@ public import ShadingLayout
         public var first: metal_grid_origin = .init()
         public var reduction: UInt32 = 1
 
-        @unsafe fileprivate func record(in library: MaterialLibrary, arena: Arena) throws(RenderingError) -> UnsafePointer<material_window> {
+        @unsafe fileprivate func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> UnsafePointer<material_window> {
             let stated = try unsafe planes.map { plane throws(RenderingError) in try unsafe plane.record(in: library) }
             var window = unsafe material_window()
             unsafe window.planes = arena.buffer(stated)
@@ -58,7 +58,7 @@ public import ShadingLayout
         public var instance: UInt32 = 0
         public var face: UInt32 = 0
 
-        @unsafe func record(in library: MaterialLibrary, arena: Arena) throws(RenderingError) -> material_instance {
+        @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_instance {
             let held = try unsafe textures.map { texture throws(RenderingError) in try unsafe texture.map(library.opaque) }
             var record = unsafe material_instance()
             unsafe record.textures = arena.buffer(held)
@@ -78,7 +78,7 @@ public import ShadingLayout
         pace: scheduling_pace = scheduling_pace_shared
     ) throws(RenderingError) {
         let library = program.library
-        let arena = Arena()
+        let arena = RecordArena()
         defer { withExtendedLifetime((program, domain, instance, environment, arena)) {} }
         let given = try unsafe arena.stored(instance.map { instance throws(RenderingError) in try unsafe instance.record(in: library, arena: arena) })
         let surroundings = try unsafe arena.stored(environment.map { environment throws(RenderingError) in try unsafe environment.record(in: library, arena: arena) })
@@ -96,7 +96,7 @@ public import ShadingLayout
     @concurrent public func edit(to program: MaterialProgram, as instance: Instance? = nil) async throws(RenderingError) {
         try library.require(program.library)
         try await turns.withLock { () throws(RenderingError) in
-            let arena = Arena()
+            let arena = RecordArena()
             defer { withExtendedLifetime((self, program, instance, arena)) {} }
             let given = try unsafe arena.stored(instance.map { instance throws(RenderingError) in try unsafe instance.record(in: library, arena: arena) })
             try unsafe library.runtime.settled { error in unsafe library.runtime.bake_edit(handle, program.handle, given, error) }
@@ -114,7 +114,7 @@ public import ShadingLayout
     }
 
     @concurrent public func write(_ window: Window, progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) {
-        let arena = Arena()
+        let arena = RecordArena()
         defer { withExtendedLifetime((window, arena)) {} }
         let record = try unsafe window.record(in: library, arena: arena)
         try await advance(reporting: progress) { parts, cancelled, share throws(RenderingError) in
@@ -124,7 +124,7 @@ public import ShadingLayout
 
     public func encode(_ window: Window, into commands: any MTLCommandBuffer) throws(RenderingError) {
         try RenderingError.require(commands.device === library.device, .sameDevice)
-        let arena = Arena()
+        let arena = RecordArena()
         defer { withExtendedLifetime((self, window, arena, commands)) {} }
         let record = try unsafe window.record(in: library, arena: arena)
         try unsafe library.runtime.settled { error in

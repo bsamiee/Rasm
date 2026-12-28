@@ -123,7 +123,7 @@ public import ShadingLayout
             case let resolved?: unsafe resolved
             case nil: throw RenderingError.unavailable(.materials)
             }
-        let arena = Arena()
+        let arena = RecordArena()
         defer { withExtendedLifetime((arena, queue, module)) {} }
         let runtime =
             switch unsafe resolve(interfaceDigestForMaterialsLayout) {
@@ -251,23 +251,17 @@ extension MaterialLibrary.Channel {
 
 // --- [NATIVE] --------------------------------------------------------------------------
 
-@safe final class Arena {
-    private var held = unsafe [UnsafeMutableRawBufferPointer]()
-
+extension RecordArena {
     @unsafe func copy<Value: BitwiseCopyable>(_ elements: some Collection<Value>) -> UnsafePointer<Value> {
-        let capacity = max(elements.count, 1)
-        let first = UnsafeMutablePointer<Value>.allocate(capacity: capacity)
-        let stored = unsafe UnsafeMutableBufferPointer(start: first, count: capacity)
-        _ = unsafe stored.initialize(fromContentsOf: elements)
-        unsafe held.append(UnsafeMutableRawBufferPointer(stored))
+        let count = elements.count
+        let first = unsafe room(count * MemoryLayout<Value>.stride).bindMemory(to: Value.self, capacity: count)
+        _ = unsafe UnsafeMutableBufferPointer(start: first, count: count).initialize(fromContentsOf: elements)
         return unsafe UnsafePointer(first)
     }
 
     @unsafe func buffer<Value: BitwiseCopyable>(_ elements: some Collection<Value>) -> UnsafePointer<Value>? { unsafe elements.isEmpty ? nil : copy(elements) }
 
     @unsafe func stored<Value: BitwiseCopyable>(_ value: Value?) -> UnsafePointer<Value>? { unsafe value.map { held in unsafe copy(CollectionOfOne(held)) } }
-
-    deinit { unsafe held.forEach { buffer in unsafe buffer.deallocate() } }
 }
 
 @unsafe private func texts(_ first: UnsafePointer<UnsafePointer<CChar>>?, _ count: Int) -> [String] {

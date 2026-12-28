@@ -77,7 +77,7 @@ TEST_CASE("the margin of a window adds up along the passes in pixels, and a pass
             const auto picture = plane(scheduling_format_rgba16_float, request.width, request.height);
             const auto scene = plan.required(role_scene, picture);
             const auto small = plan.run({.function = "reduced"}, halved(picture), {.resources = {scene}, .reach = {{.across = 3U}}});
-            plan.run({.function = "enlarged"}, as_role(role_picture, picture), {.resources = {small}, .reach = std::vector(stated ? 1UZ : 0UZ, Reach{.across = 1U, .down = 1U})});
+            plan.output({.function = "enlarged"}, as_role(role_picture, picture), {.resources = {small}, .reach = std::vector(stated ? 1UZ : 0UZ, Reach{.across = 1U, .down = 1U})});
             return plan.write(std::views::counted(static_cast<std::byte*>(storage), static_cast<std::ptrdiff_t>(size)));
         };
     };

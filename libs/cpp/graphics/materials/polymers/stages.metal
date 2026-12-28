@@ -18,7 +18,6 @@ MATERIAL_STAGE(material_bloom);
 MATERIAL_STAGE(material_compound);
 MATERIAL_STAGE(material_foaming);
 MATERIAL_STAGE(material_embossing);
-MATERIAL_STAGE(material_etching);
 MATERIAL_STAGE(material_bosses);
 MATERIAL_STAGE(material_molding);
 MATERIAL_STAGE(material_granules);

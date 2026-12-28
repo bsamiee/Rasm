@@ -1,6 +1,8 @@
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreImage
+internal import CoreImage.CIFilterBuiltins
 public import Foundation
+internal import ImageIO
 internal import Imaging
 @unsafe @preconcurrency internal import Metal
 public import Rendering
@@ -11,7 +13,53 @@ internal import Synchronization
 final class PictureCache: Sendable {
     struct Source: Hashable, Sendable {
         let picture: FieldPicture
-        var isMipmapped = false
+        var isMipmapped = true
+    }
+
+    private struct Texels {
+        enum Depth {
+            case byte
+            case short
+            case half
+            case float
+
+            init(bits: Int, isFloat: Bool) {
+                self =
+                    switch (bits, isFloat) {
+                    case (...8, _): .byte
+                    case (...16, false): .short
+                    case (...16, true): .half
+                    case (_, _): .float
+                    }
+            }
+        }
+
+        let depth: Depth
+        let isSingle: Bool
+
+        init(_ properties: [String: Any]) {
+            depth = Depth(bits: properties[kCGImagePropertyDepth as String] as? Int ?? Float.bitWidth, isFloat: properties[kCGImagePropertyIsFloat as String] as? Bool ?? false)
+            isSingle =
+                properties[kCGImagePropertyColorModel as String] as? String == kCGImagePropertyColorModelGray as String && properties[kCGImagePropertyHasAlpha as String] as? Bool != true
+        }
+
+        init(_ image: CGImage) {
+            depth = Depth(bits: image.bitsPerComponent, isFloat: image.bitmapInfo.component == .float)
+            isSingle = image.colorSpace?.model == .monochrome && [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+        }
+
+        var format: MTLPixelFormat {
+            switch (depth, isSingle) {
+            case (.byte, true): .r8Unorm
+            case (.byte, false): .rgba8Unorm
+            case (.short, true): .r16Unorm
+            case (.short, false): .rgba16Unorm
+            case (.half, true): .r16Float
+            case (.half, false): .rgba16Float
+            case (.float, true): .r32Float
+            case (.float, false): .rgba32Float
+            }
+        }
     }
 
     private struct Key: Hashable, Sendable {
@@ -64,33 +112,77 @@ final class PictureCache: Sendable {
         try RenderingError.checkCancellation()
         let isColor = source.picture.holds == .color
         let options: [CIImageOption: Any] = isColor ? [.applyOrientationProperty: true] : [.applyOrientationProperty: true, .colorSpace: NSNull()]
-        let image: CIImage
+        let (name, image, texels): (String, CIImage, Texels)
         switch source.picture.source {
         case .file(let url):
             switch CIImage(contentsOf: url, options: options) {
-            case let read?: image = read
+            case let read?: (name, image, texels) = (url.lastPathComponent, read, Texels(read.properties))
             case nil: throw .unreadableImage(url)
             }
-        case .image(let drawn): image = CIImage(cgImage: drawn, options: options)
+        case .image(let drawn): (name, image, texels) = ("The image", CIImage(cgImage: drawn, options: options), Texels(drawn))
         case .texture(let texture): return MaterialProgram.ImageBinding(texture)
         case .content, .made: throw .unmet(.requiredInput)
         }
         let bounds = try image.extent.finitePixelExtent()
-        let format: MTLPixelFormat = isColor && image.contentHeadroom == 1 ? .rgba16Float : .rgba32Float
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: bounds.width, height: bounds.height, mipmapped: source.isMipmapped)
+        let isEncoded = isColor && texels.depth == .byte && image.colorSpace?.name == CGColorSpace.sRGB
+        let (format, space): (MTLPixelFormat, PixelColorSpace?) =
+            switch (isColor, isEncoded) {
+            case (_, true): (.rgba8Unorm, .sRGB)
+            case (true, false): (.rgba16Float, .extendedLinearSRGB)
+            case (false, false): (texels.format, nil)
+            }
+        let filters = queue.device.supports32BitFloatFiltering || ![.r32Float, .rgba32Float].contains(format)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: bounds.width, height: bounds.height, mipmapped: source.isMipmapped && filters)
         descriptor.usage = [.shaderRead, .shaderWrite, .renderTarget]
         descriptor.storageMode = .private
+        try admit(descriptor, holding: name)
         let texture = try queue.device.texture(descriptor)
-        try await context.render(image, to: texture, bounds: bounds.integral, on: queue) { destination in
-            destination.colorSpace = isColor ? PixelColorSpace.extendedLinearSRGB.cgColorSpace : nil
-            destination.alphaMode = .unpremultiplied
+        let isSingle = !isColor && texels.isSingle
+        try await context.render(isColor && texels.depth == .float ? Self.bounded(image) : image, to: texture, bounds: bounds.integral, on: queue) { destination in
+            destination.colorSpace = space?.cgColorSpace
+            destination.alphaMode = isSingle ? .none : .unpremultiplied
             destination.isFlipped = true
         }
+        let view = texture.makeTextureView(
+            pixelFormat: isEncoded ? .rgba8Unorm_srgb : format, textureType: .type2D, levels: 0..<texture.mipmapLevelCount, slices: 0..<1,
+            swizzle: isSingle ? MTLTextureSwizzleChannels(red: .red, green: .red, blue: .red, alpha: .one) : MTLTextureSwizzleChannels(red: .red, green: .green, blue: .blue, alpha: .alpha))
+        let shown =
+            switch view {
+            case let view?: view
+            case nil: throw RenderingError.unavailable(.texture(width: bounds.width, height: bounds.height))
+            }
         switch texture.mipmapLevelCount {
         case 1: ()
-        default: try await reduce(texture)
+        default: try await reduce(isEncoded ? shown : texture)
         }
-        return MaterialProgram.ImageBinding(texture)
+        return MaterialProgram.ImageBinding(shown)
+    }
+
+    private func admit(_ descriptor: MTLTextureDescriptor, holding name: String) throws(RenderingError) {
+        let (side, extent) = (max(descriptor.width, descriptor.height), queue.device.maximumTexture2DExtent)
+        switch side <= extent {
+        case true: ()
+        case false:
+            throw .refused(
+                RenderingError.Refusal(.outside(1...Double(extent)), stating: "\(name) is \(descriptor.width) by \(descriptor.height) pixels, and this GPU takes \(extent) a side"))
+        }
+        let (bytes, room) = (queue.device.heapTextureSizeAndAlign(descriptor: descriptor).size, PixelBudget.memory.bytes)
+        switch bytes <= room {
+        case true: ()
+        case false:
+            throw .refused(
+                RenderingError.Refusal(
+                    .outside(0...Double(room)),
+                    stating: "\(name) takes \(bytes.formatted(.byteCount(style: .memory))) on the GPU, and a picture gets up to \(room.formatted(.byteCount(style: .memory))) here"))
+        }
+    }
+
+    private static func bounded(_ image: CIImage) -> CIImage {
+        let (most, filter) = (CGFloat(Float16.greatestFiniteMagnitude), CIFilter.colorClamp())
+        filter.inputImage = image
+        filter.minComponents = CIVector(x: -most, y: -most, z: -most, w: 0)
+        filter.maxComponents = CIVector(x: most, y: most, z: most, w: 1)
+        return filter.outputImage ?? image
     }
 
     private func reduce(_ texture: any MTLTexture) async throws(RenderingError) {
@@ -124,7 +216,7 @@ final class PictureCache: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MaterialLibrary {
-    @concurrent public func picture(at url: URL, isColor: Bool, isMipmapped: Bool = false) async throws(RenderingError) -> MaterialProgram.ImageBinding {
+    @concurrent public func picture(at url: URL, isColor: Bool, isMipmapped: Bool = true) async throws(RenderingError) -> MaterialProgram.ImageBinding {
         try await pictures.picture(PictureCache.Source(picture: .file(url, holds: isColor ? .color : .data), isMipmapped: isMipmapped))
     }
 }

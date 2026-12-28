@@ -106,7 +106,7 @@ auto by_running_share(std::span<const effect_ground_plant> plants) -> std::vecto
 // --- [REFUSALS]
 
 auto plantable(const effect_ground_plant& plant) -> std::expected<void, scheduling_refusal> {
-    constexpr double least = std::numeric_limits<float>::min();
+    constexpr auto least = std::numeric_limits<float>::min();
     return within("plants.height.x", plant.height.x, least, unbounded)
         .and_then([&] { return within("plants.height.y", plant.height.y, plant.height.x, unbounded); })
         .and_then([&] { return within("plants.half_width", plant.half_width, least, unbounded); })
@@ -115,7 +115,7 @@ auto plantable(const effect_ground_plant& plant) -> std::expected<void, scheduli
 }
 
 auto plantable(const effect_ground_cover_scene& scene, std::span<const effect_ground_plant> plants) -> std::expected<void, scheduling_refusal> {
-    constexpr double least = std::numeric_limits<float>::min();
+    constexpr auto least = std::numeric_limits<float>::min();
     constexpr auto most = double{effect_ground_cover_most_patches} * double{effect_ground_cover_group};
     const auto& cover = scene.cover;
     const auto shares = std::ranges::fold_left(plants, 0.0, [](double held, const effect_ground_plant& plant) static { return held + double{plant.share}; });

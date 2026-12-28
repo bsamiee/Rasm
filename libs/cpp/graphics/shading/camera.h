@@ -281,12 +281,21 @@ static inline packed_float3 shading_camera_round_heading(const float turn, const
 static inline packed_float3 shading_camera_heading(const shading_camera_lens lens, const packed_float2 point) {
     const packed_float3 flat = {point.x, point.y, -1.0F};
     const packed_float3 ahead = {0.0F, 0.0F, -1.0F};
-    return lens.kind == shading_camera_projection_rectilinear       ? flat
-           : lens.kind == shading_camera_projection_orthographic    ? ahead
-           : lens.kind == shading_camera_projection_fisheye         ? shading_camera_fisheye_heading(lens, point)
-           : lens.kind == shading_camera_projection_equirectangular ? shading_camera_round_heading(point.x, PRECISE(sin)(point.y), PRECISE(cos)(point.y))
-           : lens.kind == shading_camera_projection_cylindrical     ? shading_camera_round_heading(point.x, point.y, 1.0F)
-                                                                    : shading_camera_panini_heading(lens, point);
+    switch (lens.kind) {
+    case shading_camera_projection_rectilinear:
+        return flat;
+    case shading_camera_projection_orthographic:
+        return ahead;
+    case shading_camera_projection_fisheye:
+        return shading_camera_fisheye_heading(lens, point);
+    case shading_camera_projection_equirectangular:
+        return shading_camera_round_heading(point.x, PRECISE(sin)(point.y), PRECISE(cos)(point.y));
+    case shading_camera_projection_cylindrical:
+        return shading_camera_round_heading(point.x, point.y, 1.0F);
+    case shading_camera_projection_panini:
+        return shading_camera_panini_heading(lens, point);
+    }
+    return flat;
 }
 
 MEANING("Unit direction in view space, right, up and backward, in which the lens sees a pixel. No number for a pixel it does not see")
@@ -349,11 +358,20 @@ static inline packed_float2 shading_camera_flat_point(const packed_float3 view, 
 }
 
 static inline packed_float2 shading_camera_point(const shading_camera_lens lens, const packed_float3 view) {
-    return lens.kind == shading_camera_projection_rectilinear    ? shading_camera_flat_point(view, -view.z)
-           : lens.kind == shading_camera_projection_orthographic ? shading_camera_flat_point(view, 1.0F)
-           : lens.kind == shading_camera_projection_fisheye      ? shading_camera_fisheye_point(lens, view)
-           : lens.kind == shading_camera_projection_panini       ? shading_camera_panini_point(lens, view)
-                                                                 : shading_camera_round_point(lens, view);
+    switch (lens.kind) {
+    case shading_camera_projection_rectilinear:
+        return shading_camera_flat_point(view, -view.z);
+    case shading_camera_projection_orthographic:
+        return shading_camera_flat_point(view, 1.0F);
+    case shading_camera_projection_fisheye:
+        return shading_camera_fisheye_point(lens, view);
+    case shading_camera_projection_equirectangular:
+    case shading_camera_projection_cylindrical:
+        return shading_camera_round_point(lens, view);
+    case shading_camera_projection_panini:
+        return shading_camera_panini_point(lens, view);
+    }
+    return shading_camera_flat_point(view, -view.z);
 }
 
 MEANING("Pixel in which the lens shows a point of view space, or a direction of any length. No number for one it does not see")

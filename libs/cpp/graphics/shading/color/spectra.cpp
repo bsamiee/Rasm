@@ -53,3 +53,12 @@ auto shading_lamp_rendering(lamp_emitter lamp) -> lamp_rendering {
     const auto black = [&](std::size_t index) { return shown([index](std::size_t band) { return band_blacks[band][index]; }); };
     return {.color = {.c0 = colored(&packed_float3::x), .c1 = colored(&packed_float3::y), .c2 = colored(&packed_float3::z)}, .black = {black(0UZ), black(1UZ), black(2UZ), black(3UZ)}};
 }
+
+auto shading_lamp_viewed(Viewing_lamp viewing) -> lamp_rendering {
+    const auto [color, black] = shading_lamp_rendering(viewing.emitter);
+    const auto stimulus = [](const packed_float3 shown) static { return shading_transformed(rec709_gamut.to_xyz, shown); };
+    const auto white = stimulus({.x = color.c0.x + color.c1.x + color.c2.x, .y = color.c0.y + color.c1.y + color.c2.y, .z = color.c0.z + color.c1.z + color.c2.z});
+    const auto daylight = stimulus({.x = 1.0F, .y = 1.0F, .z = 1.0F});
+    const auto seen = [&](const packed_float3 shown) { return shading_transformed(rec709_gamut.from_xyz, shading_white_converted(stimulus(shown), white, daylight, viewing.adaptation)); };
+    return {.color = {.c0 = seen(color.c0), .c1 = seen(color.c1), .c2 = seen(color.c2)}, .black = {seen(black[0]), seen(black[1]), seen(black[2]), seen(black[3])}};
+}

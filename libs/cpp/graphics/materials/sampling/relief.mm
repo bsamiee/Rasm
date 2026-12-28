@@ -8,7 +8,6 @@
 #include <utility>
 
 #include "data/outcomes/overloaded.hpp"
-#include "graphics/imaging/pixel_format.h"
 #include "graphics/scheduling/transients.hpp"
 
 using data::outcomes::Overloaded;
@@ -95,8 +94,7 @@ auto Relief_pages::allocate() -> void {
 
 auto Relief_pages::slot_bytes() const -> std::size_t {
     return std::ranges::fold_left(surveys, 0UZ, [](std::size_t held, Survey_pages survey) static {
-        return std::ranges::fold_left(
-            survey.maps(), held, [](std::size_t sum, const Page_map& map) static { return sum + slot_texels * pixel_format_layout(map.format, MTLBlitOptionNone).block.bytes; });
+        return std::ranges::fold_left(survey.maps(), held, [](std::size_t sum, const Page_map& map) static { return sum + slot_texels * texel_bytes(map.format); });
     });
 }
 

@@ -47,7 +47,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_setting_quanti
     material_setting_quantity_drying MEANING("Meters of water a year the air takes from the wet face"),
     material_setting_quantity_drying_behind MEANING("The same for the face that looks the other way"),
     material_setting_quantity_drying_season MEANING("Midsummer over that rate, as a share of it"),
-    material_setting_quantity_rain MEANING("Meters of rain a year on the face"),
+    material_setting_quantity_rain MEANING("Meters of rain a year on the face, before what the object itself keeps off"),
     material_setting_quantity_storms MEANING("Storms of the span that reach the face"),
     material_setting_quantity_rains MEANING("Days of rain a year"),
     material_setting_quantity_frosts MEANING("Times it froze and thawed while air or rain kept it wet, over the span"),
@@ -127,7 +127,7 @@ template <typename Read>
             const float beneath = place.roof + metal::dot(held.site.point.xy, gravity);
             const float slant = safe_div(open, place.climate.rain) * M_PI_F;
             const float reached = place.overhang > 0.0F ? metal::exp(-safe_div(place.overhang, metal::max(beneath, 0.0F) * slant, INFINITY)) : 1.0F;
-            return open * (1.0F - place.shelter) * reached * held.surroundings.rain;
+            return open * (1.0F - place.shelter) * reached;
         };
         switch (quantity) {
         case material_setting_quantity_years:

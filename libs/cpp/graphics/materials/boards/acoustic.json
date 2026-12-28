@@ -13,8 +13,8 @@
                 "seed": 1
             },
             "body": { "body": { "color": [0.76, 0.755, 0.73], "roughness": 0.92, "ior": 1.5 }, "porosity": 0.6, "relief": 0.00018, "pitch": 0.006, "hurst": 0.86, "mottle": 0.015, "patch": 0.1, "mottle_hurst": 0.74, "seed": 2 },
-            "fissures": { "color": [0.24, 0.23, 0.21], "dark": [0.1, 0.095, 0.085], "opacity": 0.75, "size": 0.0032, "share": 0.055, "relief": -1.2, "raggedness": 0.35, "grading": 0.15, "running": 5.0, "roughness": 0.95, "halvings": 2, "seed": 3 },
-            "pinholes": { "color": [0.09, 0.085, 0.08], "dark": [0.05, 0.048, 0.045], "opacity": 0.9, "size": 0.0014, "share": 0.03, "relief": -2.0, "grading": 0.1, "roughness": 0.95, "halvings": 1, "seed": 4 },
+            "fissures": { "color": [0.24, 0.23, 0.21], "dark": [0.1, 0.095, 0.085], "opacity": 0.75, "size": 0.0032, "share": 0.055, "relief": -1.2, "raggedness": 0.35, "grading": 0.15, "running": 5.0, "roughness": 0.95, "halvings": 2, "seed": 3, "opening": 1.0 },
+            "pinholes": { "color": [0.09, 0.085, 0.08], "dark": [0.05, 0.048, 0.045], "opacity": 0.9, "size": 0.0014, "share": 0.03, "relief": -2.0, "grading": 0.1, "roughness": 0.95, "halvings": 1, "seed": 4, "opening": 1.0 },
             "rail": { "color": [0.8, 0.8, 0.79], "roughness": 0.35, "ior": 1.5 },
             "rail_rise": 0.0005
         },

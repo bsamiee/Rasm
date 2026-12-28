@@ -245,8 +245,8 @@ auto planned(const imaging_mosaic_work& work, const scheduling_request& request)
         const auto laid = laid_out(plan, order);
         const auto colors = colored(plan, order, laid);
         const Record setting{work.setting};
-        plan.run({.function = "imaging_mosaic"}, as_role(imaging_mosaic_role_shown, image), {.resources = {order.picture, laid.pieces, laid.edges, colors}, .records = {setting}});
-        plan.run({.function = "imaging_mosaic_surface"},
+        plan.output({.function = "imaging_mosaic"}, as_role(imaging_mosaic_role_shown, image), {.resources = {order.picture, laid.pieces, laid.edges, colors}, .records = {setting}});
+        plan.output({.function = "imaging_mosaic_surface"},
             as_role(imaging_mosaic_role_surface, plane(scheduling_format_rgba16_float, request.width, request.height)),
             {.resources = {laid.pieces, laid.edges}, .records = {setting}});
         return std::move(plan);

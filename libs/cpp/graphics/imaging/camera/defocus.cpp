@@ -186,7 +186,7 @@ auto measured_radius(Plan& plan, const imaging_defocus_shot& shot, const schedul
     const auto share = plan.supplied(imaging_defocus_role_share, plane(scheduling_format_any, 0U, 0U));
     const auto chain = Field_chain::of(shot.fields);
     const auto measured = [&] {
-        return plan.run({.function = "imaging_defocus_radii"},
+        return plan.run({.function = "imaging_defocus_radii", .constants = &chain.form, .constant_count = 1U},
             radius == Resource::none ? as_role(imaging_defocus_role_radius, made) : made,
             {.resources = {depth, radius, share}, .records = {Record{shot.defocus}, Record{chain.bytes}}, .handles = chain.handles(plan, imaging_defocus_role_followed, 1U)});
     };
@@ -257,7 +257,7 @@ auto defocused(const imaging_defocus_shot& shot, const scheduling_request& reque
 auto shaped(const imaging_defocus_shapes& shapes, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return within("columns", shapes.columns, 1.0, request.width).and_then([&] { return within("rows", shapes.rows, 1.0, request.height); }).transform([&] {
         Plan plan{request, imaging_defocus_role_picture};
-        plan.run({.function = "imaging_defocus_shapes"},
+        plan.output({.function = "imaging_defocus_shapes"},
             as_role(imaging_defocus_role_picture, plane(scheduling_format_any, request.width, request.height)),
             {.resources = {prepared_opening(plan, shapes.pupil, shapes.glass)}, .records = {Record{shapes}}});
         return plan;

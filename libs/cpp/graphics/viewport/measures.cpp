@@ -32,7 +32,7 @@ auto planned(const viewport_measure& measure, const scheduling_request& request)
             Plan plan{request, viewport_measure_role_picture};
             const auto picture = plane(scheduling_format_any, request.width, request.height);
             const auto [positions, normals, identities, depths] = surfaces(plan, request);
-            plan.run({.function = "viewport_measured", .weight = measure.reading == viewport_reading_curvature ? around : 1.0F},
+            plan.output({.function = "viewport_measured", .weight = measure.reading == viewport_reading_curvature ? around : 1.0F},
                 as_role(viewport_measure_role_picture, picture),
                 {.resources = {positions, normals, plan.supplied(viewport_measure_role_scene, picture), depths, identities}, .records = {Record{measure}}});
             return plan;
@@ -47,7 +47,7 @@ auto planned(const viewport_lighting& lighting, const scheduling_request& reques
         .transform([&] {
             Plan plan{request, viewport_light_role_picture};
             const auto [positions, normals, identities, depths] = surfaces(plan, request);
-            plan.run({.function = "viewport_lit", .weight = 1.0F + static_cast<float>(light.lamps)},
+            plan.output({.function = "viewport_lit", .weight = 1.0F + static_cast<float>(light.lamps)},
                 as_role(viewport_light_role_picture, plane(scheduling_format_any, request.width, request.height)),
                 {.resources = {positions, normals, depths, identities}, .records = {Record{light}, light.lamps > 0U ? Record{listed(lighting.lamps, light.lamps)} : Record{metal_light{}}}});
             return plan;

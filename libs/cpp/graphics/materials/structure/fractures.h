@@ -1,5 +1,6 @@
 #pragma once
 
+#include "attitude.h"
 #include "chipping.h"
 #include "constituents.h"
 #include "graphics/materials/stage.h"
@@ -30,15 +31,6 @@ constexpr constant float least_share = 1.0F / 256.0F;
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-typedef struct material_attitude {
-    float strike PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of its trace on the face");
-    float lean PARAMETER(parameter_unit_radian, -1.5708F, 1.5708F, "Lean from upright through the face");
-    float rake PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of its length within itself");
-#ifdef __METAL_VERSION__
-    auto operator()() const -> metal::float3x3;
-#endif
-} material_attitude;
 
 typedef struct material_fracture_filling {
     material_constituent body MEANING("Mineral that filled the opening");
@@ -452,18 +444,6 @@ struct Divided {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [COORDINATES]
-
-static inline auto turned(const float3 axis, const float angle) -> metal::float3x3 {
-    const float2 turn = bearing(angle);
-    const float3 rest = (1.0F - turn.x) * axis;
-    const float3 side = turn.y * axis;
-    return metal::float3x3(rest * axis.x + float3(turn.x, side.z, -side.y), rest * axis.y + float3(-side.z, turn.x, side.x), rest * axis.z + float3(side.y, -side.x, turn.x));
-}
-
-inline auto material_attitude::operator()() const -> metal::float3x3 {
-    const metal::float3x3 face(1.0F);
-    return turned(face[2], strike) * turned(face[0], lean) * turned(face[1], rake) * metal::float3x3(face[1], face[0], -face[2]);
-}
 
 static inline auto swerved(const float near) -> float2 {
     const float left = 1.0F - near;

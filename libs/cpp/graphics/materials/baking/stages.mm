@@ -434,6 +434,15 @@ auto Stages::keep_before(std::size_t unchanged) -> void {
     kept_.insert(kept_.end(), fresh ? 1U : 0U, Surface_cut{.begun = plan.steps | std::views::take(at) | std::ranges::to<std::vector>()});
 }
 
+auto Stages::follow(const Stages& first, std::size_t unchanged) -> void {
+    const auto& plan = plans_.back();
+    const auto shared = [&](const Surface_cut& cut) {
+        return side == first.side && cut.begun.size() <= plan.before(unchanged) && std::ranges::equal(cut.begun, plan.steps | std::views::take(cut.begun.size()));
+    };
+    kept_.assign_range(first.kept_ | std::views::filter(shared));
+    kept_place_ = first.kept_place_;
+}
+
 auto Stages::finish_keeping() -> void {
     const auto whole = plans_.back().steps.size();
     const auto latest = std::ranges::find_last_if(kept_, [=](const Surface_cut& cut) { return cut.begun.size() < whole; });

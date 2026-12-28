@@ -88,7 +88,9 @@ typedef enum __attribute__((enum_extensibility(closed))) field_operation : uint3
     field_operation_greatest,
     field_operation_apart MEANING("How far apart they are"),
     field_operation_above MEANING("1 where the first is above the second, 0 where it is below"),
-    field_operation_united MEANING("Share that either covers, of two shares that fall independently")
+    field_operation_united MEANING("Share that either covers, of two shares that fall independently"),
+    field_operation_length MEANING("Length of the way they are the two sides of, as the speed of a motion across and down"),
+    field_operation_heading MEANING("Turn of that way, from 0 along the first round to 1, 0 where it has no length")
 } field_operation;
 
 typedef struct field_combination {
@@ -231,6 +233,22 @@ inline auto field_combination::rates(const float4 a, const float4 b, const float
         const float4 growth = metal::select(float4(0.0F), metal::log(metal::max(base, FLT_MIN)), base > 0.0F);
         return Joined_rates{level, rate, level * growth, safe_div((b - 1.0F) * rate, base), level * growth * growth, safe_div(level * (1.0F + b * growth), base)};
     };
+    const float4 power = a * a + b * b;
+    const auto measured = [&] {
+        const float4 level = metal::sqrt(power);
+        const float4 inverse = safe_div(float4(1.0F), level);
+        const float4 across = a * inverse;
+        const float4 down = b * inverse;
+        return Joined_rates{level, across, down, down * down * inverse, across * across * inverse, -across * down * inverse};
+    };
+    const auto headed = [&] {
+        const float4 turned = metal::precise::atan2(b, a) / math_tau;
+        const float4 inverse = safe_div(float4(1.0F), power);
+        const float4 across = a * inverse;
+        const float4 down = b * inverse;
+        const float4 bend = 2.0F * across * down / math_tau;
+        return Joined_rates{metal::select(turned, turned + 1.0F, turned < 0.0F), -down / math_tau, across / math_tau, bend, -bend, (down * down - across * across) / math_tau};
+    };
     switch (operation) {
     case field_operation_over:
         return {b, float4(0.0F), float4(1.0F)};
@@ -254,6 +272,10 @@ inline auto field_combination::rates(const float4 a, const float4 b, const float
         return compared();
     case field_operation_united:
         return {a + b - a * b, 1.0F - b, 1.0F - a, float4(0.0F), float4(0.0F), float4(-1.0F)};
+    case field_operation_length:
+        return measured();
+    case field_operation_heading:
+        return headed();
     }
 }
 

@@ -160,7 +160,7 @@ struct Stripe_numbers {
     float2 pixel;
     float stagger;
 
-    auto operator()(const int2 mark) const -> int2 {
+    auto operator()(const int2 mark, const bool ended) const -> int2 {
         const auto met = [&] {
             const float2 extent = float2(texture_extent(stripes));
             const float2 cell = float2(mark) - shift;
@@ -173,7 +173,7 @@ struct Stripe_numbers {
             const float2 phases = clamped(stripes, texel).xy + wave.rise(center - float2(texel) - 0.5F);
             return int(sense) * mark + int2(metal::rint(phases.yx - sense * cell));
         };
-        return metal::is_null_texture(stripes) ? mark : met();
+        return !ended || metal::is_null_texture(stripes) ? mark : met();
     }
 };
 

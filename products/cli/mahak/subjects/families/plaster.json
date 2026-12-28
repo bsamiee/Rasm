@@ -26,7 +26,7 @@
                 "base": "skip_trowel",
                 "coats": {
                     "undercoat": { "mix": { "matrix": { "body": { "color": [0.7138, 0.5181, 0.2678] } } } },
-                    "finish": { "mix": { "matrix": { "body": { "color": [0.7138, 0.5181, 0.2678] }, "relief": 0.0012, "pitch": 0.25 } }, "thickness": 0.006, "struck": 0.005, "tear": 0.003, "tool": { "bead": 0.0025, "missed": 0.0 } }
+                    "finish": { "mix": { "matrix": { "body": { "color": [0.7138, 0.5181, 0.2678] }, "relief": 0.0012, "pitch": 0.25 } }, "thickness": 0.006, "struck": 1.4, "tear": 0.003, "tool": { "bead": 0.0025, "missed": 0.0 } }
                 }
             }
         ]
@@ -35,7 +35,7 @@
         "name": "striated-white",
         "title": "Striated Plaster Wall, White_12874_Poliigon",
         "width": 2.5,
-        "formed": [{ "stage": "material_plaster", "base": "dragged_stucco", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.412, 0.3553, 0.2781] } } } }, "finish": { "mix": { "matrix": { "body": { "color": [0.5562, 0.4944, 0.4017] } } }, "struck": 0.0026, "thickness": 0.0035 } } }]
+        "formed": [{ "stage": "material_plaster", "base": "dragged_stucco", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.412, 0.3553, 0.2781] } } } }, "finish": { "mix": { "matrix": { "body": { "color": [0.5562, 0.4944, 0.4017] } } }, "struck": 1.2, "thickness": 0.0035 } } }]
     },
     {
         "name": "polyhaven-cracked-concrete-wall",
@@ -81,7 +81,7 @@
                             },
                             "exposure": { "recess": 0.00153, "proud": 1.0 }
                         },
-                        "struck": 0.0012
+                        "struck": 0.26
                     }
                 }
             }
@@ -136,7 +136,7 @@
                             },
                             "exposure": { "recess": 0.00015 }
                         },
-                        "struck": 0.0014,
+                        "struck": 0.7,
                         "thickness": 0.0025
                     }
                 }

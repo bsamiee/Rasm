@@ -196,10 +196,10 @@ auto planned(const viewport_drawing& drawing, const scheduling_request& request)
             states[1],
             counting(lines.segments, model.chain_count, {states[2], states[0], sampled.starts, model.chains, joined.used}));
         const auto parted = roomed(plan, states[1], lines.samples, sampled.used, lines.ribbons, 2U);
-        plan.run(over(plan, "viewport_line_ribbons", lines.samples, sampled.used),
+        plan.output(over(plan, "viewport_line_ribbons", lines.samples, sampled.used),
             as_role(viewport_drawing_role_ribbons, rows<vector_ribbon>(lines.ribbons)),
             counting(lines.samples, sampled.used, {states[0], parted.starts, samples, model.segments, sampled.starts, joined.starts, model.chains, segments, parted.used}, {section, settings, pens}));
-        plan.run({.function = "viewport_line_totals", .grid = {1U, 1U, 1U}},
+        plan.output({.function = "viewport_line_totals", .grid = {1U, 1U, 1U}},
             as_role(viewport_drawing_role_counts, rows<viewport_line_counts>(1U)),
             {.resources = {model.entries.starts, sampled.starts, joined.starts, parted.starts, model.chain_count, segments, sampled.used, parted.used},
                 .records = {Record{static_cast<std::uint32_t>(entries_of(lines))}}});

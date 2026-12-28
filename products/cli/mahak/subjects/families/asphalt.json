@@ -7,7 +7,10 @@
     {
         "name": "polyhaven-asphalt-pit-lane",
         "title": "Asphalt Pit Lane_Poly Haven",
-        "formed": [{ "stage": "material_bed", "base": "worn_asphalt", "fines": { "body": { "color": [0.108, 0.1, 0.088] } }, "stones": { "exposure": { "recess": 0.0007 }, "aggregate": { "parts": { "granite": { "kind": { "body": { "color": [0.12, 0.085, 0.055] }, "figure": { "color": [0.19, 0.14, 0.095] } } } } } } }]
+        "formed": [
+            { "stage": "material_bed", "base": "worn_asphalt", "fines": { "body": { "color": [0.108, 0.1, 0.088] } }, "stones": { "exposure": { "recess": 0.0007 }, "aggregate": { "parts": { "granite": { "kind": { "body": { "color": [0.12, 0.085, 0.055] }, "figure": { "color": [0.19, 0.14, 0.095] } } } } } } },
+            { "stage": "material_abrasion", "base": "driven" }
+        ]
     },
     { "name": "fine-aggregate-charcoal", "title": "Fine Aggregate Unmarked Asphalt, Charcoal Grey_11990_Poliigon", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "new_asphalt", "fines": { "skin": { "tint": [0.457, 0.539, 0.692] } } }] },
     {
@@ -20,7 +23,8 @@
                 "base": "cracked_asphalt",
                 "cracks": { "network": { "attitude": { "strike": 0.0 }, "spacing": 0.13, "length": 1.8, "share": 0.95, "aperture": 0.02, "aperture_spread": 1.0, "finest": 0.34 }, "filling": { "body": { "color": [0.36, 0.32, 0.28] }, "margin": { "color": [0.3, 0.27, 0.24] } } },
                 "fines": { "body": { "color": [0.105, 0.098, 0.088] } }
-            }
+            },
+            { "stage": "material_abrasion", "base": "driven" }
         ]
     },
     {

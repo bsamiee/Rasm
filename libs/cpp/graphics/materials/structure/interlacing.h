@@ -67,7 +67,8 @@ typedef struct material_interlaced_way {
     auto apart() const -> float { return pitch / float(metal::max(grouped, 1U)); }
 
     auto course(const Dual<2> along, const float ahead) const -> Dual<2>;
-    auto cut(const Dual<2> offset, const float repeat = 0.0F) const -> Section_sample;
+    auto cut(const Dual<2> offset, const float repeat = 0.0F) const -> Dual<2>;
+    auto cover(const Dual<2> offset, const float repeat = 0.0F) const -> Dual<2>;
 #endif
 } material_interlaced_way;
 
@@ -308,11 +309,12 @@ static inline auto strand_crossings(const uint count, const Way_of way_of, const
 
 inline auto material_interlaced_way::course(const Dual<2> along, const float ahead) const -> Dual<2> { return bent() ? path(along + ahead * wavelength, wavelength, wavelength).height : Dual<2>(); }
 
-inline auto material_interlaced_way::cut(const Dual<2> offset, const float repeat) const -> Section_sample {
-    const bool drawn = section.corners.count > 0U;
-    const auto banded = [&] { return repeat > 0.0F ? periodic_coverage(offset, repeat, width) : outline_coverage(offset, width); };
-    const Section_sample bar = drawn ? section(offset, width, repeat) : Section_sample{.height = 0.5F * thickness};
-    return with<&Section_sample::covered>(bar, drawn && section.closed != 0U ? bar.covered : banded());
+inline auto material_interlaced_way::cut(const Dual<2> offset, const float repeat) const -> Dual<2> {
+    return section.corners.count > 0U ? section(offset, width, repeat).height : Dual<2>(0.5F * thickness);
+}
+
+inline auto material_interlaced_way::cover(const Dual<2> offset, const float repeat) const -> Dual<2> {
+    return repeat > 0.0F ? periodic_coverage(offset, repeat, width) : outline_coverage(offset, width);
 }
 
 inline auto material_interlacing::strand(const uint way) const -> Strand_way {
@@ -408,7 +410,6 @@ inline auto material_interlacing::operator()(const Surface_location at, const Pa
 
         const Crossing_contacts met = weave.met(way, number, along.value);
         const Crossing_contact crossed = met.nearest(along.value);
-        const Section_sample bar = own.cut(offset);
         const auto touching = [&] {
             const material_interlaced_way beyond = ways.first[crossed.way];
             const float leaning = metal::abs(metal::sin(own.direction - beyond.direction));
@@ -418,8 +419,8 @@ inline auto material_interlacing::operator()(const Surface_location at, const Pa
         };
         const float2 near = crossed.side != 0.0F ? touching() : float2(INFINITY, 1.0F);
         return {
-            .height = met.lift(along, level) + raised + coiled(0.5F, own.thickness) + rest + bar.height,
-            .area = bar.covered,
+            .height = met.lift(along, level) + raised + coiled(0.5F, own.thickness) + rest + own.cut(offset),
+            .area = own.cover(offset),
             .along = Dual<2>(along.value, along.slope / narrowing),
             .offset = offset,
             .heading = bearing(2.0F * (own.direction + metal::atan(slant))),
@@ -434,10 +435,10 @@ inline auto material_interlacing::operator()(const Surface_location at, const Pa
         const Strand_way strand = way_of(way);
         const Dual<2> along = axis(strand.turn()[0]);
         const Dual<2> across = axis(strand.turn()[1]);
-        const float bend = own.bent() ? own.path(along, own.wavelength, own.wavelength).power / own.wavelength : 0.0F;
+        const float bend = own.bent() ? own.path.energy(1.0F) : 0.0F;
         const float straightness = metal::max(1.0F - own.sway * own.sway * bend, FLT_EPSILON);
         const bool regular = !own.bent() && own.twist <= 0.0F && strand.members == 1U;
-        const Section_sample bar = own.cut(across - strand.center(0.0F), own.apart());
+        const Dual<2> offset = across - strand.center(0.0F);
         const float2 climbed = fold(every, float2(0.0F), [&](const uint other, const float2 sum) {
             const Strand_way beyond = way_of(other);
             const auto crossed = [&] {
@@ -448,10 +449,10 @@ inline auto material_interlacing::operator()(const Surface_location at, const Pa
             };
             return other != way && beyond.laid() ? sum + crossed() : sum;
         });
-        const float crossways = bar.power / own.width;
+        const float crossways = own.section.energy();
         return {
-            .area = regular ? bar.covered : Dual<2>(metal::min(own.width / own.apart() * metal::rsqrt(straightness), 1.0F)),
-            .height = bar.height.without_unresolved_variance() + (rest + climbed.x) + hidden(across, straightness * crossways)
+            .area = regular ? own.cover(offset, own.apart()) : Dual<2>(metal::min(own.width / own.apart() * metal::rsqrt(straightness), 1.0F)),
+            .height = own.cut(offset, own.apart()).without_unresolved_variance() + (rest + climbed.x) + hidden(across, straightness * crossways)
                       + hidden(along, own.lift * own.lift * bend + climbed.y + (1.0F - straightness) * crossways),
             .heading = bearing(2.0F * own.direction) * (2.0F * straightness - 1.0F)
         };

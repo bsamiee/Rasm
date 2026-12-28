@@ -17,6 +17,7 @@ add_library(
     lines.cpp
     openness.cpp
     scene.cpp
+    topology.cpp
 )
 target_compile_options(${PROJECT_NAME} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-fexceptions>")
 target_interface(${PROJECT_NAME})

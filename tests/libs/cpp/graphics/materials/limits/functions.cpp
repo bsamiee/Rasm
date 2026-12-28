@@ -91,12 +91,14 @@ auto folded(const std::span<const Crease> creases, const float relaxation, const
     const Creased_sheet flat = Creased_sheet::laid(Dual<2>(at[0], float2(texel, 0.0F)), Dual<2>(at[1], float2(0.0F, texel)));
     const Creased_sheet found = fold(Steps<most_rounds>(uint(creases.size())), flat, [&](const uint index, const Creased_sheet held) {
         const Crease crease = creases[index];
-        const Sheet_crease made{.from = packed_float2(crease.from[0], crease.from[1]),
+        const Sheet_crease made{
+            .from = packed_float2(crease.from[0], crease.from[1]),
             .to = packed_float2(crease.to[0], crease.to[1]),
             .angle = crease.angle,
             .taper = crease.taper,
             .band = 5.0e-4F,
-            .crossing = Sheet_crossing(crease.crossing)};
+            .crossing = Sheet_crossing(crease.crossing)
+        };
         return creased(held, made, stiffness);
     });
     return {found.height.value, {found.height.slope.x / texel, found.height.slope.y / texel}, {found.drawn.x, found.drawn.y}};

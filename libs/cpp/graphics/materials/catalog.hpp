@@ -81,6 +81,12 @@ struct Record_bytes {
 
     auto at(const Address& place) [[clang::lifetimebound]] -> std::span<std::byte>;
     auto at(const Address& place) const [[clang::lifetimebound]] -> std::span<const std::byte>;
+
+    auto laid_at(const Address& place) const -> std::size_t;
+
+    auto laid_size() const -> std::size_t { return laid_at({.list = lists.size() + 1U}); }
+
+    auto lay(std::span<std::byte> contents, std::uint64_t address) const -> void;
 };
 
 struct Entry {

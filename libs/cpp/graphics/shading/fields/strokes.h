@@ -42,7 +42,7 @@ struct Ruled_place {
 };
 
 struct Own_number {
-    auto operator()(const int2 mark) const -> int2 { return mark; }
+    auto operator()(const int2 mark, const bool) const -> int2 { return mark; }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -99,7 +99,7 @@ static inline auto stroke_coverage(const Stroke_marks marks, const Ruled_place p
         const float2 inked = fold(Steps<most.x * most.y>(count.x * count.y), float2(0.0F), [&](const uint index, const float2 held) {
             const uint place_in_row = index % count.x;
             const int2 cell = first + int2(uint2(place_in_row, index / count.x));
-            const int2 own = ends && (loose || stirred) ? number(cell) : cell;
+            const int2 own = loose || stirred ? number(cell, ends) : cell;
             const float4 draws = loose ? unit_draws(own, field) : float4(0.5F);
             const float row = stirred ? marks.unevenness * (unit_draws(int2(own.y), branch(field, 1U)).x - 0.5F) : 0.0F;
             const float lean = stirred ? turned * (2.0F * unit_draws(own, branch(field, 2U)).x - 1.0F) : 0.0F;

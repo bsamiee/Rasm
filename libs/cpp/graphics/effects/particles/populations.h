@@ -112,9 +112,9 @@ static_assert(sizeof(population_emission) == 688U && alignof(population_emission
 static_assert(sizeof(effect_population) == 696U && alignof(effect_population) == 8U);
 static_assert(sizeof(population_draw) == 20U && alignof(population_draw) == 4U);
 static_assert(sizeof(population_relaxation) == 16U && alignof(population_relaxation) == 4U);
-static_assert(sizeof(population_lens) == 52U && alignof(population_lens) == 4U);
-static_assert(sizeof(population_sprite) == 344U && alignof(population_sprite) == 4U);
-static_assert(sizeof(Population_layer) == 984U && alignof(Population_layer) == 8U);
+static_assert(sizeof(population_lens) == 64U && alignof(population_lens) == 4U);
+static_assert(sizeof(population_sprite) == 356U && alignof(population_sprite) == 4U);
+static_assert(sizeof(Population_layer) == 1000U && alignof(Population_layer) == 8U);
 
 #ifdef __METAL_VERSION__
 

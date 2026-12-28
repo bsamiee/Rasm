@@ -1,8 +1,7 @@
 #pragma once
 
 #include "formwork.h"
-#include "graphics/materials/aggregates/matrix.h"
-#include "graphics/materials/ground/bed.h"
+#include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/parameter.h"
@@ -21,8 +20,8 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(substance, 1.0F) material_printed_wall {
-    material_matrix paste MEANING("Concrete, clay or lime the nozzle lays, its skin the fines the nozzle drew over the bead");
-    material_stones stones MEANING("Stone in the mix, which the skin of a bead hides until weather or a grind takes it, their recess what was washed from between them");
+    material_mix paste MEANING(
+        "Concrete, clay or lime the nozzle lays with its sand and stone. Its skin is the fines the nozzle drew over the bead, which hide the stone until weather or a grind takes them");
     material_lifts beads MEANING("Beads laid one on the other, their seam the depth a bead stands back where it was laid on one already stiff");
     float waits PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the beads laid so") USUAL(0.0F, 0.2F);
     float bulge PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Distance the middle of a bead stands before the seam to its neighbor") USUAL(0.001F, 0.02F);
@@ -90,10 +89,7 @@ inline auto material_printed_wall::operator()(const Surface_state substrate) con
     };
     const Dual<2> swung = wavelength * weave > 0.0F ? swinging() : Dual<2>();
     const Dual<2> back = draw.z < waits ? exp(-max(bead.above, 0.0F) * safe_div(2.0F, courses.seam)) * courses.seam * seen : Dual<2>();
-    const bool stony = stones.aggregate.packing.volume > 0.0F;
-    const Particle_bed laid = paste.formed(substrate, {.diameter = stony ? stones.aggregate.packing.grading.diameter() : 0.0F, .lost = stones.exposure.recess});
-    const Surface_state body = stony ? stones.settled(laid, stones.exposure.recess * (1.0F - laid.covered), stones.exposure.hold) : laid.surface();
-    const Surface_state skin = body >> with<&material_lifts::seam>(courses, 0.0F);
+    const Surface_state skin = substrate >> paste >> with<&material_lifts::seam>(courses, 0.0F);
     const Dual<2> relief = (profile * (bulge + (strayed + pumped) * seen) + drag(at, branch(seed, 2U))) * feed + swung * seen - back;
     return skin.with<&Surface_state::element>(key).raised(relief);
 }

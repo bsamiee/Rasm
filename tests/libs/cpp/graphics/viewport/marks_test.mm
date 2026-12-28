@@ -103,6 +103,37 @@ TEST_CASE("Each next row of dashes begins its shift later", "[gpu]") {
     });
 }
 
+TEST_CASE("A pattern started again some lines and repeats away draws every stray, stroke and width where it was", "[gpu]") {
+    const auto family = GENERATE(
+        hatch_family{
+            .angle = 0.3F,
+            .spacing = 1,
+            .shift = 0.4F,
+            .wander = 0.3F,
+            .wave = 3,
+            .marks = {.length = 3, .width = 0.5F, .jitter = 0.5F, .shortening = 0.4F, .thinning = 0.4F, .unevenness = 0.4F, .pressure = {1, 1}}
+        },
+        hatch_family{.angle = 0.3F, .spacing = 1, .shift = 0.4F, .wander = 0.3F, .wave = 3, .marks = {.width = 0.5F}, .dashes = 2, .lengths = {2, -0.7F}},
+        hatch_family{.angle = 0.3F, .spacing = 1, .shift = 0.4F, .wander = 0.3F, .wave = 3, .marks = {.width = 0.6F, .thinning = 0.7F}});
+    with_image(side, side, [family](const Image& image) {
+        constexpr std::int32_t lines_away = 37;
+        constexpr std::int32_t repeats_away = -11;
+        const float repeat = family.dashes > 0U ? 2.7F : std::max(0.85F * family.marks.length, 1.0F);
+        const float along = (static_cast<float>(repeats_away) * repeat) + (static_cast<float>(lines_away) * family.shift);
+        const float across = static_cast<float>(lines_away);
+        auto again = family;
+        again.origin = {(along * std::cos(family.angle)) - (across * std::sin(family.angle)), (along * std::sin(family.angle)) + (across * std::cos(family.angle))};
+        again.line = lines_away;
+        again.repeat = repeats_away;
+        const auto drawn = [&](const hatch_family& held) { return image.pass("viewport_marked", {flat(image)}, {image.uniform(laid(image, 0.4F)), image.uniform(lines(held))}); };
+        const auto before = drawn(family);
+        image.each_pixel(drawn(again), [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
+            CAPTURE(x, y);
+            CHECK_THAT(texel[3], Catch::Matchers::WithinAbs(before[(y * side) + x][3], 2e-3));
+        });
+    });
+}
+
 TEST_CASE("Staggered dashes even out where a slanted plane crowds two rows into each pixel", "[gpu]") {
     with_image(side, side, [](const Image& image) static {
         constexpr float slant = 16;

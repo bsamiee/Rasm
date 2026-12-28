@@ -15,12 +15,16 @@
 #include <memory>
 #include <new>
 #include <numbers>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <vector>
 
+#include "atlas.hpp"
 #include "graphics/shading/primitives.h"
+#include "refinement.hpp"
 #include "scene.hpp"
+#include "topology.hpp"
 
 namespace geometry::meshes {
 
@@ -72,12 +76,6 @@ struct Principal {
     Eigen::Vector3f way{Eigen::Vector3f::Zero()};
 };
 
-struct Disc {
-    Eigen::Vector3f center;
-    Eigen::Vector3f facing;
-    float radius;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [SHAPES]
@@ -103,7 +101,7 @@ auto shape_bend(const Shape& shape, const Topology& edges, std::uint32_t triangl
         crossed << form.z(), -form.y(), -form.y(), form.x();
         return (plane * crossed * plane.transpose()).cast<float>();
     };
-    return shape.normals.empty() || edges.areas[triangle] == 0.0F ? Eigen::Matrix3f::Zero() : fitted();
+    return shape.normals.empty() || edges.areas[triangle] <= 0.0F ? Eigen::Matrix3f::Zero() : fitted();
 }
 
 auto edge_bend(const Shape& shape, const Edge& edge) -> Eigen::Matrix3d {
@@ -154,7 +152,7 @@ auto grown(const Shape& shape) -> std::shared_ptr<const Clusters> {
     const auto& edges = shape.edges();
     const auto count = shape.triangles.size();
     auto made = std::make_shared<Clusters>(Clusters{.shape = shape, .bends = std::vector<Eigen::Matrix3f>(count), .tree = {}, .root = nullptr});
-    each(count, sites_per_task, {}, [&](std::size_t triangle) { made->bends[triangle] = shape_bend(shape, edges, static_cast<std::uint32_t>(triangle)); });
+    each(count, sites_per_task, [&](std::size_t triangle) { made->bends[triangle] = shape_bend(shape, edges, static_cast<std::uint32_t>(triangle)); });
     made->tree.reset(rtcNewBVH(shape.device.get()));
     auto primitives = std::views::indices(static_cast<std::uint32_t>(count)) | std::views::transform([&](std::uint32_t triangle) {
         const Eigen::Matrix3f places = shape.corners(triangle);
@@ -185,7 +183,7 @@ auto grown(const Shape& shape) -> std::shared_ptr<const Clusters> {
     return made;
 }
 
-// --- [DISCS]
+// --- [BALLS]
 
 auto facing_share(float cosine) -> float { return std::clamp((cosine - facing_least) / (facing_most - facing_least), 0.0F, 1.0F); }
 
@@ -212,52 +210,52 @@ auto disc_area(const Eigen::Matrix<double, 2, 3>& corners, double radius) -> dou
     return std::abs(beside(0) + beside(1) + beside(2));
 }
 
-auto inside_share(const Disc& disc, const Eigen::Vector3f& from, const Eigen::Vector3f& to) -> double {
-    const Eigen::Vector3d start = (from - disc.center).cast<double>();
+auto inside_share(const Ball& ball, const Eigen::Vector3f& from, const Eigen::Vector3f& to) -> double {
+    const Eigen::Vector3d start = (from - ball.center).cast<double>();
     const Eigen::Vector3d side = (to - from).cast<double>();
     const double length = side.squaredNorm();
     const double middle = -start.dot(side);
-    const auto radius = static_cast<double>(disc.radius);
+    const auto radius = static_cast<double>(ball.radius);
     const double inside = middle * middle - length * (start.squaredNorm() - radius * radius);
     return length > 0.0 && inside > 0.0 ? std::max(0.0, std::min(1.0, (middle + std::sqrt(inside)) / length) - std::max(0.0, (middle - std::sqrt(inside)) / length)) : 0.0;
 }
 
-auto exact(const Clusters& clusters, const Disc& disc, std::uint32_t triangle) -> Bending {
+auto exact(const Clusters& clusters, const Ball& ball, std::uint32_t triangle) -> Bending {
     const Shape& shape = clusters.shape;
     const auto& edges = shape.edges();
     const Eigen::Vector3f face = edges.normals[triangle];
     const Eigen::Matrix3f places = shape.corners(triangle);
-    const auto share = static_cast<double>(facing_share(face.dot(disc.facing)));
-    const auto height = static_cast<double>(face.dot(disc.center - places.col(0)));
-    const auto radius = static_cast<double>(disc.radius);
+    const auto share = static_cast<double>(facing_share(face.dot(ball.facing)));
+    const auto height = static_cast<double>(face.dot(ball.center - places.col(0)));
+    const auto radius = static_cast<double>(ball.radius);
     const double level = radius * radius - height * height;
     const Eigen::Vector3f across = face.unitOrthogonal();
     Eigen::Matrix<float, 3, 2> plane;
     plane << across, face.cross(across);
-    const Eigen::Matrix<double, 2, 3> flat = (plane.transpose() * (places.colwise() - disc.center)).cast<double>();
+    const Eigen::Matrix<double, 2, 3> flat = (plane.transpose() * (places.colwise() - ball.center)).cast<double>();
     const double area = level > 0.0 && edges.areas[triangle] > 0.0F ? share * disc_area(flat, std::sqrt(level)) : 0.0;
     const auto side = [&](std::size_t corner) -> Eigen::Matrix3d {
         const auto& edge = edges.edges[edges.sides[triangle][corner]];
-        const double held = edge.turn != 0.0F ? std::min(share, static_cast<double>(facing_share(edge.normal.dot(disc.facing)))) : 0.0;
-        return held > 0.0 ? Eigen::Matrix3d{0.5 * held * inside_share(disc, shape.points[edge.ends[0]], shape.points[edge.ends[1]]) * edge_bend(shape, edge)} : Eigen::Matrix3d::Zero();
+        const double held = edge.turn != 0.0F ? std::min(share, static_cast<double>(facing_share(edge.normal.dot(ball.facing)))) : 0.0;
+        return held > 0.0 ? Eigen::Matrix3d{0.5 * held * inside_share(ball, shape.points[edge.ends[0]], shape.points[edge.ends[1]]) * edge_bend(shape, edge)} : Eigen::Matrix3d::Zero();
     };
     return {.area = area, .facing = face.cast<double>() * area, .bend = clusters.bends[triangle].cast<double>() * area + side(0UZ) + side(1UZ) + side(2UZ)};
 }
 
-inline constexpr auto within = [](this const auto& self, const Clusters& clusters, const Disc& disc, const Cluster& cluster) -> Bending {
-    const float turn = std::acos(std::clamp(cluster.axis.dot(disc.facing), -1.0F, 1.0F));
-    const float near = cluster.bounds.squaredExteriorDistance(disc.center);
-    const Eigen::Vector3f farthest = (cluster.bounds.min() - disc.center).cwiseAbs().cwiseMax((cluster.bounds.max() - disc.center).cwiseAbs());
+inline constexpr auto within = [](this const auto& self, const Clusters& clusters, const Ball& ball, const Cluster& cluster) -> Bending {
+    const float turn = std::acos(std::clamp(cluster.axis.dot(ball.facing), -1.0F, 1.0F));
+    const float near = cluster.bounds.squaredExteriorDistance(ball.center);
+    const Eigen::Vector3f farthest = (cluster.bounds.min() - ball.center).cwiseAbs().cwiseMax((cluster.bounds.max() - ball.center).cwiseAbs());
     const float extent = cluster.bounds.sizes().norm();
-    const bool apart = near >= disc.radius * disc.radius || turn - cluster.spread >= turn_most;
-    const bool whole = farthest.squaredNorm() <= disc.radius * disc.radius && turn + cluster.spread <= turn_least;
+    const bool apart = near >= ball.radius * ball.radius || turn - cluster.spread >= turn_most;
+    const bool whole = farthest.squaredNorm() <= ball.radius * ball.radius && turn + cluster.spread <= turn_least;
     const auto fine = [&] {
-        const float distance = (cluster.bounds.center() - disc.center).norm();
-        return cluster.whole * static_cast<double>(facing_share(cluster.axis.dot(disc.facing)) * std::clamp((disc.radius - distance) / extent + 0.5F, 0.0F, 1.0F));
+        const float distance = (cluster.bounds.center() - ball.center).norm();
+        return cluster.whole * static_cast<double>(facing_share(cluster.axis.dot(ball.facing)) * std::clamp((ball.radius - distance) / extent + 0.5F, 0.0F, 1.0F));
     };
     const auto leaf = [&] {
         return std::ranges::fold_left(cluster.triangles | std::views::take_while([](std::uint32_t triangle) static { return triangle != absent; }) | std::views::transform([&](std::uint32_t triangle) {
-            return exact(clusters, disc, triangle);
+            return exact(clusters, ball, triangle);
         }),
             Bending{},
             std::plus{});
@@ -265,8 +263,16 @@ inline constexpr auto within = [](this const auto& self, const Clusters& cluster
     return apart                               ? Bending{}
            : whole                             ? cluster.whole
            : cluster.children[0] == nullptr    ? leaf()
-           : extent < fine_share * disc.radius ? fine()
-                                               : self(clusters, disc, *cluster.children[0]) + self(clusters, disc, *cluster.children[1]);
+           : extent < fine_share * ball.radius ? fine()
+                                               : self(clusters, ball, *cluster.children[0]) + self(clusters, ball, *cluster.children[1]);
+};
+
+inline constexpr auto flat = [](this const auto& self, const Ball& ball, const Cluster& cluster) -> bool {
+    constexpr auto level = 2.0e-3F;
+    const float turn = std::acos(std::clamp(cluster.axis.dot(ball.facing), -1.0F, 1.0F));
+    const bool apart = cluster.bounds.squaredExteriorDistance(ball.center) >= ball.radius * ball.radius || turn - cluster.spread >= turn_most;
+    const bool even = turn + cluster.spread <= level && cluster.whole.bend.norm() * static_cast<double>(ball.radius) <= static_cast<double>(level) * cluster.whole.area;
+    return apart || even || (cluster.children[0] != nullptr && self(ball, *cluster.children[0]) && self(ball, *cluster.children[1]));
 };
 
 auto principal(const Bending& found) -> Principal {
@@ -280,6 +286,22 @@ auto principal(const Bending& found) -> Principal {
         return Principal{.convexity = {.x = static_cast<float>(axes.eigenvalues().y()), .y = static_cast<float>(axes.eigenvalues().x())}, .way = (plane * axes.eigenvectors().col(0)).cast<float>()};
     };
     return found.area > 0.0 && !found.facing.isZero() ? solved() : Principal{};
+}
+
+auto principal(const Clusters& clusters, std::uint32_t triangle, const Eigen::Vector3f& weights, float radius) -> Principal {
+    const Shape& shape = clusters.shape;
+    return clusters.root != nullptr ? principal(within(clusters, {.center = shape.corners(triangle) * weights, .facing = shape.edges().normals[triangle], .radius = radius}, *clusters.root))
+                                    : Principal{};
+}
+
+auto clusters_of(const Shape& shape [[clang::lifetimebound]]) -> const Clusters& {
+    return *shape.clusters.get([&] { return grown(shape); });
+}
+
+auto built(const Clusters& clusters) -> bool { return clusters.root != nullptr || clusters.bends.empty(); }
+
+auto valid(std::span<const float> radii) -> bool {
+    return std::ranges::all_of(radii, [](float radius) static { return radius > 0.0F && std::isfinite(radius); });
 }
 
 }
@@ -299,34 +321,60 @@ extern "C" mesh_status mesh_curvature_measure(const mesh_scene* scene,
         const auto sizes = geometry::meshes::elements(radii, radius_count);
         const auto values = geometry::meshes::wanted(convexities, count * radius_count);
         const auto ways = geometry::meshes::wanted(directions, count * radius_count);
-        const bool stated = rows && sizes && space <= mesh_space_texture && std::ranges::all_of(*sizes, [](float radius) static { return radius > 0.0F && std::isfinite(radius); });
         const auto measure = [&] {
-            const auto grown = scene->bodies
-                               | std::views::transform([](const geometry::meshes::Placed& body) static { return body.shape->clusters.get([&] { return geometry::meshes::grown(*body.shape); }).get(); })
-                               | std::ranges::to<std::vector>();
-            const bool built = std::ranges::all_of(grown, [](const geometry::meshes::Clusters* clusters) static { return clusters->root != nullptr || clusters->bends.empty(); });
+            const auto& bodies = scene->held->bodies;
+            const bool made = std::ranges::all_of(bodies, [](const geometry::meshes::Placed& body) static { return geometry::meshes::built(geometry::meshes::clusters_of(*body.shape)); });
             const auto at_site = [&](std::size_t index) {
-                const auto& site = (*rows)[index];
-                const auto point = scene->at(site);
+                const auto point = scene->held->at((*rows)[index]);
                 std::ranges::for_each(std::views::indices(radius_count), [&](std::size_t scale) {
                     const auto place = scale * count + index;
-                    const auto found = point
-                                           .and_then([&](const geometry::meshes::Surface_point& at) {
-                                               const auto& clusters = *grown[site.body];
-                                               const Eigen::Vector3f facing = clusters.shape.get().edges().normals[site.triangle];
-                                               const geometry::meshes::Disc disc{.center = at.within(), .facing = facing, .radius = (*sizes)[scale]};
-                                               return clusters.root != nullptr ? std::optional{geometry::meshes::principal(geometry::meshes::within(clusters, disc, *clusters.root))} : std::nullopt;
-                                           })
-                                           .value_or(geometry::meshes::Principal{});
-                    geometry::meshes::put(values, place, [&] { return found.convexity; });
+                    const auto found = point.transform([&](const geometry::meshes::Surface_point& at) {
+                        return geometry::meshes::principal(geometry::meshes::clusters_of(*at.body.get().shape), at.triangle, at.weights, (*sizes)[scale]);
+                    });
+                    geometry::meshes::put(values, place, [&] { return found.value_or(geometry::meshes::Principal{}).convexity; });
                     geometry::meshes::put(ways, place, [&] {
-                        return point.transform([&](const geometry::meshes::Surface_point& at) { return geometry::meshes::packed(at.axes(space) * (at.body.get().turn * found.way)); })
+                        return point.transform([&](const geometry::meshes::Surface_point& at) { return geometry::meshes::packed(at.axes(space) * (at.body.get().turn * found->way)); })
                             .value_or(packed_float3{});
                     });
                 });
             };
-            return built ? geometry::meshes::each(count, geometry::meshes::sites_per_task, {}, at_site) : mesh_status_out_of_memory;
+            return made ? geometry::meshes::each(count, geometry::meshes::sites_per_task, geometry::meshes::Progress{}, at_site) : mesh_status_out_of_memory;
         };
-        return stated ? measure() : mesh_status_invalid;
+        return rows && sizes && space <= mesh_space_raster && geometry::meshes::valid(*sizes) ? measure() : mesh_status_invalid;
+    });
+}
+
+extern "C" mesh_status mesh_atlas_curvature_measure(const mesh_atlas* atlas,
+    const mesh_window* window,
+    const float* _Nullable radii,
+    size_t radius_count,
+    float error,
+    float detail,
+    const uint32_t* _Nullable cancelled,
+    double* _Nullable share,
+    packed_float2* _Nullable convexities) noexcept {
+    return geometry::meshes::boundary([&] {
+        const auto sizes = geometry::meshes::elements(radii, radius_count);
+        const auto values = geometry::meshes::elements(convexities, std::size_t{window->width} * window->height * radius_count);
+        const auto measure = [&] {
+            const auto& clusters = geometry::meshes::clusters_of(*atlas->shape);
+            const auto layers = *sizes | std::views::transform([&](float radius) {
+                return geometry::meshes::Accuracy{.error = error, .stride = geometry::meshes::stride_of(0.5F * (detail > 0.0F ? std::min(radius, 2.0F * detail) : radius), atlas->pitch)};
+            }) | std::ranges::to<std::vector>();
+            const auto bent = [&](std::size_t layer, std::uint32_t triangle, const Eigen::Vector3f& weights) -> Eigen::Vector2f {
+                const auto found = geometry::meshes::principal(clusters, triangle, weights, (*sizes)[layer]).convexity;
+                return (*sizes)[layer] * Eigen::Vector2f{found.x, found.y};
+            };
+            const auto level = [&](std::size_t layer, const geometry::meshes::Ball& ball) -> std::optional<Eigen::Vector2f> {
+                const bool even = geometry::meshes::flat({.center = ball.center, .facing = ball.facing, .radius = ball.radius + (*sizes)[layer]}, *clusters.root);
+                return even ? std::optional<Eigen::Vector2f>{Eigen::Vector2f::Zero()} : std::nullopt;
+            };
+            const auto write = [&](std::size_t place, const std::optional<Eigen::Vector2f>& found) {
+                const Eigen::Vector2f held = found.value_or(Eigen::Vector2f::Zero()) / (*sizes)[place / (values->size() / radius_count)];
+                (*values)[place] = {.x = held.x(), .y = held.y()};
+            };
+            return geometry::meshes::built(clusters) ? geometry::meshes::mapped<2>(*atlas, *window, layers, {.cancelled = cancelled, .share = share}, bent, level, write) : mesh_status_out_of_memory;
+        };
+        return sizes && values && geometry::meshes::valid(*sizes) && error > 0.0F && detail >= 0.0F && atlas->contains(*window) ? measure() : mesh_status_invalid;
     });
 }

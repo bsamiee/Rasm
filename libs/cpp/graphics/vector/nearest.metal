@@ -9,7 +9,6 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "nearest.h"
-#include "tiles.hpp"
 
 namespace {
 

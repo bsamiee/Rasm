@@ -2,9 +2,9 @@
     {
         "name": "polyhaven-japanese-stone-wall",
         "title": "Japanese Stone Wall_Poly Haven",
-        "width": 2.0,
+        "width": 1.9,
         "formed": [
-            { "stage": "material_units", "base": "random_rubble", "size": [0.41, 0.254], "joint": [0.03, 0.03] },
+            { "stage": "material_units", "base": "random_rubble", "size": [0.3895, 0.2413], "joint": [0.0285, 0.0285] },
             {
                 "stage": "material_banded_stone",
                 "base": "sandstone",
@@ -39,9 +39,9 @@
     {
         "name": "polyhaven-rock-wall-08",
         "title": "Rock Wall 08_Poly Haven",
-        "width": 2.2,
+        "width": 1.8,
         "formed": [
-            { "stage": "material_units", "base": "random_rubble", "size": [0.3, 0.145], "joint": [0.012, 0.012], "edge": "tumbled", "crown": "cobble" },
+            { "stage": "material_units", "base": "random_rubble", "size": [0.2454, 0.1186], "joint": [0.0098, 0.0098], "edge": "tumbled", "crown": "cobble" },
             {
                 "stage": "material_banded_stone",
                 "base": "sandstone",
@@ -57,9 +57,9 @@
     {
         "name": "polyhaven-rustic-stone-wall-02",
         "title": "Rustic Stone Wall 02_Poly Haven",
-        "width": 2.0,
+        "width": 1.5,
         "formed": [
-            { "stage": "material_units", "base": "coursed_rubble", "size": [0.25, 0.06], "joint": [0.008, 0.008], "tolerance": "rubble" },
+            { "stage": "material_units", "base": "coursed_rubble", "size": [0.1875, 0.045], "joint": [0.006, 0.006], "tolerance": "rubble" },
             {
                 "stage": "material_banded_stone",
                 "base": "sandstone",

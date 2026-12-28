@@ -92,16 +92,16 @@ typedef struct Defocus_gather {
     uint32_t reserved;
 } Defocus_gather;
 
-static_assert(sizeof(imaging_defocus) == 272U && alignof(imaging_defocus) == 4U);
+static_assert(sizeof(imaging_defocus) == 284U && alignof(imaging_defocus) == 4U);
 static_assert(sizeof(imaging_defocus_level) == 32U && alignof(imaging_defocus_level) == 4U);
-static_assert(sizeof(imaging_defocus_view) == 64U && alignof(imaging_defocus_view) == 4U);
-static_assert(sizeof(imaging_defocus_shapes) == 132U && alignof(imaging_defocus_shapes) == 4U && __builtin_offsetof(imaging_defocus_shapes, channel_scale) == 84U
-              && __builtin_offsetof(imaging_defocus_shapes, columns) == 124U);
-static_assert(__builtin_offsetof(imaging_defocus, glass) == 180U && __builtin_offsetof(imaging_defocus, zone) == 216U && __builtin_offsetof(imaging_defocus, radius) == 248U);
-static_assert(sizeof(Defocus_radius) == 216U && alignof(Defocus_radius) == 8U);
-static_assert(sizeof(Defocus_gather) == 88U && alignof(Defocus_gather) == 8U);
-static_assert(__builtin_offsetof(Defocus_radius, lens) == 16U && __builtin_offsetof(Defocus_radius, zone) == 196U && __builtin_offsetof(Defocus_radius, limit) == 212U);
-static_assert(__builtin_offsetof(Defocus_gather, channel_scale) == 48U && __builtin_offsetof(Defocus_gather, depth) == 72U);
+static_assert(sizeof(imaging_defocus_view) == 76U && alignof(imaging_defocus_view) == 4U);
+static_assert(sizeof(imaging_defocus_shapes) == 144U && alignof(imaging_defocus_shapes) == 4U && __builtin_offsetof(imaging_defocus_shapes, channel_scale) == 96U
+              && __builtin_offsetof(imaging_defocus_shapes, columns) == 136U);
+static_assert(__builtin_offsetof(imaging_defocus, glass) == 192U && __builtin_offsetof(imaging_defocus, zone) == 228U && __builtin_offsetof(imaging_defocus, radius) == 260U);
+static_assert(sizeof(Defocus_radius) == 232U && alignof(Defocus_radius) == 8U);
+static_assert(sizeof(Defocus_gather) == 104U && alignof(Defocus_gather) == 8U);
+static_assert(__builtin_offsetof(Defocus_radius, lens) == 16U && __builtin_offsetof(Defocus_radius, zone) == 208U && __builtin_offsetof(Defocus_radius, limit) == 224U);
+static_assert(__builtin_offsetof(Defocus_gather, channel_scale) == 60U && __builtin_offsetof(Defocus_gather, depth) == 88U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

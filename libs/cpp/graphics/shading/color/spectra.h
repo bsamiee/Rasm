@@ -238,6 +238,11 @@ typedef struct lamp_rendering {
 #endif
 } lamp_rendering;
 
+typedef struct Viewing_lamp {
+    lamp_emitter emitter MEANING("Lamp a thing is seen under, with its ultraviolet where measured. Daylight of 6504 K where left out");
+    float adaptation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the lamp's own color that eyes take for white") USUAL(0.6F, 1.0F);
+} Viewing_lamp;
+
 typedef struct lamp_source {
     lamp_emitter emitter;
     lamp_rendering rendering MEANING("What that spectrum makes of colors, from shading_lamp_rendering");
@@ -309,7 +314,7 @@ static_assert(sizeof(metal_dye) == 16U && sizeof(metal_dielectric) == 112U && si
 static_assert(sizeof(shading_air_light) == 140U && alignof(shading_air_light) == 4U);
 static_assert(sizeof(metal_film_layer) == 16U && sizeof(metal_grating) == 12U);
 static_assert(sizeof(fluorescence) == 24U && sizeof(lamp_emitter) == 80U && alignof(lamp_emitter) == 4U);
-static_assert(sizeof(lamp_rendering) == 84U && sizeof(lamp_source) == 164U && alignof(lamp_source) == 4U);
+static_assert(sizeof(lamp_rendering) == 84U && sizeof(lamp_source) == 164U && sizeof(Viewing_lamp) == 84U && alignof(lamp_source) == 4U);
 
 // --- [STANDARDS]
 
@@ -584,6 +589,8 @@ extern "C" {
 
 [[gnu::nothrow]] MEANING("What a lamp makes of colors. The columns of color together are its own, at a luminance of 1. All 0 for a lamp without visible light") lamp_rendering
     shading_lamp_rendering(lamp_emitter lamp);
+
+[[gnu::nothrow]] MEANING("The same to an eye that takes part of the lamp's color for white. White stays white at an adaptation of 1") lamp_rendering shading_lamp_viewed(Viewing_lamp viewing);
 
 #ifdef __cplusplus
 }

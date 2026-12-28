@@ -58,12 +58,6 @@ struct Stages {
     Stages(Recorder& into, const Environment& around, const Surveys& measured)
         : recorder{into}, environment{around}, surveys{measured} {}
 
-    Stages(const Stages& first, const Surveys& measured, std::shared_ptr<const Program> stated, std::size_t unchanged)
-        : recorder{first.recorder}, environment{first.environment}, surveys{measured}, placement{first.placement}, side{first.side}, kept_{first.kept_}, kept_place_{first.kept_place_} {
-        open(std::move(stated));
-        keep_before(unchanged);
-    }
-
     Recorder& recorder;
     const Environment& environment;
     const Surveys& surveys;
@@ -98,6 +92,8 @@ struct Stages {
     auto keep_before(std::size_t unchanged) -> void;
 
     auto finish_keeping() -> void;
+
+    auto follow(const Stages& first, std::size_t unchanged) -> void;
 
     auto settle() -> void { fresh_.clear(); }
 

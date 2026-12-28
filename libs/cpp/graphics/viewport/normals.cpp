@@ -26,7 +26,7 @@ auto planned(const viewport_normal_fit& fit, const scheduling_request& request) 
     return within("reach", double{fit.reach}, 0.0, endless).and_then([&] { return within("samples", fit.samples, 1.0, viewport_normal_most_samples); }).transform([&] {
         Plan plan{request, viewport_normal_role_picture};
         const auto [positions, normals, identities, depths] = surfaces(plan, request);
-        plan.run({.function = "viewport_normals_fitted", .weight = 1.0F + static_cast<float>(fit.samples)},
+        plan.output({.function = "viewport_normals_fitted", .weight = 1.0F + static_cast<float>(fit.samples)},
             as_role(viewport_normal_role_picture, plane(scheduling_format_any, request.width, request.height)),
             {.resources = {positions, normals, depths, identities}, .records = {Record{fit}}});
         return plan;

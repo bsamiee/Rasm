@@ -18,10 +18,26 @@ typedef struct ROLE(finish, 0.3F) material_filling {
     STAGE
 } material_filling;
 
+typedef struct ROLE(finish, 0.3F) material_oiling {
+    packed_float3 tint COLOR("Color light keeps on one pass through the oil in a body of half its volume, linear Rec.709");
+    float ior PARAMETER(
+        parameter_unit_one, 1.0F, 2.0F, "Index of refraction of what fills the pores, which deepens a body as they stop scattering light. 1 for a water stain or fumes that leave air in them")
+        USUAL(1.43F, 1.5F);
+    float uptake PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hollow volume it fills, the walls of an open pore drinking first");
+    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth it would reach in a body all hollow, a face worn past it showing dry again") USUAL(0.0001F, 0.003F);
+    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the skin rubbed oil leaves") USUAL(0.2F, 0.5F);
+    float haze PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light it reflects in a second, wider lobe") USUAL(0.4F, 0.9F);
+    float haze_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of that lobe, from the first at 0 to matte at 1");
+    STAGE
+} material_oiling;
+
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/surfaces/sheets.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -49,6 +65,24 @@ typedef struct ROLE(finish, 0.3F) material_filling {
             .raised(risen(held.pore_depth, sinking) * pored + groove);
     };
     return filler.stated() && covered.value > 0.0F ? level() : held;
+}
+
+[[gnu::always_inline]] inline auto material_oiling::operator()(const Surface_state held) const -> Surface_state {
+    constexpr float skin = 1.0e-5F;
+    constexpr float finest = 1.0e-6F;
+    const float worn = metal::max(held.surroundings.worn.value, 0.0F);
+    const float hollow = held.pores.value;
+    const Dual<2> open = held.opened();
+    const float left = uptake * metal::exp(-worn / metal::max(depth * hollow * hollow, finest));
+    const auto soaked = [&] {
+        const auto filled = shading::imbibed(held.surface, left * hollow, ior);
+        const auto drunk = with<&metal_surface_properties::base>(filled, float4(filled.base.rgb * metal::powr(float3(tint), 2.0F * left * hollow), filled.base.a));
+        const auto rubbed = hazed(with<&metal_surface_properties::roughness>(drunk, roughness), haze, haze_spread);
+        const Dual<2> cells = held.cells.field() * (ior > 1.0F ? 1.0F - left : 1.0F);
+        return held.with<&Surface_state::surface, &Surface_state::pores, &Surface_state::cells>(
+            phase_mixed(drunk, rubbed, left * (1.0F - open.value) * metal::exp(-worn / skin)), mix(cells, 1.0F, open), cells);
+    };
+    return left > 0.0F ? soaked() : held;
 }
 
 #endif

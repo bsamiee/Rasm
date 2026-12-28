@@ -49,7 +49,7 @@ auto planned(const imaging_foreground& settings, const scheduling_request& reque
                 const Record record{Foreground_estimate{.smoothness = settings.smoothness, .edge_weight = settings.edge_weight, .refined = turn > 0U ? 1U : 0U}};
                 return plan.run({.function = "imaging_foreground_estimate"}, outputs, {.resources = {picture, matte, held[0], held[1]}, .records = {record}});
             });
-            plan.run({.function = "imaging_foreground_matted"}, as_role(imaging_foreground_role_cutout, any), {.resources = {parted[0], matte}});
+            plan.output({.function = "imaging_foreground_matted"}, as_role(imaging_foreground_role_cutout, any), {.resources = {parted[0], matte}});
             return plan;
         });
 }

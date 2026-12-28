@@ -12,6 +12,7 @@ set(packages
     rasm-scheduling-abi
     rasm-shading
     rasm-vector
+    rasm-vector-pictures
     rasm-viewport
 )
 

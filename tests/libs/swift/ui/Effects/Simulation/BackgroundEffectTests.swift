@@ -15,7 +15,7 @@ struct BackgroundEffectTests {
 
     @Test func aPatternThatRanForDaysMovesAsInItsFirstMinute() {
         let (day, frame) = (10.0 * 86_400, 1.0 / 120)
-        let steps = (0..<120).map { index in Self.record(of: Truchet(speed: 0.16), at: day + Double(index) * frame, as: EffectsLayout.shader_truchet.self).phase }
+        let steps = (0..<120).map { index in Self.record(of: Ornament.truchet, at: day + Double(index) * frame, as: effect_background_ornament.self).strap.phase }
         expectNoDifference(Set(steps).count, 120)
         #expect(steps.allSatisfy { phase in (0..<1).contains(phase) })
     }
@@ -29,10 +29,10 @@ struct BackgroundEffectTests {
     }
 
     @Test func aPulseEndsWithItsLastRing() throws {
-        let pulse = HexPulse(events: [.init(origin: SIMD2(0.5, 0.5), time: 2)])
+        let pulse = Ornament.hexPulse.with { ornament in ornament.pulses = [.init(origin: SIMD2(0.5, 0.5), time: 2)] }
         let window = try #require(pulse.animationWindows(in: EffectFrame(size: CGSize(width: 100, height: 100)))?.first)
         expectNoDifference(window.lowerBound, 2)
-        expectNoDifference(Self.record(of: pulse, at: window.upperBound, as: EffectsLayout.shader_hex_pulse.self).waves, 0)
-        expectNoDifference(Self.record(of: pulse, at: window.upperBound - 0.01, as: EffectsLayout.shader_hex_pulse.self).waves, 1)
+        expectNoDifference(Self.record(of: pulse, at: window.upperBound, as: effect_background_ornament.self).waves, 0)
+        expectNoDifference(Self.record(of: pulse, at: window.upperBound - 0.01, as: effect_background_ornament.self).waves, 1)
     }
 }

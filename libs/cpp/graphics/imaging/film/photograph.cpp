@@ -15,6 +15,8 @@
 #include <string_view>
 #include <vector>
 
+#include "burn.h"
+#include "burn.hpp"
 #include "damage.h"
 #include "emulsions.h"
 #include "frame.h"
@@ -24,6 +26,7 @@
 #include "graphics/scheduling/plan.hpp"
 #include "light_leaks.h"
 
+using graphics::imaging::burned;
 using graphics::imaging::downsampled;
 using graphics::imaging::level_of;
 using graphics::scheduling::as_role;
@@ -189,6 +192,27 @@ auto stop_of(const Film_photograph& photograph) -> imaging_film_stop {
     return photograph.stop != nullptr ? *photograph.stop : imaging_film_stop{.start = std::numeric_limits<float>::infinity(), .length = 0.0F, .crawl = 0.0F, .settling = 0.0F};
 }
 
+auto burning_of(const Film_photograph& photograph, const Film_frame& frame) -> std::optional<Imaging_film_burning> {
+    const auto stop = stop_of(photograph);
+    const auto burning = [&] {
+        return Imaging_film_burning{
+            .seconds = photograph.seconds,
+            .before = photograph.before,
+            .burn = *photograph.burn,
+            .stop = stop,
+            .frame = frame,
+            .stopped = photograph.first + film_frame_index(photograph.gauge, double{stop.start})
+        };
+    };
+    return photograph.burn != nullptr && imaging_film_stood(stop, photograph.seconds) > 0.0 ? std::optional{burning()} : std::nullopt;
+}
+
+auto showing_of(const Film_photograph& photograph, bool burns) -> std::optional<Film_gate> {
+    auto stop = stop_of(photograph);
+    stop.crawl = burns ? 0.0F : stop.crawl;
+    return gate_of(photograph.showing).transform([&](const Film_gate& gate) { return imaging_film_gate_stopped(gate, stop, photograph.gauge.rate, photograph.seconds); });
+}
+
 auto seen_through(const Film_gate& gate) -> std::vector<Reach> {
     const auto& frame = gate.marking.frame;
     const auto moved = imaging_film_gate_reach(gate);
@@ -275,7 +299,11 @@ auto accepted(const Film_photograph& photograph, const scheduling_request& reque
         .and_then([&] { return carried("print.wear", photograph.print.wear); })
         .and_then([&] { return carried("taking.wear", photograph.taking.wear); })
         .and_then([&] { return carried("showing.wear", photograph.showing.wear); })
-        .and_then([&] { return within("leak_count", photograph.leak_count, 0.0, light_leak_limit_leaks); });
+        .and_then([&] { return within("leak_count", photograph.leak_count, 0.0, light_leak_limit_leaks); })
+        .and_then([&] {
+            const auto burning = burning_of(photograph, frame);
+            return burning ? graphics::imaging::accepted(*burning) : std::expected<void, scheduling_refusal>{};
+        });
 }
 
 auto photographed(const Film_photograph& photograph, const scheduling_request& request) -> Plan {
@@ -305,11 +333,11 @@ auto photographed(const Film_photograph& photograph, const scheduling_request& r
     };
     const auto& last = prints ? print : camera;
     const auto dyes = prints ? printed() : negative;
-    const auto transmitted =
-        plan.run({.function = "imaging_film_transmission"}, as_role(film_role_transmitted, image), {.resources = {dyes, table}, .records = {Record{last.frame}}, .reach = {Reach{}}});
-    const auto showing =
-        gate_of(photograph.showing).transform([&photograph](const Film_gate& gate) { return imaging_film_gate_stopped(gate, stop_of(photograph), photograph.gauge.rate, photograph.seconds); });
-    const auto shown = passed_through(plan, showing, photograph.showing.wear, last.frame, marks, image, transmitted);
+    const auto burning = burning_of(photograph, last.frame);
+    const auto passed = as_role(film_role_transmitted, image);
+    const auto transmitted = burning ? burned(plan, *burning, passed, {.film = dyes, .table = table}, 0U)
+                                     : plan.run({.function = "imaging_film_transmission"}, passed, {.resources = {dyes, table}, .records = {Record{last.frame}}, .reach = {Reach{}}});
+    const auto shown = passed_through(plan, showing_of(photograph, burning.has_value()), photograph.showing.wear, last.frame, marks, image, transmitted);
     const auto projected = plan.run({.function = "imaging_film_projection"}, as_role(film_role_projected, image), {.resources = {shown, table}, .records = {Record{last.frame}}, .reach = {Reach{}}});
     const auto focused = diffused(plan, last, projected, film_spread_code_lens, film_spread_end(process.projection.lens, film_lens_halo_width));
     plan.update({.function = "imaging_film_finish", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},

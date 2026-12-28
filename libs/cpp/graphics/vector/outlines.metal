@@ -8,7 +8,6 @@
 #include "graphics/shading/primitives.h"
 #include "paths.h"
 #include "strokes.h"
-#include "tiles.hpp"
 
 namespace {
 

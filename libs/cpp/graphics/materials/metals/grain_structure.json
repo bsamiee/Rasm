@@ -24,7 +24,7 @@
         "feathered_spangle": {
             "base": "regular_spangle",
             "habit": { "raggedness": 0.24, "branching": 0.1, "alignment": 0.55 },
-            "growth": { "inclination": 0.55, "azimuth": 0.35, "domain": 0.035, "clustering": 0.27, "swing": 0.65, "seed": 6 },
+            "growth": { "attitude": { "strike": -1.2208, "lean": 1.0208 }, "domain": 0.035, "clustering": 0.27, "swing": 0.65, "seed": 6 },
             "dendrite": { "relief": 0.02, "terrace": 0.08, "groove": 3e-6 },
             "dull_share": 0.7,
             "dull_tint": [0.6, 0.62, 0.64]

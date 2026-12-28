@@ -360,7 +360,7 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Effects", "libs/swift/ui/Effects",
             [
-                "ChartsLayout", "Color", "ColorUI", "Concurrency", "EffectsLayout", "Host", "Imaging", "ImagingLayout", "Interface", "ReconstructionLayout", "Rendering", "SchedulingLayout", "ShadingLayout",
+                "ChartsLayout", "Color", "ColorUI", "Concurrency", "Containers", "EffectsLayout", "Host", "Imaging", "ImagingLayout", "Interface", "ReconstructionLayout", "Rendering", "SchedulingLayout", "ShadingLayout",
                 "SimulationLayout", "Vector", "VectorLayout", "ViewportLayout", "Algorithms", "CasePaths", "CasePathsCore", "ConcurrencyExtras", "MemberwiseInit"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
         Suite(
@@ -398,7 +398,7 @@ let layouts: [Target] = [
     .target(
         name: "EffectsLayout", dependencies: ["ImagingLayout", "ReconstructionLayout", "SchedulingLayout", "ShadingLayout", "ViewportLayout"], path: "libs/cpp/graphics/effects",
         exclude: [
-            "environment", "ground", "imaging", "particles", "volumes", "water", "layers/body.metal", "layers/finishes.metal", "layers/groups.metal", "layers/indirect_light.metal", "layers/interface.metal",
+            "environment", "ground", "imaging", "particles", "volumes", "water", "layers/backgrounds.metal", "layers/body.metal", "layers/finishes.metal", "layers/groups.metal", "layers/indirect_light.metal", "layers/interface.metal",
             "sky/air.metal", "sky/aurora.metal", "sky/clouds.json", "sky/clouds.metal", "sky/fog.metal", "sky/halos.metal", "sky/lightning.metal", "sky/picture.metal",
             "sky/stars.metal", "transitions/shatter.metal", "transitions/transitions.metal"
         ], sources: ["layers/indirect_light.cpp", "sky/aurora.cpp", "sky/lightning.cpp", "transitions/scene.cpp"], publicHeadersPath: ".",
@@ -417,7 +417,7 @@ let layouts: [Target] = [
     .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"),
     .target(
         name: "ReconstructionLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/reconstruction",
-        exclude: ["frames.mm", "history.metal", "light_filter.mm", "motion.metal"], sources: ["history.cpp"], publicHeadersPath: ".",
+        exclude: ["frames.mm", "history.metal"], sources: ["history.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "SchedulingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/scheduling", exclude: ["ordering.metal"], sources: ["ordering.cpp"], publicHeadersPath: ".",
@@ -429,7 +429,7 @@ let layouts: [Target] = [
     .systemLibrary(name: "SimulationLayout", path: "libs/cpp/graphics/simulation"),
     .target(
         name: "VectorLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/vector",
-        exclude: ["chains.metal", "compositing.metal", "contours.metal", "coverage.metal", "glyphs.metal", "hands.json", "media.json", "media.metal", "nearest.metal", "outlines.metal", "paints.metal", "picture.mm", "ribbons.metal", "tiles.metal"],
+        exclude: ["chains.metal", "compositing.metal", "contours.metal", "glyphs.metal", "hands.json", "media.json", "media.metal", "nearest.metal", "outlines.metal", "paints.metal", "picture.mm", "ribbons.metal", "tiles.metal"],
         sources: ["areas.cpp", "contours.cpp", "drawings.cpp", "fitting.cpp", "glyphs.cpp", "hatching.cpp", "nearest.cpp", "paths.cpp", "windows.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(

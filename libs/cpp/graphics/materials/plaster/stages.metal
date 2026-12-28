@@ -3,4 +3,4 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-MATERIAL_STAGE(material_plaster);
+MATERIAL_STAGE(material_plaster, &material_plaster::dash);

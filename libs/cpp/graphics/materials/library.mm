@@ -104,6 +104,21 @@ auto shows(const Library& library, const Node& node) -> std::expected<void, Fail
                                               : failure(Cause::invalid, unread->place + " needs a readable texture of numbers on the device of the library: a picture, an array of them or a volume");
 }
 
+auto uploaded(id<MTLDevice> device, const Record_bytes& record) -> std::expected<id<MTLBuffer>, Failure> {
+    return scheduling::buffer(device, record.laid_size(), MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
+        const auto contents = scheduling::viewed(static_cast<std::byte*>(made.contents), made.length);
+        record.lay(contents, made.gpuAddress);
+        std::ranges::for_each(record.pictures, [&](const Picture_slot& held) {
+            auto slot = got<field_picture_slot>(record.at(held.at));
+            const auto texture = borrowed(slot.texture);
+            slot.texture = texture != nil ? std::bit_cast<void*>(texture.gpuResourceID) : nullptr;
+            slot.path = nullptr;
+            put(contents.subspan(record.laid_at(held.at)), slot);
+        });
+        return made;
+    });
+}
+
 auto Library::rows(id<MTLTexture> _Nullable texture, std::uint64_t mask, MTLTextureUsage usage) const -> bool {
     return texture == nil
                ? mask == 0U

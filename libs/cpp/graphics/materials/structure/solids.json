@@ -52,7 +52,9 @@
     },
     "material_clefts": {
         "quenched": {
-            "cracks": { "network": { "walls": { "amplitude": 0.000841, "wavelength": 0.03, "hurst": 0.8, "ductility": 0.4 }, "spacing": 0.05, "length": 0.05, "depth": 0.03, "turn": 0.7, "spread": 0.8, "bend": 0.5, "share": 1.0, "aperture": 0.0004, "aperture_spread": 0.5, "scaling": 0.7, "finest": 0.0066, "division": 0.85 } },
+            "cracks": {
+                "network": { "walls": { "amplitude": 0.000841, "wavelength": 0.03, "hurst": 0.8, "ductility": 0.4 }, "spacing": 0.05, "length": 0.05, "depth": 0.03, "turn": 0.7, "spread": 0.8, "bend": 0.5, "share": 1.0, "aperture": 0.0004, "aperture_spread": 0.5, "scaling": 0.7, "finest": 0.0066, "division": 0.85 }
+            },
             "depth": 0.0045,
             "air": 0.35,
             "hackle": 0.0048,
@@ -72,8 +74,7 @@
             ],
             "beds": { "thickness": 1.0, "extent": 10.0 },
             "laminae": { "thickness": 0.0022, "variation": 1.0, "correlation": 0.3, "extent": 22.0, "pinching": 1.0, "gradation": 0.9, "fading": 0.7, "doublings": 6, "seed": 5 },
-            "inclination": 1.35,
-            "azimuth": 2.4,
+            "attitude": { "strike": 0.8292, "lean": 0.2208 },
             "seed": 61
         },
         "flowstone": {
@@ -81,12 +82,12 @@
             "folds": { "major": { "amplitude": 0.005, "wavelength": 0.055, "persistence": 0.045, "calm": 0.5 }, "minor": { "amplitude": 0.085, "wavelength": 0.37, "persistence": 0.32, "vergence": 0.35 }, "crenulation": { "amplitude": 0.32, "wavelength": 1.5, "persistence": 1.1, "bearing": 0.32 } },
             "beds": { "thickness": 0.058, "variation": 0.73, "correlation": 0.23, "extent": 9.0, "pinching": 0.85, "gradation": 0.55, "fading": 0.5, "doublings": 4, "seed": 19 },
             "laminae": { "thickness": 0.004, "variation": 0.85, "extent": 32.0, "pinching": 1.25, "gradation": 0.65, "doublings": 5 },
-            "inclination": 1.05
+            "attitude": { "lean": 0.5208 }
         }
     },
     "material_zoning": {
         "agate": {
-            "layers": { "beds": { "thickness": 0.0012, "variation": 0.9, "correlation": 0.3, "extent": 60.0, "pinching": 0.6, "gradation": 0.2, "doublings": 5 }, "inclination": 1.5708, "curvature": 9.0 },
+            "layers": { "beds": { "thickness": 0.0012, "variation": 0.9, "correlation": 0.3, "extent": 60.0, "pinching": 0.6, "gradation": 0.2, "doublings": 5 }, "attitude": { "strike": -1.5708 }, "curvature": 9.0 },
             "content": { "grading": { "contrast": 1.8, "coherence": 0.4 }, "clouds": { "size": 0.004, "stretch": 6.0, "contrast": 0.8, "persistence": 0.66 } },
             "second": { "absorption": [60.0, 190.0, 420.0], "scattering": [500.0, 540.0, 600.0], "ior": 1.54 },
             "share": 0.6
@@ -111,8 +112,7 @@
                 "layers": {
                     "folds": [{ "name": "major", "amplitude": 0.006, "wavelength": 0.06, "hinge": 0.1, "persistence": 0.03, "roughness": 0.5, "octaves": 3 }],
                     "beds": { "thickness": 0.003, "variation": 0.8, "correlation": 0.3, "extent": 15.0, "pinching": 1.4, "gradation": 0.8, "doublings": 4 },
-                    "inclination": 1.2,
-                    "azimuth": 0.7
+                    "attitude": { "strike": -0.8708, "lean": 0.3708 }
                 },
                 "content": { "grading": { "contrast": 1.1, "coherence": 0.4 }, "clouds": { "size": 0.011, "stretch": 2.5, "contrast": 1.5, "persistence": 0.707 } },
                 "second": { "absorption": [330.0, 62.0, 300.0], "scattering": [380.0, 430.0, 480.0], "ior": 1.62 },
@@ -132,8 +132,7 @@
                 "layers": {
                     "folds": [{ "name": "major", "amplitude": 0.012, "wavelength": 0.14, "hinge": 0.2, "persistence": 0.06, "roughness": 0.55, "octaves": 4 }],
                     "beds": { "thickness": 0.004, "variation": 1.1, "correlation": 0.35, "extent": 30.0, "pinching": 1.4, "gradation": 0.6, "doublings": 4 },
-                    "inclination": 1.4,
-                    "azimuth": 0.4
+                    "attitude": { "strike": -1.1708, "lean": 0.1708 }
                 },
                 "content": { "grading": { "contrast": 2.0, "coherence": 0.3 }, "clouds": { "size": 0.008, "stretch": 5.0, "contrast": 1.8, "persistence": 0.785 } },
                 "second": { "absorption": [30.0, 72.0, 170.0], "scattering": [520.0, 560.0, 620.0], "ior": 1.523 },

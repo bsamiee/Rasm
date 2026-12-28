@@ -3,6 +3,5 @@ module ReconstructionLayout {
     use ShadingLayout
     umbrella "."
     exclude header "frames.h"
-    exclude header "requests.hpp"
     export *
 }

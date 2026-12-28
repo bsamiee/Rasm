@@ -561,24 +561,29 @@ auto material_bake::compare(const material_program& program, std::optional<const
     const auto compared = [&](std::shared_ptr<const Program> stated) -> std::expected<material_difference, Failure> {
         material_bake other{std::move(stated), owner_of(instance), bounds, environment, beside, pace_, domain.footprint};
         const id<MTLBuffer> found = recorder.storing.copy(std::array{material_difference_none});
+        const auto unchanged = other.domain.owner == domain.owner ? unchanged_stages(*stages.program, *other.stages.program) : 0U;
+        const auto formed = [&](const Tile& tile) {
+            other.stages.follow(stages, unchanged);
+            return other.seams.form(tile, other.count());
+        };
         const auto form = [&](const Window& piece) {
             other.recorder.send = recorder.send;
-            stages.keeping = true;
+            stages.keeping = other.stages.keeping = true;
             std::ranges::for_each(tiles_in(piece, domain.extent, std::min(stages.side, other.stages.side)), [&](const Tile& tile) {
                 auto pass = Recorder::pass({.name = "material_compared"},
                     tile,
                     {difference, borrowed(bounds.positions), borrowed(bounds.slots)},
-                    {{0U, found}, {3U, seams.form(tile, count())}, {4U, other.seams.form(tile, other.count())}},
+                    {{0U, found}, {3U, seams.form(tile, count())}, {4U, formed(tile)}},
                     domain.region(tile, stages.side));
                 pass.arguments.append_range(
                     std::array<Argument, 2U>{{{.slot = 1U, .value = graphics::scheduling::bytes(limit)}, {.slot = 5U, .value = graphics::scheduling::bytes(other.stages.side)}}});
                 recorder.enqueue(pass);
             });
-            stages.keeping = false;
+            stages.keeping = other.stages.keeping = false;
             recorder.storing.outcome = recorder.storing.outcome.and_then([&] { return other.recorder.storing.outcome; });
         };
         const auto queued = [&] -> std::expected<void, Failure> {
-            stages.keep_before(count());
+            stages.keep_before(unchanged);
             stages.keep(domain.all(), 1U, room());
             steps_.restart(comparing_steps(other, form));
             return recorder.storing.outcome;

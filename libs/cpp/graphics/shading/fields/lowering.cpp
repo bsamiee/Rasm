@@ -610,6 +610,23 @@ struct Lowering {
         return chain;
     }
 
+    auto form_of(const std::vector<std::size_t>& order) const -> field_chain_form {
+        const auto straight = [](const Followed& found) {
+            const auto blend = found.control.response.blend;
+            const bool run = found.knots.size() < 2UZ || (found.knots.size() == 2UZ && found.knots.front().at < found.knots.back().at);
+            return run && (blend == field_blend_smooth || blend == field_blend_linear);
+        };
+        const auto masked = [&] {
+            const Planned& plan = plans[order.front()];
+            const auto alone = [&] {
+                const auto picture = loaded<field_picture>(plan.record.data());
+                return picture.picture.form == field_picture_form_single && picture.sampling == field_sampling_linear;
+            };
+            return !plan.constant && plan.type == field_kind_picture && plan.own.empty() && graph.get().result_count == 0UZ && alone() && std::ranges::all_of(roots, straight);
+        };
+        return order.empty() ? field_chain_form_none : order.size() == 1UZ && masked() ? field_chain_form_mask : field_chain_form_any;
+    }
+
     auto chained(const std::vector<std::size_t>& order) const -> Chain {
         Chain opened{};
         append(opened.bytes, field_chain_header{});
@@ -620,7 +637,7 @@ struct Lowering {
                 .bytes = static_cast<std::uint32_t>(chain.bytes.size()),
                 .steps = static_cast<std::uint32_t>(order.size()),
                 .pictures = static_cast<std::uint32_t>(chain.pictures.size()),
-                .reserved = 0U
+                .form = form_of(order)
             });
         return chain;
     }

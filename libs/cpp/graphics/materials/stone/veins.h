@@ -3,7 +3,6 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/crystals.h"
-#include "graphics/materials/structure/flow.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/shading/primitives.h"
 
@@ -109,15 +108,14 @@ static inline auto veined(const material_flow (&motions)[material_rock_motions],
         uint motions;
     };
 
-    const auto moves = [&](const uint motion) { return motions[motion].shear.spacing > 0.0F || motions[motion].folds[0].octaves + motions[motion].folds[1].octaves > 0U; };
     const auto restored = [&](const Descent& at, const uint after) {
         return fold(Steps<material_rock_motions>(metal::subsat(at.motions, after)), at, [&](const uint, const Descent& later) {
             const uint motion = later.motions - 1U;
             const auto unmoved = [&] {
-                const Flowed before = motions[motion].undone(later.place.stock);
+                const Flowed before = motions[motion].restored(later.place.stock);
                 return with<&Rock_place::stock, &Rock_place::strain>(later.place, before.stock, later.place.strain + before.strain);
             };
-            return Descent{moves(motion) ? unmoved() : later.place, motion};
+            return Descent{motions[motion].active() ? unmoved() : later.place, motion};
         });
     };
     const Descent oldest = fold(
@@ -133,8 +131,7 @@ static inline auto veined(const material_flow (&motions)[material_rock_motions],
                 const Filled laid = filled(set, found);
                 const Overlay bordered = at.place.above.over(laid.residue, laid.margin, laid.edged);
                 const auto sparry = [&] {
-                    const auto axes = set.network.attitude();
-                    const Grain_sample lump = vein.grain(Strata_point::framed(metal::float3x3(axes[1], axes[0], axes[2]), stock), branch(set.network.seed, spar));
+                    const Grain_sample lump = vein.grain(Strata_point::framed(set.network.attitude, stock), branch(set.network.seed, spar));
                     return bordered.over(grained(vein.grain, lump, laid.body), laid.share, laid.crest + lump.relief(), laid.opacity, lump.edge, vein.grain.size);
                 };
                 const Overlay above = vein.grain.size > 0.0F && laid.share.value > 0.0F ? sparry() : bordered.over(laid.body, laid.share, laid.crest, laid.opacity);

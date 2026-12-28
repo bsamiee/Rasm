@@ -88,7 +88,7 @@ auto planned(const imaging_glare& glare, const scheduling_request& request) -> s
                                         {.resources = {scene, supplied(imaging_glare_role_coverage), distance}, .records = {Record{glare}}})
                                   : Resource::none;
         const auto arriving = spreads ? gathered(plan, glare, source, light, 0U, halvings(glare, light)) : supplied(imaging_glare_role_spread);
-        plan.run({.function = "imaging_glare_join"},
+        plan.output({.function = "imaging_glare_join"},
             as_role(imaging_glare_role_picture, plane(scheduling_format_any, request.width, request.height)),
             {.resources = {scene, arriving, source, distance, supplied(imaging_glare_role_dirt)}, .records = {Record{glare}}});
         return std::move(plan);

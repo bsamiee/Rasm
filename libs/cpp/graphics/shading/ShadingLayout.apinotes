@@ -20,6 +20,7 @@ Tags:
     - { Name: lamp_spectrum, EnumKind: CFClosedEnum }
     - { Name: metal_lens_glass, SwiftConformsTo: Swift.Equatable }
     - { Name: metal_grating, SwiftConformsTo: Swift.Equatable }
+    - { Name: shading_ornament_strap, SwiftConformsTo: Swift.Equatable }
     - { Name: shading_color_encoding, SwiftConformsTo: Swift.Equatable }
     - { Name: metal_noise_basis_code, EnumKind: CFClosedEnum }
     - { Name: metal_fractal_code, EnumKind: CFClosedEnum }

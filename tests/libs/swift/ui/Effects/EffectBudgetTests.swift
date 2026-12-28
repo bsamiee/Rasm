@@ -24,7 +24,7 @@ struct EffectBudgetTests {
             Int(Warp.Waves(count: .max, rate: 1).record(at: 0).count),
             Int(Self.field(\effect_spotlight.regions, of: Spotlight(outline: .joined(regions, flow: 0)))),
             Int(Self.field(\effect_layer_body.regions, of: LayerBody(outline: .joined(regions, flow: 10), surface: nil))),
-            Int(Self.field(\shader_color_field.points, of: PointGradient(points: regions.map { _ in .init(position: .zero, color: .red) })))
+            Int(Self.field(\effect_background_points.points, of: PointGradient(points: regions.map { _ in .init(position: .zero, color: .red) })))
         ]
         #expect(counts.filter { count in !(1...256).contains(count) } == [])
         #expect([1, 16_384].map { side in EffectFrame(size: CGSize(width: side, height: side)).reads() } == [256, 8])

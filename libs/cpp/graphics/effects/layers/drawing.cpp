@@ -279,7 +279,7 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
             .spread = {spread, spread},
             .reads = drawing.reads
         };
-        plan.run({.function = covers(drawing) ? "effect_layer_body" : "effect_layer_styles", .weight = 1.0F + static_cast<float>(rows.styles.size())},
+        plan.output({.function = covers(drawing) ? "effect_layer_body" : "effect_layer_styles", .weight = 1.0F + static_cast<float>(rows.styles.size())},
             as_role(effect_layer_role_picture, whole),
             {.resources = {layer, beside, Resource::none, levels}, .records = {Record{frame}, record, Record{rows.colors}, Record{placement}}});
         return std::move(plan);

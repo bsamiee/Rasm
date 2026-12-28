@@ -149,7 +149,7 @@ inline auto material_pattern_weld::operator()(const Surface_state held) const ->
     const Surface_location face = held.stock.moved(held.stock.normal(), -with<&Dual<2>::value>(held.recess, held.taken));
     const bool laminated = billet.laminae.thickness > 0.0F && billet.laminae.thickness < billet.beds.thickness;
     const auto etched = [&](const Surface_location cut) -> Etched_steel {
-        const Strata_point at = restored(billet, cut);
+        const Strata_point at = billet.restored(cut);
         const Layer ply = billet.bed(at, Layer_grading{});
         const Stratigraphy_sample stack = laminated ? billet.laminated(at, ply, Layer_grading{}) : Stratigraphy_sample{.bed = ply};
         const auto contrast = [&](const Layer band, const material_rhythm rhythm) {

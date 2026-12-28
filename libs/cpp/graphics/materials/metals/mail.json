@@ -1,10 +1,28 @@
 {
     "material_mail": {
         "riveted": {
+            "source": "Gauntlet, England, 1500s, Cleveland Museum of Art 1921.1255, CC0: links 6 mm across of 0.9 mm wire, laps 3 by 1.9 mm, most at the left end. Read off the scan to about 10%, pitches of 6.2 and 5 mm closed up by 4% so links clear each other",
+            "links": [
+                { "name": "proud", "wire": { "width": 0.00088, "thickness": 0.00088, "rounding": 1.0 }, "place": [0.25, 0.25], "radius": 0.00256, "lean": 0.505, "join": { "place": 0.46, "stray": 0.03, "length": 0.003, "swell": 1.1, "bias": 1.0, "step": 0.4, "rivet": 0.00042, "head": 0.9, "peak": 0.8 } },
+                { "name": "shy", "wire": { "width": 0.00088, "thickness": 0.00088, "rounding": 1.0 }, "place": [0.75, 0.75], "radius": 0.00256, "lean": -0.505, "join": { "place": 0.54, "stray": 0.03, "length": 0.003, "swell": 1.1, "bias": 1.0, "step": 0.4, "rivet": 0.00042, "head": 0.9, "peak": 0.8 } }
+            ],
+            "cell": [0.00605, 0.00478],
+            "tolerance": 4e-5,
+            "slack": 0.05,
+            "turned": 0.2,
+            "irregularity": 0.015,
+            "drift": 0.0002,
+            "reach": 0.05,
+            "worn": 0.6,
+            "rub": 0.0003,
+            "coil": 6.0,
+            "seed": 1
+        },
+        "flat_riveted": {
             "source": "Flattened links closed by a lap and a wedge rivet, four through one. Sizes are estimates for links 10.6 mm across, packed so none passes through another",
             "links": [
-                { "name": "proud", "wire": { "width": 0.0016, "thickness": 0.0009, "rounding": 0.6, "crown": 0.25 }, "place": [0.25, 0.25], "radius": 0.0045, "lean": 0.65, "join": { "place": 0.12, "stray": 0.03, "length": 0.0042, "swell": 0.45, "step": 0.45, "rivet": 0.00055, "head": 0.45 } },
-                { "name": "shy", "wire": { "width": 0.0016, "thickness": 0.0009, "rounding": 0.6, "crown": 0.25 }, "place": [0.75, 0.75], "radius": 0.0045, "lean": -0.65, "join": { "place": 0.12, "stray": 0.03, "length": 0.0042, "swell": 0.45, "step": 0.45, "rivet": 0.00055, "head": 0.45 } }
+                { "name": "proud", "wire": { "width": 0.0016, "thickness": 0.0009, "rounding": 0.6, "crown": 0.25 }, "place": [0.25, 0.25], "radius": 0.0045, "lean": 0.65, "join": { "place": 0.12, "stray": 0.03, "length": 0.0042, "swell": 0.8, "bias": 0.7, "step": 0.45, "rivet": 0.00055, "head": 0.45, "peak": 1.0 } },
+                { "name": "shy", "wire": { "width": 0.0016, "thickness": 0.0009, "rounding": 0.6, "crown": 0.25 }, "place": [0.75, 0.75], "radius": 0.0045, "lean": -0.65, "join": { "place": 0.12, "stray": 0.03, "length": 0.0042, "swell": 0.8, "bias": 0.7, "step": 0.45, "rivet": 0.00055, "head": 0.45, "peak": 1.0 } }
             ],
             "cell": [0.0108, 0.0056],
             "tolerance": 0.00012,
@@ -15,22 +33,23 @@
             "worn": 0.6,
             "rub": 0.0005,
             "coil": 6.0,
-            "seed": 1
+            "seed": 12
         },
         "alternating": {
-            "source": "Rows punched whole between rows riveted, links 7 mm across of 1 to 2 mm metal, Caerleon, Amgueddfa Cymru",
+            "source": "Brass border of the same gauntlet: punched links 6.8 mm across of a flat band 1.15 mm wide, between links of 1 mm wire closed by steel rivets with a round head. The thickness of the band is an estimate, and pitches of 6.4 and 5 mm closed up by 3 and 9%",
             "links": [
-                { "name": "punched", "wire": { "width": 0.0011, "thickness": 0.0009, "rounding": 0.15 }, "place": [0.25, 0.25], "radius": 0.0029, "lean": 0.55 },
-                { "name": "riveted", "wire": { "width": 0.001, "thickness": 0.001, "rounding": 1.0 }, "place": [0.75, 0.75], "radius": 0.0029, "lean": -0.55, "join": { "place": 0.12, "stray": 0.05, "length": 0.0026, "swell": 0.6, "step": 0.35, "rivet": 0.00035, "head": 0.6 } }
+                { "name": "punched", "wire": { "width": 0.00115, "thickness": 0.0005, "rounding": 0.15 }, "place": [0.25, 0.25], "radius": 0.0028, "lean": 0.53 },
+                { "name": "riveted", "wire": { "width": 0.00095, "thickness": 0.00095, "rounding": 1.0 }, "place": [0.75, 0.75], "radius": 0.00245, "lean": -0.52, "join": { "place": 0.54, "stray": 0.03, "length": 0.0025, "swell": 0.95, "bias": 1.0, "step": 0.4, "rivet": 0.00067, "head": 0.95, "peak": 0.5 } }
             ],
-            "cell": [0.0071, 0.0038],
-            "tolerance": 8e-5,
+            "cell": [0.00622, 0.00454],
+            "tolerance": 4e-5,
             "slack": 0.05,
-            "irregularity": 0.015,
-            "drift": 0.0005,
+            "turned": 0.2,
+            "irregularity": 0.01,
+            "drift": 0.0002,
             "reach": 0.05,
             "worn": 0.5,
-            "rub": 0.0003,
+            "rub": 0.00025,
             "coil": 6.0,
             "seed": 2
         },

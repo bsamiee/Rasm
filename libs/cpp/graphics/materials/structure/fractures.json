@@ -1,4 +1,5 @@
 {
+    "synonyms": {"material_fractures": ["cracks"]},
     "material_fracture_filling": {
         "banded_calcite": {
             "base": "sealed",

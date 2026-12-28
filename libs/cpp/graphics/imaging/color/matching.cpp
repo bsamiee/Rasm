@@ -139,7 +139,7 @@ auto planned(const imaging_match& match, const scheduling_request& request) -> s
                            | std::views::transform([&](std::uint32_t region) { return region < count ? part(imaging_match_role_mattes + region) : Resource::none; }));
         reads.append_range(changes);
         reads.push_back(moves);
-        plan.run({.function = "imaging_match_applied", .weight = static_cast<float>(count)},
+        plan.output({.function = "imaging_match_applied", .weight = static_cast<float>(count)},
             as_role(imaging_match_role_picture, plane(scheduling_format_any, request.width, request.height)),
             {.resources = std::move(reads), .records = {record}});
         return plan;

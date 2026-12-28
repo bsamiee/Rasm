@@ -277,7 +277,7 @@ auto planned(const imaging_paint_work& work, const scheduling_request& request) 
             as_role(imaging_paint_role_shown, plane(scheduling_format_any, request.width, request.height)),
             plan.wants(imaging_paint_role_surface) ? as_role(imaging_paint_role_surface, plane(scheduling_format_rgba32_float, request.width, request.height)) : scheduling_resource{}
         };
-        plan.run({.function = "imaging_paint_show"},
+        plan.output({.function = "imaging_paint_show"},
             pictures,
             {.resources = {plan.delivered(imaging_paint_role_painting, finished.paint), plan.delivered(imaging_paint_role_ground, finished.ground), optics, picture},
                 .records = {Record{imaging_paint_view{.light = work.light, .pixel = work.sheet.pixel, .binder = work.palette.binder, .roughness = work.palette.roughness}}}});

@@ -108,7 +108,6 @@ typedef struct effect_transition_camera {
     uint32_t mosaic_steps PARAMETER(parameter_unit_one, 0U, 64U, "Sizes that pitch steps through on its way to the middle. 0 for an even change");
     uint32_t steps PARAMETER(parameter_unit_one, 4U, effect_transition_limit_steps, "Depths each ray visits for the parallax");
     effect_transition_border border MEANING("What the camera sees beside a picture");
-    uint32_t reserved[3];
 } effect_transition_camera;
 
 // --- [CHANGE]

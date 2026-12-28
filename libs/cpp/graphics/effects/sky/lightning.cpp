@@ -397,7 +397,7 @@ auto planned(const effect_lightning& lightning, const scheduling_request& reques
         const auto content = plane(scheduling_format_any, request.width, request.height);
         const auto scene = plan.supplied(effect_lightning_role_scene, content);
         const auto depth = plan.supplied(effect_lightning_role_depth, content);
-        plan.run({.function = "effect_lightning", .weight = 4.0F}, as_role(effect_lightning_role_picture, content), {.resources = {scene, depth}, .records = {Record{block_of(lightning)}}});
+        plan.output({.function = "effect_lightning", .weight = 4.0F}, as_role(effect_lightning_role_picture, content), {.resources = {scene, depth}, .records = {Record{block_of(lightning)}}});
         return plan;
     });
 }

@@ -304,19 +304,20 @@ struct Bends {
 
     auto halvings() const -> std::uint32_t { return std::min(held.depth, 12U); }
 
-    auto sway(std::uint32_t row, std::uint32_t node, std::uint32_t side) const -> double {
+    auto draw(std::uint32_t row, std::uint32_t node, std::uint32_t use) const -> float {
+        const auto root = mixed_word(mixed_word(mixed_word(field ^ row) ^ node) ^ use);
         const auto knot = std::floor(held.drift);
         const auto share = held.drift - knot;
-        const auto drawn = [&](std::uint32_t root, float place) {
-            return std::ldexp(static_cast<float>(mixed_word(root ^ static_cast<std::uint32_t>(static_cast<std::int32_t>(place))) >> 8U), -23) - 1.0F;
-        };
+        const auto drawn = [root](float place) { return std::ldexp(static_cast<float>(mixed_word(root ^ static_cast<std::uint32_t>(static_cast<std::int32_t>(place))) >> 8U), -23) - 1.0F; };
+        return std::lerp(drawn(knot), drawn(knot + 1.0F), share * share * (3.0F - 2.0F * share));
+    }
+
+    auto sway(std::uint32_t row, std::uint32_t node, std::uint32_t side) const -> double {
         return std::ranges::fold_left(std::views::indices(halvings()), 0.0, [&](double sum, std::uint32_t halving) {
             const auto half = 1U << (halvings() - halving - 1U);
             const auto middle = node / (2U * half) * (2U * half) + half;
             const auto near = 1.0F - std::abs(static_cast<float>(node) - static_cast<float>(middle)) / static_cast<float>(half);
-            const auto root = mixed_word(mixed_word(mixed_word(field ^ row) ^ middle) ^ side);
-            const auto turned = std::lerp(drawn(root, knot), drawn(root, knot + 1.0F), share * share * (3.0F - 2.0F * share));
-            return sum + double{near * held.displacement * std::pow(held.roughness, static_cast<float>(halving)) * turned};
+            return sum + double{near * held.displacement * std::pow(held.roughness, static_cast<float>(halving)) * draw(row, middle, side)};
         });
     }
 
@@ -328,12 +329,24 @@ struct Bends {
         const auto first = unit(simd_cross(free ? least : facing, along));
         return {first, free ? simd_cross(along, first) : simd_double3{}};
     }
+
+    auto turned(simd_double3 heading, double turn, double around) const -> simd_double3 {
+        const auto [first, second] = aside(heading);
+        const auto side = simd_length_squared(second) > 0.0 ? std::cos(around) * first + std::sin(around) * second : first;
+        return std::cos(turn) * unit(heading) + std::sin(turn) * side;
+    }
 };
 
 auto joined_count(std::span<const field_waypoint> rows) -> std::size_t {
     return static_cast<std::size_t>(std::ranges::count_if(std::views::indices(static_cast<std::uint32_t>(rows.size())), [rows](std::uint32_t row) { return joined(rows, row); }));
 }
 
+}
+
+float field_branch_draw(const field_branch_bends* _Nonnull const bends, const uint32_t row, const uint32_t node, const uint32_t use) noexcept { return Bends{*bends}.draw(row, node, use); }
+
+packed_float3 field_branch_turned(const field_branch_bends* _Nonnull const bends, const packed_float3 heading, const float turn, const float around) noexcept {
+    return packed(Bends{*bends}.turned(placed(heading), double{turn}, double{around}));
 }
 
 size_t field_branches_bend(const field_branch_station* _Nullable const stations,

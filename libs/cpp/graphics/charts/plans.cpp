@@ -61,7 +61,7 @@ auto planned(const chart_scaled_drawing& drawing, const scheduling_request& requ
                 .records = {Record{scaled}, Record{scheduling::listed(drawing.knots, drawing.knot_count)}}
             };
             reads.handles.resize(needs_ranks ? 1U : 0U, {.record = 0U, .offset = offsetof(chart_scaled, ranks), .texture = table});
-            plan.run({.function = "chart_scaled_colors", .weight = taps}, as_role(chart_scaled_role_picture, any), reads);
+            plan.output({.function = "chart_scaled_colors", .weight = taps}, as_role(chart_scaled_role_picture, any), reads);
             return plan;
         });
 }
@@ -77,10 +77,10 @@ auto planned(const chart_bins_drawing& drawing, const scheduling_request& reques
             const Record settings{drawing.binning};
             const auto held = as_role(chart_bins_role_bins, scheduling::buffer(chart_bins_size(drawing.binning), true));
             const auto bins = plan.run({.function = "chart_bins_add", .grid = {drawing.rows, 1U, 1U}, .cut = scheduling_axis_flags_x}, held, {.records = {settings}});
-            plan.run({.function = "chart_bins_measured"},
+            plan.output({.function = "chart_bins_measured"},
                 as_role(chart_bins_role_picture, plane(scheduling_format_rgba32_float, columns, rows)),
                 {.resources = {bins}, .records = {settings, Record{drawing.crowding}}});
-            plan.run({.function = "chart_bins_mixed"},
+            plan.output({.function = "chart_bins_mixed"},
                 as_role(chart_bins_role_tints, plane(scheduling_format_rgba16_float, columns, rows)),
                 {.resources = {bins}, .records = {settings, Record{drawing.colors}, Record{scheduling::listed(drawing.knots, drawing.knot_count)}}});
             return plan;
@@ -104,7 +104,7 @@ auto planned(const chart_series_drawing& drawing, const scheduling_request& requ
             rows(chart_series_role_counts, 1U, sizeof(scheduling_pass::grid)),
             rows(chart_series_role_runs, chart_series_runs(drawing.buckets), sizeof(vector_ribbon))
         };
-        plan.run({.function = "chart_series_lines", .grid = {drawing.count, 1U, 1U}, .unit = scheduling_unit_simdgroups},
+        plan.output({.function = "chart_series_lines", .grid = {drawing.count, 1U, 1U}, .unit = scheduling_unit_simdgroups},
             lines,
             {.resources = {buckets}, .records = {Record{drawing.frame}, Record{drawing.buckets}, Record{scheduling::listed(drawing.lines, drawing.count)}}});
         return plan;
@@ -132,10 +132,10 @@ auto planned(const chart_flow_drawing& drawing, const scheduling_request& reques
                 return made.run({.function = "chart_flow_noise"}, as_role(chart_flow_role_noise, tile), {.records = {Record{seed}}});
             });
             const auto field = plan.run({.function = "chart_flow_field"}, plane(scheduling_format_rgba16_float, drawing.width, drawing.height), {.resources = {vectors}, .records = {settings}});
-            plan.run({.function = "chart_flow_streaks", .cut = scheduling_axis_flags_all, .weight = static_cast<float>(4U * flow.steps)},
+            plan.output({.function = "chart_flow_streaks", .cut = scheduling_axis_flags_all, .weight = static_cast<float>(4U * flow.steps)},
                 as_role(chart_flow_role_streaks, plane(scheduling_format_rgba32_float, request.width, request.height)),
                 {.resources = {field, noise}, .records = {settings}});
-            plan.run({.function = "chart_flow_arrows", .grid = {flow.columns, rows, 1U}},
+            plan.output({.function = "chart_flow_arrows", .grid = {flow.columns, rows, 1U}},
                 as_role(chart_flow_role_arrows, scheduling::buffer(std::uint64_t{flow.columns} * rows * sizeof(chart_arrow))),
                 {.resources = {vectors}, .records = {settings}});
             return plan;

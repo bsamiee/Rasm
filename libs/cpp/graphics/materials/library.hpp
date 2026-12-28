@@ -123,6 +123,8 @@ auto pictured(std::vector<Node> nodes) -> std::vector<Node>;
 
 auto shows(const Library& library, const Node& node) -> std::expected<void, scheduling::Failure>;
 
+auto uploaded(id<MTLDevice> device, const Record_bytes& record) -> std::expected<id<MTLBuffer>, scheduling::Failure>;
+
 auto kernels_of(const Library& library, std::span<const Node> nodes) -> std::vector<scheduling::Kernel>;
 
 struct Program {

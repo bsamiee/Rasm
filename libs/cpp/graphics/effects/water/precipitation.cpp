@@ -93,7 +93,7 @@ auto population_of(const effect_precipitation_scene& scene, const Drops& drops, 
     const auto& weather = scene.weather;
     const auto start = weather.nearest * std::exp2(static_cast<float>(doubling));
     const auto pitch = start / static_cast<float>(weather.sheets);
-    const auto& stands = std::span{scene.view.camera.view_to_world.rows}[3];
+    const auto& stands = scene.view.camera.view_to_world.rows[3];
     const std::array eye{double{stands.x}, double{stands.y}, double{stands.z}};
     const auto wind = shading_weather_wind_at(weather.wind, stands.y + drops.speed * drops.speed / gravity);
     const auto fallen = std::max(drops.speed - wind.y, slowest);
@@ -198,7 +198,7 @@ auto frame_of(const effect_precipitation_scene& scene, const scheduling_request&
 
 auto drawable(const effect_precipitation_scene& scene) -> std::expected<void, scheduling_refusal> {
     const auto& weather = scene.weather;
-    constexpr double least = std::numeric_limits<float>::min();
+    constexpr auto least = std::numeric_limits<float>::min();
     return within("weather.nearest", weather.nearest, least, unbounded)
         .and_then([&] { return within("weather.farthest", weather.farthest, weather.nearest, std::ldexp(double{weather.nearest}, effect_precipitation_most_doublings)); })
         .and_then([&] { return within("weather.sheets", weather.sheets, 1.0, effect_precipitation_most_sheets); })
@@ -255,7 +255,7 @@ auto planned(const effect_precipitation_scene& scene, const scheduling_request& 
                                       {.resources = {seen}, .records = {Record{frame}, Record{coarse}}, .handles = handles})
                                 : std::vector{Resource::none, Resource::none};
         const auto gusts = gusts_over(plan, scene, frame, request);
-        plan.run({.function = "effect_precipitation_drawn", .weight = static_cast<float>(populations.size() * scene.weather.sheets + 1UZ)},
+        plan.output({.function = "effect_precipitation_drawn", .weight = static_cast<float>(populations.size() * scene.weather.sheets + 1UZ)},
             as_role(effect_precipitation_role_picture, plane(scheduling_format_any, request.width, request.height)),
             {.resources = {picture, supplied(effect_precipitation_role_depth), supplied(effect_precipitation_role_cover), supplied(effect_precipitation_role_shelter), seen, sent[0], sent[1], gusts},
                 .records = {Record{frame}, Record{populations}, Record{listed(scene.lamps, scene.lamp_count)}},

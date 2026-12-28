@@ -26,7 +26,10 @@ typedef enum vector_ribbon_constant : uint32_t {
     vector_ribbon_constant_gathers MEANING("Each line gathers its ink in a second color attachment and is laid once, so it keeps one tone where it crosses itself. Without it the pipeline blends "
                                            "premultiplied color over the target"),
     vector_ribbon_constant_identified MEANING("The third color attachment receives the identity of the line on top"),
-    vector_ribbon_constant_inked MEANING("Lines are laid by their medium on the page. Without it they are even")
+    vector_ribbon_constant_inked MEANING("Lines are laid by their medium on the page. Without it they are even"),
+    vector_ribbon_constant_moves MEANING(
+        "Lines are drawn as a picture of motion in place of color, without gathering or blending: the unit way each was drawn, right and down, then coverage times pressure. A "
+        "motion_field reads it with confident at 1, and its across and down say how many pixels a stroke pushes. The surer stroke stays on top")
 } vector_ribbon_constant;
 
 enum : uint32_t { vector_ribbon_group_pieces = 64U, vector_ribbon_group_limit = 1024U };

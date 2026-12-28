@@ -3,4 +3,4 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-MATERIAL_STAGE(material_granite);
+MATERIAL_STAGE(material_granite, &material_granite::slabs, &material_granite::layering, &material_granite::foliation);

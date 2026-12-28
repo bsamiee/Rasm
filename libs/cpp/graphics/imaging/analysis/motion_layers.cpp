@@ -27,7 +27,7 @@ auto planned(const imaging_motion_stack& stack, const scheduling_request& reques
     return within("count", stack.count, 1U, imaging_motion_layer_limit).transform([&] {
         Plan plan{request, imaging_motion_role_joined};
         const auto motion = any_size(plane(scheduling_format_any, request.width, request.height));
-        plan.run({.function = "imaging_motion_layers", .weight = static_cast<float>(stack.count)},
+        plan.output({.function = "imaging_motion_layers", .weight = static_cast<float>(stack.count)},
             as_role(imaging_motion_role_joined, plane(scheduling_format_rgba32_float, request.width, request.height)),
             {.resources = std::views::indices(stack.count) | std::views::transform([&](std::uint32_t layer) {
                  return plan.required(imaging_motion_role_layer + layer, motion);

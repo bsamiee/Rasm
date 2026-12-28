@@ -18,6 +18,8 @@
 constant bool gathers [[function_constant(vector_ribbon_constant_gathers)]];
 constant bool identified [[function_constant(vector_ribbon_constant_identified)]];
 constant bool inked [[function_constant(vector_ribbon_constant_inked)]];
+constant bool moves [[function_constant(vector_ribbon_constant_moves)]];
+constant bool reads = gathers || moves;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -364,7 +366,7 @@ struct Ribbon_line {
 }
 
 [[fragment]] auto vector_ribbon_fragment(const Ribbon_fragment input [[stage_in]],
-    const float4 color [[color(0), function_constant(gathers)]],
+    const float4 color [[color(0), function_constant(reads)]],
     const half mark [[color(1), function_constant(gathers)]],
     const uint identity [[color(2), function_constant(identified)]],
     const device vector_ribbon* const ribbons [[buffer(vector_ribbon_slot_ribbons)]],
@@ -392,7 +394,7 @@ struct Ribbon_line {
             const vector_medium medium = media[number];
             return medium.hidden(medium.laid(sheet, line.pen(sheet, medium.speed), line.flat(sheet, pixel), ribbon.path, heights));
         };
-        return inked && !halo && covered > 0.0F ? covered * hidden() : covered;
+        return float4(line.heading, line.pressure, inked && !halo && covered > 0.0F ? covered * hidden() : covered);
     };
     const auto shown = [&](const float share) { return paint != vector_none ? premultiply(float4(paints[paint].tint), share) : float4(0.0F); };
     const auto answered = [&](const float share) { return !halo && share >= 0.5F ? ribbon.identity : named; };
@@ -401,10 +403,15 @@ struct Ribbon_line {
         const float share = float(mark);
         return Ribbon_ink{paint != vector_none ? source_over(color, shown(share)) : color * (1.0F - share), 0.0H, answered(share)};
     };
-    const auto gathered = [&] { return Ribbon_ink{color, metal::max(mark, half(laid())), named}; };
+    const auto gathered = [&] { return Ribbon_ink{color, metal::max(mark, half(laid().w)), named}; };
     const auto direct = [&] {
-        const float share = owned ? laid() : 0.0F;
+        const float share = owned ? laid().w : 0.0F;
         return Ribbon_ink{shown(share), 0.0H, answered(share)};
     };
-    return !gathers ? direct() : (piece.flags & ribbon_resolves) != 0U ? resolved() : gathered();
+    const auto pushed = [&] {
+        const float4 way = owned && !halo ? laid() : float4(0.0F);
+        const float sure = way.z * way.w;
+        return Ribbon_ink{sure > color.z ? float4(way.xy, sure, 0.0F) : color, 0.0H, answered(way.w)};
+    };
+    return moves ? pushed() : !gathers ? direct() : (piece.flags & ribbon_resolves) != 0U ? resolved() : gathered();
 }

@@ -149,7 +149,7 @@ inline auto material_wafer::etched(const Surface_location at, const uint cell) c
             block,
             [&](const uint) { return material_crystal_phase{.habit = crystal, .population = {.share = 1.0F}}; },
             at,
-            Crystal_setting{float3(0.0F, 0.0F, 1.0F), 0.0F},
+            Crystal_setting{float3(0.0F, 0.0F, 1.0F)},
             texture,
             [&](const float before, const Crystallite grain, const Dual<2> cover) { return metal::mix(before, share(grain), cover.value); });
     };

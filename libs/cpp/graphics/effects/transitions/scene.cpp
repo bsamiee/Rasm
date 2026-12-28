@@ -117,7 +117,7 @@ auto planned(const effect_transition& transition, const scheduling_request& requ
             }) | std::ranges::to<std::vector>(),
             .records = drawn.records
         };
-        plan.run({.function = "effect_transition_arrival"},
+        plan.output({.function = "effect_transition_arrival"},
             as_role(effect_transition_role_arrival, plane(scheduling_format_rgba32_float, request.width, request.height)),
             {.resources = reads.resources, .records = {Record{transition.scene}}});
         const auto grouped = [&] {
@@ -129,7 +129,7 @@ auto planned(const effect_transition& transition, const scheduling_request& requ
         auto pass = transition.geometry == effect_transition_geometry_prisms ? grouped() : scheduling_pass{};
         pass.function = drawn.function;
         pass.weight = drawn.weight;
-        plan.run(pass, picture, reads);
+        plan.output(pass, picture, reads);
         return plan;
     });
 }

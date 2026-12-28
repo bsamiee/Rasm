@@ -49,7 +49,8 @@ typedef struct material_plaster_coat {
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Mean thickness, a coat showing what lies under it wherever its relief dips lower, 0 for no coat") USUAL(0.0003F, 0.05F);
     float leveling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the joints and hollows behind it that the coat fills, from following the wall at 0 to ruled flat over them at 1")
         USUAL(0.3F, 1.0F);
-    float struck PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Depth below the highest lump of the plane the tool passes at, 0 for a coat left as thrown") USUAL(0.0F, 0.012F);
+    float struck PARAMETER(parameter_unit_one, 0.0F, 2.0F, "How far the tool knocks its lumps and sand down, from a coat left as thrown at 0 over one struck to its binder at 1 to a flat one at 2")
+        USUAL(0.0F, 1.6F);
     float tear PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Distance the tool runs off its path when grit catches under it") USUAL(0.0F, 0.004F);
     float variety PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of tone between the batches of one day and the next, where the tool states how far a day reached")
         USUAL(0.0F, 0.08F);
@@ -92,15 +93,15 @@ struct Plaster_sample {
 [[gnu::always_inline]] inline auto material_plaster_coat::worked(const Surface_state ground, const Surface_location stock, const Dual<2> filled) const -> Plaster_face {
     enum Stream : uint { catching = 3U, waving = 5U, batches = 6U };
 
-    const Surface_state thrown = mix.formed(unformed(stock).with<&Surface_state::coat>(filled), {.lost = max(ground.surroundings.worn, 0.0F)});
-    const float peak = mix.crest();
+    const Surface_state thrown = mix.formed(unformed(stock).with<&Surface_state::coat>(filled), {.lost = max(ground.surroundings.worn, 0.0F)}).raised(mix.exposure.recess);
+    const float peak = mix.crest() + mix.exposure.recess;
     const auto dragged = [&] {
         const float grain = metal::max(mix.matrix.pitch, mix.aggregate.packing.grading.coarsest());
         return rough(lay_axes(tool.direction, tool.pass[0] / grain) * stock, float3(grain), mix.matrix.hurst, branch(mix.matrix.seed, catching)) * saturate(thrown.height / peak) * tear;
     };
     const Application_sample hand = tool.laid(stock, 0.0F, tear * peak > 0.0F ? dragged() : Dual<2>(), ground.period, Application_ground::under(ground));
     const Dual<2> ridden = hand.rise + waves(stock, branch(mix.matrix.seed, waving));
-    const float level = peak - struck;
+    const float level = peak * (1.0F - struck);
     const Dual<2> plane = ridden + level;
     const Planed_relief cut = Worked_relief{.height = thrown.height}.planed(1.0F, -plane);
     const Dual<2> contact = struck > 0.0F ? positive_share(cut.above) : Dual<2>(1.0F);
@@ -108,12 +109,9 @@ struct Plaster_sample {
     const Dual<2> deposit = hand.load * thickness + (struck > 0.0F ? cut.height - metal::min(level, 0.0F) : thrown.height + ridden);
     const float batch = variety > 0.0F && hand.day != 0U ? lognormal(variety, normal_quantile(unit_draws(hand.day, batches).x)) : 1.0F;
     const auto paste = recolored(thrown.surface, thrown.surface.base.rgb * (batch * (1.0F + (hand.tone - 1.0F) * contact.value)), closed.value);
-    const auto set = thrown.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::pores, &Surface_state::pore_depth, &Surface_state::hardness>(paste,
-        deposit,
-        deposit,
-        thrown.pores * (1.0F - closed),
-        struck > 0.0F ? positive_part(plane - thrown.height) : Dual<2>(),
-        thrown.hardness + (1.0F - thrown.hardness) * thrown.hardness * closed);
+    const auto set = thrown.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(paste, deposit, deposit)
+                         .with<&Surface_state::pores, &Surface_state::hardness>(thrown.pores * (1.0F - closed), thrown.hardness + (1.0F - thrown.hardness) * thrown.hardness * closed)
+                         .with<&Surface_state::pore_depth>(struck > 0.0F ? positive_part(plane - thrown.height) : Dual<2>());
     return {set, hand.cover};
 }
 
@@ -191,39 +189,15 @@ struct Plaster_sample {
             return recolored(shown.surface, kubelka_munk_reflectance(turned * kubelka_munk_ratio(color), turned, ground.surface.base.rgb));
         };
         const auto covering = [&] {
-            const Surface_state coat = ground.with<&Surface_state::surface,
-                &Surface_state::height,
-                &Surface_state::coat,
-                &Surface_state::edge,
-                &Surface_state::pores,
-                &Surface_state::pore_depth,
-                &Surface_state::moisture,
-                &Surface_state::deposit,
-                &Surface_state::wear,
-                &Surface_state::hardness,
-                &Surface_state::body_hardness,
-                &Surface_state::constituent,
-                &Surface_state::constituent_edge,
-                &Surface_state::constituent_breadth,
-                &Surface_state::constituent_cleavage,
-                &Surface_state::pieces,
-                &Surface_state::age>(metal::all(path > 0.0F) ? veiled() : shown.surface,
-                ground.coat + depth,
-                ground.coat + depth,
-                metal::isfinite(loss.inside.value) ? -loss.inside : Dual<2>(material_texel_unformed().edge_distance),
-                shown.pores,
-                shown.pore_depth,
-                max(ground.moisture.field(), shown.moisture.field()),
-                0.0F,
-                metal::saturate(safe_div(dry.value - depth.value, dry.value)),
-                shown.hardness,
-                shown.body_hardness,
-                shown.constituent,
-                shown.constituent_edge,
-                shown.constituent_breadth,
-                shown.constituent_cleavage,
-                checked ? parted_by(checks, ground.pieces, crack) : ground.pieces,
-                mending ? mended : ground.age);
+            const Dual<2> edge = metal::isfinite(loss.inside.value) ? -loss.inside : Dual<2>(material_texel_unformed().edge_distance);
+            const Surface_state coat =
+                ground.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(metal::all(path > 0.0F) ? veiled() : shown.surface, ground.coat + depth, ground.coat + depth)
+                    .with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::moisture>(shown.pores, shown.pore_depth, max(ground.moisture.field(), shown.moisture.field()))
+                    .with<&Surface_state::hardness, &Surface_state::body_hardness, &Surface_state::constituent>(shown.hardness, shown.body_hardness, shown.constituent)
+                    .with<&Surface_state::constituent_edge, &Surface_state::constituent_breadth, &Surface_state::constituent_cleavage>(
+                        shown.constituent_edge, shown.constituent_breadth, shown.constituent_cleavage)
+                    .with<&Surface_state::edge, &Surface_state::deposit, &Surface_state::wear>(edge, 0.0F, metal::saturate(safe_div(dry.value - depth.value, dry.value)))
+                    .with<&Surface_state::pieces, &Surface_state::age>(checked ? parted_by(checks, ground.pieces, crack) : ground.pieces, mending ? mended : ground.age);
             return area.value < 1.0F ? covered(ground, coat, area, 1.0F) : coat;
         };
         const Surface_state bare = loss.share.value > 0.5F ? ground.with<&Surface_state::age>(metal::min(ground.age, loss.since)) : ground;

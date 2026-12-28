@@ -255,7 +255,9 @@ TEST_CASE("a fold draws the sheet in by the length its slopes take up", "[foldin
 TEST_CASE("a fold pressed through a folded sheet turns from mountain to valley, and one drawn on it or zigzagging keeps its side", "[folding]") {
     const auto [crossing, side] = GENERATE(table<std::uint32_t, float>({{0U, 1.0F}, {1U, -1.0F}, {2U, 1.0F}}));
     CAPTURE(crossing);
-    const std::array folds{functions::Crease{.from = {0.0F, 0.0F}, .to = {0.0F, 1.0F}, .crossing = 2U}, functions::Crease{.from = {0.0F, 0.0F}, .to = {1.0F, 0.0F}, .angle = 0.4F, .crossing = crossing}};
+    const std::array folds{
+        functions::Crease{.from = {0.0F, 0.0F}, .to = {0.0F, 1.0F}, .crossing = 2U}, functions::Crease{.from = {0.0F, 0.0F}, .to = {1.0F, 0.0F}, .angle = 0.4F, .crossing = crossing}
+    };
     const float near = functions::folded(folds, 0.01F, {0.05F, 0.0F}, 1.0e-5F).height;
     CHECK(near > 1.0e-3F);
     CHECK_THAT(functions::folded(folds, 0.01F, {-0.05F, 0.0F}, 1.0e-5F).height, Catch::Matchers::WithinRel(side * near, 0.01F));

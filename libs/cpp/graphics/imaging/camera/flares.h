@@ -140,9 +140,9 @@ typedef struct imaging_shafts {
 
 static_assert(sizeof(Anchor_parameters) == 164U && alignof(Anchor_parameters) == 4U && sizeof(imaging_lamp) == 184U && alignof(imaging_lamp) == 4U);
 static_assert(sizeof(imaging_flare_answer) == 40U && sizeof(imaging_flare_ramp) == 12U && sizeof(imaging_flare_element) == 144U && alignof(imaging_flare_element) == 4U);
-static_assert(sizeof(imaging_flare) == 316U && alignof(imaging_flare) == 4U && sizeof(imaging_ghost_copies) == 28U && sizeof(imaging_shafts) == 220U && alignof(imaging_shafts) == 4U);
+static_assert(sizeof(imaging_flare) == 328U && alignof(imaging_flare) == 4U && sizeof(imaging_ghost_copies) == 28U && sizeof(imaging_shafts) == 220U && alignof(imaging_shafts) == 4U);
 static_assert(__builtin_offsetof(Anchor_parameters, target) == 136U && __builtin_offsetof(Anchor_parameters, projected) == 160U);
-static_assert(__builtin_offsetof(imaging_flare, dust) == 180U && __builtin_offsetof(imaging_flare, reflected) == 308U);
+static_assert(__builtin_offsetof(imaging_flare, dust) == 192U && __builtin_offsetof(imaging_flare, reflected) == 320U);
 static_assert(__builtin_offsetof(imaging_flare_element, first) == 32U && __builtin_offsetof(imaging_flare_element, answer) == 104U);
 static_assert(__builtin_offsetof(imaging_shafts, reach) == 184U && __builtin_offsetof(imaging_shafts, seed) == 208U);
 
@@ -283,7 +283,7 @@ static inline auto flare_star(const thread Flare_view& view, const thread imagin
         const bool stated = element.spikes > 0U;
         const float blades = float(metal::max(3, iris.blades));
         const float repeats = stated ? 0.5F * float(element.spikes) : iris.blades % 2 == 0 ? 0.5F * blades : blades;
-        const float bent = stated ? 0.0F : repeats * metal::asin(metal::saturate(iris.roundness) * metal::sinpi(1.0F / blades));
+        const float bent = stated ? 0.0F : repeats * metal::asin(metal::saturate(metal::abs(iris.roundness)) * metal::sinpi(1.0F / blades));
         const float slit = repeats * (metal::min(safe_div(view.radius, distance, M_PI_F), M_PI_F) + 0.5F * seen);
         const float width = slit + metal::tan(metal::min(bent, M_PI_2_F * (1.0F - 0x1p-12F)));
         const float across = repeats * (metal::precise::atan2(heading.y, heading.x) - turn - (stated ? 0.0F : iris.rotation + M_PI_F / blades));

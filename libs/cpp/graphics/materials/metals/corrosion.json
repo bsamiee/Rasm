@@ -1,12 +1,13 @@
 {
-    "material_climate": {
-        "indoor": { "temperature": 293.0, "humidity": 0.45, "sulfur": 1.0, "chloride": 0.5 },
-        "sheltered": { "temperature": 284.0, "humidity": 0.76, "sulfur": 10.0, "chloride": 4.0 },
-        "rural": { "temperature": 283.0, "humidity": 0.77, "sulfur": 2.0, "chloride": 3.0, "rain": 0.7 },
-        "urban": { "temperature": 284.0, "humidity": 0.76, "sulfur": 15.0, "chloride": 5.0, "rain": 0.65 },
-        "industrial": { "temperature": 283.0, "humidity": 0.78, "sulfur": 90.0, "chloride": 10.0, "rain": 0.7 },
-        "marine": { "temperature": 288.0, "humidity": 0.8, "sulfur": 5.0, "chloride": 300.0, "rain": 0.9 },
-        "tropical_marine": { "temperature": 300.0, "humidity": 0.85, "sulfur": 5.0, "chloride": 700.0, "rain": 1.8 }
+    "shading_climate": {
+        "of_its_place": {
+            "temperature": { "field": { "stage": "material_setting", "base": "temperature" } },
+            "humidity": { "field": { "stage": "material_setting", "base": "humidity" } },
+            "rain": { "field": { "stage": "material_setting", "base": "rain" } },
+            "sulfur": { "field": { "stage": "material_setting", "base": "sulfur" } },
+            "sulfide": { "field": { "stage": "material_setting", "base": "sulfide" } },
+            "chloride": { "field": { "stage": "material_setting", "base": "chloride" } }
+        }
     },
     "material_corrodibility": {
         "steel": {

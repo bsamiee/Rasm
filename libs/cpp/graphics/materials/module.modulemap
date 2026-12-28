@@ -25,7 +25,6 @@ module MaterialsLayout {
     exclude header "interface_digest.h"
     exclude header "layouts/unit_tally.hpp"
     exclude header "library.hpp"
-    exclude header "lists.hpp"
     exclude header "records.hpp"
     exclude header "sampling/pages.hpp"
     exclude header "sampling/relief.hpp"

@@ -54,9 +54,9 @@ struct Marks {
 struct Crease {
     std::array<float, 2> from;
     std::array<float, 2> to;
-    float angle;
-    float taper;
-    std::uint32_t crossing;
+    float angle = 0.0F;
+    float taper = 0.0F;
+    std::uint32_t crossing = 0U;
 };
 
 struct Folded_sheet {

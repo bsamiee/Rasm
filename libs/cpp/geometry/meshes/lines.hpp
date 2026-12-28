@@ -5,7 +5,7 @@
 #include <Eigen/Core>
 #include <array>
 #include <cstdint>
-#include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -26,6 +26,7 @@ struct Nearest {
     std::uint32_t segment;
     float share;
     float distance;
+    float outside;
 };
 
 }
@@ -40,14 +41,8 @@ struct mesh_lines {
     mesh_lines(mesh_lines&&) = delete;
     auto operator=(mesh_lines&&) -> mesh_lines& = delete;
 
+    auto from(std::uint32_t segment, const Eigen::Vector3f& point) const -> geometry::meshes::Nearest;
+    auto near(const Eigen::Vector3f& point, float reach, const std::function<float(const geometry::meshes::Nearest&, float)>& visit) const -> void;
     auto nearest(const Eigen::Vector3f& point, const Eigen::Vector3f& facing, float reach) const -> std::optional<geometry::meshes::Nearest>;
     auto place(const geometry::meshes::Nearest& found) const -> Eigen::Vector3f;
 };
-
-namespace geometry::meshes {
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto edges_found(const Shape& shape, mesh_edge_kind kind, float crease) -> std::vector<Piece>;
-
-}

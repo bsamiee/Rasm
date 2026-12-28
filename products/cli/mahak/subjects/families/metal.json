@@ -81,7 +81,7 @@
         "title": "Chainmail 004_ambientCG",
         "width": 0.081,
         "formed": [
-            { "stage": "material_mail", "base": "riveted" },
+            { "stage": "material_mail", "base": "flat_riveted" },
             { "stage": "material_alloy", "base": "chromium" },
             { "stage": "material_metal_finish", "base": "buff", "waves": ["sheet", "buffed"], "roughness": 0.13, "mottle": 0.9, "mottle_size": 0.05, "haze": 0.15, "haze_spread": 0.3, "seed": 270, "name": "buff" },
             { "stage": "material_metal_finish", "base": "handling", "seed": 271, "name": "handling" },
