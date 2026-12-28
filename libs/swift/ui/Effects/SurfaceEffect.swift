@@ -329,10 +329,11 @@ extension EffectChain: ComputeEffect, MaskedEffect {
 
 extension PassGraph {
     public mutating func encode(_ effect: some ComputeEffect, _ textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) {
-        switch (effect.isEnabled(context: frame.context, budget: frame.budget), textures.mask == nil || effect is any MaskedEffect) {
-        case (false, _): try transferEffect(textures.unmasked.content(), into: textures.destination, context: frame.context)
-        case (true, true): try effect.encode(textures, in: frame, into: &self)
-        case (true, false): try Limited(base: effect, limit: EffectLimit()).encode(textures, in: frame, into: &self)
+        switch (effect.isEnabled(context: frame.context, budget: frame.budget), textures.source, textures.mask == nil || effect is any MaskedEffect) {
+        case (false, let source?, _): try transferEffect(source, into: textures.destination, context: frame.context)
+        case (false, nil, _): try renderPass(descriptor: .color(textures.destination, load: .clear), label: "Effects.Clear") { _ in }
+        case (true, _, true): try effect.encode(textures, in: frame, into: &self)
+        case (true, _, false): try Limited(base: effect, limit: EffectLimit()).encode(textures, in: frame, into: &self)
         }
     }
 }

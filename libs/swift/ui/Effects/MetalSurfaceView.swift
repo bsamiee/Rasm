@@ -53,7 +53,7 @@ private struct SurfaceHostState: Sendable {
     }
 
     private enum PresentationEvent: Sendable {
-        case presented(layer: UInt64, timestamp: CFTimeInterval, drawableID: Int, state: State, attempt: SurfaceAttempt, lead: SurfaceFrame?)
+        case presented(layer: UInt64, timestamp: CFTimeInterval, drawableID: Int, frame: @Sendable (TimeInterval?) -> SurfacePresentation<State>, attempt: SurfaceAttempt, lead: SurfaceFrame?)
         case cleared(layer: UInt64)
         case statusChanged(runner: UUID)
     }
@@ -77,13 +77,14 @@ private struct SurfaceHostState: Sendable {
     private var presentationGeneration: UInt64 = 0
     private var retention = SurfaceRetention()
     private var hiddenWait: Task<Void, Never>?
-    private var lastPresentation: (order: (CFTimeInterval, Int), state: State)?
+    private var lastPresentation: (CFTimeInterval, Int)?
     private var presentationContinuation: AsyncStream<PresentationEvent>.Continuation?
     private var presentationTask: Task<Void, Never>?
     private var statusContinuation: AsyncStream<MetalSurfaceStatus>.Continuation?
     private var statusTask: Task<Void, Never>?
     var isInView = true
-    var onPresentation: (@MainActor @Sendable (State?) -> Void)?
+    var heldTime: Double? { didSet { heldTime == oldValue ? () : syncScheduling(invalidatingDemand: true) } }
+    var onPresentation: (@MainActor @Sendable (SurfacePresentation<State>?) -> Void)?
     var onStatusChange: (@MainActor @Sendable (MetalSurfaceStatus) -> Void)?
     public private(set) var metalLayer: CAMetalLayer?
     public private(set) var computeSession: ComputeEffectSession?
@@ -612,7 +613,7 @@ private struct SurfaceHostState: Sendable {
         let snapshot = SurfaceSnapshot(
             content: content, context: drawableContext, budget: budget, renderActivity: renderActivity, configuration: shownConfiguration, visibleExtent: canSubmit ? hostState.drawableSize : nil,
             drawnExtent: hostState.drawnSize, prepared: prepared, nominalInterval: nominalFrameInterval, willPresent: { [weak self, lead] isLatest in self?.show(lead, isLatest: isLatest) },
-            observePresentation: presentationObserver())
+            heldTime: heldTime, observePresentation: presentationObserver())
         let playback = playback
         switch (runner, metalLayer, frameRing) {
         case (let active?, _, _):
@@ -664,13 +665,13 @@ private struct SurfaceHostState: Sendable {
 
     // --- [PRESENTATION]
 
-    private func presentationObserver() -> (@Sendable (State, any CAMetalDrawable, SurfaceAttempt) -> Void)? {
+    private func presentationObserver() -> (@Sendable (any CAMetalDrawable, SurfaceAttempt, @escaping @Sendable (TimeInterval?) -> SurfacePresentation<State>) -> Void)? {
         let layer = presentationGeneration
         switch presentationContinuation {
         case let continuation? where cadence != .display || onPresentation != nil || lead != nil:
-            return { @Sendable [lead] state, drawable, attempt in
+            return { @Sendable [lead] drawable, attempt, frame in
                 drawable.addPresentedHandler { presented in
-                    continuation.yield(.presented(layer: layer, timestamp: presented.presentedTime, drawableID: presented.drawableID, state: state, attempt: attempt, lead: lead))
+                    continuation.yield(.presented(layer: layer, timestamp: presented.presentedTime, drawableID: presented.drawableID, frame: frame, attempt: attempt, lead: lead))
                 }
             }
         default: return nil
@@ -683,18 +684,17 @@ private struct SurfaceHostState: Sendable {
             (runner?.renderer.isRecovering == true ? nil : replaceLostRing)?()
             publishStatus()
         case .cleared(let origin) where origin == presentationGeneration && lastPresentation == nil: onPresentation?(nil)
-        case .presented(let origin, let timestamp, let drawableID, let state, let attempt, let drawn) where origin == presentationGeneration:
+        case .presented(let origin, let timestamp, let drawableID, let frame, let attempt, let drawn) where origin == presentationGeneration:
             let order = (timestamp, drawableID)
+            onPresentation?(frame(timestamp > 0 && timestamp.isFinite ? timestamp : nil))
             switch timestamp {
             case 0:
                 let request = requests.retry(attempt)
                 let demand = runner?.renderer.retry(attempt) == true
                 request || demand ? syncScheduling() : show(nil, isLatest: runner?.renderer.isLatest(attempt) == true)
-            case let time where time > 0 && time.isFinite && lastPresentation.map({ $0.order < order }) != false:
-                let previous = lastPresentation?.state
-                lastPresentation = (order, state)
+            case let time where time > 0 && time.isFinite && lastPresentation.map({ last in last < order }) != false:
+                lastPresentation = order
                 show(drawn, isLatest: runner?.renderer.isLatest(attempt) == true)
-                (state == previous ? nil : onPresentation)?(state)
             default: ()
             }
         default: ()

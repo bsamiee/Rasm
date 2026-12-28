@@ -24,22 +24,22 @@ struct SurfaceRenderClock: Sendable {
     }
 
     func advancing(
-        presentation: CFTimeInterval, deadline: CFTimeInterval?, context: EffectContext, configuration: MetalSurfaceConfiguration, budget: EffectBudget, nominalInterval: TimeInterval? = nil
+        presentation: CFTimeInterval, deadline: CFTimeInterval?, context: EffectContext, configuration: MetalSurfaceConfiguration, budget: EffectBudget, nominalInterval: TimeInterval? = nil,
+        held: Double? = nil
     ) -> (clock: Self, context: EffectContext) {
-        let raw = budget.isPaused ? 0 : previousPresentation.map { max(0, presentation - $0) } ?? 0
-        let step = configuration.maximumFrameDelta.flatMap { cap in cap.isFinite && cap > 0 ? min(raw, cap) : nil } ?? raw
+        let step = budget.isPaused ? 0 : previousPresentation.map { max(0, presentation - $0) } ?? 0
         var clock = self
         clock.elapsed += step
         clock.previousPresentation = budget.isPaused ? nil : presentation
         clock.lastSubmission = presentation
         let timing = EffectContext.FrameTiming(presentationTimestamp: presentation, submissionDeadline: deadline, elapsed: step, nominalInterval: nominalInterval)
-        return (clock, context.withTime(clock.elapsed, destination: configuration.attachmentColorSpace, frameTiming: timing))
+        return (clock, context.withTime(held ?? clock.elapsed, destination: configuration.attachmentColorSpace, frameTiming: timing))
     }
 
     func advancing(
-        to tick: SurfaceTick, context: EffectContext, configuration: MetalSurfaceConfiguration, budget: EffectBudget, nominalInterval: TimeInterval? = nil
+        to tick: SurfaceTick, context: EffectContext, configuration: MetalSurfaceConfiguration, budget: EffectBudget, nominalInterval: TimeInterval? = nil, held: Double? = nil
     ) -> (clock: Self, context: EffectContext) {
-        advancing(presentation: tick.presentation, deadline: tick.deadline, context: context, configuration: configuration, budget: budget, nominalInterval: nominalInterval)
+        advancing(presentation: tick.presentation, deadline: tick.deadline, context: context, configuration: configuration, budget: budget, nominalInterval: nominalInterval, held: held)
     }
 }
 

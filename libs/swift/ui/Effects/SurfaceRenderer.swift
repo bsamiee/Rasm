@@ -19,7 +19,8 @@ struct SurfaceSnapshot<State: Equatable & Sendable>: Sendable {
     let prepared: Renderer?
     let nominalInterval: TimeInterval?
     let willPresent: @MainActor @Sendable (_ isLatest: Bool) -> Void
-    let observePresentation: (@Sendable (State, any CAMetalDrawable, SurfaceAttempt) -> Void)?
+    let heldTime: Double?
+    let observePresentation: (@Sendable (any CAMetalDrawable, SurfaceAttempt, @escaping @Sendable (TimeInterval?) -> SurfacePresentation<State>) -> Void)?
 
     var isActive: Bool { visibleExtent != nil && !renderActivity.isPaused && budget.permitsShaders && content.cadence != .request(nil) }
     var isContinuous: Bool { content.cadence.resolved(in: budget) == .display }
@@ -152,7 +153,8 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
             let attempt = starts ? current.schedule.begin(content: requests.content, at: CACurrentMediaTime()) : nil
             link.isPaused = !hasRoom || (attempt != nil && !active.isContinuous)
             return attempt.map { attempt in
-                let (clock, context) = current.clock.advancing(to: tick, context: active.context, configuration: active.configuration, budget: active.budget, nominalInterval: active.nominalInterval)
+                let (clock, context) = current.clock.advancing(
+                    to: tick, context: active.context, configuration: active.configuration, budget: active.budget, nominalInterval: active.nominalInterval, held: active.heldTime)
                 return Draft(tick: tick, snapshot: active, clock: clock, context: context, attempt: attempt)
             }
         }
@@ -237,7 +239,10 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
                 }
             }
             accepted.map { claimed in
-                active.observePresentation?(active.content.state, draft.tick.drawable, claimed)
+                let (time, target) = (draft.context.time, draft.tick.presentation)
+                active.observePresentation?(draft.tick.drawable, claimed) { presented in
+                    SurfacePresentation(state: active.content.state, time: time, target: target, presented: presented, gpu: attempt.gpuDuration)
+                }
                 switch active.content.program.execution {
                 case nil:
                     MainActor.assumeIsolated { active.willPresent(isLatest(claimed)) }
@@ -265,6 +270,10 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
             case .success: faults.complete()
             case .failure(let error): faults.fail(error, of: job.attempt.content)
             }
+        }
+        switch result {
+        case .success(let metrics): job.attempt.spend(.seconds(max(0, metrics.gpuEndTime - metrics.gpuStartTime)))
+        case .failure: ()
         }
         let (wake, changed) = held.withLock { current -> ((@Sendable () -> Void)?, Bool) in
             let previous = current.error

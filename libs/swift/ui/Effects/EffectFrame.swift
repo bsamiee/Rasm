@@ -62,11 +62,15 @@ extension EffectFrame {
 }
 
 extension EffectTextures {
+    internal func given() throws(RenderingError) -> (any MTLTexture)? {
+        try RenderingError.require(mask == nil, .parameters)
+        return source
+    }
+
     internal func content() throws(RenderingError) -> any MTLTexture {
-        switch (source, mask) {
-        case (let source?, nil): source
-        case (nil, _): throw .unmet(.requiredInput)
-        case (_, .some): throw .unmet(.parameters)
+        switch try given() {
+        case let source?: source
+        case nil: throw .unmet(.requiredInput)
         }
     }
 }

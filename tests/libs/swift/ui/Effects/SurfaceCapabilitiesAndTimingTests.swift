@@ -100,17 +100,8 @@ struct SurfaceCapabilitiesAndTimingTests {
         expectNoDifference(clock.admits(presentation: 1 + elapsed, configuration: configuration), admits)
     }
 
-    @Test(arguments: [(0.05, 0.05), (0.1, 0.1), (0.6, 0.1)]) func aHitchMovesTimeByTheLongestStepAlone(gap: TimeInterval, step: TimeInterval) throws {
-        let configuration = MetalSurfaceConfiguration(maximumFrameDelta: 0.1)
-        let (clock, _) = SurfaceRenderClock().advancing(presentation: 1, deadline: nil, context: .idle, configuration: configuration, budget: .full)
-        let (_, context) = clock.advancing(presentation: 1 + gap, deadline: nil, context: .idle, configuration: configuration, budget: .full)
-        #expect(abs(context.time - step) < 1e-9)
-        let timing = try #require(context.frameTiming)
-        #expect(abs(timing.elapsed - step) < 1e-9)
-    }
-
     @Test func timeStandsStillWhileASurfaceIsPaused() {
-        let configuration = MetalSurfaceConfiguration(maximumFrameDelta: nil)
+        let configuration = MetalSurfaceConfiguration()
         func advanced(_ clock: SurfaceRenderClock, to presentation: TimeInterval) -> (clock: SurfaceRenderClock, context: EffectContext) {
             clock.advancing(presentation: presentation, deadline: nil, context: .idle, configuration: configuration, budget: .full)
         }
