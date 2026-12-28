@@ -26,7 +26,7 @@ public static class StateJson {
     private sealed record Row(Seq<string> Path, Seq<Key> Setting, JsonNode? Value) {
         internal Key Key => Property.Keyed(Setting);
 
-        internal Seq<(Row Rest, Row Bad)> Parts
+        internal Seq<(Row Remaining, Row Bad)> Parts
             => Value is JsonObject held
                 ? toSeq(held).Filter(static entry => !Marked(entry.Key)).Map(entry => (
                     this with { Value = new JsonObject(held.Where(other => !string.Equals(other.Key, entry.Key, StringComparison.Ordinal)).Select(Copied)) },
@@ -53,7 +53,7 @@ public static class StateJson {
                 : Read(options, rows).Match(
                     Succ: static held => held,
                     Fail: error => rows is [var only]
-                        ? only.Parts.Choose(part => Read(options, [part.Rest]).ToOption().Map(held => held with { Left = [Refused(part.Bad, error)] })).Head
+                        ? only.Parts.Choose(part => Read(options, [part.Remaining]).ToOption().Map(held => held with { Left = [Refused(part.Bad, error)] })).Head
                             .IfNone(() => this with { Left = [Refused(only, error)] })
                         : Halved(options, rows.Take(rows.Count / 2).Strict(), rows.Skip(rows.Count / 2).Strict()));
 
