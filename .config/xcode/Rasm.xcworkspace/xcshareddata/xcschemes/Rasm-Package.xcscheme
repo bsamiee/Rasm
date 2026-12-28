@@ -117,10 +117,34 @@
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Interface" BuildableName="Interface" BlueprintName="Interface" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="NO" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Viewport" BuildableName="Viewport" BlueprintName="Viewport" ReferencedContainer="container:../.."></BuildableReference>
+            </BuildActionEntry>
+            <BuildActionEntry buildForTesting="NO" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="ChartsLayout" BuildableName="ChartsLayout" BlueprintName="ChartsLayout" ReferencedContainer="container:../.."></BuildableReference>
+            </BuildActionEntry>
+            <BuildActionEntry buildForTesting="NO" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="EffectsLayout" BuildableName="EffectsLayout" BlueprintName="EffectsLayout" ReferencedContainer="container:../.."></BuildableReference>
+            </BuildActionEntry>
+            <BuildActionEntry buildForTesting="NO" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="ImagingLayout" BuildableName="ImagingLayout" BlueprintName="ImagingLayout" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="NO" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="ReconstructionLayout" BuildableName="ReconstructionLayout" BlueprintName="ReconstructionLayout" ReferencedContainer="container:../.."></BuildableReference>
+            </BuildActionEntry>
+            <BuildActionEntry buildForTesting="NO" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="SchedulingLayout" BuildableName="SchedulingLayout" BlueprintName="SchedulingLayout" ReferencedContainer="container:../.."></BuildableReference>
+            </BuildActionEntry>
+            <BuildActionEntry buildForTesting="NO" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="ShadingLayout" BuildableName="ShadingLayout" BlueprintName="ShadingLayout" ReferencedContainer="container:../.."></BuildableReference>
+            </BuildActionEntry>
+            <BuildActionEntry buildForTesting="NO" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="SimulationLayout" BuildableName="SimulationLayout" BlueprintName="SimulationLayout" ReferencedContainer="container:../.."></BuildableReference>
+            </BuildActionEntry>
+            <BuildActionEntry buildForTesting="NO" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="VectorLayout" BuildableName="VectorLayout" BlueprintName="VectorLayout" ReferencedContainer="container:../.."></BuildableReference>
+            </BuildActionEntry>
+            <BuildActionEntry buildForTesting="NO" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="ViewportLayout" BuildableName="ViewportLayout" BlueprintName="ViewportLayout" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="NO" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="MetalCompiler" BuildableName="MetalCompiler" BlueprintName="MetalCompiler" ReferencedContainer="container:../.."></BuildableReference>
