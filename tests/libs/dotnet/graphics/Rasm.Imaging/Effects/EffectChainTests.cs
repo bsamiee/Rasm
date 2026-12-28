@@ -185,7 +185,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
 
     [Fact]
     public void ADisplayOpensWithEveryOpeningOfItsMask() {
-        ScreenDisplay tube = ScreenDisplay.Of(MediaTypes.display_tube_1084s);
+        ScreenDisplay tube = ScreenDisplay.Of(DisplayTypes.display_tube_1084s);
         string saved = JsonSerializer.Serialize(EffectSamples.Chain(tube), EffectCatalog.Standard.Info);
         EffectChain opened = Assert.IsType<EffectChain>(JsonSerializer.Deserialize(saved, EffectCatalog.Standard.Info));
 

@@ -311,22 +311,6 @@ public closed record ProceduralField {
         public Option<(Picture Vectors, motion_field Field, float Seconds)> Motion { get; init; }
         public Vector2 Speeds { get; init; }
     }
-
-    public sealed record VideoReception(Picture Picture, Video_path Path) : ProceduralField {
-        public Option<Picture> Following { get; init; }
-        public Seq<Picture> Drives { get; init; }
-        public Option<Picture> Shown { get; init; }
-    }
-
-    public sealed record DisplayResponse(Picture Picture, Display_response Response = default, Option<Picture> Prior = default) : ProceduralField;
-
-    public sealed record DisplayWear(Picture Picture, Display_screen Screen, Display_wear Wear, Option<Picture> Prior = default) : ProceduralField;
-
-    public sealed record DisplayFace(Picture Picture, DisplayMachine Machine, Display_view View, Option<Picture> Prior = default) : ProceduralField {
-        public Option<Picture> Dose { get; init; }
-        public Option<Picture> Wall { get; init; }
-        public Option<Picture> Tile { get; init; }
-    }
 }
 
 [SmartEnum]

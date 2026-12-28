@@ -43,9 +43,9 @@ internal closed record Work {
         bool Stable = true, bool CacheOutput = true, bool Retain = false) : Work;
 
     internal static Work Draw<T>(
-        T state, PixelExtent extent, Func<CommandScope, T, MPSImage, IO<Unit>> encode, int channels = 4)
+        T state, PixelExtent extent, Func<CommandScope, T, MPSImage, IO<Unit>> encode, int channels = 4, bool stable = true)
         => new Render(hash => hash.Appended((new XxHash128(), []), (state, extent, channels)),
-            (scope, node) => scope.Produced(node, extent, destination => encode(scope, state, destination), channels));
+            (scope, node) => scope.Produced(node, extent, destination => encode(scope, state, destination), channels), stable, CacheOutput: stable);
 
     internal static Work Transform<T>(
         Picture input, T state, Func<CommandScope, T, MPSImage, MPSImage, IO<Unit>> encode,
