@@ -1,6 +1,5 @@
 internal import CoreGraphics
 internal import CoreImage
-internal import CustomDump
 internal import Fixtures
 internal import Imaging
 internal import TestSupport

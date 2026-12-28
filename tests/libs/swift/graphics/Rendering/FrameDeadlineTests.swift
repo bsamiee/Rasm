@@ -1,4 +1,3 @@
-internal import Synchronization
 internal import Tagged
 internal import TestSupport
 internal import Testing
