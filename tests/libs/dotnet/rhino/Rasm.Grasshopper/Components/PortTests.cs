@@ -13,7 +13,6 @@ using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling;
-using Rasm.RhinoCommon.Modeling.Deformation;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Components;
@@ -84,10 +83,12 @@ internal sealed class Dialed : IDefined<ObjectDefinition> {
     };
 }
 
+internal readonly union Extent(double, Point3d);
+
 internal sealed class Reach : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0x29d37958, 0x15be, 0x44d8, 0xb4, 0x6b, 0x80, 0xac, 0x7b, 0x95, 0x20, 0x81),
-        static StretchReach (StretchReach extent) => extent switch {
+        static Extent (Extent extent) => extent switch {
             Point3d end => end.DistanceTo(Point3d.Origin),
             double distance => new Point3d(0, 0, distance),
         });
@@ -100,10 +101,18 @@ internal sealed class Girth : IDefined<ObjectDefinition> {
             ? cone.Height * (cone.BottomRadius - cone.TopRadius) * turned.Angles.Length : 0d);
 }
 
+internal closed record Swing {
+    public static Swing Level { get; } = new Plain(nameof(Level));
+
+    private sealed record Plain(string Name) : Swing { public override string ToString() => Name; }
+
+    internal sealed record Angle(double Radians) : Swing;
+}
+
 internal sealed class Bend : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0xb01725c7, 0x5072, 0x4b50, 0xa1, 0x23, 0xf0, 0x03, 0x2d, 0xf4, 0x23, 0xbb),
-        static (BendExtent extent) => extent is BendExtent.Angle angle ? 2d * angle.Radians : extent == BendExtent.Spine ? -1d : 1d);
+        static (Swing swing) => swing is Swing.Angle angle ? 2d * angle.Radians : -1d);
 }
 
 internal sealed class Reciprocal : IDefined<ObjectDefinition> {
@@ -269,13 +278,13 @@ public sealed class PortTests {
             let chooser = Assert.Single(inputs.AllParameters.OfType<IParameter<int>>())
             let radians = Assert.Single(inputs.AllParameters.OfType<IParameter<double>>())
             let shown = fun(() => inputs.IsVisible(inputs.IndexOf(radians)))
-            from angled in graph.Document.Edit(("Choose", nameof(BendExtent.Angle)),
-                DocumentEdit.SetData(chooser, Garden.TreeFromList([chooser.Presets[nameof(BendExtent.Angle)].Value])),
+            from angled in graph.Document.Edit(("Choose", nameof(Swing.Angle)),
+                DocumentEdit.SetData(chooser, Garden.TreeFromList([chooser.Presets[nameof(Swing.Angle)].Value])),
                 DocumentEdit.SetData(radians, Garden.TreeFromList([0.25])))
             let first = shown()
             from angle in Definition.Solved<double>(graph)
-            from straightened in graph.Document.Edit(("Choose", nameof(BendExtent.Spine)),
-                DocumentEdit.SetData(chooser, Garden.TreeFromList([chooser.Presets[nameof(BendExtent.Spine)].Value])))
+            from straightened in graph.Document.Edit(("Choose", nameof(Swing.Level)),
+                DocumentEdit.SetData(chooser, Garden.TreeFromList([chooser.Presets[nameof(Swing.Level)].Value])))
             let second = shown()
             from spine in Definition.Solved<double>(graph)
             from undone in graph.Document.Undo()

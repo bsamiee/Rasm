@@ -63,7 +63,7 @@ public sealed class FrameArrayTests {
             from id in IO.lift(() => doc.Objects.AddBrep(sheet))
             let rail = new Rail.Surface(path, Assert.IsType<Brep>(doc.Objects.FindGeometry(id)).Trims[0])
             let work = morph
-                ? new Morph.Along(rail, rail, spacing) { Placement = placement }.Points(ModelGrid.Model, [mark.Location]).Map(unit)
+                ? new Morph.Along(rail, rail, spacing) { Placement = placement }.With(ModelGrid.Model, prepared => prepared.Points([mark.Location])).Map(unit)
                 : Scopes.Acquired(new Arrayed(new FrameArray.Along(rail, spacing), Plane.WorldXY) { Placement = placement }.Run(ModelGrid.Model, mark)).Map(unit).Bracket()
             from started in Session.Detached(IO.lift(static () => Assert.False(RhinoApp.IsOnMainThread)) >> work)
             from finished in IO.liftAsync(() => started)
