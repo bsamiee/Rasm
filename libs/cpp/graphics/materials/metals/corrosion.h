@@ -44,6 +44,7 @@ typedef struct SUBJECT(color) material_corrosion_product {
     material_deposit matter;
     float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0F, 8000.0F, "Density of the solid, 0 for no such product");
     float metal PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mass of metal in a mass of product");
+    float hardness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mohs over 10 of the solid, 0 where nobody measured it. Its pores weaken the layer") USUAL(0.2F, 0.6F);
     float share SHARE("Weight it takes of the lost metal, divided by the weights of all products that form there");
     float limit PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Thickness at which it leaves as fast as it grows") USUAL(0.000001F, 0.01F);
     float forming PARAMETER(parameter_unit_year, 0.0F, 200.0F, "Time in which it comes to that weight, 0 from the first day") USUAL(0.0F, 25.0F);
@@ -55,6 +56,7 @@ typedef struct SUBJECT(color) material_corrosion_product {
 #ifdef __METAL_VERSION__
     auto weight(const struct Local_air air, const float years) const -> float;
     auto expansion(const float metal_density) const -> float;
+    MEANING("Hardness of the layer. A foam loses strength by the 1.5th power of what is solid, and strength goes as the cube of Mohs") auto firmness() const -> float;
 #endif
 } material_corrosion_product;
 
@@ -89,18 +91,17 @@ typedef struct SUBJECT(age) material_corrosion_system {
     material_corrodibility metal MEANING("How the metal answers the air");
     material_corrosion_product inner MEANING("Dense film that clings to the metal and fills before a crust can stand on it");
     material_corrosion_product outer MEANING("Products of the loose crust, which take over from one another with age, wetting, sulfur and salt")[material_corrosion_products];
+    float bleed PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance dissolved metal soaks past the front") USUAL(0.0F, 0.02F);
     material_fronts attack MEANING("Where the metal starts to corrode and how that spreads, its age ruling every form below");
     material_crust crust MEANING("Texture of the crust");
     material_pitting pitting MEANING("Attack that goes inward");
     material_detachment shedding MEANING("Where the crust lifts and lets go, for how long and in what sheets");
-    float bleed PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance dissolved metal soaks past the front") USUAL(0.0F, 0.02F);
     float regrowth PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Rate at which bared ground corrodes again over the first, above 1 where salt stays on it. Its new crust falls once it is a sheet thick")
         USUAL(0.2F, 6.0F);
     float corrosivity PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Doublings of the loss over what the standard gives for this air, above 0 where spray strikes or salt gathers that no rain washes off")
         USUAL(-1.0F, 3.0F);
     float settling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the metal rain dissolved that settles again where it soaked or ran") USUAL(0.0F, 0.6F);
     float crevice PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Gap between two pieces, or depth of a pool, that stays wet") USUAL(0.0001F, 0.004F);
-    uint32_t reserved;
     material_streaking streaking MEANING("Tracks running water cuts into the crust");
 #ifdef __METAL_VERSION__
     auto air(const Surface_state& held, const shading_climate climate) const -> struct Local_air;
@@ -127,8 +128,8 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(color) material_protective_paint {
     STAGE
 } material_protective_paint;
 
-static_assert(sizeof(material_corrodibility) == 96U && sizeof(material_corrosion_product) == 144U && sizeof(material_pitting) == 52U);
-static_assert(sizeof(material_streaking) == 376U && sizeof(material_corrosion_system) == 2056U && __builtin_offsetof(material_corrosion_system, streaking) == 1680U);
+static_assert(sizeof(material_corrodibility) == 96U && sizeof(material_corrosion_product) == 148U && sizeof(material_pitting) == 52U);
+static_assert(sizeof(material_streaking) == 376U && sizeof(material_corrosion_system) == 2072U && __builtin_offsetof(material_corrosion_system, streaking) == 1696U);
 static_assert(sizeof(material_corrosion) == sizeof(material_corrosion_system) + sizeof(shading_climate) + 4U);
 
 #ifdef __METAL_VERSION__
@@ -217,6 +218,8 @@ inline auto material_corrosion_product::weight(const Local_air air, const float 
     const float taken = taken_up(air.climate.sulfur, sulfur) * taken_up(air.climate.chloride, chloride) * metal::exp(wetness * air.wet + rain * air.rained);
     return density * metal > 0.0F ? share * formed * left * taken : 0.0F;
 }
+
+inline auto material_corrosion_product::firmness() const -> float { return hardness * metal::sqrt(1.0F - matter.porosity); }
 
 inline auto material_corrosion_product::expansion(const float metal_density) const -> float { return safe_div(metal_density, density * metal * (1.0F - matter.porosity)); }
 
@@ -354,16 +357,25 @@ static inline auto crust_matter(const material_corrosion_system& system, const f
         const float hidden = share * (1.0F - open) * solid.hiding(shown);
         const float veiled = hidden + (share - hidden) * film.hiding(inner.matter);
         const Dual<2> pores = held.pores * (1.0F - veiled) + (veiled - hidden) * inner.matter.porosity + hidden * shown.porosity;
+        const auto clad = [&](const Surface_state corroded) __attribute__((always_inline)) {
+            constexpr float told = 0.5F;
+            const float4 firm = lanes_of<material_corrosion_products, float>([&](const int row) { return outer[row].firmness(); });
+            const Dual<2> whole = crusted.depth + made.inner.depth;
+            const float2 known = crusted.depth.value * float2(metal::dot(spent.shares, float4(firm > 0.0F)), metal::dot(spent.shares, firm))
+                                 + made.inner.depth.value * float2(float(inner.hardness > 0.0F), inner.firmness());
+            const Surface_rind rind{Dual<2>(safe_div(known.y, known.x)), Differential(held.hardness), Differential(held.taken.field() + whole)};
+            return share > 0.5F && known.x > told * whole.value ? corroded.with<&Surface_state::rind>(rind) : corroded;
+        };
         const Dual<2> halo = bleed * settling > 0.0F ? started.beyond(bleed) * balanced(around, opened.age).spilled * opened.covered : Dual<2>();
-        return stained(held, outer[0].matter, halo)
-            .replaced(surface, covered, held.constituent + uint(veiled > 0.5F) + uint(hidden > 0.5F))
-            .raised((film.depth + top.depth + max(made.lifted - worn, 0.0F) - made.loss) * covered)
-            .with<&Surface_state::oxide, &Surface_state::deposit, &Surface_state::pores, &Surface_state::flakes, &Surface_state::age>(
-                metal::max(held.oxide, share * (1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F))),
-                held.deposit + (1.0F - held.deposit) * veiled,
-                pores,
-                held.flakes.thinned(1.0F - veiled),
-                veiled > 0.5F ? metal::min(held.age, top.age) : held.age);
+        return clad(stained(held, outer[0].matter, halo)
+                .replaced(surface, covered, held.constituent + uint(veiled > 0.5F) + uint(hidden > 0.5F))
+                .raised((film.depth + top.depth + max(made.lifted - worn, 0.0F) - made.loss) * covered)
+                .with<&Surface_state::oxide, &Surface_state::deposit, &Surface_state::pores, &Surface_state::flakes, &Surface_state::age>(
+                    metal::max(held.oxide, share * (1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F))),
+                    held.deposit + (1.0F - held.deposit) * veiled,
+                    pores,
+                    held.flakes.thinned(1.0F - veiled),
+                    veiled > 0.5F ? metal::min(held.age, top.age) : held.age));
     };
     return opened.age.value > 0.0F && opened.covered.value > 0.0F ? weathered() : held;
 }

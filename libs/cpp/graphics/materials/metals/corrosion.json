@@ -57,15 +57,16 @@
         }
     },
     "material_corrosion_product": {
-        "magnetite": { "matter": { "fresh": { "color": [0.06, 0.045, 0.038], "roughness": 0.6 }, "aged": { "color": [0.07, 0.062, 0.058], "roughness": 0.7 }, "turning": 1.0, "scattering": 200000.0, "porosity": 0.1, "ior": 2.42 }, "density": 5170.0, "metal": 0.724, "share": 1.0, "limit": 6e-5, "wetness": 1.5 },
+        "magnetite": { "matter": { "fresh": { "color": [0.06, 0.045, 0.038], "roughness": 0.6 }, "aged": { "color": [0.07, 0.062, 0.058], "roughness": 0.7 }, "turning": 1.0, "scattering": 200000.0, "porosity": 0.1, "ior": 2.42 }, "density": 5170.0, "metal": 0.724, "hardness": 0.6, "share": 1.0, "limit": 6e-5, "wetness": 1.5, "source": "Mohs 5.5 to 6.5" },
         "lepidocrocite": {
             "matter": { "fresh": { "color": [0.4858, 0.1873, 0.035], "roughness": 0.82 }, "aged": { "color": [0.238, 0.082, 0.026], "roughness": 0.78 }, "turning": 1.2, "separation": 1.6, "scattering": 60000.0, "porosity": 0.35, "ior": 2.0 },
             "density": 4090.0,
             "metal": 0.629,
+            "hardness": 0.5,
             "share": 1.0,
             "limit": 0.008,
             "lasting": 4.0,
-            "source": "Fresh: Munsell median of Scheinost and Schwertmann 1999, as tabled by Torrent and Barrón 2002, 6.8YR 5.5/8.2. Aged: Color clusters of the CC0 map rust_coarse_01, Poly Haven"
+            "source": "Fresh: Munsell median of Scheinost and Schwertmann 1999, as tabled by Torrent and Barrón 2002, 6.8YR 5.5/8.2. Aged: Color clusters of the CC0 map rust_coarse_01, Poly Haven. Mohs 5"
         },
         "goethite": {
             "matter": {
@@ -84,11 +85,12 @@
             },
             "density": 4260.0,
             "metal": 0.629,
+            "hardness": 0.525,
             "share": 1.0,
             "limit": 0.008,
             "forming": 6.0,
             "wetness": -0.5,
-            "source": "Color clusters of the CC0 map rust_coarse_01, Poly Haven"
+            "source": "Color clusters of the CC0 map rust_coarse_01, Poly Haven. Mohs 5 to 5.5"
         },
         "akaganeite": {
             "matter": {
@@ -115,11 +117,12 @@
             "matter": { "fresh": { "color": [0.066, 0.024, 0.015], "roughness": 0.62 }, "aged": { "color": [0.03, 0.013, 0.01], "roughness": 0.58 }, "turning": 3.0, "separation": 2.4, "scattering": 150000.0, "porosity": 0.2, "ior": 2.42 },
             "density": 5170.0,
             "metal": 0.724,
+            "hardness": 0.6,
             "share": 0.12,
             "limit": 0.008,
             "forming": 2.0,
             "wetness": 3.0,
-            "source": "Darkest clusters of the CC0 map rusty_painted_metal, Poly Haven"
+            "source": "Darkest clusters of the CC0 map rusty_painted_metal, Poly Haven. Mohs 5.5 to 6.5, of magnetite"
         },
         "young_patina": {
             "base": "lepidocrocite",
@@ -146,11 +149,12 @@
             },
             "density": 4260.0,
             "metal": 0.629,
+            "hardness": 0.525,
             "share": 0.2,
             "rain": 1.6,
             "limit": 0.0006,
             "forming": 1.5,
-            "source": "CIELAB of a natural weathering steel patina, Crespo et al. 2022, Metals 12:977, D65/10°, 12 and 24 months. The darker tones of later years are estimates"
+            "source": "CIELAB of a natural weathering steel patina, Crespo et al. 2022, Metals 12:977, D65/10°, 12 and 24 months. The darker tones of later years are estimates. Mohs 5 to 5.5, of goethite"
         },
         "covered_patina": {
             "base": "nanogoethite",
@@ -160,15 +164,15 @@
             "forming": 0.3,
             "source": "Weathering steel one year under cover at Rimini, three starts, M. Nobili, doctoral thesis, Bologna 2018, table 6.1, taken as D65. How fast rain turns it into the orange patina is an estimate"
         },
-        "cuprite": { "matter": "cuprite", "density": 6100.0, "metal": 0.888, "share": 1.0, "limit": 7e-6, "source": "Natural layers of 5 to 10 µm, Coatings 2019 9:837. Full color at 0.8 µm, Leygraf et al. 2019, Corrosion Science 157:337" },
-        "tenorite": { "matter": "tenorite", "density": 6310.0, "metal": 0.799, "share": 1.0, "limit": 1.5e-5 },
+        "cuprite": { "matter": "cuprite", "density": 6100.0, "metal": 0.888, "hardness": 0.375, "share": 1.0, "limit": 7e-6, "source": "Natural layers of 5 to 10 µm, Coatings 2019 9:837. Full color at 0.8 µm, Leygraf et al. 2019, Corrosion Science 157:337. Mohs 3.5 to 4" },
+        "tenorite": { "matter": "tenorite", "density": 6310.0, "metal": 0.799, "hardness": 0.375, "share": 1.0, "limit": 1.5e-5, "source": "Mohs 3.5 to 4" },
         "bronze_film": {
             "base": "tenorite",
             "matter": { "fresh": { "color": [0.396, 0.255, 0.144], "roughness": 0.35 }, "aged": { "color": [0.235, 0.171, 0.118], "roughness": 0.42 }, "dried": { "color": [0.045, 0.034, 0.027], "roughness": 0.45 }, "turning": 0.1, "drying": 5.0, "separation": 0.8, "scattering": 700000.0 },
             "source": "CIELAB of copper with 7% tin after 2 and 10 weeks in Rome, Color Culture and Science 02/2014, pp. 38 to 43, D65/10°. The darkening of later years is an estimate"
         },
-        "chalcocite": { "matter": "chalcocite", "density": 5650.0, "metal": 0.799, "share": 1.0, "limit": 4e-6 },
-        "brochantite": { "matter": "brochantite", "density": 3970.0, "metal": 0.562, "share": 1.0, "limit": 4.5e-5, "forming": 12.0, "sulfur": 4.0, "source": "Natural layers of 5 to 40 µm, Coatings 2019 9:837. 12 µm hide the cuprite, Leygraf et al. 2019, Corrosion Science 157:337" },
+        "chalcocite": { "matter": "chalcocite", "density": 5650.0, "metal": 0.799, "hardness": 0.275, "share": 1.0, "limit": 4e-6, "source": "Mohs 2.5 to 3" },
+        "brochantite": { "matter": "brochantite", "density": 3970.0, "metal": 0.562, "hardness": 0.375, "share": 1.0, "limit": 4.5e-5, "forming": 12.0, "sulfur": 4.0, "source": "Natural layers of 5 to 40 µm, Coatings 2019 9:837. 12 µm hide the cuprite, Leygraf et al. 2019, Corrosion Science 157:337. Mohs 3.5 to 4" },
         "atacamite": {
             "matter": {
                 "fresh": { "color": [0.3, 0.52, 0.48], "roughness": 0.7 },
@@ -185,18 +189,22 @@
             },
             "density": 3760.0,
             "metal": 0.595,
+            "hardness": 0.325,
             "share": 1.0,
             "limit": 6e-5,
             "forming": 8.0,
-            "chloride": 60.0
+            "chloride": 60.0,
+            "source": "Mohs 3 to 3.5"
         },
-        "zincite": { "matter": "zincite", "density": 5600.0, "metal": 0.803, "share": 0.5, "limit": 5e-6 },
+        "zincite": { "matter": "zincite", "density": 5600.0, "metal": 0.803, "hardness": 0.4, "share": 0.5, "limit": 5e-6, "source": "Mohs 4" },
         "hydrozincite": {
             "matter": { "fresh": { "color": [0.78, 0.78, 0.75], "roughness": 0.85 }, "aged": { "color": [0.55, 0.56, 0.55], "roughness": 0.75 }, "turning": 3.0, "separation": 1.0, "scattering": 100000.0, "porosity": 0.5, "ior": 1.65, "fuzz": 0.2 },
             "density": 3800.0,
             "metal": 0.595,
+            "hardness": 0.225,
             "share": 1.0,
-            "limit": 2.5e-5
+            "limit": 2.5e-5,
+            "source": "Mohs 2 to 2.5"
         },
         "simonkolleite": {
             "matter": { "fresh": { "color": [0.84, 0.84, 0.82], "roughness": 0.92 }, "aged": { "color": [0.7, 0.7, 0.68], "roughness": 0.86 }, "turning": 2.0, "separation": 1.6, "scattering": 90000.0, "porosity": 0.55, "ior": 1.65, "fuzz": 0.35 },
@@ -224,16 +232,18 @@
             "share": 1.0,
             "limit": 4e-6
         },
-        "acanthite": { "matter": "acanthite", "density": 7240.0, "metal": 0.871, "share": 1.0, "limit": 4e-7, "source": "Yellow at 10 nm, violet at 26, blue at 47, then dark gray, doi 10.1186/s40494-015-0066-x" },
+        "acanthite": { "matter": "acanthite", "density": 7240.0, "metal": 0.871, "hardness": 0.225, "share": 1.0, "limit": 4e-7, "source": "Yellow at 10 nm, violet at 26, blue at 47, then dark gray, doi 10.1186/s40494-015-0066-x. Mohs 2 to 2.5" },
         "chlorargyrite": {
             "matter": { "fresh": { "color": [0.46, 0.42, 0.44], "roughness": 0.6 }, "aged": { "color": [0.2, 0.17, 0.2], "roughness": 0.62 }, "turning": 1.0, "separation": 1.5, "scattering": 120000.0, "porosity": 0.2, "ior": 2.07 },
             "density": 5560.0,
             "metal": 0.753,
+            "hardness": 0.2,
             "share": 1.0,
             "limit": 1e-5,
             "forming": 5.0,
             "chloride": 100.0,
-            "wetness": 1.5
+            "wetness": 1.5,
+            "source": "Mohs 1.5 to 2.5"
         }
     },
     "material_streaking": { "rain_tracks": { "tracks": { "preference": { "runoff": 2.0, "reach": 0.002, "clustering": 1.0, "cluster": 0.4 }, "sites": { "generations": 2 } }, "run": { "length": 1.0, "spreading": 0.02, "fall": 1.5708 } } },
