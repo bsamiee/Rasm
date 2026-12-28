@@ -7,6 +7,7 @@ using Metal;
 using ObjCRuntime;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
+using Rasm.Imaging.Pixels;
 using Rasm.Metal.Textures;
 
 namespace Rasm.Metal.Commands;
@@ -50,7 +51,15 @@ internal sealed unsafe class GraphicsSession : IDisposable {
 
     // --- [RECORDING]
 
-    internal Fin<HashMap<uint, IMTLResource>> Record(CommandStream stream, PlannedCall call, object subject)
+    [Description("Records an operation over resources into the commands of a stream, with what its plan goes on from. Answers all it wrote, held until the GPU ends")]
+    internal static Fin<HashMap<uint, IMTLResource>> Record(MetalRenderer renderer, CommandStream commands, PlannedOperation operation, PixelExtent size, Seq<PlannedResource> resources,
+        Seq<IMTLResource> reached = default, Option<GraphicsStream> kept = default)
+        => Of(renderer).Bind(session => Shaders(renderer, operation.Library).Bind(shaders => {
+            using PlannedCall call = new(operation, operation.Size.IfNone(size), resources) { Reached = reached, Stream = kept, Shaders = shaders };
+            return session.Record(commands, call, operation.Name);
+        }));
+
+    private Fin<HashMap<uint, IMTLResource>> Record(CommandStream stream, PlannedCall call, object subject)
         => Written(stream, call, subject)
             .BindFail(error => stream.Purpose is not CommandPurpose.Lent && error is { Count: 1, Head: Fault<MetalReason> fault } && fault.HasReason(MetalReason.Unsupported)
                 ? Prepared(call, subject).Bind(_ => Written(stream, call, subject))

@@ -76,11 +76,11 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     // --- [TRANSFERS]
 
-    internal Fin<Unit> Output(Option<IO<Unit>> publishing, Option<IMTLTexture> source, Option<FrameOrder> order, Action<Fin<Unit>> completed)
+    internal Fin<Unit> Output(MetalRenderer renderer, Option<IO<Unit>> publishing, Option<IMTLTexture> source, Option<FrameOrder> order, Action<Fin<Unit>> completed)
         => publishing.Match(Some: static work => Some(work), None: () => source.Bind(texture => order.Bind(static held => held.Textures).Map(textures => (Source: texture, Target: textures.Write.Texture, textures.Region))).Traverse(written => Fault.Unless(
             (written.Target.Width, written.Target.Height) == (written.Source.Width, written.Source.Height) && written.Target.ArrayLength >= written.Source.ArrayLength,
             MetalReason.Mismatch, ((written.Source.Width, written.Source.Height, written.Source.ArrayLength), (written.Target.Width, written.Target.Height, written.Target.ArrayLength)))
-            .Bind(_ => Transfer(written.Source, written.Target, written.Region, None))).As())
+            .Bind(_ => Transfer(renderer, written.Source, written.Target, written.Region, None))).As())
             .Map(output => {
                 _onComplete = completed;
                 _copyOutput = output.IfNone(() => IO.pure(unit)).Bind(_ => IO.lift(() => order.Iter(held => held.Signals.Iter(signal =>
@@ -88,44 +88,43 @@ internal sealed class CommandStream : MPSCommandBuffer {
                 return unit;
             });
 
-    internal Fin<IO<Unit>> Transfer(IMTLTexture source, IMTLTexture target, Option<Rectangle> region,
+    internal Fin<IO<Unit>> Transfer(MetalRenderer renderer, IMTLTexture source, IMTLTexture target, Option<Rectangle> region,
         Option<(PixelContent Source, PixelContent Destination)> color)
         => from conversion in FramePresenter.Converted(
                color.Filter(pair => source.PixelFormat != target.PixelFormat || pair.Source != pair.Destination),
                source.PixelFormat, target.PixelFormat)
            let blit = conversion.IsNone && source.PixelFormat == target.PixelFormat && !target.FramebufferOnly
            let type = source.TextureType
-           let drawn = target.Drawn && type is MTLTextureType.k2D
            let device = RootCommandBuffer.Device
            from supported in Fault.Unless(type is MTLTextureType.k2D or MTLTextureType.k2DArray
                && source.Supports(device, blit ? MTLTextureUsage.Unknown : MTLTextureUsage.ShaderRead, type)
-               && target.Supports(device, blit ? MTLTextureUsage.Unknown : drawn ? MTLTextureUsage.RenderTarget : MTLTextureUsage.ShaderWrite, type)
-               && (blit || (PresentationFormat(source.PixelFormat) && (drawn || PresentationFormat(target.PixelFormat))))
+               && target.Supports(device, blit ? MTLTextureUsage.Unknown : target.Drawn ? MTLTextureUsage.RenderTarget : MTLTextureUsage.ShaderWrite, type)
+               && (blit || (PresentationFormat(source.PixelFormat) && (target.Drawn || PresentationFormat(target.PixelFormat))))
                && ((blit && source.Handle == target.Handle) || !source.SharesStorage(target)),
                ImagingReason.Unsupported, (source.PixelFormat, target.PixelFormat, type, target.Usage))
            let bounds = new Rectangle(0, 0, (int)nuint.Min(source.Width, target.Width), (int)nuint.Min(source.Height, target.Height))
            let clip = Rectangle.Intersect(bounds, region.IfNone(bounds))
            select clip is { Width: > 0, Height: > 0 } && source.Handle != target.Handle
-               ? Copied(source, target, clip, conversion, blit)
+               ? blit ? Copied(source, target, clip) : Converted(renderer, source, target, clip, conversion)
                : IO.pure(unit);
 
-    private IO<Unit> Copied(IMTLTexture source, IMTLTexture target, Rectangle clip, Option<imaging_present_color> color, bool blit) {
-        bool layered = source.TextureType is MTLTextureType.k2DArray;
-        MTLSize size = new(clip.Width, clip.Height, 1);
-        MTLRegion covered = new(new MTLOrigin(clip.X, clip.Y, 0), size with { Depth = (nint)nuint.Min(source.ArrayLength, target.ArrayLength) });
-        return (blit, target.Drawn) switch {
-            (true, _) => Blit(pass => toSeq(Range(0, (int)covered.Size.Depth)).Iter(slice =>
-                pass.CopyFromTexture(source, (nuint)slice, 0, covered.Origin, size, target, (nuint)slice, 0, covered.Origin))),
-            (_, true) when Converting(color.IfNone(static () => new imaging_present_color {
-                source = new shading_color_pixel { alpha = shading_color_alpha.premultiplied }, destination = new shading_color_pixel { alpha = shading_color_alpha.premultiplied },
-            }), ShaderFunction.ImagingPresentStep) is var step => (KernelRecord.Stitched([step]) with { Constants = step.Constants }).Draw(this, target, source, coverage: Some(covered)),
-            _ => color.Match(Some: conversion => Converting(conversion, layered ? ShaderFunction.ImagingPresentConvertArray : ShaderFunction.ImagingPresentConvert),
-                    None: () => new KernelRecord(layered ? ShaderFunction.ImagingPresentCopyArray : ShaderFunction.ImagingPresentCopy))
-                .Encode(this, [Some(target), Some(source)], coverage: Some(covered)),
-        };
+    private IO<Unit> Copied(IMTLTexture source, IMTLTexture target, Rectangle clip) {
+        MTLOrigin corner = new(clip.X, clip.Y, 0);
+        return Blit(pass => toSeq(Range(0, (int)nuint.Min(source.ArrayLength, target.ArrayLength))).Iter(slice =>
+            pass.CopyFromTexture(source, (nuint)slice, 0, corner, new MTLSize(clip.Width, clip.Height, 1), target, (nuint)slice, 0, corner)));
+    }
 
-        static KernelRecord Converting(imaging_present_color conversion, ShaderFunction function)
-            => KernelRecord.Of(conversion).Called(function) with { Constants = [(InternalMetalTypes.imaging_present_constant_alpha, (uint)conversion.destination.alpha)] };
+    private IO<Unit> Converted(MetalRenderer renderer, IMTLTexture source, IMTLTexture target, Rectangle clip, Option<imaging_present_color> color) {
+        PlannedOperation operation = ColorSteps.Stated(new imaging_color_work {
+            given = color.Map(static held => held.source.alpha).IfNone(shading_color_alpha.premultiplied), taken = color.Map(static held => held.destination.alpha).IfNone(shading_color_alpha.premultiplied),
+            drawn = target.Drawn.Flag, slices = target.TextureType is MTLTextureType.k2DArray ? (uint)target.ArrayLength : 0u,
+            extent = new[] { (uint)source.Width, (uint)source.Height, (uint)source.ArrayLength },
+            left = (uint)clip.X, top = (uint)clip.Y, width = (uint)clip.Width, height = (uint)clip.Height,
+        }, new PlannedSource(Some(source)), color.Map(static held => ColorStep.Of(imaging_color_step_code.present_step, held)).ToSeq());
+        return IO.lift(() => target.Dimensions.Bind(size => GraphicsSession.Record(renderer, this, operation, size, [
+            new PlannedResource(PlannedOperation.Number(imaging_color_role.picture), Some<IMTLResource>(source), Filled: true),
+            new PlannedResource(PlannedOperation.Number(imaging_color_role.shown), Some<IMTLResource>(target), Filled: false),
+        ]))).Map(static _ => unit);
     }
 
     internal static bool PresentationFormat(MTLPixelFormat format)
@@ -198,10 +197,6 @@ internal sealed class CommandStream : MPSCommandBuffer {
     // --- [PIPELINES]
 
     internal IO<Lifetime<ComputeProgram>> Kernel(KernelRecord record) => IO.lift(() => Pipelines.Kernel(ProgramKey.Of(record), compiles: Purpose is not CommandPurpose.Lent));
-
-    internal IO<Lifetime<IMTLRenderPipelineState>> Drawing(KernelRecord record, MTLPixelFormat target)
-        => IO.lift(() => Pipelines.Drawing(new RenderKey(new PassAttachments([target]) { Metal4 = true }, KernelRecord.Kernel(ShaderFunction.ImagingPresentVertex).Entry, ProgramKey.Of(record)),
-            compiles: Purpose is not CommandPurpose.Lent));
 
     // --- [ENCODERS]
 

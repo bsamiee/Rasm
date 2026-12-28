@@ -24,8 +24,8 @@ internal static class QuantizationKernels {
 
     // --- [STEPS]
 
-    internal static KernelRecord Uniform(QuantizationScheme.Uniform uniform)
-        => KernelRecord.Of(bind => Rounding(uniform) with {
+    internal static ColorStep Uniform(QuantizationScheme.Uniform uniform)
+        => ColorStep.Of(imaging_color_step_code.quantized, bind => Rounding(uniform) with {
             dither = Thresholds(uniform.Pattern, uniform.Period, uniform.First) with {
                 cell = uniform.Cell,
                 thresholds = uniform.Amount is 0f ? default : uniform.Pattern switch {
@@ -34,7 +34,7 @@ internal static class QuantizationKernels {
                     DitherPattern.Diffusion => default,
                 },
             },
-        }).Called(ShaderFunction.ImagingQuantized);
+        });
 
     // --- [PASSES]
 

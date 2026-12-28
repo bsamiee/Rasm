@@ -92,7 +92,7 @@ internal static class Models {
         => from scene in drawn.Scene.ToFin(Fault.Of(ImagingReason.Missing, nameof(SurfacePicture.Scene)))
            from sectioned in Sectioned(layers.Model)
            select Work.Transform(scene, (drawn.View, Layers: layers, Extent: extent), static (scope, held, source, destination) =>
-               from copied in scope.Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), destination, [Some(source)])
+               from copied in scope.Copy(source, destination)
                from operation in IO.lift(() => Laid(scope, held.View, held.Layers))
                from laid in scope.Record(operation, held.Extent, destination)
                select unit, static (held, _) => held.Extent);

@@ -94,7 +94,7 @@ internal static class Reliefs {
                  .Bind(levels => Optional(levels.CreateTextureView(levels.PixelFormat, MTLTextureType.k2D, new NSRange(held.Relief.Measure.Halved, 1), new NSRange(0, 1))))
                  .ToFin(Fault.Of(MetalReason.Refused, (nameof(imaging_relief), held.Relief.Measure.Halved)))))
              from image in scope.Wrap(level)
-             from copied in scope.Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), destination, [image])
+             from copied in scope.Copy(image, destination)
              select copied).Bracket(), static (held, source) => Halved(source, held.Relief.Measure.Halved));
 
     // --- [CHARTS]

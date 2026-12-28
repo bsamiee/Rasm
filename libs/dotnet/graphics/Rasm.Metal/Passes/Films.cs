@@ -33,8 +33,8 @@ internal sealed record MarkRows(imaging_film_marks[] Marks, imaging_film_event[]
 internal static class Films {
     // --- [PROCESSES]
 
-    internal static KernelRecord Grained(PictureGrain grain)
-        => KernelRecord.Of(bind => new imaging_picture_grain {
+    internal static ColorStep Grained(PictureGrain grain)
+        => ColorStep.Of(imaging_color_step_code.picture_grain, bind => new imaging_picture_grain {
             scan = grain.Scan.Map(plane => bind(plane)).IfNone(default(shading_texture_table)), chroma = grain.Chroma,
             grain = new imaging_film_grain {
                 frame = new imaging_film_frame {
@@ -43,7 +43,7 @@ internal static class Films {
                 },
                 amount = grain.Amount, crystals = FilmTypes.imaging_film_crystals_of(grain.Stage.Parameters(Gamut.StandardRgb)),
             },
-        }).Called(ShaderFunction.ImagingPictureGrain);
+        });
 
     // --- [FRAMES]
 

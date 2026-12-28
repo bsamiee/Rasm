@@ -42,7 +42,7 @@ internal closed record Work {
     public sealed record Supplied(Option<PlaneRole> Role = default) : Work;
     public sealed record Data(PixelSource Source) : Work;
     public sealed record Cached(IMTLTexture Texture) : Work;
-    public sealed record FusedChain(Picture Source, Seq<KernelRecord> Steps, Option<(PixelExtent Extent, Point Origin)> Window = default) : Work;
+    public sealed record FusedChain(Picture Source, Seq<ColorStep> Steps, shading_color_alpha Given, shading_color_alpha Taken, Option<(PixelExtent Extent, Point Origin)> Window = default) : Work;
     public sealed record Layers(Picture Backdrop, Seq<LaidPicture> Laid) : Work;
     public sealed record Run(KernelRun Stated, KernelRecord Record) : Work;
     public sealed record Planned(KernelRun Stated, KernelPlan Plan) : Work;
@@ -223,8 +223,8 @@ internal sealed class PictureGraph {
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashWork(GraphItem self, Work work)
         => work switch {
             Work.FusedChain chain => Walked(chain.Source).Bind(source =>
-                chain.Steps.FoldM((Digest: new XxHash128().Integer(1).Integer(source).Integer(chain.Steps.Count).Optional(chain.Window, static (written, window) =>
-                    written.Integer(window.Extent.Width).Integer(window.Extent.Height).Integer(window.Origin.X).Integer(window.Origin.Y)), Edges: Seq(source)), HashRecord).As()),
+                chain.Steps.FoldM((Digest: new XxHash128().Integer(1).Integer(source).Integer(chain.Steps.Count).Integer((int)chain.Given).Integer((int)chain.Taken).Optional(chain.Window, static (written, window) =>
+                    written.Integer(window.Extent.Width).Integer(window.Extent.Height).Integer(window.Origin.X).Integer(window.Origin.Y)), Edges: Seq(source)), HashStep).As()),
             Work.Layers layers => Walked(layers.Backdrop).Bind(backdrop =>
                 new PictureDigest(self.Identity, HashRead, Content).Appended((new XxHash128().Integer(3).Integer(backdrop), Seq(backdrop)), layers.Laid)),
             Work.Run run => HashRecord((new XxHash128().Integer(4).Integer(run.Stated.Reads.Count).Integer(run.Stated.Outputs.Count), []), run.Record)
@@ -242,14 +242,18 @@ internal sealed class PictureGraph {
             Work.Supplied or Work.Data or Work.Cached => new PictureDigest(self.Identity, HashRead, Content).Appended((new XxHash128(), []), work),
         };
 
+    private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashStep((XxHash128 Digest, Seq<UInt128> Edges) held, ColorStep step)
+        => HashBound((held.Digest.Integer((int)step.Code).Optional(step.Brought, static (written, brought) =>
+            written.Integer(PictureDigest.s_library(brought.Library)).Text(brought.Function).Integer((int)brought.Alpha)), held.Edges), step.Record);
+
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashRecord((XxHash128 Digest, Seq<UInt128> Edges) held, KernelRecord record)
-        => record.Stated(record.Buffers).FoldM(
+        => record.Stated([]).FoldM(
             (held.Digest.Integer(PictureDigest.s_library(record.Library)).Text(record.Function).Integer(record.GroupBytes)
                 .Rows(record.Constants, static (written, constant) => written.Integer(constant.Index).Integer(constant.Value))
                 .Optional(record.Grid, static (written, grid) => written.Integer(grid.Width).Integer(grid.Height).Integer(grid.Depth).Flag(grid.Grouped).Flag(grid.Tiled)), held.Edges),
             (written, buffer) => buffer switch {
                 BoundRecord rows => HashBound(written, rows),
-                BufferRange => Fault.Of(ImagingReason.Unsupported, (record.Name, nameof(BufferRange))),
+                BufferRange => Fault.Of(ImagingReason.Unsupported, (record.Function, nameof(BufferRange))),
             }).As();
 
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashBound((XxHash128 Digest, Seq<UInt128> Edges) held, BoundRecord record)
@@ -335,9 +339,9 @@ internal sealed class PictureGraph {
 
         Option<Work> Merged(Work outer)
             => (inner.Work, outer) switch {
-                (Work.FusedChain before, Work.FusedChain after) when before.Steps.Count + after.Steps.Count <= (int)imaging_color_program_limit.steps && before.Window == after.Window
-                    && Reads(after.Source) && !after.Steps.Exists(Binds) && Told(before.Steps, after.Steps)
-                    => before with { Steps = Joined(before.Steps, after.Steps) },
+                (Work.FusedChain before, Work.FusedChain after) when before.Taken == after.Given && before.Window == after.Window && Reads(after.Source) && !after.Steps.Exists(Binds)
+                    && Followed(before, after.Steps) is var steps && steps.Joins()
+                    => before with { Steps = steps, Taken = after.Taken },
                 (Work.Layers below, Work.Layers above) when Reads(above.Backdrop) && !Named(above.Laid).Exists(Reads) && Named(below.Laid + above.Laid).Count <= Passes.Layers.Most
                     => new Work.Layers(below.Backdrop, below.Laid + above.Laid),
                 _ => None,
@@ -345,25 +349,18 @@ internal sealed class PictureGraph {
 
         static Seq<Picture> Named(Seq<LaidPicture> laid) => laid.Bind(static layer => layer.Named + layer.Followed).Strict();
 
-        bool Binds(KernelRecord step) => step.Record.Handles.Exists(handle => handle.Source is Picture pass && Reads(pass));
+        bool Binds(ColorStep step) => step.Record.Handles.Exists(handle => handle.Source is Picture pass && Reads(pass));
 
-        static bool Told(Seq<KernelRecord> before, Seq<KernelRecord> after)
-            => !before.Exists(step => after.Exists(next => next.Library != step.Library && string.Equals(next.Function, step.Function, StringComparison.Ordinal)));
+        static Seq<ColorStep> Followed(Work.FusedChain before, Seq<ColorStep> after)
+            => (before.Taken is shading_color_alpha.opaque ? before.Steps.Add(ColorStep.Of(imaging_color_step_code.opaque)) : before.Steps) + after;
 
         bool Reads(Picture pass) => _digests.TryGetValue(pass, out UInt128 digest) && digest == inner.Digest;
     }
 
-    private static Seq<KernelRecord> Joined(Seq<KernelRecord> inner, Seq<KernelRecord> outer)
-        => inner.Last == PixelKernels.Premultiply && outer.Head == PixelKernels.Unpremultiply ? inner.Init + outer.Tail : inner + outer;
-
     // --- [LOWERING]
 
-    private static Seq<KernelRecord> Straight(Picture input, Seq<KernelRecord> steps)
-        => !steps.IsEmpty && input.Content.Code() is shading_color_alpha.premultiplied
-            ? PixelKernels.Unpremultiply.Cons(steps).Add(PixelKernels.Premultiply)
-            : steps;
-
-    private static Seq<KernelRecord> ColorSteps(ColorTransform transform, Picture input) => Straight(input, ColorKernels.Encode(transform, input));
+    private static Work Chained(Picture input, Seq<ColorStep> steps, PixelContent shown, Option<(PixelExtent Extent, Point Origin)> window = default)
+        => new Work.FusedChain(input, steps, input.Content.Form(), shown.Form(), window);
 
     private Fin<UInt128> Lowering(GraphItem item)
         => item switch {
@@ -390,7 +387,9 @@ internal sealed class PictureGraph {
         KernelRecord record = KernelRecord.Of(kernel) with { Grid = run.Grid, GroupBytes = run.GroupBytes };
         Work alone = new Work.Run(run, record);
         return (run is { Outputs: [KernelOutput.Picture { Extent.IsNone: true, Channels: 4 }], Grid.IsNone: true, GroupBytes: 0 } && kernel is { Reads: [Picture input], Constants.IsEmpty: true }
-            ? _stitched(kernel).Map(joins => joins ? new Work.FusedChain(input, [record]) : alone) : alone).Bind(work => Lower(run, work));
+            ? _stitched(kernel).Map(joins => joins ? Chained(input, [new ColorStep(default, record.Record) {
+                Brought = Some((record.Library, record.Function, input.Content.Form())),
+            }], input.Content) : alone) : alone).Bind(work => Lower(run, work));
     }
 
     private Fin<UInt128> Lowering(Picture pass)
@@ -402,17 +401,17 @@ internal sealed class PictureGraph {
                 guide, _supplied.Bind(held => held.Guides.Find(guide.Role)).Map<Work>(static pixels => new Work.Data(new PixelSource.Frame(pixels))).IfNone(() =>
                     new Work.Supplied(Some(guide.Role)))),
             Picture.Image image => Lower(image, new Work.Data(image.Source)),
-            Picture.Point { Transform: ColorTransform.Sequence sequence } point when !sequence.Statistics.IsEmpty || ColorSteps(sequence, point.Input).Count > (int)imaging_color_program_limit.steps
+            Picture.Point { Transform: ColorTransform.Sequence sequence } point when !sequence.Statistics.IsEmpty || !ColorKernels.Encode(sequence, point.Input).Joins()
                 => Walked(sequence.Steps.Fold(point.Input, static (pass, step) => new Picture.Point(pass, step))),
-            Picture.Point point => ColorSteps(point.Transform, point.Input) switch {
+            Picture.Point point => ColorKernels.Encode(point.Transform, point.Input) switch {
                 [] => Walked(point.Input),
-                var steps => Lower(point, new Work.FusedChain(point.Input, steps)),
+                var steps => Lower(point, Chained(point.Input, steps, point.Content)),
             },
             Picture.Positional positional => positional.Operation switch {
                 PositionalOperation.AlphaConversion { Convention: var to } when to == AlphaConvention.Straight && positional.Input is Picture.Positional { Operation: PositionalOperation.AlphaConversion { Convention: var from } } paired
                     && from == AlphaConvention.Associated => Walked(paired.Input),
                 EdgeSource { Channel: var channel } when channel == EdgeChannel.Color => Walked(positional.Input),
-                var operation => PixelKernels.Positional(operation, positional.Input).Bind(step => Lower(positional, new Work.FusedChain(positional.Input, [step], positional.Window))),
+                var operation => PixelKernels.Positional(operation, positional.Input).Bind(step => Lower(positional, Chained(positional.Input, [step], positional.Content, positional.Window))),
             },
             Picture.Filtered filtered => PictureOperations.Plan(filtered).Bind(work => Lower(filtered, work)),
             Picture.Warped warped => WarpMaps.Parted(warped).Match(Some: parted => Walked(parted), None: () => WarpMaps.Moved(warped).Bind(work => Lower(warped, work))),
@@ -452,12 +451,12 @@ internal sealed class PictureGraph {
     private static Work Uniform(Picture input, QuantizationScheme.Uniform uniform)
         => uniform is { Pattern: DitherPattern.Diffusion, Amount: not 0f }
             ? Work.Transform(input, (QuantizationScheme)uniform, QuantizationKernels.Rounded)
-            : new Work.FusedChain(input, Straight(input, [QuantizationKernels.Uniform(uniform)]));
+            : Chained(input, [QuantizationKernels.Uniform(uniform)], input.Content);
 
     private static Fin<Work> Generated(Picture.Generated generated)
         => generated.Generator switch {
-            DepthMeters depth => new Work.FusedChain(depth.Distances, [KernelRecord.Of(new shading_camera_depth { scale = depth.Meters }).Called(ShaderFunction.ImagingDepth)]),
-            UnitNormals normals => new Work.FusedChain(normals.Sums, [new KernelRecord(ShaderFunction.ImagingNormals)]),
+            DepthMeters depth => Chained(depth.Distances, [ColorStep.Of(imaging_color_step_code.depth, new shading_camera_depth { scale = depth.Meters })], generated.Content),
+            UnitNormals normals => Chained(normals.Sums, [ColorStep.Of(imaging_color_step_code.normals)], generated.Content),
             CameraVelocity moved => Work.Operation(moved, moved.Depth, static (held, _, _) => AccumulatedPicture.Moved(held)),
             SurfacePicture { Work: ModelLayers layers } drawn => Models.Layered(drawn, layers, generated.Extent),
             SkyView sky => Atmospheres.Encode(sky, generated.Extent),

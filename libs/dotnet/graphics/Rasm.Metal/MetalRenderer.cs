@@ -227,7 +227,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
         => Submitted(WorkPace.Frame, stream => IO.lift(() =>
             from read in source.Kept(stream.Resources)
             from written in destination.Kept(stream.Resources)
-            from transfer in stream.Transfer(source.Texture, destination.Texture, region, color)
+            from transfer in stream.Transfer(this, source.Texture, destination.Texture, region, color)
             select transfer).Bind(static transfer => transfer));
 
     // --- [ORDER]

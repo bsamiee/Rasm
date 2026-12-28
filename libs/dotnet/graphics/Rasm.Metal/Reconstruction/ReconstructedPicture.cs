@@ -199,7 +199,7 @@ internal static unsafe class ReconstructedPicture {
               from wrapped in scope.Wrap(texture)
               from texel in IO.lift(PixelExtent.Validated(1, 1))
               from sampled in PictureOperations.Resized(scope, image, texel)
-              from converted in scope.Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), wrapped, [sampled])
+              from converted in scope.Copy(sampled, wrapped)
               select texture);
 
     internal static object Layer(Picture.Reconstructed pass)

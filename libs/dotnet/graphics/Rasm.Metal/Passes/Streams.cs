@@ -81,7 +81,7 @@ internal static class Streams {
                from drawn in toSeq(Range(0, due)).Rev().IterM(behind => Taken(
                    held.State.Stream, behind, int.Sign(passed.Gone), period * (behind == due - 1 ? gone - behind : 1), behind is 0 ? [new PlannedSource(Some(picture.Texture))] : []))
                from last in scope.Wrap(picture.Texture)
-               from image in scope.Produced(node, extent, shown => scope.Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), shown, [last]))
+               from image in scope.Produced(node, extent, shown => scope.Copy(last, shown))
                select new Made(image);
 
         IO<Unit> Taken(GraphicsStream stream, int behind, int way, double interval, Seq<PlannedSource> outputs) {
@@ -98,7 +98,7 @@ internal static class Streams {
         => frame switch {
             CodedFrame => from kept in scope.Scratch(extent, format: MPSImageFeatureChannelFormat.Float16)
                           from followed in scope.Record(operation, extent, kept)
-                          from placed in scope.Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), shown, [kept])
+                          from placed in scope.Copy(kept, shown)
                           select placed,
             PaneFrame { Passing.IsSome: true } or PartedFrame { Passing.IsSome: true } => scope.Record(operation, extent).Map(static _ => unit),
             PlayedFrame or PaneFrame or PartedFrame => scope.Record(operation, extent, shown).Map(static _ => unit),

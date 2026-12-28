@@ -158,7 +158,7 @@ internal sealed class CommandScope {
                ArrayLength = (nuint)images.Count, MipmapLevelCount = copies.Mipmapped ? (nuint)(int.Log2(int.Max(size.Width, size.Height)) + 1) : 1,
                StorageMode = MTLStorageMode.Private, Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
            })
-           from drawn in images.Map((image, slice) => Viewed(stack, MTLTextureType.k2D, slice).Bind(Wrap).Bind(plane => Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), plane, [Some(image)]))).IterM(identity)
+           from drawn in images.Map((image, slice) => Viewed(stack, MTLTextureType.k2D, slice).Bind(Wrap).Bind(plane => Copy(image, plane))).IterM(identity)
            from reduced in when(stack.MipmapLevelCount > 1, Stream.Blit(blit => blit.GenerateMipmapsForTexture(stack))).As()
            select Following(stack, images.Map(static image => image.Texture));
 
@@ -219,14 +219,9 @@ internal sealed class CommandScope {
                from written in operation.Written.Map((role, index) => (Role: role, Source: outputs.At(index).IfNone(new PlannedSource(Option<IMTLTexture>.None)))).MapM(row => Standing(row.Role, row.Source, filled: false))
                from reached in operation.Reached.MapM(source => Standing(0u, source))
                from stream in operation.Kept.Traverse(Kept).As()
-               from made in IO.lift(() => Recorded(read.Filter(static resource => resource.Object.IsSome) + written, reached.Choose(static resource => resource.Object).Strict(), stream))
+               from made in IO.lift(() => GraphicsSession.Record(Renderer, Stream, operation, size, read.Filter(static resource => resource.Object.IsSome) + written, reached.Choose(static resource => resource.Object).Strict(), stream))
                select made + toHashMap(written.Choose(static resource => resource.Object.Map(held => (resource.Role, held))));
 
-        Fin<HashMap<uint, IMTLResource>> Recorded(Seq<PlannedResource> resources, Seq<IMTLResource> reached, Option<GraphicsStream> stream)
-            => GraphicsSession.Of(Renderer).Bind(session => GraphicsSession.Shaders(Renderer, operation.Library).Bind(shaders => {
-                using PlannedCall call = new(operation, operation.Size.IfNone(size), resources) { Reached = reached, Stream = stream, Shaders = shaders };
-                return session.Record(Stream, call, operation.Name);
-            }));
     }
 
     [Description("Draws an operation into a picture of its own, as large as the size it is drawn over unless its plan decides")]
@@ -288,7 +283,7 @@ internal sealed class CommandScope {
 
     internal Fin<Unit> Finished(Option<IMTLTexture> root) {
         CommandStream stream = Stream.Settled();
-        return stream.Output(_publishing.Map(work => work.Map(_ => ReleaseImages())), root, _order, outcome => {
+        return stream.Output(Renderer, _publishing.Map(work => work.Map(_ => ReleaseImages())), root, _order, outcome => {
             _ = Interlocked.Or(ref _abandoned, outcome.IsSucc ? 0 : 1);
             ignore(Ended(outcome.IsSucc));
             ignore(outcome.IsFail ? _order.Iter(static held => held.Raised()) : unit);
@@ -319,8 +314,8 @@ internal sealed class CommandScope {
             Work.Data data => Uploaded(node, data.Source).Map(static texture => new Made(texture)),
             Work.Cached cached => IO.pure(new Made(cached.Texture)),
             Work.FusedChain chain => Image(chain.Source).Bind(source => Published(node, source).Match(
-                Some: target => Wrap(target).Bind(destination => Stitched(chain, source, destination, Deferred).Map(_ => destination)),
-                None: () => Transform(node, chain.Source, Fin.Succ, (read, destination) => Stitched(chain, read, destination, identity)))).Map(static image => new Made(image)),
+                Some: target => Wrap(target).Bind(destination => Colored(chain, source, destination, Deferred).Map(_ => destination)),
+                None: () => Transform(node, chain.Source, Fin.Succ, (read, destination) => Colored(chain, read, destination, identity)))).Map(static image => new Made(image)),
             Work.Layers layers => Operated(node, layers.Backdrop, _ => Passes.Layers.Stated(layers.Backdrop, layers.Laid)),
             Work.Run run => Ran(node, run).Bracket(),
             Work.Planned { Stated.Outputs: var outputs, Plan: var plan } => Planned(node, plan, outputs).Bracket(),
@@ -498,7 +493,7 @@ internal sealed class CommandScope {
            from scope in IO.lift(() => new CommandScope(Renderer, Stream, None, graph, _operation, stages: 0, span: null, None) { _given = Some((root, destination)) })
            from drawn in (from encoded in scope.Encoded(graph.Compiled([], Stream.Resources.Found), picture)
                           from image in scope.Image(picture)
-                          from placed in ReferenceEquals(image, destination) ? IO.pure(unit) : Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), destination, [image])
+                          from placed in ReferenceEquals(image, destination) ? IO.pure(unit) : Copy(image, destination)
                           select placed).Bracket().Ensuring(IO.lift(scope.ReleaseImages))
            select drawn;
 
@@ -506,7 +501,8 @@ internal sealed class CommandScope {
         => _published.Filter(output => node.Key.IsNone && output.Digest == node.Digest && (output.Target.Width, output.Target.Height) == (source.Width, source.Height))
             .Map(static output => output.Target);
 
-    private IO<Unit> Deferred(IO<Unit> work) => IO.lift(() => ignore(_publishing = Some(work)));
+    [Description("Leaves the last pass to the end of commands of our own. In those of a host it goes at once, so what refuses it reaches the caller")]
+    private IO<Unit> Deferred(IO<Unit> work) => Stream.Purpose is CommandPurpose.Own ? IO.lift(() => ignore(_publishing = Some(work))) : work;
 
     internal IO<MPSImage> Produced(Node node, PixelExtent extent, Func<MPSImage, IO<Unit>> encode, int channels = 4)
         => _given.Filter(given => given.Digest == node.Digest && (given.Image.Width, given.Image.Height) == ((nuint)extent.Width, (nuint)extent.Height)).Match(
@@ -613,9 +609,9 @@ internal sealed class CommandScope {
 
     // --- [ENCODING]
 
-    internal IO<Unit> Dispatch(KernelRecord record, MPSImage destination, Seq<Option<MPSImage>> reads)
-        => Reading(record, reads.Choose(identity).Strict(), handles =>
-            record.Encode(Stream, Some(destination.Texture).Cons(reads.Map(static read => read.Map(static image => image.Texture))), handles));
+    [Description("Copies a picture into one of any format, as far as both reach")]
+    internal IO<Unit> Copy(MPSImage source, MPSImage destination)
+        => Colored(source, destination, new imaging_color_work { given = shading_color_alpha.premultiplied, taken = shading_color_alpha.premultiplied }, [], identity);
 
     internal IO<Unit> Copy(MPSImage source, MPSImage destination, PixelExtent extent) => Copy(destination, [(source, new Rectangle(0, 0, extent.Width, extent.Height), Point.Empty)]);
 
@@ -624,28 +620,27 @@ internal sealed class CommandScope {
             part.Source.Texture, 0, 0, new MTLOrigin(part.Region.X, part.Region.Y, 0), new MTLSize(part.Region.Width, part.Region.Height, 1),
             destination.Texture, 0, 0, new MTLOrigin(part.Place.X, part.Place.Y, 0))));
 
-    private IO<Unit> Stitched(Work.FusedChain chain, MPSImage source, MPSImage destination, Func<IO<Unit>, IO<Unit>> issue) {
-        KernelRecord record = KernelRecord.Stitched(chain.Steps, chain.Window);
-        bool drawn = destination.Texture.Drawn;
-        IO<Unit> compiled = drawn
-            ? use(Stream.Drawing(record.Called(ShaderFunction.ImagingColorProgramDrawn), destination.PixelFormat)).Map(static _ => unit).Bracket()
-            : use(Stream.Kernel(record)).Map(static _ => unit).Bracket();
-        return compiled.Bind(_ => Reading(record, [source], handles => issue(drawn
-            ? record.Draw(Stream, destination.Texture, source.Texture, handles)
-            : record.Encode(Stream, [Some(destination.Texture), Some(source.Texture)], handles))));
-    }
+    private IO<Unit> Colored(Work.FusedChain chain, MPSImage source, MPSImage destination, Func<IO<Unit>, IO<Unit>> issue)
+        => Colored(source, destination, new imaging_color_work {
+            given = chain.Given, taken = chain.Taken, part = new imaging_color_part { origin = chain.Window.Corner, whole = chain.Window.Size },
+        }, chain.Steps, issue);
+
+    [Description("Works a picture by steps of color. It counts as read once that is issued, with the pictures the steps bind")]
+    private IO<Unit> Colored(MPSImage source, MPSImage destination, imaging_color_work work, Seq<ColorStep> steps, Func<IO<Unit>, IO<Unit>> issue)
+        => from size in IO.lift(destination.Dimensions)
+           from given in IO.lift(source.Dimensions)
+           let bound = steps.Bind(static step => step.Record.Handles).Map(static handle => handle.Source).Strict()
+           from textures in bound.MapM(Texture)
+           let operation = ColorSteps.Stated(work with { drawn = destination.Texture.Drawn.Flag, extent = new[] { (uint)given.Width, (uint)given.Height, 0u } },
+               new PlannedSource(source), steps, textures.Map(static texture => new PlannedSource(Some(texture))).Strict())
+           from issued in issue(Record(operation, size, destination).Map(static _ => unit))
+           from _ in IO.lift(() => source.Cons(bound.Choose(read => Found(read).ToOption().Bind(static found => found.Made is MPSImage image ? Some(image) : None)))
+               .Distinct().Iter(image => Read(image)))
+           select issued;
 
     private IO<Seq<(int Buffer, int Offset, IMTLTexture Texture)>> Handles(KernelRecord record, Seq<KernelBuffer> rows)
         => Bound(record, rows).MapM(handle => Texture(handle.Source).Map(texture => (handle.Buffer, handle.Offset, Texture: texture)));
 
     private static Seq<(int Buffer, int Offset, KernelResource Source)> Bound(KernelRecord record, Seq<KernelBuffer> rows)
         => record.Stated(rows).Map(static (buffer, index) => buffer is BoundRecord held ? held.Handles.Map(handle => (Buffer: index, handle.Offset, handle.Source)) : []).Bind(identity);
-
-    [Description("Encodes a kernel over images, which count as read once it is issued, with those its record binds")]
-    private IO<Unit> Reading(KernelRecord record, Seq<MPSImage> inputs, Func<Seq<(int Buffer, int Offset, IMTLTexture Texture)>, IO<Unit>> encode)
-        => from handles in Handles(record, record.Buffers)
-           from issued in encode(handles)
-           from _ in IO.lift(() => (inputs + Bound(record, record.Buffers).Choose(handle => Found(handle.Source).ToOption().Bind(static found => found.Made is MPSImage image ? Some(image) : None)))
-               .Distinct().Iter(image => Read(image)))
-           select issued;
 }

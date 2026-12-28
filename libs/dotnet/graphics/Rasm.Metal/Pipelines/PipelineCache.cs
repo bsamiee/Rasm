@@ -9,7 +9,6 @@ using Foundation;
 using Metal;
 using ObjCRuntime;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Pictures;
 using Rasm.Storage.Digests;
@@ -64,17 +63,14 @@ internal sealed record ComputeProgram(IMTLComputePipelineState State, string Nam
     public void Dispose() => State.Dispose();
 }
 
-[Description("A function as one pipeline runs it, with the steps stitched into it")]
-internal readonly record struct ProgramKey(Assembly Library, string Entry, Seq<(int Index, uint Value)> Constants, Seq<(Assembly Library, string Function)> Steps = default) {
-    internal static ProgramKey Of(KernelRecord record) => new(record.Library, record.Function, record.Constants, record.Steps);
+internal readonly record struct ProgramKey(Assembly Library, string Entry, Seq<(int Index, uint Value)> Constants) {
+    internal static ProgramKey Of(KernelRecord record) => new(record.Library, record.Function, record.Constants);
 }
 
 [Description("A pipeline that draws into a pass, over what the pass holds where its color has a factor to blend by")]
 internal readonly record struct RenderKey(PassAttachments Pass, string Vertex, ProgramKey Fragment, Option<MTLBlendFactor> Blend = default);
 
 internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
-    private const string RunFunction = "imaging_color_steps";
-    private const string StepFunction = "imaging_next_step";
     private const int PipelineCapacity = 256;
 
     private readonly ConcurrentDictionary<(Assembly Library, string Entry), bool> _stitchable = new();
@@ -88,10 +84,9 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     // --- [PIPELINES]
 
     internal Fin<Lifetime<ComputeProgram>> Kernel(ProgramKey program, bool compiles)
-        => Cached(_kernels, program, key => Compiled(key, (_, archive, function, linked) => {
+        => Cached(_kernels, program, key => Compiled(key, (_, archive, function) => {
             using MTL4PipelineOptions reflected = new() { ShaderReflection = MTL4ShaderReflection.BindingInfo };
             using MTL4ComputePipelineDescriptor descriptor = new() { Label = key.Entry, Options = reflected, ComputeFunctionDescriptor = function };
-            linked.Iter(steps => descriptor.StaticLinkingDescriptor = steps);
             return archive.Built(
                 found => ComputeProgram.Of(found.CreateComputePipelineState(descriptor, out NSError? _), key.Entry),
                 compiler => (ComputeProgram.Of(compiler.CreateComputePipelineState(descriptor, compilerTaskOptions: null, out NSError? error), key.Entry), error), key);
@@ -101,11 +96,10 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
         => Cached(_draws, drawn, key => key.Pass.Metal4 ? DrawnByMetal4(key) : DrawnByMetal3(key), compiles);
 
     private Fin<IMTLRenderPipelineState> DrawnByMetal4(RenderKey key)
-        => Compiled(key.Fragment, (library, archive, fragment, linked) => Specialized(library, key.Vertex, []).Bind(vertex => {
+        => Compiled(key.Fragment, (library, archive, fragment) => Specialized(library, key.Vertex, []).Bind(vertex => {
             using MTL4RenderPipelineDescriptor descriptor = new() {
                 Label = key.Fragment.Entry, VertexFunctionDescriptor = vertex, FragmentFunctionDescriptor = fragment, RasterSampleCount = key.Pass.Samples,
             };
-            linked.Iter(steps => descriptor.FragmentStaticLinkingDescriptor = steps);
             key.Pass.Colors.AsIterable().Iter((format, slot) => {
                 MTL4RenderPipelineColorAttachmentDescriptor color = descriptor.ColorAttachments.GetObject((nuint)slot);
                 (color.PixelFormat, color.WriteMask) = (format, slot is 0 ? MTLColorWriteMask.All : MTLColorWriteMask.None);
@@ -152,15 +146,11 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
 
     // --- [FUNCTIONS]
 
-    private Fin<T> Compiled<T>(ProgramKey program, Func<IMTLLibrary, PipelineArchive, MTL4FunctionDescriptor, Option<MTL4StaticLinkingDescriptor>, Fin<T>> compile)
+    private Fin<T> Compiled<T>(ProgramKey program, Func<IMTLLibrary, PipelineArchive, MTL4FunctionDescriptor, Fin<T>> compile)
         => WithLibrary(program.Library, library =>
             from archive in _archive.Value
             from function in Specialized(library, program.Entry, program.Constants)
-            from linked in program.Steps.IsEmpty ? Seq<MTL4FunctionDescriptor>() : program.Steps.Distinct().Add((KernelRecord.Shaders, StepFunction))
-                .Traverse(step => WithLibrary(step.Library, held => Specialized(held, step.Function, program.Constants))).As()
-            from compiled in compile(library, archive, function, linked.IsEmpty ? None : Some(new MTL4StaticLinkingDescriptor {
-                PrivateFunctionDescriptors = [new MTL4StitchedFunctionDescriptor { FunctionGraph = Stitched(program.Steps.Map(static step => step.Function)), FunctionDescriptors = [.. linked] }],
-            }))
+            from compiled in compile(library, archive, function)
             select compiled);
 
     private static Fin<MTL4FunctionDescriptor> Specialized(IMTLLibrary library, string name, Seq<(int Index, uint Value)> constants)
@@ -188,15 +178,6 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
             values.SetConstantValue((nint)(&value), constant.Type, constant.Index);
         });
         return values;
-    }
-
-    private static MTLFunctionStitchingGraph Stitched(Seq<string> steps) {
-        MTLFunctionStitchingInputNode[] inputs = [.. Enumerable.Range(0, 4).Select(static index => new MTLFunctionStitchingInputNode((nuint)index))];
-        Seq<MTLFunctionStitchingFunctionNode> nodes = steps.Tail.Fold(steps.Take(1).Map(name => new MTLFunctionStitchingFunctionNode(name, [.. inputs], [])).Strict(), (held, name) => {
-            MTLFunctionStitchingFunctionNode step = new(StepFunction, [held.Count is 1 ? inputs[3] : held[^2]], []);
-            return held.Add(step).Add(new MTLFunctionStitchingFunctionNode(name, [held[^1], inputs[1], inputs[2], step], []));
-        });
-        return new(RunFunction, [.. nodes.Init], nodes[^1], []);
     }
 
     // --- [LIBRARIES]
