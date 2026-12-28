@@ -70,7 +70,7 @@ internal static class CameraRows {
                 .. CameraMotion.Rows(workspace, entry, series),
                 .. CameraNavigation.Controls(workspace, entry, series, preview),
                 .. CameraMotion.TimingRows(workspace, entry, series),
-                Button("Camera.RemoveMotion", Edited(doc, entry.Id, "Camera.RemoveMotion", static held => held with { Series = None })),
+                Button("Camera.RemoveMotion", Stilled(doc, entry.Id)),
             ]) { Gap = Gap.Inner }).ToSeq(),
         ];
         return PanelLayout.Section(Wording.Write(LocalText.Culture, "Camera.Title"), edits,
@@ -105,6 +105,8 @@ internal static class CameraRows {
 
     private static IO<Unit> Edited(RhinoDoc doc, Guid id, string message, Func<QueuedRender, QueuedRender> update)
         => CameraNavigation.Stop(doc) >> ViewRows.Changed(doc, id, Wording.Write(LocalText.Culture, message), held => update(held)) >> ClearedFrame(doc, id);
+
+    internal static IO<Unit> Stilled(RhinoDoc doc, Guid id) => Edited(doc, id, "Camera.RemoveMotion", static held => held with { Series = None });
 
     internal static IO<Unit> ClearedFrame(RhinoDoc doc, Guid id)
         => Workspace.Write(doc, view => view.Entry == Some(id)

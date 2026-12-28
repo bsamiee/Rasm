@@ -37,8 +37,8 @@ internal static class ReferenceSetups {
                    from place in Placed(run.Document)
                    from kept in Kept(run.Document, Path.GetFileNameWithoutExtension(file.To()), said => Saved.Import(Some(run.Document), file, place, Some(said)))
                    select kept),
-        ("Save", Choosing(run, static _ => true, static (command, setup) =>
-            Filed(command.Document, FileChoice.Save, "Reference.Save", CodecKind.Json.Key).Bind(file => Saved.Export(setup, file)))),
+        ("Save", Choosing(run, static _ => true, static (command, setup) => IO.lift(setup.Value).Bind(lighting =>
+            Filed(command.Document, FileChoice.Save, "Reference.Save", CodecKind.Json.Key).Bind(file => FilePublication.Write(file, lighting, ReferenceLighting.Json))))),
         ("Rename", Choosing(run, Writable, static (command, setup) => Named(command.Document, (string)setup.Name)
             .Bind(name => Kept(command.Document, (string)name, said => Saved.Save(Some(command.Document), setup with { Name = name }, Some(said)))))),
         ("Delete", Choosing(run, Writable, static (command, setup) => {

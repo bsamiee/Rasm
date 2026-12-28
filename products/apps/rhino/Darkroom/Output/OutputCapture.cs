@@ -154,8 +154,7 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
             static (edit, kind) => edit.Edited(target => target.Retyped(kind))) { Name = "Format", Face = Worded },
         new Command<OutputEdit>.Change(static edit => edit.Edited(static _ => None)) { Name = "Remove" },
         Row.Run<OutputEdit>("Deliver", edit =>
-            from workspaces in Workspace.Of(doc).Read
-            from workspace in IO.lift(workspaces.Head.ToFin(Fault.Of(FinishingReason.Missing, nameof(Workspace))))
+            from workspace in Workspace.Read(doc)
             from plan in DeliveryPlan.Of(workspace with { Queue = workspace.Queue with { Output = edit.Capture } })
             from delivered in DeliveryReading.Publish(doc, plan)
             from told in DeliveryReading.Reported(doc, delivered)

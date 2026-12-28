@@ -65,7 +65,7 @@ internal static class CameraNavigation {
             None: () => Seq(
                 PanelLayout.Setting(Wording.Write(LocalText.Culture, "Camera.Playback"), workspace.View.CameraLoop, toSeq(Enum.GetValues<CameraLoop>()), LoopName,
                     loop => Workspace.Write(workspace.Document, view => view with { CameraLoop = loop })),
-                PanelLayout.Button(Wording.Write(LocalText.Culture, "Camera.Play"), Some(Navigate(workspace.Document, Playing(workspace, entry, series).OnMainThread)))));
+                PanelLayout.Button(Wording.Write(LocalText.Culture, "Camera.Play"), Some(Play(workspace, entry, series)))));
 
     private static View.Flex Frame(Workspace workspace, QueuedRender entry, AnimationSeries series, Option<CameraPlayback> preview) {
         bool playing = preview.IsSome;
@@ -216,6 +216,9 @@ internal static class CameraNavigation {
         CameraLoop.Repeat => "Camera.PlayRepeat",
         CameraLoop.PingPong => "Camera.PlayPingPong",
     });
+
+    internal static IO<Unit> Play(Workspace workspace, QueuedRender entry, AnimationSeries series)
+        => Navigate(workspace.Document, Playing(workspace, entry, series).OnMainThread);
 
     private static IO<Unit> Playing(Workspace workspace, QueuedRender entry, AnimationSeries series) {
         RhinoDoc doc = workspace.Document;

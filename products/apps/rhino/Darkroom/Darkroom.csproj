@@ -12,6 +12,10 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
+    <ItemGroup Label="Yak">
+        <YakKeyword Include="render;rendering;postprocessing;grading;color;look;film;halftone;lut;exr;print;animation;batch" />
+    </ItemGroup>
+
     <ItemGroup Label="Packages">
         <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="Humanizer.Core" ExcludeAssets="runtime" /> <!-- Rhino loads its own Humanizer for every plug-in -->

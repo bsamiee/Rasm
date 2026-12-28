@@ -795,6 +795,8 @@
     "Command.Which": "Effect",
     "Command.WhichLook": "Look",
     "Command.LookChoice": "{name} ({place})",
+    "Command.Camera": "Move a camera",
+    "Command.WhichMove": "View with a camera move",
     "Command.Reference": "Light a reference picture",
     "Command.WhichReference": "Reference light",
     "Reference.Photograph": "Photograph to take the light from",

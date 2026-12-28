@@ -372,6 +372,9 @@ internal sealed record Workspace(
         return state.Displayed(PictureCache.Of(doc).Standing);
     }
 
+    internal static IO<Workspace> Read(RhinoDoc doc)
+        => Of(doc).Read.Bind(static found => IO.lift(found.Head.ToFin(Fault.Of(FinishingReason.Missing, nameof(Workspace)))));
+
     internal static StateSource<Workspace> Mounted(RhinoDoc doc) {
         StateSource<Workspace> state = StateSource.Join(Of(doc), Lights.State(doc),
             static (workspace, lights) => workspace with { SceneLights = lights }, static workspace => (workspace with { SceneLights = [] }, workspace.SceneLights));
