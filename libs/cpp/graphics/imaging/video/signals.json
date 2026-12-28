@@ -188,7 +188,7 @@
             "color_gain": 1.0,
             "killer": 0.05,
             "gamma": 2.4,
-            "flywheel": 15.0,
+            "flywheel": 15.7,
             "vertical_slip": 9.0
         },
         "capture": { "title": "Capture", "source": "Estimated. Signal values without the gamma of a set, each line put straight by its own sync, as a time base corrector does", "base": "comb", "decoder": "comb_filter", "leveling": 1.0, "gamma": 1.0, "flywheel": 0.0 },
