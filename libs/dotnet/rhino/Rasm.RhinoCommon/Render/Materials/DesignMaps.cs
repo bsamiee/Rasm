@@ -8,7 +8,6 @@ using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Forming;
 using Rasm.Materials.Interchange;
-using Rasm.Materials.Layouts;
 using Rasm.Materials.Maps;
 using Rasm.Storage.Digests;
 
@@ -71,7 +70,7 @@ public sealed class DesignMaps(Func<MaterialDesign, IO<MaterialLibrary>> library
             from supply in use(library.Texture(chart.Extent, lanes: 2))
             from laid in chart.Write(new ChartRows(points.Texels<Vector4>, shape.Texels<Vector4>, supply.Texels<Vector2>))
             from raster in use(program.Raster(new MaterialDomain.Object(new MaterialAtlas(points, surface.Texel(extent))) {
-                Instance = MaterialInstance.Of(surface.Units.On(new LayoutWall())) with { Strokes = chart.Strokes },
+                Instance = chart.Instance,
                 Surroundings = new() { Mesh = Some(shape), Supply = Some(supply) },
             }))
             from written in raster.Archive(stream, properties, s_kept)

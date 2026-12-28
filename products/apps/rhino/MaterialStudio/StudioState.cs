@@ -112,10 +112,10 @@ internal sealed record Candidate(Option<MaterialEntry> Entry, Option<MaterialApp
 }
 
 internal sealed record StudioState {
-    private sealed record ModelReading(DocumentUnits Units, Seq<SelectedSurface> Selected, Seq<(PlacedObject Placed, KeptUnits Units)> Laid, Seq<MaterialEntry> Materials, Option<MaterialEntry> Worn);
+    private sealed record ModelReading(DocumentUnits Units, Seq<SelectedSurface> Selected, Seq<(PlacedObject Placed, MaterialOverrides Overrides)> Laid, Seq<MaterialEntry> Materials, Option<MaterialEntry> Worn);
 
     private sealed class Session(RhinoDoc doc) {
-        private sealed record Kept(bool Watched, Option<(DocumentUnits Units, Seq<SelectedSurface> Selected, Seq<(PlacedObject Placed, KeptUnits Units)> Laid)> Scene = default, HashMap<MaterialTarget, Seq<ReachedSurface>> Reached = default);
+        private sealed record Kept(bool Watched, Option<(DocumentUnits Units, Seq<SelectedSurface> Selected, Seq<(PlacedObject Placed, MaterialOverrides Overrides)> Laid)> Scene = default, HashMap<MaterialTarget, Seq<ReachedSurface>> Reached = default);
 
         private static readonly ReadModel<ContentRows<MaterialEntry>> s_materials = ContentRows.Of<RenderMaterial, MaterialEntry>(MaterialEntry.Of);
 
@@ -171,12 +171,12 @@ internal sealed record StudioState {
                let worn = scene.Selected.Head.Bind(static row => row.Material).Filter(id => scene.Selected.ForAll(row => row.Material == Some(id))).Bind(stored.Find)
                select new ModelReading(scene.Units, scene.Selected, scene.Laid, stored.Rows.Filter(static entry => entry.IsShared).Strict(), worn);
 
-        private IO<(DocumentUnits Units, Seq<SelectedSurface> Selected, Seq<(PlacedObject Placed, KeptUnits Units)> Laid)> Fresh
+        private IO<(DocumentUnits Units, Seq<SelectedSurface> Selected, Seq<(PlacedObject Placed, MaterialOverrides Overrides)> Laid)> Fresh
             => from targets in SurfaceTarget.Selected(doc)
                from selected in targets.MapM(target => SelectedSurface.Read(doc, target))
                from units in DocumentUnits.Read(doc)
-               from laid in KeptUnits.Read(doc, new MaterialTarget.Surfaces(targets))
-               let read = (Units: units, Selected: selected, Laid: toSeq(laid.DistinctBy(static row => row.Placed.Path)).Strict())
+               from laid in new MaterialTarget.Surfaces(targets).Reached(doc).Bind(static reached => MaterialOverrides.Read(reached.Map(static row => row.Placed).Strict()))
+               let read = (Units: units, Selected: selected, Laid: laid)
                from kept in _kept.SwapIO(held => held.Watched ? held with { Scene = Some(read) } : held)
                select read;
 
@@ -202,7 +202,7 @@ internal sealed record StudioState {
     internal RhinoDoc Document { get; }
     internal DocumentUnits Units { get; }
     internal Seq<SelectedSurface> Selected { get; }
-    internal Seq<(PlacedObject Placed, KeptUnits Units)> Laid { get; init; }
+    internal Seq<(PlacedObject Placed, MaterialOverrides Overrides)> Laid { get; init; }
     internal Seq<MaterialEntry> Materials { get; }
     internal Option<MaterialEntry> Worn { get; }
     internal Candidate Held { get; }
@@ -211,7 +211,7 @@ internal sealed record StudioState {
     internal GalleryContents Gallery { get; private init; } = GalleryContents.Empty;
     internal BuildingReading Measured { get; private init; } = BuildingReading.Empty;
     internal Seq<ReachedSurface> Reached { get; private init; }
-    internal Seq<WallRepairs> Painted { get; init; }
+    internal Seq<(PlacedObject Placed, MaterialOverrides Overrides)> Painted { get; init; }
     internal bool Realtime { get; private init; }
     public Workbench Bench { get; init; } = new();
     internal Option<MaterialAppearance> Appearance { get; init; }

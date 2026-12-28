@@ -81,9 +81,9 @@ public sealed class RepairTests(Fixtures fixtures) {
                 Assert.Equal(1, steps);
                 Assert.Equal([painted.Id], formed);
                 Assert.All(walls, wall => Assert.Equal(worn.Id, doc.Objects.FindId(wall.Id).GetRenderMaterial(frontMaterial: true).Id));
-                WallRepairs held = Assert.Single(state.Painted);
-                Assert.Equal(painted.Id, held.Placed.Object.Id);
-                Assert.Equal(Assert.Single(RepairEvent.Of(Assert.Single(state.Finish.ToSeq()).Design)).Strokes, Assert.Single(held.Strokes.Rows).Field);
+                (PlacedObject marked, MaterialOverrides held) = Assert.Single(state.Painted);
+                Assert.Equal(painted.Id, marked.Object.Id);
+                Assert.Equal(Assert.Single(RepairEvent.Of(Assert.Single(state.Finish.ToSeq()).Design)).Strokes, Assert.Single(held.Strokes).Field);
                 Assert.Empty(after.Painted);
                 Assert.Empty(RepairEvent.Of(Assert.Single(after.Finish.ToSeq()).Design));
             })

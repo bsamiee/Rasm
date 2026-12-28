@@ -31,20 +31,20 @@ internal sealed class LaidWall {
     private readonly HashSet<LayoutPlace> _places;
 
     internal Seq<Guid> Path { get; }
-    internal KeptUnits Units { get; }
+    internal MaterialOverrides Overrides { get; }
     internal Seq<MaterialPiece> Pieces { get; }
 
-    private LaidWall(Seq<Guid> path, KeptUnits units, Seq<LaidFace> faces) {
-        (Path, Units, _faces) = (path, units, faces);
+    private LaidWall(Seq<Guid> path, MaterialOverrides overrides, Seq<LaidFace> faces) {
+        (Path, Overrides, _faces) = (path, overrides, faces);
         Pieces = faces.Map(static (face, index) => face.Pieces.Map(piece => piece with { Face = index })).Flatten().Strict();
         _places = toHashSet(Pieces.Map(static piece => piece.Place));
     }
 
-    internal static IO<LaidWall> Read(StudioState state, MaterialFinish finish, PlacedObject placed, KeptUnits units)
+    internal static IO<LaidWall> Read(StudioState state, MaterialFinish finish, PlacedObject placed, MaterialOverrides overrides)
         => from faces in LaidFace.Worn(state.Document, state.Units, finish, new ReachedSurface(placed, []))
            from flat in IO.lift(Fault.Unless(!faces.IsEmpty, RhinoReason.Unsupported, nameof(WallFace)))
-           from laid in MaterialBake.InBackground(faces.MapM(face => (face with { Own = face.Own.Map(_ => units) }).Laid(finish)))
-           select new LaidWall(placed.Path, units, laid);
+           from laid in MaterialBake.InBackground(faces.MapM(face => (face with { Own = face.Own.Map(_ => overrides) }).Laid(finish)))
+           select new LaidWall(placed.Path, overrides, laid);
 
     internal Option<(Complex At, MaterialPiece Piece)> Lands(FaceHit hit)
         => hit.Piece.Path == Path
@@ -72,7 +72,7 @@ internal sealed class LaidWall {
         => Pieces.Filter(piece => places.Contains(piece.Place)).Bind(piece => piece.Outline.Flattened(_faces[piece.Face].Slack)
             .Map<Primitive>(ring => new Primitive.Path(ring.Map(ScalarPoint (corner) => Standing(piece, corner)).Strict()) { Closed = true })).Strict();
 
-    internal Seq<LayoutPlace> Lost(KeptUnits held) => held.Rows.Map(static row => row.Place).Filter(place => !_places.Contains(place)).Strict();
+    internal Seq<LayoutPlace> Lost(MaterialOverrides held) => held.Units.Map(static row => row.Place).Filter(place => !_places.Contains(place)).Strict();
 }
 
 internal sealed record Laying {
@@ -92,32 +92,32 @@ internal sealed record Laying {
         toSeq(LanguageExt.List.unfold(seed, held => Conversions.Present(Seen.Contains(held.Next), held.Next))).Tail.Strict());
 
     private static (int At, int Of) Position(StudioState state)
-        => state.Laid.Map(wall => state.Bench.Laying.Around(wall.Units.Seed)).Map(static seen => (At: seen.Before.Count + 1, Of: seen.Before.Count + 1 + seen.After.Count))
+        => state.Laid.Map(wall => state.Bench.Laying.Around(wall.Overrides.Seed)).Map(static seen => (At: seen.Before.Count + 1, Of: seen.Before.Count + 1 + seen.After.Count))
             .Fold((At: 1, Of: 1), static (longest, next) => next.Of > longest.Of ? next : longest);
 
     private static StudioState Drawn(StudioState state, Func<(Seq<MaterialSeed> Before, Seq<MaterialSeed> After), MaterialSeed, MaterialSeed> next) {
         Laying laying = state.Bench.Laying;
-        Seq<(PlacedObject Placed, KeptUnits Units)> laid = state.Laid.Map(wall => wall with { Units = wall.Units with { Seed = next(laying.Around(wall.Units.Seed), wall.Units.Seed) } }).Strict();
-        return With(state with { Laid = laid }, laying.Rested() with { Picks = true, Seen = laying.Seen.TryAddRange((state.Laid + laid).Map(static wall => wall.Units.Seed)) });
+        Seq<(PlacedObject Placed, MaterialOverrides Overrides)> laid = state.Laid.Map(wall => wall with { Overrides = wall.Overrides with { Stated = Some(next(laying.Around(wall.Overrides.Seed), wall.Overrides.Seed)) } }).Strict();
+        return With(state with { Laid = laid }, laying.Rested() with { Picks = true, Seen = laying.Seen.TryAddRange((state.Laid + laid).Map(static wall => wall.Overrides.Seed)) });
     }
 
     // --- [BRICKS]
 
-    private Option<LaidWall> Wall((PlacedObject Placed, KeptUnits Units) held) => Walls.Find(wall => wall.Path == held.Placed.Path);
+    private Option<LaidWall> Wall((PlacedObject Placed, MaterialOverrides Overrides) held) => Walls.Find(wall => wall.Path == held.Placed.Path);
 
     private Seq<MaterialPiece> On(LaidWall wall) => wall.Pieces.Filter(piece => Picked.Contains((wall.Path, piece.Place))).Strict();
 
-    private static bool IsFormed(StudioState state, (PlacedObject Placed, KeptUnits Units) held) => state.Selected.Exists(row => row.IsFormed && held.Placed.Path == Seq(row.Target.Object));
+    private static bool IsFormed(StudioState state, (PlacedObject Placed, MaterialOverrides Overrides) held) => state.Selected.Exists(row => row.IsFormed && held.Placed.Path == Seq(row.Target.Object));
 
     private static bool Keeps(StudioState state, (Seq<Guid> Wall, LayoutPlace Place) brick)
-        => state.Laid.Exists(held => held.Placed.Path == brick.Wall && held.Units.Rows.Exists(row => row.Place == brick.Place));
+        => state.Laid.Exists(held => held.Placed.Path == brick.Wall && held.Overrides.Units.Exists(row => row.Place == brick.Place));
 
-    private static int Lost(StudioState state) => state.Laid.Sum(held => state.Bench.Laying.Wall(held).Map(wall => wall.Lost(held.Units).Count).IfNone(0));
+    private static int Lost(StudioState state) => state.Laid.Sum(held => state.Bench.Laying.Wall(held).Map(wall => wall.Lost(held.Overrides).Count).IfNone(0));
 
     private static StudioState With(StudioState state, Laying laying) => state with { Bench = state.Bench with { Laying = laying } };
 
-    private static StudioState Changed(StudioState state, Func<LaidWall, KeptUnits, KeptUnits> change)
-        => state with { Laid = state.Laid.Map(held => state.Bench.Laying.Wall(held).Map(wall => held with { Units = change(wall, held.Units) }).IfNone(held)).Strict() };
+    private static StudioState Changed(StudioState state, Func<LaidWall, MaterialOverrides, MaterialOverrides> change)
+        => state with { Laid = state.Laid.Map(held => state.Bench.Laying.Wall(held).Map(wall => held with { Overrides = change(wall, held.Overrides) }).IfNone(held)).Strict() };
 
     // --- [GESTURES]
 
@@ -129,7 +129,7 @@ internal sealed record Laying {
             Dragged = from start in Found(pressed)
                       from end in onto.Bind(Found)
                       where ReferenceEquals(start.Wall, end.Wall)
-                      let carried = Picked.Contains((start.Wall.Path, start.Brick.Place)) || start.Wall.Units.Rows.Exists(row => row.Place == start.Brick.Place)
+                      let carried = Picked.Contains((start.Wall.Path, start.Brick.Place)) || start.Wall.Overrides.Units.Exists(row => row.Place == start.Brick.Place)
                       select (start.Wall, toSeq((carried ? Seq(start.Brick, end.Brick) : start.Brick.Face == end.Brick.Face ? start.Wall.Between(start.Brick.Face, start.At, end.At) : Seq(start.Brick)).DistinctBy(static brick => brick.Place)).Strict(), carried),
         };
 
@@ -139,7 +139,7 @@ internal sealed record Laying {
             Seq<(Seq<Guid> Wall, LayoutPlace Place)> places = held.Bricks.Map(brick => (held.Wall.Path, brick.Place)).Strict();
             return (held.Carried, held.Bricks) switch {
                 (true, [var first, var second]) => With(
-                    Changed(state, (wall, units) => ReferenceEquals(wall, held.Wall) ? units.Swap(first, second) : units), rested with { Picked = rested.Picked.Except(places) }),
+                    Changed(state, (wall, own) => ReferenceEquals(wall, held.Wall) ? own.Swap(first, second) : own), rested with { Picked = rested.Picked.Except(places) }),
                 (true, _) => With(state, rested),
                 (false, _) => With(state, rested with { Picked = rested.Picked.TryAddRange(places) }),
             };
@@ -151,7 +151,7 @@ internal sealed record Laying {
     // --- [DOCUMENT]
 
     private static IO<Widget> Read(StudioState state, MaterialFinish finish)
-        => from read in state.Laid.Filter(held => IsFormed(state, held)).Map<K<IO, LaidWall>>(held => LaidWall.Read(state, finish, held.Placed, held.Units)).PartitionFallible().As()
+        => from read in state.Laid.Filter(held => IsFormed(state, held)).Map<K<IO, LaidWall>>(held => LaidWall.Read(state, finish, held.Placed, held.Overrides)).PartitionFallible().As()
            from kept in Bring(state.Document, held => held with {
                Walls = read.Succs,
                Refusal = read.Succs.IsEmpty ? read.Fails.Head : None,
@@ -160,12 +160,12 @@ internal sealed record Laying {
            })
            select Widget.Empty;
 
-    internal static IO<Unit> Write(StudioState state, string label, Seq<(PlacedObject Placed, KeptUnits Units)> laid) {
-        Seq<(PlacedObject Placed, KeptUnits Held, KeptUnits Next)> changed = state.Laid.Zip(laid, static (held, next) => (next.Placed, Held: held.Units, Next: next.Units))
-            .Filter(static row => row.Held != row.Next).Strict();
-        return Building.Write(state, label, changed.Map(static row => row.Placed).Strict(), changed.IterM(row =>
-            when(row.Held.Seed != row.Next.Seed, MaterialSeed.Edit(state.Document, new MaterialTarget.Pieces(Seq(row.Placed.Path)), _ => Some(row.Next.Seed)).Map(static _ => unit)).As()
-            >> when(row.Held.Rows != row.Next.Rows, KeptUnits.Edit(state.Document, new MaterialTarget.Pieces(Seq(row.Placed.Path)), _ => row.Next).Map(static _ => unit)).As()));
+    internal static IO<Unit> Write(StudioState state, string label, Seq<(PlacedObject Placed, MaterialOverrides Overrides)> laid) {
+        FrozenDictionary<Seq<Guid>, MaterialOverrides> changed = state.Laid.Zip(laid).Filter(static row => row.First.Overrides != row.Second.Overrides)
+            .ToFrozenDictionary(static row => row.Second.Placed.Path, static row => row.Second.Overrides);
+        Seq<PlacedObject> walls = laid.Map(static row => row.Placed).Filter(placed => changed.ContainsKey(placed.Path)).Strict();
+        return Building.Write(state, label, walls, MaterialOverrides.Edit(state.Document, walls, (placed, held) =>
+            held with { Stated = changed[placed.Path].Stated, Units = changed[placed.Path].Units }).Map(static _ => unit));
     }
 
     // --- [ROWS]
@@ -187,7 +187,7 @@ internal sealed record Laying {
         },
         Row.Show<StudioState>("Bricks", static state => new View.Text(
             (FormedMaterial.Forming.IsSucc, state.Laid.Exists(held => IsFormed(state, held)),
-                state.Bench.Laying.Refusal, state.Bench.Laying.Picked.Count, state.Laid.Sum(static wall => wall.Units.Rows.Count)) switch {
+                state.Bench.Laying.Refusal, state.Bench.Laying.Picked.Count, state.Laid.Sum(static wall => wall.Overrides.Units.Count)) switch {
                     (false, _, _, _, _) => "Saved. The wall shows it once a Mac opens this model.",
                     (_, false, _, _, _) => "Saved. This still shows the bricks it shares with other walls.",
                     (_, _, { IsSome: true } refusal, _, _) => refusal.Map(static error =>
@@ -196,14 +196,14 @@ internal sealed record Laying {
                     (_, _, _, 0, var kept) => string.Create(LocalText.Culture, $"{kept:N0} kept"),
                     (_, _, _, var picked, var kept) => string.Create(LocalText.Culture, $"{picked:N0} picked, {kept:N0} kept"),
                 }) { Role = TypeRole.Note }) with {
-            Shown = static state => state.Bench.Laying.Picks || state.Laid.Exists(static wall => !wall.Units.Rows.IsEmpty),
+            Shown = static state => state.Bench.Laying.Picks || state.Laid.Exists(static wall => !wall.Overrides.Units.IsEmpty),
         },
-        Row.Change<StudioState>("Keep These", static state => With(Changed(state, (wall, units) => units.Keep(state.Bench.Laying.On(wall))), state.Bench.Laying with { Picked = [] })) with {
+        Row.Change<StudioState>("Keep These", static state => With(Changed(state, (wall, own) => own.Keep(state.Bench.Laying.On(wall))), state.Bench.Laying with { Picked = [] })) with {
             Shown = static state => toSeq(state.Bench.Laying.Picked).Exists(brick => !Keeps(state, brick)),
             Help = "The next draw leaves these bricks alone, and so does a change of shares.",
         },
         Row.Change<StudioState>("Let Go", static state => With(
-            Changed(state, (wall, units) => units.Release(state.Bench.Laying.On(wall).Map(static piece => piece.Place).Strict())), state.Bench.Laying with { Picked = [] })) with {
+            Changed(state, (wall, own) => own.Release(state.Bench.Laying.On(wall).Map(static piece => piece.Place).Strict())), state.Bench.Laying with { Picked = [] })) with {
             Shown = static state => toSeq(state.Bench.Laying.Picked).Exists(brick => Keeps(state, brick)),
             Help = "The draw decides again what lies here.",
         },
@@ -211,7 +211,7 @@ internal sealed record Laying {
             "{count, plural, one {# kept brick has} other {# kept bricks have}} no place in this bond", ("count", Lost(state)))) { Role = TypeRole.Note }) with {
             Shown = static state => Lost(state) > 0,
         },
-        Row.Change<StudioState>("Let Them Go", static state => Changed(state, static (wall, units) => units.Release(wall.Lost(units)))) with { Shown = static state => Lost(state) > 0 }) {
+        Row.Change<StudioState>("Let Them Go", static state => Changed(state, static (wall, own) => own.Release(wall.Lost(own)))) with { Shown = static state => Lost(state) > 0 }) {
         Shown = static state => !state.Laid.IsEmpty && state.Finish.Exists(static finish => !Blend.Of(finish.Design).IsEmpty),
     };
 
@@ -223,11 +223,11 @@ internal sealed record Laying {
         bool open = !studio.Bench.Original && Again.Shown(studio)
             && state.Session.Exists(static session => !session.Hidden && session.Panel != PanelState.Closed && session.Tool == StudioTools.Edit);
         Seq<Widget> parts = [
-            .. open && !state.Held && (laying.Picks || studio.Laid.Exists(static wall => !wall.Units.Rows.IsEmpty))
+            .. open && !state.Held && (laying.Picks || studio.Laid.Exists(static wall => !wall.Overrides.Units.IsEmpty))
                 ? studio.Held.Appearance.Bind(static held => Optional(held as MaterialFinish))
                     .Map(finish => Widget.Deferred((finish, studio.Laid), Read(studio, finish), requiredForPresentation: false)).ToSeq() : [],
             .. open && laying.Picks ? studio.Laid.Choose(held => laying.Wall(held).Map(wall =>
-                Traced(WidgetRole.Trace, wall.Outlined(toHashSet(held.Units.Rows.Map(static row => row.Place))))
+                Traced(WidgetRole.Trace, wall.Outlined(toHashSet(held.Overrides.Units.Map(static row => row.Place))))
                 + Traced(WidgetRole.Preview, wall.Outlined(toHashSet(laying.On(wall).Map(static piece => piece.Place)))))) : [],
             .. laying.Dragged.Filter(_ => open && laying.Picks).Map(held => Traced(held.Carried ? WidgetRole.Candidate : WidgetRole.Preview,
                 held.Wall.Outlined(toHashSet(held.Bricks.Map(static brick => brick.Place)))

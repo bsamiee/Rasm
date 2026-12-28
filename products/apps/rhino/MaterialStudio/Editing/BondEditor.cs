@@ -31,7 +31,7 @@ internal sealed record PickedUnit(FaceHit Hit) {
     public Option<(MaterialFinish Finish, LaidWall Wall, MaterialPiece Unit)> Seen { get; init; }
 
     internal IO<Option<(MaterialFinish Finish, LaidWall Wall, MaterialPiece Unit)>> Read(StudioState state, MaterialFinish finish)
-        => +(state.Laid.Find(held => held.Placed.Path == Hit.Piece.Path).Traverse(held => LaidWall.Read(state, finish, held.Placed, held.Units)).As()
+        => +(state.Laid.Find(held => held.Placed.Path == Hit.Piece.Path).Traverse(held => LaidWall.Read(state, finish, held.Placed, held.Overrides)).As()
                 .Map(read => from wall in read
                              from landed in wall.Lands(Hit)
                              select (finish, wall, landed.Piece))
@@ -47,7 +47,7 @@ internal static class BondEditor {
 
     private static readonly StateScope<StudioState, MaterialDesign> s_bonded = new(static state => state.Finish.Map(static finish => finish.Design)) {
         Write = Some<Func<StudioState, MaterialDesign, Fin<StudioState>>>(static (state, design) => StudioState.Designed.Written(state, design)
-            .Map(next => state.IsDraft ? next : next with { Laid = next.Laid.Map(static held => held with { Units = held.Units with { Rows = [] } }).Strict() })),
+            .Map(next => state.IsDraft ? next : next with { Laid = next.Laid.Map(static held => held with { Overrides = held.Overrides with { Units = [] } }).Strict() })),
     };
 
     private static Seq<UnitLayout> Layouts(StudioState state) => state.Finish.ToSeq().Bind(static finish => UnitLayout.Of(finish.Design));

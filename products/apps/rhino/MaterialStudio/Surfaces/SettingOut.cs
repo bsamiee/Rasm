@@ -122,7 +122,7 @@ internal sealed record WallFace(SurfaceTarget Target, Plane Frame, ArcPolygon Ou
 internal sealed record LaidFace(WallFace Face, ArcPolygon Outline, Transform Standing) {
     private const double Even = 1e-5;
 
-    internal Option<KeptUnits> Own { get; init; }
+    internal Option<MaterialOverrides> Own { get; init; }
     internal MaterialPieces Read { get; init; } = new([], new MaterialOrder([], [], 0));
 
     internal Seq<MaterialPiece> Pieces => Read.Pieces;
@@ -155,14 +155,14 @@ internal sealed record LaidFace(WallFace Face, ArcPolygon Outline, Transform Sta
                from lies in finish.Lying(doc, placed, faces.Map(static face => new Rectangle3d(face.Frame, face.Across, face.Up)).Strict())
                from worn in Calls.Maybe(() => placed.Object.GetRenderMaterial(surface.Faces.Head.IfNone(ComponentIndex.Unset))).OnMainThread
                from own in worn.Bind(static material => Optional(material as FormedMaterial)).Filter(material => material.Finish.ToOption().Exists(held => held.Design == finish.Design))
-                   .Traverse(_ => KeptUnits.Read(doc, new MaterialTarget.Pieces(Seq(placed.Path))).Map(static held => held.Head.Map(static row => row.Units))).As()
+                   .Traverse(_ => MaterialOverrides.Read([placed]).Map(static held => held.Head.Map(static row => row.Overrides))).As()
                select faces.Zip(lies).Choose(row => row.Second.Bind(to => Of(row.First, to, placed.Placement)).Map(face => face with { Own = own.Bind(identity) })).Strict();
     }
 
     internal static LayoutRequest Request(MaterialFinish finish, params Seq<LaidFace> run) {
         LayoutWall wall = new() { Outlines = run.Map(static face => face.Outline).Strict() };
         return run.Head.Bind(static face => face.Own).Match(
-            Some: units => new LayoutRequest { Instance = MaterialInstance.Of(units.On(wall)) },
+            Some: own => new LayoutRequest { Instance = MaterialInstance.Of(own.On(wall)) },
             None: () => new LayoutRequest { Instance = MaterialInstance.Of(wall), Tile = Some((finish.Formed, finish.Formed)) });
     }
 
