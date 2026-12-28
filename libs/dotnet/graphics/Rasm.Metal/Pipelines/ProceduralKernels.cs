@@ -1,5 +1,8 @@
+using System.ComponentModel;
 using System.Numerics;
+using Rasm.ClangSharp;
 using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Depth;
@@ -58,8 +61,8 @@ internal static class ProceduralKernels {
             ProceduralField.UnitNormals normals => new Work.Kernel(new KernelRecord(ShaderFunction.UnitNormals), [normals.Sums]),
             ProceduralField.ReferencePicture { Lighting: var lighting } =>
                 from table in Picture.Table([.. lighting.Highlights.Bind(static lamp => Seq(
-                    new Vector4(lamp.Center, lamp.Sharpness, lamp.Intensity), new Vector4(lamp.Gel.Color, 0f))), Vector4.Zero])
-                select (Work)new Work.Kernel(KernelRecord.Of(lighting.Parameters()).Called(ShaderFunction.ImagingReferencePicture), [table]),
+                    new Vector4(lamp.CenterAcross, lamp.CenterUp, lamp.Sharpness, lamp.Intensity), new Vector4(lamp.Gel.Light, 0f))), Vector4.Zero])
+                select (Work)new Work.Kernel(Lit(lighting), [table]),
             ProceduralField.Flare flare => Work.Draw(flare, generated.Extent, Flares.Drawn),
             ProceduralField.Normals normals => new Work.Kernel(NormalDispatch(normals)),
             ProceduralField.Tiled tiled => new Work.Kernel(KernelRecord.Of(bind => new metal_tiled_parameters {
@@ -153,6 +156,12 @@ internal static class ProceduralKernels {
             static (scope, held, shown) => scope.Record(nameof(Planners.imaging_ornament_plan),
                 pins => new imaging_ornament { picture = held.Picture, courses = pins.Of<imaging_courses>(new[] { held.Laid }) }, (imaging_ornament_role.shown, shown),
                 [(imaging_ornament_role.colors, held.Colors)]));
+    }
+
+    [Description("A setup as its kernel takes it, whose lamps stand in a table beside it")]
+    private static KernelRecord Lit(ReferenceLighting lighting) {
+        using PinnedMemory pins = new();
+        return KernelRecord.Of(lighting.Parameters(Gamut.StandardRgb, pins) with { highlights = default }).Called(ShaderFunction.ImagingReferencePicture);
     }
 
     private static Work.Kernel Striped(ProceduralField.Stripes stripes) {

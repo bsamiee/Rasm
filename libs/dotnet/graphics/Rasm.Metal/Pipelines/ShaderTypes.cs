@@ -3,7 +3,6 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.Imaging;
-using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
@@ -268,19 +267,6 @@ public static partial class ShaderTypes {
             frame = frame, edge = source.EdgeNoise.At(0d, seed), band = band, outline_offset = source.OutlineOffset.Share, outline_width = source.OutlineWidth.Share,
             roughness = source.Roughness.Share, inverted = source.Inverted.Flag,
         };
-
-    internal static imaging_reference_lighting Parameters(this ReferenceLighting source)
-        => new() {
-            tint = source.Tint.Parameters(), level = source.Level, gradient = source.Gradient, vignette = source.Vignette,
-            rim = source.Rim.Map(static rim => new imaging_rim { amount = rim.Amount, radius = rim.Radius, falloff = rim.Falloff, gel = rim.Gel.Parameters() }).IfNone(default(imaging_rim)),
-            blinds = source.Blinds.Map(static blinds => new imaging_blinds { slats = blinds.Slats, shade = blinds.Shade }).IfNone(default(imaging_blinds)),
-            dapples = source.Dapples.Map(static dapples => new imaging_dapples {
-                count = UnsignedCount(dapples.Count), seed = dapples.Seed, sharpness = dapples.Sharpness, sharpness_spread = dapples.SharpnessSpread,
-                intensity = dapples.Intensity, intensity_spread = dapples.IntensitySpread,
-            }).IfNone(default(imaging_dapples)),
-        };
-
-    private static imaging_gel Parameters(this Gel source) => new() { color = source.Color };
 
     [UserMapping]
     private static float Narrow(double value) => (float)value;
