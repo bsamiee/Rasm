@@ -144,10 +144,10 @@ internal static class Statistics {
     private static IO<Unit> Answered(
         Sample sample, imaging_measurement_role role, Seq<Imaging_measured> rows, Func<PinnedMemory, imaging_measurement, imaging_measurement> asked,
         Option<MPSImage> reference = default, Option<MPSImage> quantities = default)
-        => sample.Target.Scope.Record(nameof(Planners.imaging_measurement_plan), pins => asked(pins, Asked(pins, rows)), sample.Target.Extent, ((uint)role, sample.Target.Destination), [
-            ((uint)imaging_measurement_role.picture, Some(sample.Target.Source)), ((uint)imaging_measurement_role.other, reference),
-            ((uint)imaging_measurement_role.selection, sample.Within), ((uint)imaging_measurement_role.quantities, quantities),
-        ]);
+        => sample.Target.Scope.Record(nameof(Planners.imaging_measurement_plan), pins => asked(pins, Asked(pins, rows)), (role, sample.Target.Destination), [
+            (imaging_measurement_role.picture, sample.Target.Source), (imaging_measurement_role.other, reference),
+            (imaging_measurement_role.selection, sample.Within), (imaging_measurement_role.quantities, quantities),
+        ], size: sample.Target.Extent);
 
     private static unsafe imaging_measurement Asked(PinnedMemory pins, Seq<Imaging_measured> rows)
         => new() { rows = pins.Of<Imaging_measured>(rows.ToArray()), row_count = (nuint)rows.Count };
@@ -276,15 +276,11 @@ internal static class Statistics {
         => sample.Target.Scope.Rented((nuint)scope.columns * scope.rows * scope.planes * sizeof(uint)).Bind(counts => Tallied(sample, scope, counts)).Bracket();
 
     private static unsafe IO<Unit> Tallied(Sample sample, imaging_scope scope, IMTLBuffer counts)
-        => from tallied in sample.Target.Scope.Record([
-               new PlannedOperation(BundledNativeLibrary.Export(nameof(Planners.imaging_measurement_plan)), pins => (nint)pins.Of<imaging_measurement>(new[] {
-                   Asked(pins, [scope.pixels]) with { scope = pins.Of<imaging_scope_view>(new[] { new imaging_scope_view { drawing = new imaging_scope_drawing { scope = scope } } }) },
-               }), sample.Target.Extent, [
-                   new PlannedResource((uint)imaging_measurement_role.picture, Some<IMTLResource>(sample.Target.Source.Texture), Filled: true),
-                   .. sample.Within.Map(static within => new PlannedResource((uint)imaging_measurement_role.selection, Some<IMTLResource>(within.Texture), Filled: true)).ToSeq(),
-                   new PlannedResource((uint)imaging_measurement_role.tallies, Some<IMTLResource>(counts), Filled: false),
-               ]) { Wanted = 1UL << (int)imaging_measurement_role.tallies },
-           ], scope.kind)
+        => from tallied in sample.Target.Scope.Record(nameof(Planners.imaging_measurement_plan), pins => Asked(pins, [scope.pixels]) with {
+               scope = pins.Of<imaging_scope_view>(new[] { new imaging_scope_view { drawing = new imaging_scope_drawing { scope = scope } } }),
+           }, sample.Target.Extent, [(imaging_measurement_role.tallies, new PlannedSource(counts))], [
+               (imaging_measurement_role.picture, sample.Target.Source), (imaging_measurement_role.selection, sample.Within),
+           ])
            from written in sample.Target.Scope.Dispatch(KernelRecord.Of(scope).Called(ShaderFunction.ImagingScopeTallies) with { Buffers = [new BufferRange(counts)] }, sample.Target.Destination, [])
            select written;
 
@@ -314,25 +310,18 @@ internal static class Statistics {
             elapsed = lighting.Clip.Map(static clip => (float)clip.Interval.TotalSeconds).IfNone(0f), settling = lighting.Clip.Map(static clip => (float)clip.Settling.TotalSeconds).IfNone(0f),
         };
 
-    private static unsafe IO<Unit> Light(Sample sample, Measurement.Lighting lighting) {
+    private static IO<Unit> Light(Sample sample, Measurement.Lighting lighting) {
         Target target = sample.Target;
         return (
             from seen in IO.lift(Fault.Unless(lighting.Depth.IsNone || lighting.Camera.IsSome, ImagingReason.Missing, nameof(lighting.Camera)))
-            from shapes in Seq((Role: imaging_light_role.normals, Picture: lighting.Normals), (imaging_light_role.depth, lighting.Depth))
-                .MapM(row => row.Picture.Traverse(target.Scope.Image).As().Map(image => (row.Role, Image: image)))
-            from present in lighting.Present.Traverse(target.Read).As()
             from subject in sample.Within.Traverse(within => Filtering.Bilinear(target.Scope, within, target.Extent)).As()
-            let given = shapes + Seq((Role: imaging_light_role.scene, Image: Some(target.Source)), (imaging_light_role.present, present), (imaging_light_role.subject, subject))
             from tables in Tables(lighting).MapM(table =>
                 target.Scope.Scratch(Strip(table.Area.Width, table.Area.Height)).Map(image => (table.Role, table.Area, Image: (MPSImage)image)))
-            from stream in lighting.Clip.Traverse(_ => target.Scope.Kept((typeof(Measurement.Lighting), lighting.Shaped))).As()
-            from read in target.Scope.Record([
-                new PlannedOperation(BundledNativeLibrary.Export(nameof(NativeMethods.imaging_lighting_plan)),
-                    pins => (nint)pins.Of<imaging_lighting>(new[] { Parameters(lighting, sample.Working) with { region = Region(sample.Region) } }), target.Extent, [
-                        .. given.Choose(static row => row.Image.Map(image => new PlannedResource((uint)row.Role, Some<IMTLResource>(image.Texture), Filled: true))),
-                        .. tables.Map(static table => new PlannedResource((uint)table.Role, Some<IMTLResource>(table.Image.Texture), Filled: false)),
-                    ]) { Wanted = tables.Fold(0UL, static (wanted, table) => wanted | (1UL << (int)table.Role)), Stream = stream },
-            ], lighting)
+            from read in target.Scope.Record(nameof(NativeMethods.imaging_lighting_plan), _ => Parameters(lighting, sample.Working) with { region = Region(sample.Region) }, target.Extent,
+                tables.Map(static table => (table.Role, new PlannedSource(table.Image))), [
+                    (imaging_light_role.normals, lighting.Normals), (imaging_light_role.depth, lighting.Depth), (imaging_light_role.scene, target.Source),
+                    (imaging_light_role.present, lighting.Present), (imaging_light_role.subject, subject),
+                ], keeps: lighting.Clip.Map(_ => (object)(typeof(Measurement.Lighting), lighting.Shaped)))
             from placed in target.Scope.Copy(target.Destination, tables.Map(static table => (table.Image, new Rectangle(Point.Empty, table.Area.Size), table.Area.Location)))
             select placed).Bracket();
     }

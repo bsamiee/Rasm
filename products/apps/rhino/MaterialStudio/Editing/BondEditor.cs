@@ -31,7 +31,7 @@ internal sealed record PickedUnit(FaceHit Hit) {
     public Option<(MaterialFinish Finish, LaidWall Wall, MaterialPiece Unit)> Seen { get; init; }
 
     internal IO<Option<(MaterialFinish Finish, LaidWall Wall, MaterialPiece Unit)>> Read(StudioState state, MaterialFinish finish)
-        => +(state.Laid.Find(held => held.Placed.Path == Hit.Piece.Path).Traverse(held => LaidWall.Read(state, finish, held.Placed, held.Units)).As()
+        => +(state.Laid.Find(held => held.Placed.Path == Hit.Piece.Path).Traverse(held => LaidWall.Read(state, finish, held.Placed, held.Overrides)).As()
                 .Map(read => from wall in read
                              from landed in wall.Lands(Hit)
                              select (finish, wall, landed.Piece))
@@ -47,7 +47,7 @@ internal static class BondEditor {
 
     private static readonly StateScope<StudioState, MaterialDesign> s_bonded = new(static state => state.Finish.Map(static finish => finish.Design)) {
         Write = Some<Func<StudioState, MaterialDesign, Fin<StudioState>>>(static (state, design) => StudioState.Designed.Written(state, design)
-            .Map(next => state.IsDraft ? next : next with { Laid = next.Laid.Map(static held => held with { Units = held.Units with { Rows = [] } }).Strict() })),
+            .Map(next => state.IsDraft ? next : next with { Laid = next.Laid.Map(static held => held with { Overrides = held.Overrides with { Units = [] } }).Strict() })),
     };
 
     private static Seq<UnitLayout> Layouts(StudioState state) => state.Finish.ToSeq().Bind(static finish => UnitLayout.Of(finish.Design));
@@ -57,13 +57,14 @@ internal static class BondEditor {
 
     private static Option<Row<StudioState>> Drawing(UnitLayout layout)
         => from drawing in layout.Drawing
-           from held in drawing.In(layout.Design)
+           from held in drawing.Read(layout.Design)
+           let squares = drawing.Rows(static (ref material_bond_drawing drawn) => ref drawn.marks).Squares
            let letters = drawing.Rows(static (ref material_bond_drawing drawn) => ref drawn.letters).In<material_bond_letter>(layout.Design)
                .Map(static (letter, index) => letter.Name.IfNone(() => string.Create(CultureInfo.InvariantCulture, $"[{index}]"))).Strict()
            from first in letters.Head
            select (Row<StudioState>)(Row.Of<StudioState, DrawnBond>(nameof(Drawing),
-               state => state.Finish.Bind(finish => drawing.Squares.Read(finish.Design)).Map(squares => new DrawnBond(squares, state.Bench.Pen.Filter(pen => pen.Kind is Open || letters.Exists(letter => letter == pen.Kind)).IfNone(new CellPen<string>(first)))),
-               (state, drawn) => Drawn(state with { Bench = state.Bench with { Pen = Some(drawn.Pen) } }, drawing.Squares, drawn.Squares),
+               state => state.Finish.Bind(finish => squares.Read(finish.Design)).Map(cells => new DrawnBond(cells, state.Bench.Pen.Filter(pen => pen.Kind is Open || letters.Exists(letter => letter == pen.Kind)).IfNone(new CellPen<string>(first)))),
+               (state, drawn) => Drawn(state with { Bench = state.Bench with { Pen = Some(drawn.Pen) } }, squares, drawn.Squares),
                key: Some(new Key.Named(nameof(DrawnBond)).Under(layout.Units.Property.Key)))
                .Drawn(bound => new CellEditor<string>(
                    bound.Focused(static bond => Some(bond.Squares), static (bond, squares) => bond with { Squares = squares }),

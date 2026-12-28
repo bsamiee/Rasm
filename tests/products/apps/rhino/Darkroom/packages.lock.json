@@ -8,12 +8,6 @@
         "resolved": "8.4.2",
         "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
       },
-      "CsCheck": {
-        "type": "Direct",
-        "requested": "[5.0.2, )",
-        "resolved": "5.0.2",
-        "contentHash": "CJoisq\u002BjUWxiApcGww/SPVVvjnfEqY6M3VPeIrQWWHfd8LDPHsW/OiP\u002BXvdVSzkIK1QLxPlSA7o9uhKXXzzGiw=="
-      },
       "ErrorProne.NET.CoreAnalyzers": {
         "type": "Direct",
         "requested": "[0.9.0-beta.4, )",

@@ -3,6 +3,7 @@ using Metal;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Textures;
+using Rasm.Traversals;
 
 namespace Rasm.Metal.Commands;
 
@@ -25,28 +26,17 @@ internal static class PlannedRun {
                   select outputs is [KernelOutput.Picture] && results is [var alone] ? Alone(alone) : new Made(results.Strict());
 
         private IO<HashMap<(int Operation, uint Role), IMTLResource>> Issued(KernelPlan plan, Seq<PlannedResource> written)
-            => from read in plan.Reads.MapM(read => scope.Argument(read.Resource).Bind(argument => scope.Given(read.Role, argument)))
-               from stream in plan.Kept.Traverse(key => scope.Kept(key)).As()
+            => from read in plan.Reads.MapM(read => scope.Standing(read.Role, new PlannedSource(read.Resource)))
+               from stream in plan.Kept.Traverse(scope.Kept).As()
                from shaders in IO.lift(() => GraphicsSession.Shaders(scope.Renderer, plan.Library))
                from record in IO.lift(() => plan.Record())
                let owner = scope.Stream.Resources.Hold(record.Owner)
                from made in scope.Record([
-                   new PlannedOperation(plan.Planner, _ => record.Address, plan.Size, read.Somes() + written) {
+                   new PlannedOperation(plan.Planner, _ => record.Address, plan.Size, read.Filter(static resource => resource.Object.IsSome) + written) {
                        Wanted = written.Fold(0UL, static (wanted, resource) => wanted | resource.Bit), Stream = stream, Shaders = shaders,
                    },
                ], plan.Library)
                select made;
-
-        private IO<Option<PlannedResource>> Given(uint role, KernelArgument argument)
-            => argument switch {
-                Option<IMTLTexture> texture => IO.pure(texture.Map(held => new PlannedResource(role, Some<IMTLResource>(held), Filled: true))),
-                KernelBuffer rows => rows switch {
-                    BufferRange range => IO.pure(Some(new PlannedResource(role, Some<IMTLResource>(range.Buffer), Filled: true) { Offset = range.Offset })),
-                    BoundRecord<KernelSource> { Handles.IsEmpty: true, Bytes: var bytes } => IO.lift(() => scope.Renderer.Textures.Leased<byte>(bytes.Span).Map(scope.Stream.Resources.Hold))
-                        .Map(lease => Some(new PlannedResource(role, Some<IMTLResource>(lease.Buffer), Filled: true))),
-                    BoundRecord<KernelSource> => IO.fail<Option<PlannedResource>>(Fault.Of(ImagingReason.Unsupported, (role, nameof(KernelRows.Stated)))),
-                },
-            };
     }
 
     private static Made Alone(RunOutput result) => result switch { TextureLease lease => new Made(lease.Texture), IMTLTexture texture => new Made(texture), BufferRange rows => new Made(rows) };

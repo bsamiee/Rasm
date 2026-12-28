@@ -17,6 +17,15 @@ namespace Rasm.Imaging.Video;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[ValueObject<int>(
+    ConversionToKeyMemberType = ConversionOperatorsGeneration.None, UnsafeConversionToKeyMemberType = ConversionOperatorsGeneration.Implicit, SkipIParsable = true,
+    AdditionOperators = OperatorsGeneration.None, SubtractionOperators = OperatorsGeneration.None,
+    MultiplyOperators = OperatorsGeneration.None, DivisionOperators = OperatorsGeneration.None)]
+[ValidationError<Fault<ImagingReason>>]
+public sealed partial class ScanLines {
+    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref int value) => validationError = value >= 1 ? null : Fault.Of(ImagingReason.Range, value);
+}
+
 public sealed record JpegSave(Jpeg Coding) {
     [Description("Pixels it was saved at, those of the save before when empty")]
     public Option<PixelExtent> Size { get; init; }
@@ -74,7 +83,7 @@ public sealed partial record CodecStream : IEffect<CodecStream> {
     public EffectNeeds Needs => Saves.IsSome ? EffectNeeds.None : new() { Time = true, Shot = true, Clips = Clip.Map(static clip => clip.Path).ToSeq() };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        Transfer encoding = VideoStandard.Encoding(context);
+        Transfer encoding = context.Codes;
         double column = Saves.IsSome ? 1d : Partition.Smallest;
         return from stated in Coded.Traverse(lines => PixelExtent.Validated(
                    int.CreateSaturating(column * double.Max(1d, double.Round(context.Extent.Width * (double)lines / (context.Extent.Height * column), MidpointRounding.ToEven))), lines)).As()
@@ -87,7 +96,7 @@ public sealed partial record CodecStream : IEffect<CodecStream> {
                select shown.Map(static picture => (EffectResult)picture);
 
         Fin<Option<Picture>> Sent(Func<Picture, Picture> signal)
-            => VideoStandard.Transmitted(input, context, light => Fin.Succ(light.Recolored(new Picture.Point(signal(light), encoding.Decode)))).Map(Some);
+            => context.Transmitted(input, light => Fin.Succ(light.Recolored(new Picture.Point(signal(light), encoding.Decode)))).Map(Some);
     }
 
     private Picture Saved(Picture signal, int saves, PixelExtent extent, PixelExtent size)
@@ -129,7 +138,7 @@ public sealed partial record CodecStream : IEffect<CodecStream> {
         Fin<(CodecStream State, Picture Picture, EffectContext Context)> Signal(int at)
             => context.Ahead(first + at, Some(size)).Map(held => (
                 (CodecStream)held.State,
-                Sized(new Picture.Point((held.Context.DisplayReferred ? held.Input : held.Context.Decoded(held.Input)).Straight, VideoStandard.Encoding(held.Context).Encode), held.Context.Extent, size),
+                Sized(new Picture.Point((held.Context.DisplayReferred ? held.Input : held.Context.Decoded(held.Input)).Straight, held.Context.Codes.Encode), held.Context.Extent, size),
                 held.Context));
     }
 }

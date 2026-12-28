@@ -100,7 +100,7 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
             Activated = Activated,
             Hovered = Hovered,
         };
-        StyleSheet face = SourceText.Faced(StyleRole.Line, new TextFace { Direction = Direction, Tab = TabSize });
+        StyleSheet face = SourceText.Faced(StyleRole.Line, new TextStyle { Direction = Direction, Tab = TabSize });
         StyleSheet styles = context.Sheet;
         List list = choose.Listed(PhysicalAxis.Vertical, key => LineOf(key).Map(Line).IfNone(static () => new Layers {
             Style = StyleRole.Gutter,

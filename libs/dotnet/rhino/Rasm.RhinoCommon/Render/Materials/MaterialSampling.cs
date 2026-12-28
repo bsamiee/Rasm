@@ -123,19 +123,12 @@ public static class MaterialSampling {
             _ => held,
         });
 
-    public static FidelityTable Losses { get; } = new("Rhino", new FidelityRule(Fidelity.Dropped), toHashMap(material_texel.Stored.Map(static channel => (channel.Property, Rules(channel)))));
-
-    private static Seq<FidelityRule> Rules(MaterialChannel channel) {
-        uint whole = (1u << channel.Lanes) - 1u;
+    public static FidelityTable Losses { get; } = new("Rhino", new FidelityRule(Fidelity.Dropped), toHashMap(material_texel.Stored.Map(static channel => {
         (uint kept, uint reduced) = Carried(channel.Property);
-        Option<string> reason = s_channels.Filter(slot => slot.Input == channel.Property || slot.Folded.Exists(folded => folded == channel.Property)).Choose(static slot => slot.Reason).Head;
-        return (kept & whole, reduced & whole) switch {
-            var (held, _) when held == whole => [new FidelityRule(Fidelity.Kept)],
-            (0b1000u, _) => [new FidelityRule(Fidelity.Approximated) { When = FidelityCondition.Tinted, Reason = reason }, new FidelityRule(Fidelity.Kept)],
-            (0u, 0u) => [],
-            _ => [new FidelityRule(Fidelity.Approximated) { Reason = reason }],
-        };
-    }
+        return (channel.Property, FidelityRule.Of(channel, kept, reduced, new FidelityRule(Fidelity.Approximated) {
+            Reason = s_channels.Filter(slot => slot.Input == channel.Property || slot.Folded.Exists(folded => folded == channel.Property)).Choose(static slot => slot.Reason).Head,
+        }));
+    })));
 
     public static Option<TextureType> Suggest(FilePath file)
         => TextureFile.Suffixes(file.To()).Choose(static term => Conversions.Present(s_names.TryGetValue(term, out TextureType role), role)).Head;

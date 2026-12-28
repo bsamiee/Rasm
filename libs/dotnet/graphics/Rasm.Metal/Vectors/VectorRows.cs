@@ -3,7 +3,6 @@ using System.ComponentModel;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using MathNet.Numerics;
 using Metal;
 using Rasm.ClangSharp;
 using Rasm.Editing.Values;
@@ -240,7 +239,7 @@ internal sealed class VectorRows {
 
     private uint Stroked(VectorInk.Stroke stroke, Space inside) {
         Func<UnitsNet.Length, float> length = stroke.Measure is VectorMeasure.Drawing ? drawn => (float)(drawn / inside.Unit).ToDouble() : Pixels;
-        (Seq<double> dashes, double phase) = Dashed(stroke.Dashes.Map(dash => (double)length(dash)).Strict(), length(stroke.DashPhase));
+        (Seq<double> dashes, double phase) = stroke.Dashed(run => length(run));
         (uint dash, uint width) = ((uint)_dashes.Count, (uint)_widths.Count);
         _dashes.AddRange(dashes.Map(static run => (float)double.Abs(run)));
         _widths.AddRange(stroke.Profile.Map(static at => new vector_width { position = at.At, left = at.Left, right = at.Right }));
@@ -255,19 +254,6 @@ internal sealed class VectorRows {
 
         static vector_cap Code(VectorCap cap)
             => cap switch { VectorCap.Butt => vector_cap.butt, VectorCap.Square => vector_cap.square, VectorCap.Round => vector_cap.round, VectorCap.Brushed => vector_cap.brushed };
-    }
-
-    private static (Seq<double> Runs, double Phase) Dashed(Seq<double> lengths, double phase) {
-        Seq<double> runs = lengths.Fold(Seq<double>(), static (held, next) => held.Last.Filter(last => (last < 0d) == (next < 0d))
-            .Match(Some: last => held.Init.Add(last + next), None: () => held.Add(next))).Strict();
-        (Seq<double> whole, double joined) = runs is [var first, _, .., var last] && int.IsOddInteger(runs.Count) ? ((first + last).Cons(runs.Tail.Init).Strict(), phase + double.Abs(last)) : (runs, phase);
-        (Seq<double> turned, double start) = whole switch {
-            [< 0d and var gap] => (Seq(0d, gap), joined),
-            [< 0d and var gap, ..] => (whole.Tail.Add(gap).Strict(), joined + gap),
-            _ => (whole, joined),
-        };
-        double total = turned.Fold(0d, static (sum, run) => sum + double.Abs(run));
-        return turned.Count < 2 || total is 0d ? ([], 0d) : (turned, Euclid.Modulus(start, total));
     }
 
     // --- [PAINTS]

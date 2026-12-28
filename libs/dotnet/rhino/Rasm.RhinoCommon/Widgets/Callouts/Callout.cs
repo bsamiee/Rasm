@@ -61,7 +61,7 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
     public Option<CalloutDimensionStyle> Dimensions { get; init; }
     public CalloutSiting Siting { get; init; } = s_siting;
     public ColorBinding Paper { get; init; } = ColorBinding.Ground;
-    public TextFace Face { get; init; } = TextFace.Empty;
+    public TextStyle TextStyle { get; init; } = TextStyle.Empty;
     public TextPaint TextPaint { get; init; } = TextPaint.Empty;
     public StyleLength CaptionGap { get; init; } = Gap.Float;
     public CalloutCaption CaptionPlacement { get; init; } = CalloutCaption.Above;
@@ -192,7 +192,7 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
         => RhinoTheme.HostPalette.RunSafe().Map(static palette => new Func<ColorBinding, Fin<Unicolour>>(binding => binding.Resolved(palette)));
 
     private Fin<DisplayImage.Pixels> Pictures(Arrangement layout, CalloutFootprint footprint, Func<ColorBinding, Fin<Unicolour>> paint)
-        => new CalloutSheet(Radius, footprint.Outline, layout.Theme, Face, TextPaint, paint, layout.Format, layout.Scope)
+        => new CalloutSheet(Radius, footprint.Outline, layout.Theme, TextStyle, TextPaint, paint, layout.Format, layout.Scope)
             .Drawn(Paper, Marks.Bind(mark => mark.Drafted(Radius, layout.Screen.Dpi, Dimensions)), Model.IsNone)
             .Bind(drawing => {
                 (View Drawing, SolvedTheme Theme, float Side, float Dpi) key = (drawing, layout.Theme, (float)(2d * Radius), (float)layout.Screen.Dpi);
@@ -243,14 +243,14 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
         Func<ColorBinding, Fin<Unicolour>> paint) {
         SolvedTheme theme = layout.Theme;
         SolvedType type = theme.Typed(TypeRole.Note);
-        TextFace face = type.Face.Combine(Face);
-        float size = face.Size.IfNone(type.Size);
+        TextStyle textStyle = type.TextStyle.Combine(TextStyle);
+        float size = textStyle.Size.IfNone(type.Size);
         double gap = theme.Points(Gap.Row);
         WidgetStyle letters = new WidgetStyle {
             Reveal = WidgetReveal.Always, Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d),
-            Face = face.Family, FontSize = Some<Scalar>(size), Weight = face.Weight.Map(static weight => (Font.FontWeight)((int)weight / 100)),
-            Slant = face.Italic.Map(static italic => italic ? Font.FontStyle.Italic : Font.FontStyle.Upright),
-            Stretch = face.Width.Map(static width => (Font.FontStretch)(int)width), Tracking = face.LetterSpacing.IfNone(0f) + (double)type.Tracking * size,
+            Face = textStyle.Family, FontSize = Some<Scalar>(size), Weight = textStyle.Weight.Map(static weight => (Font.FontWeight)((int)weight / 100)),
+            Slant = textStyle.Italic.Map(static italic => italic ? Font.FontStyle.Italic : Font.FontStyle.Upright),
+            Stretch = textStyle.Width.Map(static width => (Font.FontStretch)(int)width), Tracking = textStyle.LetterSpacing.IfNone(0f) + (double)type.Tracking * size,
             Gap = 0d, Inset = Vector2d.Zero,
         }.Combine(CaptionStyle);
         WidgetStyle measuredStyle = ResolvedStyle(layout, WidgetRole.Measure, letters);
@@ -312,7 +312,7 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
     }
 }
 
-internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, SolvedTheme Theme, TextFace Face, TextPaint TextPaint, Func<ColorBinding, Fin<Unicolour>> Color,
+internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, SolvedTheme Theme, TextStyle TextStyle, TextPaint TextPaint, Func<ColorBinding, Fin<Unicolour>> Color,
     QuantityFormat Format, ScalarScope Scope) {
     private readonly record struct OrientedBox(Point2d Center, Vector2d Along, Vector2d Normal, double HalfWidth, double HalfHeight) {
         internal double Overlap(OrientedBox other) {
@@ -368,7 +368,7 @@ internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, 
                            new ColorValue.Fixed(ink), (float)double.RadiansToDegrees(path.HatchAngle), (float)(held.Pitch / double.Sqrt(2d)), (float)held.Width))).As()
                    from dash in path.Dash
                        .Filter(held => path.Width > 0d && !held.Lengths.IsEmpty)
-                       .Traverse(held => PathEffect.Dash.Validated(held.Cycle.Map(length => (float)(length / path.Width)))).As()
+                       .Traverse(held => PathEffect.Dash.Validated(held.Cycle.Map(length => (float)(length / path.Width))).Map(static fitted => fitted with { Fits = true })).As()
                    from width in StyleLength.Validated((float)path.Width)
                    let holes = path.Holes.Filter(static hole => !hole.IsEmpty && hole.ForAll(static point => point.IsValid))
                    select stroke.IsSome || fill.IsSome || hatch.IsSome
@@ -402,8 +402,8 @@ internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, 
     private Option<(Positioned Pin, OrientedBox Bounds)> Lettered(CalloutMark.Label mark, Unicolour ink, Unicolour paper, Seq<(Positioned Pin, OrientedBox Bounds)> occupied) {
         string text = mark.Text.Written(Format, Scope);
         SolvedType type = Theme.Typed(TypeRole.Note);
-        TextFace authored = TextFace.Tabular.Combine(Face).Combine(mark.Face);
-        TextFace face = type.Face.Combine(authored);
+        TextStyle authored = TextStyle.Tabular.Combine(TextStyle).Combine(mark.TextStyle);
+        TextStyle textStyle = type.TextStyle.Combine(authored);
         TextPaint lettering = TextPaint.Combine(mark.TextPaint);
         float size = authored.Size.IfNone((float)mark.Size);
         return mark.Center.IsValid && double.IsFinite(mark.Angle) && size is > 0f and < float.PositiveInfinity && !string.IsNullOrWhiteSpace(text)
@@ -413,7 +413,7 @@ internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, 
         Option<(Positioned Pin, OrientedBox Bounds)> Placed() {
             float stem = Theme.Stem;
             float halo = float.Max(0f, lettering.Halo.Map(static halo => halo.Width + halo.Blur).IfNone(stem));
-            TextFace measured = face with { Size = size, LetterSpacing = face.LetterSpacing.IfNone(0f) + type.Tracking * size };
+            TextStyle measured = textStyle with { Size = size, LetterSpacing = textStyle.LetterSpacing.IfNone(0f) + type.Tracking * size };
             SKSize extent = LetterSize(Theme.Host.Fonts.Layout([text], measured, Format.Culture));
             double width = extent.Width / 2d + halo;
             double height = extent.Height / 2d + halo;
@@ -462,7 +462,7 @@ internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, 
                 MaxLines = 1,
                 Style = Styled(s_lettered, ViewStyle.Unpainted with {
                     Text = new ColorValue.Fixed(ink),
-                    Face = authored with { Size = size },
+                    TextStyle = authored with { Size = size },
                     TextPaint = lettering with {
                         Halo = lettering.Halo | Some(new Halo(new ColorValue.Fixed(new Unicolour(paper.Configuration, ColourSpace.Rgb, paper.Rgb.Tuple, 0.75d)), stem, 0f)),
                     },

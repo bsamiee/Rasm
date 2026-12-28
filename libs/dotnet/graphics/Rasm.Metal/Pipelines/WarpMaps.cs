@@ -110,10 +110,10 @@ internal static class WarpMaps {
                         amplitude = new Vector2(waves.MinAmplitude, waves.MaxAmplitude), amount = waves.Amount, direction = (float)waves.Direction.Radians,
                         spread = (float)waves.Spread.Radians, phase = (float)waves.Phase.Revolutions, decay = waves.Decay,
                         turn = waves.Ring.Map(static turn => (float)turn.Radians).IfNone(0f), radius = waves.Ring.Map(_ => (float)waves.Radius).IfNone(0f),
-                        profile = waves.Profile.Code, count = (uint)waves.Count, seed = seed.Parameters(),
+                        profile = (metal_wave_profile_code)waves.Profile, count = (uint)waves.Count, seed = seed.Parameters(),
                     }),
-                    Turbulence noise => noise.Noise.Parameters(time)
-                        .Bind(source => Record(new Warp_turbulence { map = Of(warp_map_code.turbulence), source = source, amount = noise.Amount, seed = seed.Parameters() })),
+                    Turbulence noise => Fault.Unless(double.IsFinite(time), ImagingReason.Range, time)
+                        .Bind(_ => Record(new Warp_turbulence { map = Of(warp_map_code.turbulence), noise = noise.Noise.At(time, seed), amount = noise.Amount })),
                     EdgeCurl edges => Record(new Warp_edges { map = Of(warp_map_code.edges), band = edges.Band, curl = edges.Curl, pinch = edges.Pinch }),
                     Liquify { Strokes: var strokes } => strokes.Count <= StrokesInChain
                         ? Listed(warp_map_code.strokes, strokes.Map(Stroke))

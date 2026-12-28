@@ -49,13 +49,12 @@ internal sealed record BakeRecord {
     internal static bool Named(Resource row, string name) => string.Equals(row.Name, name, StringComparison.OrdinalIgnoreCase);
 
     internal static IO<BakeRecord> Read(BakeTarget target, Option<Guid> source)
-        => source.Map(id => target.Text(id.ToString(), s_section).Bind(static found => IO.lift(() => found.Traverse(static text =>
-                DictionaryCodec.Decoded(nameof(BakeRecord), () => JsonSerializer.Deserialize(text, DictionaryCodec.Info<BakeRecord>()))).As()))
+        => source.Map(id => target.Text(id.ToString(), s_section).Bind(static found => IO.lift(() => found.Traverse(static text => RhinoJson.Decoded<BakeRecord>(nameof(BakeRecord), text)).As()))
             .Map(static found => found.IfNone(static () => new BakeRecord()))).IfNone(static () => IO.pure(new BakeRecord()));
 
     internal IO<Unit> Write(BakeTarget target, Option<Guid> source, BakeRecord prior, EditTransaction staging)
         => source.Filter(_ => this != prior).Traverse(id =>
-            target.WriteText(id.ToString(), s_section, JsonSerializer.Serialize(this, DictionaryCodec.Info<BakeRecord>()), staging)).As().Map(static _ => unit);
+            target.WriteText(id.ToString(), s_section, JsonSerializer.Serialize(this, RhinoJson.Options), staging)).As().Map(static _ => unit);
 }
 
 internal sealed record BakeResources(BakeTarget Target, StashOverwriteMode Edited, BakeRecord Prior, EditTransaction Staging) {
@@ -365,7 +364,7 @@ internal sealed record BakedContent(Guid Shape, Guid Dress, Guid Sheet, Guid Sto
                 static (held, row) => held.Text(row.Name).Text(row.Value)))).Id;
 
     internal static Guid Of(MaterialPlacement placement)
-        => ContentKeys.Of(placement.GetType().Name, JsonSerializer.SerializeToUtf8Bytes(placement, placement.GetType(), DictionaryCodec.Options)).Id;
+        => ContentKeys.Of(placement.GetType().Name, JsonSerializer.SerializeToUtf8Bytes(placement, placement.GetType(), RhinoJson.Options)).Id;
 
     private static string Stated(object? value)
         => value switch {

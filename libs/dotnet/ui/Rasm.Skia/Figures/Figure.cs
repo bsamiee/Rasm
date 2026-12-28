@@ -3,7 +3,6 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using MathNet.Numerics;
 using NetTopologySuite.Geometries;
@@ -584,8 +583,7 @@ public closed record Figure : IInterpolated<Figure> {
         }
     }
 
-    private static readonly IScopedCache<(Figure Figure, PlotFrame Frame, float Radius), SKPath> s_hits =
-        new ConcurrentLruBuilder<(Figure Figure, PlotFrame Frame, float Radius), SKPath>().WithCapacity(256).AsScopedCache().WithAtomicGetOrAdd().Build();
+    private static readonly ResourceCache<(Figure Figure, PlotFrame Frame, float Radius), SKPath> s_hits = new(static path => path.Dispose());
     private static readonly Messages s_messages = Messages.Of(typeof(Figure).Assembly);
 
     public bool Continuous
@@ -731,15 +729,16 @@ public closed record Figure : IInterpolated<Figure> {
 
     private bool Contains(PlotFrame frame, SKPoint local, float radius) {
         (PlotFrame anchored, SKPoint at) = frame.Anchored(local);
-        using Lifetime<SKPath> geometry = s_hits.ScopedGetOrAdd((this, anchored, radius), static key => new Scoped<SKPath>(key.Radius switch {
-            0f => Outline.Built(path => key.Figure.Interior(path, key.Frame, Pen.Hit)),
-            _ => Outline.Built(path => {
-                using SKPath edges = Outline.Built(builder => key.Figure.Edges(builder, key.Frame, Pen.Hit));
-                using SKPaint stroke = new() { Style = SKPaintStyle.Stroke, StrokeWidth = key.Radius * 2f, StrokeCap = SKStrokeCap.Round, StrokeJoin = SKStrokeJoin.Round };
-                _ = stroke.GetFillPath(edges, path);
-            }),
-        }));
-        return geometry.Value.Contains(at.X, at.Y);
+        return s_hits.Use((this, anchored, radius), () => Outline.Built(path => {
+            if (radius is 0f) {
+                Interior(path, anchored, Pen.Hit);
+                return;
+            }
+
+            using SKPath edges = Outline.Built(builder => Edges(builder, anchored, Pen.Hit));
+            using SKPaint stroke = new() { Style = SKPaintStyle.Stroke, StrokeWidth = radius * 2f, StrokeCap = SKStrokeCap.Round, StrokeJoin = SKStrokeJoin.Round };
+            _ = stroke.GetFillPath(edges, path);
+        }), path => path.Contains(at.X, at.Y)).IfFail(alternative: false);
     }
 
     // --- [NAVIGATION]

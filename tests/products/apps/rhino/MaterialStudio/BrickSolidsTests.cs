@@ -40,7 +40,7 @@ public sealed class BrickSolidsTests(Fixtures fixtures) {
             from worn in new MaterialTarget.Surfaces([SurfaceTarget.Whole(wall)]).Assign(doc, new MaterialFinish(MaterialDesign.Of("wall", MaterialPresets.material_fired_clay_extruded).ThrowIfFail()))
             from selected in Calls.Accepted(() => doc.Objects.Select(wall))
             from state in StudioState.Read(doc)
-            from read in SolidBrick.Read(state, Assert.Single(state.Finish.ToSeq()), state.Laid[0].Placed, state.Laid[0].Units)
+            from read in SolidBrick.Read(state, Assert.Single(state.Finish.ToSeq()), state.Laid[0].Placed, state.Laid[0].Overrides)
             from made in Scopes.Acquired(Scopes.Transfer(read.Filter(static brick => brick.Piece.IsCut).Map(brick => brick.Solid.Run(units.Tolerances, brick.Piece.Outline)).Strict()))
             select (
                 read.Map(brick => (Outline: brick.Piece.Outline.Flattened(1e-4).Flatten().Map(at => brick.Solid.Frame.PointAt(at.Real * brick.Solid.Scale, at.Imaginary * brick.Solid.Scale))

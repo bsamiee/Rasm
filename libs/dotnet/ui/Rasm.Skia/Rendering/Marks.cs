@@ -126,8 +126,9 @@ internal static class Marks {
         Outline.Traced edge = geometry.Traced(pass);
         float weight = key.Figure.Weight(key.Frame, key.Pen);
         uint ordinal = layout.View.Style.Series.Map(static held => held.Ordinal).IfNone(0u);
+        SKRect inked = SKRect.Inflate(edge.Path.Bounds, layout.Style.HalfStroke, layout.Style.HalfStroke);
         layout.Style.Strokes.Map((stroke, index) => (Stroke: stroke, Index: index)).Iter(held =>
-            Fills.Stroke(canvas, new FillContext(pass, layout, context, edge.Path.Bounds, held.Index), held.Stroke, edge, layout.Style.Weight(held.Stroke), ordinal, weight));
+            Fills.Stroke(canvas, new FillContext(pass, layout, context, inked, held.Index), held.Stroke, edge, layout.Style.Weight(held.Stroke), ordinal, weight));
         return lead.Iter(color => toSeq(key.Figure.Markers(edge.Path).GroupBy(static placed => placed.Marker)).Iter(group =>
             Sprites(pass, layout, geometry, color, Some(group.Key), toSeq(group).Map(static placed => new Sprite(placed.At, placed.Degrees, placed.Marker.Size, Value: None, Opacity: 1f)))
                 .Iter(picture => canvas.DrawPicture(picture))));

@@ -1,19 +1,18 @@
 using System.ComponentModel;
 using System.Drawing;
-using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Rasm.Geometry.Meshes;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 using Rasm.Materials;
 using Rasm.Materials.Layouts;
 using Rasm.Materials.Maps;
 using Rasm.Materials.Meshes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Storage.Digests;
 using Rasm.Traversals;
@@ -35,8 +34,8 @@ public sealed record ChartRows(
 public sealed record LaidChart(
     [property: Description("Changes when anything that forms the chart does, and never because of another chart")] UInt128 Identity,
     Rectangle Window, PixelExtent Extent, [property: Description("Writes every texel of these rows")] Func<ChartRows, IO<Unit>> Write) {
-    [Description("Strokes painted on the object, where the chart sees them. One round a corner lies behind it at its true distance")]
-    public HashMap<string, Seq<field_waypoint>> Strokes { get; init; }
+    [Description("What the object states for itself, its strokes where the chart sees them. One round a corner lies behind it at its true distance")]
+    public MaterialInstance Instance { get; init; } = new();
 }
 
 [Description("A measured object with the place of every spot of it in a material, as a finish lies on it")]
@@ -52,18 +51,17 @@ public sealed record LaidObject {
 
     private readonly MeshBody _body;
     private readonly double _meters;
+    private readonly UInt128 _stated;
     private readonly ImmutableArray<Vector2> _places;
     private readonly ImmutableArray<Vector3> _facings;
     private readonly SurfaceMeasures _measures;
 
     public MeasuredObject Measured { get; }
 
-    public KeptUnits Units { get; }
+    [Description("The finish it was laid with, each image of its design where this machine has it")]
+    public MaterialFinish Finish { get; }
 
-    public PaintedStrokes Strokes { get; }
-
-    [Description("Size of the object over that of the material it shows")]
-    public double Scale { get; }
+    public MaterialOverrides Overrides { get; }
 
     public UInt128 Digest { get; }
 
@@ -71,36 +69,30 @@ public sealed record LaidObject {
     public UInt128 Sheet { get; }
 
     private LaidObject(
-        MeasuredObject measured, KeptUnits units, PaintedStrokes strokes, double scale, SurfaceMeasures measures, double meters, ImmutableArray<Vector2> places, ImmutableArray<Vector3> facings) {
+        MeasuredObject measured, MaterialFinish finish, MaterialOverrides overrides, SurfaceMeasures measures, double meters, ImmutableArray<Vector2> places, ImmutableArray<Vector3> facings) {
         MeshBody body = SurfaceMeasurement.Body(measured.Mesh, Transform.Identity, meters);
-        (Measured, Units, Strokes, Scale, _measures, _meters, _body, _places, _facings) = (measured, units, strokes, scale, measures, meters, body, places, facings);
+        (Measured, Finish, Overrides, _measures, _meters, _body, _places, _facings) = (measured, finish, overrides, measures, meters, body, places, facings);
+        _stated = ContentKeys.Of(nameof(Overrides), hash => hash.Number(measured.Surface.Texel.Meters.ToDouble()).Number(finish.Scale).Integer(overrides.Digest));
         Point3d middle = measured.Mesh.GetBoundingBox(accurate: false).Center;
         Sheet = ContentKeys.Of(nameof(Sheet), hash => hash.Number(middle.X).Number(middle.Y).Number(middle.Z).Bytes(MemoryMarshal.AsBytes(body.Positions.Span))
             .Bytes(MemoryMarshal.AsBytes(body.Coordinates.Values.Span)).Bytes(MemoryMarshal.AsBytes(body.Triangles.Span)));
         Digest = ContentKeys.Of(nameof(LaidObject), hash => Reads.Fold(
-            Stated(hash).Bytes(MemoryMarshal.AsBytes(places.AsSpan())).Bytes(MemoryMarshal.AsBytes(body.Coordinates.Values.Span)).Bytes(MemoryMarshal.AsBytes(body.Triangles.Span)),
+            hash.Integer(_stated).Bytes(MemoryMarshal.AsBytes(places.AsSpan())).Bytes(MemoryMarshal.AsBytes(body.Coordinates.Values.Span)).Bytes(MemoryMarshal.AsBytes(body.Triangles.Span)),
             (held, property) => measured.Surface.Planes.Filter(plane => plane.Property == property).Fold(held, static (rows, plane) => rows.Single(plane.Radius).Bytes(MemoryMarshal.AsBytes(plane.Values.Block)))));
     }
-
-    private XxHash128 Stated(XxHash128 hash)
-        => hash.Number(Measured.Surface.Texel.Meters.ToDouble()).Number(Scale).Integer(Strokes.Digest).Integer(Units.Seed.To()).Rows(Units.Rows, static (rows, row) =>
-            Placed(rows, row.Place).Optional(row.Drawn, static (draws, drawn) => Placed(draws, drawn.Place).Integer(drawn.Object))
-                .Optional(row.Lot, static (lots, lot) => lots.Integer(lot.Number).Text(lot.Name.IfNone(""))));
-
-    private static XxHash128 Placed(XxHash128 hash, LayoutPlace place) => hash.Integer(place.Along).Integer(place.Course).Integer(place.Leaf);
 
     // --- [LAYING]
 
     public static IO<LaidObject> Of(RhinoDoc doc, MaterialFinish finish, MeasuredObject measured, SurfaceMeasures measures)
         => from units in DocumentUnits.Read(doc)
-           from kept in KeptUnits.Read(doc, new MaterialTarget.Pieces(Seq(measured.Path)))
-           from held in IO.lift(kept.Head.ToFin(Fault.Of(RhinoReason.Missing, measured.Path)))
-           from painted in PaintedStrokes.Record.Read([held.Placed])
+           from design in DesignMaterial.Resolve(finish.Design, doc)
+           from stated in new ObjectTarget.At(Seq(measured.Path)).Placed(doc).Bind(MaterialOverrides.Read)
+           from held in IO.lift(stated.Head.ToFin(Fault.Of(RhinoReason.Missing, measured.Path)))
            let points = measured.Mesh.Vertices.ToPoint3dArray()
            let triangles = measured.Mesh.Faces.ToIntArray(asTriangles: true)
            from shares in finish.Repeats(doc, held.Placed with { Placement = measured.Placement }, toSeq(triangles).Map(corner => points[corner]).Strict())
            let repeat = finish.Formed.Meters.ToDouble()
-           select new LaidObject(measured, held.Units, new PaintedStrokes(painted[0].Value), finish.Scale, measures, Quantities.From(1d, units.Length).Meters.ToDouble(),
+           select new LaidObject(measured, finish with { Design = design }, held.Overrides, measures, Quantities.From(1d, units.Length).Meters.ToDouble(),
                [.. shares.Map(share => new Vector2((float)(share.X * repeat), (float)((1d - share.Y) * repeat)))],
                [.. triangles.Chunk(3).Select(corners => Facing(measured.Placement, points[corners[0]], points[corners[1]], points[corners[2]]))]);
 
@@ -108,6 +100,12 @@ public sealed record LaidObject {
         Vector3d facing = Vector3d.CrossProduct(placement * (b - a), placement * (c - a)) * double.Sign(placement.Determinant);
         return facing.Unitize() ? new Vector3((float)facing.X, (float)facing.Y, (float)facing.Z) : Vector3.Zero;
     }
+
+    [Description("Maps of the finish on this object, with what stands around it. Read answers a picture of the whole object at the sizes its Extent gives")]
+    public IO<FinishMaps> Maps()
+        => from forming in IO.lift(static () => FormedMaterial.Forming)
+           from maps in new DesignMaps(forming.Library).Maps(this)
+           select maps;
 
     // --- [CHARTS]
 
@@ -121,7 +119,7 @@ public sealed record LaidObject {
 
     [Description("Width of one texel in the material, for a picture of this size")]
     public UnitsNet.Length Texel(PixelExtent extent)
-        => UnitsNet.Length.FromMeters(Quantities.Exact(Measured.Surface.Texel.Meters.ToDouble() * Measured.Surface.Coverage.Extent.Width / (extent.Width * Scale)));
+        => UnitsNet.Length.FromMeters(Quantities.Exact(Measured.Surface.Texel.Meters.ToDouble() * Measured.Surface.Coverage.Extent.Width / (extent.Width * Finish.Scale)));
 
     [Description("Forms every chart by itself and lays them side by side, so one that did not change can be answered from an earlier forming")]
     public IO<MaterialMaps> Formed(PixelExtent extent, Func<LaidChart, IO<MaterialMaps>> form) {
@@ -140,7 +138,7 @@ public sealed record LaidObject {
                     from size in IO.lift(PixelExtent.Validated(place.Width, place.Height))
                     from identity in Identity(ground, coarse, window, open, size)
                     from maps in form(new LaidChart(identity, place, size, rows => Written(ground, fine, finer, window, open, rows)) {
-                        Strokes = Strokes.Rows.IsEmpty ? [] : Strokes.On(Placing(faces)),
+                        Instance = MaterialInstance.Of(Overrides.On(new LayoutWall())) with { Strokes = Overrides.Strokes.IsEmpty ? [] : Overrides.Painted(Placing(faces)) },
                     })
                     select (place, maps))
                 from laid in IO.lift(() => MaterialMaps.Laid(extent, new MapPlacement.Unwrapped(Pitch: Some(Texel(extent))), parts))
@@ -151,7 +149,7 @@ public sealed record LaidObject {
         => from held in IO.lift(() => (Points: new Vector4[window.Width * window.Height], Shape: new Vector4[window.Width * window.Height], Supply: new Vector2[window.Width * window.Height]))
            from written in Written(ground, atlas, 1, window, open, new ChartRows(
                () => new Span2D<Vector4>(held.Points, window.Height, window.Width), () => new Span2D<Vector4>(held.Shape, window.Height, window.Width), () => new Span2D<Vector2>(held.Supply, window.Height, window.Width)))
-           select ContentKeys.Of(nameof(LaidChart), hash => Stated(hash).Integer(size.Width).Integer(size.Height)
+           select ContentKeys.Of(nameof(LaidChart), hash => hash.Integer(_stated).Integer(size.Width).Integer(size.Height)
                .Bytes(MemoryMarshal.AsBytes(held.Points.AsSpan())).Bytes(MemoryMarshal.AsBytes(held.Shape.AsSpan())).Bytes(MemoryMarshal.AsBytes(held.Supply.AsSpan())));
 
     private static Seq<Rectangle> Windows(ReadOnlyMemory<uint> charts, PixelExtent extent)
@@ -174,7 +172,7 @@ public sealed record LaidObject {
         Transform back = Measured.Placement.TryGetInverse(out Transform inverse) ? inverse : Transform.Identity;
         Point3d[] points = Measured.Mesh.Vertices.ToPoint3dArray();
         int[] corners = Measured.Mesh.Faces.ToIntArray(asTriangles: true);
-        double meters = _meters / Scale;
+        double meters = _meters / Finish.Scale;
         return place => {
             Point3d at = back * place;
             (int face, double along, double beside, double above, _) = faces.Select(row => {

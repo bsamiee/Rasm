@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Text.Json;
 using NodaTime;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
@@ -63,7 +62,7 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
     public static IO<QueueReading> Render(RhinoDoc doc, TimeProvider clock, Seq<(string Title, JobPlan Plan)> views, Func<RenderWorker, RenderWorker>? settings = null)
         => IO.lift(static () => FolderPath.From(Directory.CreateTempSubdirectory(nameof(RenderQueue)).FullName)).Using(folder => {
             RenderQueue queue = RenderQueue.In(folder);
-            RenderProgram<int, int> program = new(nameof(Render), 1, DictionaryCodec.Info<int>(), DictionaryCodec.Info<int>(), (_, turn) => IO.pure(views[turn.Work].Plan));
+            RenderProgram<int, int> program = new(nameof(Render), 1, RhinoJson.Info<int>(), RhinoJson.Info<int>(), (_, turn) => IO.pure(views[turn.Work].Plan));
             RenderWorker worker = new(queue, [program]) { Clock = clock, Open = _ => new DocumentSource.Live(doc) };
             return from jobs in IO.lift(views.Map((view, index) => program.Job(view.Title, view.Plan.Planned.Count, index)).Traverse(identity).As())
                    from submitted in queue.Submitted(doc, jobs, copied: false)
@@ -134,7 +133,7 @@ internal sealed class OpenModel(EnvIO scope, Func<FilePath, DocumentSource> sour
 
     internal IO<RhinoDoc> At(FilePath path)
         => from held in _open.ValueIO
-           from live in IO.lift(() => held.Filter(open => open.Path == path && RhinoDoc.FromRuntimeSerialNumber(open.Serial) is { IsClosing: false })).OnMainThread
+           from live in IO.lift(() => held.Filter(open => open.Path == path && RhinoDoc.Live(open.Serial).IsSome)).OnMainThread
            from document in live.Match(
                Some: static open => IO.pure(open.Held.Value),
                None: () => from closed in Close

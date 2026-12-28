@@ -49,7 +49,7 @@ internal static class Panes {
             },
             margin = new Vector4(-glazed.Origin.X, -glazed.Origin.Y, glazed.Origin.X + target.Extent.Width - size.X, glazed.Origin.Y + target.Extent.Height - size.Y),
             pixel = 1f, encoding = ColorEncoding.Linear(glazed.Working).Stored, reads = 64u,
-        }, target.Extent, ((uint)effect_layer_role.picture, target.Destination), [((uint)effect_layer_role.layer, Some(target.Source))]);
+        }, (effect_layer_role.picture, target.Destination), [(effect_layer_role.layer, target.Source)]);
     }
 
     private static unsafe effect_layer_face Side(Glass pane, PixelExtent canvas, Option<FieldPressing> figure, Option<GlassGrain> grain, PinnedMemory pins) {

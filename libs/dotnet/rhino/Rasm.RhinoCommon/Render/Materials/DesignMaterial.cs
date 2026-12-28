@@ -3,7 +3,6 @@ using System.ComponentModel;
 using System.Drawing;
 using System.IO.Hashing;
 using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
 using System.Text.Json;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -15,7 +14,6 @@ using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Display;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -51,7 +49,7 @@ public sealed record DesignPicture(UnitsNet.Length Width, PixelExtent Extent) {
     public Option<object> Subject { get; init; }
 }
 
-[Description("What a graphics processor adds to designs: their maps, pictures and a preview. Everything else about a design works without it")]
+[Description("What forms designs on this machine: the library that forms their maps, and what a graphics processor adds, pictures and a preview. Everything else about a design works without it")]
 public interface IDesignForming {
     [Description("Files of the shader libraries a design was made with, beside the stages every design can use")]
     Seq<string> Shaders(MaterialDesign design);
@@ -59,17 +57,11 @@ public interface IDesignForming {
     [Description("Reads a design whose stages come from these shader libraries too. Images it names are looked up from the origin")]
     IO<MaterialDesign> Open(string text, Seq<string> shaders, Option<string> origin);
 
-    IO<FinishMaps> Maps(MaterialFinish finish);
-
-    [Description("The finish on one object, with what stands around it. Read answers a picture of the whole object at the sizes its Extent gives")]
-    [SupportedOSPlatform("macos")]
-    IO<FinishMaps> Maps(MaterialFinish finish, LaidObject surface);
+    [Description("The library that forms this design here. DesignMaps forms by any")]
+    IO<MaterialLibrary> Library(MaterialDesign design);
 
     [Description("Linear light with coverage in alpha")]
     IO<Option<PixelFrame>> Picture(MaterialDesign design, DesignPicture asked);
-
-    [Description("Writes one repeat to an EXR while it forms, for repeats too large to hold")]
-    IO<Unit> Write(MaterialFinish finish, int texels, Stream stream);
 
     [Description("What a preview hands surfaces to. It draws a design from the pixels each view shows")]
     IO<ISurfacePainter> Painter(RhinoDoc document);
@@ -259,7 +251,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
             ContentField.Of<MaterialFinish, int>("texels", static finish => finish.Texels, static (finish, value) => finish with { Texels = value }),
         ],
         Form = [static scope => IO.lift(static () => s_host.Value.Map(static host => host.Clock).ToFin(Fault.Of(RhinoReason.Missing, typeof(TimeProvider))))
-            .Bind(clock => Seq(Mapping, MaterialControls.Of(MaterialGrouping.Stage).Under<MaterialFinish>(static finish => Some(finish.Design),
+            .Bind(clock => Seq(Mapping, MaterialEditor.Of(MaterialGrouping.Stage).Under<MaterialFinish>(static finish => Some(finish.Design),
                 static (finish, design) => finish with { Design = design })).In(clock, ContentDefinition.Selected<MaterialFinish>)(scope))],
         Embedded = Pictures,
     };
@@ -305,7 +297,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
             .Map(design => new MaterialFinish(design) { Reading = (None, sources.Filter(static _ => Forming.IsFail), None) });
 
         Fin<MaterialDesign> Reopen((IDesignForming Forming, string Shaders) held)
-            => DictionaryCodec.Decoded(nameof(IDesignForming.Shaders), () => JsonSerializer.Deserialize<string[]>(held.Shaders)).Bind(paths => Session.Run(held.Forming.Open(text, toSeq(paths), origin)));
+            => RhinoJson.Decoded<string[]>(nameof(IDesignForming.Shaders), held.Shaders).Bind(paths => Session.Run(held.Forming.Open(text, toSeq(paths), origin)));
 
         Fin<MaterialDesign> Read(MaterialDesign design)
             => string.Equals(design.To(), text, StringComparison.Ordinal) && design.Origin == origin ? design
@@ -473,7 +465,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
         };
 
     private static Fin<MaterialEdit> Edited(string place, MaterialParameter parameter, object? value)
-        => value is string name ? MaterialEdit.Choose(place, name) : Lanes(place, parameter, value).Map(lanes => MaterialEdit.Set(place, lanes));
+        => value is string name ? MaterialEdit.Set(place, name) : Lanes(place, parameter, value).Map(lanes => MaterialEdit.Set(place, lanes));
 
     private static Fin<Seq<double>> Lanes(string place, MaterialParameter parameter, object? value)
         => (parameter, value) switch {

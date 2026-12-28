@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Globalization;
-using System.Runtime.Versioning;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Blocks;
@@ -119,23 +118,15 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
     public IO<FinishMaps> Maps(Option<RhinoDoc> document = default)
         => from design in DesignMaterial.Resolve(Design, document)
            from forming in IO.lift(static () => DesignMaterial.Forming)
-           from maps in forming.Maps(this with { Design = design })
+           from maps in new DesignMaps(forming.Library).Maps(this with { Design = design })
            select maps;
 
-    [Description("The same on one object, with what stands around it")]
-    [SupportedOSPlatform("macos")]
-    public IO<FinishMaps> Maps(LaidObject surface, Option<RhinoDoc> document = default)
-        => from design in document.Match(Some: doc => DesignMaterial.Resolve(Design, doc), None: () => IO.pure(Design))
+    [Description("Writes one repeat to an EXR while it forms, for repeats too large to hold")]
+    public IO<Unit> Write(Stream stream, int texels, Option<RhinoDoc> document = default)
+        => from design in DesignMaterial.Resolve(Design, document)
            from forming in IO.lift(static () => DesignMaterial.Forming)
-           from maps in forming.Maps(this with { Design = design }, surface)
-           select maps;
-
-    public IO<(DesignMaterial Material, MaterialBake Bake)> Form(
-        RhinoDoc doc, MaterialTarget target, Option<MaterialPlacement> placement = default, Option<string> name = default)
-        => from assigned in target.Assign(doc, this, placement, name)
-           from material in IO.lift(() => Conversions.Cast<DesignMaterial>(assigned, assigned.Id))
-           from bake in material.Baked()
-           select (material, bake);
+           from written in new DesignMaps(forming.Library).Write(this with { Design = design }, texels, stream)
+           select written;
 
     public override Seq<IO<Material>> Simulated(RhinoDoc doc)
         => MaterialBake.Stages(this).Map(texels => MaterialBake.Of(this with { Texels = texels }, Some(doc)).Bind(bake => use(static () => new Material())

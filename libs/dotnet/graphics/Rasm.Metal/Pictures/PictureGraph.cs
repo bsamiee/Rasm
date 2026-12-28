@@ -391,8 +391,8 @@ internal sealed class PictureGraph {
             Picture.Warped warped => WarpMaps.Moved(warped.Input, warped.Warp, warped.Role).Bind(moved => Walked(moved)),
             Picture.Generated { Field: ProceduralField.STMap map } generated =>
                 WarpMaps.Places(map.Warp, new Picture.Frame(), Some(map), Some(generated.Extent)).Bind(places => Walked(places)),
-            Picture.Generated { Field: ProceduralField.DensityLayer layer } generated when layer.Source.Basis is not NoiseBasis.White =>
-                Sampled(generated, frame => layer with { Frame = frame * layer.Frame }, layer.Source.Basis is NoiseBasis.Voronoi ? 2 : 1,
+            Picture.Generated { Field: ProceduralField.DensityLayer layer } generated when layer.Source.Basis is not White =>
+                Sampled(generated, frame => layer with { Frame = frame * layer.Frame }, layer.Source.Basis is Voronoi ? 2 : 1,
                     double.Min(double.Abs(layer.Source.ScaleX), double.Abs(layer.Source.ScaleY))),
             Picture.Generated { Field: CodedFrame coded } generated =>
                 Walked(coded.Picture).Map(read => _lowered.TryGetValue(read, out Node? given) && given.Constant).Bind(replays =>

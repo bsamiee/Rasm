@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using Foundation;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.ClangSharp;
@@ -52,12 +51,9 @@ internal static class Films {
 
     // --- [PROCESSES]
 
-    internal static unsafe Fin<Work> Table(ProceduralField.FilmTable table, PixelExtent extent) {
+    internal static Fin<Work> Table(ProceduralField.FilmTable table, PixelExtent extent) {
         Film_process process = table.Process.Parameters(table.Working);
-        return Work.Draw((table, extent), extent, (scope, _, destination) =>
-            scope.Record([new PlannedOperation(BundledNativeLibrary.Export(nameof(Planners.imaging_film_table_plan)),
-                pins => (nint)pins.Of<Film_process>(new[] { process }), extent,
-                [new((uint)film_role.table, Some<IMTLResource>(destination.Texture), Filled: false)])], table).Map(static _ => unit));
+        return Work.Draw(table, extent, (scope, _, destination) => scope.Record(nameof(Planners.imaging_film_table_plan), _ => process, (film_role.table, destination)));
     }
 
     internal static KernelRecord Grained(PositionalOperation.PictureGrain grain)
@@ -95,24 +91,7 @@ internal static class Films {
 
     [Description("Stack of the pictures marks take, with the smaller copies a mark far off reads")]
     private static IO<Option<MPSImage>> Drawings(CommandScope scope, Seq<Picture> pictures)
-        => pictures.IsEmpty ? IO.pure(Option<MPSImage>.None)
-            : from images in pictures.MapM(scope.Image)
-              from size in IO.lift(images[0].Dimensions)
-              from stack in scope.Rented(() => new MTLTextureDescriptor {
-                  TextureType = MTLTextureType.k2DArray, PixelFormat = MTLPixelFormat.RGBA16Float, Width = (nuint)size.Width, Height = (nuint)size.Height, ArrayLength = (nuint)images.Count,
-                  MipmapLevelCount = (nuint)(int.Log2(int.Max(size.Width, size.Height)) + 1), StorageMode = MTLStorageMode.Private, Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
-              })
-              from drawn in images.Map((image, slice) => Copied(scope, image, stack, slice)).IterM(identity)
-              from reduced in scope.Stream.Blit(blit => blit.GenerateMipmaps(stack))
-              from wrapped in scope.Wrap(stack)
-              select Some(wrapped);
-
-    private static IO<Unit> Copied(CommandScope scope, MPSImage image, IMTLTexture stack, int slice)
-        => from view in use(IO.lift(() => Optional(stack.CreateTextureView(stack.PixelFormat, MTLTextureType.k2D, new NSRange(0, 1), new NSRange(slice, 1)))
-               .ToFin(Fault.Of(MetalReason.Refused, (stack.ArrayLength, slice)))))
-           from plane in scope.Wrap(view)
-           from copied in scope.Dispatch(new KernelRecord(ShaderFunction.PresentCopy), plane, [Some(image)])
-           select copied;
+        => pictures.IsEmpty ? IO.pure(Option<MPSImage>.None) : pictures.MapM(scope.Image).Bind(images => scope.Leveled(images, MTLTextureType.k2DArray)).Map(static stack => Some(stack));
 
     // --- [REACH]
 
@@ -170,15 +149,10 @@ internal static class Films {
     // --- [PHOTOGRAPHS]
 
     internal static IO<Unit> Photographed(Target target, ImageFilter.Photographed film)
-        => (from before in film.Before.Traverse(target.Read).As()
-            from passed in film.Passed.Traverse(target.Read).As()
-            from guide in film.Run.Guide.Traverse(target.Scope.Image).As()
-            from drawings in Drawings(target.Scope, film.Run.Drawings)
-            from drawn in target.Scope.Record(nameof(Planners.imaging_film_plan), pins => Stated(pins, film), target.Extent,
-                ((uint)(film.Transmits ? film_role.transmitted : film_role.picture), target.Destination), [
-                    ((uint)film_role.scene, Some(target.Source)), ((uint)film_role.exposed, before), ((uint)film_role.transmitted, passed),
-                    ((uint)film_role.guide, guide), ((uint)film_role.drawings, drawings),
-                ])
+        => (from drawings in Drawings(target.Scope, film.Run.Drawings)
+            from drawn in target.Scope.Record(nameof(Planners.imaging_film_plan), pins => Stated(pins, film), (film.Transmits ? film_role.transmitted : film_role.picture, target.Destination), [
+                (film_role.scene, target.Source), (film_role.exposed, film.Before), (film_role.transmitted, film.Passed), (film_role.guide, film.Run.Guide), (film_role.drawings, drawings),
+            ])
             select drawn).Bracket();
 
     private static unsafe Film_photograph Stated(PinnedMemory pins, ImageFilter.Photographed pass) {
@@ -221,7 +195,7 @@ internal static class Films {
         return target.Scope.Record(nameof(Planners.imaging_film_burn_plan), _ => new Imaging_film_burning {
             seconds = seconds, burn = pass.Burn.Parameters(), stop = stop, frame = shown with { reel = unchecked((uint)pass.Strip.Seed) ^ pass.Strip.Stream },
             stopped = FilmTypes.film_frame_index(gauge, stop.start),
-        }, target.Extent, ((uint)Imaging_film_burn_role.transmitted, target.Destination), [((uint)Imaging_film_burn_role.picture, Some(target.Source))]);
+        }, (Imaging_film_burn_role.transmitted, target.Destination), [(Imaging_film_burn_role.picture, target.Source)]);
     }
 }
 

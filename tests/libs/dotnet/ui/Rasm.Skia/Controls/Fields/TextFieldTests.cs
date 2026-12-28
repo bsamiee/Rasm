@@ -45,7 +45,7 @@ public sealed class TextFieldTests(RasterFixture ui) {
             TextField entry = Assert.IsType<TextField>(Form.Control(field, held));
             View drawn = entry.Build(ui.Context);
             Assert.True(drawn.Behavior.Lift.IsNone);
-            Assert.True(drawn.Style.Rules.Styles[StyleRole.Field].Face.Replacement.IsSome);
+            Assert.True(drawn.Style.Rules.Styles[StyleRole.Field].TextStyle.Replacement.IsSome);
             Assert.DoesNotContain(ui.Open(entry, new SKSize(240f, 80f)).Accessibility[Pane].Flattened,
                 static node => node.Properties.Label == Some(Secret) || node.Properties.Value.IsSome);
         });

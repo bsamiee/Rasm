@@ -1,5 +1,6 @@
 public import CoreGraphics
 internal import Darwin
+internal import Imaging
 public import Rendering
 public import ShadingLayout
 public import SimulationLayout

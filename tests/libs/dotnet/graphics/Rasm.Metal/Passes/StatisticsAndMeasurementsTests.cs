@@ -250,4 +250,42 @@ public sealed class StatisticsAndMeasurementsTests {
 
         Assert.Equal(marks, Enumerable.Range(0, 200).Select(at => (Row: at / 20, Column: at % 20, Count: plane.Span[at / 20, at % 20])).Where(static mark => mark.Count > 0f));
     }
+
+    // --- [LIGHTING]
+
+    [Fact]
+    public void LightOnAShapeTellsItsWayItsColorAndItsSurroundings() {
+        const int Side = 64;
+        PixelExtent extent = PixelExtent.Validated(Side, Side).ThrowIfFail();
+        Vector3 toward = Vector3.Normalize(new Vector3(0.6f, 0.5f, 0.7f));
+        (Vector3 lamp, Vector3 surround) = (new(0.8f, 0.5f, 0.3f), new(0.05f, 0.08f, 0.12f));
+        Vector4[] facings = PixelSamples.Create(Side, Side, static p => {
+            Vector2 at = new Vector2(p.X - 31.5f, 31.5f - p.Y) / 28.8f;
+            return new Vector4(at, float.Sqrt(float.Max(1f - at.LengthSquared(), 0f)), 1f);
+        });
+        Picture source = TextureSamples.Pass([.. facings.Select(facing =>
+            facing.Z > 0f ? new Vector4(float.Max(Vector3.Dot(facing.AsVector3(), toward), 0f) * lamp + surround, 1f) : Vector4.Zero)], extent);
+
+        MeasuredLighting measured = TestHost.Renderer.Measured(source.Read(new Measurement.Lighting { Normals = Some(TextureSamples.Pass(facings, extent)) })).Run();
+
+        Assert.True(Vector3.Dot(toward, measured.Direction) > 0.994f);
+        Expect.Close(lamp, measured.Lamp, 0.08);
+        Expect.Close(surround, measured.Surround, 0.03);
+        Assert.True(measured.SizeSpread.Degrees < 45);
+    }
+
+    [Theory]
+    [InlineData(0f, 0.5f, 1f)]
+    [InlineData(0.5f, 1f, -1f)]
+    public void APartOfAPictureTellsItsOwnLight(float left, float right, float toward) {
+        PixelExtent extent = PixelExtent.Validated(192, 32).ThrowIfFail();
+        Picture source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(new Vector3(0.2f + int.Min(p.X, 191 - p.X) / 160f), 1f)), extent);
+
+        MeasuredLighting measured = TestHost.Renderer.Measured(source.Read(new Measurement.Lighting {
+            Region = new UnitRect(UnitPoint.Clamped(new Vector2(left, 0f)), UnitPoint.Clamped(new Vector2(right, 1f))),
+        })).Run();
+
+        Assert.True(toward * measured.Direction.X > 0.7f);
+        Assert.True(measured.TurnSpread.Degrees < 45);
+    }
 }

@@ -1,5 +1,8 @@
+using System.ComponentModel;
 using System.Numerics;
+using Rasm.ClangSharp;
 using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Depth;
@@ -36,6 +39,7 @@ internal static class ProceduralKernels {
             ProceduralField.SkyView sky => Atmospheres.Encode(sky, generated.Extent),
             ProceduralField.Fog fog => Atmospheres.Encode(fog, generated.Extent),
             ProceduralField.Volumes volumes => LitVolumes.Encode(volumes, generated.Extent),
+            ProceduralField.PaintedFlame flame => LitVolumes.Encode(flame),
             ProceduralField.Weather weather => Storms.Encode(weather, generated.Extent),
             ProceduralField.WetPane pane => Storms.Encode(pane, generated.Extent),
             ProceduralField.GroundWeather ground => Grounds.Encode(ground, generated.Extent),
@@ -58,38 +62,26 @@ internal static class ProceduralKernels {
             ProceduralField.UnitNormals normals => new Work.Kernel(new KernelRecord(ShaderFunction.UnitNormals), [normals.Sums]),
             ProceduralField.ReferencePicture { Lighting: var lighting } =>
                 from table in Picture.Table([.. lighting.Highlights.Bind(static lamp => Seq(
-                    new Vector4(lamp.Center, lamp.Sharpness, lamp.Intensity), new Vector4(lamp.Gel.Color, 0f))), Vector4.Zero])
-                select (Work)new Work.Kernel(KernelRecord.Of(lighting.Parameters()).Called(ShaderFunction.ImagingReferencePicture), [table]),
-            ProceduralField.Flare flare => Work.Draw((flare, generated.Extent), generated.Extent, Flares.Drawn),
-            ProceduralField.Rays rays => Work.Draw((rays, generated.Extent), generated.Extent, Flares.Marched),
+                    new Vector4(lamp.CenterAcross, lamp.CenterUp, lamp.Sharpness, lamp.Intensity), new Vector4(lamp.Gel.Light, 0f))), Vector4.Zero])
+                select (Work)new Work.Kernel(Lit(lighting), [table]),
+            ProceduralField.Flare flare => Work.Draw(flare, generated.Extent, Flares.Drawn),
             ProceduralField.Normals normals => new Work.Kernel(NormalDispatch(normals)),
             ProceduralField.Tiled tiled => new Work.Kernel(KernelRecord.Of(bind => new metal_tiled_parameters {
                 tile = bind(tiled.Tile), frame = tiled.Frame, has_seed = tiled.Seed.IsSome.Flag,
                 seed = tiled.Seed.Map(static seed => seed.Parameters()).IfNone(new metal_seed_parameters()),
             })),
-            ProceduralField.NoiseMask mask => Work.Draw((Mask: mask, generated.Extent), generated.Extent, static (scope, held, destination) =>
+            ProceduralField.NoiseMask mask => Work.Draw(mask, generated.Extent, static (scope, held, destination) =>
                 scope.Record(nameof(Planners.imaging_noise_mask_plan), _ => new imaging_noise_mask {
-                    domain = held.Mask.Domain, frames = (uint)held.Mask.Frames, seed = held.Mask.Seed, spread = held.Mask.Deviation, persistence = held.Mask.Persistence,
-                }, held.Extent, ((uint)imaging_noise_mask_role.mask, destination), [])),
+                    domain = held.Domain, frames = (uint)held.Frames, seed = held.Seed, spread = held.Deviation, persistence = held.Persistence,
+                }, (imaging_noise_mask_role.mask, destination))),
             ProceduralField.Patches patches => Selections.Patched(patches, generated.Extent),
             ProceduralField.Distance distance => Interpreted(distance.Field, distance.Frame, static header => KernelRecord.Of(header).Called(ShaderFunction.Distance)),
             ProceduralField.Focus focus => Interpreted(focus.Region, focus.Frame, header =>
                 KernelRecord.Of(new metal_focus_parameters { program = header, feather = focus.Feather, power = focus.Power, cap = focus.Cap })),
-            ProceduralField.Spread spread => Work.Draw((spread.Function, generated.Extent), generated.Extent, Lenses.Spread),
-            ProceduralField.Noise noise => noise.Source.Parameters(noise.Time, noise.FourthCoordinate).Map<Work>(source => new Work.Kernel(
-                KernelRecord.Of(new metal_noise_parameters {
-                    source = source, frame = noise.Frame, seed = noise.Seed.Parameters(), fourth_coordinate = noise.FourthCoordinate,
-                }))),
+            ProceduralField.Spread spread => Work.Draw(spread.Function, generated.Extent, Lenses.Spread),
+            ProceduralField.Noise noise => Selections.Shown(noise, generated.Extent),
             ProceduralField.STMap => Fault.Of(ImagingReason.Unsupported, nameof(ProceduralField.STMap)),
             ProceduralField.DensityLayer layer => Formed(layer, generated.Extent),
-            ProceduralField.Flame { Shape: var shape } flame => Dispatch(
-                bind => new Flame {
-                    glow = bind(ColorKernels.Table(flame.Glow.Samples.AsSpan(), flame.Encoding.Transfer)), frame = flame.Frame, seed = flame.Seed.Parameters(),
-                    width = shape.Width, height = shape.Height, root = (float)shape.Root, lean = flame.Lean, climb = flame.Climb, churn = flame.Churn,
-                    fold = shape.Fold, stretch = shape.Stretch, octaves = shape.Folds.Parameters(), turbulence = shape.Turbulence, sway = shape.Sway,
-                    sheet = (float)shape.Sheet, soot = shape.Soot, cooling = (float)shape.Cooling, slices = (uint)shape.Slices,
-                },
-                []),
             ProceduralField.RampGradient gradient => Dispatch(
                 new Ramp_gradient {
                     frame = gradient.Frame, extent = gradient.Extent, kind = gradient.Kind.Map(linear: Gradient_kind_code.linear, radial: Gradient_kind_code.radial,
@@ -108,7 +100,7 @@ internal static class ProceduralKernels {
                 [shape.Distances, ColorKernels.Table(shape.Encoding, shape.Style.Outline.Cons(shape.Style.Fill.ToSeq()))]),
             ProceduralField.Bolt bolt => Bolts.Encode(bolt, generated.Extent),
             ProceduralField.DamagedSignal signal => Videos.Damaged(signal, generated.Extent),
-            PlayedVideo video => Videos.Played(video, generated.Extent),
+            PlayedFrame played => Videos.Played(played, generated.Extent),
         })
         .Map(work => work is Work.Kernel kernel ? kernel with { Extent = Some(generated.Extent) } : work);
 
@@ -167,6 +159,12 @@ internal static class ProceduralKernels {
                 [(imaging_ornament_role.colors, held.Colors)]));
     }
 
+    [Description("A setup as its kernel takes it, whose lamps stand in a table beside it")]
+    private static KernelRecord Lit(ReferenceLighting lighting) {
+        using PinnedMemory pins = new();
+        return KernelRecord.Of(lighting.Parameters(Gamut.StandardRgb, pins) with { highlights = default }).Called(ShaderFunction.ImagingReferencePicture);
+    }
+
     private static Work.Kernel Striped(ProceduralField.Stripes stripes) {
         (double sine, double cosine) = double.SinCos(stripes.Bend.Radians);
         return Dispatch(
@@ -177,7 +175,7 @@ internal static class ProceduralKernels {
     }
 
     private static Seq<KernelSource> Summed(RampTable ramp, ColorEncoding encoding, WaveProfile profile, float duty = 0.5f) {
-        Picture bins = PixelKernel.Of(new Ramp_bins { profile = profile.Code, offset = ramp.Offset, duty = duty }).Drawn(s_rampBins, [ColorKernels.Table(ramp.Samples.AsSpan(), encoding.Transfer)]);
+        Picture bins = PixelKernel.Of(new Ramp_bins { profile = (metal_wave_profile_code)profile, offset = ramp.Offset, duty = duty }).Drawn(s_rampBins, [ColorKernels.Table(ramp.Samples.AsSpan(), encoding.Transfer)]);
         Picture within = new Picture.Filtered(bins, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: true));
         Picture totals = Kernel(ShaderFunction.RampTotals).Drawn(s_rampBlocks, bins, within);
         return [bins, within, totals, new Picture.Filtered(totals, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: false))];

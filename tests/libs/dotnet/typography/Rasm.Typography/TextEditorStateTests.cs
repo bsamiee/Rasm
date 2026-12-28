@@ -46,7 +46,7 @@ public sealed class TextEditorStateTests {
     public void AMoveToTheRightGoesRightAcrossAChangeOfDirection() {
         using FontCollection fonts = new();
         const string Words = "Tower برج میلاد Tehran";
-        TextLayout layout = fonts.Layout([Words], new TextFace { Size = 13f }, CultureInfo.InvariantCulture);
+        TextLayout layout = fonts.Layout([Words], new TextStyle { Size = 13f }, CultureInfo.InvariantCulture);
 
         TextEditorState selected = new TextEditorState(new TextSelection(Words, 2, 8)).Move(CaretDirection.Right, layout: layout);
         float[] stops = [.. Enumerable.Range(1, 4).Aggregate(Seq(new TextEditorState(new TextSelection(Words, 0, 0))),

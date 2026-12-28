@@ -132,15 +132,15 @@ internal static class Placement {
     private static string Counted(StudioState state, SettingOut held)
         => Finished(state.Shown).Match(
             Some: finish => held.Bonds.Find((finish.Design, finish.Formed)).Map(bond => bond.Match(
-                Succ: read => held.Counted.Filter(count => count.At == held.At(finish)).Map(count => Summed(state, count.Run, read.Half - held.Slack(read))).IfNone("Counting the bricks."),
+                Succ: _ => held.Counted.Filter(count => count.At == held.At(finish)).Map(count => Summed(state, count.Run)).IfNone("Counting the bricks."),
                 Fail: refusal => DesignMaterial.Forming.IsFail && !state.Shown.Entry.Bind(entry => Optional(state.Document.RenderMaterials.Find(entry.Id) as DesignMaterial)).Exists(static stored => stored.IsFormed)
                     ? "Saved. The wall shows it once a Mac opens this model." : refusal.Message)).IfNone("Reading the bricks from the material."),
             None: static () => "Only a material with a design has bricks to count.");
 
-    private static string Summed(StudioState state, LaidRun run, double half)
+    private static string Summed(StudioState state, LaidRun run)
         => run.Cuts.IsEmpty
             ? string.Create(CultureInfo.CurrentCulture, $"{run.Whole:N0} whole, none cut. {run.Bought:N0} to buy.")
-            : string.Create(CultureInfo.CurrentCulture, $"{run.Whole:N0} whole, {run.Cuts.Count:N0} cut, {run.Cuts.Count(cut => cut.Length < half):N0} of them shorter than half a brick. The shortest is {state.Units.Format(run.Narrowest)}. {run.Bought:N0} to buy.");
+            : string.Create(CultureInfo.CurrentCulture, $"{run.Whole:N0} whole, {run.Cuts.Count:N0} cut, {run.Cuts.Count(run.IsShort):N0} of them shorter than half a brick. The shortest is {state.Units.Format(run.Narrowest)}. {run.Bought:N0} to buy.");
 
     internal static Seq<Group<StudioState>> Groups { get; } = [
         new Group<StudioState>(
@@ -276,21 +276,20 @@ internal static class Placement {
                : held.Counted.Filter(count => count.At with { Along = held.Along } == held.At(finish)).Map(static count => IO.pure(count.Starts))
                    .IfNone(() => MaterialBake.InBackground(held.Starts(finish, bond)))
            from kept in unless(dragged, Set(state, now => now with { Counted = Some(new LaidCount(held.At(finish), run, starts)) })).As()
-           select Shaded(state, held, finish, bond, run);
+           select Shaded(state, held, run);
 
-    private static Widget Shaded(StudioState state, SettingOut held, MaterialFinish finish, LaidBond bond, LaidRun run) {
-        (double meters, double slack) = (held.PerUnit(finish), held.Slack(bond));
-        (Seq<CutPiece> longer, Seq<CutPiece> small) = run.Cuts.Partition(cut => cut.Length >= bond.Half - slack);
+    private static Widget Shaded(StudioState state, SettingOut held, LaidRun run) {
+        (Seq<CutPiece> small, Seq<CutPiece> longer) = run.Cuts.Partition(run.IsShort);
         return Filled(longer, WidgetStyleSheet.Ink, 0.28d) + Filled(small, WidgetStyleSheet.Refused, 0.7d) + (run.Cuts.IsEmpty ? Widget.Empty
             : new WidgetPart(new Primitive.Label($"Narrowest cut {state.Units.Format(run.Narrowest)}", held.Point(held.Up)) { Places = LabelPlace.Beside }) { Role = WidgetRole.Readout });
 
         Widget Filled(Seq<CutPiece> cuts, ColorBinding color, double alpha) {
             Seq<Point3d> corners = cuts.Bind(cut => {
-                Seq<LinearRing> rings = cut.Piece.Outline.Flattened(slack * meters)
+                Seq<LinearRing> rings = cut.Piece.Outline.Flattened(double.Max(cut.Face.Slack, run.Joint / 4d))
                     .Map(static ring => GeometryFactory.Default.CreateLinearRing([.. ring.Map(static at => new Coordinate(at.Real, at.Imaginary))])).Strict();
                 Geometry parts = PolygonTriangulator.Triangulate(GeometryFactory.Default.CreatePolygon(rings[0], [.. rings.Tail]));
                 return toSeq(Range(0, parts.NumGeometries)).Bind(part => toSeq(parts.GetGeometryN(part).Coordinates.Take(3)))
-                    .Map(corner => cut.Face.Standing * new Point3d(corner.X, corner.Y, -meters * bond.Joint.Beside / 8d));
+                    .Map(corner => cut.Face.Standing * new Point3d(corner.X, corner.Y, -run.Joint / 8d));
             }).Strict();
             Mesh mesh = new();
             mesh.Vertices.AddVertices(corners);

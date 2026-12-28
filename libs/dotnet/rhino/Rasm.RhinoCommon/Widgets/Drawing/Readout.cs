@@ -67,8 +67,8 @@ public sealed record Readout(params Seq<ReadoutRun> Runs) {
 
     public TextLayout Measure(SolvedTheme theme, WidgetStyle style, ScalarScope? scope = null, Option<float> lineWidth = default, QuantityFormat? format = null) {
         QuantityFormat quantities = format ?? theme.Host.Format;
-        (Seq<(ReadoutRun Run, TextRun Written)> runs, TextFace face) = Lettered(Some(theme), style, scope ?? ScalarScope.Still, quantities);
-        return theme.Host.Fonts.Layout(runs.Map(static row => row.Written), face, quantities.Culture, width: lineWidth.IfNone(float.PositiveInfinity));
+        (Seq<(ReadoutRun Run, TextRun Written)> runs, TextStyle textStyle) = Lettered(Some(theme), style, scope ?? ScalarScope.Still, quantities);
+        return theme.Host.Fonts.Layout(runs.Map(static row => row.Written), textStyle, quantities.Culture, width: lineWidth.IfNone(float.PositiveInfinity));
     }
 
     internal Option<PlacedReadout> Place(FontCollection fonts, Option<SolvedTheme> theme, WidgetAppearance appearance, QuantityFormat format, Point2d anchor,
@@ -80,15 +80,15 @@ public sealed record Readout(params Seq<ReadoutRun> Runs) {
         WidgetStyle style = appearance.Style;
         ScalarScope scope = appearance.Scope;
         float scale = appearance.Pixels(1d);
-        (Seq<(ReadoutRun Run, TextRun Written)> runs, TextFace face) = Lettered(theme, style, scope, format);
+        (Seq<(ReadoutRun Run, TextRun Written)> runs, TextStyle textStyle) = Lettered(theme, style, scope, format);
         return anchor.IsValid && scale > 0f && float.IsFinite(radians) && runs.Exists(static row => row.Written.Text.Length > 0) ? Positioned() : static _ => None;
 
         Func<LabelPlace, Option<PlacedReadout>> Positioned() {
             Seq<TextRun> words = runs.Map(static row => row.Written).Strict();
-            TextLayout letters = fonts.Layout(words, face, format.Culture, width: lineWidth.IfNone(float.PositiveInfinity));
+            TextLayout letters = fonts.Layout(words, textStyle, format.Culture, width: lineWidth.IfNone(float.PositiveInfinity));
             SKRect box = letters.Bounds;
             SKMatrix oriented = SKMatrix.CreateRotation(radians).PostConcat(SKMatrix.CreateTranslation((float)anchor.X, (float)anchor.Y));
-            object key = (fonts, words, face, format.Culture, lineWidth);
+            object key = (fonts, words, textStyle, format.Culture, lineWidth);
             Seq<SKColor> colors = runs.Map(row => appearance.LetterColor(row.Run.Accent.Value(scope) > 0d)).Strict();
             Seq<SKRect> underlines = letters.Boxes.Filter(held => runs[held.Run].Run is ReadoutRun.Field { Of.Refused.IsSome: true }
                 || runs[held.Run].Run.Refused.Value(scope) > 0d).Map(static held => held.Box).Strict();
@@ -117,16 +117,16 @@ public sealed record Readout(params Seq<ReadoutRun> Runs) {
             TextVerticalAlignment.BottomOfBoundingBox => box.Bottom,
         });
 
-    private (Seq<(ReadoutRun Run, TextRun Written)> Runs, TextFace Face) Lettered(
+    private (Seq<(ReadoutRun Run, TextRun Written)> Runs, TextStyle Style) Lettered(
         Option<SolvedTheme> theme, WidgetStyle style, ScalarScope scope, QuantityFormat format) {
-        TextFace face = theme.Map(static look => look.Host.Face).IfNone(TextFace.Empty)
+        TextStyle textStyle = theme.Map(static look => look.Host.TextStyle).IfNone(TextStyle.Empty)
             .Combine(style.Typeface(WidgetStyle.DefaultFace(theme))) with {
             Size = Points(style.FontSize) || theme.Map(static look => look.Typed(TypeRole.Note).Size) || Some(12f),
         };
         return (WrittenRuns(format, scope).Map(row => {
-            TextFace inherited = row.Run is ReadoutRun.Text ? TextFace.Empty : TextFace.Tabular;
-            return (row.Run, new TextRun(row.Text, face.Combine(inherited with { Weight = row.Run.Weight.Map(WidgetStyle.FaceWeight), Size = Points(row.Run.Size) })));
-        }), face);
+            TextStyle inherited = row.Run is ReadoutRun.Text ? TextStyle.Empty : TextStyle.Tabular;
+            return (row.Run, new TextRun(row.Text, textStyle.Combine(inherited with { Weight = row.Run.Weight.Map(WidgetStyle.FaceWeight), Size = Points(row.Run.Size) })));
+        }), textStyle);
 
         Option<float> Points(Option<Scalar> value) => value.Map(points => (float)points.Value(scope)).Filter(static points => points is > 0f and < float.PositiveInfinity);
     }

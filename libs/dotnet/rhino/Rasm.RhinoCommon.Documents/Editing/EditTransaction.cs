@@ -220,11 +220,11 @@ public sealed class EditTransaction {
         _objects.Add(id, prior);
         _ = writes.Revisions.TryAdd(id, prior.Map(static row => row.Serial).IfNone(0u));
         _restorations.Push(new(Some((id, prior)), Recorded: true, Created: false, IO.lift(() =>
-            RhinoDoc.FromRuntimeSerialNumber(writes.Document) is { IsClosing: false } open ? Restored(open, id, prior, writes) : unit)));
+            RhinoDoc.Live(writes.Document).Map(open => Restored(open, id, prior, writes)).IfNone(unit))));
     }
 
     private IO<Unit> Reselected
-        => IO.lift(() => _writes.Bind(static writes => Optional(RhinoDoc.FromRuntimeSerialNumber(writes.Document))).Filter(static doc => !doc.IsClosing))
+        => IO.lift(() => _writes.Bind(static writes => RhinoDoc.Live(writes.Document)))
             .Bind(open => open.Traverse(doc => toSeq(_objects)
                 .Choose(static row => row.Value.Filter(static prior => prior.Selection > 0 || prior.Grips is not GripSet.Off).Map(prior => (Id: row.Key, Prior: prior))).Strict()
                 .IterM(row => Reselect(doc, row.Id, row.Prior))).As()).Map(unit);

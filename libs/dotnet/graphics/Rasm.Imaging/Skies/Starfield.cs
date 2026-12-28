@@ -79,7 +79,8 @@ public sealed record Starfield : IEffect<Starfield> {
             },
             ShortSideLength.Create(0.36f)),
         new CoverageLayer(new CoverageSource.Clouds(NoiseSource.Default with {
-            Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(6f, 0.65f, 2f, default), 0.4f).ThrowIfFail(),
+            Octaves = new Octaves { Detail = 6f, Roughness = 0.65f },
+            Distortion = 0.112f,
             ScaleX = ShortSideLength.Create(0.4f),
             ScaleY = ShortSideLength.Create(0.4f),
         })) {
@@ -248,7 +249,8 @@ public sealed record Starfield : IEffect<Starfield> {
     [Range(0d, double.PositiveInfinity)] public NodaTime.Duration Shutter { get; init; } = NodaTime.Duration.FromSeconds(1d / 48d);
 
     public NoiseSource Nebula { get; init; } = NoiseSource.Default with {
-        Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(6f, 0.56f, 2f, default), 0.6f).ThrowIfFail(),
+        Octaves = new Octaves { Detail = 6f, Roughness = 0.56f },
+        Distortion = 0.168f,
         ScaleX = ShortSideLength.Create(1f / 3f),
         ScaleY = ShortSideLength.Create(1f / 3f),
     };
@@ -306,8 +308,6 @@ public sealed record Starfield : IEffect<Starfield> {
         => Dark ? Option<EffectResult>.None
             : from shared in Fault.Unless(Halo + Spikes <= 1f, ImagingReason.Range, (Halo, Spikes))
               from colors in StarColors.Match(Some: context.Ramp, None: () => Spectrum.Glow(context.Working, Warm))
-              from noise in UsesNebulaNoise ? Nebula.Validated() : Nebula
-              from dust in (Dust > 0f ? DustNoise : default).Traverse(static source => source.Validated()).As()
               from nebulaMask in EmissionMask.Traverse(coverage => coverage.Plane(input, context)).As()
               from dustMask in AbsorptionMask.Traverse(coverage => coverage.Plane(input, context)).As()
               from clouds in context.Ramp(NebulaColors)

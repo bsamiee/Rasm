@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Numerics;
-using Metal;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
@@ -41,33 +40,33 @@ internal static class LampRecords {
 
 internal static class Storms {
     internal static Work Encode(ProceduralField.Weather weather, PixelExtent extent)
-        => Work.Draw((weather, extent), extent, static (scope, held, destination) =>
-            from scene in held.weather.Scene.Traverse(scope.Image).As()
-            from depth in held.weather.Depth.Traverse(scope.Image).As()
-            from drawn in scope.Record(nameof(NativeMethods.effect_precipitation_plan), pins => Falling(held.weather, pins), held.extent, ((uint)effect_precipitation_role.picture, destination), [
-                ((uint)effect_precipitation_role.scene, scene), ((uint)effect_precipitation_role.depth, depth),
+        => Work.Draw(weather, extent, static (scope, held, destination) =>
+            from whole in held.Whole.Traverse(scope.Leveled).As()
+            from drawn in scope.Record(nameof(NativeMethods.effect_precipitation_plan), pins => Falling(held, pins), (effect_precipitation_role.picture, destination), [
+                (effect_precipitation_role.scene, held.Scene), (effect_precipitation_role.depth, held.Depth), (effect_precipitation_role.whole, whole),
             ])
             select drawn);
 
     internal static Work Encode(ProceduralField.WetPane pane, PixelExtent extent) {
         bool runs = pane.Step > NodaTime.Duration.Zero && pane.Form.IsNone;
         return Work.Draw((Pane: pane, Extent: extent, Runs: runs), extent, static (scope, held, destination) =>
-            from scene in scope.Image(held.Pane.Scene)
-            from whole in held.Pane.Whole.Traverse(scope.Image).As()
-            from form in held.Pane.Form.Traverse(scope.Image).As()
-            from stream in held.Runs ? scope.Kept(typeof(ProceduralField.WetPane)).Map(static kept => Some(kept)) : IO.pure(Option<GraphicsStream>.None)
-            from drawn in scope.Record(nameof(NativeMethods.effect_drops_plan), pins => Struck(held.Pane, held.Extent, pins), held.Extent, ((uint)effect_drops_role.picture, destination), [
-                ((uint)effect_drops_role.scene, Some(scene)), ((uint)effect_drops_role.whole, whole), ((uint)effect_drops_role.form, form),
-            ], stream)
+            from whole in held.Pane.Whole.Traverse(scope.Leveled).As()
+            from drawn in scope.Record(nameof(NativeMethods.effect_drops_plan), pins => Struck(held.Pane, held.Extent, pins), (effect_drops_role.picture, destination), [
+                (effect_drops_role.scene, held.Pane.Scene), (effect_drops_role.whole, whole), (effect_drops_role.form, held.Pane.Form),
+            ], keeps: held.Runs)
             select drawn, stable: !runs);
     }
 
-    private static unsafe effect_precipitation_scene Falling(ProceduralField.Weather weather, PinnedMemory pins)
-        => new() {
+    private static unsafe effect_precipitation_scene Falling(ProceduralField.Weather weather, PinnedMemory pins) {
+        shading_camera_view view = Atmospheres.Upright(weather.Camera);
+        return new() {
             time = weather.Time, storm = weather.Settings.Storm.Parameters(), look = weather.Settings.Look.Parameters(working: Gamut.StandardRgb),
             lamps = pins.Of<metal_light>(weather.Settings.Lamps.Map(LampRecords.Parameters).ToArray()), lamp_count = (uint)weather.Settings.Lamps.Count,
-            surroundings = new metal_environment { turn = Quaternion.Identity }, travel = Atmospheres.Upright(weather.Settings.Travel), view = Atmospheres.Upright(weather.Camera),
+            surroundings = new metal_environment { turn = Quaternion.Identity }, travel = Atmospheres.Upright(weather.Settings.Travel), view = view,
+            whole = weather.Window.Map(held => ShadingTypes.shading_camera_part(view, new Vector4(-held.Origin.X, -held.Origin.Y, held.Extent.Width, held.Extent.Height), (uint)held.Extent.Width, (uint)held.Extent.Height))
+                .IfNone(default(shading_camera_view)),
         };
+    }
 
     private static unsafe effect_drops_scene Struck(ProceduralField.WetPane pane, PixelExtent extent, PinnedMemory pins) {
         effect_drops drops = pane.Settings.Pane.Parameters();

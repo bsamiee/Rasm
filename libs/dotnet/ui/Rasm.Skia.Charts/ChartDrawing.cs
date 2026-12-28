@@ -346,12 +346,12 @@ internal sealed class ChartDrawing {
     // --- [PANELS]
 
     private Seq<View> Panels(BuildContext context, Option<Nearest> cursor) {
-        Seq<(UnitPoint At, View View)> legend = (from at in _chart.Legend from view in Listing select (at, view)).ToSeq();
-        Seq<(UnitPoint At, View View)> held = (from at in _chart.Zooms from navigation in _navigation select (at, navigation.Zooms)).ToSeq()
+        Seq<(UnitPoint At, View View)> legend = (from at in _chart.Legend from view in Listing select (At: at, View: view)).ToSeq();
+        Seq<(UnitPoint At, View View)> held = (from at in _chart.Zooms from navigation in _navigation select (At: at, View: navigation.Zooms)).ToSeq()
             + _chart.Controls
-            + (Saved.ToSeq() + Progress).Map(static view => (UnitPoint.Start, view))
-            + _chart.Pointer.Map(at => (UnitPoint.BottomLeading, (View)new View.Text(_plane.Spoken(at, _format)) { Style = StyleRole.Readout })).ToSeq()
-            + (from at in _chart.Minimap from navigation in _navigation select (at, Overview(context, navigation, cursor))).ToSeq();
+            + (Saved.ToSeq() + Progress).Map(static view => (At: UnitPoint.Start, View: view))
+            + _chart.Pointer.Map(at => (At: UnitPoint.BottomLeading, View: (View)new View.Text(_plane.Spoken(at, _format)) { Style = StyleRole.Readout })).ToSeq()
+            + (from at in _chart.Minimap from navigation in _navigation select (At: at, View: Overview(context, navigation, cursor))).ToSeq();
         return toSeq((legend + held).GroupBy(static panel => panel.At)).Map(anchored => {
             Seq<View> Anchored(Seq<(UnitPoint At, View View)> panels) => panels.Filter(panel => panel.At == anchored.Key).Map(static panel => panel.View).Strict();
             Seq<View> hud = Anchored(held);

@@ -13,6 +13,11 @@ public abstract record Appearance {
 }
 
 public abstract record Row {
+    private sealed record Opening<TState>(Property<TState> Member) : IShapeReader<Field<TState>> where TState : notnull {
+        public Field<TState> Read<T>() where T : notnull
+            => Member is Property<TState, T> typed ? new Field<TState, T>(typed) : Fault.Of(EditingReason.Unfit, Member.Key).Throw<Field<TState>>();
+    }
+
     public Option<string> Name { get => field || Origin.Map(static held => held.Name); init; }
     public Option<string> Help { get => field || Origin.Bind(static held => held.Help); init; }
     public Seq<string> Terms { get; init; }
@@ -38,6 +43,8 @@ public abstract record Row {
         where TState : notnull where TInner : notnull where T : notnull => new(Property.Of(outer, member));
 
     public static Field<TState, T> Of<TState, T>(Property<TState, T> property) where TState : notnull where T : notnull => new(property);
+
+    public static Field<TState> Of<TState>(Property<TState> property) where TState : notnull => property.Open(new Opening<TState>(property));
 
     public static Field<TState, T> Of<TState, T>(string name, Func<TState, Option<T>> read, Func<TState, T, Fin<TState>>? write = null,
         Func<TState, Domain<T>>? domain = null, Option<Key> key = default) where TState : notnull where T : notnull {

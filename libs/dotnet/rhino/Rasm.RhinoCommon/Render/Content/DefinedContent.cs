@@ -7,7 +7,6 @@ using System.Text.Json.Serialization.Metadata;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -256,9 +255,9 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
 
     internal DefinedContentSection(ContentSection section) {
         _section = section;
-        _hosted = new HostedSection(this, section.View.Actions, Some(SectionModels.DataChanged(this, ProviderIds.ContentSelection)), () => Excluded, visible: true,
-            Selected.Bind(selected => section.View.Open(
-                new RowScope(section.View.Identity, selected.Head.Bind(static content => Optional(content.DocumentAssoc))) { Contents = Some(Selected) })));
+        _hosted = new HostedSection(this, section.View,
+            Selected.Map(selected => new RowScope(section.View.Identity, selected.Head.Bind(static content => Optional(content.DocumentAssoc))) { Contents = Some(Selected) }),
+            Some(SectionModels.DataChanged(this, ProviderIds.ContentSelection)), () => Excluded);
     }
 
     // --- [IDENTITY]
@@ -318,7 +317,7 @@ public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : 
     public IO<Option<T>> Read(RenderContent content)
         => from key in Keyed
            from bytes in Held(content, key)
-           from value in IO.lift(() => bytes.Traverse(held => DictionaryCodec.Decoded(Format.Type.Name, () => JsonSerializer.Deserialize(held.AsSpan(), Format))).As())
+           from value in IO.lift(() => bytes.Traverse(held => RhinoJson.Decoded(Format.Type.Name, () => JsonSerializer.Deserialize(held.AsSpan(), Format))).As())
            select value;
 
     public IO<Unit> Write(RenderContent content, T value) => IO.lift(() => toSeq(JsonSerializer.SerializeToUtf8Bytes(value, Format))).Bind(bytes => Stored(content, Some(bytes)));

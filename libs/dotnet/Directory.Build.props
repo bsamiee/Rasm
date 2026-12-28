@@ -25,7 +25,8 @@
         <EmbeddedResource Include="messages/*.json" LogicalName="messages/%(Filename)%(Extension)" WithCulture="false" />
     </ItemGroup>
 
-    <ItemGroup Label="Native Interface" Condition="'$(InterfaceLibrary)' != ''">
+    <ItemGroup Label="Native Interface">
         <NativeLibrary Include="$(InterfaceLibrary)" />
+        <NativeLibrary Include="$(PortableLibrary)" Portable="true" />
     </ItemGroup>
 </Project>

@@ -1,7 +1,6 @@
 using System.Text;
 using NodaTime;
 using Rasm.Storage.Files;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.Storage.Documents;
 using Rasm.Storage.Serialization;
@@ -23,7 +22,7 @@ public sealed class ArchiveAddressTests(Fixtures fixtures) {
         original.Strings.SetString("Views", "Old", """{"at":0,"content":[1]}""");
         Assert.True(original.Write(path, new File3dmWriteOptions()));
         Instant revised = Instant.FromUtc(2025, 2, 3, 4, 5) + NodaTime.Duration.FromTicks(17);
-        DocumentSet<int[]> views = new("Views", DictionaryCodec.Info<int[]>(), WriteVersion: 4);
+        DocumentSet<int[]> views = new("Views", RhinoJson.Info<int[]>(), WriteVersion: 4);
 
         bool deleted = await RhinoHost.RunAsync(new ArchiveAddress(path).Use(IO.pure(revised), store =>
             store.Run(views.Put("North", [5, 2, 7])).Bind(_ => store.Run(Document.Delete(views.Name, "Old")))));
@@ -49,7 +48,7 @@ public sealed class ArchiveAddressTests(Fixtures fixtures) {
         original.Strings.SetString("Looks", "plan", "damaged");
         Assert.True(original.Write(path, new File3dmWriteOptions()));
         byte[] before = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
-        DocumentSet<int> looks = new("Looks", DictionaryCodec.Info<int>(), new SchemaRange(Maximum: 5));
+        DocumentSet<int> looks = new("Looks", RhinoJson.Info<int>(), new SchemaRange(Maximum: 5));
 
         (Seq<Stored<Unit>> page, DocumentEntry<int> found) = await RhinoHost.RunAsync(new ArchiveAddress(path).Use(IO.pure(Instant.MinValue), store =>
             from page in store.Run(Document.List("Looks", new Page(Prefix: "plan-", After: "plan-0", Limit: 2)))

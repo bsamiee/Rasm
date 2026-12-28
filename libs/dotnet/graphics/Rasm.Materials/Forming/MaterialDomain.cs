@@ -76,22 +76,26 @@ public sealed record DrawnUnit(
     public Option<uint> Element { get; init; }
 
     public Option<LayoutPlace> Place { get; init; }
+
+    [Description("What a finish or a kiln looks for, as LayoutEntry.Of(\"shaded\") for a piece dipped in hot sand")]
     public Option<LayoutEntry> Kind { get; init; }
+
+    [Description("What it is made of, as the wood of a piece in a marquetry: LayoutEntry.Of(\"satinwood\")")]
     public Option<LayoutEntry> Lot { get; init; }
+
+    [Description("Place in its batch, as from the bottom of a kiln at -0.5 to its top at 0.5")]
+    public double Standing { get; init; }
 
     [Description("Distance its face stands out from the wall, below 0 where it is set back")]
     public UnitsNet.Length Projection { get; init; } = UnitsNet.Length.Zero;
 
-    [Description("Distance it reaches in from its face, where it was split behind it. Omit for the depth of the whole unit")]
-    public Option<UnitsNet.Length> Depth { get; init; }
-
     [Description("Middle, direction and sides in meters of the whole unit it was cut from. Omit to take them from the area of the outline")]
     public Option<(Complex Middle, Complex Along, (double Length, double Height, double Depth) Size)> Whole { get; init; }
 
-    [Description("The unit a wall was found to hold, to be formed as it is or after an edit of its outline")]
+    [Description("The unit a wall was found to hold, to be formed as it is or after an edit of its outline. A path cannot say which side was sawn, so each side counts as molded")]
     public static DrawnUnit Of(MaterialPiece piece) => new(VectorPath.Of(piece.Outline)) {
-        Element = piece.Element, Place = piece.Place, Kind = piece.Kind, Lot = piece.Lot,
-        Projection = UnitsNet.Length.FromMeters(piece.Projection), Depth = UnitsNet.Length.FromMeters(piece.Depth), Whole = (piece.Middle, piece.Along, piece.Size),
+        Element = piece.Element, Place = piece.Place, Kind = piece.Kind, Lot = piece.Lot, Standing = piece.Standing,
+        Projection = UnitsNet.Length.FromMeters(piece.Projection), Whole = (piece.Middle, piece.Along, piece.Size),
     };
 
     internal material_set_unit Parameters(int index) {
@@ -99,7 +103,7 @@ public sealed record DrawnUnit(
         LayoutPlace place = Place.IfNone(default(LayoutPlace));
         material_set_unit unit = new() {
             middle = new((float)middle.Real, (float)middle.Imaginary), along = new((float)along.Real, (float)along.Imaginary),
-            size = new((float)size.Length, (float)size.Height), depth = (float)size.Depth, piece_depth = (float)Depth.Map(static depth => depth.Meters).IfNone(size.Depth),
+            size = new((float)size.Length, (float)size.Height), depth = (float)size.Depth, standing = (float)Standing,
             projection = (float)Projection.Meters, element = Element.IfNone((uint)index + 1u),
             kind = Kind.Map(static kind => kind.Number).IfNone(0u), lot = Lot.Map(static lot => lot.Number).IfNone(0u),
         };

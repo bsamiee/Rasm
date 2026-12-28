@@ -128,7 +128,7 @@ internal sealed record Loan(MaterialDesign Design, string Place) {
     [Description("Adds the fields, chains and pictures in memory that the place uses. What the other design has by the same name stays")]
     internal MaterialEdit To(MaterialDesign borrower) {
         Seq<string> used = Used([], [Place]);
-        HashMap<string, PixelFrame> pictures = Design.Images.Filter(image => Place.Cons(used).Exists(place => MaterialMembers.Within(image.Place, place)))
+        HashMap<string, PixelFrame> pictures = Design.Images.Filter(image => Place.Cons(used).Exists(place => MaterialPath.Within(image.Place, place)))
             .Fold(HashMap<string, PixelFrame>(), static (held, image) => image.Picture.Map(picture => held.AddOrUpdate(image.Path, picture)).IfNone(held));
         return used.Filter(place => borrower.Stated(place).IsNone).Choose(place => Design.Json(place).Map(text => MaterialEdit.Of(new Change.Text(place, text))))
             .Fold(MaterialEdit.Holding(pictures), static (edits, edit) => edits + edit);
@@ -141,8 +141,8 @@ internal sealed record Loan(MaterialDesign Design, string Place) {
         };
 
     private Seq<string> Uses(string place)
-        => (Design.Steps + Design.Fields).Bind(step => MaterialMembers.Within(step.Place, place) ? step.Reads
-                : MaterialMembers.Within(place, step.Place) ? step.Reads.Filter(read => MaterialMembers.Within(read.Path, place[step.Place.Length..].TrimStart('.')))
+        => (Design.Steps + Design.Fields).Bind(step => MaterialPath.Within(step.Place, place) ? step.Reads
+                : MaterialPath.Within(place, step.Place) ? step.Reads.Filter(read => MaterialPath.Within(read.Path, MaterialPath.Inside(place, step.Place)))
                 : []).Map(static read => $"fields.{read.Field}")
             + Design.Stated(place).ToSeq().Bind(Laid);
 
@@ -191,7 +191,7 @@ internal static class MaterialComparison {
             .Filter(other => Mine(other.List).IsSome).Strict();
         Seq<(Standing Mine, Standing Theirs)> replaced = Matched(leaving, joining, Alike);
         return (pairs.Bind(pair => Compared(from, to, called, pair))
-            + stages.Bind(pair => MaterialControls.Inputs.Choose(input => Surface(pair, input.List, input.Title)))
+            + stages.Bind(pair => MaterialStep.Inputs.Choose(input => Surface(pair, input.List, input.Title)))
             + (chains + replaced).Choose(held => Replaced(new Key.Named(held.Mine.Key), held.Mine.Key, held.Mine.Named ? held.Mine.Place : held.Mine.Key, called(held.Theirs.Key), held.Mine.Place, held.Theirs.Place))
             + joining.Filter(other => !replaced.Exists(held => held.Theirs == other)).Choose(Joining)
             + leaving.Filter(own => !replaced.Exists(held => held.Mine == own)).Choose(Leaving)
@@ -210,7 +210,7 @@ internal static class MaterialComparison {
         Option<MaterialDifference> Surface(Pair pair, Func<string, StageList> list, string title) {
             (string own, string other) = (list(pair.Mine.Key).Place, list(pair.Theirs.Key).Place);
             return (Listed(from, own) && Listed(to, other)) || from.Json(own) == to.Json(other) ? None
-                : new PlaceDifference(MaterialControls.KeyOf(pair.Mine.Key, list("").Place.TrimStart('.')), [pair.Mine.Title, title], own, list(called(pair.Theirs.Key)).Place, new Loan(from, own), new Loan(to, other));
+                : new PlaceDifference(MaterialPath.KeyOf(pair.Mine.Key, list("").Place.TrimStart('.')), [pair.Mine.Title, title], own, list(called(pair.Theirs.Key)).Place, new Loan(from, own), new Loan(to, other));
         }
 
         Option<MaterialDifference> Joining(Standing stood)
@@ -234,7 +234,7 @@ internal static class MaterialComparison {
     private static Seq<Standing> Chains(MaterialDesign design, Seq<MaterialStep> steps)
         => (Seq(StageList.Formed.Place, StageList.Weathered.Place)
                 + design.Stated("chains").ToSeq().Bind(static node => node is JsonObject chains ? toSeq(chains).Map(static chain => $"chains.{chain.Key}.stages") : [])
-                + steps.Bind(static step => MaterialControls.Inputs.Map(input => input.List(step.Place).Place)))
+                + steps.Bind(static step => MaterialStep.Inputs.Map(input => input.List(step.Place).Place)))
             .Bind(list => design.Stated(list).ToSeq().Bind(static node => node is JsonArray rows ? toSeq(rows) : []).Map(static (row, at) => (Row: row, At: at))
                 .Choose(held => held.Row is JsonObject lay && lay["chain"] is { } chain ? Some(new Standing($"{lay["name"] ?? chain}", $"{list}[{held.At}]")) : None)).Strict();
 
@@ -260,13 +260,13 @@ internal static class MaterialComparison {
     [Description("Outermost parts of one kind inside stages of different kinds, one at the same path first")]
     private static Seq<Pair> Parted(Seq<MaterialStep> mine, Seq<MaterialStep> theirs) {
         Seq<(MaterialStep Step, string Path, MaterialRecord Record)> offered = Parts(theirs);
-        return Parts(mine).Fold(Seq<Pair>(), (held, own) => held.Exists(pair => ReferenceEquals(pair.Mine, own.Step) && MaterialMembers.Within(own.Path, pair.Here)) ? held
+        return Parts(mine).Fold(Seq<Pair>(), (held, own) => held.Exists(pair => ReferenceEquals(pair.Mine, own.Step) && MaterialPath.Within(own.Path, pair.Here)) ? held
             : (Offered(held, own, static (path, other) => string.Equals(path, other, StringComparison.Ordinal)) || Offered(held, own, static (_, _) => true))
                 .Map(other => held.Add(new Pair(own.Step, own.Path, other.Step, other.Path, own.Record))).IfNone(held));
 
         Option<(MaterialStep Step, string Path, MaterialRecord Record)> Offered(Seq<Pair> held, (MaterialStep Step, string Path, MaterialRecord Record) own, Func<string, string, bool> fits)
             => offered.Find(other => string.Equals(other.Record.Name, own.Record.Name, StringComparison.Ordinal) && fits(own.Path, other.Path)
-                && !held.Exists(pair => ReferenceEquals(pair.Theirs, other.Step) && (MaterialMembers.Within(other.Path, pair.There) || MaterialMembers.Within(pair.There, other.Path))));
+                && !held.Exists(pair => ReferenceEquals(pair.Theirs, other.Step) && (MaterialPath.Within(other.Path, pair.There) || MaterialPath.Within(pair.There, other.Path))));
 
         static Seq<(MaterialStep Step, string Path, MaterialRecord Record)> Parts(Seq<MaterialStep> steps)
             => steps.Bind(static step => step.Records.Filter(static part => part.Path.Length > 0).Map(part => (Step: step, part.Path, part.Record))).Strict();
@@ -277,7 +277,7 @@ internal static class MaterialComparison {
     [Description("List that answers one of the other design, none where a stage comes or goes with what holds it")]
     private static Option<string> Answering(MaterialDesign design, Seq<(MaterialStep Own, MaterialStep Answer)> stages, string list)
         => Seq(StageList.Formed.Place, StageList.Weathered.Place, "fields").Find(held => string.Equals(held, list, StringComparison.Ordinal))
-            || (MaterialControls.Inputs.Bind(input => stages.Filter(pair => string.Equals(input.List(pair.Own.Place).Place, list, StringComparison.Ordinal))
+            || (MaterialStep.Inputs.Bind(input => stages.Filter(pair => string.Equals(input.List(pair.Own.Place).Place, list, StringComparison.Ordinal))
                     .Map(pair => input.List(pair.Answer.Key).Place)).Head
                 || Some(list).Filter(static held => held.StartsWith("chains.", StringComparison.Ordinal))).Filter(held => Listed(design, held));
 
@@ -285,16 +285,16 @@ internal static class MaterialComparison {
 
     [Description("A row for each control the two hold otherwise, and for each list entry only one of them has")]
     private static Seq<MaterialDifference> Compared(MaterialDesign from, MaterialDesign to, Func<string, string> called, Pair pair) {
-        Seq<(string Path, Field<MaterialDesign> Field)> theirs = MaterialControls.Leaves(pair.Theirs, pair.Record, pair.There).Strict();
-        Seq<string> lists = MaterialControls.Lists(pair.Theirs, pair.Record, pair.There).Strict();
-        return toSeq(MaterialControls.Leaves(pair.Mine, pair.Record, pair.Here).Choose(own => theirs.Find(other => string.Equals(other.Path, own.Path, StringComparison.Ordinal)).Match(
-                Some: other => Unnamed(MaterialControls.PathOf(other.Field.Property.Key)) ? Whole(own.Path, own.Field.Property)
+        Seq<(string Path, Field<MaterialDesign> Field)> theirs = MaterialEditor.Leaves(pair.Theirs, pair.Record, pair.There).Strict();
+        Seq<string> lists = Lists(pair.Theirs, pair.Record, pair.There).Strict();
+        return toSeq(MaterialEditor.Leaves(pair.Mine, pair.Record, pair.Here).Choose(own => theirs.Find(other => string.Equals(other.Path, own.Path, StringComparison.Ordinal)).Match(
+                Some: other => Unnamed(MaterialPath.PathOf(other.Field.Property.Key)) ? Whole(own.Path, own.Field.Property)
                     : own.Field.Read(new Valued(from, to, other.Field, (here, there) => ($"{pair.Mine.Key}.{here}", $"{called(pair.Theirs.Key)}.{there}", Lent(there), Seeds(here)))),
-                None: () => theirs.Find(other => MaterialMembers.Within(other.Path, own.Path) || MaterialMembers.Within(own.Path, other.Path))
+                None: () => theirs.Find(other => MaterialPath.Within(other.Path, own.Path) || MaterialPath.Within(own.Path, other.Path))
                     .Bind(other => Whole(other.Path.Length < own.Path.Length ? other.Path : own.Path, own.Field.Property)))).DistinctBy(static row => row.Key))
-            + MaterialControls.Lists(pair.Mine, pair.Record, pair.Here).Filter(list => lists.Exists(held => string.Equals(held, list, StringComparison.Ordinal))).Bind(Unshared);
+            + Lists(pair.Mine, pair.Record, pair.Here).Filter(list => lists.Exists(held => string.Equals(held, list, StringComparison.Ordinal))).Bind(Unshared);
 
-        bool Unnamed(string path) => pair.Theirs.Reads.Exists(read => MaterialMembers.Within(read.Path, path) && read.Field.Contains('.', StringComparison.Ordinal));
+        bool Unnamed(string path) => pair.Theirs.Reads.Exists(read => MaterialPath.Within(read.Path, path) && read.Field.Contains('.', StringComparison.Ordinal));
 
         bool Seeds(string path) => pair.Mine.Placed(path).Exists(static place => place.Parameter is MaterialParameter.Number { Seed: true });
 
@@ -303,26 +303,36 @@ internal static class MaterialComparison {
         Loan Own(string path) => new(from, $"{pair.Mine.Place}.{pair.Mine.Numbered(path)}");
 
         Option<MaterialDifference> Whole(string path, Property<MaterialDesign> named) {
-            (string here, string there) = (MaterialMembers.Joined(pair.Here, path), MaterialMembers.Joined(pair.There, path));
+            (string here, string there) = (MaterialPath.Joined(pair.Here, path), MaterialPath.Joined(pair.There, path));
             (Loan own, Loan other) = (Own(here), Lent(there));
             return own.Json == other.Json ? None
-                : new PlaceDifference(MaterialControls.KeyOf(pair.Mine.Key, pair.Mine.Numbered(here)), named.Section.Add(named.Name),
+                : new PlaceDifference(MaterialPath.KeyOf(pair.Mine.Key, pair.Mine.Numbered(here)), named.Section.Add(named.Name),
                     $"{pair.Mine.Key}.{here}", $"{called(pair.Theirs.Key)}.{there}", own, other);
         }
 
         Seq<MaterialDifference> Unshared(string list) {
-            (string here, string there) = (MaterialMembers.Joined(pair.Here, list), MaterialMembers.Joined(pair.There, list));
-            (Seq<string> own, Seq<string> other) = (MaterialControls.Entries(pair.Mine, here), MaterialControls.Entries(pair.Theirs, there));
+            (string here, string there) = (MaterialPath.Joined(pair.Here, list), MaterialPath.Joined(pair.There, list));
+            (Seq<string> own, Seq<string> other) = (Entries(pair.Mine, here), Entries(pair.Theirs, there));
             return own.Filter(entry => !other.Exists(held => string.Equals(held, entry, StringComparison.Ordinal)))
                     .Map<MaterialDifference>(entry => Entry(entry, $"{pair.Mine.Key}.{here}{entry}", "", Own(here + entry)))
                 + other.Filter(entry => !own.Exists(held => string.Equals(held, entry, StringComparison.Ordinal)))
                     .Map<MaterialDifference>(entry => Entry(entry, $"{pair.Mine.Key}.{here}[]", $"{called(pair.Theirs.Key)}.{there}{entry}", Lent(there + entry)));
 
             EntryDifference Entry(string entry, string at, string answer, Loan loan)
-                => new(MaterialControls.KeyOf(pair.Mine.Key, here + entry), [pair.Mine.Title, .. pair.Mine.Placed(here).Map(static place => place.Parameter.Title).ToSeq(), entry.TrimStart('.')],
+                => new(MaterialPath.KeyOf(pair.Mine.Key, here + entry), [pair.Mine.Title, .. pair.Mine.Placed(here).Map(static place => place.Parameter.Title).ToSeq(), entry.TrimStart('.')],
                     at, answer, $"{pair.Mine.Key}.{here}", loan);
         }
     }
+
+    [Description("Lists of a record inside a stage, by their paths from the record. A drawing is one control and no list")]
+    private static Seq<string> Lists(MaterialStep step, MaterialRecord record, string within) {
+        string outer = step.Called(within);
+        return step.Places(record, step.Placed(within)).Filter(place => place.IsList && step.Listing.Inside(place.Parameter).IsSome && MaterialRows.Drawn(step, place).IsNone)
+            .Map(place => MaterialPath.Inside(step.Called(place.Path), outer));
+    }
+
+    [Description("Ends of the paths of the entries a list holds, as .red or [2]")]
+    private static Seq<string> Entries(MaterialStep step, string list) => step.Names(list).Map(static (name, index) => name.Map(static called => $".{called}").IfNone(() => MaterialPath.Called(None, index))).Strict();
 
     [Description("Reads a control of the first design beside the one of the second at the same path")]
     private sealed record Valued(MaterialDesign From, MaterialDesign To, Field<MaterialDesign> Other, Func<string, string, (string Here, string There, Loan Loan, bool Seeds)> Places)
@@ -332,7 +342,7 @@ internal static class MaterialComparison {
                from own in field.Member.Read(From)
                from value in other.Member.Read(To)
                where !EqDefault<T>.Equals(own, value)
-               let places = Places(MaterialControls.PathOf(field.Property.Key), MaterialControls.PathOf(other.Property.Key))
+               let places = Places(MaterialPath.PathOf(field.Property.Key), MaterialPath.PathOf(other.Property.Key))
                select (MaterialDifference)new ControlDifference<T>((From, field, own), (To, other, value), places.Here, places.There, places.Loan, places.Seeds);
 
         public override Option<MaterialDifference> Read<T>(Items<MaterialDesign, T> items) => None;

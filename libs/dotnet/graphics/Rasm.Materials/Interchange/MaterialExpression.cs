@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using System.Resources;
@@ -10,7 +11,9 @@ namespace Rasm.Materials.Interchange;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record MaterialExpression(Seq<XAttribute> Attributes, Seq<XElement> Nodes) {
-    private const string StatementAttribute = "statement";
+    internal const string StatementAttribute = "statement";
+    internal const string GainAttribute = "gain";
+    internal const string Version = "1.39";
     private static readonly XElement s_surface = Library("open_pbr_surface.mtlx");
     private static readonly XElement s_standard = Library("stdlib_defs.mtlx");
     private static readonly ImmutableArray<XElement> s_definitions = [
@@ -42,6 +45,9 @@ internal sealed record MaterialExpression(Seq<XAttribute> Attributes, Seq<XEleme
 
     internal static string Name(XElement element) => element.Attribute("name")?.Value ?? throw new InvalidDataException(element.Name.LocalName);
 
+    [Description("Definition of a node as USD names it, by its own name or by that of a definition here")]
+    internal static Option<XElement> Described(string identifier) => Optional(s_named.GetValueOrDefault(identifier)) || toSeq(s_categories[identifier.Split('_')[0]]).Head;
+
     internal static Option<string> Category(string definition) => Optional(s_named.GetValueOrDefault(definition)).Bind(static node => Optional((string?)node.Attribute("node")));
 
     internal static Option<XElement> Port(XElement node, string name)
@@ -53,7 +59,7 @@ internal sealed record MaterialExpression(Seq<XAttribute> Attributes, Seq<XEleme
                 string.Equals((string?)output.Attribute("type"), (string?)node.Attribute("type"), StringComparison.Ordinal)))
             || toSeq(s_categories[node.Name.LocalName]).Head;
 
-    internal static double Scale(XElement input) => Optional((string?)input.Attribute("unit")).Bind(static name => s_units.TryGetValue(name, out double scale) ? Some(scale) : None).IfNone(1d);
+    internal static double Scale(XElement input) => ((double?)input.Attribute(GainAttribute) ?? 1d) * Optional((string?)input.Attribute("unit")).Bind(static name => s_units.TryGetValue(name, out double scale) ? Some(scale) : None).IfNone(1d);
 
     internal static Option<Vector4> Parsed(string text)
         => text switch {

@@ -12,44 +12,35 @@ namespace Rasm.RhinoCommon.Tests.Settings;
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class AppearanceTests {
     [Fact]
-    public Task AToolbarShortcutDoesNotReplaceTheMiddleMouseMacroWhenSwitchingBack()
-        => RhinoHost.RunAsync(RhinoHost.Bound(
-            from original in use(IO.lift(static () => (Mode: GeneralSettings.MiddleMouseMode, Macro: GeneralSettings.MiddleMouseMacro,
-                Toolbar: GeneralSettings.MiddleMousePopupToolbar)), static saved => IO.lift(() => {
-                    GeneralSettings.MiddleMouseMacro = saved.Macro;
-                    GeneralSettings.MiddleMousePopupToolbar = saved.Toolbar;
-                    GeneralSettings.MiddleMouseMode = saved.Mode;
-                }))
-            let macro = "! _Zoom _Extents"
-            from script in OpenToolbars.MiddleMouse.Write((MiddleMouseMode.RunMacro, macro))
-            from changed in Scopes.Owned(OpenToolbars.MiddleMouse.Held((MiddleMouseMode.PopupToolbar, nameof(AppearanceTests))))
-            from shown in IO.lift(() => {
-                Assert.Equal(MiddleMouseMode.PopupToolbar, GeneralSettings.MiddleMouseMode);
-                Assert.Equal(nameof(AppearanceTests), GeneralSettings.MiddleMousePopupToolbar);
-                Assert.Equal(macro, GeneralSettings.MiddleMouseMacro);
-            })
-            from restored in changed.Release
-            from active in IO.lift(() => {
-                Assert.Equal(MiddleMouseMode.RunMacro, GeneralSettings.MiddleMouseMode);
-                Assert.Equal(macro, GeneralSettings.MiddleMouseMacro);
-            })
+    public Task AToolbarHeldOnTheMiddleButtonLeavesThePersonsMacroAlone() {
+        const string Macro = "! _Zoom _Extents";
+        IO<(MiddleMouseMode, string)> shown = IO.lift(static () => (GeneralSettings.MiddleMouseMode, GeneralSettings.MiddleMouseMacro));
+        return RhinoHost.RunAsync(RhinoHost.Bound(
+            from script in OpenToolbars.MiddleMouse.Held((MiddleMouseMode.RunMacro, Macro))
+            from popup in Scopes.Owned(OpenToolbars.MiddleMouse.Held((MiddleMouseMode.PopupToolbar, nameof(AppearanceTests))))
+            from during in shown
+            from closed in popup.Release
+            from after in shown
+            from compared in IO.lift(() => Assert.Equal(((MiddleMouseMode.PopupToolbar, Macro), (MiddleMouseMode.RunMacro, Macro)), (during, after)))
             select unit));
+    }
 
     [Fact]
-    public Task ClosingAnOlderTabSizeOverrideLeavesTheNewerTabsAndToolbarImagesAlone()
-        => RhinoHost.RunAsync(RhinoHost.Bound((
-            from original in IO.lift(static () => (Tabs: Toolbar.TabSize, Images: Toolbar.BitmapSize))
+    public Task AnOlderTabSizeThatEndsLeavesTheNewerOneAndTheToolbarImagesAlone() {
+        IO<(System.Drawing.Size Tabs, System.Drawing.Size Images)> shown = IO.lift(static () => (Toolbar.TabSize, Toolbar.BitmapSize));
+        return RhinoHost.RunAsync(RhinoHost.Bound(
+            from original in shown
             let sizes = Seq(16, 24, 32).Filter(size => size != original.Tabs.Height)
             from first in Scopes.Owned(Appearance.TabIconSize.Held(sizes[0]))
             from second in Scopes.Owned(Appearance.TabIconSize.Held(sizes[1]))
             from closed in first.Release
-            from during in IO.lift(static () => (Tabs: Toolbar.TabSize, Images: Toolbar.BitmapSize))
+            from during in shown
             from ended in second.Release
-            select (original, sizes, during)).Map(static row => {
-                Assert.Equal(row.sizes[1], row.during.Tabs.Height);
-                Assert.Equal(row.original.Images, row.during.Images);
-                Assert.Equal(row.original.Tabs, Toolbar.TabSize);
-                Assert.Equal(row.original.Images, Toolbar.BitmapSize);
-                return unit;
-            })));
+            from after in shown
+            from compared in IO.lift(() => {
+                Assert.Equal((sizes[1], original.Images), (during.Tabs.Height, during.Images));
+                Assert.Equal(original, after);
+            })
+            select unit));
+    }
 }

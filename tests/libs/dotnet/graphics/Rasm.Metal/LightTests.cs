@@ -45,7 +45,11 @@ public sealed class LightTests {
         PixelExtent extent = PixelExtent.Validated(2 * Split, 32).ThrowIfFail();
         Picture lamp = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p => p is { X: Split - 1, Y: 16 } ? new Vector4(8f, 4f, 2f, 0.0625f) : Vector4.UnitW), extent);
         Picture matte = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p => p.X < Split ? Vector4.One : Vector4.UnitW), extent);
-        Effect bloom = EffectSamples.Entry(Bloom.Default with { Strength = 1f, Threshold = Some(4f), From = new CoverageSource.Subject(), Size = ShortSideLength.Of(14d, extent).ThrowIfFail() });
+        Effect bloom = EffectSamples.Entry(GlareScene.Bloom with {
+            Glare = GlareScene.Bloom.Glare with { Threshold = 16f },
+            Causes = [new GlareCause { Kind = new GlareHalo { Share = Vector3.One, Reach = new Vector3(14f / extent.ShortSide) } }],
+            From = new CoverageSource.Subject(),
+        });
 
         Assert.Contains(BehindMask(bloom), static pixel => pixel.X > 0f);
         Assert.All(BehindMask(bloom with { Where = new CoverageSource.Subject() }), static pixel => Assert.Equal(Vector4.UnitW, pixel));
@@ -60,7 +64,7 @@ public sealed class LightTests {
     [Fact]
     public void AFlareOverAPlaceOfThePictureGlowsThereWithoutTheDepthOfTheScene() {
         PixelExtent extent = PixelExtent.Validated(320, 180).ThrowIfFail();
-        LensFlare glow = LensFlare.Default with { Source = new FlareSource.Point(new Vector2(0.25f, 0.75f)), Starburst = None, Bar = None, Ring = None, Ghosts = None };
+        FlareScene glow = new() { Lamps = [new FlareSource.Point(new Vector2(0.25f, 0.75f))], Elements = [FlareElement.Glow] };
         EffectChain chain = EffectSamples.Chain(glow);
         Picture dark = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, Vector4.UnitW), extent);
 
@@ -68,7 +72,6 @@ public sealed class LightTests {
         Vector4[] light = [.. TestHost.Renderer.Rendered(graph.Root, extent).Run().View.Span];
         (int row, int column) = int.DivRem(Enumerable.Range(0, light.Length).MaxBy(at => light[at].Y), extent.Width);
 
-        Assert.True(glow.Source.Occlusion);
         Assert.Empty(chain.Needs.Guides);
         Expect.Close(new Vector2(80f, 135f), new Vector2(column + 0.5f, row + 0.5f), 0.8d);
     }

@@ -30,7 +30,7 @@ internal sealed record SolidBrick(MaterialPiece Piece, OutlineSolid Solid) {
 
     // --- [READING]
 
-    internal static IO<Seq<SolidBrick>> Read(StudioState state, MaterialFinish finish, PlacedObject placed, KeptUnits units)
+    internal static IO<Seq<SolidBrick>> Read(StudioState state, MaterialFinish finish, PlacedObject placed, MaterialOverrides overrides)
         => from openings in IO.lift(() => Openings.Read(placed.Object).Map(static held => held.IfNone([]))).OnMainThread
            let chosen = state.Selected.Map(static row => row.Target).Filter(target => target.Face.IsSet && placed.Path == Seq(target.Object)).Map(static target => target.Face).Strict()
            from faces in LaidFace.Worn(state.Document, state.Units, finish, new ReachedSurface(placed, chosen))
@@ -42,7 +42,7 @@ internal sealed record SolidBrick(MaterialPiece Piece, OutlineSolid Solid) {
                (true, true) => Optional(faces.MaxBy(static laid => laid.Outline.Area)).ToSeq(),
            }
            from bricks in MaterialBake.InBackground(modeled.MapM(laid =>
-               Of(finish, laid with { Own = laid.Own.Map(_ => units) }, placed.Placement, openings.Filter(opening => Lines(laid.Face, opening)).Strict())))
+               Of(finish, laid with { Own = laid.Own.Map(_ => overrides) }, placed.Placement, openings.Filter(opening => Lines(laid.Face, opening)).Strict())))
            select bricks.Flatten().Strict();
 
     private static bool Lines(WallFace face, Placed<MasonryOpening> opening)
@@ -90,7 +90,7 @@ internal static class BrickSolids {
     };
 
     private static IO<Unit> Model(StudioState state, MaterialFinish finish)
-        => (from walls in state.Laid.MapM(held => SolidBrick.Read(state, finish, held.Placed, held.Units)
+        => (from walls in state.Laid.MapM(held => SolidBrick.Read(state, finish, held.Placed, held.Overrides)
                 .Map(bricks => (Wall: string.Join('/', held.Placed.Path), Bricks: bricks.Filter(brick => !state.Bench.CutsAlone || brick.Piece.IsCut).Strict())))
             from made in walls.MapM(wall => Scopes.Acquired(MaterialBake.InBackground(Scopes.Transfer(wall.Bricks.Map(brick => brick.Solid.Run(state.Units.Tolerances, brick.Piece.Outline)).Strict())))
                 .Map(solids => (wall.Wall, Parts: solids.Zip(wall.Bricks, (solid, brick) => (Shape: (GeometryBase)solid, Drawn: Drawn(state, finish.Design, brick.Piece))).Strict())))

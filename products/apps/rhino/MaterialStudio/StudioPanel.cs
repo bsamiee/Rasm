@@ -57,7 +57,7 @@ internal static class StudioTools {
         Shown = static state => state.Finish.IsSome,
         Content = static (snapshot, words) => (from state in snapshot.Targets.Head
                                                from finish in state.Finish
-                                               select MaterialControls.Of(MaterialGrouping.Subject, (field, lane) => state.Measured.Behind(finish.Design, field, lane))
+                                               select MaterialEditor.Of(MaterialGrouping.Subject, (field, lane) => state.Measured.Behind(finish.Design, field, lane))
                                                    .Under(StudioState.Designed).Content(snapshot, words)).IfNone([]),
     };
 

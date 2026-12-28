@@ -15,15 +15,12 @@ public sealed class RegionBooleanTests {
         (Seq<int> boundaries, Seq<int> points) = Assert.Single(selected.Regions);
         Assert.Equal(Seq(0), points);
         Assert.Equal([0, 1], boundaries.Order());
-        Assert.Equal(2, selected.Values.Count);
-        Assert.Equal(2, selected.Sources.Count);
+        Assert.Equal([0, 1], selected.Sources.Flatten().Order());
         Assert.All(boundaries, index => {
-            Curve boundary = selected.Values[index];
             int source = Assert.Single(selected.Sources[index]);
-            Assert.Equal(source is 0 ? 2d : 5d, boundary.GetLength() / double.Tau, ModelGrid.Model.Absolute);
+            Assert.Equal(source is 0 ? 2d : 5d, selected.Values[index].GetLength() / double.Tau, ModelGrid.Model.Absolute);
             Assert.NotEmpty(selected.Segments[index]);
             Assert.All(selected.Segments[index], segment => Assert.Equal(source, segment.Curve));
         });
-        Assert.Equal([0, 1], selected.Sources.Flatten().Order());
     }
 }

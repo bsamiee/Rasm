@@ -3,7 +3,7 @@ using System.Text.Json;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Display.Modes;
-using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents;
 using Rhino.Display;
 using Rhino.Geometry;
 using Xunit;
@@ -57,7 +57,7 @@ public sealed class ViewportStyleTests {
             Contours = new() { Enabled = false, Bands = Some(Seq(Color.Navy, Color.Teal)), Point = new Point3d(1d, 2d, 3d) },
         };
 
-        Assert.Equal(night, JsonSerializer.Deserialize<ViewportStyle>(JsonSerializer.Serialize(night, DictionaryCodec.Options), DictionaryCodec.Options));
+        Assert.Equal(night, JsonSerializer.Deserialize<ViewportStyle>(JsonSerializer.Serialize(night, RhinoJson.Options), RhinoJson.Options));
     }
 
     // --- [FIELDS]

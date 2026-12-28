@@ -281,7 +281,7 @@ internal static class PanelInterface {
                     }),
                     (s_render, clear with {
                         Text = ink,
-                        Face = new() { Weight = (int)SKFontStyleWeight.Medium },
+                        TextStyle = new() { Weight = (int)SKFontStyleWeight.Medium },
                         Shape = new Shape.Rounded(),
                         Strokes = Seq(new Stroke(Inked(Fraction.Create(0.31f)))),
                         Lengths = [(LengthProperty.Radius, new StyleLength(4f)), (LengthProperty.Stroke, new StyleLength(1f))],

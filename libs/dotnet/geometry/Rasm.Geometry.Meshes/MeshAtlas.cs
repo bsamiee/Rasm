@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Numerics;
+using Rasm.ClangSharp;
+using static Rasm.Geometry.Meshes.MeshCalls;
 
 namespace Rasm.Geometry.Meshes;
 
@@ -10,23 +12,26 @@ public sealed record MeshLinePlanes(ReadOnlyMemory<float> Distances, ReadOnlyMem
 
 [Description("One texture tile of a shape as a raster, its rows from the top. Planes cover a window of it, the whole where none is given, are measured only where they change, and stop at creases and seams. "
     + "A detail is the width in meters of the smallest thing whose effect counts, 0 to go by the values alone")]
-public sealed unsafe class MeshAtlas : MeshHandle {
+public sealed unsafe class MeshAtlas : IDisposable {
     private delegate mesh_status WindowCall<TRows>(mesh_atlas* atlas, mesh_window* window, uint* cancelled, double* share, TRows rows);
+
+    private readonly NativeResource _atlas;
 
     public mesh_raster Raster { get; }
 
     public float Pitch { get; }
 
-    internal MeshAtlas(nint atlas, mesh_raster raster, float pitch) : base(atlas) => (Raster, Pitch) = (raster, pitch);
+    internal MeshAtlas(nint atlas, mesh_raster raster, float pitch) => (_atlas, Raster, Pitch) = (
+        new NativeResource(atlas, static address => NativeMethods.mesh_atlas_destroy((mesh_atlas*)address)), raster, pitch);
 
-    private protected override void Destroy(nint value) => NativeMethods.mesh_atlas_destroy((mesh_atlas*)value);
+    public void Dispose() => _atlas.Dispose();
 
     public mesh_window Whole => new() { width = Raster.width, height = Raster.height };
 
     private IO<TRows> Read<TRows>(
         Option<mesh_window> window, object subject, Func<int, TRows> rows, WindowCall<TRows> call, Option<IProgress<double>> progress = default)
         => from token in cancelToken
-           from read in IO.lift(() => Retained(atlas => Watched(token, progress, (cancelled, share) => {
+           from read in IO.lift(() => _atlas.Retained(atlas => NativeCall.Watched(token, progress.ValueUnsafe(), (cancelled, share) => {
                mesh_window part = window.IfNone(Whole);
                TRows filled = rows(checked((int)(part.width * part.height)));
                return Checked(call((mesh_atlas*)atlas, &part, cancelled, share, filled), subject).Map(_ => filled);
@@ -70,7 +75,7 @@ public sealed unsafe class MeshAtlas : MeshHandle {
 
     public IO<(ReadOnlyMemory<Vector4> Open, ReadOnlyMemory<float> Received)> Openness(
         MeshScene scene, int body, mesh_openness openness, float detail = 0f, Option<mesh_window> window = default, Option<IProgress<double>> progress = default)
-        => Read(window, openness, static count => (Open: Rows<Vector4>(count), Received: Rows<float>(count)), (atlas, part, cancelled, share, rows) => scene.Retained(held => {
+        => Read(window, openness, static count => (Open: Rows<Vector4>(count), Received: Rows<float>(count)), (atlas, part, cancelled, share, rows) => scene.Native.Retained(held => {
             mesh_openness stated = openness;
             return NativeMethods.mesh_atlas_openness_measure(
                 atlas, (mesh_scene*)held, (uint)body, part, &stated, detail, cancelled, share, First(rows.Open), First(rows.Received));
@@ -79,7 +84,7 @@ public sealed unsafe class MeshAtlas : MeshHandle {
     public IO<MeshLinePlanes> Lines(
         MeshScene scene, int body, MeshLines lines, float reach, Vector3 up, Option<mesh_window> window = default, Option<IProgress<double>> progress = default)
         => Read(window, reach, static count => (Distances: Rows<float>(count), Heights: Rows<float>(count), Strokes: Rows<Vector4>(count), Lines: Rows<uint>(count)),
-            (atlas, part, cancelled, share, rows) => scene.Retained(held => lines.Retained(drawn => {
+            (atlas, part, cancelled, share, rows) => scene.Native.Retained(held => lines.Native.Retained(drawn => {
                 mesh_line_planes planes = new() { distances = First(rows.Distances), heights = First(rows.Heights), strokes = First(rows.Strokes), lines = First(rows.Lines) };
                 return NativeMethods.mesh_atlas_lines_measure(atlas, (mesh_scene*)held, (uint)body, part, (mesh_lines*)drawn, reach, up, cancelled, share, &planes);
             })), progress).Map(static rows => new MeshLinePlanes(rows.Distances, rows.Heights, rows.Strokes, rows.Lines));
@@ -87,7 +92,7 @@ public sealed unsafe class MeshAtlas : MeshHandle {
     [Description("Water on one body under each texel. The error is the greatest one of the splash, as a depth")]
     public IO<MeshWater> Water(
         MeshDrainage drainage, int body, float error = 0.005f, float detail = 0f, Option<mesh_window> window = default, Option<IProgress<double>> progress = default)
-        => Read(window, nameof(Water), static count => (Runoff: Rows<Vector2>(count), Arriving: Rows<float>(count), Splash: Rows<float>(count)), (atlas, part, cancelled, share, rows) => drainage.Retained(held => NativeMethods.mesh_atlas_drainage_measure(
+        => Read(window, nameof(Water), static count => (Runoff: Rows<Vector2>(count), Arriving: Rows<float>(count), Splash: Rows<float>(count)), (atlas, part, cancelled, share, rows) => drainage.Native.Retained(held => NativeMethods.mesh_atlas_drainage_measure(
                 atlas, (mesh_drainage*)held, (uint)body, part, error, detail, cancelled, share, First(rows.Runoff), First(rows.Arriving), First(rows.Splash))), progress)
             .Map(static rows => new MeshWater(rows.Runoff, rows.Arriving, rows.Splash));
 
@@ -95,13 +100,13 @@ public sealed unsafe class MeshAtlas : MeshHandle {
 
     [Description("Windows to measure again in the second scene, as bodies that differ between the two change nothing beyond the error elsewhere")]
     public Fin<ReadOnlyMemory<mesh_window>> Changes(MeshScene before, MeshScene after, int body, mesh_openness openness)
-        => Retained(atlas => before.Retained(first => after.Retained(second => Listed<mesh_window>((rows, capacity, count) => {
+        => _atlas.Retained(atlas => before.Native.Retained(first => after.Native.Retained(second => Listed<mesh_window>((rows, capacity, count) => {
             mesh_openness stated = openness;
             return NativeMethods.mesh_openness_changes_find((mesh_atlas*)atlas, (mesh_scene*)first, (mesh_scene*)second, (uint)body, &stated, rows, capacity, count);
         }, openness))));
 
     [Description("Windows in which the water on a body differs between two drainages by more than a thousandth")]
     public Fin<ReadOnlyMemory<mesh_window>> Changes(MeshDrainage before, MeshDrainage after, int body)
-        => Retained(atlas => before.Retained(first => after.Retained(second => Listed<mesh_window>((rows, capacity, count) =>
+        => _atlas.Retained(atlas => before.Native.Retained(first => after.Native.Retained(second => Listed<mesh_window>((rows, capacity, count) =>
             NativeMethods.mesh_drainage_changes_find((mesh_atlas*)atlas, (mesh_drainage*)first, (mesh_drainage*)second, (uint)body, rows, capacity, count), nameof(MeshDrainage)))));
 }

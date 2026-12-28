@@ -60,6 +60,9 @@ public closed record DepthSource {
     }
 }
 
+[Description("The drawing of a view a depth was read from, by the count Rhino keeps of them, and where its frame lies in the frame buffer")]
+public sealed record DepthPass(uint Serial, uint Channel, int RenderPass, int NestLevel, double DpiScale, Rectangle ViewportPort, Option<FrameScreenPort> ScreenPort, Rectangle Framebuffer);
+
 public sealed class DepthReading {
     private readonly Transform _pixelToWorld;
     private readonly Transform _pixelToCamera;
@@ -80,8 +83,7 @@ public sealed class DepthReading {
     [Description("Viewport the depth was read in, by its id where the source named it another way")]
     public Option<Guid> Viewport { get; private init; }
 
-    [Description("Which drawing of the view was read, by the count Rhino keeps, and where that frame lies")]
-    public Option<(uint Serial, rhino_frame_pass Pass)> Frame { get; private init; }
+    public Option<DepthPass> Pass { get; private init; }
 
     // --- [VALUES]
 
@@ -177,6 +179,7 @@ public sealed class DepthReading {
 
     private static unsafe Fin<DepthReading> Decoded(rhino_depth_snapshot snapshot, Transform worldToCamera) {
         Rectangle area = snapshot.area;
+        rhino_frame_pass pass = snapshot.pass;
         float* bottomUp = snapshot.bottom_up;
         return from maps in Unprojected(snapshot.pixel_to_world, worldToCamera)
                let depths = Measured(area, (x, y) => bottomUp[(area.Height - 1 - y) * area.Width + x] switch {
@@ -184,10 +187,11 @@ public sealed class DepthReading {
                    _ => double.PositiveInfinity,
                })
                from picture in snapshot.color is null ? Option<Bitmap>.None : PixelView.Read(*snapshot.color, static color => color.ToBitmap()).Bind(identity).Map(Some)
-               select new DepthReading(new Size(snapshot.pass.frame_width, snapshot.pass.frame_height), area, maps.ToWorld, maps.ToCamera, depths) {
+               select new DepthReading(new Size(pass.frame_width, pass.frame_height), area, maps.ToWorld, maps.ToCamera, depths) {
                    Picture = picture,
-                   Viewport = Some((Guid)snapshot.pass.viewport),
-                   Frame = Some((snapshot.serial, snapshot.pass)),
+                   Viewport = Some((Guid)pass.viewport),
+                   Pass = Some(new DepthPass(snapshot.serial, pass.channel, pass.render_pass, pass.nest_level, pass.dpi_scale, pass.viewport_port, FrameScreenPort.Read(pass.screen_port),
+                       new Rectangle(pass.framebuffer_origin, new Size(pass.framebuffer_width, pass.framebuffer_height)))),
                };
     }
 

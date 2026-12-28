@@ -81,7 +81,7 @@ internal abstract class WidgetInstances(Component owner) {
 
     protected static Option<uint> Model(SolutionData? result)
         => result is not null && result.CustomData.Get(nameof(ComponentRun), out uint serial)
-            && RhinoDoc.FromRuntimeSerialNumber(serial) is { IsClosing: false, IsHeadless: false } ? Some(serial) : None;
+            && RhinoDoc.Live(serial).Exists(static open => !open.IsHeadless) ? Some(serial) : None;
 
     private static bool Open(Document document) => document.State is not (DocumentState.Closing or DocumentState.Closed);
 }
@@ -243,9 +243,7 @@ internal sealed class WidgetInstances<TState>(
                .IfNone(static () => IO.pure(value: false)));
 
     private IO<bool> Outside(WidgetItem<TState> item, uint model, Guid viewport)
-        => RhinoDoc.FromRuntimeSerialNumber(model) is { IsClosing: false } document
-            ? widget.Host(item).Shows(document, viewport).Map(static shown => !shown)
-            : IO.pure(value: false);
+        => RhinoDoc.Live(model).Map(document => widget.Host(item).Shows(document, viewport).Map(static shown => !shown)).IfNone(static () => IO.pure(value: false));
 
     private bool Active(Presentation view)
         => _presented.Value.Exists(current => ReferenceEquals(current, view)) && Live(view.Graph, view.State) && view.Playing == Playing;
@@ -450,7 +448,7 @@ internal sealed class WidgetInstances<TState>(
     private bool Interactive(Instance<TState> row, uint model)
         => Ready(row) && _presented.Value.Exists(view => view.Model == Some(model)
             && view.Rows.Find(row.Identity).Exists(static held => held.Interactive))
-            && RhinoDoc.FromRuntimeSerialNumber(model) is { IsClosing: false }
+            && RhinoDoc.Live(model).IsSome
             && row.Graph.Display is { DrawWires: true } display && DocumentVisibility.IsDrawn(Owner, display);
 
     private bool Owns(Key key, object ticket)

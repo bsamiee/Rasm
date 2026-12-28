@@ -60,7 +60,7 @@ internal static class PixelKernels {
                 }).Called(ShaderFunction.ImagingOverlaid),
             PositionalOperation.Pull pull => pull.Field switch {
                 PullField.Illumination illumination => KernelRecord.Of(bind => new Lens_vignette {
-                    color = bind(ColorKernels.Lit(pull.Color)), lens = new Lens { projection = illumination.Lens.Parameters() },
+                    color = bind(ColorKernels.Lit(pull.Color)), lens = new() { projection = illumination.Lens.Parameters() },
                     opacity = pull.Color.Linear.W, strength = illumination.Reach, highlights = pull.Highlights,
                 }),
                 PullField.Coverage coverage =>

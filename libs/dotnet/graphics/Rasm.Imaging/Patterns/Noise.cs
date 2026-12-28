@@ -1,11 +1,11 @@
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.IO.Hashing;
+using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Serialization;
-using Rasm.Editing.Values;
+using Rasm.Editing.Properties;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using UnitsNet;
@@ -23,264 +23,161 @@ public readonly record struct HashSeed(
     [Description("Same seed for something else within one stream. A scatter takes use 1 and its clusters use 2")]
     public HashSeed Use(uint use, uint draw = 0u) => new(Seed, draw, XxHash32.HashToUInt32(MemoryMarshal.AsBytes([Stream, use])));
 
-    public float Swing => 2f * XxHash32.HashToUInt32(MemoryMarshal.AsBytes([this])) / uint.MaxValue - 1f;
+    [Description("The three as one number, for a record that takes a plain seed")]
+    public uint Hashed => XxHash32.HashToUInt32(MemoryMarshal.AsBytes([this]));
+
+    public float Swing => 2f * Hashed / uint.MaxValue - 1f;
 }
 
-public readonly record struct OctaveSlope(
-    [property: Description("How far steep ground below flattens an octave, which leaves ridges crisp and valleys smooth")] float Damping,
-    [property: Description("How far an octave slides along the slope below it")] float Advection,
-    [property: Description("Turn of an octave against the one below it")] Angle Turn);
+// --- [NOISE]
 
-[ComplexValueObject]
-[ValidationError<Fault<ImagingReason>>]
-public sealed partial class Octaves {
-    public static Octaves Default { get; } = Create(2f, 0.5f, 2f, default);
+[Description("Kind of a noise, with the settings it alone has")]
+public closed record NoiseBasis;
 
-    [Description("The octaves a native record states")]
-    public static Octaves Of(metal_octaves_parameters stated)
-        => Create(stated.detail, stated.roughness, stated.lacunarity, new OctaveSlope(stated.damping, stated.advection, Angle.FromRadians(stated.turn)));
+public sealed partial record Perlin : NoiseBasis;
 
-    public float Detail { get; }
-    public float Roughness { get; }
-    public float Lacunarity { get; }
-    public OctaveSlope Slope { get; }
+public sealed partial record Voronoi : NoiseBasis;
 
-    internal int Count => Roughness is 0f ? 1 : (int)float.Ceiling(Detail) + 1;
+public sealed partial record Gabor : NoiseBasis;
 
-    internal Seq<(double Weight, double Amplitude)> Spectrum
-        => toSeq(Range(0, Count)).Map(octave => (double.Min(1d, Detail - octave + 1d), double.Pow(Roughness, octave)));
+public sealed partial record Magic : NoiseBasis;
 
-    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref float detail, ref float roughness, ref float lacunarity, ref OctaveSlope slope)
-        => validationError = detail is >= 0f and <= 15f && roughness is >= 0f and <= 1f && lacunarity is > 0f and <= 1000f
-            && slope.Damping is >= 0f and <= 100f && slope.Advection is >= -10f and <= 10f && double.Abs(slope.Turn.Radians.ToDouble()) <= double.Tau
-            && (roughness is 0f || float.IsFinite(float.Pow(lacunarity, float.Ceiling(detail))))
-            ? null
-            : Fault.Of(ImagingReason.Range, (detail, roughness, lacunarity, slope));
+public sealed partial record WaveNoise : NoiseBasis;
+
+public sealed partial record Shard : NoiseBasis;
+
+[Description("A level of its own in each cell")]
+public sealed record White : NoiseBasis {
+    public static White Default { get; } = new();
 }
 
-[SmartEnum<int>]
-public sealed partial class NoiseDimensions {
-    public static readonly NoiseDimensions One = new(1, ShadingTypes.metal_noise_peak_one);
-    public static readonly NoiseDimensions Two = new(2, ShadingTypes.metal_noise_peak_two);
-    public static readonly NoiseDimensions Three = new(3, ShadingTypes.metal_noise_peak_three);
-    public static readonly NoiseDimensions Four = new(4, ShadingTypes.metal_noise_peak_four);
+public sealed record NoiseSource(
+    NoiseBasis Basis,
+    [property: Description("Distance from one swell, cell or wave to the next across")] ShortSideLength ScaleX,
+    [property: Description("That distance up and down. 0 runs the pattern on")] ShortSideLength ScaleY) {
+    public static NoiseSource Default { get; } = new(Perlin.Default, ShortSideLength.Create(1f), ShortSideLength.Create(1f));
 
-    internal double Peak { get; }
-}
+    [Description("That distance in depth. 0 runs the pattern on")] public ShortSideLength ScaleZ { get; init; } = ShortSideLength.Create(0f);
 
-[SmartEnum<string>]
-public sealed partial class Fractal {
-    public static readonly Fractal Fbm = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Fbm)), metal_fractal_code.fbm, static (_, peak, _) => peak);
-    public static readonly Fractal Multifractal = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Multifractal)), metal_fractal_code.multifractal,
-        static (folds, _, reach) => folds.Fold(1d, (product, fold) => product * (1d + fold.Weight * fold.Amplitude * reach)));
-    public static readonly Fractal HeteroTerrain = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(HeteroTerrain)), metal_fractal_code.hetero_terrain,
-        static (folds, peak, reach) => reach * Multifractal.Bound(folds.Tail, peak, reach));
-    public static readonly Fractal HybridMultifractal = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(HybridMultifractal)), metal_fractal_code.hybrid_multifractal,
-        static (folds, _, reach) => folds.Sum(static fold => fold.Weight * fold.Amplitude) * reach);
-    public static readonly Fractal RidgedMultifractal = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(RidgedMultifractal)), metal_fractal_code.ridged_multifractal,
-        static (folds, _, reach) => folds.Filter(static fold => fold.Weight >= 1d).Sum(static fold => fold.Amplitude) * reach * reach);
+    [Description("Finer copies of the noise that are added to it. Gabor, magic and white noise take none")]
+    public Octaves Octaves { get; init; } = Octaves.Default;
 
-    public metal_fractal_code Code { get; }
+    [Description("How far another noise pulls it out of place, as a standard deviation in its own scale. Magic noise bends each of its turns by it instead")]
+    [Range(0f, float.MaxValue), Usual(0d, 1d)] public float Distortion { get; init; }
 
-    [UseDelegateFromConstructor]
-    internal partial double Bound(Seq<(double Weight, double Amplitude)> folds, double peak, double reach);
-}
+    [Description("Times that pull is bent by itself. 0 and 1 bend it once")]
+    [Range(0, (int)metal_noise_limit.stages)] public int Stages { get; init; }
 
-[SmartEnum<string>]
-public sealed partial class VoronoiFeature {
-    public static readonly VoronoiFeature F1 = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(F1)), metal_voronoi_feature_code.f1);
-    public static readonly VoronoiFeature F2 = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(F2)), metal_voronoi_feature_code.f2);
-    public static readonly VoronoiFeature DistanceToEdge = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(DistanceToEdge)), metal_voronoi_feature_code.distance_to_edge);
-    public static readonly VoronoiFeature NSphereRadius = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(NSphereRadius)), metal_voronoi_feature_code.n_sphere_radius);
+    [Description("Short sides it travels to the right each second"), Usual(-1d, 1d)] public float DriftX { get; init; }
+    [Description("Short sides it travels up each second"), Usual(-1d, 1d)] public float DriftY { get; init; }
 
-    public metal_voronoi_feature_code Code { get; }
-}
+    [Description("Times a second it turns into another pattern, 0 to keep one")]
+    [Range(0f, float.MaxValue), Usual(0d, 4d)] public float Evolution { get; init; }
 
-[SmartEnum<string>]
-public sealed partial class WaveProfile {
-    public static readonly WaveProfile Sine = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Sine)), metal_wave_profile_code.sine);
-    public static readonly WaveProfile Saw = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Saw)), metal_wave_profile_code.saw);
-    public static readonly WaveProfile Triangle = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Triangle)), metal_wave_profile_code.triangle);
-    public static readonly WaveProfile Square = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Square)), metal_wave_profile_code.square);
+    [Description("Another draw of the same pattern")] public int Seed { get; init; }
 
-    public metal_wave_profile_code Code { get; }
-}
-
-[SmartEnum<string>]
-public sealed partial class WaveType {
-    public static readonly WaveType Bands = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Bands)), metal_wave_type_code.bands);
-    public static readonly WaveType Rings = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Rings)), metal_wave_type_code.rings);
-
-    public metal_wave_type_code Code { get; }
-}
-
-[ComplexValueObject]
-[ValidationError<Fault<ImagingReason>>]
-public sealed partial class MagicNoise {
-    public int Depth { get; }
-    public float Distortion { get; }
-
-    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref int depth, ref float distortion)
-        => validationError = depth is >= 0 and <= 10 && float.IsFinite(distortion) ? null : Fault.Of(ImagingReason.Range, (depth, distortion));
-}
-
-[ComplexValueObject]
-[ValidationError<Fault<ImagingReason>>]
-public sealed partial class VoronoiNoise {
-    public NoiseDimensions Dimensions { get; }
-    public Octaves Octaves { get; }
-    public VoronoiFeature Feature { get; }
-    public float Exponent { get; }
-    public float Randomness { get; }
-    public float Smoothness { get; }
-
-    public double NearestSiteReach {
+    [Description("How far from one half a level of one standard deviation lies in a share, 0 for a kind that answers from 0 to 1 itself")]
+    public float Swing {
         get {
-            int rank = Dimensions.Key;
-            double exponent = Feature.Map(f1: Exponent, f2: Exponent, distanceToEdge: 2f, nSphereRadius: 2f);
-            double axis = 0.5d * (1d + Randomness);
-            return Randomness is 0f ? 0.5d : double.Min(axis * double.Pow(rank, 1d / exponent),
-                rank > 1 && exponent < 1d ? axis * rank + 2d : double.PositiveInfinity);
+            float detail = float.Min(Octaves.Roughness is 0f ? 0f : Octaves.Detail, (float)(Basis is Shard ? metal_octaves_limit.cells : metal_octaves_limit.count) - 1f);
+            float[] heights = [.. Range(0, (int)float.Ceiling(detail) + 1).Map(octave => float.Pow(Octaves.Roughness, octave) * float.Min(1f, detail - octave + 1f))];
+            return 0.14f * Basis switch {
+                Perlin or Shard => TensorPrimitives.Norm(heights) / TensorPrimitives.Sum(heights),
+                Gabor => 1f,
+                Voronoi or Magic or WaveNoise or White => 0f,
+            };
         }
     }
 
-    static partial void ValidateFactoryArguments(
-        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref VoronoiFeature feature, ref float exponent, ref float randomness, ref float smoothness) {
-        bool scaled = float.IsNormal(float.Pow(octaves.Lacunarity, octaves.Count - 1));
-        bool averaged = scaled && exponent > 0f && float.IsNormal(exponent);
-        validationError = randomness is >= 0f and <= 1f && smoothness is >= 0f and <= float.MaxValue && float.IsFinite(exponent)
-            && feature.Map(f1: averaged, f2: averaged, distanceToEdge: scaled, nSphereRadius: true)
-                ? null
-                : Fault.Of(ImagingReason.Degenerate, (feature, octaves, exponent, randomness, smoothness));
-    }
-}
+    internal bool Animated => this is not { DriftX: 0f, DriftY: 0f, Evolution: 0f };
 
-[ComplexValueObject]
-[ValidationError<Fault<ImagingReason>>]
-public sealed partial class PerlinNoise {
-    public NoiseDimensions Dimensions { get; }
-    public Octaves Octaves { get; }
-    public float Distortion { get; }
-    public Fractal Fractal { get; }
-    public float Offset { get; }
-    public float Gain { get; }
+    [Description("The noise at another width, its height in proportion")]
+    public Fin<NoiseSource> Rescaled(ShortSideLength width)
+        => ((float)ScaleX switch {
+            > 0f and var held => ShortSideLength.Validated((float)((double)(float)width * (float)ScaleY / held)),
+            _ => ScaleY,
+        }).Map(height => this with { ScaleX = width, ScaleY = height });
 
-    public Fin<PerlinNoise> WithRoughness(float roughness)
-        => Octaves.TryCreate(Octaves.Detail, roughness, Octaves.Lacunarity, Octaves.Slope, out Octaves? octaves, out Fault<ImagingReason>? error)
-            && TryCreate(Dimensions, octaves, Distortion, Fractal, Offset, Gain, out PerlinNoise? changed, out error) ? changed : error;
+    // --- [RECORDS]
 
-    static partial void ValidateFactoryArguments(
-        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref float distortion, ref Fractal fractal, ref float offset, ref float gain)
-        => validationError = float.IsFinite(offset) && float.IsFinite(gain) && double.Abs(distortion) * dimensions.Peak <= float.MaxValue
-            && fractal.Bound(octaves.Spectrum, dimensions.Peak, dimensions.Peak + double.Abs(offset)) <= float.MaxValue
-                ? null
-                : Fault.Of(ImagingReason.Range, (dimensions, octaves, distortion, fractal, offset, gain));
-}
-
-[ComplexValueObject]
-[ValidationError<Fault<ImagingReason>>]
-public sealed partial class GaborNoise {
-    public NoiseDimensions Dimensions { get; }
-    public float Frequency { get; }
-    public float Anisotropy { get; }
-    public Angle Orientation { get; }
-
-    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref float frequency, ref float anisotropy, ref Angle orientation)
-        => validationError = frequency is >= 0f and <= float.MaxValue && anisotropy is >= 0f and <= 1f && double.IsFinite(orientation.Radians)
-            ? null
-            : Fault.Of(ImagingReason.Range, (dimensions, frequency, anisotropy, orientation));
-}
-
-[ComplexValueObject]
-[ValidationError<Fault<ImagingReason>>]
-public sealed partial class WaveNoise {
-    public NoiseDimensions Dimensions { get; }
-    public Octaves Octaves { get; }
-    public float Distortion { get; }
-    public WaveType WaveType { get; }
-    public WaveProfile Profile { get; }
-    public Angle Phase { get; }
-    public float DetailScale { get; }
-
-    static partial void ValidateFactoryArguments(
-        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref float distortion, ref WaveType waveType, ref WaveProfile profile,
-        ref Angle phase, ref float detailScale)
-        => validationError = distortion is >= -1000f and <= 1000f && detailScale is >= -1000f and <= 1000f && phase.Radians.ToDouble() is >= -1000d and <= 1000d
-            ? null
-            : Fault.Of(ImagingReason.Range, (distortion, phase, detailScale));
-}
-
-[ComplexValueObject]
-[ValidationError<Fault<ImagingReason>>]
-public sealed partial class ShardNoise {
-    public NoiseDimensions Dimensions { get; }
-    public Octaves Octaves { get; }
-    public float Distortion { get; }
-    public float Sharpness { get; }
-    public int Count { get; }
-
-    static partial void ValidateFactoryArguments(
-        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref float distortion, ref float sharpness, ref int count)
-        => validationError = float.IsFinite(distortion) && sharpness is >= 0.015625f and <= 1000f && count is >= 1 and <= (int)metal_noise_limit.shards
-            ? null
-            : Fault.Of(ImagingReason.Range, (dimensions, octaves, distortion, sharpness, count));
-}
-
-[JsonDerivedType(typeof(Perlin), nameof(Perlin))]
-[JsonDerivedType(typeof(Voronoi), nameof(Voronoi))]
-[JsonDerivedType(typeof(Gabor), nameof(Gabor))]
-[JsonDerivedType(typeof(Magic), nameof(Magic))]
-[JsonDerivedType(typeof(Wave), nameof(Wave))]
-[JsonDerivedType(typeof(White), nameof(White))]
-[JsonDerivedType(typeof(Shard), nameof(Shard))]
-public closed record NoiseBasis {
-    [Description("The basis a native record states")]
-    public static NoiseBasis Of(metal_noise_source_parameters stated) {
-        return stated.basis switch {
-            metal_noise_basis_code.perlin => new Perlin(PerlinNoise.Create(
-                Sized(), Folded(), stated.distortion, Fractal.Items.First(item => item.Code == stated.perlin.fractal), stated.perlin.offset, stated.perlin.gain)),
-            metal_noise_basis_code.voronoi => new Voronoi(VoronoiNoise.Create(
-                Sized(), Folded(), VoronoiFeature.Items.First(item => item.Code == stated.voronoi.feature), stated.voronoi.exponent, stated.voronoi.randomness, stated.voronoi.smoothness)),
-            metal_noise_basis_code.gabor => new Gabor(GaborNoise.Create(Sized(), stated.gabor.frequency, stated.gabor.anisotropy, Angle.FromRadians(stated.gabor.orientation))),
-            metal_noise_basis_code.magic => new Magic(MagicNoise.Create((int)stated.magic.depth, stated.distortion)),
-            metal_noise_basis_code.wave => new Wave(WaveNoise.Create(
-                Sized(), Folded(), stated.distortion, WaveType.Items.First(item => item.Code == stated.wave.type), WaveProfile.Items.First(item => item.Code == stated.wave.profile),
-                Angle.FromRadians(stated.wave.phase), stated.wave.detail_scale)),
-            metal_noise_basis_code.shard => new Shard(ShardNoise.Create(Sized(), Folded(), stated.distortion, stated.shard.sharpness, (int)stated.shard.count)),
-            _ => new White(Sized()),
+    [Description("The noise a native record states")]
+    public static NoiseSource Of(field_noise stated)
+        => new(
+            stated.basis switch {
+                metal_noise_basis_code.voronoi => new Voronoi {
+                    Feature = (VoronoiFeature)stated.voronoi.feature, Exponent = stated.voronoi.exponent, Randomness = stated.voronoi.randomness, Smoothness = stated.voronoi.smoothness,
+                },
+                metal_noise_basis_code.gabor => new Gabor { Frequency = stated.gabor.frequency, Anisotropy = stated.gabor.anisotropy, Orientation = Angle.FromRadians(stated.gabor.orientation) },
+                metal_noise_basis_code.magic => new Magic { Depth = (int)stated.magic.depth },
+                metal_noise_basis_code.wave => new WaveNoise {
+                    Type = (WaveType)stated.wave.type, Profile = (WaveProfile)stated.wave.profile, Phase = Angle.FromRadians(stated.wave.phase), DetailScale = stated.wave.detail_scale,
+                },
+                metal_noise_basis_code.shard => new Shard { Sharpness = stated.shard.sharpness, Count = (int)stated.shard.count },
+                metal_noise_basis_code.white => White.Default,
+                _ => new Perlin { Fractal = (Fractal)stated.perlin.fractal, Offset = stated.perlin.offset, Gain = stated.perlin.gain },
+            },
+            ShortSideLength.Create(stated.wavelength.X), ShortSideLength.Create(stated.wavelength.Y)) {
+            ScaleZ = ShortSideLength.Create(stated.wavelength.Z),
+            Octaves = new Octaves {
+                Detail = stated.octaves.detail, Roughness = stated.octaves.roughness, Lacunarity = stated.octaves.lacunarity, Damping = stated.octaves.damping,
+                Advection = stated.octaves.advection, Turn = Angle.FromRadians(stated.octaves.turn),
+            },
+            Distortion = stated.distortion, Stages = (int)stated.stages, DriftX = stated.drift.X, DriftY = stated.drift.Y, Evolution = stated.evolution, Seed = unchecked((int)stated.seed),
         };
 
-        NoiseDimensions Sized() => NoiseDimensions.Get(stated.dimensions);
-
-        Octaves Folded() => Octaves.Of(stated.octaves);
+    [Description("The noise as a native record states it, its lengths as the reader counts them and its motion by the time of the reader")]
+    public field_noise Parameters() {
+        field_noise shared = new() {
+            wavelength = new Vector3(ScaleX, ScaleY, ScaleZ), drift = new Vector3(DriftX, DriftY, 0f), evolution = Evolution, seed = unchecked((uint)Seed), distortion = Distortion, stages = (uint)Stages, impulses = 8u,
+            octaves = new metal_octaves_parameters {
+                detail = Octaves.Detail, roughness = Octaves.Roughness, lacunarity = Octaves.Lacunarity, damping = Octaves.Damping, advection = Octaves.Advection, turn = (float)Octaves.Turn.Radians,
+            },
+        };
+        return Basis switch {
+            Perlin held => shared with {
+                basis = metal_noise_basis_code.perlin,
+                perlin = new metal_perlin_parameters { fractal = (metal_fractal_code)held.Fractal, offset = held.Offset, gain = held.Gain },
+            },
+            Voronoi held => shared with {
+                basis = metal_noise_basis_code.voronoi,
+                voronoi = new metal_voronoi_parameters { feature = (metal_voronoi_feature_code)held.Feature, exponent = held.Exponent, randomness = held.Randomness, smoothness = held.Smoothness },
+            },
+            Gabor held => shared with {
+                basis = metal_noise_basis_code.gabor,
+                gabor = new metal_gabor_parameters { frequency = held.Frequency, anisotropy = held.Anisotropy, orientation = (float)held.Orientation.Radians },
+            },
+            Magic held => shared with { basis = metal_noise_basis_code.magic, magic = new metal_magic_parameters { depth = (uint)held.Depth } },
+            WaveNoise held => shared with {
+                basis = metal_noise_basis_code.wave,
+                wave = new metal_wave_noise_parameters { type = (metal_wave_type_code)held.Type, profile = (metal_wave_profile_code)held.Profile, phase = (float)held.Phase.Radians, detail_scale = held.DetailScale },
+            },
+            Shard held => shared with { basis = metal_noise_basis_code.shard, shard = new metal_shard_parameters { sharpness = held.Sharpness, count = (uint)held.Count } },
+            White => shared with { basis = metal_noise_basis_code.white },
+        };
     }
 
-    public sealed record Perlin(PerlinNoise Noise) : NoiseBasis {
-        public static Perlin Default { get; } = Fbm(Octaves.Default).ThrowIfFail();
-        public static Perlin Plain { get; } = Fbm(Octaves.Create(0f, Default.Noise.Octaves.Roughness, Default.Noise.Octaves.Lacunarity, default)).ThrowIfFail();
-
-        public static Fin<Perlin> Fbm(Octaves octaves, float distortion = 0f, Option<NoiseDimensions> dimensions = default)
-            => PerlinNoise.TryCreate(dimensions.IfNone(NoiseDimensions.Three), octaves, distortion, Fractal.Fbm, 0f, 1f, out PerlinNoise? noise, out Fault<ImagingReason>? error)
-                ? new Perlin(noise) : error;
+    [Description("The noise as a field, its scales counted in a width and drawn by a seed of the caller beside its own")]
+    public field_noise Field(float width, HashSeed seed) {
+        field_noise noise = Parameters();
+        return noise with { wavelength = width * noise.wavelength, drift = width * noise.drift, seed = (seed with { Seed = unchecked(seed.Seed + Seed) }).Hashed };
     }
 
-    public sealed record Voronoi(VoronoiNoise Noise) : NoiseBasis {
-        public static Voronoi Default { get; } = new(VoronoiNoise.Create(NoiseDimensions.Three, Perlin.Default.Noise.Octaves, VoronoiFeature.F1, 2f, 1f, 0f));
+    [Description("The noise as it stands at a moment, for a record that reads no time")]
+    public field_noise At(double seconds, HashSeed seed) {
+        field_noise noise = Field(1f, seed);
+        double turns = Basis switch {
+            WaveNoise => Evolution * seconds % 1d,
+            Magic => Evolution * seconds % double.Tau,
+            _ => Evolution * seconds,
+        };
+        float depth = noise.wavelength is { Z: 0f } && Evolution > 0f ? noise.wavelength.X : noise.wavelength.Z;
+        return noise with {
+            wavelength = noise.wavelength with { Z = depth },
+            drift = Vector3.Zero,
+            evolution = 0f,
+            place = new field_placement { origin = new Vector3((float)(DriftX * seconds), (float)(DriftY * seconds), (float)(-turns * depth)) },
+        };
     }
-
-    public sealed record Gabor(GaborNoise Noise) : NoiseBasis;
-
-    public sealed record Magic(MagicNoise Noise) : NoiseBasis;
-
-    public sealed record Wave(WaveNoise Noise) : NoiseBasis {
-        public static Wave Default { get; } = new(WaveNoise.Create(NoiseDimensions.Three, Perlin.Default.Noise.Octaves, 0f, WaveType.Bands, WaveProfile.Sine, Angle.Zero, 1f));
-    }
-
-    public sealed record White(NoiseDimensions Dimensions) : NoiseBasis {
-        public static White Default { get; } = new(NoiseDimensions.Three);
-    }
-
-    public sealed record Shard(ShardNoise Noise) : NoiseBasis;
 }
 
 public sealed record VortexField(int Arms, Angle Twist, ShortSideLength Radius, float Tunnel, float Spin) {
@@ -294,47 +191,4 @@ public sealed record VortexField(int Arms, Angle Twist, ShortSideLength Radius, 
 
 public sealed record FieldEnvelope(ShortSideLength Width, ShortSideLength Height) {
     public static FieldEnvelope Default { get; } = new(ShortSideLength.Create(1f), ShortSideLength.Create(1f));
-}
-
-public sealed record FlameShape(
-    [property: Description("Width of the fuel at the root")] ShortSideLength Width,
-    [property: Description("Height at which still air has burned it")] ShortSideLength Height) {
-    public static FlameShape Default { get; } = new(ShortSideLength.Create(0.36f), ShortSideLength.Create(0.72f));
-
-    [Description("Share of the height over which the flame rounds in under itself")] public Fraction Root { get; init; } = Fraction.Clamped(0.18f);
-    [Description("Width of a fold")] public ShortSideLength Fold { get; init; } = ShortSideLength.Create(0.12f);
-    [Description("Height of a fold over its width")] public float Stretch { get; init; } = 2.2f;
-    [Description("Folds within folds")] public Octaves Folds { get; init; } = Octaves.Create(2f, 0.45f, 2.1f, default);
-    [Description("Swing of the fuel around its mean, with zero for a still flame")] public float Turbulence { get; init; } = 1.2f;
-    [Description("Widths the tip is carried to the side")] public float Sway { get; init; } = 0.6f;
-    [Description("Share of the fuel burning at once, which sets the thickness of the glowing sheet")] public Fraction Sheet { get; init; } = Fraction.Clamped(0.11f);
-    [Description("Optical depth of a radius filled with soot")] public float Soot { get; init; } = 1.6f;
-    [Description("Heat the gas loses on its way to the tip")] public Fraction Cooling { get; init; } = Fraction.Clamped(0.3f);
-    public int Slices { get; init; } = 6;
-
-    internal bool IsValid
-        => Width > 0f && Height > 0f && Fold > 0f && (float)Sheet > 0f && Slices > 0 && Stretch is > 0f and < float.PositiveInfinity && Turbulence is >= 0f and < float.PositiveInfinity
-            && Sway is >= 0f and < float.PositiveInfinity && Soot is >= 0f and < float.PositiveInfinity;
-}
-
-public sealed record NoiseSource(NoiseBasis Basis, ShortSideLength ScaleX, ShortSideLength ScaleY, float DriftX, float DriftY, float Evolution) {
-    public static NoiseSource Default { get; } = new(NoiseBasis.Perlin.Default, ShortSideLength.Create(1f), ShortSideLength.Create(1f), 0f, 0f, 0f);
-
-    [Description("The noise a native record states")]
-    public static NoiseSource Of(metal_noise_source_parameters stated)
-        => new(NoiseBasis.Of(stated), ShortSideLength.Create(stated.scale_x), ShortSideLength.Create(stated.scale_y), stated.drift_x, stated.drift_y, stated.evolution) { Stages = (int)stated.stages };
-
-    [Description("Times the distortion of the basis bends itself")] public int Stages { get; init; }
-
-    internal bool Animated => this is not { DriftX: 0f, DriftY: 0f, Evolution: 0f };
-
-    internal Fin<NoiseSource> Validated()
-        => Fault.Unless(float.IsNormal(ScaleX) && float.IsNormal(ScaleY) && TensorPrimitives.IsFiniteAll([DriftX, DriftY, Evolution]) && Stages is >= 0 and <= (int)metal_noise_limit.stages, ImagingReason.Range, this).Map(_ => this);
-
-    public Fin<NoiseSource> Rescaled(ShortSideLength width)
-        => from current in Validated()
-           let height = (float)((double)(float)width * (float)current.ScaleY / (float)current.ScaleX)
-           from positive in Fault.Unless(float.IsNormal(width) && float.IsNormal(height), ImagingReason.Range, (width, height))
-           from vertical in ShortSideLength.Validated(height)
-           select current with { ScaleX = width, ScaleY = vertical };
 }

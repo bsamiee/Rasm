@@ -6,7 +6,7 @@ namespace Rasm.Typography.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class TextLayoutTests {
-    private static readonly TextFace s_face = new() { Size = 13f };
+    private static readonly TextStyle s_face = new() { Size = 13f };
 
     [Theory]
     [InlineData("fa-IR", "آجرهای نسوز در کوره‌های سنتی با رنگ‌های سرخ و قهوه‌ای پخته می‌شوند و هر یک چهرهٔ خود را دارند")]
@@ -41,7 +41,7 @@ public sealed class TextLayoutTests {
     [Fact]
     public void ATabAfterAWrapIsMeasuredFromTheStartOfItsLine() {
         using FontCollection fonts = new();
-        TextFace face = s_face with { Tab = 8 };
+        TextStyle face = s_face with { Tab = 8 };
         TextLayout alone = fonts.Layout(["b\tc"], face, CultureInfo.InvariantCulture);
         float width = fonts.Layout(["aaaa aaaa aaaa"], face, CultureInfo.InvariantCulture).Size.Width + 1f;
 

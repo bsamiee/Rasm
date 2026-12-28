@@ -69,11 +69,11 @@ public sealed class EffectChainTests(Fixtures fixtures) {
 
     [Fact]
     public void SettingsASavedEffectLeavesOutAreThoseOfItsKindAtEveryDepth() {
-        JsonElement rows = JsonSerializer.SerializeToElement(new[] { new { Id = Guid.NewGuid(), Kind = "fire", State = new { Seed = 29, Noise = new { DriftY = 0f } } } });
+        JsonElement rows = JsonSerializer.SerializeToElement(new[] { new { Id = Guid.NewGuid(), Kind = "noise-texture", State = new { Seed = 29, Noise = new { DriftY = 0f } } } });
 
         NoiseTexture state = Assert.IsType<Effect<NoiseTexture>>(Assert.Single(Opened(rows).Effects)).State;
 
-        Assert.Equal((29, NoiseTexture.Fire.Flame, 0f, NoiseTexture.Fire.Noise.ScaleX), (state.Seed, state.Flame, state.Noise.DriftY, state.Noise.ScaleX));
+        Assert.Equal((29, 0f, NoiseTexture.Default.Noise.ScaleX, NoiseTexture.Default.Colors), (state.Seed, state.Noise.DriftY, state.Noise.ScaleX, state.Colors));
     }
 
     [Theory]
@@ -88,14 +88,19 @@ public sealed class EffectChainTests(Fixtures fixtures) {
 
     [Fact]
     public void AColorOfAWideGamutAndTheRowsOfAMaskReadBackWhole() {
-        Bloom bloom = Bloom.Default with { Tint = new Unicolour(new Configuration(RgbConfiguration.DisplayP3), ColourSpace.Rgb, 1d, 0d, 0d) };
-        ScreenDisplay tube = ScreenDisplay.Of(DisplayTypes.display_tube_1084s);
+        GlareScene bloom = GlareScene.Bloom with { Glare = GlareScene.Bloom.Glare with { Tint = new Unicolour(new Configuration(RgbConfiguration.DisplayP3), ColourSpace.Rgb, 1d, 0d, 0d) } };
+        PlayedVideo digits = new() { Path = VideoPath.Vhs, Display = Display.DigitsRed };
 
-        EffectChain opened = Opened(Saved(EffectSamples.Chain(bloom, tube)));
+        EffectChain opened = Opened(Saved(EffectSamples.Chain(bloom, digits)));
 
-        Assert.Equal(bloom.Tint.Xyz.Triplet.ToArray(), Assert.Single(opened.Effects.OfType<Effect<Bloom>>()).State.Tint.Xyz.Triplet.ToArray(),
+        Assert.Equal(bloom.Glare.Tint.Xyz.Triplet.ToArray(), Assert.Single(opened.Effects.OfType<Effect<GlareScene>>()).State.Glare.Tint.Xyz.Triplet.ToArray(),
             static (expected, actual) => double.Abs(expected - actual) < 1e-9d);
-        Assert.Equal(tube, Assert.Single(opened.Effects.OfType<Effect<ScreenDisplay>>()).State);
+        PlayedVideo read = Assert.Single(opened.Effects.OfType<Effect<PlayedVideo>>()).State;
+        Assert.Equal(8, Openings(read).Count);
+        Assert.Equal(Openings(digits), Openings(read));
+
+        static Seq<(float Right, float Down, float Corner)> Openings(PlayedVideo video)
+            => video.Display.ToSeq().Bind(static display => display.Screen.Layout.Apertures).Map(static hole => (hole.CenterRight, hole.CenterDown, hole.Corner)).Strict();
     }
 
     // --- [EDITING]

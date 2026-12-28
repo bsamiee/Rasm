@@ -23,7 +23,7 @@ public sealed class TypesettingTests(RasterFixture raster) {
     [Fact]
     public async Task ConcurrentPasswordFieldsPaintOneBarForEachUserPerceivedCharacter() {
         ElementStyle mask = RasterFixture.Styled(ViewStyle.Unpainted with {
-            Face = new TextFace {
+            TextStyle = new TextStyle {
                 Replacement = '|',
                 LetterSpacing = 4f,
             },
@@ -52,7 +52,7 @@ public sealed class TypesettingTests(RasterFixture raster) {
         HostAppearance host = raster.Host with { Format = new QuantityFormat(turkish) };
         Theme declared = Theme.Of(host);
         SolvedTheme theme = (declared with {
-            TypeScale = declared.TypeScale.Styled(TypeRole.Body, static style => style with { Face = style.Face with { Case = TextCase.Upper } }),
+            TypeScale = declared.TypeScale.Styled(TypeRole.Body, static style => style with { TextStyle = style.TextStyle with { Case = TextCase.Upper } }),
         }).Solved(host).ThrowIfFail();
         View.Text input = new(["i"]) { Role = Some(TypeRole.Body), VerticalAlignment = Fraction.Half };
         SolvedTheme plain = declared.Solved(host).ThrowIfFail();

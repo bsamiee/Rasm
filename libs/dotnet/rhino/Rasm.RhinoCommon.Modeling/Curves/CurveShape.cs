@@ -86,18 +86,14 @@ public readonly union CurveShape(
         Option<Seq<CircularArc>> Struck(Curve piece)
             => piece is PolyCurve whole
                 ? toSeq(Enumerable.Range(0, whole.SegmentCount)).Traverse(at => Optional(whole.SegmentCurve(at)).Bind(Struck)).As().Map(static parts => parts.Flatten().Strict())
-                : piece.IsLinear(tolerances.Absolute) ? Some(Seq(Flat(piece.PointAtStart, piece.PointAtEnd)))
-                : piece.TryGetPolyline(out Polyline sides) ? Some(toSeq(sides.GetSegments()).Map(static side => Flat(side.From, side.To)).Strict())
+                : piece.IsLinear(tolerances.Absolute) ? Some(Seq(Between(piece.PointAtStart, piece.PointAtEnd)))
+                : piece.TryGetPolyline(out Polyline sides) ? Some(toSeq(sides.GetSegments()).Map(static side => Between(side.From, side.To)).Strict())
                 : piece.TryGetArc(Plane.WorldXY, out Arc arc, tolerances.Absolute) && piece.PointAt(piece.Domain.Mid) is var middle
                     ? Some(Seq(new CircularArc(arc.Center.ToComplex(Plane.WorldXY), piece.PointAtStart.ToComplex(Plane.WorldXY),
                         double.CopySign(arc.Angle, Vector3d.CrossProduct(middle - piece.PointAtStart, piece.PointAtEnd - middle).Z))))
                     : None;
 
-        static CircularArc Flat(Point3d first, Point3d last) {
-            const double Reach = 1e7d;
-            (System.Numerics.Complex start, System.Numerics.Complex end) = (first.ToComplex(Plane.WorldXY), last.ToComplex(Plane.WorldXY));
-            return new(start + (end - start) * new System.Numerics.Complex(0.5d, -Reach), start, -2d * double.Atan(0.5d / Reach));
-        }
+        static CircularArc Between(Point3d first, Point3d last) => CircularArc.Between(first.ToComplex(Plane.WorldXY), last.ToComplex(Plane.WorldXY));
     }
 
     // --- [DRAWING]
@@ -127,7 +123,7 @@ public readonly union CurveShape(
             ParametricCurve.Trimmed { Curve: var whole, Reversed: var reversed } => Scopes.Acquired(Drawn(conditions, whole, place)).Bind(drawn =>
                 Scopes.Transfer(Calls.Of(() => drawn.Trim(curve.Domain.ToInterval())), piece =>
                     when(reversed, Calls.Accepted(piece.Reverse)).As().Map(_ => Spanned(piece, curve.Domain)))).Bracket(),
-            ParametricCurve.Harmonic or ParametricCurve.Trochoid or ParametricCurve.Superformula or ParametricCurve.Intrinsic or ParametricCurve.Function or ParametricCurve.Offset
+            ParametricCurve.Harmonic or ParametricCurve.Superformula or ParametricCurve.Intrinsic or ParametricCurve.Function or ParametricCurve.Offset
                 => CurveForm.Traced(conditions, t => place * curve.At(t).ToPoint3d(), curve.Joins).Map(static Curve (traced) => traced),
         };
 

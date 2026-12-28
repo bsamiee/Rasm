@@ -32,8 +32,9 @@ public sealed class LightingTests(Fixtures fixtures) {
             let conduit = new ViewConduit(doc) {
                 Views = [new ViewportTarget.Serial(view.RuntimeSerialNumber)],
                 Figures = Atom(Seq<Figure>(
-                    new Figure.Geometry(material, first, last),
-                    new Figure.Held(new DrawState { Lights = Seq<Light>() }, new Figure.Geometry(material, middle)))),
+                    new Figure.Geometry(material, first),
+                    new Figure.Held(new DrawState { Lights = Seq<Light>() }, new Figure.Geometry(material, middle)),
+                    new Figure.Geometry(material, last))),
             }
             from enabled in conduit.Enable(new Redraw.Silent())
             from rendered in IO.lift(() => {

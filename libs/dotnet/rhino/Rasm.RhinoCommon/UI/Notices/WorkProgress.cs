@@ -57,7 +57,7 @@ public static class WorkProgress {
 
         private Fin<Unit> Open(string label, long total) {
             Hide();
-            return RhinoDoc.FromRuntimeSerialNumber(_serial) is { IsClosing: false, IsHeadless: false }
+            return RhinoDoc.Live(_serial).Exists(static open => !open.IsHeadless)
                 ? StatusBar.ShowProgressMeter(_serial, 0, (int)long.Clamp(total, 1, int.MaxValue), LocalText.Of(label).Local, embedLabel: true, showPercentComplete: total > 0) switch {
                     1 => ignore(_owned = true),
                     -1 => unit,

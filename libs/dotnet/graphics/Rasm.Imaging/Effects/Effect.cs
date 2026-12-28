@@ -188,10 +188,13 @@ public abstract record EffectKind([property: Description("Name of the kind in a 
 }
 
 public sealed record EffectKind<T>(string Key, EffectStage Stage, EffectFamily Family, T State) : EffectKind(Key, Stage, Family) where T : class, IEffect<T> {
+    [Description("Looks that stand under this kind, where several kinds share a type")]
+    public Func<T, bool> Shows { get; init; } = static _ => true;
+
     public override Type StateType => typeof(T);
 
     public override Seq<(string Key, string Name, Effect Effect)> Looks
-        => T.Looks.Map<(string Key, string Name, Effect Effect)>(look => (look.Key, look.Name, Opened(FirstId, look.State) with {
+        => T.Looks.Filter(look => Shows(look.State)).Map<(string Key, string Name, Effect Effect)>(look => (look.Key, look.Name, Opened(FirstId, look.State) with {
             Exposure = (look.Exposure || Exposure).IfNone(0f),
             Blend = look.Blend,
             Where = look.Where.Layers.IsEmpty ? Where : look.Where,

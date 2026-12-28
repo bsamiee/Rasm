@@ -26,22 +26,19 @@ public sealed record EditStage<T>(Func<T, IO<T>> Copy, Func<T, T, bool> Unchange
     private IO<(T Value, TResult Result)> Staged<TResult>(T live, Seq<Step<T>> steps, int prefix, Func<T, IO<TResult>> edit)
         => IO.env.Bind(IO<(T Value, TResult Result)> (EnvIO scope) => (
             from staged in Copy(live).Scoped(Some(scope))
-            from versions in steps.Map(static (step, index) => (Step: step, Index: index)).Skip(prefix).FoldM(Seq(staged), (held, row) => {
-                T current = held[^1];
-                return OnTarget([current], IO.lift(() => row.Index > prefix && row.Step.Holds.Exists(holds => holds(current))
-                        ? IO.pure(current)
-                        : row.Step.Run(current)).Flatten().Scoped(Some(scope)))
-                    .Map(next => ReferenceEquals(current, next) ? held : held.Add(next))
-                    | @catch(error => Dropped(live, held) >> IO.fail<Seq<T>>(
-                        Error.Many(error.FoldM(leaf => Seq(leaf is Fault<RhinoReason> { Index.IsNone: true } fault ? fault with { Index = row.Index } : leaf)).As())));
-            })
-            let current = versions[^1]
+            from current in steps.Map(static (step, index) => (Step: step, Index: index)).Skip(prefix).FoldM(staged, (held, row) =>
+                OnTarget([held], IO.lift(() => row.Index > prefix && row.Step.Holds.Exists(holds => holds(held))
+                        ? IO.pure(held)
+                        : row.Step.Run(held)).Flatten().Scoped(Some(scope)))
+                    .Bind(next => Dropped(held, live, next).Map(_ => next))
+                    | @catch(error => Dropped(held, live) >> IO.fail<T>(
+                        Error.Many(error.FoldM(leaf => Seq(leaf is Fault<RhinoReason> { Index.IsNone: true } fault ? fault with { Index = row.Index } : leaf)).As()))))
             from result in OnTarget([live, current],
                     (from value in IO.pure(current).Bind(edit)
                      from written in !Unchanged(live, current) ? Commit(live, current) : IO.pure(live)
                      select (Value: written, Result: value)).Scoped(Some(scope)))
-                | @catch(error => Dropped(live, versions) >> IO.fail<(T Value, TResult Result)>(error))
-            from dropped in Dropped(live, versions.Filter(version => !ReferenceEquals(version, result.Value)))
+                | @catch(error => Dropped(current, live) >> IO.fail<(T Value, TResult Result)>(error))
+            from dropped in Dropped(current, live, result.Value)
             select result).Uninterrupted);
 
     private static IO<TOut> OnTarget<TOut>(Seq<T> targets, IO<TOut> work)
@@ -50,7 +47,7 @@ public sealed record EditStage<T>(Func<T, IO<T>> Copy, Func<T, T, bool> Unchange
             var geometry => Calls.OnGeometry(geometry, work),
         };
 
-    private static IO<Unit> Dropped(T live, Seq<T> versions) => IO.lift(() => Calls.Disposed(versions.Filter(version => !ReferenceEquals(version, live))));
+    private static IO<Unit> Dropped(T held, params Seq<T> kept) => IO.lift(() => Calls.Disposed(Seq(held).Filter(version => !kept.Exists(other => ReferenceEquals(version, other)))));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

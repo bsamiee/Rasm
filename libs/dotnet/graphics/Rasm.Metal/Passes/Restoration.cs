@@ -28,13 +28,9 @@ internal static class Restoration {
         };
 
     private static IO<Unit> Smoothed(CommandScope scope, Finishing.Antialiasing edges, MPSImage destination)
-        => from extent in IO.lift(destination.Dimensions)
-           from picture in scope.Image(edges.Picture)
-           from kept in edges.Protection.Traverse(scope.Image).As()
-           from smoothed in scope.Record(nameof(Planners.imaging_antialiasing_plan), _ => new Antialias {
-               light = new Light_weights { rgb = edges.Luminance }, threshold = edges.Threshold, search = (uint)edges.Search, encoded = edges.Encoded.Flag,
-           }, extent, ((uint)imaging_antialiasing_role.smooth, destination), [((uint)imaging_antialiasing_role.picture, Some(picture)), ((uint)imaging_antialiasing_role.kept, kept)])
-           select smoothed;
+        => scope.Record(nameof(Planners.imaging_antialiasing_plan), _ => new Antialias {
+            light = new Light_weights { rgb = edges.Luminance }, threshold = edges.Threshold, search = (uint)edges.Search, encoded = edges.Encoded.Flag,
+        }, (imaging_antialiasing_role.smooth, destination), [(imaging_antialiasing_role.picture, edges.Picture), (imaging_antialiasing_role.kept, edges.Protection)]);
 
     private static Gain_encode Gains(GainMap map, Vector3 luminance = default) {
         Vector3 Lanes(Vector3 values) => map.PerChannel ? values : new Vector3(values.X);

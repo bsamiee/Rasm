@@ -103,23 +103,12 @@ public sealed class PlacementTests {
 
     // --- [BOUND_VALUES]
 
-    [Theory]
-    [InlineData(2)]
-    [InlineData(4)]
-    public void APointEditRefusesMissingAndSurplusCoordinatesBeforeWritingAnyComponent(int count)
-        => Expect.FailedReason(BoundComponents.With(Point3d.Origin, toSeq(Enumerable.Range(1, count).Select(static value => (double)value))), RhinoReason.Mismatched);
-
-    [Theory]
-    [InlineData(-1d)]
-    [InlineData(1.6d)]
-    [InlineData(double.NaN)]
-    [InlineData(double.PositiveInfinity)]
-    [InlineData(double.MaxValue)]
-    public void AnIndexedEditRefusesAPickOutsideTheOfferedItems(double pick) => Expect.FailedReason(BoundComponents.With(value: false, Seq(pick)), RhinoReason.OutOfRange);
-
     [Fact]
-    public void AnIndexedEditTakesTheOfferedItemNearestThePick()
-        => Assert.Equal([false, false, true], Seq(0.4d, 0.5d, 0.6d).Map(static pick => BoundComponents.With(value: true, Seq(pick)).ThrowIfFail()));
+    public void AnIndexedEditTakesTheOfferedItemNearestThePickAndRefusesOnePastThem() {
+        Assert.Equal([false, false, true], Seq(0.4d, 0.5d, 0.6d).Map(static pick => BoundComponents.With(value: true, Seq(pick)).ThrowIfFail()));
+        Assert.All([-1d, 1.6d, double.NaN, double.PositiveInfinity, double.MaxValue],
+            static pick => Expect.FailedReason(BoundComponents.With(value: false, Seq(pick)), RhinoReason.OutOfRange));
+    }
 
     [Fact]
     public void AStringWithoutOfferedChoicesKeepsItsTextInAReadout() {

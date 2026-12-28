@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using Rasm.RhinoCommon.Documents.Events;
 using Rhino;
 using Rhino.Runtime.InProcess;
 using RhinoInside;
@@ -136,7 +137,7 @@ internal static partial class RhinoPlatform {
 
     internal static partial void Close(uint serial) {
         uint? active = RhinoDoc.ActiveDoc?.RuntimeSerialNumber;
-        _ = Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Filter(static current => !current.IsClosing).Iter(Replace);
+        _ = RhinoDoc.Live(serial).Iter(Replace);
 
         void Replace(RhinoDoc current) {
             _ = guard<Error>(active == serial, () => Error.New(new InvalidOperationException(
@@ -149,8 +150,7 @@ internal static partial class RhinoPlatform {
                 _ = guard<Error>(RhinoDoc.FromRuntimeSerialNumber(serial) is null, () => Error.New(new InvalidOperationException(
                     $"Rhino did not close the replaced viewed document {serial}."))).ToFin().ThrowIfFail();
             } catch {
-                _ = Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Filter(remaining => modified && !remaining.IsClosing)
-                    .Iter(static remaining => remaining.Modified = true);
+                _ = RhinoDoc.Live(serial).Filter(_ => modified).Iter(static remaining => remaining.Modified = true);
                 throw;
             }
         }

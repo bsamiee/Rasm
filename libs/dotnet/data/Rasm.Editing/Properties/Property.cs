@@ -19,6 +19,8 @@ public abstract record Property<TState>(Key Key, string Name) where TState : not
 
     public abstract StateShape Shape { get; }
 
+    public abstract bool Settable { get; }
+
     public abstract Seq<TState> Across(TState state, int count);
 
     public abstract Bound In(Snapshot<TState> state, bool primary = false);
@@ -78,6 +80,8 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
     public Property(Key key, string name, Func<TState, Option<T>> read) : base(key, name) => Read = read;
 
     public override StateShape Shape => ResolvedShape.IfNone(StateShape.Of<T>);
+
+    public override bool Settable => Write.IsSome;
 
     public override Bound<T> In(Snapshot<TState> state, bool primary = false) {
         Option<TState> first = state.Targets.Head;

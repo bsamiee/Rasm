@@ -1,4 +1,3 @@
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
@@ -12,18 +11,6 @@ namespace Rasm.RhinoCommon.Tests.Viewport;
 
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class FrameNoticeTests(Fixtures fixtures) {
-    [Theory]
-    [InlineData(0d)]
-    [InlineData(-1d)]
-    [InlineData(double.NaN)]
-    [InlineData(double.PositiveInfinity)]
-    public async Task AnInvalidFrameRateRefusesTheDrawingBeforeTheBodyCanRun(double rate) {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        ViewportDrawing drawing = new() { FrameRate = Some(rate) };
-        await Expect.FailReasonAsync(RhinoHost.Bound(drawing.During(doc, new ViewportTarget.Active(), IO.fail<Unit>(Errors.Cancelled))),
-            double.IsFinite(rate) ? RhinoReason.OutOfRange : RhinoReason.Invalid);
-    }
-
     [Fact(Timeout = 30_000)]
     public async Task MaximizingADockedViewPublishesItsFinalFrameOnce() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);

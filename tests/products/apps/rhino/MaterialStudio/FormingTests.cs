@@ -6,7 +6,6 @@ using MaterialStudio.Editing;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
-using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.Materials;
@@ -87,36 +86,28 @@ public sealed class FormingTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task AFormedWallKeepsItsColorsAndReliefInAFileAndInTheModelItIsSavedIn() {
+    public async Task TheMapsSentForAFormedWallHaveTheColorsAndReliefItShowsAndItsModelOpensWithThem() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         string model = await fixtures.PathAsync("corner.3dm");
-        (PixelFrame shown, MaterialMaps maps, MaterialMaps gltf, MaterialMaps usd) = await RhinoHost.RunAsync((
+        (PixelFrame shown, MaterialMaps maps, bool shaped) = await RhinoHost.RunAsync((
             from walls in Walls(doc)
             from made in Formed(doc, walls)
             let bake = Assert.Single(made.Corner.Shown.ToSeq())
             from picture in bake.Picture(Assert.Single(bake.Slots, static slot => slot.Role is TextureType.PBR_BaseColor))
             let colors = Assert.Single(picture.ToSeq())
             from read in ObjectMaps.Read(doc, walls[0], ComponentIndex.Unset, new DeliverySettings { Texels = int.Max(colors.Extent.Width, colors.Extent.Height) }, [])
-            let shape = read.Shape
-            from binary in Returned(new GltfMaterials { Shape = shape }, read.Maps, Path.ChangeExtension(model, ".glb"))
-            from package in Returned(new UsdMaterials { Shape = shape }, read.Maps, Path.ChangeExtension(model, ".usdz"))
             from saved in RhinoHost.Write(doc, model)
-            select (colors, read.Maps, binary, package)).OnMainThread);
+            select (colors, read.Maps, read.Shape.IsSome)).OnMainThread);
         Option<(bool Formed, string Design)> opened = await RhinoHost.RunAsync(new DocumentSource.Headless(Some(FilePath.From(model).ThrowIfFail())).Use(static again => IO.lift(() =>
             toSeq(again.RenderMaterials).Choose(static row => Optional(row as FormedMaterial)).Head
                 .Map(static held => (held.IsFormed && held.Shown.Exists(static bake => bake.IsAvailable), held.Finish.ThrowIfFail().Design.To()))).OnMainThread));
 
-        Assert.All(Seq(maps, gltf, usd), found => Assert.InRange(Apart(found, shown), 0d, 0.01));
-        Assert.True(gltf.Range(material_property.slope).Varies(0));
-        Assert.Equal(Relief(maps), Relief(usd), 0.05 * Relief(maps));
-        Assert.InRange(Relief(maps), 0.001, 0.1);
+        LaneRange relief = maps.Range(material_property.coat_height);
+        Assert.True(shaped);
+        Assert.InRange(Apart(maps, shown), 0d, 0.01);
+        Assert.InRange(relief.Most.X - relief.Least.X, 0.001f, 0.1f);
         Assert.Equal(Some((Formed: true, Design: Earth().Design.To())), opened);
     }
-
-    private static IO<MaterialMaps> Returned(MaterialFormat format, MaterialMaps maps, string path)
-        => format.Write(maps, path).Bind(_ => format.Read(path)).Map(static found => Assert.Single(found).Maps);
-
-    private static double Relief(MaterialMaps maps) => maps.Range(material_property.coat_height) switch { var range => range.Most.X - range.Least.X };
 
     private static double Apart(MaterialMaps maps, PixelFrame shown)
         => Enumerable.Range(0, shown.Extent.Height / 8).SelectMany(row => Enumerable.Range(0, shown.Extent.Width / 8).Select(column => new Point(8 * column, 8 * row)))

@@ -1,10 +1,8 @@
 using System.ComponentModel;
 using System.Drawing;
-using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.Imaging;
-using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
@@ -25,14 +23,14 @@ namespace Rasm.Metal.Pipelines;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum ShaderFunction {
-    ColorProgram, ColorProgramFragment, CornerColors, DepthMeters, Distance, EffectPrismDelays,
+    ColorProgram, ColorProgramFragment, CornerColors, DepthMeters, Distance, EffectFlameDrawn, EffectPrismDelays,
     EffectPrismPicture, EffectPopulationLayer, EffectPopulationLayerVaried, EffectStarField, EffectStarFieldVaried, EffectTransitionContainer, EffectTransitionCurtain, EffectTransitionFlat, EffectTransitionGenie, EffectTransitionMelt,
     EffectTransitionMorph, EffectTransitionPage, EffectTransitionPanels, GamutCheck, ImagingColorMoves,
     ImagingCubicUpsample, ImagingDeband, ImagingDefectsFound, ImagingDepthVeil, ImagingDigest, ImagingEdgeMatte,
     ImagingExtremum, ImagingExtremumRuns, ImagingFilmDamage, ImagingFilmExposure, ImagingFilmGate,
     ImagingFlickerRemoved, ImagingFringesRemoved,
     ImagingGamutFit, ImagingLightLeak, ImagingNoiseDeviations,
-    ImagingNoiseFiltered, ImagingNoiseHalved, ImagingNoiseMeasurement, ImagingNoiseMerged, ImagingNoiseRestored, ImagingNoiseStabilized, ImagingOutlineClaim,
+    ImagingNoiseFiltered, ImagingNoiseHalved, ImagingNoiseMeasurement, ImagingNoiseMerged, ImagingNoiseRestored, ImagingNoiseStabilized,
     ImagingOverlaid, ImagingPeakKey, ImagingPictureGrain, ImagingReferencePicture, ImagingRepairDifferences, ImagingRepaired, ImagingResidualRestored,
     ImagingScopeCells, ImagingScopeTallies, ImagingSelectiveGrade, ImagingSharpen, ImagingSpreadJoined, ImagingSpreadReduced,
     ImagingTransfer, NegativeDesaturation, Opaque, PbrNeutral, PixelConversion, PopulationRelax, Premultiply,
@@ -100,73 +98,6 @@ public static partial class ShaderTypes {
 
     public static Lens_glass Parameters(this LensGlass glass) => glass.Parameters(new HashSeed(glass.Seed, 0u, 0u).Parameters());
 
-    public static Fin<metal_noise_source_parameters> Parameters(this NoiseSource source, double time, float fourthCoordinate = 0f) {
-        metal_noise_source_parameters basis = source.Basis.Parameters();
-        bool wave = basis.basis is metal_noise_basis_code.wave;
-        bool rings = wave && basis.wave.type is metal_wave_type_code.rings;
-        bool bands = wave && !rings && basis.distortion is 0f;
-        bool usesY = rings || (basis.dimensions > 1 && !bands);
-        float scaleX = source.ScaleX;
-        float scaleY = usesY ? (float)source.ScaleY : 1f;
-        float driftX = bands ? Turns(source.DriftX, time, scaleX) : (float)(source.DriftX * time);
-        float driftY = usesY ? (float)(source.DriftY * time) : 0f;
-        float evolution = wave ? Turns(source.Evolution, time, 1d) : basis.dimensions > 2 ? (float)(source.Evolution * time) : 0f;
-        return Fault.Unless(
-                double.IsFinite(time) && float.IsNormal(scaleX) && float.IsNormal(scaleY)
-                && float.IsFinite(source.DriftX) && float.IsFinite(source.DriftY) && float.IsFinite(source.Evolution)
-                && float.IsFinite(driftX) && float.IsFinite(driftY) && float.IsFinite(evolution)
-                && source.Stages is >= 0 and <= (int)metal_noise_limit.stages
-                && (fourthCoordinate is 0f || (basis.dimensions == NoiseDimensions.Four.Key && float.IsFinite(fourthCoordinate))),
-                ImagingReason.Range, (time, scaleX, scaleY, source.DriftX, source.DriftY, source.Evolution, fourthCoordinate))
-            .Map(_ => basis with { scale_x = scaleX, scale_y = scaleY, drift_x = driftX, drift_y = driftY, evolution = evolution, stages = (uint)source.Stages });
-
-        static float Turns(float rate, double elapsed, double period) {
-            double travel = rate * elapsed;
-            double residual = double.FusedMultiplyAdd(rate, elapsed, -travel);
-            double wrapped = (travel % period + residual % period) % period;
-            return (float)(wrapped / period);
-        }
-    }
-
-    internal static metal_noise_source_parameters Parameters(this NoiseSource source) => source.Parameters(time: 0d).ThrowIfFail();
-
-    [Description("The noise as a field, its scales counted in a width and its drift and change moving with the time of the graph")]
-    internal static field_noise Field(this NoiseSource source, float width, HashSeed seed) {
-        metal_noise_source_parameters basis = source.Basis.Parameters();
-        return new() {
-            wavelength = width * new Vector3(source.ScaleX, source.ScaleY, basis.dimensions > 2 ? (float)source.ScaleX : 0f), drift = width * new Vector3(source.DriftX, source.DriftY, 0f),
-            evolution = float.Abs(source.Evolution), seed = XxHash32.HashToUInt32(MemoryMarshal.AsBytes<HashSeed>([seed])), distortion = basis.distortion, stages = (uint)source.Stages,
-            basis = basis.basis, octaves = basis.octaves, perlin = basis.perlin, voronoi = basis.voronoi, gabor = basis.gabor, impulses = 4u, magic = basis.magic, wave = basis.wave, shard = basis.shard,
-        };
-    }
-
-    public static metal_noise_source_parameters Parameters(this NoiseBasis basis) {
-        return basis switch {
-            NoiseBasis.Perlin(var noise) => Source(metal_noise_basis_code.perlin, noise.Dimensions, noise.Octaves.Parameters(), noise.Distortion) with {
-                perlin = new() { fractal = noise.Fractal.Code, offset = noise.Offset, gain = noise.Gain },
-            },
-            NoiseBasis.Voronoi(var noise) => Source(metal_noise_basis_code.voronoi, noise.Dimensions, noise.Octaves.Parameters()) with {
-                voronoi = new() { feature = noise.Feature.Code, exponent = noise.Exponent, randomness = noise.Randomness, smoothness = noise.Smoothness },
-            },
-            NoiseBasis.Gabor(var noise) => Source(metal_noise_basis_code.gabor, noise.Dimensions) with {
-                gabor = new() { frequency = noise.Frequency, anisotropy = noise.Anisotropy, orientation = (float)double.Ieee754Remainder(noise.Orientation.Radians, double.Tau) },
-            },
-            NoiseBasis.Magic(var noise) => Source(metal_noise_basis_code.magic, NoiseDimensions.Three, distortion: noise.Distortion) with {
-                magic = new() { depth = (uint)noise.Depth },
-            },
-            NoiseBasis.Wave(var noise) => Source(metal_noise_basis_code.wave, noise.Dimensions, noise.Octaves.Parameters(), noise.Distortion) with {
-                wave = new() { type = noise.WaveType.Code, profile = noise.Profile.Code, phase = (float)noise.Phase.Radians, detail_scale = noise.DetailScale },
-            },
-            NoiseBasis.Shard(var noise) => Source(metal_noise_basis_code.shard, noise.Dimensions, noise.Octaves.Parameters(), noise.Distortion) with {
-                shard = new() { sharpness = noise.Sharpness, count = (uint)noise.Count },
-            },
-            NoiseBasis.White(var dimensions) => Source(metal_noise_basis_code.white, dimensions),
-        };
-
-        static metal_noise_source_parameters Source(metal_noise_basis_code code, NoiseDimensions dimensions, metal_octaves_parameters octaves = default, float distortion = 0f)
-            => new() { basis = code, dimensions = dimensions.Key, octaves = octaves, distortion = distortion, scale_x = 1f, scale_y = 1f };
-    }
-
     extension(GamutCompression compression) {
         internal Vector3 Scale {
             get {
@@ -204,9 +135,6 @@ public static partial class ShaderTypes {
                 header with { kind = shading_camera_projection.panini, panini = new Vector2(shape.Distance, shape.Compression) }, (float)shape.Field.Radians, shape.Extent.Width),
         };
 
-    internal static metal_varying_parameters Parameters(this VaryingNumber number, Func<Picture, metal_table_texture> bind)
-        => new() { coverage = number.Coverage.Map(bind).IfNone(default(metal_table_texture)), value = number.Value, least = number.Least };
-
     public static shading_camera_pose Parameters(this Camera camera) => new() { view_to_world = camera.ViewToWorld, lens = camera.Lens.Parameters() };
 
     internal static shading_camera_depth Metered { get; } = new() { scale = 1f, empty = float.PositiveInfinity };
@@ -232,9 +160,6 @@ public static partial class ShaderTypes {
     internal static partial viewport_tone Code(this SurfaceTone value);
 
     public static partial metal_seed_parameters Parameters(this HashSeed source);
-
-    [MapNestedProperties(nameof(Octaves.Slope))]
-    public static partial metal_octaves_parameters Parameters(this Octaves source);
 
     private static shading_camera_distortion Parameters(this LensDistortion lens)
         => new() { k1 = (float)lens.K1, k2 = (float)lens.K2, p1 = (float)lens.P1, p2 = (float)lens.P2, k3 = (float)lens.K3 };
@@ -339,22 +264,9 @@ public static partial class ShaderTypes {
 
     internal static Shape_layer Parameters(this ShapeStyle source, Matrix3x2 frame, HashSeed seed, float band)
         => new() {
-            frame = frame, gate = source.EdgeNoise.Parameters(), seed = seed.Parameters(), band = band, outline_offset = source.OutlineOffset.Share, outline_width = source.OutlineWidth.Share,
-            roughness = source.Roughness.Share, roughness_frequency = source.RoughnessFrequency, inverted = source.Inverted.Flag,
+            frame = frame, edge = source.EdgeNoise.At(0d, seed), band = band, outline_offset = source.OutlineOffset.Share, outline_width = source.OutlineWidth.Share,
+            roughness = source.Roughness.Share, inverted = source.Inverted.Flag,
         };
-
-    internal static imaging_reference_lighting Parameters(this ReferenceLighting source)
-        => new() {
-            tint = source.Tint.Parameters(), level = source.Level, gradient = source.Gradient, vignette = source.Vignette,
-            rim = source.Rim.Map(static rim => new imaging_rim { amount = rim.Amount, radius = rim.Radius, falloff = rim.Falloff, gel = rim.Gel.Parameters() }).IfNone(default(imaging_rim)),
-            blinds = source.Blinds.Map(static blinds => new imaging_blinds { slats = blinds.Slats, shade = blinds.Shade }).IfNone(default(imaging_blinds)),
-            dapples = source.Dapples.Map(static dapples => new imaging_dapples {
-                count = UnsignedCount(dapples.Count), seed = dapples.Seed, sharpness = dapples.Sharpness, sharpness_spread = dapples.SharpnessSpread,
-                intensity = dapples.Intensity, intensity_spread = dapples.IntensitySpread,
-            }).IfNone(default(imaging_dapples)),
-        };
-
-    private static imaging_gel Parameters(this Gel source) => new() { color = source.Color };
 
     [UserMapping]
     private static float Narrow(double value) => (float)value;

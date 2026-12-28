@@ -11,6 +11,7 @@ using System.Text.Json.Serialization;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Shading;
+using Rasm.Materials.Maps;
 using Wacton.Unicolour;
 
 namespace Rasm.Materials;
@@ -85,6 +86,51 @@ public closed record MaterialParameter {
         private static Unit Converted<TFrom, TTo>(ReadOnlySpan<TFrom> from, Span<TTo> to) where TFrom : unmanaged, INumberBase<TFrom> where TTo : unmanaged, INumberBase<TTo> {
             TensorPrimitives.ConvertTruncating(from, to);
             return unit;
+        }
+
+        internal bool Whole => Scalar is not parameter_scalar.float32;
+
+        [Description("""
+            The values a part of the usual range away, every one of them to the side with more room, and the times such a move goes into the range.
+            A count, a choice and a draw take the next value. None where the control has no other
+            """)]
+        internal Option<(Seq<Seq<double>> Values, double Times)> Moved(Seq<Seq<double>> held, double part) {
+            Option<(Seq<Seq<double>> Values, double Times)> moved = this switch {
+                Word => None,
+                Choice { Cases: var cases, Flags: var flags } => Some((Each(value => Next(cases, flags, (long)value)), 1d)),
+                Entry or Surface or Field or Number { Seed: true } => Some((Each(static value => value > 0d ? value - 1d : value + 1d), 1d)),
+                Color color when held.ForAll(static lanes => lanes.Count >= 3) => Some((Lit(color), 1d / part)),
+                Color or Number => Some((Shifted(), Whole ? 1d : 1d / part)),
+            };
+            return moved.Filter(found => found.Values != held);
+
+            Seq<Seq<double>> Each(Func<double, double> next) => held.Map(lanes => lanes.Map(next).Strict()).Strict();
+
+            double Within(double value) => double.Clamp(value, Least.IfNone(double.NegativeInfinity), Most.IfNone(double.PositiveInfinity));
+
+            Seq<Seq<double>> Shifted() {
+                (double low, double high) = (Low.IfNone(double.NegativeInfinity), High.IfNone(double.PositiveInfinity));
+                Seq<double> steps = held[0].Map((_, lane) => {
+                    double mean = held.Average(lanes => lanes[lane]);
+                    double range = double.IsFinite(high - low) ? high - low : double.Max(1d, double.Abs(mean));
+                    return (Whole ? 1d : part * range) * (mean > (low + high) / 2d ? -1d : 1d);
+                }).Strict();
+                return held.Map(lanes => lanes.Zip(steps, (value, step) => Within(value + step)).Strict()).Strict();
+            }
+
+            Seq<Seq<double>> Lit(Color color) {
+                Seq<Unicolour> tones = held.Map(static lanes => Color.From(toArray(lanes))).Strict();
+                double step = tones.Average(static tone => tone.Oklab.L) > 0.5d ? -part : part;
+                return tones.Map(tone => toSeq(color.To(new Unicolour(tone.Configuration, ColourSpace.Oklab, tone.Oklab.L + step, tone.Oklab.A, tone.Oklab.B, tone.Alpha.A)))
+                    .Map(Within).Strict()).Strict();
+            }
+
+            static double Next(Seq<MaterialCase> cases, bool several, long value) {
+                long first = cases.Head.Map(static held => held.Value).IfNone(value);
+                return several
+                    ? cases.Find(held => (value & held.Value) != held.Value).Map(held => value | held.Value).IfNone(value & ~first)
+                    : cases.Find(held => held.Value > value).Map(static held => held.Value).IfNone(first);
+            }
         }
     }
 
@@ -177,6 +223,12 @@ public closed record MaterialParameter {
     public Option<double> Most { get; init; }
     public Option<double> UsualLeast { get; init; }
     public Option<double> UsualMost { get; init; }
+
+    internal Option<double> Low => UsualLeast || Least;
+    internal Option<double> High => UsualMost || Most;
+
+    [Description("Holds entries, as a list or an array does")]
+    internal bool Repeats => this is Rows || Count.IsSome;
 }
 
 [Description("Where a member stands in a record, through the parts and entries that hold it")]
@@ -199,7 +251,14 @@ public sealed record MaterialPlace(MaterialParameter Parameter, int Offset) {
     [Description("What a person reads, as Joint width")]
     public string Title => Within.Map(held => $"{held.Label} {char.ToLowerInvariant(Label[0])}{Label[1..]}").IfNone(Label);
 
-    private string Label => Entry.Map(at => string.Create(CultureInfo.InvariantCulture, $"{Parameter.Title} {at + 1}")).IfNone(Parameter.Title);
+    [Description("As the title, without what holds it")]
+    internal string Label => Entry.Map(at => string.Create(CultureInfo.InvariantCulture, $"{Parameter.Title} {at + 1}")).IfNone(Parameter.Title);
+
+    [Description("Every part and entry that holds it, the nearest first")]
+    public Seq<MaterialPlace> Around => Within.Map(static held => held.Cons(held.Around)).IfNone([]);
+
+    [Description("The whole of a list or an array, and no entry of it")]
+    public bool IsList => Parameter.Repeats && Entry.IsNone;
 
     [Description("None where the member holds no number of its own")]
     public Option<Arr<double>> Read(ReadOnlySpan<byte> record)
@@ -398,6 +457,19 @@ public sealed record MaterialListing {
 
     public Option<MaterialRecord> Record(string name) => _records.TryGetValue(name, out MaterialRecord? found) ? Some(found) : None;
 
+    [Description("Every place inside a record in the order it states them, each part and array before what it holds. A list is one place, as a design says what it holds")]
+    public Seq<MaterialPlace> Places(MaterialRecord record) => Places(record, None, static (inner, _) => inner.Parameters, static place => place.Parameter.Count.IfNone(0));
+
+    internal Seq<MaterialPlace> Places(
+        MaterialRecord record, Option<MaterialPlace> within, Func<MaterialRecord, Option<MaterialPlace>, Seq<MaterialParameter>> members, Func<MaterialPlace, int> entries) {
+        return members(record, within).Bind(parameter => Member(record, within, parameter, None) switch {
+            { IsList: true } list => list.Cons(toSeq(Range(0, entries(list))).Bind(at => Held(Member(record, within, parameter, at)))),
+            var member => Held(member),
+        });
+
+        Seq<MaterialPlace> Held(MaterialPlace place) => place.Cons(Inside(place.Parameter).ToSeq().Bind(inner => Places(inner, place, members, entries)));
+    }
+
     [Description("Member of a size in bytes, at an offset from the start of the record")]
     public Option<MaterialPlace> Place(MaterialRecord record, int offset, int size) => Reached(record, None, offset, size);
 
@@ -428,7 +500,8 @@ public sealed record MaterialListing {
                .Match(Some: inner => Reached(inner, member, left, size), None: () => Some(member))
            select place;
 
-    private Option<MaterialRecord> Inside(MaterialParameter parameter)
+    [Description("Record of a part, or of the entries of a list")]
+    internal Option<MaterialRecord> Inside(MaterialParameter parameter)
         => parameter switch {
             MaterialParameter.Part part => Record(part.Record),
             MaterialParameter.Rows rows => Record(rows.Record),
@@ -436,18 +509,20 @@ public sealed record MaterialListing {
         };
 
     private static MaterialPlace Member(MaterialRecord record, Option<MaterialPlace> within, MaterialParameter parameter, Option<int> at) {
-        bool listed = parameter is MaterialParameter.Rows || parameter.Count.IsSome;
         int start = within.Filter(static held => held.Parameter is not MaterialParameter.Rows).Map(static held => held.Offset).IfNone(0);
-        int step = listed ? parameter.Stride : parameter is MaterialParameter.Valued valued ? valued.Scalar.Size : 0;
+        int step = parameter.Repeats ? parameter.Stride : parameter is MaterialParameter.Valued valued ? valued.Scalar.Size : 0;
         return new MaterialPlace(parameter, start + parameter.Offset + at.IfNone(0) * step) {
             Within = within,
-            Entry = at.Filter(_ => listed),
-            Lane = at.Filter(_ => !listed),
+            Entry = at.Filter(_ => parameter.Repeats),
+            Lane = at.Filter(_ => !parameter.Repeats),
             Subject = parameter.Subject || record.Subject || within.Bind(static held => held.Subject),
         };
     }
 
     // --- [PRESETS]
+
+    [Description("Presets of a record by its type, as every bond of material_bond")]
+    public Seq<MaterialPreset> Presets<TRecord>() where TRecord : unmanaged => Record(typeof(TRecord).Name).ToSeq().Bind(static record => record.Presets);
 
     private static readonly Func<(string Record, string Preset), (byte[] Bytes, Seq<byte[]> Rows)> s_presets = memoUnsafe<(string Record, string Preset), (byte[] Bytes, Seq<byte[]> Rows)>(
         static key => (from record in Current.Record(key.Record) from preset in record.Preset(key.Preset) select Current.Stored(record, preset))

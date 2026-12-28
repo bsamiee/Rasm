@@ -98,7 +98,7 @@ const CASES: Record.ReadonlyRecord<string, readonly [text: string, node: Record.
     'locked/Custom/Custom.csproj': [project(properties({ NuGetLockFilePath: '../locks/custom.json' })), { locks: ['locked/locks/custom.json'], inputs: expect.arrayContaining(['locked/locks/custom.json']) }],
     'stated/Plugin/Plugin.csproj': [
         `<Project Sdk="Microsoft.NET.Sdk">${properties({ TargetFrameworks: 'net10.0;net10.0-windows', EnableWindowsTargeting: 'true', TestHost: 'rhino' })}<ItemGroup><NxImplicitDependency Include="Host" /><NxTestPackage Include="Shell" /></ItemGroup><ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'"><NxEnvironmentInput Include="HOST_INSTALLER" /><NxTestPackage Include="Installer" /></ItemGroup></Project>`,
-        { testHost: 'rhino', projectType: 'library', environment: expect.arrayContaining(['HOST_INSTALLER']), testPackages: ['Installer', 'Shell'], implicit: [{ name: 'Host', linked: true, copied: true }], platforms: ['Linux', 'Windows', 'macOS'] },
+        { testHost: 'rhino', projectType: 'library', environment: expect.arrayContaining(['HOST_INSTALLER']), testPackages: ['Installer', 'Shell'], implicit: [{ name: 'Host', configuration: '', linked: true, copied: true }], platforms: ['Linux', 'Windows', 'macOS'] },
     ],
     'stated/App/App.csproj': [project(), { releases: null }],
     'stated/Rules/Rules.csproj': [project(), { releases: { shipped: 'stated/Rules/AnalyzerReleases.Shipped.md', unshipped: 'stated/Rules/AnalyzerReleases.Unshipped.md' } }],

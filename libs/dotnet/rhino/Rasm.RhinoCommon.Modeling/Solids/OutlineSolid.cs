@@ -59,8 +59,7 @@ public sealed record OutlineSolid(Plane Frame, Interval Through) : ISingleOperat
     private static Seq<int> Seams(Conditions conditions, ArcPolygon outline) {
         double smooth = conditions.Tolerances.Angle;
         return outline.Rings.Map(ring => ring.Map((side, at) => (Before: ring[(at + ring.Count - 1) % ring.Count], After: side, At: at))
-            .Find(corner => double.Abs((corner.After.Arc.Match(Some: static arc => arc.Tangent(0d), None: () => corner.After.To - corner.After.From)
-                / corner.Before.Arc.Match(Some: static arc => arc.Tangent(1d), None: () => corner.Before.To - corner.Before.From)).Phase) > smooth)
+            .Find(corner => double.Abs((corner.After.Tangent(0d) / corner.Before.Tangent(1d)).Phase) > smooth)
             .Map(static corner => corner.At).IfNone(0)).Strict();
     }
 
@@ -70,10 +69,10 @@ public sealed record OutlineSolid(Plane Frame, Interval Through) : ISingleOperat
         Transform place = Transform.PlaneToPlane(Plane.WorldXY, At(distance)) * Transform.Scale(Point3d.Origin, Scale);
         double least = conditions.Tolerances.Absolute / 100d;
         return outline.Rings.Zip(seams, (ring, seam) => Scopes.Transfer(CurveCombination.Appended((ring.Skip(seam) + ring.Take(seam)).Map(side => Calls.Of<Curve>(() => {
-            (Point3d from, Point3d to) = (side.From.Raised.ToPoint3d(), side.To.Raised.ToPoint3d());
-            return side.Arc.Filter(arc => arc.Length * double.Abs(arc.Sweep) * Scale / 8d > least).Match<Curve>(
-                Some: arc => new ArcCurve(new Arc(from, arc.Tangent(0d).Raised.ToDirection(), to), 0d, 1d),
-                None: () => new LineCurve(new Line(from, to), 0d, 1d));
+            (Point3d from, Point3d to) = (side.Start.Raised.ToPoint3d(), side.End.Raised.ToPoint3d());
+            return side.Sagitta * Scale > least
+                ? new ArcCurve(new Arc(from, side.Tangent(0d).Raised.ToDirection(), to), 0d, 1d)
+                : new LineCurve(new Line(from, to), 0d, 1d);
         }))), curve => Calls.Accepted(() => curve.Transform(place)).Map(_ => curve)));
     }
 }

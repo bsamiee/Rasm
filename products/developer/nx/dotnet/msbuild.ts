@@ -26,7 +26,7 @@ const Project = Schema.Struct({
     benchmarks: Schema.Array(Schema.Struct({ ...Struct.Record(['configuration', 'framework', 'platform', 'suite'], Schema.String), host: Schema.Boolean, arguments: Schema.Array(Schema.String) })),
     evaluated: BuildConfiguration,
     declared: Schema.Array(BuildConfiguration),
-    implicit: Schema.Array(Schema.Struct({ name: Schema.String, ...Struct.Record(['linked', 'copied'], Schema.Boolean) })),
+    implicit: Schema.Array(Schema.Struct({ ...Struct.Record(['name', 'configuration'], Schema.String), ...Struct.Record(['linked', 'copied'], Schema.Boolean) })),
     references: Schema.Array(Schema.Struct({ ...Struct.Record(['root', 'declared'], Schema.String), ...Struct.Record(['linked', 'copied', 'namedOutput'], Schema.Boolean) })),
     releases: Schema.NullOr(Schema.Struct({ shipped: Schema.String, unshipped: Schema.String })),
     lookups: Lookups,

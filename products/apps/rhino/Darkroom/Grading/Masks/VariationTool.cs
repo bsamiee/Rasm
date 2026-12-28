@@ -1,6 +1,6 @@
 using System.Globalization;
 using Darkroom.Pictures;
-using Darkroom.Queue.Planning;
+using Darkroom.Queue;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -173,9 +173,8 @@ internal static class VariationTool {
             static clouds => Some((float)clouds.Noise.ScaleX), static (clouds, width) => ShortSideLength.TryCreate(width, out ShortSideLength? next, out Fault<ImagingReason>? fault)
                 ? clouds.Noise.Rescaled(next).Map(noise => clouds with { Noise = noise }) : fault));
         Bound<float> softness = layer.Of(CoverageControls.Setting<CoverageSource.Clouds, float>(Wording.Write(LocalText.Culture, "Vary.Softness"), Scale.Percent,
-            static clouds => clouds.Noise.Basis is NoiseBasis.Perlin perlin ? Some(1f - perlin.Noise.Octaves.Roughness) : None,
-            static (clouds, share) => clouds.Noise.Basis is NoiseBasis.Perlin { Noise: var noise }
-                ? noise.WithRoughness(1f - share).Map(basis => clouds with { Noise = clouds.Noise with { Basis = new NoiseBasis.Perlin(basis) } }) : clouds));
+            static clouds => clouds.Noise.Basis is Perlin ? Some(1f - clouds.Noise.Octaves.Roughness) : None,
+            static (clouds, share) => clouds with { Noise = clouds.Noise with { Octaves = clouds.Noise.Octaves with { Roughness = 1f - share } } }));
         Plane plane = sheet.Plane with { Origin = sheet.PointAt(0.5d, 0.5d) };
         return Handles.Radius(size, plane, 12d, 104d)
             + softness.Value.Map(_ => (Widget)Handles.Along(softness, new LineCurve(sheet.PointAt(0.4d, 0.27d), sheet.PointAt(0.6d, 0.27d)))).IfNone(Widget.Empty);
