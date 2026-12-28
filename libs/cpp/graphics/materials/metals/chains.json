@@ -23,7 +23,7 @@
             "source": "One pad crossed at 90 degrees. The second strokes cover as much as they leave of the first, 42 percent each",
             "width": 0.2,
             "stages": [
-                { "stage": "material_metal_finish", "base": "crosshatch", "waves": ["sheet"], "name": "first" },
+                { "stage": "material_metal_finish", "base": "crosshatch", "waves": [{ "base": "sheet", "stretch": 1.0 }], "name": "first" },
                 { "stage": "material_metal_finish", "base": "crosshatch", "tool": { "grit": { "grooves": { "density": 0.18 } }, "lay": { "direction": -0.78539816 }, "removal": 0.0 }, "seed": 161, "name": "second" }
             ]
         },
@@ -31,7 +31,7 @@
             "synonyms": ["hand-rubbed cross hatch"],
             "width": 0.2,
             "stages": [
-                { "stage": "material_metal_finish", "base": "hand_rub", "waves": ["sheet"], "tool": { "lay": { "direction": 0.78539816, "turn": 0.2 }, "removal": 4e-6 }, "name": "first" },
+                { "stage": "material_metal_finish", "base": "hand_rub", "waves": [{ "base": "sheet", "stretch": 1.0 }], "tool": { "lay": { "direction": 0.78539816, "turn": 0.2 }, "removal": 4e-6 }, "name": "first" },
                 { "stage": "material_metal_finish", "base": "hand_rub", "tool": { "lay": { "direction": -0.78539816, "turn": 0.2 } }, "seed": 363, "name": "second" }
             ]
         },
