@@ -96,7 +96,7 @@ template <typename Place, typename Bent>
         const float4 material = !metal::is_null_texture(object) ? unpremultiply(object.read(pixel)) : row < tones.colors ? float4(colors[row]) : float4(1.0F);
         const float flare =
             tones.highlight > 0.0F ? tones.highlight * metal::powr(metal::saturate(metal::dot(surface.normal, safe_normalize(light + surface.eye))), metal::max(tones.shininess, 1.0F)) : 0.0F;
-        return shading::with_coverage(float4(metal::mix(tone.rgb, tone.rgb * material.rgb, tones.material) + flare, tone.a * material.a), surface.coverage);
+        return with_coverage(float4(metal::mix(tone.rgb, tone.rgb * material.rgb, tones.material) + flare, tone.a * material.a), surface.coverage);
     };
     const float2 place = surface.coverage > 0.0F ? float2(share(tones.across), share(tones.down)) : float2(NAN);
     output.write(present(place) ? colored(place) : float4(0.0F), pixel);

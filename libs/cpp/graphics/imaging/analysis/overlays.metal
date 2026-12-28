@@ -34,7 +34,7 @@ auto overlaid(const float4 color, const uint2 position, const uint2 extent, cons
     const auto hatched = [&] {
         const float2 wave(drawn.hatch_wave);
         const float place = metal::dot(point, wave) + drawn.hatch_phase - 0.5F * drawn.hatch_duty;
-        return shading::strip_coverage(place, metal::min(drawn.hatch_filter * metal::dot(metal::abs(wave), float2(1.0F)), longest_footprint), drawn.hatch_duty);
+        return strip_coverage(place, metal::min(drawn.hatch_filter * metal::dot(metal::abs(wave), float2(1.0F)), longest_footprint), drawn.hatch_duty);
     };
     const auto lined = [&](const float4 under) {
         const float nearest = metal::rint(safe_div(value - drawn.origin, drawn.spacing)) * drawn.spacing;

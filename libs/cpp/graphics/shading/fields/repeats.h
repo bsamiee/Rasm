@@ -278,10 +278,15 @@ MEANING("Times its first step is taken before the tile comes round, for lines on
     return int(shared_step(uint2(metal::abs(int2(steps[0].x, steps[1].x)))));
 }
 
+MEANING("Sides of a tile with each open one, 0, laid square to the other") static inline auto tile_sides(const metal::float2x2 sides) -> metal::float2x2 {
+    const bool2 held(metal::any(sides[0] != 0.0F), metal::any(sides[1] != 0.0F));
+    const float2 right = held.x ? sides[0] : held.y ? float2(sides[1].y, -sides[1].x) : float2(1.0F, 0.0F);
+    return {right, held.y ? sides[1] : float2(-right.y, right.x)};
+}
+
 static inline auto tile_axes(const metal::float2x2 sides) -> metal::float2x2 {
-    const auto beside = [](const float2 side) { return float2(-side.y, side.x); };
-    const float2 along = metal::any(sides[0] != 0.0F) ? sides[0] : metal::any(sides[1] != 0.0F) ? beside(sides[1]) : float2(1.0F, 0.0F);
-    return metal::float2x2(metal::normalize(along), metal::normalize(beside(along)));
+    const metal::float2x2 whole = tile_sides(sides);
+    return {metal::normalize(whole[0]), metal::normalize(whole[1])};
 }
 
 static inline auto tile_axes(const metal::float2x3 sides) -> metal::float3x3 {

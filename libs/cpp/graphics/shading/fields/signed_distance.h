@@ -142,16 +142,9 @@ struct Outline_place {
     float2 slope;
     float length;
 
-    auto period(const float wanted) const -> float { return Lattice_repeat::fitted(float2(length, 0.0F), float2(wanted)).pitch.x; }
-};
+    auto count(const float period) const -> float { return Lattice_repeat::fitted(float2(length, 0.0F), float2(period)).count.x; }
 
-struct Shape_identity {
-    uint key;
-    float share MEANING("Say it has where shapes meet, 1 alone") = 1.0F;
-
-    friend auto operator*(const float part, const Shape_identity a) -> Shape_identity { return {a.key, part * a.share}; }
-
-    friend auto operator+(const Shape_identity a, const Shape_identity b) -> Shape_identity { return b.share > a.share || (b.share == a.share && b.key > a.key) ? b : a; }
+    auto turns() const -> float3 { return float3(along, slope) / metal::max(length, FLT_MIN); }
 };
 
 template <typename Carried>
@@ -713,30 +706,7 @@ template <typename Number>
         const Number lead = below.distance - top.distance;
         return amount > 0.0F ? min(1.0F, max(0.0F, lead * (0.5F / amount) + 0.5F)) : Number(float(primal(lead) > 0.0F));
     };
-    switch (instruction.operation) {
-    case metal_distance_field_code_empty:
-    case metal_distance_field_code_ellipse:
-    case metal_distance_field_code_box:
-    case metal_distance_field_code_polygon:
-    case metal_distance_field_code_ring:
-    case metal_distance_field_code_cross:
-    case metal_distance_field_code_heart:
-    case metal_distance_field_code_triangle:
-    case metal_distance_field_code_capsule:
-    case metal_distance_field_code_picture:
-    case metal_distance_field_code_repeated:
-    case metal_distance_field_code_placed:
-    case metal_distance_field_code_inverted:
-    case metal_distance_field_code_banded:
-        return Number(1.0F);
-    case metal_distance_field_code_union:
-        return met();
-    case metal_distance_field_code_difference:
-    case metal_distance_field_code_intersection:
-        return Number(0.0F);
-    case metal_distance_field_code_morph:
-        return Number(amount);
-    }
+    return instruction.operation == metal_distance_field_code_union ? met() : Number(instruction.operation == metal_distance_field_code_morph ? amount : 0.0F);
 }
 
 template <typename Carried, typename Number>
@@ -769,9 +739,10 @@ struct Shape_stack<Number, metal::integer_sequence<ushort, Slot...>, Carried> {
         };
         const auto drawn = [&]() __attribute__((always_inline)) -> Shape_stack {
             const bool leaf = instruction.operation < metal_distance_field_code_placed;
-            const ushort drop = ushort(int(!leaf) + int(instruction.operation >= metal_distance_field_code_union));
+            const bool joins = instruction.operation >= metal_distance_field_code_union;
+            const ushort drop = ushort(int(!leaf) + int(joins));
             const Shape_sample<Number> top = shape_composed(instruction, x, y, samples[0], samples[1], pictures, open[0]);
-            const Carried brought = leaf ? own : carried_across(carried[1], carried[0], shape_share(instruction, samples[0], samples[1]));
+            const Carried brought = leaf ? own : joins ? carried_across(carried[1], carried[0], shape_share(instruction, samples[0], samples[1])) : carried[0];
             return {
                 {{(Slot == 0U                        ? top
                     : Slot + drop <= sizeof...(Slot) ? samples[Slot + drop - 1U]

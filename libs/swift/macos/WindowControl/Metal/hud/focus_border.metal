@@ -17,10 +17,10 @@ static inline auto border_level(const overlay_border_look look,
     const float side = 2.0F * metal::max(metal::min(box.half_size.x, box.half_size.y), pixel);
     const float2 inverse = 0.5F / metal::max(box.half_size, pixel);
     const Outline_place track = Rounded_rectangle{box.half_size, radii, 1.0F}.place(local, edge);
-    const float count = look.period > 0.0F ? metal::max(metal::rint(track.length / metal::max(look.period * thickness, pixel)), 1.0F) : 1.0F;
+    const float count = look.period > 0.0F ? track.count(metal::max(look.period * thickness, pixel)) : 1.0F;
     const float3 turn(metal::precise::atan2(local.y, local.x), float2(-local.y, local.x) / metal::max(metal::length_squared(local), FLT_MIN));
     const float3 sweep(metal::dot(local * inverse, float2(look.heading)), float2(look.heading) * inverse);
-    const metal::float4x3 places(turn / math_tau, float3(track.along, track.slope) / metal::max(track.length, pixel), sweep, float3(stroke.distance, stroke.slope) / thickness);
+    const metal::float4x3 places(turn / math_tau, track.turns(), sweep, float3(stroke.distance, stroke.slope) / thickness);
     const auto bent = [&] {
         const float rate = look.grain / side;
         const float4 noise = perlin_noise<float4>(local * rate + bearing(math_tau * phase), 0U);

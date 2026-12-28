@@ -93,14 +93,11 @@ static inline auto line_colors(const thread effect_layer_line& line, const float
     const float4 swept = metal::all(stated.zw > 0.0F) ? stated : region.rectangle;
     const float2 inverse = 1.0F / metal::max(swept.zw, pixel);
     const float2 local = point - region.rectangle.xy - 0.5F * region.rectangle.zw;
-    const float waves = wave.period > 0.0F ? around.place.length / around.place.period(metal::max(wave.period * line.width.y, pixel)) : wave.turns.y;
+    const float waves = wave.period > 0.0F ? around.place.count(metal::max(wave.period * line.width.y, pixel)) : wave.turns.y;
     const float3 turn(metal::precise::atan2(local.y, local.x), float2(-local.y, local.x) / metal::max(metal::length_squared(local), FLT_MIN));
     const float2 heading(wave.heading);
     const float3 sweep(metal::dot((point - swept.xy) * inverse - 0.5F, heading), heading * inverse);
-    const metal::float4x3 places(turn / math_tau,
-        float3(around.place.along, around.place.slope) / metal::max(around.place.length, FLT_MIN),
-        sweep,
-        float3(through, around.contour.slope) / metal::max(line.width.y, FLT_EPSILON));
+    const metal::float4x3 places(turn / math_tau, around.place.turns(), sweep, float3(through, around.contour.slope) / metal::max(line.width.y, FLT_EPSILON));
     const auto bent = [&] {
         const float rate = wave.grain / metal::max(metal::min(region.rectangle.z, region.rectangle.w), pixel);
         const float4 noise = perlin_noise<float4>(local * rate + bearing(math_tau * line.phase), 0U);
@@ -139,20 +136,6 @@ static inline auto line_crest(const effect_layer_wave wave, const float3 turns, 
     return line.width.x != line.width.y ? swollen() : line.width.y;
 }
 
-static inline auto line_dash(const thread effect_layer_line& line, const float3 turns, const Shape_contour middle, const float width, const float stroke, const float even, const float pixel)
-    -> float {
-    const float hold = line.wave.pulse.hold;
-    const float run = safe_div(1.0F, metal::length(turns.yz));
-    const float resolved = metal::saturate(metal::min(hold, 1.0F - hold) * run / pixel - 1.0F);
-    const auto ended = [&] {
-        const float2 extent = 0.5F * float2(hold * run, width);
-        const auto dash = rounded_box(extent, line.rounding * metal::min(extent.x, extent.y));
-        const auto shape = dash(Dual<2>(run * (turns.x - metal::rint(turns.x)), run * turns.yz), Dual<2>(middle.distance, middle.slope));
-        return metal::saturate(safe_div(Shape_contour{shape.distance.value, shape.distance.slope, shape.width}.area(float2(pixel)), stroke));
-    };
-    return resolved > 0.0F ? metal::mix(even, ended(), resolved) : even;
-}
-
 static inline auto tube_light(const float distance, const float width, const float band) -> float {
     const auto depth = [](const float2 across) {
         const float2 at = metal::clamp(across, -1.0F, 1.0F);
@@ -173,8 +156,8 @@ template <typename Ink>
         const Shape_contour middle{from_edge - 0.5F * line.side * width, around.contour.slope};
         const auto partial = [&] {
             const float2 extent = 0.5F * float2(line.part.y * around.place.length, width);
-            return shape_repeated(
-                rounded_box(extent, line.rounding * metal::min(extent.x, extent.y)), middle, around.place, around.place.length, (line.part.x + 0.5F * line.part.y) * around.place.length);
+            const float3 turns = around.place.turns() - float3(line.part.x + 0.5F * line.part.y, 0.0F, 0.0F);
+            return shape_repeated(rounded_box(extent, line.rounding * metal::min(extent.x, extent.y)), middle, turns, around.place.length);
         };
         const Shape_contour shape = line.part.y > 0.0F && line.part.y < 1.0F ? partial() : middle.outlined(width);
         const float stroke = shape.area(float2(pixel));
@@ -183,7 +166,8 @@ template <typename Ink>
         const float3 turns = line_turns(line, around, region, point, metal::clamp(middle.distance, -0.5F * width, 0.5F * width), pixel);
         const float3 even = line_crest(line.wave, turns, span);
         const bool rounded = line.rounding > 0.0F && line.wave.pulse.rise + line.wave.pulse.fall == 0.0F && line.wave.pulse.hold < 1.0F;
-        const float3 crest = rounded && stroke > 0.0F ? float3(line_dash(line, turns, middle, width, stroke, even.y, pixel)) : even;
+        const auto dashed = [&] { return metal::saturate(dashed_outline(middle, turns, width, line.wave.pulse.hold, line.rounding, pixel) / stroke); };
+        const float3 crest = rounded && stroke > 0.0F ? float3(dashed()) : even;
         const float3 level = line_level(line, region, point, crest, span);
         const float4 color = ink(level.y);
         const float3 paint = line.wave.split != 0.0F ? float3(ink(level.x).r, color.g, ink(level.z).b) : color.rgb;

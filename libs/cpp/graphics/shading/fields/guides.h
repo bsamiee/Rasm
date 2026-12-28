@@ -19,17 +19,11 @@ struct Strand_guide {
 
     auto repeats() const -> bool2 { return bool2(metal::any(tile[0] != 0.0F), metal::any(tile[1] != 0.0F)); }
 
-    auto sides() const -> metal::float2x2 {
-        const bool2 held = repeats();
-        const float2 right = held.x ? tile[0] : held.y ? float2(tile[1].y, -tile[1].x) : float2(1.0F, 0.0F);
-        return {right, held.y ? tile[1] : float2(-right.y, right.x)};
-    }
+    auto sides() const -> metal::float2x2 { return tile_sides(tile); }
 
     auto fitted(const metal::float2x2 steps) const -> Repeating_lattice {
-        const metal::float2x2 edges = sides();
-        const float2 lengths(metal::length(edges[0]), metal::length(edges[1]));
-        const metal::float2x2 frame(edges[0] / lengths.x, edges[1] / lengths.y);
-        const Repeating_lattice lattice = repeating(inverted(frame) * steps, {metal::select(float2(0.0F), lengths, repeats()), stretch});
+        const metal::float2x2 frame = tile_axes(tile);
+        const Repeating_lattice lattice = repeating(inverted(frame) * steps, {float2(metal::length(tile[0]), metal::length(tile[1])), stretch});
         return with<&Repeating_lattice::cell>(lattice, frame * lattice.cell);
     }
 
@@ -46,7 +40,13 @@ struct Strand_guide {
         const Dual<2> x = closed ? across * cospi(along * 2.0F) : along;
         const Dual<2> y = closed ? across * cospi(along * 2.0F - 0.5F) : across;
         const auto bend = [&](const int right, const int down) { return float3(x.curvature[right][down], y.curvature[right][down], 0.0F); };
-        return {float3(x.value, y.value, 0.0F), float3(x.slope.x, y.slope.x, 0.0F), float3(x.slope.y, y.slope.y, 0.0F), metal::float3x3(bend(0, 0), bend(0, 1), bend(1, 1)), closed ? metal::float2x3(0.0F) : metal::float2x3(float3(tile[0], 0.0F), float3(tile[1], 0.0F))};
+        return {
+            float3(x.value, y.value, 0.0F),
+            float3(x.slope.x, y.slope.x, 0.0F),
+            float3(x.slope.y, y.slope.y, 0.0F),
+            metal::float3x3(bend(0, 0), bend(0, 1), bend(1, 1)),
+            closed ? metal::float2x3(0.0F) : metal::float2x3(float3(tile[0], 0.0F), float3(tile[1], 0.0F))
+        };
     }
 
     auto footprint() const -> Dual_vector<2, 2> {
@@ -75,9 +75,8 @@ static inline auto straight_guide(const Surface_location at, const float angle, 
     return Strand_guide{plane_axis(at, axes[0]), plane_axis(at, axes[1]), false}.closing(period, axes);
 }
 
-MEANING("Guide whose pattern closes the tile, step holding the meters along and across it after which that pattern comes round, 0 where it never does")
-
-static inline auto straight_guide(const Surface_location at, const float angle, const float2 step, const Pattern_period period) -> Repeating_guide {
+MEANING("Guide whose pattern closes the tile, step holding the meters along and across it after which that pattern comes round, 0 where it never does") static inline auto straight_guide(
+    const Surface_location at, const float angle, const float2 step, const Pattern_period period) -> Repeating_guide {
     const bool beside = step.x <= 0.0F && step.y > 0.0F;
     const metal::float2x2 steps(float2(beside ? step.y : step.x, 0.0F), float2(0.0F, beside ? 0.0F : step.y));
     const Repeating_lattice tile = repeating(steps, period, beside ? angle + M_PI_2_F : angle);
@@ -87,17 +86,14 @@ static inline auto straight_guide(const Surface_location at, const float angle, 
     return {Strand_guide{plane_axis(at, taken[0]), plane_axis(at, taken[1]), false}.closing(period, taken), step / change, beside ? tile.columns() : tile.rows()};
 }
 
-MEANING("Place measured from the nearest of its copies one step apart, or from the one past it on each axis asked for. A step of 0 leaves it alone")
-
-static inline auto from_nearest(const Dual_vector<2, 2> offset, const float2 step, const float2 beyond = 0.0F) -> Dual_vector<2, 2> {
+MEANING("Place measured from the nearest of its copies one step apart, or from the one past it on each axis asked for. A step of 0 leaves it alone") static inline auto from_nearest(
+    const Dual_vector<2, 2> offset, const float2 step, const float2 beyond = 0.0F) -> Dual_vector<2, 2> {
     const float2 steps = safe_div(offset.value(), step);
     const float2 nearest = metal::rint(steps);
     return offset - (nearest + metal::copysign(beyond, steps - nearest)) * step;
 }
 
-MEANING("Folds the copies of a place around a point, up to two on each axis it repeats along")
-
-template <typename State, typename Visit>
+MEANING("Folds the copies of a place around a point, up to two on each axis it repeats along") template <typename State, typename Visit>
 [[gnu::always_inline]] static inline auto over_copies(const Dual_vector<2, 2> offset, const float2 step, const State start, const Visit visit) -> State {
     constexpr uint copies = 4U;
     return fold(Steps<copies>(), start, [&](const uint copy, const State held) {

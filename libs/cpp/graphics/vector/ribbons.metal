@@ -194,7 +194,7 @@ auto each_dash(const Dash_pattern pattern, const State start, const Step step) -
 auto dash_share(const Dash_pattern pattern, const float along, const float footprint, const float grown) -> float {
     return metal::saturate(each_dash(pattern, 0.0F, [&](const float2 dash, const float sum) {
         const float length = metal::min(dash.y - dash.x + 2.0F * grown, pattern.period);
-        return sum + shading::periodic_area((dash.x - grown) / pattern.period, length / pattern.period, along / pattern.period, footprint / pattern.period);
+        return sum + periodic_area((dash.x - grown) / pattern.period, length / pattern.period, along / pattern.period, footprint / pattern.period);
     }));
 }
 

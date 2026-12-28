@@ -133,7 +133,7 @@ struct Lattice_tile {
 
     [[gnu::always_inline]] auto lined(const float width) const -> float {
         const float3 present_share = metal::mix(float3(1.0F), float3(walled), metal::saturate(spans));
-        const auto open = [&](const int side) { return 1.0F - present_share[side] * shading::strip_coverage(phases[side], spans[side], width / pitches[side]); };
+        const auto open = [&](const int side) { return 1.0F - present_share[side] * strip_coverage(phases[side], spans[side], width / pitches[side]); };
         return 1.0F - open(0) * open(1) * open(2);
     }
 

@@ -133,5 +133,5 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     const float dash = dash_coverage(float2(in.arc_start, arc), pen.phase, arc_aa, pen.first, pen.second);
     const float grain = pencil_line ? metal::mix(1.0F, sample_sequence(uint2(pixel), 0U, branch(settings.seed, 1U))(0U).scalar(), settings.grain) : 1.0F;
     const float fade = hidden ? 1.0F - settings.fade * metal::smoothstep(0.0F, settings.fade_depth, depth_delta) : 1.0F;
-    return shading::with_coverage(pen.color, coverage * dash * grain * fade);
+    return with_coverage(pen.color, coverage * dash * grain * fade);
 }

@@ -78,8 +78,6 @@ static inline float shadow_deviation(const float feather) { return feather > 0.5
 #endif
 
 #ifdef __METAL_VERSION__
-namespace shading {
-
 template <typename T, typename Passed, typename Level>
 static inline auto periodic_mean(const T position, const float footprint, const T whole, const Passed passed, const Level level) -> T {
 #pragma METAL fp math_mode(safe)
@@ -108,8 +106,6 @@ static inline auto strip_coverage(const float position, const float footprint, c
 
 static inline auto with_coverage(const float4 color, const float coverage) -> float4 { return premultiply(color, metal::saturate(coverage)); }
 
-}
-
 template <typename T>
 static inline auto pulse_mean(const periodic_pulse pulse, const T turns, const float footprint) -> T {
     const auto rising = [&](const T share) { return metal::saturate(share / metal::max(pulse.rise, FLT_MIN)); };
@@ -122,7 +118,7 @@ static inline auto pulse_mean(const periodic_pulse pulse, const T turns, const f
         return pulse.rise * grown(up) + metal::clamp(share - pulse.rise, T(0.0F), T(pulse.hold)) + pulse.fall * (down - grown(down));
     };
     const auto level = [&](const T share) { return ramp(rising(share)) * (1.0F - ramp(falling(share))); };
-    return shading::periodic_mean(T(turns + pulse.rise + 0.5F * pulse.hold), footprint, T(pulse.hold + 0.5F * (pulse.rise + pulse.fall)), passed, level);
+    return periodic_mean(T(turns + pulse.rise + 0.5F * pulse.hold), footprint, T(pulse.hold + 0.5F * (pulse.rise + pulse.fall)), passed, level);
 }
 
 // --- [SHAPES]
@@ -212,27 +208,23 @@ static inline auto segment_corner(const float2 start, const float2 end, const fl
 
 // --- [OUTLINES]
 
-template <typename Shape>
-static inline auto shape_repeated(const Shape shape, const Shape_contour contour, const Outline_place place, const float period, const float offset = 0.0F) -> Shape_contour {
-    const float step = place.period(period);
-    const float turns = (place.along - offset) / step;
-    const float own = step * (turns - metal::rint(turns));
-    const auto drawn = [&](const float along) { return shape(Dual<2>(along, place.slope), Dual<2>(contour.distance, contour.slope)); };
-    return Shape_contour::of(shape_union(drawn(own), drawn(own - metal::copysign(step, own)), 0.0F));
+MEANING("Shape drawn once in each turn along an outline. Turns hold the place in them and its change, period the length of one") template <typename Shape>
+static inline auto shape_repeated(const Shape shape, const Shape_contour contour, const float3 turns, const float period) -> Shape_contour {
+    const float own = turns.x - metal::rint(turns.x);
+    const auto drawn = [&](const float turn) { return shape(Dual<2>(period * turn, period * turns.yz), Dual<2>(contour.distance, contour.slope)); };
+    return Shape_contour::of(shape_union(drawn(own), drawn(own - metal::copysign(1.0F, own)), 0.0F));
 }
 
-static inline auto dashed_outline(
-    const Shape_contour contour, const Outline_place place, const float width, const float2 dash, const float roundness, const float offset = 0.0F, const float pixel = 1.0F) -> float {
-    const float step = place.period(dash.x + dash.y);
-    const float length = step * dash.x / (dash.x + dash.y);
+static inline auto dashed_outline(const Shape_contour contour, const float3 turns, const float width, const float share, const float roundness, const float pixel = 1.0F) -> float {
+    const float period = safe_div(1.0F, metal::length(turns.yz));
+    const float length = share * period;
     const float corner = 0.5F * roundness * metal::min(length, width);
-    const float footprint = pixel * (metal::abs(place.slope.x) + metal::abs(place.slope.y));
-    const float resolved = corner > 0.0F ? metal::saturate(metal::min(length, step - length) / footprint - 1.0F) : 0.0F;
+    const float resolved = corner > 0.0F ? metal::saturate(metal::min(length, period - length) / pixel - 1.0F) : 0.0F;
     const auto averaged = [&] {
         const float filled = 1.0F - safe_div((4.0F - M_PI_F) * corner * corner, length * width);
-        return contour.outlined(width).area(float2(pixel)) * shading::strip_coverage((place.along - offset) / step, footprint / step, filled * length / step);
+        return contour.outlined(width).area(float2(pixel)) * strip_coverage(turns.x, pixel * (metal::abs(turns.y) + metal::abs(turns.z)), filled * share);
     };
-    const auto drawn = [&] { return shape_repeated(rounded_box(0.5F * float2(length, width), corner), contour, place, step, offset).area(float2(pixel)); };
+    const auto drawn = [&] { return shape_repeated(rounded_box(0.5F * float2(length, width), corner), contour, turns, period).area(float2(pixel)); };
     return resolved > 0.0F ? metal::mix(averaged(), drawn(), resolved) : averaged();
 }
 
