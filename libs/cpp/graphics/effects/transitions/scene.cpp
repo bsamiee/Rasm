@@ -281,6 +281,8 @@ auto planned(const effect_transition& transition, const scheduling_request& requ
 
 }
 
+}
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 extern "C" auto effect_transition_plan(const effect_transition* transition, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
