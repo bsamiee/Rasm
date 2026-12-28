@@ -70,10 +70,10 @@ internal static class SavedDesigns {
            select (preset.Location.Bind(static location => location is PresetLocation.Shared { Folder: var folder } ? Some(folder.To()) : None) || saved.Folder)
                .Map(design.At).IfNone(design);
 
-    internal static IO<Unit> Keep(RhinoDoc doc, MaterialDesign design, string name, (Option<Rasm.Imaging.Analysis.Appearance> Look, Option<string> Picture) kept, PresetLocation to)
+    internal static IO<Unit> Keep(RhinoDoc doc, MaterialDesign design, string name, (Option<Rasm.Imaging.Analysis.Appearance> Look, Option<string> Picture) seen, PresetLocation to)
         => from saved in to is PresetLocation.Shared { Folder: var folder } ? Gathered(design, name, folder)
                : IO.pure(new SavedDesign(design.To()) { Folder = design.Origin })
-           from added in Library.Add(Some(doc), name, to, saved with { Look = kept.Look, Picture = kept.Picture }, Some($"Keep {name}"))
+           from added in Library.Add(Some(doc), name, to, saved with { Look = seen.Look, Picture = seen.Picture }, Some($"Keep {name}"))
            select unit;
 
     private static IO<SavedDesign> Gathered(MaterialDesign design, string name, FolderPath folder)
@@ -97,7 +97,6 @@ internal static class SavedDesigns {
             from written in new ImageFile.Jpeg(display, JpegCodec.Default).Write(FileMetadata.Empty, stream)
             select Convert.ToBase64String(stream.ToArray())).Bracket();
 
-    internal static Fin<Rasm.Skia.Media.ImageSource> Decoded(string picture)
-        => Try.lift(() => Optional(SKImage.FromEncodedData(Convert.FromBase64String(picture)))).Run()
-            .Bind(static image => image.Map<Rasm.Skia.Media.ImageSource>(static held => new Rasm.Skia.Media.ImageSource.Still(held)).ToFin(Fault.Of(RhinoReason.Unreadable, nameof(SavedDesign.Picture))));
+    internal static Fin<SKImage> Decoded(string picture)
+        => Try.lift(() => Optional(SKImage.FromEncodedData(Convert.FromBase64String(picture)))).Run().Bind(static image => image.ToFin(Fault.Of(RhinoReason.Unreadable, nameof(SavedDesign.Picture))));
 }

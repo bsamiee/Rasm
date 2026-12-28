@@ -9,7 +9,7 @@ from pathlib import Path
 import time
 from typing import Final
 
-from expression import Error, Ok, Option, Some
+from expression import Error, NOTHING, Ok, Option, option
 from expression.extra.result import catch
 import msgspec
 
@@ -78,6 +78,11 @@ class QueueFile(msgspec.Struct, frozen=True, kw_only=True):
     def progress(self) -> RecordFile[Progress]:
         """State of the run, written by every machine in it."""
         return RecordFile(path=self.folder / "progress.json", decoder=PROGRESS_DECODER)
+
+    @property
+    def ending(self) -> Status | None:
+        """How the run ended, `None` while it goes on and where nobody can read it now, as on a drive that is away."""
+        return self.progress.found().default_value(NOTHING).bind(lambda held: option.of_optional(held.ending)).to_optional()
 
     @property
     def supervisors(self) -> Path:
@@ -198,9 +203,9 @@ class QueueFiles(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the saved queue of a key."""
         return QueueFile(path=self.folder / f"{key}.json")
 
-    def record(self, queue: RenderQueue) -> Outcome[QueueFile]:
-        """Saves a queue under its content key and opens its run. One that has not succeeded goes on where it was, and one that has starts over."""
-        file, fresh = self.queue(queue.key), Progress.begun()
+    def record(self, queue: RenderQueue, *, key: str | None = None) -> Outcome[QueueFile]:
+        """Saves a queue under its content key, or the one given, and opens its run. One that has not succeeded goes on where it was, and one that has starts over."""
+        file, fresh = self.queue(key or queue.key), Progress.begun()
 
         def opened(held: Progress) -> Outcome[Progress]:
             return Ok(fresh if held.ending is Status.SUCCEEDED else held.resumed())
@@ -215,22 +220,15 @@ class QueueFiles(msgspec.Struct, frozen=True, kw_only=True):
 
         return self._retained(lambda: self._released(key, stored)).or_else_with(held) if stored else Ok(None)
 
-    def prune(self, kept: Callable[[tuple[str, ...]], Collection[str]], /) -> Outcome[None]:
-        """Removes every idle run outside the keys `kept` selects from all recorded ones, the last written first."""
+    def prune(self, kept: int, /, *, unfinished: bool = False) -> Outcome[None]:
+        """Removes the queues past the newest `kept`, the last saved first. One that neither succeeded nor was cancelled stays, unless told to remove `unfinished` ones too, and one a machine takes part in stays anyway."""
 
-        def recorded() -> tuple[str, ...]:
-            runs = (path for path in self.folder.iterdir() if path.suffix in {"", ".json"} and KEY.fullmatch(path.stem))
-            entries = sorted(runs, key=lambda path: path.stat().st_mtime, reverse=True)
-            return tuple(dict.fromkeys(path.stem for path in entries))
+        def oldest() -> tuple[QueueFile, ...]:
+            saved = (path for path in self.folder.glob("*.json") if KEY.fullmatch(path.stem))
+            return tuple(QueueFile(path=path) for path in sorted(saved, key=lambda path: path.stat().st_mtime, reverse=True)[kept:])
 
-        def expired(keys: tuple[str, ...]) -> Outcome[None]:
-            held = frozenset(kept(keys))
-            return accumulated(self.clear(key) for key in keys if key not in held).map(lambda _: None)
-
-        def absent(error: OSError) -> Outcome[tuple[str, ...]]:
-            return Ok(()) if isinstance(error, FileNotFoundError) else Error(Fault.of(Reason.UNREADABLE, self.folder, error))
-
-        return catch(recorded, exception=OSError)().or_else_with(absent).bind(expired)
+        files = catch(oldest, exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, self.folder))
+        return files.bind(lambda held: accumulated(self.clear(file.key) for file in held if unfinished or file.ending in {Status.SUCCEEDED, Status.CANCELLED})).map(lambda _: None)
 
     def clear(self, key: str, /) -> Outcome[None]:
         """Removes a queue, the folder of its run and its stored frames, leaving one that a machine still takes part in."""
@@ -241,8 +239,8 @@ class QueueFiles(msgspec.Struct, frozen=True, kw_only=True):
                 file.jobs
                 .found()
                 .bind(lambda found: found.map(lambda queue: self._released(key, file.located(queue).raw_paths)).default_value(Ok(None)))
-                .bind(lambda _: remove_file(file.path))
                 .bind(lambda _: remove_folder(file.folder))
+                .bind(lambda _: remove_file(file.path))
                 .map(lambda _: None)
             )
 
@@ -259,20 +257,13 @@ class QueueFiles(msgspec.Struct, frozen=True, kw_only=True):
         return with_lock(self.folder / LOCKS / ".retention", operation, timeout=REMOVAL)
 
     def _released(self, key: str, stored: Collection[Path], /) -> Outcome[None]:
-        def unfinished(file: QueueFile) -> bool:
-            match file.progress.found():
-                case Ok(Some(Progress(ending=Status.SUCCEEDED))):
-                    return False
-                case _:
-                    return True
-
         def removed(others: tuple[Option[RenderQueue], ...]) -> Outcome[None]:
             read = (job.raw_path for other in others for held in other.to_list() for job in held.jobs if job.stores_frames)
             kept = frozenset(chain.from_iterable((path, *path.parents) for path in read))
             return accumulated(remove_folder(path) for path in stored if path not in kept).map(lambda _: None)
 
         others = (path.stem for path in self.folder.glob("*.json") if path.stem != key and KEY.fullmatch(path.stem))
-        return accumulated(file.jobs.found().map(lambda found, file=file: found.map(file.located)) for file in map(self.queue, others) if unfinished(file)).bind(removed)
+        return accumulated(file.jobs.found().map(lambda found, file=file: found.map(file.located)) for file in map(self.queue, others) if file.ending is not Status.SUCCEEDED).bind(removed)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

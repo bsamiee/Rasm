@@ -121,12 +121,12 @@ public sealed class ViewTests(Fixtures fixtures) {
             from read in KeyPlanSnapshot.Read(room, KeyPlanSnapshot.RequestOf(room))
             select (bounds, read, KeyPlanSnapshot.Held(room))).OnMainThread);
 
-        PlanCamera chosen = Assert.Single(plan.Cameras, camera => camera.Key == PanelInterface.KeyOf(west.Id));
-        PlanCamera live = Assert.Single(plan.Cameras, camera => camera.Key == PanelInterface.KeyOf(east.Id));
-        Assert.True(chosen.Position.X < live.Position.X);
-        Assert.Contains(chosen.Position, chosen.Field);
-        Assert.Contains(live.Position, live.Field);
+        CameraView overhead = Assert.Single(plan.Overhead.ToSeq());
+        CameraView live = Assert.Single(plan.Cameras, camera => camera.Key == PanelInterface.KeyOf(east.Id)).Camera;
+        Assert.True(Across(Assert.Single(plan.Cameras, camera => camera.Key == PanelInterface.KeyOf(west.Id)).Camera) < Across(live));
         Assert.Equal(Some(plan), held);
-        Assert.Equal(double.Atan2(frustum.high, frustum.near) - double.Atan2(frustum.low, frustum.near), Assert.Single(live.Camera.HorizontalFieldOfView.ToSeq()), 1e-5);
+        Assert.Equal(double.Atan2(frustum.high, frustum.near) - double.Atan2(frustum.low, frustum.near), Assert.Single(new CameraMeasure.FieldOfView(CameraMeasureAxis.Horizontal).Of(live).ToSeq()), 1e-5);
+
+        double Across(CameraView camera) => overhead.Project(camera.Frame.Origin).ThrowIfFail().Normalized.X;
     }
 }

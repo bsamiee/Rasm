@@ -11,7 +11,6 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
-using Rasm.Imaging.Warping;
 using UnitsNet;
 
 namespace Rasm.Imaging.Masks;
@@ -111,7 +110,7 @@ public closed record CoverageSource {
         [Description("Share in which bright specks count, as dust on a negative and scratches")]
         [Range(0f, 1f)] public float Bright { get; init; } = 1f;
 
-        [Description("Compares a frame of a shot with the ones before and after it, moved onto it, so fine things of the scene stay. A still needs this off")]
+        [Description("Compares a frame of a shot with the ones before and after it, moved onto it, so fine things of the scene stay. A still is compared with itself alone")]
         public bool Frames { get; init; }
 
         internal ImageFilter.Defects Search(EffectContext context) {
@@ -123,16 +122,11 @@ public closed record CoverageSource {
             ImageFilter.Defects search = Search(context);
             Picture still = new Picture.Filtered(light, search);
             Picture without = new Picture.Filtered(light, new ImageFilter.Repair(still) { Widest = Across(context).Map(static pixels => (float)pixels) });
-            Picture marks = (Frames ? context.Beside(without) : []) switch {
+            Picture marks = (Frames ? context.Beside : []).Map(held => (Picture: held.Light, Motion: Some(context.Motion(without, held.Light)))).Strict() switch {
                 [] => still,
-                [var first, ..] frames => new Picture.Filtered(light, search with { Frames = Some((Moved(first), Moved(frames[^1]))) }),
+                [var first, ..] frames => new Picture.Filtered(light, search with { Frames = Some((first, frames[^1])) }),
             };
             return new Picture.Positional(marks, new PositionalOperation.Channels(marks, ChannelSource.InputAlpha, ChannelSource.InputAlpha, ChannelSource.InputAlpha, ChannelSource.InputAlpha)).Opaque;
-
-            Picture Moved((Picture Frame, Picture Motion) held)
-                => BlendingMode.Normal.Composite(
-                    without, held.Frame.Through(new Warp(new WarpMap.Offsets(held.Motion.Opaque, new Matrix4x4(Matrix3x2.CreateScale(1f / context.Extent.ShortSide)) with { M33 = 0f }))),
-                    1f, [new Mask(MaskOperation.Multiply, new MaskKey(imaging_measure.blue), Some(held.Motion), Inverted: false)]);
         }
     }
 
@@ -166,6 +160,10 @@ public closed record CoverageSource {
 
     public sealed record Subject : CoverageSource;
 
+    [Description("Whether another finds its place the same way, whatever line, range or owners each states. Light counts by the channel it reads")]
+    public bool Alike(CoverageSource other)
+        => GetType() == other.GetType() && (this is not Light own || other is not Light others || own.Channel == others.Channel);
+
     // --- [LOWERING]
 
     public EffectNeeds Needs
@@ -184,7 +182,7 @@ public closed record CoverageSource {
         };
 
     [Description("How far finding the place reads around a pixel, none when the whole picture decides it")]
-    internal Option<EffectReach> Reach(EffectContext context)
+    internal Option<EffectReach> ReachOf(EffectContext context)
         => this switch {
             Ramp or Shape or Soil or Light or Color or Distance or Elevation or Facing or Objects or Materials or Subject => new EffectReach(0),
             Clouds => new EffectReach(4, 4),
@@ -345,8 +343,12 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
 
     public static implicit operator Coverage(CoverageSource source) => new([new CoverageLayer(source)]);
 
-    public Coverage Edited(Func<CoverageLayer, bool> matches, Func<Option<CoverageLayer>, Option<CoverageLayer>> change, int occurrence = 0)
-        => Layers.Map((layer, index) => (Layer: layer, Index: index)).Filter(row => matches(row.Layer)).At(occurrence).Match(
+    [Description("The layers that find their place as a source does")]
+    public Seq<CoverageLayer> Alike(CoverageSource source) => Layers.Filter(layer => layer.Source.Alike(source)).Strict();
+
+    [Description("Changes one of the layers alike a source, or adds one where there are fewer")]
+    public Coverage Edited(CoverageSource source, Func<Option<CoverageLayer>, Option<CoverageLayer>> change, int occurrence = 0)
+        => Layers.Map((layer, index) => (Layer: layer, Index: index)).Filter(row => row.Layer.Source.Alike(source)).At(occurrence).Match(
             Some: prior => new Coverage(Layers.Map((layer, index) => index == prior.Index ? change(Some(layer)) : Some(layer)).Somes().Strict()),
             None: () => new Coverage(Layers + change(None).ToSeq()));
 
@@ -356,7 +358,7 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
 
     [Description("How far finding the place reads around a pixel, none when the whole picture decides it")]
     public Option<EffectReach> Reach(EffectContext context)
-        => Layers.Traverse(layer => layer.Source.Reach(context)).As().Map(static reaches => reaches.Fold(new EffectReach(0), static (held, reach) => held | reach));
+        => Layers.Traverse(layer => layer.Source.ReachOf(context)).As().Map(static reaches => reaches.Fold(new EffectReach(0), static (held, reach) => held | reach));
 
     [Description("Pixels across the widest thing it covers, none where nothing but the picture tells")]
     internal Option<double> Across(EffectContext context)

@@ -187,7 +187,7 @@ internal static class ThrustDrawing {
             });
         });
         WidgetPart scale = WidgetPart.Anchored(arch.Top);
-        Scalar depth = new Scalar.PointAt(scale);
+        Scalar depth = scale.PointLength();
         Scalar weight = (arch.Section.Map(section => Complex.Abs(section.Across(1d).Span) * arch.Length).IfNone(0d) / (10d * depth))
             .Min(3.4d).Max(1.75d);
         Seq<WidgetPart> trace = standing.Traces.Map(span =>
@@ -384,8 +384,8 @@ internal static class ThrustDrawing {
                     Label(0, heading, title), Label(1, support, title), Label(2, summary, text),
                     Words(ruler, margin + unitWidth / 2d, ruleY - 0.858d * font, text with { FontSize = Some<Scalar>(font * 0.86d) }),
                 ];
-                ViewportPlot focus = new(frame, points.Map((point, index) => new PlotPoint(point, (marks[index], captions[index]))).Strict()) {
-                    Picking = new PlotPicking.Targets(),
+                ViewportPlot focus = new(frame, points.Map((point, index) => (At: point, Links: Seq((Target: marks[index], Caption: captions[index])))).Strict()) {
+                    Nearby = None,
                     Caption = (inspected.Bind(index => captions.At(index)).IfNone(hint),
                         caption => Label(3, caption, text with {
                             Ink = Some<WidgetPaint>(inspected.IsSome ? s_witness : GuideDrawing.Ink),
@@ -397,7 +397,7 @@ internal static class ThrustDrawing {
                         Scalar lit = inspected == Some(index) ? 1d : near;
                         Option<WidgetPaint> ink = GuideDrawing.Between(lit, Ink(bed.Pressure), s_witness);
                         return [
-                            GuideDrawing.Trace(new Primitive.Path(pole, point.At), ray.Faded(0.65d + 0.35d * lit) with { Stroke = ink, Width = Some(1d + lit) }).While(bed.IsBearing ? 1d : lit > 0d),
+                            GuideDrawing.Trace(new Primitive.Path(pole, point), ray.Faded(0.65d + 0.35d * lit) with { Stroke = ink, Width = Some(1d + lit) }).While(bed.IsBearing ? 1d : lit > 0d),
                             marks[index] with { Style = MarkerStyle(bed.Pressure, bed.IsBearing, lit, s_chart) with { Stroke = ink, PickboxRadius = 11d } },
                         ];
                     });

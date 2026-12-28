@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -8,6 +9,7 @@ namespace Rasm.RhinoCommon.Viewport.Cameras;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("The way of a camera or of what it looks at, as a document stores it")]
 public closed record CameraPath {
     public sealed record FromCurve(Guid CurveId) : CameraPath {
         public bool Reversed { get; init; }
@@ -20,11 +22,15 @@ public closed record CameraPath {
 
     public sealed record FromPoints(Seq<Point3d> Points) : CameraPath {
         public bool Smooth { get; init; }
+
         public bool Closed { get; init; }
 
-        public bool IsClosed => Closed || (Points.Count > 2 && Points[0] == Points[^1]);
+        [Description("Takes the same time from each point to the next, as points recorded at a steady rate do. The pace is even along the path otherwise")]
+        public bool Timed { get; init; }
 
-        public Seq<Point3d> Vertices => Points.Count > 2 && Points[0] == Points[^1] ? Points.Take(Points.Count - 1).Strict() : Points;
+        public bool IsClosed => Closed || (!Timed && Points.Count > 2 && Points[0] == Points[^1]);
+
+        public Seq<Point3d> Vertices => !Timed && Points.Count > 2 && Points[0] == Points[^1] ? Points.Take(Points.Count - 1).Strict() : Points;
 
         public Fin<FromPoints> Moved(int index, Point3d destination, double tolerance)
             => from present in Conversions.Within(index, Vertices.Count)
@@ -35,25 +41,21 @@ public closed record CameraPath {
                select changed;
     }
 
-    public sealed record FromSamples(Seq<Point3d> Positions) : CameraPath {
-        public bool Closed { get; init; }
-    }
-
+    [Description("The plan walked over the ground below it, stairs and ramps included, with the eye at this height. The stride is the length over which a step evens out")]
     public sealed record AboveGround(CameraPath Plan, Seq<Guid> Ground, double Height, double Stride) : CameraPath;
 
     public CameraPath ReversedPath()
         => this switch {
             FromCurve curve => curve with { Reversed = !curve.Reversed },
             FromPoints points => points with { Points = points.Vertices.Rev().Strict(), Closed = points.IsClosed },
-            FromSamples samples => samples with { Positions = samples.Positions.Rev().Strict() },
             AboveGround walk => walk with { Plan = walk.Plan.ReversedPath() },
         };
 
     public Fin<CameraRail> Rail(RhinoDoc doc)
         => this switch {
             FromCurve curve => curve.Find(doc).Bind(static found => CameraRail.Of(found.CurveGeometry)).Map(rail => curve.Reversed ? rail.Reversed() : rail),
+            FromPoints { Timed: true } points => CameraRail.Recorded(points.Points, points.Closed, doc.ModelAbsoluteTolerance),
             FromPoints points => CameraRail.Through(points.Vertices, points.Smooth, points.IsClosed),
-            FromSamples samples => CameraRail.Recorded(samples.Positions, samples.Closed, doc.ModelAbsoluteTolerance),
             AboveGround walk => from plan in walk.Plan.Rail(doc)
                                 from ground in walk.Ground.Traverse(id => Conversions.Required(doc.Objects.FindId(id)?.Geometry, subject: id)).As()
                                 from rail in plan.Above(ground, walk.Height, walk.Stride, doc.ModelAbsoluteTolerance)
@@ -64,11 +66,14 @@ public closed record CameraPath {
 public enum CameraInterpolation { RelativePose, Spline }
 
 public sealed record CameraKeyframe(CameraView View) {
+    [Description("Pace toward the next key. None holds this view and cuts to it")]
     public Option<Easing> Departure { get; init; } = Some(Easing.Linear);
 
+    [Description("Share of the track the key stands at. Keys without one are spread evenly between those with one")]
     public Option<double> Station { get; init; }
 }
 
+[Description("A camera over time. Marks and cuts are shares of the length, so they stay where they are at every rate of frames")]
 public sealed class CameraTrack {
     private const double Snap = 1e-12;
 
@@ -176,8 +181,8 @@ public sealed class CameraTrack {
 
     public static Fin<CameraTrack> Orbit(CameraView start, Point3d pivot, Vector3d axis, double sweep, NodaTime.Duration length)
         => from angle in Fault.Unless(double.IsFinite(sweep) && sweep is not 0d, RhinoReason.OutOfRange, sweep)
-           from turn in CameraRail.Rotation(start.Pose.Frame.Origin, pivot, axis)
-           from track in Timed(length, share => start with { Pose = start.Pose.Rotated(turn(share * sweep)) }, CameraRail.Whole(sweep))
+           from turn in CameraRail.Rotation(start.Frame.Origin, pivot, axis)
+           from track in Timed(length, share => start.Rotated(turn(share * sweep)), CameraRail.Whole(sweep))
            select track;
 
     public static Fin<CameraTrack> Along(CameraView start, CameraRail eye, CameraRail aim, NodaTime.Duration length)
@@ -233,10 +238,7 @@ public sealed class CameraTrack {
                select pairs.Map(static pair => (pair.Second.Key - pair.First.Key, pair.First.Station, pair.Second.Station)).Strict();
     }
 
-    private static Option<Easing> Departure(CameraKeyframe start, CameraKeyframe end)
-        => start.View.Pose.Lens.Paired(end.View.Pose.Lens, static (_, _) => unit, static (_, _) => unit, static (_, _) => unit).IsSome
-            ? start.Departure
-            : None;
+    private static Option<Easing> Departure(CameraKeyframe start, CameraKeyframe end) => start.Departure.Filter(_ => start.View.Lens.Alike(end.View.Lens));
 
     private static Fin<CameraView> Sampled(Func<double, Fin<CameraView>>[] segments, double[] stations, double share) {
         int index = int.Clamp(System.Array.BinarySearch(stations, share + Snap) switch {
@@ -269,8 +271,8 @@ public sealed class CameraTrack {
         double entering = span / (stations[index + 1] - stations[int.Max(0, index - 1)]);
         double leaving = span / (stations[int.Min(keys.Length - 1, index + 2)] - stations[index]);
         Func<double, Fin<CameraView>> oriented = start.Toward(end);
-        Func<double, Point3d> eye = Curve(before.Pose.Frame.Origin, start.Pose.Frame.Origin, end.Pose.Frame.Origin, after.Pose.Frame.Origin);
-        Func<double, Point3d> target = Curve(before.Pose.Target, start.Pose.Target, end.Pose.Target, after.Pose.Target);
+        Func<double, Point3d> eye = Curve(before.Frame.Origin, start.Frame.Origin, end.Frame.Origin, after.Frame.Origin);
+        Func<double, Point3d> target = Curve(before.Target, start.Target, end.Target, after.Target);
         return progress => progress switch {
             0d or 1d => oriented(progress),
             _ => oriented(progress).Bind(view => view.Swung(eye(progress), target(progress))),
@@ -287,6 +289,7 @@ public sealed class CameraTrack {
     }
 }
 
+[Description("The frames of a track at a rate")]
 public sealed class CameraSequence {
     private readonly double _intervals;
 

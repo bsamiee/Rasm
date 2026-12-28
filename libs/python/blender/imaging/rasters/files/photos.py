@@ -1,6 +1,7 @@
 """Camera raw and HEIC photographs developed into TIFF files the rest of the package reads."""
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from itertools import batched, chain, groupby
 from numbers import Rational
 import pathlib
 from typing import Final
@@ -20,6 +21,7 @@ from rasm.rasters.files.buffers import applied
 from rasm.rasters.files.clips import Clip
 from rasm.rasters.files.images import cicp_to_srgb, emitted, Subimage
 from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.hashes import ContentHash, file_hash
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -69,12 +71,42 @@ def develop(photo: pathlib.Path, target: pathlib.Path, /, *, exposure: float = 0
     return emitted(target, (part,))
 
 
+def developed(file: pathlib.Path, folder: pathlib.Path, /) -> Outcome[pathlib.Path]:
+    """Develops camera raw and HEIC into a folder once, each below the hash of its content, and leaves any other file where it is.
+
+    Returns:
+        The file that `read_display` shows, or the faults of `develop`.
+    """
+
+    def kept(digest: ContentHash, /) -> Outcome[pathlib.Path]:
+        target = folder / digest.hex() / f"{file.name}.tif"
+        return Ok(target) if target.is_file() else develop(file, target)
+
+    return file_hash(file).bind(kept) if file.suffix.lower() in SUFFIXES else Ok(file)
+
+
 def distinct(files: Iterable[pathlib.Path], /) -> tuple[pathlib.Path, ...]:
     """Leaves out what a camera wrote twice: the raw file or HEIC beside another still of one name, and the seconds of film a phone keeps beside its HEIC."""
     given = tuple(files)
     photographed = frozenset(file.stem for file in given if file.suffix.lower() in SUFFIXES)
     stills = frozenset(file.stem for file in given if file.suffix.lower() not in SUFFIXES | Clip.suffixes)
     return tuple(file for file in given if file.stem not in (stills if file.suffix.lower() in SUFFIXES else photographed if file.suffix.lower() in Clip.suffixes else ()))
+
+
+def metered[T](shots: Iterable[T], bias: Callable[[T], float | None], scene: Callable[[T], object], /) -> tuple[tuple[T, ...], tuple[T, ...]]:
+    """Parts the metered picture of every row of exposures from those a camera took brighter and darker beside it.
+
+    Args:
+        shots: Pictures in the order they were taken.
+        bias: Stops a camera set a picture of such a row apart by, None for any other picture.
+        scene: What all pictures of a row show alike.
+
+    Returns:
+        One picture for each row with every other one, and the exposures set aside.
+    """
+    runs = (tuple(run) for _, run in groupby(shots, key=lambda shot: (bias(shot) is None, scene(shot))))
+    rows = tuple(sorted(row, key=lambda shot: bias(shot) or 0.0) for run in runs for row in batched(run, len({bias(shot) for shot in run}) if bias(run[0]) is not None else 1, strict=False))
+    return tuple(row[len(row) // 2] for row in rows), tuple(chain.from_iterable((*row[: len(row) // 2], *row[len(row) // 2 + 1 :]) for row in rows))
 
 
 def _raw(photo: pathlib.Path, exposure: float) -> tuple[NDArray[numpy.uint16], bytes, bytes]:
@@ -126,4 +158,4 @@ def _attributes(exif: bytes) -> Iterator[tuple[str, OpenImageIO.TypeDesc, object
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SUFFIXES", "develop", "distinct"]
+__all__ = ["SUFFIXES", "develop", "developed", "distinct", "metered"]

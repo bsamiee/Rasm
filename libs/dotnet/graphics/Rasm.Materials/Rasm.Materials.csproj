@@ -15,7 +15,6 @@
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="K4os.Compression.LZ4" />
         <PackageReference Include="LanguageExt.Core" />
-        <PackageReference Include="LanguageExt.Json" />
         <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="SharpGLTF.Core" />

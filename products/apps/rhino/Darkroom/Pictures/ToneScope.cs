@@ -208,12 +208,6 @@ internal static class ToneScope {
 
     // --- [CHARTS]
 
-    internal static Scale ExposureScale(Domain<float> domain)
-        => (domain is Domain<float>.Measured measured ? measured.Scale : CoverageControls.LightStops) with {
-            Notation = CoverageControls.Stops with { Decimals = 2 },
-            Step = 0.01d,
-        };
-
     internal static Chart Histogram(LevelsReading levels, Bound<float> exposure, bool compact, Option<IO<Unit>> activated = default,
         bool rgb = false) {
         CultureInfo culture = exposure.Format.Culture;
@@ -235,7 +229,7 @@ internal static class ToneScope {
         AxisRange heights = AxisRange.Validated(0f, peak).ThrowIfFail();
         PlotPlane.Cartesian plane = new(new Axis.Continuous(stops, s_stops),
             Axis.Continuous.Validated(heights, Scale.Count with { Curve = new ScaleCurve.Power(0.5d) }).ThrowIfFail());
-        Scale light = ExposureScale(exposure.Domain);
+        Scale light = exposure.Domain.Measure.IfNone(CoverageControls.LightStops);
         return new Chart(rows.Map(static row => row.Series)) {
             Plane = plane,
             Guides = Some(Seq(new Guide(PhysicalAxis.Horizontal) {

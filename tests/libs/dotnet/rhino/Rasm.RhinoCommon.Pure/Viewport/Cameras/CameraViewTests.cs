@@ -14,7 +14,7 @@ namespace Rasm.RhinoCommon.Pure.Tests.Viewport.Cameras;
 
 public sealed class CameraViewTests {
     private static readonly CameraView s_view = new(
-        new CameraPose(Plane.WorldXY, new Point3d(0, 0, -10), new CameraLens.Perspective(Math.PI / 4)),
+        Plane.WorldXY, new Point3d(0, 0, -10), new CameraLens.Perspective(Math.PI / 4),
         new FrustumWindow(-1, 4, -2, 1, 1, 50), new(5, 3), default);
     private static readonly Tolerances s_tolerances = Tolerances.Validated(1e-6d, 1e-6d, 1e-6d).ThrowIfFail();
 
@@ -31,11 +31,11 @@ public sealed class CameraViewTests {
 
     [Fact]
     public void ParallelFramingPreservesWorldExtentsAndReflectionWhenDepthChanges() {
-        CameraView plan = s_view with { Pose = s_view.Pose with { Lens = new CameraLens.Parallel(2) } };
+        CameraView plan = s_view with { Lens = new CameraLens.Parallel(2) };
         CameraView clipped = plan with { Window = plan.Window with { Near = 2, Far = 100 } };
         Assert.True(plan.SameFraming(clipped));
         Assert.False(plan.SameProjection(clipped));
-        Assert.False(plan.SameFraming(clipped with { Pose = plan.Pose with { Lens = new CameraLens.Parallel(2, Reflected: true) } }));
+        Assert.False(plan.SameFraming(clipped with { Lens = new CameraLens.Parallel(2) { Scale = new Vector3d(1d, 1d, -1d) } }));
         Assert.False(plan.SameFraming(clipped with { Window = new FrustumWindow(-2, 8, -4, 2, 2, 100) }));
     }
 

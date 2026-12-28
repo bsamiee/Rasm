@@ -6,11 +6,11 @@ from itertools import pairwise
 from typing import Final, overload, TypeIs
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression import NOTHING, Option, option, Some, try_downcast
 from expression.extra.result import catch
 
 from rasm.datablocks.rna.paths import item, joined, steps
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Outcome, present
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -45,10 +45,11 @@ GATED: Final[tuple[tuple[type, bpy.types.Property, bpy.types.Property, frozenset
 def context_member[K: RnaOwner](context: bpy.types.Context, kind: type[K], /) -> Outcome[K]:
     """Returns what the context holds of a kind: itself, an add-on's preferences by their `bl_idname`, else the first member typed to hold it."""
     if issubclass(kind, bpy.types.AddonPreferences):
-        return addon_preferences(context, kind.bl_idname, kind)
-    candidates: Iterable[object] = (context,) if kind is bpy.types.Context else (getattr(context, member) for member in context_members(kind))
-    found = next((value for value in candidates if isinstance(value, kind)), None)
-    return option.of_optional(found).to_result_with(lambda: Fault.of(Reason.ABSENT, "bpy.context", member=next(iter(context_members(kind)), kind.__name__)))
+        path = f"addons{item(kind.bl_idname)}.preferences"
+        return context_member(context, bpy.types.Preferences).bind(lambda held: present(held, path, struct_at(held, path, kind)))
+    members = context_members(kind)
+    candidates: Iterable[object] = (context,) if kind is bpy.types.Context else (getattr(context, member) for member in members)
+    return present("bpy.context", next(iter(members), kind), next((value for value in candidates if isinstance(value, kind)), None))
 
 
 @cache
@@ -59,23 +60,11 @@ def context_members[K: RnaOwner](kind: type[K]) -> tuple[str, ...]:
     )
 
 
-def addon_preferences[P: bpy.types.AddonPreferences](context: bpy.types.Context, package: str, kind: type[P], /) -> Outcome[P]:
-    """Returns the preferences of an enabled add-on or extension package as kind."""
-    return context_member(context, bpy.types.Preferences).bind(
-        lambda preferences: (
-            option
-            .of_optional(preferences.addons.get(package))
-            .bind(lambda addon: option.of_optional(try_downcast(kind, addon.preferences)))
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, preferences, member=package))
-        )
-    )
-
-
 # --- [STRUCTS]
 
 
 def property_at(struct: BpyStruct, path: str, /, *, coerce: bool = False) -> object:
-    """Returns the member itself at a data path, a `bpy_prop` with its own `update` and `as_bytes` among them, or the value it holds with `coerce`."""
+    """Returns the member itself at a data path, a `bpy_prop` with its own `update` and `as_bytes`, or with `coerce` the value it holds."""
     return struct.path_resolve(path, coerce)
 
 
@@ -117,11 +106,10 @@ def struct_at(root: RnaOwner, path: str, kind: type[object] = object) -> Option[
 
 def collection_items(owner: RnaOwner, prop: bpy.types.CollectionProperty, /, *, indexed: bool = False) -> tuple[tuple[str, BpyStruct], ...]:
     """Returns each item with its path from the collection, by name where every item holds its own, else by index."""
-    held: tuple[tuple[int, BpyStruct], ...] = tuple((index, entry) for index, entry in enumerate(getattr(owner, prop.identifier)) if isinstance(entry, bpy.types.bpy_struct))
-    name = prop.fixed_type.name_property if prop.fixed_type is not None and not indexed else None
-    keys = tuple(getattr(entry, name.identifier) for _, entry in held) if name is not None else ()
-    named = bool(keys) and all(keys) and len(set(keys)) == len(keys)
-    return tuple((item(key), entry) for key, (_, entry) in zip(keys, held, strict=True)) if named else tuple((item(index), entry) for index, entry in held)
+    held: dict[int, BpyStruct] = {index: entry for index, entry in enumerate(getattr(owner, prop.identifier)) if isinstance(entry, bpy.types.bpy_struct)}
+    name = None if indexed or prop.fixed_type is None else prop.fixed_type.name_property
+    names: tuple[str, ...] = () if name is None else tuple(getattr(entry, name.identifier) for entry in held.values())
+    return tuple((item(key), entry) for key, entry in zip(names if all(names) and len(set(names)) == len(held) else held, held.values(), strict=True))
 
 
 def is_collection(owner: RnaOwner | None, /) -> "TypeIs[bpy.types.bpy_prop_collection[BpyStruct]]":
@@ -235,11 +223,8 @@ def target_type(prop: bpy.types.CollectionProperty | bpy.types.PointerProperty, 
 
 def bpy_type[T: BpyStruct](base: type[T], identifier: str) -> Outcome[type[T]]:
     """Returns the `base` subclass `bpy.types` names by identifier, building a native class on first read."""
-    match getattr(bpy.types, identifier, None):
-        case type() as kind if issubclass(kind, base) and kind is not base:
-            return Ok(kind)
-        case _:
-            return Error(Fault.of(Reason.ABSENT, f"bpy.types.{base.__name__}", member=identifier))
+    kind = getattr(bpy.types, identifier, None)
+    return present(f"bpy.types.{base.__name__}", identifier, kind if isinstance(kind, type) and issubclass(kind, base) and kind is not base else None)
 
 
 def disabled(struct: BpyStruct, /) -> Iterator[bpy.types.Property]:
@@ -265,8 +250,7 @@ def find_struct[K: BpyStruct](holder: BpyStruct, kind: type[K], /) -> Outcome[K]
         for prop in rna_definition(holder).properties
         if isinstance(prop, bpy.types.PointerProperty) and prop not in hidden and (target := target_type(prop)) is not None and issubclass(target, kind)
     )
-    found = (struct for path in ("", *members) for struct in struct_at(holder, path, kind).to_list())
-    return option.of_optional(next(found, None)).to_result_with(lambda: Fault.of(Reason.ABSENT, holder, member=kind))
+    return present(holder, kind, next((struct for path in ("", *members) for struct in struct_at(holder, path, kind).to_list()), None))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
@@ -275,7 +259,6 @@ __all__ = [
     "BpyStruct",
     "PropertyCollection",
     "RnaOwner",
-    "addon_preferences",
     "bpy_type",
     "collection_items",
     "context_member",

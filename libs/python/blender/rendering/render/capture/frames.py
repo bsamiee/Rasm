@@ -266,6 +266,21 @@ def owners_of(file: Multilayer) -> Mapping[str, tuple[Layer, ...]]:
     return MappingProxyType({owner: tuple(found for _, found in group) for owner, group in groupby(entries, key=lambda pair: pair[0])})
 
 
+def combined_pass(path: Path, config: PyOpenColorIO.Config, /, *, layer: str | None = None, view: str | None = None) -> Outcome[ImageFile]:
+    """Reads the picture of a multilayer file as associated RGBA, opaque where the file holds no alpha.
+
+    Args:
+        path: File any program wrote.
+        config: Color definitions naming the space its header states.
+        layer: View layer to read, the compositor's result or else the first view layer when left out.
+        view: Camera view to read, which a file with several asks for.
+
+    Returns:
+        The picture in the file's color space, or the fault of the file, or of a layer or view it does not hold.
+    """
+    return Multilayer.read(path).bind(lambda file: combined_layer(file, layer=layer, view=view).bind(partial(combined_image, file, config)))
+
+
 def combined_channels(available: tuple[str, ...]) -> tuple[str, ...]:
     """Selects the native Combined color channels with alpha when present."""
     return "R", "G", "B", *(channel for channel in available if channel == "A")
@@ -307,4 +322,4 @@ def picture_hash(file: Multilayer, layer: str | None = None, /) -> Outcome[Conte
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CompletedRender", "RenderOrigin", "RenderSource", "picture_hash"]
+__all__ = ["CompletedRender", "RenderOrigin", "RenderSource", "combined_pass", "picture_hash"]

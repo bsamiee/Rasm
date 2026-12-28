@@ -6,6 +6,7 @@ using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.States;
 using Rhino;
+using Rhino.DocObjects;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.States;
@@ -18,7 +19,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
     private static readonly SnapshotState s_night = new("Night");
 
     private static IO<(double Place, bool Shown, double Altitude)> Look(RhinoDoc doc, Guid id, int layer)
-        => IO.lift(() => (doc.Objects.FindId(id).Geometry.GetBoundingBox(accurate: true).Center.X, doc.Layers[layer].IsVisible, doc.RenderSettings.Sun.Altitude));
+        => IO.lift(() => (Assert.IsType<PointObject>(doc.Objects.FindId(id)).PointGeometry.Location.X, doc.Layers[layer].IsVisible, doc.RenderSettings.Sun.Altitude));
 
     private static IO<Unit> Moved(RhinoDoc doc, Guid id, double distance)
         => IO.lift(() => Assert.Equal(id, doc.Objects.Transform(id, Transform.Translation(distance, 0d, 0d), deleteOriginal: true)));
@@ -63,12 +64,34 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
                 s_night.Restore(doc) >> Moved(doc, id, 3d) >> s_night.Save(doc) >> IO.fail<Unit>(Fault.Of(RhinoReason.Declined, id))).Try().Run().As())
             from held in UserText.Get(texts, "author")
             from restored in s_night.Restore(doc)
-            from stands in IO.lift(() => doc.Objects.FindId(id).Geometry.GetBoundingBox(accurate: true).Center.X)
+            from stands in IO.lift(() => Assert.IsType<ClippingPlaneObject>(doc.Objects.FindId(id)).ClippingPlaneGeometry.Plane.OriginX)
             select (outcome, held, stands)));
 
         Expect.FailedReason(refused, RhinoReason.Declined);
         Assert.Equal(Some("first"), author);
         Assert.Equal(5d, place, RhinoMath.SqrtEpsilon);
+    }
+
+    // --- [TEXTS]
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OnlyAReplacementDropsOmittedKeysBesideAnExplicitDeletion(bool replaces) {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        SnapshotText texts = new(doc.Snapshots, s_night.Name);
+        HashMap<EqStringOrdinalIgnoreCase, string, string> read = await RhinoHost.RunAsync(RhinoHost.Native(
+            from saved in s_night.Save(doc)
+            from seeded in UserText.Write(texts,
+                HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(("A", Some("original")), ("B", Some("removed")), ("C", Some("omitted"))))
+            from held in UserText.Read(texts)
+            from written in UserText.Write(texts, replaces
+                ? UserText.Replacing(held, HashMap<EqStringOrdinalIgnoreCase, string, string>(("A", "revised")))
+                : HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(("A", Some("revised")), ("B", None)))
+            from after in UserText.Read(texts)
+            select after));
+
+        Assert.Equal((Some("revised"), Option<string>.None, replaces ? Option<string>.None : Some("omitted")), (read.Find("A"), read.Find("B"), read.Find("C")));
     }
 }
 #endif

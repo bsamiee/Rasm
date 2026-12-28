@@ -19,7 +19,7 @@ from rasm.addons.icons import Icon, icon_declarations
 from rasm.addons.operators.jobs import JOBS
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult, Report
 from rasm.addons.registration.declarations import Declarations, Keyed
-from rasm.addons.settings.definitions import property_definitions, PropertyCallbacks, scoped_form
+from rasm.addons.settings.definitions import is_stated, property_definitions, PropertyCallbacks, scoped_form
 from rasm.datablocks.errors import BlenderReason, report
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.values import Value
@@ -120,9 +120,9 @@ class OperatorType(Keyed, frozen=True, kw_only=True):
         """Build the operator class and what it registers beside it."""
         ...
 
-    def namespace(self, addon: Addon, /, *, asks: bool = False) -> dict[str, object]:
-        """Return the class members Blender reads for text, flags and availability."""
-        options = self.options | {"REGISTER"} | ({"DEPENDS_ON_CURSOR"} if self.cursor_pending is not None else frozenset())
+    def namespace(self, addon: Addon, /, *, asks: bool = False, in_steps: bool = False) -> dict[str, object]:
+        """Return the class members Blender reads for text, flags and availability. A press of an operator that runs in steps changes nothing yet, and its job stores the undo step."""
+        options = self.options - ({"UNDO"} if in_steps else frozenset()) | {"REGISTER"} | ({"DEPENDS_ON_CURSOR"} if self.cursor_pending is not None else frozenset())
         grouped = self.undo_group is not None or "UNDO_GROUPED" in options
         return {
             "bl_idname": self.idname(addon),
@@ -207,7 +207,7 @@ class Operator[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](OperatorTyp
         groups: tuple[type[bpy.types.PropertyGroup], ...] = ()
         annotations: dict[str, bpy.props._PropertyDeferred] = {}
         if self.form is not None:
-            scoped, derived = scoped_form(addon, self.form, self.callbacks(addon) if callable(self.callbacks) else self.callbacks, scope=f"op_{self.key}")
+            scoped, derived = scoped_form(addon, self.form, self.callbacks if is_stated(self.callbacks) else self.callbacks(addon), scope=f"op_{self.key}")
             groups, annotations = scoped[:-1], property_definitions(derived)
         base: type[bpy.types.Operator] = type(
             name,
@@ -215,7 +215,7 @@ class Operator[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](OperatorTyp
             {
                 "__annotations__": annotations,
                 "execute": execute,
-                **self.namespace(addon, asks=invoke is not None and invoke.asks),
+                **self.namespace(addon, asks=invoke is not None and invoke.asks, in_steps=self._in_steps),
                 **self.bl_property.map(lambda member: {"bl_property": member}).default_value({}),
                 **({"draw": body.drawing(self.draw)} if self.draw is not None else {}),
                 **({"check": body.checking(self.check)} if self.check is not None else {}),
@@ -257,27 +257,22 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
         return lambda operator, context: check(self.call(operator, context))
 
     def invoking[O: bpy.types.Operator](
-        self, opening: Callable[[O, bpy.types.Context, bpy.types.Event], Outcome[Iterable[str] | None]], /
-    ) -> Callable[[O, bpy.types.Context, bpy.types.Event], set[str]]:
+        self, opening: Callable[[O, bpy.types.Context, bpy.types.Event], Outcome[set["rna_enums.OperatorReturnItems"]]], /
+    ) -> Callable[[O, bpy.types.Context, bpy.types.Event], set["rna_enums.OperatorReturnItems"]]:
         """Return `invoke`, which fills unset settings and then opens the input."""
 
-        def invoke(operator: O, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
+        def invoke(operator: O, context: bpy.types.Context, event: bpy.types.Event) -> set["rna_enums.OperatorReturnItems"]:
             def seeded(seed: Callable[[Call[T], bpy.types.Event], Mapping[str, Value]]) -> Outcome[None]:
                 call = self.call(operator, context)
                 return write(call.properties, {name: value for name, value in seed(call, event).items() if not call.properties.is_property_set(name)}).map(lambda _: None)
 
-            def opened(_: None) -> Outcome[Iterable[str] | None]:
+            def opened(_: None) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
                 try:
                     return opening(operator, context, event)
                 except (RuntimeError, TypeError) as error:
                     return Error(Fault.of(BlenderReason.REFUSED, operator.bl_idname, error))
 
-            return (
-                (seeded(self.definition.seed) if self.definition.seed is not None else Ok(None))
-                .bind(opened)
-                .map(lambda answer: {"INTERFACE"} if answer is None else set(answer))
-                .default_with(lambda faults: set(self.refused(operator, faults)))
-            )
+            return self.reported(operator, (seeded(self.definition.seed) if self.definition.seed is not None else Ok(None)).bind(opened))
 
         return invoke
 

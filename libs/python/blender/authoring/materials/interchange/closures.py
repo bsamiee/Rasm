@@ -423,12 +423,12 @@ def _amended(origin: Expr, found: Mapping[str, Input], changed: frozenset[str], 
         return _surface_terms(*_merged(shader, 1.0, ()))[0]
 
     def shows(terms: Mapping[str, Input], name: str, /) -> bool:
-        """Whether an input shades at all, a whole metal hiding what passes through and below."""
-        return _is_on(terms, name) and not (terms.get("base_metalness") == 1.0 and name.startswith(("transmission_", "subsurface_")))
+        """Whether an input decides anything, as the weight of a lobe does and the rest of one that is off or behind a whole metal does not."""
+        return (name in _LOBES.values() or _is_on(terms, name)) and not (terms.get("base_metalness") == 1.0 and name.startswith(("transmission_", "subsurface_")))
 
     def carried(shader: Expr | None, name: str, /) -> Expr | None:
         before = {} if shader is None else stated(shader)
-        if shader is None or not _is_on(found, name) or _is_alike(_term(before, name), found[name]):
+        if shader is None or not shows(found, name) or _is_alike(_term(before, name), found[name]):
             return shader
 
         def fits(held: Expr, /) -> bool:
@@ -492,8 +492,8 @@ def _displaced(node: ReadNode, /) -> Expr:
     return Expr.of(bpy.types.ShaderNodeVectorDisplacement, packed((along, out, across)).term, 0.0, scale, socket_type=bpy.types.NodeSocketVector, space="TANGENT")
 
 
-def _placed(kind: type[bpy.types.Node], inputs: Mapping[str | int, Input], /, **members: str) -> Expr:
-    """Places a shader over its inputs by name or position."""
+def _placed(kind: type[bpy.types.Node], inputs: Mapping[str, Input], /, **members: str) -> Expr:
+    """Places a shader over its inputs by name."""
     return Expr.of(kind, inputs=inputs, socket_type=bpy.types.NodeSocketShader, members=members)
 
 
@@ -509,11 +509,11 @@ def _shares(factor: Input, below: Input, above: Input, /) -> Input:
         case int() | float() if not 0.0 < factor < 1.0:
             return above if factor >= 1.0 else below
         case _:
-            return None if below is above is None else _placed(bpy.types.ShaderNodeMixShader, {0: factor, 1: below, 2: above})
+            return None if below is above is None else Expr.of(bpy.types.ShaderNodeMixShader, factor, below, above, socket_type=bpy.types.NodeSocketShader)
 
 
 def _sum(first: Input, second: Input, /) -> Input:
-    return _placed(bpy.types.ShaderNodeAddShader, {0: first, 1: second}) if first is not None and second is not None else value_or(first, second)
+    return Expr.of(bpy.types.ShaderNodeAddShader, first, second, socket_type=bpy.types.NodeSocketShader) if first is not None and second is not None else value_or(first, second)
 
 
 def _changed(shader: Input, change: Callable[[dict[str, Input]], Mapping[str, Input]], /) -> Input:

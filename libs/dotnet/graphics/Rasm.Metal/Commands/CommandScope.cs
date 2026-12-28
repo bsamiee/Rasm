@@ -54,8 +54,8 @@ internal sealed class CommandScope {
 
     internal CommandStream Stream { get; }
 
-    [Description("Stream that rests before the picture this scope makes")]
-    internal Option<GraphicsStream> Coding { get; init; }
+    [Description("Stream that rests before the picture this scope makes, with the digest of that picture")]
+    internal Option<(UInt128 Digest, GraphicsStream Stream)> Coding { get; init; }
 
     internal CommandScope(
         MetalRenderer renderer, CommandStream buffer, Option<FrameOrder> order, PictureGraph graph, string operation, int stages, Activity? span, Option<IProgress<double>> progress) {
@@ -198,9 +198,12 @@ internal sealed class CommandScope {
             .Bind(frame => frame.Step(key, _ => create()))
             .Map(found => (State: Stream.Resources.Hold(found.State).Value, found.Continues)));
 
+    [Description("Seconds of a step's own clock since the frame before, either way. 0 where it doesn't go on from one")]
+    internal IO<double> Elapsed(object key, double seconds) => Step(key, static () => Fin.Succ(new StepClock())).Map(held => held.State.Passed(seconds, held.Continues));
+
     [Description("What a step keeps from frame to frame, empty where it doesn't continue")]
     internal IO<GraphicsStream> Kept(object key)
-        => Coding.Match(Some: IO.pure, None: () =>
+        => Coding.Match(Some: static coded => IO.pure(coded.Stream), None: () =>
             from held in Step(key, GraphicsStream.Create)
             from cleared in when(!held.Continues, IO.lift(held.State.Cleared)).As()
             select held.State);
@@ -294,7 +297,7 @@ internal sealed class CommandScope {
     }
 
     private Error Refused(Node node, Error error)
-        => Stream.Purpose is not CommandPurpose.Own && error is Fault<MetalReason> fault && fault.HasReason(MetalReason.Unsupported)
+        => Stream.Purpose is not CommandPurpose.Own && error.HasReason(MetalReason.Unsupported)
             ? _graph.Item(node.Digest).Match(Some: item => Fault.Of(MetalReason.Unsupported, item is KernelRun run ? run.Function : item.GetType(), inner: error), None: () => error)
             : error;
 

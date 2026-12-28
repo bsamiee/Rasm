@@ -50,6 +50,8 @@ public sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurface
         Embedded = Pictures,
     };
 
+    private bool _prepared;
+
     [Description("Every material of a model formed from this design")]
     public static Seq<FormedMaterial> Of(RhinoDoc doc, Guid design)
         => Contents.Listed<FormedMaterial>(doc).Filter(held => held.Binding.Read().ToOption().Exists(surface => surface.Design == design)).Strict();
@@ -93,7 +95,9 @@ public sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurface
         => Source.Match(Some: design => design.Simulated(doc, stated), None: () => stated.Simulated(doc));
 
     protected override IO<Unit> Simulated(FormedSurface state, Material simulation, RenderTexture.TextureGeneration generation)
-        => IO.lift(() => Written(Shown, state, simulation, generation));
+        => IO.lift(() => Written(Shown, state, simulation, generation))
+            >> when(IO.lift(() => generation is RenderTexture.TextureGeneration.Allow && Shown.Exists(static bake => !bake.IsAvailable) && !Interlocked.Exchange(ref _prepared, value: true)),
+                IO.lift(() => ignore(Session.StartAsync(Prepare())))).As();
 }
 
 [Description("A design with the maps formed for one object, ready to assign")]

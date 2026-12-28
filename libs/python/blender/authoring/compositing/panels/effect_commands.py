@@ -172,9 +172,12 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Add the chosen effect at its place in the processing order, in place of the one that holds the same rank."""
 
         def added(effects: SceneEffects, row: Offer) -> Outcome[OperatorResult]:
+            def placed(entry: Entry) -> Outcome[OperatorResult]:
+                return effects.place(entry).map(lambda _: Finished())
+
             if row.start is None and self.catalog.exclusive(row.effect) and effects.entries(row.effect):
                 return Ok(Cancelled(reason=f"The scene has {row.title} already"))
-            return row.entry(effects.scene).bind(effects.place).map(lambda _: Finished())
+            return row.entry(effects.scene).bind(placed)
 
         return combined(self.called(call), self.catalog.offer(call.properties.kind)).bind(added)
 

@@ -12,7 +12,6 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Nerdbank.MessagePack;
 using NodaTime;
-using NodaTime.Serialization.SystemTextJson;
 using PolyType.Abstractions;
 using PolyType.ReflectionProvider;
 using PolyType.Utilities;
@@ -252,15 +251,15 @@ public static class StoreCodec {
         ReflectionTypeShapeProvider.Create(new() { TypeShapeExtensionAssemblies = [typeof(StoreCodec).Assembly] }));
 
     public static JsonSerializerOptions JsonOptions(params ReadOnlySpan<IJsonTypeInfoResolver> resolvers)
-        => new JsonSerializerOptions(JsonSerializerDefaults.Strict) {
-            TypeInfoResolver = JsonTypeInfoResolver.Combine([LanguageExtJson.Instance, .. resolvers]).WithAddedModifier(static info => toSeq(info.Properties)
+        => new(JsonSerializerDefaults.Strict) {
+            TypeInfoResolver = JsonTypeInfoResolver.Combine([LanguageExtJson.Instance, NodaTimeJson.Instance, .. resolvers]).WithAddedModifier(static info => toSeq(info.Properties)
                 .Filter(static property => property is { Set: null, AssociatedParameter: null })
                 .Strict()
                 .Iter(property => info.Properties.Remove(property))),
             IncludeFields = true,
             NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
             Converters = { new JsonStringEnumConverter(), new ThinktectureJsonConverterFactory(), new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()), new ComplexJson() },
-        }.ConfigureForNodaTime(DateTimeZoneProviders.Tzdb);
+        };
 
     public static MessagePackSerializer MessagePack(params ReadOnlySpan<IMessagePackConverterFactory> extra)
         => extra.IsEmpty

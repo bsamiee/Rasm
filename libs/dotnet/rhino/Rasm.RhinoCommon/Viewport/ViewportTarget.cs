@@ -35,7 +35,7 @@ public readonly union ViewportSet(ViewportTarget, Seq<ViewportTarget>, ViewportS
             null => true,
         };
 
-    internal static ViewportSet Of(Option<Seq<Guid>> viewports)
+    public static ViewportSet Of(Option<Seq<Guid>> viewports)
         => viewports.Match<ViewportSet>(
             Some: static ids => ids.Map<ViewportTarget>(static id => id).Strict(),
             None: static () => ViewportTarget.Active);

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Grasshopper2.Bake;
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
@@ -25,20 +26,37 @@ public sealed record BakeItem(Site Site, IPear Pear) {
             : Conversions.Rows(held.ToGeometry(Pear)).Map(static shape => new ModelPart(shape)).Strict()).IfNone([]);
 }
 
+public sealed record BakedObject(BakeKey Key, Guid Id, BakeDataState State, Option<Site> Site, Option<Guid> PartId) {
+    internal Option<BakedContent> Content { get; init; }
+}
+
+internal sealed record BakeEntry(BakeKey Key, Site Site, BakePiece Piece) {
+    internal BakedObject Asked => new(Key, Guid.Empty, BakeDataState.None, Some(Site), Piece.Part.Id) { Content = Some(Piece.Held(Guid.Empty)) };
+}
+
 public sealed record BakeResult(Seq<Guid> Objects) {
     public Seq<Guid> Created { get; init; }
     public Seq<Guid> Changed { get; init; }
     public Seq<Guid> Removed { get; init; }
+
+    [Description("Objects a designer changed since the last bake, which it left as they are")]
     public Seq<Guid> Edited { get; init; }
 
+    [Description("Objects a designer deleted since the last bake, whose values it did not bake again")]
+    public Seq<Guid> Deleted { get; init; }
+
+    [Description("What the target has no place for, such as the start of a texture in a file. Everything else of those parts is baked")]
+    public Seq<Error> Losses { get; init; }
+
     internal BakeResult With(BakeResult next)
-        => new(Objects + next.Objects) { Created = Created + next.Created, Changed = Changed + next.Changed, Removed = Removed + next.Removed, Edited = Edited + next.Edited };
+        => new(Objects + next.Objects) {
+            Created = Created + next.Created, Changed = Changed + next.Changed, Removed = Removed + next.Removed,
+            Edited = Edited + next.Edited, Deleted = Deleted + next.Deleted, Losses = (Losses + next.Losses).Distinct().Strict(),
+        };
 }
 
 public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
     private readonly record struct Slot(Either<(int Twig, int Item), Site> Location, Either<int, Guid> Part);
-
-    private sealed record Pass(Func<BakeEntry, Option<(Option<Slot>, Option<(Guid, Guid)>)>> Wanted, Func<BakedObject, Option<(Option<Slot>, Option<(Guid, Guid)>)>> Held);
 
     public StashOverwriteMode Edited { get; init; } = StashOverwriteMode.Skip;
     public bool MatchByOrdinal { get; init; }
@@ -71,7 +89,8 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
                         Optional(context.TargetDocument).Map(static document => (BakeTarget)document) | Optional(context.TargetFile3dm).Map(static file => (BakeTarget)file),
                         subject: context.ProcessName))
                     .Bind(target => Into(target, context.ProcessName, bakes)))
-                .Match(Succ: static result => result.Objects, Fail: static error => Session.Failed(error).Return(Seq<Guid>())).Map(static id => id.ToString())],
+                .Match(Succ: static result => result.Losses.Iter(static lost => ignore(Session.Failed(lost))).Return(result.Objects), Fail: static error => Session.Failed(error).Return(Seq<Guid>()))
+                .Map(static id => id.ToString())],
         };
 
     public static IO<BakeResult> Into(BakeTarget target, string process, params Seq<Bake> bakes) {
@@ -79,9 +98,10 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
             from valid in IO.lift(() => bakes.Traverse(static bake => (Conversions.Known(bake.Mode), Conversions.Known(bake.Edited))
                 .Apply(static (_, _) => unit).As()).As())
             from sources in IO.lift(() => Conversions.Unique(bakes.Choose(static bake => bake.Traced).Strict(), identity))
-            let existing = target.Baked(toHashSet(sources)).ToLookup(static row => row.Key.ProcessGuid)
+            let existing = target.Found(toHashSet(sources)).ToLookup(static row => row.Object.Key.ProcessGuid)
             from results in bakes.MapM(bake => bake.Reconciled(target, bake.Traced.ToSeq().Bind(id => toSeq(existing[id])).Strict(), staging))
-            select results.Fold(new BakeResult([]), static (all, next) => all.With(next)));
+            from cleared in results.IterM(static row => row.Cleared)
+            select results.Fold(new BakeResult([]), static (all, next) => all.With(next.Result)));
         return target switch {
             RhinoDoc document => Commits.Commit(document, $"{nameof(Bake)} {process}", work, Some<Redraw>(new Redraw.AllViews(Deferred: true))),
             File3dm => work,
@@ -92,14 +112,16 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
 
     // --- [RECONCILIATION]
 
-    private IO<BakeResult> Reconciled(BakeTarget target, Seq<BakedObject> earlier, EditTransaction staging)
+    private IO<(BakeResult Result, IO<Unit> Cleared)> Reconciled(BakeTarget target, Seq<(BakedObject Object, Func<Guid> Content)> found, EditTransaction staging)
         => (from record in BakeRecord.Read(target, Source)
+            let standing = record.Standing(found)
+            let gone = Traced.Filter(_ => Edited is StashOverwriteMode.Skip).ToSeq().Bind(source => record.Gone(new BakeKey(Process, source, -1, -1, -1), standing)).Strict()
             from baseline in Baseline(target, record, staging)
             from items in IO.lift(Items)
             from resources in new BakeResources(target, Edited, baseline.Record, staging).With(items.Bind(static item => item.Parts), baseline.Attributes.LayerIndex)
             from entries in items.MapM(item => Entries(item.Item, item.Twig, item.Parts, baseline.Attributes, resources)).Map(static rows => rows.Flatten().Strict())
-            from unique in IO.lift(() => Conversions.Unique(BakeResources.Sheeted(entries), SlotOf))
-            let matched = Matched(unique, earlier)
+            from unique in IO.lift(() => Conversions.Unique(resources.Sheeted(entries), entry => SlotOf(entry.Asked)))
+            let matched = Matched(unique, standing + gone)
             let fresh = matched.Pairs.Filter(static pair => pair.Held.ForAll(static held => held.Fate is BakeFate.Detached)).Map(static pair => pair.Entry).Strict()
             let written = Fated(matched.Pairs, BakeFate.Written)
             let kept = Fated(matched.Pairs, BakeFate.Kept)
@@ -111,24 +133,28 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
             let owners = toHashMap((live + beside).Map(static row => (row.Entry.Key, row.Id)))
             from painted in resources.Painted(live.Map(static row => (row.Id, row.Entry.Piece)).Strict())
             from laid in resources.Laid(unique.Map(entry => (entry.Piece, owners.Find(entry.Key))).Strict())
-            from recorded in (live + beside).IterM(row => target.Recorded(row.Id, row.Entry, None))
-            from moved in kept.Filter(pair => !owners.ContainsKey(pair.Entry.Key)
-                    && (pair.Held.Key != pair.Entry.Key || pair.Held.Site != Some(pair.Entry.Site) || pair.Held.PartId != pair.Entry.Piece.Part.Id))
-                .IterM(pair => target.Recorded(pair.Held.Id, pair.Entry, pair.Held.Content))
+            from keyed in (live + kept.Filter(static pair => pair.Held.Key != pair.Entry.Key).Map(static pair => (pair.Entry, pair.Held.Id))).IterM(row => target.Keyed(row.Id, row.Entry.Key))
+            from recorded in (live + beside).MapM(row => target.Content(row.Id).Map(stored => (row.Entry.Key, Row: BakeRecord.Row.Of(row.Id, row.Entry, row.Entry.Piece.Held(stored)))))
             from severed in (Fated(matched.Pairs, BakeFate.Detached).Map(static pair => pair.Held)
                     + matched.Free.Filter(row => Edited is StashOverwriteMode.Sever && row.State is BakeDataState.Expired)).IterM(row => target.Severed(row.Id, staging))
             let stale = matched.Free.Filter(row => row.State is BakeDataState.Valid || Edited is StashOverwriteMode.Overwrite).Map(static row => row.Id).Strict()
             from deleted in when(!stale.IsEmpty, target.Deleted(stale, staging)).As()
+            let left = Fated(matched.Pairs, BakeFate.LeftAlone)
+            let absent = toHashSet(gone.Map(static row => row.Id))
+            let loose = toHashSet(matched.Free.Filter(row => Edited is StashOverwriteMode.Skip && row.State is BakeDataState.Expired && !absent.Contains(row.Id)).Map(static row => row.Id))
+            let rows = toHashMap((kept + left).Choose(static pair => pair.Held.Content.Map(held => (pair.Entry.Key, Row: BakeRecord.Row.Of(pair.Held.Id, pair.Entry, held))))).AddOrUpdateRange(recorded)
+            let objects = (unique.Choose(entry => rows.Find(entry.Key)) + record.Objects.Filter(row => Traced.IsNone || loose.Contains(row.Id))).Strict()
             from settled in resources.Settled()
-            from stored in settled.Write(target, Source, record, staging)
+            from stored in (settled.Record with { Objects = objects }).Write(target, Source, record, staging)
             let ids = toHashMap(live.Map(static row => (row.Entry.Key, row.Id)) + kept.Map(static pair => (pair.Entry.Key, pair.Held.Id)))
-            select new BakeResult(unique.Choose(entry => ids.Find(entry.Key)).Strict()) {
+            select (new BakeResult(unique.Choose(entry => ids.Find(entry.Key)).Strict()) {
                 Created = added,
                 Changed = changed + beside.Map(static row => row.Id),
                 Removed = stale,
-                Edited = (Fated(matched.Pairs, BakeFate.LeftAlone).Map(static pair => pair.Held)
-                    + matched.Free.Filter(row => Edited is StashOverwriteMode.Skip && row.State is BakeDataState.Expired)).Map(static row => row.Id).Strict(),
-            }).Bracket();
+                Edited = left.Map(static pair => pair.Held.Id).Filter(id => !absent.Contains(id)).Strict() + toSeq(loose),
+                Deleted = left.Map(static pair => pair.Held.Id).Filter(id => absent.Contains(id)).Strict(),
+                Losses = resources.Losses,
+            }, settled.Cleared)).Bracket();
 
     private static Seq<(BakeEntry Entry, BakedObject Held)> Fated(Seq<(BakeEntry Entry, Option<(BakedObject Row, BakeFate Fate)> Held)> pairs, BakeFate fate)
         => pairs.Choose(pair => pair.Held.Filter(held => held.Fate == fate).Map(held => (pair.Entry, held.Row))).Strict();
@@ -145,26 +171,22 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
 
     // --- [MATCHING]
 
-    private Slot Address(BakeKey key, Option<Site> site, Option<Guid> part)
-        => new(site.Filter(_ => !MatchByOrdinal).ToEither((key.TwigIndex, key.ItemIndex)), part.Filter(_ => !MatchByOrdinal).ToEither(key.PartIndex));
-
-    private Slot SlotOf(BakeEntry entry) => Address(entry.Key, Some(entry.Site), entry.Piece.Part.Id);
+    private Slot SlotOf(BakedObject row)
+        => new(row.Site.Filter(_ => !MatchByOrdinal).ToEither((row.Key.TwigIndex, row.Key.ItemIndex)), row.PartId.Filter(_ => !MatchByOrdinal).ToEither(row.Key.PartIndex));
 
     private (Seq<(BakeEntry Entry, Option<(BakedObject Row, BakeFate Fate)> Held)> Pairs, Seq<BakedObject> Free) Matched(Seq<BakeEntry> entries, Seq<BakedObject> earlier) {
-        Slot Earlier(BakedObject row) => Address(row.Key, row.Site, row.PartId);
         BakeDataState first = Edited is StashOverwriteMode.Skip ? BakeDataState.Expired : BakeDataState.Valid;
-        Seq<Pass> passes = [
-            new(entry => Some((Some(SlotOf(entry)), Some((entry.Piece.Shape, entry.Piece.Dress)))), row => row.Content.Map(held => (Some(Earlier(row)), Some((held.Shape, held.Dress))))),
-            new(static entry => entry.Piece.Part.Id.IsSome ? None : Some((Option<Slot>.None, Some((entry.Piece.Shape, entry.Piece.Dress)))),
-                static row => row.PartId.IsSome ? None : row.Content.Map(static held => (Option<Slot>.None, Some((held.Shape, held.Dress))))),
-            new(entry => Some((Some(SlotOf(entry)), Option<(Guid, Guid)>.None)), row => Some((Some(Earlier(row)), Option<(Guid, Guid)>.None))),
-            new(entry => Some((Some(Address(entry.Key, None, None)), Option<(Guid, Guid)>.None)), row => Some((Some(Earlier(row)), Option<(Guid, Guid)>.None))),
+        Seq<Func<BakedObject, Option<(Option<Slot>, Option<(Guid, Guid)>)>>> passes = [
+            row => row.Content.Map(held => (Some(SlotOf(row)), Some((held.Shape, held.Dress)))),
+            static row => row.PartId.IsSome ? None : row.Content.Map(static held => (Option<Slot>.None, Some((held.Shape, held.Dress)))),
+            row => Some((Some(SlotOf(row)), Option<(Guid, Guid)>.None)),
+            row => Some((Some(SlotOf(row.Id == Guid.Empty ? row with { Site = None, PartId = None } : row)), Option<(Guid, Guid)>.None)),
         ];
         (Seq<BakeEntry> _, Seq<BakedObject> free, HashMap<BakeKey, BakedObject> found) = passes.Fold(
             (Open: entries, Free: toSeq(earlier.OrderBy(row => row.State != first)).Strict(), Found: HashMap<BakeKey, BakedObject>()), static (state, pass) => {
                 HashMap<((Option<Slot>, Option<(Guid, Guid)>), int), BakedObject> rows = toHashMap(
-                    toSeq(state.Free.Choose(row => pass.Held(row).Map(key => (Key: key, Row: row))).IndexBy(static row => row.Key)).Map(static row => ((row.item.Key, row.index), row.item.Row)));
-                Seq<(BakeKey Key, BakedObject Row)> pairs = toSeq(state.Open.Choose(entry => pass.Wanted(entry).Map(key => (Key: key, Entry: entry))).IndexBy(static entry => entry.Key))
+                    toSeq(state.Free.Choose(row => pass(row).Map(key => (Key: key, Row: row))).IndexBy(static row => row.Key)).Map(static row => ((row.item.Key, row.index), row.item.Row)));
+                Seq<(BakeKey Key, BakedObject Row)> pairs = toSeq(state.Open.Choose(entry => pass(entry.Asked).Map(key => (Key: key, Entry: entry))).IndexBy(static entry => entry.Key))
                     .Choose(entry => rows.Find((entry.item.Key, entry.index)).Map(row => (entry.item.Entry.Key, row))).Strict();
                 HashMap<BakeKey, BakedObject> held = state.Found.AddRange(pairs);
                 HashSet<Guid> claimed = toHashSet(pairs.Map(static pair => pair.Row.Id));
@@ -191,10 +213,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
         => from named in Conversions.Present(Pattern.Layer).Traverse(path => target.LayerNamed(path, staging)).As()
            from attributes in Scopes.Acquired(IO.lift(() => Conversions.Required(Fallback.Match(
                Some: static value => value.Duplicate(),
-               None: () => target switch {
-                   RhinoDoc document => document.CreateDefaultAttributes(),
-                   File3dm => new ObjectAttributes { LayerIndex = target.CurrentLayer },
-               }), subject: Process)))
+               None: () => target.Attributes), subject: Process)))
            let options = Pattern with { Group = false, Layer = "" }
            from styled in IO.lift(() => target switch {
                RhinoDoc document => fun(() => options.AssignToAttributes(attributes, document))(),

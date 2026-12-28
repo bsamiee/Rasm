@@ -12,6 +12,7 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
+from rasm.rasters.color.colorimetry import srgb_eotf
 from rasm.rasters.color.colour_science import colour
 from rasm.rasters.color.processors import basis, GRAY, WorkingSpace
 from rasm.rasters.files.buffers import applied, by_rows, unassociated
@@ -209,6 +210,13 @@ def neutral_levels(levels: NDArray[numpy.float64], cpu: PyOpenColorIO.CPUProcess
     return numpy.asarray(numpy.log2(numpy.maximum(numpy.matmul(applied(cpu, neutrals), weights, dtype=numpy.float64) * gain, Samples.floor)), dtype=numpy.float64)
 
 
+def card_white(codes: NDArray[numpy.uint8], reflectance: float, /) -> tuple[float, float, float] | None:
+    """Returns the linear Rec.709 a white surface reads in the light of a card of known reflectance, from its eight-bit sRGB codes, None for one that is clipped or black."""
+    red, green, blue = (srgb_eotf(codes.reshape(-1, 3) / 255.0).mean(0) / max(reflectance, 1e-3)).tolist()
+    levels = codes.reshape(-1, 3).mean(0)
+    return (red, green, blue) if levels.min() > 2.0 and levels.max() < 253.0 else None
+
+
 def pq_peak(color: NDArray[numpy.float32], covered: NDArray[numpy.bool], /) -> Option[float]:
     """Returns the covered percentile of the largest straight PQ channel, in cd/m²."""
     codes = color.max(axis=-1)
@@ -223,4 +231,4 @@ def _sampled[D: (numpy.float32, numpy.float64)](values: NDArray[D], /) -> Option
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Extent", "Meter", "Samples", "TileTones", "neutral_levels", "pq_peak"]
+__all__ = ["Extent", "Meter", "Samples", "TileTones", "card_white", "neutral_levels", "pq_peak"]

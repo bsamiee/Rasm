@@ -198,7 +198,7 @@ internal static class MaterialFiles {
     // --- [OBJECTS]
 
     private static IO<Unit> OnObject(StudioState state, OfferedFile offered)
-        => state.Selected.Map(static row => row.Target).Strict() switch {
+        => state.Targets switch {
             [var only] => Baked(state, offered, only),
             _ => Prompt.Of("Select an object or a face to bake its assigned textures", new ObjectRequest(SurfaceTarget.Shapes) {
                 Scope = Some(SelectionScope.SubObjects),

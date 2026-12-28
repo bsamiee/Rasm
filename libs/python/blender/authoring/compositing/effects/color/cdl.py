@@ -16,7 +16,7 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.compositing.color import transforms
 from rasm.compositing.color.baking import CorrectionFile
-from rasm.compositing.color.luts import reloaded
+from rasm.compositing.color.transform_nodes import reloaded
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix, stated
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.panels.effect_commands import EffectForm

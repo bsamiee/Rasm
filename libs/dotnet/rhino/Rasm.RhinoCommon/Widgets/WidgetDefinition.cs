@@ -163,7 +163,6 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                 Pictures = cameras.Samples,
                 Pointed = new(source.Hovered.ValueIO, HostEvent.Of(source.Hovered).Signal().Feed),
                 Refreshed = mounted.ValueIO.Bind(active => active ? store.Refresh() >> hosted.Shown.Refreshed : hosted.Shown.Presentation),
-                Together = store.Together
             }).OnMainThread;
 
     private IO<(Widget Widget, WidgetState<TState> State)> Defined(

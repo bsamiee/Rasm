@@ -61,10 +61,10 @@ def test_id_reference_survives_undo_and_expires_on_embedded_tree_removal(cube: b
 
 
 def test_idname_distinguishes_local_and_linked_blocks(detached_library: Callable[[], Path]) -> None:
-    """`IdName.resolve` separates local `(name, None)` from linked `(name, filepath)` and returns `NOTHING` on wrong kind or missing name."""
+    """`IdName.resolve` separates local `(name, None)` from linked `(name, filepath)` and refuses a wrong kind or a missing name."""
     local = bpy.data.worlds.new("SharedName")
     local_id = IdName.of(local)
-    assert local_id.resolve(bpy.types.Mesh) == NOTHING
+    refused(local_id.resolve(bpy.types.Mesh), Reason.ABSENT)
 
     local.use_fake_user = True
     library = detached_library()
@@ -72,8 +72,8 @@ def test_idname_distinguishes_local_and_linked_blocks(detached_library: Callable
     assert bpy.ops.wm.link(directory=f"{library}/World/", filename=local_id.name) == {"FINISHED"}
     linked = bpy.data.worlds[local_id.name, str(library)]
 
-    assert local_id.resolve(bpy.types.World) == Some(fresh_local)
-    assert IdName.of(linked).resolve(bpy.types.World) == Some(linked)
+    assert settled(local_id.resolve(bpy.types.World)) == fresh_local
+    assert settled(IdName.of(linked).resolve(bpy.types.World)) == linked
     assert local_id != IdName.of(linked)
 
 

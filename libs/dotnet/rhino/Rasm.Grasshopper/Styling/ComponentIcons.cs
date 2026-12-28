@@ -89,10 +89,6 @@ public static class ComponentIcons {
     // --- [CONVENTIONS]
 
     internal static Option<IIcon> Conventional(Assembly assembly, string name)
-        => TryRead(assembly, $"grasshopper/{name}.ghicon")
-            || Optional(Folders.TryFindResourceUri(assembly, name + ".ghicon")).Bind(resource => TryRead(assembly, resource))
-            || TryRead(assembly, $"grasshopper/{name}.svg")
-            || Optional(Folders.TryFindResourceUri(assembly, name + ".svg")).Bind(resource => TryRead(assembly, resource));
-
-    private static Option<IIcon> TryRead(Assembly assembly, string resource) => Embedded(assembly, resource).ToOption();
+        => Seq($"{name}.ghicon", $"{name}.svg").Bind(file => $"grasshopper/{file}".Cons(Optional(Folders.TryFindResourceUri(assembly, file)).ToSeq()))
+            .Choose(resource => Embedded(assembly, resource).ToOption()).Head;
 }

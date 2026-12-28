@@ -1,5 +1,6 @@
 """Long work written as generators, which yield the share done and return their result, so a caller can show it and stop it by closing it."""
 
+from collections import deque
 from collections.abc import Callable, Generator
 from contextlib import closing
 
@@ -19,14 +20,11 @@ def portion[T](steps: Generator[float, None, T], /, *, start: float, share: floa
     Yields:
         Share of the longer operation done.
     """
-    with closing(steps):
-        while True:
-            try:
-                done = next(steps)
-            except StopIteration as finished:
-                result: T = finished.value
-                return result
+    answer = list[T]()
+    with closing(_answering(steps, answer)) as running:
+        for done in running:
             yield start + share * done
+    return answer[0]
 
 
 def continued[A, B](outcome: Outcome[A], then: Callable[[A], Generator[float, None, Outcome[B]]], /) -> Generator[float, None, Outcome[B]]:
@@ -60,12 +58,14 @@ def chained[A, B](steps: Generator[float, None, Outcome[A]], then: Callable[[A],
 
 def run_steps[T](steps: Generator[float, None, T], /) -> T:
     """Runs an operation to its end without stopping between its steps."""
-    while True:
-        try:
-            next(steps)
-        except StopIteration as finished:
-            result: T = finished.value
-            return result
+    answer = list[T]()
+    deque(_answering(steps, answer), maxlen=0)
+    return answer[0]
+
+
+def _answering[T](steps: Generator[float, None, T], answer: list[T], /) -> Generator[float]:
+    """Yields the share done after each step, and puts what the steps return into a list."""
+    answer.append((yield from steps))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

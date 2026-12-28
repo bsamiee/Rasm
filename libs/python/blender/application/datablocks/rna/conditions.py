@@ -1,7 +1,8 @@
 """Composable requirements over live Blender RNA and application state."""
 
 from abc import abstractmethod
-from typing import Final, override, TYPE_CHECKING
+from itertools import chain
+from typing import Final, override, Self, TYPE_CHECKING
 
 import bpy
 from expression import Ok, option
@@ -33,19 +34,19 @@ class Condition(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def opposed(self) -> str:
         """Phrase of the negated requirement."""
-        return f"opposite of {self.message}"
+        return f"no {self.message}"
 
     def check(self, context: bpy.types.Context, item: BpyStruct | None = None) -> Outcome[None]:
         """Returns unmet fault holding the requirement phrase."""
         return Ok(None).filter_with(lambda _: self.holds(context, item), lambda _: Fault.of(Reason.UNMET, context if item is None else item, member=self.message))
 
-    def __and__(self, other: "Condition") -> "AllOf":
+    def __and__(self, other: "Condition") -> "Condition":
         """Conjunction of this and other requirement."""
-        return AllOf(conditions=(self, other))
+        return Joined.of(self, other, every=True)
 
-    def __or__(self, other: "Condition") -> "AnyOf":
+    def __or__(self, other: "Condition") -> "Condition":
         """Disjunction of this and other requirement."""
-        return AnyOf(conditions=(self, other))
+        return Joined.of(self, other, every=False)
 
     def __invert__(self) -> "Condition":
         """Negation of this requirement."""
@@ -85,17 +86,12 @@ class Present(Condition, frozen=True, kw_only=True):
 
     @override
     def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
-        return self.descriptor.owner_of(context, item).bind(lambda owner: option.of_optional(getattr(owner, self.descriptor.prop.identifier))).is_some()
+        return self.descriptor.owner_of(context, item).bind(lambda owner: option.of_optional(getattr(owner, self.descriptor.identifier))).is_some()
 
     @property
     @override
     def message(self) -> str:
         return self.descriptor.prop.name
-
-    @property
-    @override
-    def opposed(self) -> str:
-        return f"no {self.descriptor.prop.name}"
 
 
 class Not(Condition, frozen=True, kw_only=True):
@@ -124,7 +120,7 @@ class Count(Condition, frozen=True, kw_only=True):
     @override
     def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
         def bounded(owner: RnaOwner, /) -> bool:
-            size = sum(self.where is None or self.where.holds(context, value) for value in getattr(owner, self.collection.prop.identifier))
+            size = sum(self.where is None or self.where.holds(context, value) for value in getattr(owner, self.collection.identifier))
             return self.least <= size <= (size if self.most is None else self.most)
 
         return self.collection.owner_of(context, item).map(bounded).default_value(value=False)
@@ -133,7 +129,7 @@ class Count(Condition, frozen=True, kw_only=True):
     @override
     def message(self) -> str:
         items = self.collection.prop.name if self.where is None else f"{self.collection.prop.name} ({self.where.message})"
-        return f"at least {self.least} {items}" if self.most is None else f"{self.least} to {self.most} {items}"
+        return f"{self.least} or more {items}" if self.most is None else f"{self.least} to {self.most} {items}"
 
 
 class JobRunning(Condition, frozen=True, kw_only=True):
@@ -149,11 +145,6 @@ class JobRunning(Condition, frozen=True, kw_only=True):
     @override
     def message(self) -> str:
         return f"running {self.kind} job"
-
-    @property
-    @override
-    def opposed(self) -> str:
-        return f"no running {self.kind} job"
 
 
 class AddonEnabled(Condition, frozen=True, kw_only=True):
@@ -171,46 +162,29 @@ class AddonEnabled(Condition, frozen=True, kw_only=True):
         return f"enabled {self.module} extension"
 
 
-class AnyOf(Condition, frozen=True, kw_only=True):
-    """Disjunction of requirements."""
+class Joined(Condition, frozen=True, kw_only=True):
+    """Requirements that hold together, or one of them with `every` off."""
 
     conditions: tuple[Condition, ...]
+    every: bool
+
+    @classmethod
+    def of(cls, *conditions: Condition, every: bool) -> Self:
+        """Joins requirements, those of another join of the kind beside the rest."""
+        return cls(conditions=tuple(chain.from_iterable(held.conditions if isinstance(held, Joined) and held.every is every else (held,) for held in conditions)), every=every)
 
     @override
     def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
-        return any(member.holds(context, item) for member in self.conditions)
+        return (all if self.every else any)(member.holds(context, item) for member in self.conditions)
 
     @property
     @override
     def message(self) -> str:
-        return " or ".join(member.message for member in self.conditions)
-
-    @override
-    def __or__(self, other: Condition) -> "AnyOf":
-        return AnyOf(conditions=(*self.conditions, other))
-
-
-class AllOf(Condition, frozen=True, kw_only=True):
-    """Conjunction of requirements, checked member by member."""
-
-    conditions: tuple[Condition, ...]
-
-    @override
-    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
-        return all(member.holds(context, item) for member in self.conditions)
-
-    @property
-    @override
-    def message(self) -> str:
-        return " and ".join(member.message for member in self.conditions)
+        return (" and " if self.every else " or ").join(member.message for member in self.conditions)
 
     @override
     def check(self, context: bpy.types.Context, item: BpyStruct | None = None) -> Outcome[None]:
-        return accumulated(member.check(context, item) for member in self.conditions).map(lambda _: None)
-
-    @override
-    def __and__(self, other: Condition) -> "AllOf":
-        return AllOf(conditions=(*self.conditions, other))
+        return accumulated(member.check(context, item) for member in self.conditions).map(lambda _: None) if self.every else super().check(context, item)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

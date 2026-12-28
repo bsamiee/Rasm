@@ -1,20 +1,35 @@
 #if !WINDOWS
 using System.Runtime.Versioning;
-using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.FileIO;
+#endif
+using Rasm.RhinoCommon.Documents.Blocks;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Blocks;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-[SupportedOSPlatform("macos")]
-public sealed class LinksTests(Fixtures fixtures) {
+public sealed class LinksTests
+#if !WINDOWS
+    (Fixtures fixtures)
+#endif
+{
     [Fact]
+    public async Task ALinkWithoutAnArchiveReportsTheMissingDefinition() {
+        Guid definition = Guid.NewGuid();
+        Fault<RhinoReason> missing = await Expect.FailReasonAsync(Links.Closure(new LinkedModel.Missing(definition)), RhinoReason.Missing);
+
+        Assert.Equal(definition, Assert.IsType<Guid>(missing.Subject));
+    }
+
+#if !WINDOWS
+
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    [SupportedOSPlatform("macos")]
     public async Task ResettingOneLinkedLayerRestoresItsSourceColorAndLeavesOtherOverridesAlone() {
         string path = await fixtures.PathAsync("elevation.3dm");
         using File3dm file = new();
@@ -33,14 +48,16 @@ public sealed class LinksTests(Fixtures fixtures) {
                 InstanceDefinitionUpdateType.Linked, InstanceDefinitionLayerStyle.Reference, quiet: true))
             from loaded in Calls.Accepted(() => doc.InstanceDefinitions.RefreshLinkedBlock(doc.InstanceDefinitions[index]))
             from placed in Calls.Accepted(() => doc.Objects.AddInstanceObject(index, Transform.Identity) != Guid.Empty)
+            let definition = doc.InstanceDefinitions[index].Id
             let first = doc.Layers.Single(static layer => layer.IsReference && string.Equals(layer.Name, "Steel", StringComparison.Ordinal))
             let other = doc.Layers.Single(static layer => layer.IsReference && string.Equals(layer.Name, "Glass", StringComparison.Ordinal))
             from changed in IO.lift(() => (first.Color, other.Color) = (System.Drawing.Color.Blue, System.Drawing.Color.Blue))
-            from modified in Calls.Accepted(() => doc.Layers.Modify(first, first.Index, quiet: true) && doc.Layers.Modify(other, other.Index, quiet: true))
-            from restored in Links.Reset(doc, doc.InstanceDefinitions[index].Id, layers: Some(Seq(first.Id)))
+            from modified in Calls.Accepted(() => doc.Layers.Modify(first, first.Index, quiet: true))
+            from second in Calls.Accepted(() => doc.Layers.Modify(other, other.Index, quiet: true))
+            from restored in Links.Reset(doc, definition, layers: Some(Seq(first.Id)))
             select (Assert.IsType<Layer>(doc.Layers.FindId(first.Id)).Color.ToArgb(), Assert.IsType<Layer>(doc.Layers.FindId(other.Id)).Color.ToArgb())));
 
         Assert.Equal((System.Drawing.Color.Red.ToArgb(), System.Drawing.Color.Blue.ToArgb()), (reset, retained));
     }
-}
 #endif
+}

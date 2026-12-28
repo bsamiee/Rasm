@@ -118,7 +118,7 @@ class BakeSettings(msgspec.Struct, frozen=True, kw_only=True):
             lying = plain(chosen)
             match domain.formed.get(slots):
                 case held, earlier, Raster(edited=edited) if held is atlas and earlier == lying and edited is not None:
-                    raster = edited(program)
+                    raster = edited(program, atlas.given)
                 case _:
                     raster = program.raster(atlas, **chosen)
             for made in raster.to_option().to_list():
@@ -268,7 +268,7 @@ def _shown(
     """Puts one surface in the material of each group of slots, all of them or none."""
     if (scene := context.scene) is None:
         return Error(Fault.of(Reason.ABSENT, context, member="scene"))
-    unit = length_scale(scene.unit_settings)
+    unit = length_scale(scene)
     terms = fields.outputs(unit)
 
     def surfaced(scope: ExitStack, material: bpy.types.Material, /) -> Outcome[bpy.types.Material]:

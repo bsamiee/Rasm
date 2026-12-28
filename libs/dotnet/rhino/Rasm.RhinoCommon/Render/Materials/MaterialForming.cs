@@ -1,35 +1,28 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Metal;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Render.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed class MaterialForming(TimeProvider clock) : IDesignForming {
-    // --- [DESIGNS]
+[Description("Forms designs on the graphics processor of a Mac, lights their pictures as a photographer does and draws a preview at the pixels a view shows")]
+public sealed class MaterialForming(TimeProvider clock) : DesignForming {
+    public override IO<MaterialLibrary> Library(MaterialDesign design) => MetalMaterials.For(design).Map<MaterialLibrary>(static library => library);
 
-    public Seq<string> Shaders(MaterialDesign design)
-        => design.Library.ToOption().Bind(static library => Optional(library as MetalMaterials)).Map(static library => library.ShaderLibraries).IfNone([]);
+    public override IO<MaterialLibrary> Open(Seq<string> shaderLibraries)
+        => MetalMaterials.Default.Bind(standard => MetalMaterials.Open(standard.Device, shaderLibraries: shaderLibraries)).Map<MaterialLibrary>(static library => library);
 
-    public IO<MaterialDesign> Open(string text, Seq<string> shaders, Option<string> origin)
-        => MetalMaterials.Default.Bind(standard => Scopes.Transfer(MetalMaterials.Open(standard.Device, shaderLibraries: shaders), library => IO.lift(() => library.Design(text, origin))));
-
-    public IO<MaterialLibrary> Library(MaterialDesign design) => MetalMaterials.For(design).Map<MaterialLibrary>(static library => library);
-
-    // --- [PREVIEW]
-
-    public IO<ISurfacePainter> Painter(RhinoDoc document) => MaterialPainter.Open(document, clock);
+    public override Option<Func<RhinoDoc, IO<ISurfacePainter>>> Painter => Some<Func<RhinoDoc, IO<ISurfacePainter>>>(document => MaterialPainter.Open(document, clock));
 
     // --- [PICTURES]
 
-    public IO<Option<PixelFrame>> Picture(MaterialDesign design, DesignPicture asked)
+    public override IO<Option<PixelFrame>> Picture(MaterialDesign design, DesignPicture asked)
         => (from library in MetalMaterials.For(design)
             from scene in IO.lift(() => Scene(design, asked))
             from drawn in asked.Subject.Match(

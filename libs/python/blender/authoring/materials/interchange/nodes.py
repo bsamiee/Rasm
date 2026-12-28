@@ -64,18 +64,6 @@ class Operation(Struct, frozen=True, kw_only=True):
         return expr.kind is self.kind and self.socket in {None, expr.socket} and stated and tail == self.constants
 
 
-class Composite(Struct, frozen=True):
-    """A Blender node MaterialX states as several, written out in simpler Blender nodes.
-
-    Attributes:
-        body: Writes the node out from its linked and settled inputs by socket and the node itself, or answers nothing for a mode MaterialX cannot state.
-        settled: Inputs that decide the shape of the body, so a linked one leaves the node without an equivalent.
-    """
-
-    body: Callable[[Given, Expr], Input]
-    settled: frozenset[str] = frozenset()
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -502,15 +490,6 @@ SCALAR_MODES: Final[Mapping[str, str]] = MappingProxyType({
     "exp": "EXPONENT",
     "modulo": "FLOORED_MODULO",
 })
-VECTOR_MODES: Final[Mapping[str, str]] = MappingProxyType({
-    **{name: mode for name, mode in SCALAR_MODES.items() if is_vector_operation(mode)},
-    "fract": "FRACTION",
-    "normalize": "NORMALIZE",
-    "distance": "DISTANCE",
-    "dotproduct": "DOT_PRODUCT",
-    "crossproduct": "CROSS_PRODUCT",
-    "magnitude": "LENGTH",
-})
 _MEASURES: Final = frozenset(("DISTANCE", "DOT_PRODUCT", "LENGTH"))
 _PLAIN: Final[Mapping[str, Value]] = MappingProxyType({"blend_type": "MIX", "clamp_factor": False, "clamp_result": False})
 
@@ -525,7 +504,15 @@ OPERATIONS: Final[tuple[Operation, ...]] = (
             reads=("vector3",),
             socket="Value" if mode in _MEASURES else "Vector",
         )
-        for name, mode in VECTOR_MODES.items()
+        for name, mode in {
+            **{name: mode for name, mode in SCALAR_MODES.items() if is_vector_operation(mode)},
+            "fract": "FRACTION",
+            "normalize": "NORMALIZE",
+            "distance": "DISTANCE",
+            "dotproduct": "DOT_PRODUCT",
+            "crossproduct": "CROSS_PRODUCT",
+            "magnitude": "LENGTH",
+        }.items()
     ),
     Operation(category="multiply", kind=bpy.types.ShaderNodeVectorMath, returns="vector3", members={"operation": "SCALE"}, reads=("vector3", "float"), socket="Vector"),
     Operation(category="ifgreater", kind=bpy.types.ShaderNodeMath, returns="float", members={"operation": "GREATER_THAN", "use_clamp": False}, fixed={"in1": 1.0, "in2": 0.0}, socket="Value"),
@@ -565,32 +552,35 @@ OPERATIONS: Final[tuple[Operation, ...]] = (
 )
 """Rows of one Blender node are tried in order when writing, and those of one category when reading."""
 
-COMPOSITES: Final[Mapping[type[bpy.types.Node], Composite]] = MappingProxyType({
-    bpy.types.ShaderNodeMath: Composite(_calculated),
-    bpy.types.ShaderNodeVectorMath: Composite(_calculated),
-    bpy.types.ShaderNodeClamp: Composite(lambda given, _: _bounded(given["Value"], math("MINIMUM", given["Min"], given["Max"]), math("MAXIMUM", given["Min"], given["Max"]))),
-    bpy.types.ShaderNodeMapRange: Composite(_ranged),
-    bpy.types.ShaderNodeMix: Composite(_blended),
-    bpy.types.ShaderNodeHueSaturation: Composite(_shifted),
-    bpy.types.ShaderNodeBrightContrast: Composite(_brightened),
-    bpy.types.ShaderNodeInvert: Composite(lambda given, _: _blend(given["Fac"], given["Color"], vector_math("SUBTRACT", 1.0, given["Color"]), bpy.types.NodeSocketColor)),
-    bpy.types.ShaderNodeValToRGB: Composite(_ramped),
-    bpy.types.ShaderNodeFloatCurve: Composite(_drawn),
-    bpy.types.ShaderNodeRGBCurve: Composite(_drawn),
-    bpy.types.ShaderNodeVectorCurve: Composite(_drawn),
-    bpy.types.ShaderNodeMapping: Composite(_mapped),
-    bpy.types.ShaderNodeVectorRotate: Composite(_rotated),
-    bpy.types.ShaderNodeNormalMap: Composite(_tilted),
-    bpy.types.ShaderNodeTangent: Composite(lambda _, expr: _circled(str(expr.members["axis"])) if expr.members["direction_type"] == "RADIAL" else None),
-    bpy.types.ShaderNodeNewGeometry: Composite(lambda _, expr: _circled("Z") if expr.socket == "Tangent" else None),
-    bpy.types.ShaderNodeTexNoise: Composite(_clouded, frozenset(("Detail", "Distortion"))),
-    bpy.types.ShaderNodeTexWave: Composite(_waved, frozenset(("Detail", "Distortion"))),
-    bpy.types.ShaderNodeTexMagic: Composite(_swirled, frozenset(("Distortion",))),
-    bpy.types.ShaderNodeTexGradient: Composite(_graded),
-    bpy.types.ShaderNodeTexChecker: Composite(_checked),
-    bpy.types.ShaderNodeFresnel: Composite(lambda given, _: _reflected(_facing(given.get("Normal")), arithmetic("MAXIMUM", given["IOR"], 1e-5))),
-    bpy.types.ShaderNodeLayerWeight: Composite(_weighed, frozenset(("Blend",))),
+COMPOSITES: Final[Mapping[type[bpy.types.Node], Callable[[Given, Expr], Input]]] = MappingProxyType({
+    bpy.types.ShaderNodeMath: _calculated,
+    bpy.types.ShaderNodeVectorMath: _calculated,
+    bpy.types.ShaderNodeClamp: lambda given, _: _bounded(given["Value"], math("MINIMUM", given["Min"], given["Max"]), math("MAXIMUM", given["Min"], given["Max"])),
+    bpy.types.ShaderNodeMapRange: _ranged,
+    bpy.types.ShaderNodeMix: _blended,
+    bpy.types.ShaderNodeHueSaturation: _shifted,
+    bpy.types.ShaderNodeBrightContrast: _brightened,
+    bpy.types.ShaderNodeInvert: lambda given, _: _blend(given["Fac"], given["Color"], vector_math("SUBTRACT", 1.0, given["Color"]), bpy.types.NodeSocketColor),
+    bpy.types.ShaderNodeValToRGB: _ramped,
+    bpy.types.ShaderNodeFloatCurve: _drawn,
+    bpy.types.ShaderNodeRGBCurve: _drawn,
+    bpy.types.ShaderNodeVectorCurve: _drawn,
+    bpy.types.ShaderNodeMapping: _mapped,
+    bpy.types.ShaderNodeVectorRotate: _rotated,
+    bpy.types.ShaderNodeNormalMap: _tilted,
+    bpy.types.ShaderNodeTangent: lambda _, expr: _circled(str(expr.members["axis"])) if expr.members["direction_type"] == "RADIAL" else None,
+    bpy.types.ShaderNodeNewGeometry: lambda _, expr: _circled("Z") if expr.socket == "Tangent" else None,
+    bpy.types.ShaderNodeTexNoise: _clouded,
+    bpy.types.ShaderNodeTexWave: _waved,
+    bpy.types.ShaderNodeTexMagic: _swirled,
+    bpy.types.ShaderNodeTexGradient: _graded,
+    bpy.types.ShaderNodeTexChecker: _checked,
+    bpy.types.ShaderNodeFresnel: lambda given, _: _reflected(_facing(given.get("Normal")), arithmetic("MAXIMUM", given["IOR"], 1e-5)),
+    bpy.types.ShaderNodeLayerWeight: _weighed,
 })
+"""Blender nodes MaterialX states as several, each written out in simpler Blender nodes from its inputs by socket and the node itself, or as nothing for a mode MaterialX cannot state."""
+SETTLED: Final = frozenset(("Blend", "Detail", "Distortion"))
+"""Inputs that decide the shape of a node written out, so a linked one can leave it without an equivalent."""
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

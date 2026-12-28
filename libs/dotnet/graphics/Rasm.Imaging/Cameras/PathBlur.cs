@@ -1,0 +1,63 @@
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using System.Numerics;
+using Rasm.Editing.Properties;
+using Rasm.Imaging.Analysis;
+using Rasm.Imaging.Effects;
+using Rasm.Imaging.Filters;
+using Rasm.Imaging.Masks;
+using Rasm.Imaging.Pixels;
+
+namespace Rasm.Imaging.Cameras;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+[Description("Smears light along a path: one way, out of a center as a lens zooms, around it as a wheel turns, or along what moves in a clip")]
+public sealed record PathBlur : IEffect<PathBlur> {
+    [Description("Way from the middle of the path to its end, the same everywhere, in short sides")][Usual(-0.1d, 0.1d)] public Vector2 Travel { get; init; }
+    [Description("Short sides the path runs away from the center at the rim, toward it below 0")][Usual(-0.1d, 0.1d)] public float Zoom { get; init; }
+    [Description("Short sides the path runs around the center at the rim")][Usual(-0.1d, 0.1d)] public float Spin { get; init; }
+    [Description("Place the zoom and the spin leave still, as a share of the picture")][Usual(0d, 1d)] public Vector2 Center { get; init; } = new(0.5f);
+    [Description("Power of the distance from the center by which zoom and spin grow, 1 for a turning or approaching picture")]
+    [Range(0f, 8f), Usual(0d, 3d)] public float Order { get; init; } = 1f;
+    [Description("Shape of the rim through the corners, 1 a circle and 0 an ellipse with the sides of the picture")]
+    [Range(0f, 1f)] public float Roundness { get; init; } = 1f;
+    [Description("Times the path is as long, which a mask can hold back")]
+    [Range(0f, float.MaxValue), Usual(0d, 2d)] public Varying<float> Amount { get; init; } = 1f;
+
+    [Description("Exposure along the path. Its seconds also follow what moves in a clip, found between its frames")]
+    public Shutter Shutter { get; init; } = Shutter.Instant;
+    [Description("Farthest what moves carries light over the whole exposure")]
+    public ShortSideLength Reach { get; init; } = FlowSettings.Default.Reach;
+
+    [Description("Standard deviation of the light along the path as a share of its half, 16 for an even one")]
+    [Range(0.2f, 16f), Usual(0.3d, 1d)] public float Softness { get; init; } = 16f;
+    [Description("Share of the light that parts into its wavelengths along the path")]
+    [Range(0f, 1f)] public float Dispersion { get; init; }
+    [Description("Share of its own light by which a place weighs less, which keeps a single bright pixel from flickering and dims it")]
+    [Range(0f, 1f)] public float Steadiness { get; init; }
+    [Description("What lies beyond the picture. Left out of the mean where unset")]
+    public Option<WrapMode> Border { get; init; } = WrapMode.Clamp;
+
+    public static PathBlur Default { get; } = new() { Travel = new Vector2(0.02f, 0f) };
+    public static PathBlur Wheel { get; } = new() { Spin = 0.06f };
+    public static PathBlur ZoomBurst { get; } = new() { Zoom = 0.08f };
+    public static PathBlur Prism { get; } = new() { Zoom = 0.02f, Order = 2f, Dispersion = 1f };
+    public static PathBlur Clip { get; } = new() { Shutter = Shutter.Cine };
+
+    private bool Follows => Shutter.Seconds > NodaTime.Duration.Zero;
+
+    public bool Idle => Amount.Value is 0f || (this is { Travel: { X: 0f, Y: 0f }, Zoom: 0f, Spin: 0f } && !Follows);
+
+    public EffectNeeds Needs => EffectNeeds.FromSettings(this) + (Follows ? new EffectNeeds { Shot = true, Time = true } : EffectNeeds.None);
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => context.Varied(input, Amount).Map(amount => {
+            float side = amount.Magnitude * context.Canvas.ShortSide;
+            return Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.Smeared(side * Travel, context.Working) {
+                Center = Center, Zoom = side * Zoom, Spin = side * Spin, Order = Order, Roundness = Roundness, Shutter = Shutter with { Seconds = Shutter.Seconds * amount.Magnitude },
+                Motion = (Follows ? context.Since(input, context.Encoding) : None).Map(static held => (held.Vectors, held.Field)), Reach = (float)Reach.Pixels(context.Canvas),
+                Share = amount.Shares, Softness = Softness, Dispersion = Dispersion, Steadiness = Steadiness, Border = Border,
+            }));
+        });
+}

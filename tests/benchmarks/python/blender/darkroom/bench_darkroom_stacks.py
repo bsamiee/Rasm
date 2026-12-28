@@ -3,7 +3,7 @@
 import bpy
 
 from rasm.addons.addon import Addon
-from rasm.blender_host.plugin import Extension
+from rasm.blender_host.plugin import Extension, no_datablock_leaks
 from rasm.compositing.effects.declaration import Entry
 from rasm.compositing.operations.blending import Blend
 from rasm.compositing.stacks.layers import LayerStack
@@ -41,9 +41,8 @@ def test_remove_middle_grade(benchmark: BenchmarkFixture, extension: Extension, 
 
     restored()
     source = extension.vendored(KeyedTree).of(tree, addon.manifest.id).nodes[before.layers[0].node].as_pointer()
-    blocks = len(tuple(bpy.data.all_ids))
-    assert benchmark.pedantic(removed, setup=restored, rounds=24, warmup_rounds=2) == {"FINISHED"}
-    assert len(tuple(bpy.data.all_ids)) <= blocks
+    with no_datablock_leaks():
+        assert benchmark.pedantic(removed, setup=restored, rounds=24, warmup_rounds=2) == {"FINISHED"}
     held = settled(stack.read())
     assert [[found.key for found in layer.effects] for layer in held.layers] == [[found.key for found in layer.effects] for layer in after.layers]
     assert held.effects[target.effects[2].key][1].blend == grade[2].blend

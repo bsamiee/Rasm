@@ -80,8 +80,8 @@ public static class PictureHandles {
 
         public Widget Line(Bound<UnitLine> line, Option<Seq<UnitPoint>> snaps = default)
             => sheet.Edited(line,
-                (nameof(UnitLine.From), static held => held.From, static (held, from) => held with { From = from }),
-                (nameof(UnitLine.To), static held => held.To, static (held, to) => held with { To = to }), closed: false, snaps);
+                (nameof(UnitLine.From), static held => held.From, static (held, from) => from == held.To ? held : held with { From = from }),
+                (nameof(UnitLine.To), static held => held.To, static (held, to) => to == held.From ? held : held with { To = to }), closed: false, snaps);
 
         public Widget Area(Bound<UnitRect> area, Option<Seq<UnitPoint>> snaps = default)
             => sheet.Edited(area,
@@ -281,7 +281,7 @@ public static class PictureHandles {
         }
 
         private Handle DepthHandle(Bound<UnitsNet.Length> distance, double most, Func<UnitsNet.Length, string> label) {
-            Plane eye = camera.Pose.Frame;
+            Plane eye = camera.Frame;
             Rectangle3d sheet = camera.Sheet;
             double at = distance.Value.Map(length => Quantities.As(length, camera.Unit)).IfNone(0d);
             Vector3d sight = -eye.ZAxis;
@@ -301,7 +301,7 @@ public static class PictureHandles {
 
             Point3d OnFloor(double edge) {
                 Point3d point = sheet.PointAt(edge, 0.5d);
-                Point3d section = camera.Pose.Lens is CameraLens.Parallel ? point + sight * (at - camera.TargetDepth) : eye.Origin + (point - eye.Origin) * (at / camera.TargetDepth);
+                Point3d section = camera.Lens is CameraLens.Parallel ? point + sight * (at - camera.TargetDepth) : eye.Origin + (point - eye.Origin) * (at / camera.TargetDepth);
                 return section - vertical * (section.Z / vertical.Z);
             }
         }

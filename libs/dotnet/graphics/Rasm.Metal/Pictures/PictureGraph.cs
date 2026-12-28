@@ -21,7 +21,6 @@ using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Reconstruction;
 using Rasm.Metal.Textures;
-using Rasm.Metal.Vectors;
 using Rasm.Storage.Digests;
 using TinyEXR;
 
@@ -85,8 +84,8 @@ internal sealed class PictureGraph {
     private ImmutableHashSet<UInt128> _retained = [];
     private Seq<(ImageSource Source, UInt128 Digest)> _sources;
 
-    [Description("Pictures of coded streams whose earlier ones can be drawn again, each after those it reads")]
-    internal Seq<(Picture.Generated Picture, CodedFrame Frame, UInt128 Digest)> Coded { get; private set; }
+    [Description("Pictures of streams that need earlier ones, which can be drawn again. Each comes after those it reads")]
+    internal Seq<(Picture.Generated Picture, StreamFrame Frame, UInt128 Digest)> Replays { get; private set; }
 
     [Description("Pictures drawn in commands of their own, which the commands of a host take only where they are kept already")]
     internal ImmutableHashSet<UInt128> Apart { get; private set; } = [];
@@ -125,6 +124,11 @@ internal sealed class PictureGraph {
         return digest;
     }
 
+    private UInt128 Replayed(Picture.Generated picture, StreamFrame frame, UInt128 digest) {
+        Replays = Replays.Add((picture, frame, digest));
+        return Separate(digest);
+    }
+
     [Description("Key of an item this graph was lowered from. Asking changes nothing, so several frames can read one graph at once")]
     internal Fin<UInt128> Digest(GraphItem item) => _digests.TryGetValue(item.Identity, out UInt128 known) ? known : Fault.Of(MetalReason.Missing, item.Identity.GetType());
 
@@ -160,7 +164,7 @@ internal sealed class PictureGraph {
                 KernelOutput.Volume or KernelOutput.Rows => [],
             })).Filter(static read => read is Picture or KernelRows.Written or KernelVolume.Written).Map(static read => new GraphItem(read)),
             Picture.Kernel kernel => [kernel.Run],
-            Picture.Generated { Field: DrawnVectors } => [],
+            Picture.Generated { Field: VectorView } => [],
             Picture.Pattern pattern => pattern.Field.Pictures.Map(static read => new GraphItem(read)),
             KernelRows.Written rows => [rows.Run],
             KernelVolume.Written volume => [volume.Run],
@@ -409,12 +413,12 @@ internal sealed class PictureGraph {
             Picture.Generated { Field: ProceduralField.DensityLayer layer } generated when layer.Source.Basis is not White =>
                 Sampled(generated, frame => layer with { Frame = frame * layer.Frame }, layer.Source.Basis is Voronoi ? 2 : 1,
                     double.Min(double.Abs(layer.Source.ScaleX), double.Abs(layer.Source.ScaleY))),
-            Picture.Generated { Field: CodedFrame coded } generated =>
-                Walked(coded.Picture).Map(read => _lowered.TryGetValue(read, out Node? given) && given.Constant).Bind(replays =>
-                    Lower(generated, Codecs.Coded(coded, generated.Extent, replays)).Map(digest => {
-                        Coded += replays ? Seq((generated, coded, digest)) : [];
-                        return replays ? Separate(digest) : digest;
-                    })),
+            Picture.Generated { Field: StreamFrame frame } generated =>
+                from read in Walked(frame.Picture)
+                let known = frame is { Runs: true, Interval.IsSome: true } && _lowered[read].Constant
+                from keeps in known ? Streams.Counted(frame, generated.Extent).Map(static plan => plan is not { Earlier: 1u, Carried: 0UL }) : frame.Runs
+                from digest in Lower(generated, Streams.Shown(frame, generated.Extent, keeps, stable: known || !keeps))
+                select known && keeps ? Replayed(generated, frame, digest) : digest,
             Picture.Generated generated => Generated(generated).Bind(work => Lower(generated, work)),
             Picture.Pattern pattern => Patterns.Plan(pattern).Bind(work => Lower(pattern, work)),
             Picture.Convolved convolved => Lower(convolved, Work.Transform(convolved.Input, convolved, static (scope, pass, source, destination) =>
@@ -426,7 +430,7 @@ internal sealed class PictureGraph {
                 QuantizationScheme.Uniform uniform => Lower(owner, Uniform(owner.Input, uniform)),
                 QuantizationScheme.Palettized palette => Lower(owner, Work.Transform(owner.Input, palette, QuantizationKernels.Painted)),
                 QuantizationScheme.Jpeg { Saves.IsEmpty: true } => Walked(owner.Input),
-                QuantizationScheme.Jpeg history => Lower(owner, Work.Transform(owner.Input, history, Codecs.Saved)),
+                QuantizationScheme.Jpeg history => Lower(owner, Work.Transform(owner.Input, history, Videos.Saved)),
             },
             Picture.Sorted sorted => Lower(sorted, Filtering.Plan(sorted)),
             Picture.Denoised denoised => Lower(denoised, Work.Transform(denoised.Input, denoised, DenoisedPicture.Encode,
@@ -460,7 +464,7 @@ internal sealed class PictureGraph {
             Matching match => ColorMatching.Encode(match, generated.Extent),
             Printing print => Impressions.Encode(print, generated.Extent),
             Tiling tiles => Tilings.Encode(tiles, generated.Extent),
-            DrawnVectors drawn => VectorPicture.Lowered(drawn),
+            VectorView view => VectorPicture.Lowered(view),
             ProceduralField.Starfield stars => Starfields.Encode(stars, generated.Extent),
             ProceduralField.FilmTable film => Films.Table(film, generated.Extent),
             ProceduralField.ScatterSites sites => Work.Draw((sites, generated.Extent), generated.Extent, Populations.Relaxed),
@@ -476,12 +480,11 @@ internal sealed class PictureGraph {
             ProceduralField.Flare flare => Work.Draw(flare, generated.Extent, Flares.Drawn),
             ProceduralField.NoiseMask mask => Patterns.Encode(mask, generated.Extent),
             ProceduralField.Spread spread => Work.Draw(spread, generated.Extent, Lenses.Spread),
-            ProceduralField.STMap => Fault.Of(ImagingReason.Unsupported, nameof(ProceduralField.STMap)),
+            ProceduralField.STMap or StreamFrame => Fault.Of(ImagingReason.Unsupported, generated.Field.GetType()),
             ProceduralField.DensityLayer layer => Patterns.Encode(layer, generated.Extent),
             ProceduralField.ColorFieldLayer field => Patterns.Encode(field, generated.Extent),
             ProceduralField.Bolt bolt => Bolts.Encode(bolt, generated.Extent),
             ProceduralField.DamagedSignal signal => Videos.Damaged(signal, generated.Extent),
-            PlayedFrame played => Videos.Played(played, generated.Extent),
         })
         .Map(work => work is Work.Kernel kernel ? kernel with { Extent = Some(generated.Extent) } : work);
 

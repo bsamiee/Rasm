@@ -33,7 +33,7 @@ internal static class Inlay {
     // --- [CONTROLS]
 
     internal static Group<StudioState> Drawing { get; } = new(
-        Row.Run<StudioState>("Lay a Drawing", Lay) with {
+        Row.Run<StudioState>("Lay a Drawing", static state => Lay(state)) with {
             Help = "Each closed curve or hatch becomes a piece on the face it lies on, as in a marquetry. Name it, or its layer, after its wood: satinwood, or satinwood, shaded. A curve that runs across cuts the pieces it crosses. Lay the drawing again after you change it.",
         },
         Row.Show<StudioState>("Pieces", static state => new View.Text(string.Create(LocalText.Culture, $"{Pieces(state):N0} drawn pieces")) { Role = TypeRole.Note }) with {

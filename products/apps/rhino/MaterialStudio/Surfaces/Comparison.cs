@@ -6,7 +6,6 @@ using Rasm.Editing.Values;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
@@ -19,12 +18,10 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia;
-using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Input;
-using Rasm.Skia.Layout;
-using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -75,116 +72,76 @@ internal sealed record DesignChange(string Section, string Name, Differences<Mat
         } : None;
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+internal readonly union Division(ViewLine, MaterialTarget);
 
-internal static class Comparison {
+internal sealed record Comparison(Subject Other) {
     private const double Level = 1e-3;
 
-    private static Fin<StudioState> Exchanged(StudioState state)
-        => state.Bench.Rival.ToFin(Fault.Of(RhinoReason.Missing, nameof(Workbench.Rival)))
-            .Map(rival => state with {
-                Bench = state.Bench.With(rival) with { Rival = Some(state.Bench.Subject), ShowsRival = state.Bench.ShowsRival, Beside = state.Bench.Beside, Split = state.Bench.Split },
-            });
+    public bool OtherLeads { get; init; }
+    public Option<Division> Division { get; init; }
 
-    internal static Field<StudioState, bool> Flick { get; } = Row.Of(static (StudioState state) => state.Bench.ShowsRival)
-        .Styled(keys: Some<Shortcut>(new Shortcut.Pressed(ConsoleKey.Tab) { Modifiers = KeyModifiers.None })) with {
+    internal Option<ViewLine> Split => Division.Bind(static held => held is ViewLine line ? Some(line) : None);
+    internal Option<MaterialTarget> Beside => Division.Bind(static held => held is MaterialTarget wall ? Some(wall) : None);
+
+    internal static Field<StudioState, bool> Flick { get; } = Row.Of(static (StudioState state) => state.Bench.Compared, static (Comparison held) => held.OtherLeads)
+        .Styled(keys: Some<Shortcut>(new Shortcut.Pressed('\\'))) with {
         Name = "Show the other",
-        Shown = static state => state.Rival.IsSome && state.Bench.Beside.IsNone,
+        Shown = static state => state.Rival.IsSome && state.Beside.IsNone,
         Help = "Switch the wall between the two candidates in place. In a split view they change sides.",
     };
 
     // --- [SPLIT]
 
-    private static readonly Property<StudioState, ViewLine> s_line = Row.Of<StudioState, ViewLine>("Line between the two", static state => state.Bench.Split,
-        static (state, line) => state with { Bench = state.Bench with { Split = Some(line) } }).Member;
+    private static readonly Property<StudioState, ViewLine> s_line
+        = Row.Of<StudioState, ViewLine>("Line between the two", static state => state.Split, static (state, line) => state.With(bench => bench.Divided(Some<Division>(line)))).Member;
 
-    private static readonly Field<StudioState, double> s_across = Lined("Line across the view", static line => line.Through.X, static (line, share) => line with { Through = new Point2d(share, line.Through.Y) },
-        Scale.Percent with { Detents = [new Detent(0.5, "Middle")] }, static line => double.Abs(double.Cos(line.Turn.Radians.ToDouble())) > Level);
-
-    private static readonly Field<StudioState, double> s_up = Lined("Line up the view", static line => line.Through.Y, static (line, share) => line with { Through = new Point2d(line.Through.X, share) },
-        Scale.Percent with { Detents = [new Detent(0.5, "Middle")] }, static line => double.Abs(double.Sin(line.Turn.Radians.ToDouble())) > Level);
-
-    private static readonly Field<StudioState, double> s_turn = Lined("Turn of the line", static line => line.Turn.Radians.ToDouble(),
-        static (line, radians) => line with { Turn = UnitsNet.Angle.FromRadians(Quantities.Exact(radians)) },
-        Scale.Angle.Above(-double.Pi) with { Curve = new ScaleCurve.Periodic(double.Tau), Detents = [new Detent(0d, "Upright"), new Detent(double.Pi / 2d, "Level")] }, static _ => true);
+    private static readonly Seq<Row<StudioState>> s_lines = [
+        Lined("Line across the view", static line => line.Through.X, static (line, share) => line with { Through = new Point2d(share, line.Through.Y) },
+            Scale.Percent with { Detents = [new Detent(0.5, "Middle")] }, static line => double.Abs(double.Cos(line.Turn.Radians.ToDouble())) > Level),
+        Lined("Line up the view", static line => line.Through.Y, static (line, share) => line with { Through = new Point2d(line.Through.X, share) },
+            Scale.Percent with { Detents = [new Detent(0.5, "Middle")] }, static line => double.Abs(double.Sin(line.Turn.Radians.ToDouble())) > Level),
+        Lined("Turn of the line", static line => line.Turn.Radians.ToDouble(), static (line, radians) => line with { Turn = UnitsNet.Angle.FromRadians(Quantities.Exact(radians)) },
+            Scale.Angle.Above(-double.Pi) with { Curve = new ScaleCurve.Periodic(double.Tau), Detents = [new Detent(0d, "Upright"), new Detent(double.Pi / 2d, "Level")] }, static _ => true),
+    ];
 
     private static Field<StudioState, double> Lined(string name, Func<ViewLine, double> read, Func<ViewLine, double, ViewLine> write, Scale scale, Func<ViewLine, bool> moves)
-        => Row.Of<StudioState, double>(name, state => state.Bench.Split.Map(read), (state, value) => state.Bench.Split.Map(line => s_line.Written(state, write(line, value))).IfNone(state),
-            _ => new Domain<double>.Measured(scale)) with { Shown = state => state.Rival.IsSome && state.Bench.Split.Exists(moves) };
+        => Row.Of<StudioState, double>(name, state => state.Split.Map(read), (state, value) => state.Split.Map(line => s_line.Written(state, write(line, value))).IfNone(state),
+            _ => new Domain<double>.Measured(scale)) with { Shown = state => state.Split.Exists(moves) };
 
-    internal static Widget Divided(WidgetState<StudioState> state, ViewportRef port)
-        => (from line in state.Value.Bench.Split
+    internal static Widget Divider(WidgetState<StudioState> state, ViewportRef port)
+        => (from line in state.Value.Split
             where line.Viewport == Some(port.Id) && !state.Value.Bench.Original && !state.Value.Realtime
             from rival in state.Value.Rival
-            from camera in CameraSource.Viewed(state.Document, port.Viewport).ToOption()
-            select camera.Sheet.Divider(state, state.Of(s_line), state.Value.Bench.ShowsRival ? (state.Value.Title, rival.Title) : (rival.Title, state.Value.Title))).IfNone(Widget.Empty);
+            from camera in CameraView.Of(port.Viewport, state.Document).ToOption()
+            select camera.Sheet.Divider(state, state.Of(s_line), state.Value.Bench.Compared.Exists(static held => held.OtherLeads)
+                ? (state.Value.Title, rival.Title) : (rival.Title, state.Value.Title))).IfNone(Widget.Empty);
 
     private static IO<Unit> Halved(StudioState state)
         => IO.lift(() => Optional(state.Document.Views.ActiveView).Map(static view => view.ActiveViewport.Id).ToFin(Fault.Of(RhinoReason.Missing, nameof(RhinoView)))).OnMainThread
-            .Bind(viewport => state.Bring(bench => bench with { Split = Some(ViewLine.Middle with { Viewport = viewport }), Beside = None }));
+            .Bind(viewport => state.Bring(bench => bench.Divided(Some<Division>(ViewLine.Middle with { Viewport = viewport }))));
 
-    // --- [ROWS]
+    // --- [TWO_WALLS]
 
-    private static readonly Items<StudioState, DesignChange> s_differences = Row.Each<StudioState, DesignChange>("Differences", static state => Some(Differences(state)))
-        .Styled(arrangement: new Arrangement.List()) with {
-        Ordered = false,
-        Removable = false,
-        Shown = static state => !Differences(state).IsEmpty,
-        Identity = Some<Func<DesignChange, Key>>(static held => held.Key),
-        Face = static (state, held) => new Item<DesignChange>(held.Name) {
-            Section = held.Section,
-            Note = held.Worded(state),
-            Actions = [Row.Run<DesignChange>("Take It", change => Taken(state, change)) with { Help = "Give this value of the other candidate to the material in hand." }],
-        }.Styled(picture: held.Color.Map<ItemPicture>(static color => new ItemPicture.Drawn(Swatch(color)))),
-        Activated = Some<Func<StudioState, DesignChange, IO<Unit>>>(Taken),
-    };
+    private static IO<Unit> Neighbored(StudioState state) {
+        bool faces = state.Selected.Head.Exists(static row => row.Target.Face.IsSet);
+        SurfaceTarget Wall(FaceHit hit) => new(hit.Object.Id, faces ? hit.Face : ComponentIndex.Unset);
 
-    internal static Seq<Group<StudioState>> Groups { get; } = [
-        new Group<StudioState>(
-            Row.Show<StudioState>("Candidates", static state => new View.Text(state.Rival.Match(
-                Some: other => $"{state.Title}, against {other.Title}",
-                None: static () => "Choose Compare with This on any tile in Find.")) { Role = TypeRole.Note }),
-            Flick,
-            Row.Run<StudioState>("Split the View", Halved) with {
-                Shown = static state => state.Rival.IsSome && state.Bench.Split.IsNone && !state.Realtime,
-                Help = "The material in hand on the left of a line, the other on the right. Raytraced views show the model as the file has it.",
-            },
-            s_across, s_up, s_turn,
-            Row.Run<StudioState>("Back to a Whole View", static state => state.Bring(static bench => bench with { Split = None })) with {
-                Shown = static state => state.Bench.Split.IsSome && state.Rival.IsSome,
-            },
-            Row.Run<StudioState>("Put the Other on Another Wall", Neighbored) with {
-                Shown = static state => state.Rival.IsSome && state.Bench.Beside.IsNone && !state.Selected.IsEmpty,
-                Help = "The second wall takes the setting out of the first, so both bonds share their courses.",
-            },
-            Row.Run<StudioState>("Back to One Wall", static state => state.Bring(static bench => bench with { Beside = None })) with {
-                Shown = static state => state.Bench.Beside.IsSome,
-            },
-            Row.Change<StudioState>("Exchange", Exchanged) with {
-                Shown = static state => state.Rival.IsSome,
-                Help = "Edit the other candidate and compare it with this one.",
-            }),
-        new Group<StudioState>(
-            Row.Show<StudioState>("Compared", static state => new View.Text(Between(state).Match(
-                Some: static read => read.Match(Succ: static _ => "Both have the same settings.", Fail: static refusal => refusal.Message),
-                None: static () => "Only a material with a design has settings to compare.")) { Role = TypeRole.Note }) with { Shown = static state => Differences(state).IsEmpty },
-            s_differences) { Shown = static state => state.Rival.IsSome },
-        new Group<StudioState>(
-            Row.Run<StudioState>("Keep This", static state => Kept(state, state.Held, state.Bench.Subject)),
-            Row.Run<StudioState>("Keep the Other", static state => state.Bench.Rival.Bind(subject => state.Rival.Map(other => (Subject: subject, Other: other)))
-                .ToFin(Fault.Of(RhinoReason.Missing, nameof(Workbench.Rival))).Bind(rival => Kept(state, rival.Other, rival.Subject)))) {
-            Name = "Decide",
-            Shown = static state => state.Rival.IsSome,
-        },
-    ];
+        return Placement.Asked(state, "Pick the wall for the other candidate", hit => Placement.Takes(hit, faces) && !state.Targets.Exists(target => target == Wall(hit)), hit =>
+            from first in state.Bench.SettingOut.Match(Some: static held => IO.pure(Some(held)), None: () => Placement.Existing(state))
+            from both in first.Traverse(held => held.With(state.Document, state.Units, [Wall(hit)])).As()
+            let wall = (MaterialTarget)new MaterialTarget.Surfaces(Wall(hit))
+            from shown in state.Bring(bench => bench.Divided(Some<Division>(wall)) with { SettingOut = both.Bind(identity) })
+            select unit);
+    }
 
     // --- [DECIDING]
 
-    private static Fin<IO<Unit>> Kept(StudioState state, Candidate candidate, Subject subject)
-        => (state.Bench.SettingOut.IsSome, state.Reach.Target(state).Map(reach => Together(reach, state.Bench.Beside))) switch {
+    private static Fin<IO<Unit>> Kept(StudioState state, Candidate candidate)
+        => (state.Bench.SettingOut.IsSome, state.Reach.Target(state)) switch {
             (true, _) => Placement.Kept(state, candidate),
-            (false, { IsSome: true } walls) => walls.Map(target => state.Assign(candidate, target)).ToFin(Fault.Of(RhinoReason.Missing, nameof(SurfaceTarget))),
-            (false, _) => state.Bring(bench => bench.With(subject)),
+            (false, { IsSome: true }) => state.Target.Map(reach => state.Assign(candidate, Together(reach, state.Beside))),
+            (false, _) when candidate == state.Held => state.Bring(static bench => bench.With(bench.Subject)),
+            (false, _) => state.Take($"Keep {candidate.Title}", candidate.Subject),
         };
 
     private static MaterialTarget Together(MaterialTarget reach, Option<MaterialTarget> beside)
@@ -193,12 +150,15 @@ internal static class Comparison {
             _ => reach,
         };
 
+    private static Fin<StudioState> Exchanged(StudioState state)
+        => (state.Bench.Compared, state.Held.Subject).Apply((compared, mine) =>
+                state.With(bench => bench.With(compared.Other) with { Compared = Some(compared with { Other = mine }) })).As()
+            .ToFin(Fault.Of(RhinoReason.Missing, nameof(Other)));
+
     // --- [DIFFERENCES]
 
     private static Option<Fin<Seq<DesignChange>>> Between(StudioState state)
-        => from mine in state.Finish
-           from theirs in state.Rival.Bind(static other => other.Appearance).Bind(static held => Optional(held as MaterialFinish))
-           select DesignChange.Between(mine, theirs);
+        => (state.Finish, state.Rival.Bind(static other => other.Finish)).Apply(static (mine, theirs) => DesignChange.Between(mine, theirs)).As();
 
     private static Seq<DesignChange> Differences(StudioState state) => Between(state).Bind(static read => read.ToOption()).IfNone([]);
 
@@ -206,28 +166,48 @@ internal static class Comparison {
         => StudioState.Source(state.Document).Write(new Commit<StudioState>($"{change.Name} from {state.Rival.Map(static other => other.Title).IfNone("the other")}",
             now => StudioState.Designed.Changed(now, design => change.Change.Over(design))));
 
-    private static View Swatch(Unicolour color) => new View.Layers {
-        Width = Sizing.Fill, Height = Sizing.Fill,
-        Style = ElementStyle.Styled(StudioTheme.Swatch, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(color))) }),
-        Accessibility = new() { Label = color.Hex },
-    };
-
-    // --- [TWO_WALLS]
-
-    private static IO<Unit> Neighbored(StudioState state) {
-        bool faces = state.Selected.Head.Exists(static row => row.Target.Face.IsSet);
-        SurfaceTarget Wall(FaceHit hit) => new(hit.Object.Id, faces ? hit.Face : ComponentIndex.Unset);
-
-        bool Free(FaceHit hit) => SurfaceTarget.Accepts(hit.Object) && hit.Object.Document?.RuntimeSerialNumber == state.Document.RuntimeSerialNumber
-            && (!faces || (hit.Piece.Within.IsEmpty && SurfaceTarget.IsFace(hit.Face))) && !state.Selected.Exists(row => row.Target == Wall(hit));
-
-        return (from turn in MainLoop.Turn
-                from picked in Prompt.Of("Pick the wall for the other candidate", new PointRequest().OnFaces(Free)).Ask(state.Document)
-                from hit in IO.lift(() => picked.Face.Filter(Free).ToFin(Fault.Of(RhinoReason.Missing, nameof(FaceHit))))
-                let wall = Wall(hit)
-                from first in state.Bench.SettingOut.Match(Some: static held => IO.pure(Some(held)), None: () => Placement.Existing(state))
-                from both in first.Traverse(held => held.With(state.Document, state.Units, [wall])).As()
-                from shown in state.Bring(bench => bench with { Beside = Some<MaterialTarget>(new MaterialTarget.Surfaces(wall)), Split = None, SettingOut = both.Bind(identity) })
-                select unit).OnMainThread;
-    }
+    internal static Seq<Group<StudioState>> Groups { get; } = [
+        new Group<StudioState>([
+            Row.Show<StudioState>("Candidates", static state => new View.Text(state.Rival.Match(
+                Some: other => $"{LocalText.Isolated(state.Title)}, against {LocalText.Isolated(other.Title)}",
+                None: static () => "Choose Compare with This on any tile in Find.")) { Role = TypeRole.Note }),
+            Flick,
+            Row.Run<StudioState>("Split the View", static state => Halved(state)) with {
+                Shown = static state => state.Rival.IsSome && state.Split.IsNone && !state.Realtime,
+                Help = "The material in hand on the left of a line, the other on the right. Raytraced views show the model as the file has it.",
+            },
+            .. s_lines,
+            Row.Run<StudioState>("Put the Other on Another Wall", static state => Neighbored(state)) with {
+                Shown = static state => state.Rival.IsSome && state.Beside.IsNone && !state.Selected.IsEmpty,
+                Help = "The second wall takes the setting out of the first, so both bonds share their courses.",
+            },
+            Row.Change<StudioState>("Back to One View of One Wall", static state => state.With(static bench => bench.Divided(None))) with { Shown = static state => state.Split.IsSome || state.Beside.IsSome },
+            Row.Change<StudioState>("Exchange", Exchanged) with {
+                Shown = static state => state.Rival.IsSome,
+                Help = "Edit the other candidate and compare it with this one.",
+            },
+        ]),
+        new Group<StudioState>(
+            Row.Show<StudioState>("Compared", static state => new View.Text(Between(state).Match(
+                Some: static read => read.Match(Succ: static _ => "Both have the same settings.", Fail: static refusal => refusal.Message),
+                None: static () => "Only a material with a design has settings to compare.")) { Role = TypeRole.Note }) with { Shown = static state => Differences(state).IsEmpty },
+            Row.Each<StudioState, DesignChange>(nameof(Differences), static state => Some(Differences(state))).Styled(arrangement: new Arrangement.List()) with {
+                Ordered = false,
+                Removable = false,
+                Shown = static state => !Differences(state).IsEmpty,
+                Identity = Some<Func<DesignChange, Key>>(static held => held.Key),
+                Face = static (state, held) => new Item<DesignChange>(held.Name) {
+                    Section = held.Section,
+                    Note = held.Worded(state),
+                    Actions = [Row.Run<DesignChange>("Take It", change => Taken(state, change)) with { Help = "Give this value of the other candidate to the material in hand." }],
+                }.Styled(picture: held.Color.Map<ItemPicture>(static color => new ItemPicture.Drawn(ColorPicker.Patch(color)))),
+                Activated = Some<Func<StudioState, DesignChange, IO<Unit>>>(Taken),
+            }) { Shown = static state => state.Rival.IsSome },
+        new Group<StudioState>(
+            Row.Run<StudioState>("Keep This", static state => Kept(state, state.Held)),
+            Row.Run<StudioState>("Keep the Other", static state => state.Rival.ToFin(Fault.Of(RhinoReason.Missing, nameof(Other))).Bind(other => Kept(state, other)))) {
+            Name = "Decide",
+            Shown = static state => state.Rival.IsSome,
+        },
+    ];
 }

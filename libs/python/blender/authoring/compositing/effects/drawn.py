@@ -2,7 +2,7 @@
 
 from abc import abstractmethod
 from bisect import bisect_right
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
 from enum import auto
 from functools import cache, partial
 from itertools import pairwise
@@ -21,7 +21,7 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.bindings.metal import Queue, Texture
-from rasm.compositing.effects.declaration import CompositorEffect, EffectScale, Mix, Prepared, Stage, StagedEffect
+from rasm.compositing.effects.declaration import CompositorEffect, EffectScale, Mix, Prepared, Stage, StagedEffect, Stateful
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.effects.halftone import HalftoneInks
 from rasm.compositing.operations.coordinates import dimensions, PixelGrid, uv_mapped
@@ -50,7 +50,6 @@ from rasm.visual_effects.operations import Operation, Result, Stream
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _HEADER: Final = "drawn"
-_SAME_CODE: Final = 0.5 / 255.0
 _FOOTAGE: Final = {"contrast": 0.004, "outlier": 0.12, "reach": 0.12, "tolerance": 0.5, "relative": 0.02, "cut": 0.25, "steps": 3}
 _TURNS: Final = {"black": 0.0, "cyan": radians(-30.0), "magenta": radians(30.0), "yellow": radians(-45.0)}
 _EVERY_FRAME: Final = ImageFrames(frame_start=0, frame_duration=Descriptor.of(bpy.types.ImageUser, "frame_duration", bpy.types.IntProperty).prop.hard_max, frame_offset=-1)
@@ -82,7 +81,7 @@ class _Source(msgspec.Struct, frozen=True, kw_only=True):
 
         def alike() -> bool:
             held, other = (numpy.frombuffer(source.means, numpy.float32) for source in (self, wanted))
-            return numpy.allclose(held, other, rtol=0.0, atol=_SAME_CODE)
+            return numpy.allclose(held, other, rtol=0.0, atol=0.5 / 255.0)
 
         return (self.settings, self.after) == (wanted.settings, wanted.after) and (self.picture == wanted.picture or (near and alike()))
 
@@ -139,21 +138,15 @@ class _Moment(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """
 
     stage: Stage
-    view: str
     path: Path | None
     private: bool
     first: bool
     past: _Kept | None
 
     @property
-    def number(self) -> int:
-        """Frame of the scene."""
-        return self.stage.scene.frame_current
-
-    @property
     def before(self) -> int:
         """Frame of the scene before this one."""
-        return self.number - self.stage.scene.frame_step
+        return self.stage.scene.frame_current - self.stage.scene.frame_step
 
     @property
     def reached(self) -> bool:
@@ -167,16 +160,25 @@ class _Moment(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             That of the frame before, nothing for a first frame, or where the stored ones back to the first no longer follow each other.
         """
 
-        def unbroken(frames: tuple[_Stored | None, ...]) -> _Source | None:
-            sources = tuple(None if held is None else held.source for held in frames)
-            count = next((index for index, source in enumerate(sources, 1) if source is None or source.after is None), 0)
-            links = pairwise(sources[:count])
-            return sources[0] if count and all(later is not None and earlier is not None and later.after == content_hash(_Source, earlier) for later, earlier in links) else None
+        def stored(path: Path, /) -> Generator[Outcome[_Source | None]]:
+            for number in range(self.before, -1, -self.stage.scene.frame_step):
+                found = _Stored.find(path.with_stem(f"{number:04}")).map(lambda held: None if held is None else held.source)
+                yield found
+                match found:
+                    case Ok(_Source() as source) if source.after is not None:
+                        pass
+                    case _:
+                        return
 
-        path, step = self.path, self.stage.scene.frame_step
+        def unbroken(sources: tuple[_Source | None, ...], /) -> _Source | None:
+            whole = bool(sources) and sources[-1] is not None and sources[-1].after is None
+            linked = (later is not None and earlier is not None and later.after == content_hash(_Source, earlier) for later, earlier in pairwise(sources))
+            return sources[0] if whole and all(linked) else None
+
+        path = self.path
         if self.first or self.past is not None or path is None:
             return Ok(None if self.past is None else self.past.source)
-        return completed(_Stored.find(path.with_stem(f"{number:04}")) for number in range(self.before, -1, -step)).map(unbroken)
+        return completed(stored(path)).map(unbroken)
 
 
 class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
@@ -214,7 +216,7 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
     @property
     @override
     def has_preparation(self) -> bool:
-        return float(self.started(inf)) > 0.0
+        return self._runs(inf)
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
@@ -233,6 +235,13 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
 
     # --- [PREPARATION]
 
+    def _runs(self, frame: float, /) -> bool:
+        match self.started(frame):
+            case int() | float() as amount:
+                return amount > 0.0
+            case bound:
+                raise TypeError(f"started reads {bound.kind.__name__}, not a value")
+
     @override
     def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
         """Draws and stores the frame on a Mac, and loads the stored one elsewhere.
@@ -242,15 +251,14 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
         """
         scene, number, before = stage.scene, stage.scene.frame_current, stage.scene.frame_current - stage.scene.frame_step
         view = stage.image.spec().get_string_attribute("view") if scene.render.use_multiview else ""
-        if float(self.started(number)) <= 0.0:
+        if not self._runs(number):
             return Ok(NOTHING)
-        private, held = scene.original.session_uid in private_scenes(), stage.kept.get((stage.name, view))
+        private, held = (scene.original or scene).session_uid in private_scenes(), stage.state
         moment = _Moment(
             stage=stage,
-            view=view,
             path=None if private or not self.folder else Path(bpy.path.abspath(self.folder), view, f"{number:04}.exr"),
             private=private,
-            first=not self.keeps or before < 0 or float(self.started(before)) <= 0.0,
+            first=not self.keeps or before < 0 or not self._runs(before),
             past=held if isinstance(held, _Kept) and held.frame == before else None,
         )
         return pixels(stage.image).bind(lambda picture: combined(self._source(moment, picture), _Stored.find(moment.path)).bind(partial(self._chosen, moment, picture)))
@@ -260,7 +268,7 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
         stage, (rows, columns, _) = moment.stage, picture.shape
 
         def stated(means: NDArray[numpy.float32], files: tuple[ContentHash, ...], prior: _Source | None) -> _Source:
-            settings = content_hash(type(self), msgspec.structs.replace(self, folder=""), moment.number, stage.rasters, rate(stage.scene), files)
+            settings = content_hash(type(self), msgspec.structs.replace(self, folder=""), stage.scene.frame_current, stage.rasters, rate(stage.scene), files)
             after = None if prior is None else content_hash(_Source, prior)
             return _Source(effect=f"{stage.scene.name}/{stage.name}", settings=settings, after=after, picture=content_hash(DrawnEffect, arrays=(picture,)), means=means.tobytes())
 
@@ -269,7 +277,7 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
 
     def _chosen(self, moment: _Moment, picture: NDArray[numpy.float32], wanted: _Source, stored: _Stored | None, /) -> Outcome[Option[Prepared]]:
         """Decides between the stored frame and a drawing. An effect that goes on draws a frame it has stored too, so that the next one can go on from it."""
-        name, library = moment.stage.name, _open_library()
+        name, frame, library = moment.stage.name, moment.stage.scene.frame_current, _open_library()
         fitting = stored if stored is not None and stored.source.fits(wanted, near=library.is_error()) else None
         match library:
             case Ok(_) if stored is not None and fitting is None and stored.source.effect != wanted.effect:
@@ -281,9 +289,9 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
             case _ if moment.private:
                 return Ok(NOTHING)
             case Error(faults):
-                return Error(Fault.of(Reason.UNMET, name, faults[0].message, member=f"a Mac to draw frame {moment.number}, for which no stored frame fits"))
+                return Error(Fault.of(Reason.UNMET, name, faults[0].message, member=f"a Mac to draw frame {frame}, for which no stored frame fits"))
             case _:
-                return Error(Fault.of(Reason.UNMET, name, member=f"frame {moment.before} drawn in the same render, from which frame {moment.number} goes on"))
+                return Error(Fault.of(Reason.UNMET, name, member=f"frame {moment.before} drawn in the same render, from which frame {frame} goes on"))
 
     def _drawn(self, moment: _Moment, picture: NDArray[numpy.float32], wanted: _Source, fitting: _Stored | None, effects: EffectLibrary, /) -> Outcome[Option[Prepared]]:
         """Draws the frame and stores it, or answers with the stored one where that fits, so effects after this one see the same pixels."""
@@ -304,10 +312,9 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
         return combined(stream, self.drawing(moment.stage, picture, None if past is None else past.picture, effects.native.queue)).bind(ran)
 
     def _answered(self, moment: _Moment, picture: NDArray[numpy.float32], source: _Source, stream: Stream | None, values: NDArray[numpy.float32], /) -> Outcome[Option[Prepared]]:
-        """Keeps what the next frame goes on from, and hands the picture to the compositor."""
-        if self.keeps:
-            moment.stage.kept[moment.stage.name, moment.view] = _Kept(frame=moment.number, source=source, picture=picture, stream=stream)
-        return located(values, moment.stage.image).map(Some)
+        """Hands the picture to the compositor, with what the next frame goes on from where the effect keeps something."""
+        state = _Kept(frame=moment.stage.scene.frame_current, source=source, picture=picture, stream=stream)
+        return located(values, moment.stage.image).map(lambda image: Some(Stateful(image=image, state=state) if self.keeps else image))
 
 
 # --- [FILM]

@@ -5,7 +5,7 @@ from contextlib import AbstractContextManager, contextmanager
 import graphlib
 from inspect import get_annotations
 from types import FunctionType, MappingProxyType, prepare_class
-from typing import Final, get_args, Literal, Never, ReadOnly, TypedDict, TypeGuard
+from typing import Final, get_args, Literal, Never, ReadOnly, TypedDict, TypeGuard, TypeIs
 
 import bpy
 from expression import Option, option, Some
@@ -14,13 +14,14 @@ import numpy
 from rasm.addons.addon import Addon
 from rasm.datablocks.ids.references import embedding_id, IdReference
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import enum_items, EnumRow
+from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import BpyStruct, property_at
 from rasm.records.faults import Outcome
 from rasm.records.iterables import reachable
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type EnumRow = tuple[str, str, str] | tuple[str, str, str, int] | EnumItem | EnumItem[int] | None
 type Update = Callable[[BpyStruct, bpy.types.Context], None]
 
 
@@ -193,6 +194,11 @@ def _callback_needs_hosting(callback: object, name: str, /) -> TypeGuard[Callabl
             return function.__code__.co_argcount != arity or (name == "items" and function.__code__ not in kept_items.__code__.co_consts)
         case _:
             return callable(callback)
+
+
+def is_stated(callbacks: object, /) -> TypeIs[Mapping[str, PropertyCallbacks[Never]]]:
+    """Whether callbacks are stated by name, in place of a function or a scope that gives them."""
+    return isinstance(callbacks, Mapping)
 
 
 def scoped_form[G: bpy.types.PropertyGroup](

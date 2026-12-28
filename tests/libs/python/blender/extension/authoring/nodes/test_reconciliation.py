@@ -5,7 +5,7 @@ from copy import replace
 from functools import reduce
 from itertools import permutations
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, override
 
 import bpy
 from expression import Ok, Some
@@ -420,7 +420,8 @@ def test_a_group_made_by_hand_takes_the_change_of_a_script_and_keeps_that_of_its
         bl_idname = "GoneNode"
         bl_label = "Gone"
 
-        def init(self, _context: bpy.types.Context) -> None:
+        @override
+        def init(self, context: bpy.types.Context) -> None:
             self.outputs.new(bpy.types.NodeSocketFloat.__name__, "Value")
 
     tree = settled(new_group(bpy.types.GeometryNodeTree, "Made by Hand"))
@@ -435,7 +436,7 @@ def test_a_group_made_by_hand_takes_the_change_of_a_script_and_keeps_that_of_its
 
     held = settled(NodeGroup.read(tree, addon.manifest.id))
     assert held.graph.nodes[gone.name].kind is bpy.types.Node
-    assert Link(source=End(node=scale.name, socket="Value"), target=End(node=lift.name, socket="Value"), muted=False) in held.graph.links
+    assert Link(source=End(node=scale.name), target=End(node=lift.name), muted=False) in held.graph.links
     settled(reconcile_tree(held, tree, addon.manifest.id, adopt={key: tree.nodes[key] for key in held.graph.nodes}))
     assert settled(NodeGroup.read(tree, addon.manifest.id)) == held
 

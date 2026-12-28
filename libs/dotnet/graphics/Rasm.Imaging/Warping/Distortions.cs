@@ -143,8 +143,11 @@ public sealed record BrushStroke(
     [Description("Way the brush moved while it pressed, in short sides")][Usual(-0.5d, 0.5d)] public Vector2 Travel { get; init; }
     public ShortSideLength Radius { get; init; } = ShortSideLength.Create(0.2f);
     [Description("Angle the middle turns")] public Angle Turn { get; init; } = Angle.Zero;
+    [Description("Share of the strokes before it that the brush takes back")][Range(0f, 1f)] public float Restored { get; init; }
+    [Description("Share by which what it touches stands still under the strokes after it, below 0 to let it go again")][Range(-1f, 1f)] public float Frozen { get; init; }
+    [Description("Share of its way over which it leaves the picture in place. 0 pushes, 1 turns, grows, restores or freezes along a way")][Range(0f, 1f)] public float Resting { get; init; }
 
-    internal bool Idle => (float)Radius is 0f || (this is { Pressure: 0f, Travel: { X: 0f, Y: 0f } } && Turn == Angle.Zero);
+    internal bool Idle => (float)Radius is 0f || (this is { Pressure: 0f, Travel: { X: 0f, Y: 0f }, Restored: 0f, Frozen: 0f } && Turn == Angle.Zero);
 }
 
 public sealed record Liquify : IEffect<Liquify> {

@@ -24,7 +24,7 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
     private static IO<(RhinoView View, ViewportTarget Target, CameraView Camera)> Staged(RhinoDoc doc, Size size)
         => from view in SteppedScene.Shown(doc, size)
            let target = ViewportTarget.Of(view)
-           from camera in new CameraSource.Port(target).Read(doc)
+           from camera in CameraView.Read(doc, target)
            from sized in IO.lift(camera.Sized(size))
            select (view, target, sized);
 
@@ -44,7 +44,7 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
                 Assert.All([SteppedScene.OnBlock, SteppedScene.OnSlab], point => {
                     System.Drawing.Point pixel = Pixel(staged.Camera, point);
                     (Rectangle area, float[,] depths) = Assert.Single(tiles, tile => tile.Area.Contains(pixel));
-                    Assert.Equal(staged.Camera.Pose.Frame.Origin.Z - point.Z, depths[pixel.Y - area.Y, pixel.X - area.X], doc.ModelAbsoluteTolerance);
+                    Assert.Equal(staged.Camera.Frame.Origin.Z - point.Z, depths[pixel.Y - area.Y, pixel.X - area.X], doc.ModelAbsoluteTolerance);
                 });
                 Assert.Equal(float.PositiveInfinity, tiles[0].Depths[0, 0]);
             })
@@ -70,8 +70,8 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
         static DisplayModeDefinition Shown(float gamma)
             => new(nameof(ViewportCaptureTests), DisplayModeDescription.RenderedId) {
                 Style = new ViewportStyle {
-                    Workflow = new ViewportWorkflow {
-                        Source = DisplayPipelineAttributes.LinearWorkflowUsages.Custom, Colors = true, Textures = true, InputGamma = 2.2f, FrameBuffer = true, OutputGamma = gamma,
+                    LinearWorkflow = new ViewportLinearWorkflow {
+                        Source = DisplayPipelineAttributes.LinearWorkflowUsages.Custom, InputColors = true, InputTextures = true, InputGamma = 2.2f, OutputImage = true, OutputGamma = gamma,
                     },
                 },
             };

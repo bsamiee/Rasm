@@ -52,6 +52,13 @@ public sealed unsafe class MeshShape : IDisposable {
             return read.Map(_ => ((ReadOnlyMemory<mesh_edge>)edges, (ReadOnlyMemory<uint>)turns));
         });
 
+    [Description("Square meters of the parts of each triangle nearest its first, second and third corner. Summed over the corners at a vertex they are the area around it")]
+    public IO<ReadOnlyMemory<Vector3>> Areas(Option<IProgress<double>> progress = default)
+        => _shape.Walked(progress, (shape, cancelled, share) => {
+            Vector3[] areas = Rows<Vector3>(_corners / 3);
+            return Checked(NativeMethods.mesh_shape_areas_read((mesh_shape*)shape, cancelled, share, First(areas)), nameof(Areas)).Map(_ => (ReadOnlyMemory<Vector3>)areas);
+        });
+
     [Description("Lower left corners of the texture tiles the mapping of a material slot covers, by rising v and then u")]
     public Fin<ReadOnlyMemory<Vector2>> Tiles(uint slot = uint.MaxValue)
         => _shape.Retained(shape => Listed<Vector2>(nameof(Tiles), (rows, capacity, count) => NativeMethods.mesh_shape_tiles_read((mesh_shape*)shape, slot, rows, capacity, count)));

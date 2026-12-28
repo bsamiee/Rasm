@@ -47,9 +47,9 @@ from rasm.rasters.files.luts import LutFormat, LutOutput
 from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import Enabled
+from rasm.render.dependencies import content_fingerprint
 from rasm.render.execution.render import private
 from rasm.render.formats import OutputFormat
-from rasm.render.previews.fingerprints import content_fingerprint
 from rasm.render.previews.scene import PreviewScene
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -363,4 +363,4 @@ def _written(call: Call[LutFile], transform: PyOpenColorIO.GroupTransform, /) ->
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ColorChain", "ColorState", "ColorSteps", "CorrectionFile", "LutExport", "LutFile"]
+__all__ = ["ColorChain", "ColorState", "ColorSteps", "LutExport", "LutFile"]

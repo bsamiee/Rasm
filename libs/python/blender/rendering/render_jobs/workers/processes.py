@@ -185,7 +185,7 @@ def attended[T](
         code = child.poll() if answer.is_error() else child.wait()
     if stopped is not None and stopped.is_set() and (code != 0 or answer.is_error()):
         return Error(Fault.of(JobReason.CANCELLED, shlex.join(argv)))
-    return Error(Fault.of(Reason.FAILED, shlex.join(argv), subprocess.CalledProcessError(code, argv, "\n".join(tail)))) if code else answer
+    return answer if code is None or code == 0 else Error(Fault.of(Reason.FAILED, shlex.join(argv), subprocess.CalledProcessError(code, argv, "\n".join(tail))))
 
 
 def last_words(faults: Faults, /) -> str:

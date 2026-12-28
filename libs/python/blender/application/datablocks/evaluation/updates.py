@@ -10,7 +10,8 @@ from expression import Ok
 
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, definition_at, rna_definition
-from rasm.records.faults import Outcome
+from rasm.records.faults import Outcome, present
+from rasm.records.transactions import unwrap
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -70,10 +71,7 @@ def _sent(key: MessageKey, send: partial[None], /) -> None:
         case bpy.types.bpy_prop():
             send(key=key)
         case Descriptor(root=root, owner=path, prop=prop):
-            owner = definition_at(root, path).to_optional()
-            if owner is None:
-                raise LookupError(key.member)
-            send(key=(held(owner), prop.identifier))
+            send(key=(held(unwrap(present(root, key.member, definition_at(root, path)))), prop.identifier))
         case source, name:
             send(key=(held(source), name))
         case source:

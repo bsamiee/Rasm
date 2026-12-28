@@ -4,10 +4,10 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Simulate fluids, fire, smoke, waves and particles in physical units on a Metal GPU, fed by drawn masks and moving pictures</Description>
+        <Description>Simulate smoke, fire, seas, waves, particles and patterns that grow, in physical units on a Metal GPU, fed by drawn masks and moving pictures and drawn into any picture</Description>
         <InterfaceLibrary>rasm-simulation</InterfaceLibrary>
         <RecordForm>Followed</RecordForm>
-        <RecordFixed>simulation_medium;simulation_particle_emission;simulation_ocean_sea;simulation_ocean_swell;simulation_ocean_gain</RecordFixed>
+        <RecordFixed>simulation_particle_emission;simulation_ocean_sea;simulation_ocean_swell;simulation_ocean_gain;simulation_reaction_parameters</RecordFixed>
         <RecordUsings>Rasm.Imaging.Shading;Rasm.Metal.Pipelines</RecordUsings>
     </PropertyGroup>
 
@@ -37,9 +37,10 @@
 
     <ItemGroup Label="Typed Records">
         <RecordHeader Remove="@(RecordHeader)" />
-        <RecordHeader Include="$(NativeSources)simulation/particles/forces.h;$(NativeSources)simulation/particles/look.h;$(NativeSources)simulation/particles/sources.h;$(NativeSources)simulation/water/ocean.h" Namespace="$(RootNamespace)" />
+        <RecordHeader Include="$(NativeSources)effects/particles/sprites.h;$(NativeSources)simulation/fluids/combustion.h;$(NativeSources)simulation/growth/reaction.h;$(NativeSources)simulation/particles/forces.h;$(NativeSources)simulation/particles/look.h;$(NativeSources)simulation/particles/sources.h;$(NativeSources)simulation/water/ocean.h" Namespace="$(RootNamespace)" />
+        <RecordType Include="$(RootNamespace).Medium" Declaration="simulation_medium" />
         <RecordType Include="$(RootNamespace).OceanFoam" Declaration="simulation_foam" />
-        <RecordType Include="$(RootNamespace).SpriteShape" Declaration="effect_sprite_shape" />
+        <RecordType Include="Rasm.Imaging.Patterns.Sprites" Declaration="effect_sprites" />
         <RecordType Include="Rasm.Imaging.Skies.WeatherWind" Declaration="shading_weather_wind" />
     </ItemGroup>
 

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
@@ -14,35 +15,48 @@ namespace Rasm.RhinoCommon.Widgets.Drawing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record ReadoutRun {
-    public sealed record Text(string Content) : ReadoutRun;
-
-    public sealed record Value(Scalar Of, ReadoutFormat Format) : ReadoutRun;
-
-    public sealed record Field(Bound Of, ReadoutFormat Format) : ReadoutRun {
-        public Option<char> Accelerator { get; init; }
+internal closed record ReadoutRun {
+    internal sealed record Text(string Content) : ReadoutRun;
+    internal sealed record Value(Scalar Of, ReadoutFormat Format) : ReadoutRun;
+    internal sealed record Field(Bound Of, ReadoutFormat Format) : ReadoutRun {
+        internal Option<char> Accelerator { get; init; }
     }
+    internal sealed record Displacement : ReadoutRun;
 
-    public sealed record Displacement : ReadoutRun;
-
-    public Scalar When { get; init; } = 1d;
-
-    public Option<Scalar> Size { get; init; }
-
-    public Scalar Accent { get; init; } = 0d;
-
-    public Scalar Refused { get; init; } = 0d;
-
-    public Option<Font.FontWeight> Weight { get; init; }
+    internal Scalar When { get; init; } = 1d;
+    internal Option<Scalar> Size { get; init; }
+    internal Scalar Accent { get; init; } = 0d;
+    internal Scalar Refused { get; init; } = 0d;
+    internal Option<Font.FontWeight> Weight { get; init; }
+    internal Option<CultureInfo> Language { get; init; }
 }
 
-public sealed record Readout(params Seq<ReadoutRun> Runs) {
+[Description("Words and live numbers in one text. Numbers take the units and the language of the document")]
+public sealed record Readout {
     private static readonly ReadoutFormat s_length = Scale.Length.Notation;
     private static readonly ReadoutFormat s_angle = new Notation.Angle();
+
+    public Readout() { }
+
+    internal Readout(params Seq<ReadoutRun> runs) => Runs = runs;
+
+    internal Seq<ReadoutRun> Runs { get; }
+
+    [Description("Values a person types into, first to last")]
+    public Seq<Bound> Fields => toSeq(Runs.OfType<ReadoutRun.Field>().Select(static run => run.Of));
+
+    // --- [CONTENT]
 
     public static Readout Of(ReadoutText text) => new(text.Runs);
 
     public static Readout Of(Scalar value, ReadoutFormat format) => new(new ReadoutRun.Value(value, format));
+
+    [Description("A value a person types into after a click on it, or after the key while the pointer is on its part")]
+    public static Readout Field(Bound of, ReadoutFormat? format = null, char? accelerator = null)
+        => new(new ReadoutRun.Field(of, format ?? of.Rows.ToOption().Bind(static rows => rows.Head).Map(static row => row.Format).IfNone(ReadoutFormat.Plain)) { Accelerator = Optional(accelerator) });
+
+    [Description("How far the drag that is under way has moved the values it holds")]
+    public static Readout Displacement { get; } = new(new ReadoutRun.Displacement());
 
     public static Readout Length(Scalar value, Option<int> places = default)
         => Of(value, places.Map<ReadoutFormat>(static digits => new ReadoutFormat.Measured(new Notation.Spatial { Places = digits })).IfNone(s_length));
@@ -56,23 +70,35 @@ public sealed record Readout(params Seq<ReadoutRun> Runs) {
 
     public static Readout operator +(Readout left, Readout right) => new(left.Runs + right.Runs);
 
-    public Readout Shown(Scalar when) => new(Runs.Map(run => run with { When = run.When * when }).Strict());
+    // --- [APPEARANCE]
 
-    public Readout Sized(Scalar points) => new(Runs.Map(run => run with { Size = points }).Strict());
+    private Readout Each(Func<ReadoutRun, ReadoutRun> change) => new(Runs.Map(change).Strict());
 
-    public Readout Weighted(Font.FontWeight weight) => new(Runs.Map(run => run with { Weight = weight }).Strict());
+    public Readout Shown(Scalar when) => Each(run => run with { When = run.When * when });
 
-    public Readout Accented(Scalar accent) => new(Runs.Map(run => run with { Accent = accent }).Strict());
+    public Readout Sized(Scalar points) => Each(run => run with { Size = points });
 
-    public TextLayout Measure(SolvedTheme theme, WidgetStyle style, ScalarScope? scope = null, Option<float> lineWidth = default, QuantityFormat? format = null) {
+    public Readout Weighted(Font.FontWeight weight) => Each(run => run with { Weight = weight });
+
+    [Description("Written in the stroke color of the style in place of its ink")]
+    public Readout Accented(Scalar accent) => Each(run => run with { Accent = accent });
+
+    [Description("Underlined as a value that was refused")]
+    public Readout Refused(Scalar refused) => Each(run => run with { Refused = refused });
+
+    [Description("Writes the numbers in the digits and units of a language in place of that of the document, as to give one width in two")]
+    public Readout In(CultureInfo language) => Each(run => run with { Language = Some(language) });
+
+    [Description("Changes the numbers alone, as to write them larger than the words around them")]
+    public Readout Numbers(Func<Readout, Readout> change) => new(Runs.Bind(run => run is ReadoutRun.Text ? Seq(run) : change(new Readout(run)).Runs).Strict());
+
+    // --- [LAYOUT]
+
+    public TextLayout Measure(SolvedTheme theme, WidgetStyle style, Option<float> lineWidth = default, QuantityFormat? format = null) {
         QuantityFormat quantities = format ?? theme.Host.Format;
-        (Seq<(ReadoutRun Run, TextRun Written)> runs, TextStyle textStyle) = Lettered(Some(theme), style, scope ?? ScalarScope.Still, quantities);
+        (Seq<(ReadoutRun Run, TextRun Written)> runs, TextStyle textStyle) = Lettered(Some(theme), style, ScalarScope.Still, quantities);
         return theme.Host.Fonts.Layout(runs.Map(static row => row.Written), textStyle, quantities.Culture, width: lineWidth.IfNone(float.PositiveInfinity));
     }
-
-    internal Option<PlacedReadout> Place(FontCollection fonts, Option<SolvedTheme> theme, WidgetAppearance appearance, QuantityFormat format, Point2d anchor,
-        LabelPlace place, Option<float> lineWidth = default, float radians = 0f, bool focused = false)
-        => Placer(fonts, theme, appearance, format, anchor, lineWidth, radians, focused)(place);
 
     internal Func<LabelPlace, Option<PlacedReadout>> Placer(FontCollection fonts, Option<SolvedTheme> theme, WidgetAppearance appearance, QuantityFormat format,
         Point2d anchor, Option<float> lineWidth = default, float radians = 0f, bool focused = false) {
@@ -130,15 +156,14 @@ public sealed record Readout(params Seq<ReadoutRun> Runs) {
         Option<float> Points(Option<Scalar> value) => value.Map(points => (float)points.Value(scope)).Filter(static points => points is > 0f and < float.PositiveInfinity);
     }
 
-    public string Written(QuantityFormat format, ScalarScope scope)
-        => string.Concat(WrittenRuns(format, scope).Map(static row => row.Text));
+    public string Written(QuantityFormat format) => string.Concat(WrittenRuns(format, ScalarScope.Still).Map(static row => row.Text));
 
     private Seq<(ReadoutRun Run, string Text)> WrittenRuns(QuantityFormat format, ScalarScope scope)
-        => Runs.Filter(run => run.When.Value(scope) > 0d).Choose(run => (run switch {
-            ReadoutRun.Text { Content: var content } => Some(content),
-            ReadoutRun.Value { Of: var value, Format: var shown } => shown.Written(format, value.Value(scope)),
-            ReadoutRun.Field { Of: var value, Format: var shown } => shown.Written(format, scope.Component(value, 0)),
-            ReadoutRun.Displacement => scope.Displacement.Bind(reading => reading.Format.Written(format, reading.Value)),
+        => Runs.Filter(run => run.When.Value(scope) > 0d).Choose(run => ((run, run.Language.Map(language => format with { Culture = language }).IfNone(format)) switch {
+            (ReadoutRun.Text { Content: var content }, _) => Some(content),
+            (ReadoutRun.Value { Of: var value, Format: var shown }, var spoken) => shown.Written(spoken, value.Value(scope)),
+            (ReadoutRun.Field { Of: var value, Format: var shown }, var spoken) => shown.Written(spoken, scope.Component(value, 0)),
+            (ReadoutRun.Displacement, _) => scope.Displacement.Bind(reading => reading.Format.Written(format, reading.Value)),
         }).Map(text => (Run: run, Text: text)));
 }
 
@@ -254,7 +279,6 @@ internal sealed record PlacedReadout(System.Drawing.RectangleF Bounds, System.Dr
 
 [InterpolatedStringHandler]
 public ref struct ReadoutText {
-    private static readonly ReadoutFormat s_plain = Scale.Free.Notation;
     private static readonly ReadoutRun s_comma = new ReadoutRun.Text(", ");
 
     public ReadoutText(int _, int __) : this() { }
@@ -273,30 +297,37 @@ public ref struct ReadoutText {
 
     public void AppendFormatted(Readout value) => Runs += value.Runs;
 
-    public void AppendFormatted(Scalar value) => Runs = Runs.Add(new ReadoutRun.Value(value, FormatOf(value).IfNone(s_plain)));
+    public void AppendFormatted(Scalar value) => Runs = Runs.Add(new ReadoutRun.Value(value, FormatOf(value).IfNone(ReadoutFormat.Plain)));
 
     private static Option<ReadoutFormat> FormatOf(Scalar scalar)
         => scalar switch {
             Scalar.Read { Of: var bound, Component: var component } => BoundComponents.For(bound).ToOption().Bind(codec => codec.Rows.At(component).Map(static row => row.Format)),
             Scalar.Applied { Left: var left, Right: var right } => FormatOf(left) || FormatOf(right),
             Scalar.Constant or Scalar.Pane or Scalar.Placed or Scalar.PointAt or Scalar.Projected or Scalar.Proximity or Scalar.State or Scalar.Seen or Scalar.Taken or Scalar.Uniform
-                or Scalar.ViewportPoint or Scalar.StateWeight => None,
+                or Scalar.ViewportPoint or Scalar.ViewportPlace or Scalar.StateWeight => None,
         };
 }
 
+[Description("How a number is written: as a quantity, as one of several names, or in steps of its own")]
 public closed record ReadoutFormat {
-    public sealed record Measured(Notation Notation) : ReadoutFormat;
+    internal sealed record Measured(Notation Notation) : ReadoutFormat;
+    internal sealed record Split(Seq<(double Radix, string Separator, int Padding)> Pieces) : ReadoutFormat;
+    internal sealed record Named(Seq<string> Labels) : ReadoutFormat;
 
-    public sealed record Split(params Seq<SplitPiece> Pieces) : ReadoutFormat;
-
-    public sealed record Named(Seq<string> Labels) : ReadoutFormat;
+    internal static ReadoutFormat Plain { get; } = Scale.Free.Notation;
 
     public static implicit operator ReadoutFormat(Notation notation) => new Measured(notation);
 
-    public static Seq<SplitPiece> Clock { get; } = [
-        new SplitPiece(NodaTime.Duration.FromHours(1).TotalMinutes, ":"),
-        new SplitPiece(NodaTime.Duration.FromMinutes(1).TotalSeconds, ":"),
-    ];
+    [Description("Hours, minutes and seconds of a number of seconds")]
+    public static ReadoutFormat Clock { get; } = Of((NodaTime.NodaConstants.MinutesPerHour, ":", None), (NodaTime.NodaConstants.SecondsPerMinute, ":", None));
+
+    [Description("Names in place of the whole numbers from 0 on")]
+    public static ReadoutFormat Of(Seq<string> names) => new Named(names);
+
+    [Description("Parts of a whole number from the largest to the smallest. Each part after the first states how many of it make one of the part before, what stands between them, and its least number of digits")]
+    public static ReadoutFormat Of(params Seq<(double Radix, string Separator, Option<int> Digits)> pieces)
+        => new Split(pieces.Map(static piece => Fault.Unless(piece.Radix is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, piece.Radix)
+            .Map(_ => (piece.Radix, piece.Separator, int.Max(0, piece.Digits.IfNone(() => (int)double.Ceiling(double.Log10(piece.Radix)))))).ThrowIfFail()).Strict());
 
     internal Option<string> Written(QuantityFormat format, double value)
         => Conversions.Present(value).Bind(at => this switch {
@@ -305,26 +336,11 @@ public closed record ReadoutFormat {
             Split { Pieces: var pieces } => Some(Pieced(format, at, pieces)),
         });
 
-    private static string Pieced(QuantityFormat format, double value, Seq<SplitPiece> pieces) {
+    private static string Pieced(QuantityFormat format, double value, Seq<(double Radix, string Separator, int Padding)> pieces) {
         double rounded = double.Round(value, MidpointRounding.AwayFromZero);
         (string text, double rest) = pieces.FoldBack((Text: "", Carry: double.Abs(rounded)), (held, piece) => (
             Text: string.Concat(piece.Separator, double.Floor(held.Carry % piece.Radix).ToString("F0", format.Culture).PadLeft(piece.Padding, '0'), held.Text),
             Carry: double.Floor(held.Carry / piece.Radix)));
         return format.Culture.WithDigits(string.Concat(rounded < 0d ? format.Culture.NumberFormat.NegativeSign : "", rest.ToString("F0", format.Culture), text));
     }
-}
-
-public sealed record SplitPiece {
-    public SplitPiece(double radix, string separator) => (Radix, Separator) = (radix, separator);
-
-    public double Radix { get; init => field = Fault.Unless(double.IsFinite(value) && value > 0d, RhinoReason.OutOfRange, value).Map(_ => value).ThrowIfFail(); }
-
-    public string Separator { get; init; }
-
-    public Option<int> Digits {
-        get;
-        init => field = value.Traverse(static digits => Fault.Unless(digits >= 0, RhinoReason.OutOfRange, digits).Map(_ => digits)).As().ThrowIfFail();
-    }
-
-    internal int Padding => Digits.IfNone(() => int.Max(0, (int)double.Ceiling(double.Log10(Radix))));
 }

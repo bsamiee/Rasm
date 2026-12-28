@@ -17,9 +17,9 @@ public sealed class FolderQueueTests(Fixtures fixtures) : QueueTests {
         CancellationToken token = TestContext.Current.CancellationToken;
         FolderAddress address = Assert.IsType<FolderAddress>(await AddressAsync());
         await using Store store = await address.Open(Now).RunAsync(token);
-        WorkId damaged = (await store.Run(Work.Enqueue("jobs", "one", 1, Number, 1, priority: 1)).RunAsync(token)).Value;
-        WorkId later = (await store.Run(Work.Enqueue("jobs", "one", 2, Number, 1)).RunAsync(token)).Value;
-        string Row(WorkId id) => Path.Join(address.Root.To(), "jobs", $"{id.To():N}.work");
+        Guid damaged = (await store.Run(Work.Enqueue("jobs", "one", 1, Number, 1, priority: 1)).RunAsync(token)).Value;
+        Guid later = (await store.Run(Work.Enqueue("jobs", "one", 2, Number, 1)).RunAsync(token)).Value;
+        string Row(Guid id) => Path.Join(address.Root.To(), "jobs", $"{id:N}.work");
         await File.WriteAllTextAsync(Row(damaged), "{", token);
         JsonObject row = Assert.IsType<JsonObject>(JsonNode.Parse(await File.ReadAllTextAsync(Row(later), token)));
         row["Added"] = "by a later version";

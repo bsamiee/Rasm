@@ -10,11 +10,23 @@ from cycles.properties import CyclesPreferences
 
 
 def use_cycles(
-    scene: bpy.types.Scene, /, *, device: Literal["CPU", "GPU"] = "CPU", samples: int = 1, threads: int | None = None, resolution: tuple[int, int] = (64, 64), film_transparent: bool = True
+    scene: bpy.types.Scene,
+    /,
+    *,
+    device: Literal["CPU", "GPU"] = "CPU",
+    backend: Literal["CUDA", "HIP", "METAL", "ONEAPI", "OPTIX"] | None = None,
+    ray_tracing: bool | None = None,
+    samples: int = 1,
+    threads: int | None = None,
+    resolution: tuple[int, int] = (64, 64),
+    film_transparent: bool = True,
 ) -> None:
-    """Render the scene through Cycles at a fixed sample count with no denoising, so equal scenes give equal pixels."""
+    """Render the scene through Cycles at a fixed sample count with no denoising, so equal scenes give equal pixels.
+
+    A GPU is the first Cycles finds, or the first of `backend`, and traces rays in hardware where it thinks best, or always or never as `ray_tracing` states.
+    """
     if device == "GPU":
-        _choose_gpu()
+        _choose_gpu(backend, ray_tracing=ray_tracing)
     render = scene.render
     assign(render, engine="CYCLES")
     assign(scene.path_resolve("cycles"), device=device, samples=samples, use_denoising=False)
@@ -25,15 +37,17 @@ def use_cycles(
         render.threads_mode, render.threads = "FIXED", threads
 
 
-def _choose_gpu() -> None:
-    """Choose the first backend Cycles finds a device for, each of its GPUs starting enabled."""
+def _choose_gpu(backend: str | None, /, *, ray_tracing: bool | None) -> None:
+    """Choose a backend Cycles finds a device for whose driver is new enough, each of its GPUs starting enabled."""
     preferences = bpy.context.preferences
     assert preferences is not None
     cycles = preferences.addons["cycles"].preferences
     assert isinstance(cycles, CyclesPreferences)
-    kind = next((kind for kind, *_ in cycles.get_device_types(bpy.context) if any(device.type == kind for device in cycles.get_devices_for_type(kind))), None)
-    assert kind is not None, "Cycles finds no GPU on this machine"
-    cycles.compute_device_type = kind
+    found = [kind for kind, *_ in cycles.get_device_types(bpy.context) if any(device.type == kind and device.meets_driver_requirement for device in cycles.get_device_list(kind))]
+    assert found if backend is None else backend in found, f"Cycles finds no {backend or 'GPU'} on this machine, but {found}"
+    cycles.compute_device_type = backend or found[0]
+    if ray_tracing is not None:
+        assign(cycles, metalrt="ON" if ray_tracing else "OFF", use_hiprt=ray_tracing, use_oneapirt=ray_tracing)
 
 
 def assign(struct: object, /, **members: object) -> None:

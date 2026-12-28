@@ -19,7 +19,6 @@ using Rasm.Skia;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Media;
-using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Wacton.Unicolour;
 
@@ -260,7 +259,7 @@ internal static class MixEditor {
     // --- [READING]
 
     internal static Widget Model(WidgetState<StudioState> state)
-        => state.Held || !state.Session.Exists(static session => !session.Hidden && session.Panel != PanelState.Closed && session.Tool == StudioTools.Edit) ? Widget.Empty
+        => state.Held || !state.Session.Shows(StudioTools.Edit) ? Widget.Empty
             : (from finish in state.Value.Finish
                let blends = Blend.Of(finish.Design)
                where !blends.IsEmpty

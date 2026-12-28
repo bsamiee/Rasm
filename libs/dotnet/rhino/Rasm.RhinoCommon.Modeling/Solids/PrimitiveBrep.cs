@@ -60,11 +60,8 @@ public sealed record PrimitiveBrep : ISingleOperation<GeometricPrimitive, Brep> 
 
 public sealed record BrepConversion : ISingleOperation<GeometryBase, Brep> {
     public bool SplitKinkyFaces { get; init; }
-
     public bool TrimMeshTriangles { get; init; } = true;
-
     public bool PackFaces { get; init; }
-
     public Option<SubDToBrepOptions.ExtraordinaryVertexProcessOption> ExtraordinaryVertices { get; init; }
 
     public IO<Brep> Run(Conditions conditions, GeometryBase subject) => Converted(subject);

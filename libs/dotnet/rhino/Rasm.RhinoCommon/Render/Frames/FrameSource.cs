@@ -22,7 +22,6 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.DocObjects;
 using Rhino.Render;
 using Wacton.Unicolour;
 
@@ -67,11 +66,10 @@ public sealed record FrameSample(Unicolour Color, float Stops, Option<UnitsNet.L
         => document.Filter(_ => SharedObjectId || SharedMaterialId).Match(
             Some: doc => Viewports.With(doc, ViewportTarget.Active, row =>
                 from tolerances in Tolerances.Read(doc, Some(Viewports.SpaceIn(Some(row.Viewport))))
-                from info in use(() => new ViewportInfo(row.Viewport))
-                from pose in IO.lift(CameraPose.Of(info))
+                from shown in CameraView.Read(doc, row)
                 let view = camera.In(Viewports.Units(doc, Some(row.Viewport)))
                 let size = row.Viewport.Size
-                let client = from matched in Conversions.Present(view.Pose.Matches(pose, tolerances), view)
+                let client = from matched in Conversions.Present(view.StandsWith(shown, tolerances), view)
                              let at = row.Viewport.WorldToClient(matched.Sheet.PointAt((float)point.X, 1d - (float)point.Y))
                              where at.IsValid && at.X >= 0d && at.X < size.Width && at.Y >= 0d && at.Y < size.Height
                              select new System.Drawing.Point((int)at.X, (int)at.Y)
@@ -81,7 +79,7 @@ public sealed record FrameSample(Unicolour Color, float Stops, Option<UnitsNet.L
                     }),
                     None: static () => IO.pure(Seq<PickCapture>()))
                 let picked = hits.Filter(hit => ObjectCandidates.IsEmpty || ObjectCandidates.Exists(id => id == hit.ObjectId))
-                    .AsEnumerable().MinBy(hit => hit.SelectionPoint.Map(location => location.DistanceTo(view.Pose.Frame.Origin)).IfNone(double.PositiveInfinity))
+                    .AsEnumerable().MinBy(hit => hit.SelectionPoint.Map(location => location.DistanceTo(view.Frame.Origin)).IfNone(double.PositiveInfinity))
                 select (from hit in Optional(picked)
                         from found in Optional(doc.Objects.FindId(hit.ObjectId))
                         select this with {

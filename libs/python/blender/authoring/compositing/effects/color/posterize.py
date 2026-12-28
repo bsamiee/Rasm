@@ -73,8 +73,8 @@ class Posterize(CompositorRecord, frozen=True, kw_only=True):
         shown = vector_math("MINIMUM", vector_math("MAXIMUM", rounded, 0.0), 1.0)
 
         forward, inverse = PyOpenColorIO.TRANSFORM_DIR_FORWARD, PyOpenColorIO.TRANSFORM_DIR_INVERSE
-        held = combined(hsy(inputs.config, forward, source), hsy(inputs.config, forward, shown)).bind(
-            lambda entering, leaving: hsy(inputs.config, inverse, combine_color(entering["Red"], leaving["Green"], leaving["Blue"]))
+        held = combined(hsy(inputs.context.config, forward, source), hsy(inputs.context.config, forward, shown)).bind(
+            lambda entering, leaving: hsy(inputs.context.config, inverse, combine_color(entering["Red"], leaving["Green"], leaving["Blue"]))
         )
         return held.map(lambda kept: mix(math("MULTIPLY", self.keep_hue, chosen.at(MenuItem.of(PosterizedChannels.RGB).name)), shown, kept))
 

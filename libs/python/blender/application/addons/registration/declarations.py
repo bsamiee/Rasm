@@ -7,20 +7,20 @@ from enum import auto, Enum
 from functools import partial
 from itertools import chain
 import logging
+import sys
 from typing import Final, override, Protocol, runtime_checkable, TypeIs
 
 import bpy
 from expression import Error, Ok
-from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.addon import Addon
+from rasm.addons.drawing.shaders import release_shaders
 from rasm.addons.lifecycle.callbacks import Handler, Subscription, Timer
 from rasm.addons.lifecycle.logs import Log
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.classes import entered, Groups, Interface
-from rasm.addons.registration.lifetimes import RELEASED
 from rasm.datablocks.errors import BlenderReason, report
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import OwnedIds, OwnershipTag, Persistence
@@ -135,7 +135,7 @@ class Registration:
                 case Error(faults):
                     raise RuntimeError("\n".join(report(fault)[1] for fault in faults))
                 case Ok():
-                    _ENABLED[self.package] = stack.pop_all()
+                    vars(sys.modules[self.package])[self.unregister.__qualname__] = stack.pop_all()
 
     @contextmanager
     def opened(self) -> Generator[Outcome[Addon]]:
@@ -159,7 +159,7 @@ class Registration:
 
     def _installed(self, stack: ExitStack, addon: Addon, /) -> Outcome[None]:
         stack.callback(lambda: context_member(bpy.context, bpy.types.WindowManager).map(lambda manager: manager.keyconfigs.update(keep_properties=True)))
-        stack.callback(seq.iter(lambda release: release()), RELEASED)
+        stack.callback(release_shaders)
         settings = stack.enter_context(ExitStack())
         stages = {stage: stack.enter_context(ExitStack()) for stage in _Stage}
         waiting: dict[_Stage, dict[_Entry, None]] = {stage: {} for stage in _Stage}
@@ -228,8 +228,8 @@ class Registration:
         )
 
     def unregister(self) -> None:
-        """Release everything the extension registered."""
-        if (held := _ENABLED.pop(self.package, None)) is not None:
+        """Release everything the extension registered. Its module holds that, as Reload Scripts can run the module again without a release."""
+        if isinstance(held := vars(sys.modules[self.package]).pop(self.unregister.__qualname__, None), ExitStack):
             held.close()
 
 
@@ -305,7 +305,6 @@ def _merged_imports(ownership: OwnedIds, addon: Addon, /) -> Declarations:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-_ENABLED: Final[dict[str, ExitStack]] = {}
 _IMPORTS: Final = Resource(made=_merging)
 
 # --- [EXPORTS] --------------------------------------------------------------------------

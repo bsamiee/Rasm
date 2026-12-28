@@ -128,13 +128,15 @@ public sealed record PaletteReduction(
 
     private static PaletteReduction Stated(Seq<Unicolour> colors) => Default with { Colors = new PaletteColors.Stated(colors) };
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        return Colors switch {
-            PaletteColors.Derived { Count: var count } => Fin.Succ(Reduced(int.Clamp(count.IfNone(QuantizerConstants.MaxColors), QuantizerConstants.MinColors, QuantizerConstants.MaxColors))),
-            PaletteColors.Stated stated => context.Table(stated.Colors).Map(lights => Reduced(lights)),
-        };
+    public Option<EffectReach> Reach(EffectContext context)
+        => Colors is PaletteColors.Stated stated ? context.Table(stated.Colors).ToOption().Bind(lights => Reduced(lights, context).Reach(context)) : None;
 
-        Option<EffectResult> Reduced(Either<int, Picture> colors)
-            => Some<EffectResult>(new Picture.Quantized(input, new QuantizationScheme.Palettized(colors, Method, DitherStrength, Clock.At(context).Period)));
-    }
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => (Colors switch {
+            PaletteColors.Derived { Count: var count } => Fin.Succ<Either<int, Picture>>(int.Clamp(count.IfNone(QuantizerConstants.MaxColors), QuantizerConstants.MinColors, QuantizerConstants.MaxColors)),
+            PaletteColors.Stated stated => context.Table(stated.Colors).Map(static Either<int, Picture> (lights) => lights),
+        }).Map(colors => Some<EffectResult>(new Picture.Quantized(input, Reduced(colors, context))));
+
+    private QuantizationScheme.Palettized Reduced(Either<int, Picture> colors, EffectContext context)
+        => new(colors, Method, DitherStrength, Clock.At(context).Period) { First = context.Origin };
 }

@@ -20,7 +20,6 @@ namespace Rasm.RhinoCommon.Widgets.Hosts;
 
 [SupportedOSPlatform("macos")]
 internal sealed unsafe class DisplayList {
-
     private readonly DisplayRows _rows = new();
     private readonly DisplayPrograms _programs;
     private readonly DisplayStyles _styles;
@@ -284,18 +283,14 @@ internal sealed unsafe class DisplayList {
             rhino_display_pool.components or rhino_display_pool.values => Bounds
                 .Find(held => refused.row >= held.First && refused.row - held.First < held.Codec.Count).Map(static held => held.Codec.Bound.Name),
             rhino_display_pool.parts => Titled((int)refused.row),
-            rhino_display_pool.primitives => Holding(refused.row, static part => part.primitives),
-            rhino_display_pool.readout_runs => Holding(refused.row, static part => part.readout),
-            rhino_display_pool.motions => Holding(refused.row, static part => part.motions)
-                || Holding(refused.row, part => Dragged(part).count is 0u ? default : _primitives.DragMotions(part.input.drag)),
-            rhino_display_pool.drags => Holding(refused.row, Dragged),
-            rhino_display_pool.styles => Holding(refused.row, static part => new() { first = part.style, count = 1u }),
-            rhino_display_pool.detents or rhino_display_pool.operations or rhino_display_pool.scalars or rhino_display_pool.pieces or
-                rhino_display_pool.formats or rhino_display_pool.graduations or rhino_display_pool.stops or rhino_display_pool.gradients or
-                rhino_display_pool.fonts or rhino_display_pool.label_places or rhino_display_pool.rails or rhino_display_pool.joins or
-                rhino_display_pool.snap_curves or rhino_display_pool.objects or rhino_display_pool.texts or rhino_display_pool.characters or
-                rhino_display_pool.geometries or rhino_display_pool.inset_layers or rhino_display_pool.inset_geometry or rhino_display_pool.dashes or
-                rhino_display_pool.rail_maps => None,
+            var pool => Seq<(rhino_display_pool Pool, Func<rhino_part, rhino_range> Rows)>(
+                (rhino_display_pool.primitives, static part => part.primitives),
+                (rhino_display_pool.readout_runs, static part => part.readout),
+                (rhino_display_pool.motions, static part => part.motions),
+                (rhino_display_pool.motions, part => Dragged(part).count is 0u ? default : _primitives.DragMotions(part.input.drag)),
+                (rhino_display_pool.drags, Dragged),
+                (rhino_display_pool.styles, static part => new() { first = part.style, count = 1u }))
+                .Filter(held => held.Pool == pool).Choose(held => Holding(refused.row, held.Rows)).Head,
         };
 
     private static rhino_range Dragged(rhino_part part) => new() { first = part.input.drag, count = part.input.kind is rhino_input_kind.hold ? 1u : 0u };

@@ -7,10 +7,10 @@ from types import MappingProxyType
 from typing import Final, Self
 
 import bpy
-from expression import NOTHING, Option, option, Some
+from expression import Option, option
 import msgspec
 
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Outcome, present
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -33,12 +33,12 @@ class IdName(msgspec.Struct, frozen=True, kw_only=True):
         library = block.library
         return cls(name=block.name, library=library.filepath if library is not None else None)
 
-    def resolve[T: bpy.types.ID](self, kind: type[T], *, data: bpy.types.BlendData | None = None) -> Option[T]:
-        """Finds the named data-block by its type and library, one packed into this file included."""
+    def resolve[T: bpy.types.ID](self, kind: type[T], *, data: bpy.types.BlendData | None = None) -> Outcome[T]:
+        """Returns the named data-block of a type, one packed into this file included, an absent fault where there is none."""
         collection = getattr(bpy.data if data is None else data, collection_name(kind))
-        held = collection.get((self.name, self.library))
         packed = (block for block in collection if self.library is not None and block.is_linked_packed and self == IdName.of(block))
-        return Some(found) if isinstance(found := held if held is not None else next(packed, None), kind) else NOTHING
+        found = (block for block in chain((collection.get((self.name, self.library)),), packed) if isinstance(block, kind))
+        return present(collection, self.name, next(found, None))
 
 
 class IdReference[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
@@ -57,15 +57,15 @@ class IdReference[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
     def of(cls, block: T, *, data: bpy.types.BlendData | None = None) -> Self:
         """Captures the original of a data-block. An embedded tree is held through the data-block it belongs to."""
         original = block.original or block
-        root, member = _location(original, bpy.data if data is None else data) or (original, None)
+        root, member = embedding(original, bpy.data if data is None else data) or (original, None)
         uid, name = _address(root)
         return cls(kind=type(block), uid=uid, name=name, owner=(type(root), member) if member is not None else None)
 
     def resolve(self, *, data: bpy.types.BlendData | None = None) -> Outcome[T]:
         """Returns the data-block this names now, an absent fault once it is removed."""
         roots = getattr(bpy.data if data is None else data, _collection(self))
-        named = (root for root in roots if (root.session_uid == self.uid if self.name is None else _address(root) == (self.uid, self.name)))
-        return option.of_optional(next(filter(None, map(partial(_projected, self), named)), None)).to_result_with(partial(Fault.of, Reason.ABSENT, self.kind, member=self.name or self.uid))
+        named = (root for root in roots if _address(root) == (self.uid, self.name))
+        return present(self.kind, self.name or self.uid, next(filter(None, map(partial(_projected, self), named)), None))
 
     @staticmethod
     def live[B: bpy.types.ID](references: "Iterable[IdReference[B]]", *, data: bpy.types.BlendData | None = None) -> "dict[IdReference[B], B]":
@@ -118,10 +118,11 @@ def _embedded_properties(kind: type[bpy.types.ID], /) -> tuple[bpy.types.Pointer
 
 def embedding_id(block: bpy.types.ID, /, *, data: bpy.types.BlendData | None = None) -> Option[bpy.types.ID]:
     """Returns the owning block of an embedded ID, or the original block for ordinary IDs."""
-    return option.of_optional(_location(block.original or block, bpy.data if data is None else data)).map(lambda address: address[0])
+    return option.of_optional(embedding(block.original or block, bpy.data if data is None else data)).map(lambda found: found[0])
 
 
-def _location(block: bpy.types.ID, data: bpy.types.BlendData, /) -> tuple[bpy.types.ID, bpy.types.PointerProperty | None] | None:
+def embedding(block: bpy.types.ID, data: bpy.types.BlendData, /) -> tuple[bpy.types.ID, bpy.types.PointerProperty | None] | None:
+    """Finds the data-block an embedded one belongs to and the member that holds it, an ordinary one being its own."""
     if not block.is_embedded_data:
         return block, None
     return next(

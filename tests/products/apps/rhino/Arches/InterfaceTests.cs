@@ -341,11 +341,11 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         ArchState before = plain.With(plain.Arch with { Ring = plain.Stone with { Joint = 0.01d } });
         ArchState jointed = before.With(before.Arch with { Ring = before.Stone with { Joint = 0.02d } });
         ArchState both = jointed.With(jointed.Arch with { Span = jointed.Arch.Span.Reaching(1.5d * jointed.Span).ThrowIfFail() });
-        static Option<string> Named(Widget echo)
+        static string Named(Widget echo)
             => echo.Parts.Bind(static part => part.Primitives).Choose(static primitive => Optional(primitive as Primitive.Label))
-                .Bind(static label => label.Readout.Runs).Choose(static run => Optional(run as ReadoutRun.Text)).Head.Map(static run => run.Content.Trim());
-        Assert.Equal(Some("Joint"), Named(ArchPreview.Echo(before, jointed)));
-        Assert.Equal(Some("Span"), Named(ArchPreview.Echo(before, both)));
+                .Head.Map(static label => label.Readout.Written(new QuantityFormat(CultureInfo.InvariantCulture))).IfNone("");
+        Assert.StartsWith("Joint ", Named(ArchPreview.Echo(before, jointed)), StringComparison.Ordinal);
+        Assert.StartsWith("Span ", Named(ArchPreview.Echo(before, both)), StringComparison.Ordinal);
         Assert.Empty(ArchPreview.Echo(before, before).Parts);
     }
 }

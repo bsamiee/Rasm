@@ -35,6 +35,7 @@ using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
+using Rhino.UI;
 using Wacton.Unicolour;
 
 namespace Darkroom.Pictures;
@@ -51,7 +52,10 @@ internal static class ViewportHandles {
                         Fin<Effect> (held, seen) => held is Effect<FlareScene> flare
                             ? flare with { State = flare.State with { Lamps = flare.State.Lamps.Map((lamp, index) => index == at ? lamp with { Place = seen } : lamp).Strict() } }
                             : Fault.Of(FinishingReason.Missing, held.Id)).Derived.Filter(static bound => bound is Bound<Vector2> { Value.IsSome: true })).Flatten())
-                + Monoid.combine(effect.Where.Layers.Map((layer, at) => Placed(effect.Id, layer.Source, at)));
+                + Monoid.combine(Focus(effect.Id, static held => Some(held.Where), static (held, where) => held with { Where = where })
+                    .Each(static where => where.Layers, static (_, layers) => new Coverage(layers))
+                    .Filter(static layer => layer.Value.Source is CoverageSource.Ramp or CoverageSource.Shape)
+                    .Map(layer => CoverageControls.Drawn(layer, Frame, static (at, _) => at, static (_, _) => Widget.Empty)));
 
         private WidgetState<TPart> Focus<TPart>(Guid id, Func<Effect, Option<TPart>> read, Func<Effect, TPart, Fin<Effect>> write) where TPart : notnull
             => Room.Under(workspace => workspace.Stack.Find(id).Bind(read), (workspace, part) => workspace.Edited(id, held => write(held, part)));
@@ -64,7 +68,7 @@ internal static class ViewportHandles {
             => effect switch {
                 Effect<Vignette> { State: Vignette.Outline outline } => VignetteHandle(effect.Id, outline),
                 Effect<Fog> { State: Fog.Depth } => Handles.Along(State<Fog, Fog.Depth>(effect.Id).Of(static depth => depth.Start),
-                    new Ray3d(Frame.Camera.Pose.Frame.Origin, Frame.Camera.Pose.Target - Frame.Camera.Pose.Frame.Origin)),
+                    new Ray3d(Frame.Camera.Frame.Origin, Frame.Camera.Target - Frame.Camera.Frame.Origin)),
                 _ => Widget.Empty,
             };
 
@@ -75,22 +79,6 @@ internal static class ViewportHandles {
                     .Map(boundary => sheet.Contour(Frame.Extent, boundary, new WidgetStyle { Stroke = Some(s_white) })).IfNone(Widget.Empty)
                 + sheet.Sized(oval.Of(static value => value.Center), (oval.Of(static value => value.Width), oval.Of(static value => value.Height)));
         }
-
-        private Widget Placed(Guid effect, CoverageSource source, int at)
-            => source switch {
-                CoverageSource.Ramp => Frame.Camera.Sheet.Line(Sourced<CoverageSource.Ramp>(effect, at).Of(static ramp => ramp.Along)),
-                CoverageSource.Shape => Frame.Camera.Sheet.Area(Sourced<CoverageSource.Shape>(effect, at).Under(
-                    shape => Some(shape.Region.Bounds(Frame.Extent)),
-                    (shape, area) => shape.Region.Filling(area, Frame.Extent).Map(region => shape with { Region = region })).Of(static area => area)),
-                CoverageSource.Clouds or CoverageSource.Scattered or CoverageSource.Soil or CoverageSource.Image or CoverageSource.Light or CoverageSource.Color
-                    or CoverageSource.Peaks or CoverageSource.Dust or CoverageSource.Distance or CoverageSource.Elevation
-                    or CoverageSource.Sky or CoverageSource.Facing or CoverageSource.Objects or CoverageSource.Materials or CoverageSource.Subject => Widget.Empty,
-            };
-
-        private WidgetState<TSource> Sourced<TSource>(Guid effect, int at) where TSource : CoverageSource
-            => Focus(effect,
-                held => held.Where.Layers.At(at).Bind(static layer => layer.Source is TSource own ? Some(own) : None),
-                (held, source) => held with { Where = new Coverage(held.Where.Layers.Map((layer, index) => index == at ? layer with { Source = source } : layer)) });
     }
 
     private static readonly ConditionalWeakTable<GradedFrame, PictureProjection.Worn> s_projections = [];
@@ -210,7 +198,7 @@ internal static class ViewportHandles {
                        new WidgetPart(new Primitive.Path(sheet.PointAt((float)edge, 0d), sheet.PointAt((float)edge, 1d))) { Role = WidgetRole.Guide, Style = style })
                    + cell.Footprints.Map(area => new WidgetPart(sheet.Cropped(area).Outline()) {
                        Role = WidgetRole.Guide,
-                       Style = style with { Fill = Some<WidgetPaint>(new WidgetPaint.Hsv(0d, 0d, 1d, 0.14d)) },
+                       Style = style with { Fill = Some<WidgetPaint>(WidgetPaint.Of(0d, 0d, 1d, 0.14d)) },
                    }))).IfNone(Widget.Empty)
                 + PickSurface(workspace, frame, new Key.Named(nameof(WorkspaceView.ScopeColumn)), Wording.Write(LocalText.Culture, "Levels.Waveform"),
                     static (held, at) => held.View.Scope != ScopeKind.Waveform ? held : held with {
@@ -229,7 +217,7 @@ internal static class ViewportHandles {
                 from print in state.Picture.Prints.Find(entry.Id)
                 from stack in entry.Stack(state.Looks, state.Stack).ToOption()
                 let camera = print.Camera
-                let behind = state.Picture.Viewer.Exists(viewer => camera.Sheet.Plane.DistanceTo(viewer.Camera.Pose.Frame.Origin) < 0d)
+                let behind = state.Picture.Viewer.Exists(viewer => camera.Sheet.Plane.DistanceTo(viewer.Camera.Frame.Origin) < 0d)
                 select new WidgetPart(new CameraPicture(camera, entry.Id, (print, stack), size =>
                     PictureCache.Of(state.Document).Kept(state.Document, print.Source, KeptSize.Picture, frame => RenderPicture.Shown(state, frame, new PictureKind.Graded(stack))(size))) {
                     Projection = new PictureProjection.Standing(),
@@ -239,25 +227,32 @@ internal static class ViewportHandles {
                 }));
 
     internal static Widget PickSurface(WidgetState<Workspace> workspace, GradedFrame frame, Key key, string name,
-        Func<Workspace, UnitPoint, Fin<Workspace>> picked) {
+        Func<Workspace, UnitPoint, Fin<Workspace>> picked, Func<UnitPoint, Option<(string Action, Option<string> Detail)>>? caption = null) {
         Rectangle3d sheet = frame.Camera.Sheet;
         Option<PictureTool> tool = workspace.Value.View.Tool;
         return sheet.Pick(new StateEdit((_, point) => workspace.Press(name, state =>
-            (from at in sheet.CoordinatesAt(point)
-             where state.View.Tool == tool && state.Picture.Frame.Exists(live => ReferenceEquals(live, frame))
-             select picked(state, at)).IfNone(state)).Ran([], point)), key);
+                (from at in sheet.CoordinatesAt(point)
+                 where state.View.Tool == tool && state.Picture.Frame.Exists(live => ReferenceEquals(live, frame))
+                 select picked(state, at)).IfNone(state)).Ran([], point)), key)
+            + (from read in Optional(caption)
+               from session in workspace.Session
+               from at in session.Spot.Bind(workspace.Value.Picture.Projected)
+               from words in read(at)
+               select Pointed(words, sheet.PointAt(at))).IfNone(Widget.Empty);
+
+        static Widget Pointed((string Action, Option<string> Detail) words, Point3d at) {
+            Readout heading = ((Readout)words.Action).Weighted(Font.FontWeight.Semibold);
+            return new WidgetPart(new Primitive.Grip(at) { Marker = Some(GripUserInterfaceObjectShape.Circle) }) { Role = WidgetRole.Handle }
+                + new WidgetPart(new Primitive.Label(words.Detail.Map(detail => heading + $"\n{detail}").IfNone(heading), at) { Places = LabelPlace.Beside }) { Role = WidgetRole.Label };
+        }
     }
 
     private static Widget Hue(WidgetState<Workspace> workspace, GradedFrame frame, PictureTool.HuePick pick) {
         CultureInfo culture = LocalText.Culture;
         string name = Wording.Write(culture, "Part.SampleHue");
-        Widget surface = PickSurface(workspace, frame, new Key.Named(nameof(PictureTool.HuePick)).Under(PanelInterface.KeyOf(pick.Effect)), name, (state, at) =>
+        return PickSurface(workspace, frame, new Key.Named(nameof(PictureTool.HuePick)).Under(PanelInterface.KeyOf(pick.Effect)), name, (state, at) =>
             SceneHue(frame, at).Map(rgb => state.Edited(pick.Effect, effect => effect.AroundHue().ToFin(Fault.Of(FinishingReason.Missing, effect.Kind.Key)).Bind(around => around(rgb)))
-                .Map(static updated => updated.Tooled(None))).IfNone(state));
-        return surface + (from session in workspace.Session
-                          from at in session.Spot.Bind(workspace.Value.Picture.Projected)
-                          let word = SceneHue(frame, at).IsSome ? name : Wording.Write(culture, "Part.NoHue")
-                          select MaskTool.PickCaption(word, "", frame.Camera.Sheet.PointAt(at))).IfNone(Widget.Empty);
+                .Map(static updated => updated.Tooled(None))).IfNone(state), at => (SceneHue(frame, at).IsSome ? name : Wording.Write(culture, "Part.NoHue"), Option<string>.None));
     }
 
     internal static Option<Vector3> SceneHue(GradedFrame frame, UnitPoint point)
@@ -279,7 +274,7 @@ internal static class ViewportHandles {
         Widget Light(FrameKey.Light light) {
             Bound<double> stops = Keyed<FrameKey.Light>().Of(Property.Of(static (FrameKey.Light key) => key.Stops)
                 .Mapped(static value => (double)value, static value => (float)value) with { Domain = static _ => new Domain<double>.Measured(CoverageControls.LightStops) });
-            return CoverageControls.LightBar(sheet, stops) + Caption("Compare.WhereLight", ("stops", stops.Format.Write(CoverageControls.LightStops.Notation, light.Stops)));
+            return CoverageControls.LightBar(sheet, (stops, None)) + Caption("Compare.WhereLight", ("stops", stops.Format.Write(CoverageControls.LightStops.Notation, light.Stops)));
         }
 
         WidgetPart Caption(string key, (string Name, MessageValue Value) reading)
@@ -341,8 +336,7 @@ internal static class ViewportHandles {
             WidgetStyle color = new() { Stroke = Some(ink), Ink = Some(ink) };
             WidgetPart locate = new(new Primitive.Label(Wording.Write(LocalText.Culture, "Check.Locate"), new ScalarPoint(44d, 20d, 0d))) {
                 Frame = frame, Role = WidgetRole.Tile,
-                Input = new PartInput.Press(new StateEdit((_, _) => new CameraFit.Extents(box)
-                    .Apply(doc, ViewportTarget.Active, new Redraw.AllViews()).Map(static _ => unit))),
+                Input = new PartInput.Press(new StateEdit((_, _) => CameraView.Fit(doc, ViewportTarget.Active, new CameraFit.Extents(box), new Redraw.AllViews()).Map(static _ => unit))),
             };
             return new Widget([
                 new WidgetPart(new Primitive.Object(id)) { Role = WidgetRole.Modified, Style = color, Tooltip = label },

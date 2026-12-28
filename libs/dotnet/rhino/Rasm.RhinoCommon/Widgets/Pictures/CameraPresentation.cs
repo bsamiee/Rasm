@@ -138,19 +138,13 @@ internal sealed class CameraPresentation {
                 Some: drawn => Drawn(picture, viewport, drawn.Facts, drawn.Device, drawn.Area),
                 None: () => Left(picture, viewport, moved: placed.IsSome).Map(static _ => Option<(CameraFrame, Option<CameraFrame>)>.None));
 
-    private bool Admitted(CameraPicture picture, RhinoViewport viewport) {
-        return picture.Projection switch {
+    private bool Admitted(CameraPicture picture, RhinoViewport viewport)
+        => picture.Projection switch {
             PictureProjection.Matched matched => matched.Viewport.ForAll(viewport.Id.Equals)
-                && Viewed().Exists(current => picture.Camera.In(_document.ModelUnits).Pose.Matches(current, _tolerances)),
+                && CameraView.Of(viewport, _document).ToOption().Exists(current => picture.Camera.In(current.Unit).StandsWith(current, _tolerances)),
             PictureProjection.Screen screen => viewport.ParentView is { } view && view.RuntimeSerialNumber == screen.View && view.MainViewport.Id == viewport.Id,
             PictureProjection.Standing or PictureProjection.Worn => true,
         };
-
-        Option<CameraPose> Viewed() {
-            using ViewportInfo current = new(viewport);
-            return CameraPose.Of(current).ToOption();
-        }
-    }
 
     [SupportedOSPlatform("macos")]
     private IO<Option<(CameraFrame Picture, Option<CameraFrame> Depth)>> Drawn(CameraPicture picture, RhinoViewport viewport, MetalFrameInfo facts, nint device, SKRect area) {

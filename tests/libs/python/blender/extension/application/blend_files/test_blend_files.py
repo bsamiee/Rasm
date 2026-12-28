@@ -60,7 +60,9 @@ def test_an_asset_published_again_keeps_the_others_and_never_links_itself(tmp_pa
 
     def published(blocks: tuple[bpy.types.ID, ...], *, replace: bool = False) -> Outcome[Path]:
         for block in blocks:
-            block.preview_ensure().is_image_custom = True
+            preview = block.preview_ensure()
+            assert preview is not None
+            preview.is_image_custom = True
         return run_steps(publish_assets(folder, "furniture", dict.fromkeys(blocks, AssetMetadata(catalog="Furniture")), namespace="studio", replace=replace))
 
     def furniture(name: str) -> bpy.types.Object:
@@ -72,6 +74,7 @@ def test_an_asset_published_again_keeps_the_others_and_never_links_itself(tmp_pa
     bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
     blend_file.save()
     chair = settled(LibraryFile(path).link({bpy.types.Object: ("Chair",)}))[0].copy()
+    assert chair is not None
     chair.name = "Chair"
 
     faults = refused(published((chair,)), Reason.UNMET, subject=str(path))
@@ -118,7 +121,7 @@ def test_a_shot_opens_without_what_it_lacks_and_takes_back_what_is_found(tmp_pat
     assert lacking() == {unread, *(("ABSENT", str(props / name)) for name in ("chairs.blend", "wood.1001.png", "wood.1002.png"))}
 
     settled(resync_overrides(bpy.data.scenes[0]))
-    assert find_missing_files(tmp_path / "archive").refused == ()
+    assert not find_missing_files(tmp_path / "archive").refused
     assert lacking() == {unread}
     own = bpy.data.objects["Chair"].override_library
     assert own is not None

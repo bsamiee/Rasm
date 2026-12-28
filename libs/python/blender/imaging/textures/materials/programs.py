@@ -4,9 +4,9 @@ from collections.abc import Callable, Collection, Generator, Iterable, Mapping
 import ctypes
 from functools import cached_property
 import math
-from queue import Empty, SimpleQueue
+from queue import Empty, LifoQueue
 from types import MappingProxyType
-from typing import Final, Literal, override, Self, Unpack
+from typing import Literal, override, Self, Unpack
 
 from expression import Error, Ok, Result
 from expression.extra.result import catch
@@ -21,30 +21,26 @@ from rasm.bindings.metal import Texture
 from rasm.records.faults import accumulated, combined, Fault, keyed, Outcome, Reason
 from rasm.records.progress import run_steps
 from rasm.textures.materials.library import MaterialLibrary
-from rasm.textures.materials.listing import Channel, Listing, Plane
+from rasm.textures.materials.listing import Channel, Listing, Plane, Transform
 from rasm.textures.materials.maps import COVERAGE, in_bands, MaterialMaps, Window
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_HELD: Final = 2**30
-_MEASURED: Final = 2**20
-_SAMPLED: Final = 8
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Members = Mapping[str, float | str | tuple[float, ...] | Plane | Members]
+type Members = Mapping[str, float | str | tuple[float, ...] | Members | None]
 
 # --- [DOMAINS]
 
 
-class Supply(msgspec.Struct, frozen=True, eq=False):
-    """What is measured or drawn of a surface before a design forms it, in place of what a raster finds by itself, over its domain at any size.
+class Supply(msgspec.Struct, frozen=True, eq=False, weakref=True):
+    """What is known of a surface before a design forms it, in place of what a raster finds by itself, over its domain at any size. Where it holds no number, or 0 for a name, nothing is known.
 
-    - `plane`: Lanes of the properties beside each other, at most four
-    - `properties`: What they hold, by the names files use. `height` is the relief the first stage starts from, and `geometry_normal` a normal map that relief is found from.
-      `sky` with `visibility`, `convexity`, `region` and `rain` stand for what a raster measures
-    - `radius`: Meters it was measured within, 0 for no size. Of several, a stage reads the first as wide as it asks for, so they go from narrow to wide, at the `radii` of the program
-    - `basis`: The `finished` surface, or the `object` alone, which the relief of the design joins
+    - `plane`: Lanes of the properties beside each other, at most four, whole numbers for names
+    - `properties`: What they hold, by the names files use. `coverage` is the share of the place the others hold on. `height` is the face of the surface, and `geometry_normal`, y up
+      and alone in its plane, gives the relief where no height does. A name such as `element` or `region` takes one lane and stands beside names alone. `sky` with `visibility`,
+      `convexity`, `dustfall` and `rain` stand for what a raster measures
+    - `radius`: Meters a convexity or a sky was measured within, 0 for no size. A stage reads between two, and from the last past it, so an object is measured at the `radii` of the
+      program. Of two for one property and radius the later lies over the earlier
+    - `basis`: The `finished` surface, whose height is the face itself, or the `object` alone, which the relief of the design starts from
     """
 
     plane: NDArray[numpy.float32 | numpy.uint32]
@@ -62,10 +58,6 @@ class Domain(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True, wea
     def planes(self) -> Mapping[str, NDArray[numpy.float32 | numpy.uint32]]:
         """What says where its texels lie, by the names the library gives them, nothing for a plane."""
         return {}
-
-    def _supplied(self, shape: tuple[int, int], picked: tuple[NDArray[numpy.intp], ...], /) -> tuple[Supply, ...]:
-        """What is given at some of its texels, a plane of another size left as it is."""
-        return tuple(msgspec.structs.replace(held, plane=held.plane[picked]) if held.plane.shape[:2] == shape else held for held in self.given)
 
 
 class Tile(Domain, frozen=True, eq=False, dict=True, weakref=True):
@@ -117,9 +109,7 @@ class Tile(Domain, frozen=True, eq=False, dict=True, weakref=True):
         """Returns the same plane at one texel for each square of `step`, for a draft."""
         rows, columns = self.shape
         across = max(1, round(columns / step))
-        down = max(1, round(rows * across / columns))
-        middles = numpy.ix_(*(((numpy.arange(count) + 0.5) * size / count).astype(numpy.intp) for count, size in ((down, rows), (across, columns))))
-        return msgspec.structs.replace(self, texels=(down, across), width=self.span, pitch=None, given=self._supplied(self.shape, middles))
+        return msgspec.structs.replace(self, texels=(max(1, round(rows * across / columns)), across), width=self.span, pitch=None)
 
 
 class Atlas(Domain, frozen=True, eq=False, dict=True, weakref=True):
@@ -169,18 +159,14 @@ class Atlas(Domain, frozen=True, eq=False, dict=True, weakref=True):
         if self.pitch is not None:
             return self.pitch
         rows, columns = self.shape
-        every = max(1, math.isqrt(rows * columns // _MEASURED))
+        every = max(1, math.isqrt(rows * columns // 2**20))
         first, second, both = slice(None, -1, every), slice(1, None, every), slice(None, None, every)
-        charts = None if self.charts is None else self.charts.reshape(self.shape)
-
-        def sampled(at: tuple[slice, slice], /) -> tuple[Plane, "NDArray[numpy.integer]"]:
-            points = self.positions[at]
-            return points[..., :3], numpy.where(_covered(points), 1 if charts is None else charts[at], 0)
+        charts = numpy.broadcast_to(numpy.uint32(1), self.shape) if self.charts is None else self.charts.reshape(self.shape)
 
         def distances(near: tuple[slice, slice], far: tuple[slice, slice], /) -> Plane:
-            (start, chart), (end, other) = sampled(near), sampled(far)
-            joined = (chart == other) & (chart > 0)
-            return numpy.linalg.vector_norm(end[joined] - start[joined], axis=-1)
+            start, end = self.positions[near], self.positions[far]
+            joined = (charts[near] == charts[far]) & (charts[near] > 0) & _covered(start) & _covered(end)
+            return numpy.linalg.vector_norm(end[joined][:, :3] - start[joined][:, :3], axis=-1)
 
         steps = numpy.concatenate((distances((first, both), (second, both)), distances((both, first), (both, second))))
         usable = steps[numpy.isfinite(steps) & (steps > 0.0)]
@@ -201,38 +187,11 @@ class Atlas(Domain, frozen=True, eq=False, dict=True, weakref=True):
             slots=None if self.slots is None else self.slots.reshape(self.shape)[picked],
             pitch=self.texel * step,
             padding=math.ceil(self.padding / step),
-            given=self._supplied(self.shape, picked),
+            given=tuple(msgspec.structs.replace(held, plane=held.plane[picked]) if held.plane.shape[:2] == self.shape else held for held in self.given),
         )
 
 
 # --- [RASTERS]
-
-
-class ReliefPasses(TypedDict, total=False, closed=True):
-    """What a raster finds from the relief below the wear, each the members of its native record, 0 leaving a length or count to the raster and `None` the pass out.
-
-    - `relaxation`: Passes over heights found from normals
-    - `exposure`: Search for the sky, by default within a sixteenth of the domain
-    - `weathering`: Erosion and deposition
-    - `wash`: Matter water carries down the relief, `property` naming it
-    - `grouping`: Connected areas of a `property` that become regions
-    - `outline`: Drawn units every stage finds as its own
-    - `ground`, `runoff`: Bed, loose matter and water in meters, and direction and amount of water leaving a texel, in place of what weathering finds
-    - `rainfall`, `hardness`: Factors weathering takes on the rain and on the matter that falls, and the hardness of the bed as Mohs over 10
-    - `finest`: Meters of the smallest features wear tells apart, with three sizes of 4 times the last each
-    """
-
-    relaxation: Members | None
-    exposure: Members | None
-    weathering: Members | None
-    wash: Members | None
-    grouping: Members | None
-    outline: Members | None
-    ground: Plane
-    runoff: Plane
-    rainfall: Plane
-    hardness: Plane
-    finest: float
 
 
 class RasterOptions(TypedDict, total=False, closed=True):
@@ -242,7 +201,9 @@ class RasterOptions(TypedDict, total=False, closed=True):
     - `slot`: Number in the `slots` of an atlas whose texels it forms, every covered one without it
     - `object`, `instance`, `face`: Numbers of what wears it, from which everything random starts, so two walls of one design differ
     - `pictures`: Images in place of the design's own, by their places in it, so many surfaces share one program
-    - `passes`: What is found from the relief
+    - `passes`: What is found from the relief below the wear, by the members of `material_passes`. `relaxation`, `exposure`, `weathering`, `wash`, `grouping` and
+      `outline` take the members of their own records, 0 leaving a length or count to the raster and `None` the pass out. `finest` is the meters of the smallest
+      features wear tells apart
     - `memory`: Share of the free memory it may hold, a quarter where unstated
     - `pace`: Seconds per command, share of the GPU and patience, by `command`, `share` and `timeout`
     """
@@ -254,7 +215,7 @@ class RasterOptions(TypedDict, total=False, closed=True):
     instance: int
     face: int
     pictures: Mapping[str, Plane]
-    passes: ReliefPasses
+    passes: Members
     memory: float
     pace: Mapping[str, float]
 
@@ -282,8 +243,8 @@ class Raster(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     property that is the same everywhere. A raster over several surfaces is one more such function.
     `cost` tells what a whole reading takes, where that is known. `repeats` states whether the rows, and
     the columns, go on at the opposite side. `edited` lays the program of a changed design over the same
-    texels and goes on from what the stages before the change found, which this raster finds anew if it is
-    read again.
+    texels with what is known of the surface now, `domain.given` where nothing moved, and goes on from what
+    the stages before the change found, which this raster finds anew if it is read again.
     """
 
     listing: Listing
@@ -293,7 +254,7 @@ class Raster(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     repeats: tuple[bool, bool] = (True, True)
     read: Callable[[Mapping[str, Channel], Window, int], Generator[float, None, Outcome[Mapping[str, Plane]]]]
     cost: Callable[[], Cost] | None = None
-    edited: Callable[["Program"], Outcome["Raster"]] | None = None
+    edited: Callable[["Program", tuple[Supply, ...]], Outcome["Raster"]] | None = None
 
     def reading(self, channels: str | Iterable[str] | None = None, /, *, window: Window | None = None, reduction: int = 1) -> Generator[float, None, Outcome[MaterialMaps]]:
         """Reads properties by the names files use, by default all a texel stores, with the coverage beside them.
@@ -367,17 +328,18 @@ class Closing(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class _Bake(msgspec.Struct, frozen=True, eq=False):
-    """A native bake, which one reading holds at a time, with the planes and pictures it reads in place.
+    """A native bake, which one window holds at a time, with the planes and pictures it reads in place.
 
-    `lying` is how it lies on its domain, which another program has to share to go on with it. `begun` keeps the textures of a window that was stopped, as the bake would go on with that window if
-    those of the next one took their addresses.
+    `lying` is how it lies on its domain, which another program has to share to go on with it, and `around` what is known and found of the surface there. `begun` holds the textures of a window that was stopped, as the bake would go
+    on with that window if those of the next one took their addresses.
     """
 
     handle: Handle
     lying: Mapping[str, object]
-    planes: tuple[object, ...]
+    planes: Mapping[str, Texture]
+    around: Mapping[str, object]
     pictures: Mapping[str, Texture]
-    begun: list[Mapping[str, Texture]] = msgspec.field(default_factory=list)
+    begun: Mapping[str, Texture] = MappingProxyType({})
 
 
 class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -387,6 +349,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     - `width`: Meters across which a picture shows it
     - `places`: Places of its images in the design, in the order it was compiled with them
     - `pictures`: Images it shows, shared with every other program that shows one of them
+    - `native`: The compiled program, which a record that shows it takes
     """
 
     library: MaterialLibrary
@@ -394,20 +357,15 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     width: float
     places: tuple[str, ...]
     pictures: tuple[Texture, ...]
-    handle: Handle
-
-    @property
-    def native(self) -> Handle:
-        """What a record that shows this program takes."""
-        return self.handle
+    native: Handle
 
     @property
     def radii(self) -> tuple[float, ...]:
         """Meters within which the design reads convexity, the least first, so an object is measured at those alone."""
         read = self.library.native.functions["material_program_radii_read"]
-        count = msgspec.convert(read(self.handle, None, 0), int)
+        count = msgspec.convert(read(self.native, None, 0), int)
         radii = (ctypes.c_float * count)()
-        read(self.handle, radii, count)
+        read(self.native, radii, count)
         return tuple(radii)
 
     def raster(self, domain: Tile | Atlas, /, **options: Unpack[RasterOptions]) -> Outcome[Raster]:
@@ -419,16 +377,16 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         Returns:
             The surface, or a fault for an option, member or case nothing has, for a plane of another size and for a domain the design cannot be laid on.
         """
-        return self._over(domain, options, SimpleQueue())
+        return self._over(domain, domain.given, options, LifoQueue())
 
-    def _over(self, domain: Tile | Atlas, options: RasterOptions, idle: SimpleQueue[_Bake], /) -> Outcome[Raster]:
+    def _over(self, domain: Tile | Atlas, given: tuple[Supply, ...], options: RasterOptions, idle: LifoQueue[_Bake], /) -> Outcome[Raster]:
         """Lays the design over a domain, going on with an idle bake that lies on it the same way."""
         native, (rows, columns), pictures = self.library.native, domain.shape, options.get("pictures", {})
 
-        def laid(planes: Mapping[str, Texture], shown: Mapping[str, Texture], passes: object, lanes: tuple[tuple[Channel, ...], ...], /) -> Outcome[Raster]:
+        def laid(planes: Mapping[str, Texture], shown: Mapping[str, Texture], supplied: tuple[Texture, ...], lanes: tuple[tuple[Channel, ...], ...], /) -> Outcome[Raster]:
             match domain:
                 case Tile():
-                    usual = native.read("material_program_domain_read", self.handle, domain.span or 0.0, columns, rows)
+                    usual = native.read("material_program_domain_read", self.native, domain.span or 0.0, columns, rows)
                     overlap, feather = (held if stated is None else stated for held, stated in ((usual.overlap, domain.overlap), (usual.feather, domain.feather)))
                     texel, edges = usual.placement.texel, {"across": domain.across, "down": domain.down, "overlap": overlap, "feather": feather, "stretch": domain.stretch}
                 case Atlas():
@@ -438,20 +396,20 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             lying = {"placement": placement, "width": columns, "height": rows, **edges, "slot": options.get("slot", 0)}
             texels = {name: planes[name] for name in domain.planes if name != "slots" or "slot" in options}
             worn = {"textures": tuple(map(shown.get, self.places)), **{name: number for name, number in options.items() if name in {"object", "instance", "face"}}}
-            stated = (tuple({"property": channel.property, "lane": lane} for channel in channels for lane in range(channel.lanes)) for channels in lanes)
-            supplies = tuple(
-                {"texture": planes[f"given[{index}]"], "lanes": held, "radius": supply.radius, "basis": supply.basis} for index, (supply, held) in enumerate(zip(domain.given, stated, strict=True))
-            )
+            stated = (tuple({"property": held.property, "lane": lane} for held in channels for lane in range(1 if held.transform is Transform.IDENTITY else held.lanes)) for channels in lanes)
+            supplies = tuple({"texture": texture, "lanes": held, "radius": supply.radius, "basis": supply.basis} for supply, texture, held in zip(given, supplied, stated, strict=True))
+            around = {"supplies": supplies, "passes": options.get("passes", {})}
 
-            def baked(instance: ctypes.Structure, area: ctypes.Structure, around: ctypes.Structure, pace: ctypes.Structure, /) -> Outcome[Raster]:
+            def baked(instance: ctypes.Structure, area: ctypes.Structure, environment: ctypes.Structure, pace: ctypes.Structure, /) -> Outcome[Raster]:
                 def created() -> Outcome[_Bake]:
-                    made = native.create("material_bake_create", self.name, self.handle, *map(ctypes.byref, (instance, area, around)), options.get("memory", 0.0), pace)
-                    return made.map(lambda handle: _Bake(handle, lying, (planes, passes), shown))
+                    made = native.create("material_bake_create", self.name, self.native, *map(ctypes.byref, (instance, area, environment)), options.get("memory", 0.0), pace)
+                    return made.map(lambda handle: _Bake(handle, lying, planes, around, shown))
 
                 match _taken(idle):
                     case Ok(held) if held.lying == lying:
-                        changed = native.call("material_bake_edit", self.name, held.handle, self.handle, ctypes.byref(instance))
-                        first = changed.map(lambda _: msgspec.structs.replace(held, pictures=shown))
+                        moved = None if held.around == around else ctypes.byref(environment)
+                        changed = native.call("material_bake_edit", self.name, held.handle, self.native, ctypes.byref(instance), moved)
+                        first = changed.map(lambda _: msgspec.structs.replace(held, around=around, pictures=shown))
                     case Ok(held):
                         idle.put(held)
                         first = created()
@@ -460,17 +418,14 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 return first.map(lambda bake: self._laid(domain, options, texel, bake, created))
 
             return combined(
-                record("material_instance", worn),
-                record("material_domain", {**lying, **texels}),
-                record("material_environment", {"supplies": supplies, "passes": passes}),
-                record("scheduling_pace", options.get("pace", {}), "pace"),
+                record("material_instance", worn), record("material_domain", {**lying, **texels}), record("material_environment", around), record("scheduling_pace", options.get("pace", {}), "pace")
             ).bind(baked)
 
         def uploaded() -> Outcome[Raster]:
-            planes = {**domain.planes, **{f"given[{index}]": held.plane for index, held in enumerate(domain.given)}}
             shown = keyed((place, self.library.uploaded(plane)) for place, plane in pictures.items())
-            lanes = accumulated(accumulated(map(self.library.listing.channel, held.properties)) for held in domain.given)
-            return combined(self.library.held(domain, planes), shown, self._drawn(options.get("passes", {})), lanes).bind(laid)
+            supplied = accumulated(self.library.held(held, {"plane": held.plane}).map(lambda made: made["plane"]) for held in given)
+            lanes = accumulated(accumulated(map(self.library.listing.channel, held.properties)) for held in given)
+            return combined(self.library.held(domain, domain.planes), shown, supplied, lanes).bind(laid)
 
         strays = ((name, plane.shape[:2]) for name, plane in domain.planes.items() if plane.shape[:2] != domain.shape)
         known = (
@@ -480,62 +435,48 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         )
         return accumulated(known).bind(lambda _: uploaded())
 
-    def _drawn(self, held: object, /) -> Outcome[object]:
-        """Uploads every picture among the members of the passes."""
-        match held:
-            case numpy.ndarray():
-                return self.library.uploaded(held)
-            case Mapping():
-                return keyed((name, self._drawn(value)) for name, value in held.items())
-            case _:
-                return Ok(held)
-
     def _laid(self, domain: Tile | Atlas, options: RasterOptions, texel: float, bake: _Bake, created: Callable[[], Outcome[_Bake]], /) -> Raster:
-        """Reads from one bake, a reading that starts while another holds it taking one of its own."""
-        native, idle = self.library.native, SimpleQueue[_Bake]()
+        """Reads from one bake, a window that is formed while another holds it taking one of its own."""
+        native, idle = self.library.native, LifoQueue[_Bake]()
         idle.put(bake)
 
         def read(properties: Mapping[str, Channel], window: Window, reduction: int, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
             texels = 4 * sum(4 if channel.lanes == 3 else channel.lanes for channel in properties.values()) * (window.width // reduction)
-            match _taken(idle).or_else_with(lambda _: created()):
-                case Error(faults):
-                    return Error(faults)
-                case Ok(held):
-                    try:
-                        return (yield from stepped(lambda part: self._formed(held, properties, part, reduction), window, reduction, rows=_HELD // texels))
-                    finally:
-                        idle.put(held)
+            return stepped(lambda part: self._formed(idle, created, properties, part, reduction), window, reduction, rows=2**30 // texels)
 
         def cost() -> Cost:
             found = native.read("material_bake_cost_read", bake.handle)
             return Cost(bytes=found.bytes, least=found.least, allowed=found.allowed, seconds=None if math.isnan(found.seconds) else found.seconds, parts=found.parts)
 
-        def edited(program: Program, /) -> Outcome[Raster]:
-            return program._over(domain, options, idle if program.library is self.library else SimpleQueue())
+        def edited(program: Program, given: tuple[Supply, ...], /) -> Outcome[Raster]:
+            return program._over(domain, given, options, idle if program.library is self.library else LifoQueue())
 
         return Raster(listing=self.library.listing, shape=domain.shape, texel=texel, uv_map=domain.uv_map, repeats=domain.repeats, read=read, cost=cost, edited=edited)
 
-    def _formed(self, bake: _Bake, properties: Mapping[str, Channel], window: Window, reduction: int, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
+    def _formed(
+        self, idle: LifoQueue[_Bake], created: Callable[[], Outcome[_Bake]], properties: Mapping[str, Channel], window: Window, reduction: int, /
+    ) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
         native, shape = self.library.native, (window.height // reduction, window.width // reduction)
 
-        def stated(outputs: Mapping[str, Texture], /) -> Outcome[ctypes.Structure]:
+        def begun(outputs: Mapping[str, Texture], /) -> Outcome[tuple[Mapping[str, Texture], ctypes.Structure, _Bake]]:
             planes = tuple({"texture": texture, "lanes": ({"property": properties[name].property},), "lane_count": 0} for name, texture in outputs.items())
-            return native.records.record("material_window", {"planes": planes, "first": {"x": window.left, "y": window.top}, "reduction": reduction})
+            record = native.records.record("material_window", {"planes": planes, "first": {"x": window.left, "y": window.top}, "reduction": reduction})
+            return record.bind(lambda held: _taken(idle).or_else_with(lambda _: created()).map(lambda bake: (outputs, held, bake)))
 
-        made = keyed((name, self.library.create((*shape, channel.lanes))) for name, channel in properties.items())
-        match combined(made, made.bind(stated)).outcome:
+        match keyed((name, self.library.create((*shape, channel.lanes))) for name, channel in properties.items()).bind(begun):
             case Error(faults):
                 return Error(faults)
-            case Ok((outputs, record)):
-                bake.begun[:] = (outputs,)
+            case Ok((outputs, record, bake)):
                 share = ctypes.c_double()
-                while share.value < 1.0:
-                    match native.call("material_bake_write", self.name, bake.handle, ctypes.byref(record), None, 1, None, ctypes.byref(share)):
-                        case Error(faults):
-                            return Error(faults)
-                        case Ok(_):
-                            yield share.value
-                bake.begun.clear()
+                try:
+                    while share.value < 1.0:
+                        match native.call("material_bake_write", self.name, bake.handle, ctypes.byref(record), None, 1, None, ctypes.byref(share)):
+                            case Error(faults):
+                                return Error(faults)
+                            case Ok(_):
+                                yield share.value
+                finally:
+                    idle.put(msgspec.structs.replace(bake, begun=outputs if share.value < 1.0 else {}))
                 return Ok({name: numpy.ascontiguousarray(texture.read()[..., : properties[name].lanes], numpy.float32) for name, texture in outputs.items()})
 
     def picture(
@@ -569,7 +510,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         Yields:
             Share of the samples drawn.
         """
-        native, (rows, columns) = self.library.native, (pixels, pixels) if isinstance(pixels, int) else pixels
+        native, (rows, columns), batch = self.library.native, (pixels, pixels) if isinstance(pixels, int) else pixels, 8
         record, methods = native.records.record, native.records.listing.interface.cases["material_method"]
         prepared = combined(
             native.create("material_scene_create", self.name, native.handle, shapes=[{"surfaces": ({"program": self},), "form": form}], count=1, cancelled=None),
@@ -585,13 +526,13 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 texture, target = drawn
                 shot = native.read("material_scene_shot_read", scene, view, columns / rows)
                 total, shot.sampling.method = int(shot.sampling.samples) if samples is None else samples, way
-                for start in range(0, total, _SAMPLED):
-                    shot.sampling.samples = min(_SAMPLED, total - start)
+                for start in range(0, total, batch):
+                    shot.sampling.samples = min(batch, total - start)
                     match native.call("material_scene_render", self.name, scene, None, ctypes.byref(shot), 1, ctypes.byref(target), paced, None):
                         case Error(faults):
                             return Error(faults)
                         case Ok(_):
-                            yield min(start + _SAMPLED, total) / total
+                            yield min(start + batch, total) / total
                 return Ok(numpy.ascontiguousarray(texture.read(), numpy.float32))
 
     def closing(self, tile: Tile, /, *, places: Collection[str] | None = None) -> Outcome[Closing]:
@@ -635,7 +576,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             widths, heights = ((found.shorter or None, found.longer or None) for found in near)
             return Closing(patterns=tuple(map(pattern, patterns)), widths=widths, heights=heights)
 
-        return native.call("material_program_spacings_read", self.name, self.handle, ctypes.byref(laid), ctypes.byref(count)).map(told)
+        return native.call("material_program_spacings_read", self.name, self.native, ctypes.byref(laid), ctypes.byref(count)).map(told)
 
     def sample(self, points: Plane, channel: str, /, *, footprint: float) -> Outcome[Plane]:
         """Evaluates one property at `(count, 3)` points in meters, each covering `footprint` meters.
@@ -649,7 +590,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def sampled(held: Channel, /) -> Outcome[Plane]:
             stated = {"points": places, "count": len(places), "footprint": footprint, "property": held.property, "values": values}
-            return self.library.native.call("material_program_sample", self.name, self.handle, **stated).map(lambda _: values[:, : held.lanes])
+            return self.library.native.call("material_program_sample", self.name, self.native, **stated).map(lambda _: values[:, : held.lanes])
 
         return self.library.listing.channel(channel).bind(sampled)
 
@@ -657,7 +598,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _taken(idle: SimpleQueue[_Bake], /) -> Result[_Bake, Empty]:
+def _taken(idle: LifoQueue[_Bake], /) -> Result[_Bake, Empty]:
     return catch(idle.get_nowait, exception=Empty)()
 
 

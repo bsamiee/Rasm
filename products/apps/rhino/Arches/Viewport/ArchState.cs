@@ -1,5 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using System.Runtime.CompilerServices;
 using Arches.Placement;
 using Arches.Viewport.Controls;
 using Arches.Walls;
@@ -22,8 +21,6 @@ internal sealed record ProfileMenu(ArchFamily Family, Option<Guid> Viewport = de
 internal sealed record ArchesShown(Seq<(Guid Owner, Arch Arch)> All, double Metres, HashMap<Guid, (Arch Arch, Seq<Guid> Parts)> Selected, Option<(Guid Owner, ArchFamily Family)> Primary);
 
 internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, double Metres, Arch Placed) {
-    private static readonly ConditionalWeakTable<RhinoDoc, Atom<HashSet<Guid>>> s_pinned = [];
-
     public ArchState(Arch arch, Seq<(Key Id, Arch Bay)> beside, double metres) : this(arch, beside, metres, arch) { }
 
     private Arch Stored { get; init; } = Placed;
@@ -120,7 +117,7 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
 
     // --- [DOCUMENTS]
 
-    internal static Atom<HashSet<Guid>> Pinned(RhinoDoc doc) => s_pinned.GetValue(doc, static _ => Atom(HashSet<Guid>()));
+    internal static Atom<HashSet<Guid>> Pinned(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(ArchState), static _ => Atom(HashSet<Guid>()));
 
     public static StateSource<ArchState> Selected(RhinoDoc doc, Option<Guid> touched = default) {
         Atom<HashSet<Guid>> pinned = Pinned(doc);

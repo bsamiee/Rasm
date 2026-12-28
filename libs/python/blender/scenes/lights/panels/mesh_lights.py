@@ -20,13 +20,12 @@ from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import reconciling
+from rasm.datablocks.collections import active_collection
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdReference
-from rasm.datablocks.objects.collections import active_collection
-from rasm.datablocks.objects.creation import create_object
-from rasm.datablocks.objects.state import ObjectState
+from rasm.datablocks.objects import create_object, ObjectState
 from rasm.datablocks.rna.structs import bpy_type, context_member
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot

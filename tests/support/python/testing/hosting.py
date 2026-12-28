@@ -17,7 +17,7 @@ type Hosted = Callable[[Callable[[Received], Answer]], tuple[str, Sequence[Recei
 
 
 class Received(msgspec.Struct, frozen=True, kw_only=True):
-    """Request a server read whole, its path with the query and its header names in lower case."""
+    """Request a server read whole, its path with the query, its header names in lower case and the values of a repeated one joined by commas."""
 
     method: str
     path: str
@@ -45,9 +45,25 @@ def _serving(answering: Callable[[Received], Answer], /) -> Generator[tuple[str,
         def log_message(self, format: str, *args: object) -> None:
             """Leaves the request out of the output of a case, which reads it from the server."""
 
-        def do_POST(self) -> None:
-            headers = {name.lower(): value for name, value in self.headers.items()}
-            request = Received(method=self.command, path=self.path, headers=headers, body=self.rfile.read(int(headers.get("content-length", 0))))
+        def _body(self) -> bytes | None:
+            """Read a body whole, chunk by chunk where its client states no length, or nothing of one its client cut off."""
+            if "transfer-encoding" in self.headers:
+                return b"".join(iter(lambda: self.rfile.read(int(self.rfile.readline(), 16) + 2)[:-2], b""))
+            size = int(self.headers.get("content-length", 0))
+            body = self.rfile.read(size)
+            return body if len(body) == size else None
+
+        def __getattr__(self, name: str) -> Callable[[], None]:
+            """Answer a request of any method, which its class looks up as `do_<METHOD>`."""
+            if name.startswith("do_"):
+                return self._answer
+            raise AttributeError(name)
+
+        def _answer(self) -> None:
+            if (body := self._body()) is None:
+                return
+            headers = {name.lower(): ", ".join(self.headers.get_all(name, ())) for name in self.headers}
+            request = Received(method=self.command, path=self.path, headers=headers, body=body)
             received.append(request)
             answer = answering(request)
             self.send_response(answer.status)
@@ -69,7 +85,7 @@ def _serving(answering: Callable[[Received], Answer], /) -> Generator[tuple[str,
 
 @pytest.fixture
 def hosted() -> Iterator[Hosted]:
-    """Starts servers that answer each POST through a function until the case ends, each with its address and the requests it received in order."""
+    """Starts servers that answer each request through a function until the case ends, on a thread per request, each with its address and the requests it received in order."""
     with ExitStack() as servers:
         yield lambda answering: servers.enter_context(_serving(answering))
 

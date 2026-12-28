@@ -50,8 +50,10 @@ public sealed class ScalerTests(TestHost host) {
 
     private static Picture Plane(PixelExtent extent, Vector4 value) => TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => value), extent).Opaque;
 
-    private static ViewReconstruction.Temporal Still() => new(
-        Plane(s_low, new(0.5f, 0.5f, 0.5f, 1f)), Plane(s_low, new(0f, 0f, 0f, 1f)), ShadingTypes.shading_camera_view_of(Matrix4x4.Identity, Matrix4x4.CreateScale(1f, 1f, -1f))) {
+    private static ViewReconstruction.Temporal Still() => new(Plane(s_low, new(0.5f, 0.5f, 0.5f, 1f)), Plane(s_low, new(0f, 0f, 0f, 1f)), new shading_camera_view {
+        camera = new shading_camera_pose { view_to_world = Matrix4x4.Identity, lens = new shading_camera_lens { kind = shading_camera_projection.rectilinear, size = new Vector2(2f) } },
+        depth = new shading_camera_depth { scale = 10f, reciprocal = 1u },
+    }) {
         Exposure = Some(Plane(PixelExtent.Validated(1, 1).ThrowIfFail(), Vector4.One)),
     };
 

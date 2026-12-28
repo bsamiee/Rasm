@@ -15,6 +15,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
 using Rasm.Imaging.Relief;
 using Rasm.Imaging.Shading;
+using Rasm.Imaging.Warping;
 using UnitsNet;
 
 namespace Rasm.Imaging.Filters;
@@ -101,24 +102,39 @@ public closed record ImageFilter {
         [Description("The same for a light so bright that its blur shows by itself")] public float HighlightDetail { get; init; } = 32f;
         public WrapMode Border { get; init; } = WrapMode.Clamp;
     }
+    [Description("Light smeared along a path through each place, in pixels from its middle to its end: one way everywhere, away from a center, around it, or along a picture of motion")]
+    public sealed record Smeared(Vector2 Travel, Gamut Working) : ImageFilter {
+        [Description("Place the zoom and the spin leave still, as a share of the picture")] public Vector2 Center { get; init; } = new(0.5f);
+        [Description("Pixels the path adds away from the center at the rim, toward it below 0")] public float Zoom { get; init; }
+        [Description("Pixels the path adds around the center at the rim")] public float Spin { get; init; }
+        [Description("Power of the distance from the center by which zoom and spin grow, 1 for a turning or approaching picture")] public float Order { get; init; } = 1f;
+        [Description("Shape of the rim through the corners, 1 a circle and 0 an ellipse with the sides of the picture")] public float Roundness { get; init; } = 1f;
+        [Description("Exposure along the path, and in seconds over the picture of motion")] public Shutter Shutter { get; init; } = Shutter.Instant;
+        [Description("Motion the light follows around its curves, and how its vectors read")] public Option<(Picture Vectors, motion_field Field)> Motion { get; init; }
+        [Description("Most pixels the motion carries light over the whole exposure")] public float Reach { get; init; } = float.PositiveInfinity;
+        [Description("Share of the path at each place, from 0 to 1 in red")] public Option<Picture> Share { get; init; }
+        [Description("Standard deviation of the light along the path as a share of its half, 16 for an even one")] public float Softness { get; init; } = 16f;
+        [Description("Share of the light that parts into its wavelengths along the path")] public float Dispersion { get; init; }
+        [Description("Share of its own light by which a place weighs less, which keeps a single bright pixel from flickering and dims it")] public float Steadiness { get; init; }
+        [Description("What lies beyond the picture. Left out of the mean where unset")] public Option<WrapMode> Border { get; init; }
+    }
+    [Description("Moves that strokes of a brush lay over a picture, in short sides right and down. The picture itself tells its size alone")]
+    public sealed record Brushwork(Seq<BrushStroke> Strokes) : ImageFilter;
     [Description("A picture photographed on film, and shown")]
     public sealed record Photographed(FilmPhotograph Film, FilmRun Run, Gamut Working) : ImageFilter {
-        [Description("Whether the picture is the exposure of each layer, as FilmProcess.Exposed gives it, in place of light")] public bool Layered { get; init; }
-        [Description("Stages of the film a caller holds, each in place of all that leads to it, and stops of dodging. The scene, its mask and its drawings come with the picture and the run")]
-        public HashMap<film_role, Picture> Held { get; init; }
-        [Description("Stage to give. Heat covers the whole frame, and taken once from a small picture of it lets a picture of any size and any part of one burn alike")]
-        public film_role Wanted { get; init; } = film_role.picture;
-        [Description("Whether exposure, dodging, negative and print lie straight in their frame where they are held or wanted, as a scan and FilmProcess.Exposed give them. "
-            + "Else they lie as the gate that shows the film holds this frame, and a stage given back makes the picture of the whole run")]
+        [Description("What the film is exposed to")] public FilmLight Light { get; init; } = new FilmLight.Color();
+        [Description("Stops of red, green and blue printer light added to each place of the print, and stops of contrast in alpha, as FilmPhotograph.Dodging states them")] public Option<Picture> Dodging { get; init; }
+        [Description("What a caller holds already, each in place of all that leads to it")] public HashMap<FilmRole, Picture> Held { get; init; }
+        [Description("What to give")] public FilmRole Wanted { get; init; } = FilmRole.Picture;
+        [Description("Whether exposure, dodging, negative and print lie straight in their frame, as in a scan. Else they lie as the gate that shows the film holds this frame, and one given back makes the picture of the whole run")]
         public bool Straight { get; init; }
     }
     [Description("A finished picture as worn film shows it")]
     public sealed record Worn(WornFilm Film, FilmRun Run, Gamut Working) : ImageFilter;
-    [Description("A picture as the film that sticks and burns at a time of its shot. Light passes it, 1 where no film is left, with the share of film in alpha")]
+    [Description("A picture as the film that sticks and burns at a time of its shot. Light passes it, 1 where no film is left, with the share of film in alpha. Photographed burns the dyes of a strip it holds")]
     public sealed record Burned(FilmBurn Burn, FilmRun Run) : ImageFilter {
-        [Description("Stages a caller holds: heat of the whole frame, or dyes of a strip and the table of its process in place of the picture")]
-        public HashMap<imaging_film_burn_role, Picture> Held { get; init; }
-        [Description("Stage to give, the light that passes or the heat")] public imaging_film_burn_role Wanted { get; init; } = imaging_film_burn_role.transmitted;
+        [Description("Heat of the whole frame, as FilmRole.Heat describes it. Worked out from the picture without it, which is then all of the frame")] public Option<Picture> Heat { get; init; }
+        [Description("Gives that heat in place of the light")] public bool Heats { get; init; }
     }
     public sealed record Captured(SensorCapture Camera, HashSeed Frame, Gamut Working) : ImageFilter {
         [Description("Size of the whole picture and the first pixel of this part in it")]
@@ -153,8 +169,8 @@ public closed record ImageFilter {
     }
     [Description("Marks dust, scratches and dirt as the holes of a repair: dark ones in red, bright ones in green and either in alpha")]
     public sealed record Defects([property: Description("Stops a defect stands beyond its bounds before it counts")] float Threshold, Gamut Working) : ImageFilter {
-        [Description("The same place in the frame before and in the one after, which bound the picture in place of its own surroundings")]
-        public Option<(Picture Before, Picture After)> Frames { get; init; }
+        [Description("The frames before and after, which bound the picture in place of its own surroundings, each with the vectors that lead to it from this one and their trust. A frame without them lies as this one does")]
+        public Option<((Picture Picture, Option<Picture> Motion) Before, (Picture Picture, Option<Picture> Motion) After)> Frames { get; init; }
         [Description("Pixels from the middle to the rim of the widest spot found in a picture alone")] public float Spots { get; init; } = 4f;
         [Description("Stops over which a mark comes in")] public float Softness { get; init; } = 0.25f;
         [Description("Times the texture around it a defect has to stand out, where 0 takes every spot")] public float Isolation { get; init; } = 6f;

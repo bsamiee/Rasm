@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Diagnostics.Metrics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using BenchmarkDotNet.Columns;
@@ -24,10 +23,10 @@ namespace Rasm.Benchmarking;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum BenchHost {
-    Headless = 0,
-    Metal = 1,
-    Rhino = 2,
+public closed record BenchHost {
+    public sealed record Headless : BenchHost;
+    public sealed record Metal(TimeProvider Clock) : BenchHost;
+    public sealed record Rhino : BenchHost;
 }
 
 internal enum BenchProfile {
@@ -82,8 +81,8 @@ public static class BenchmarkEntry {
                 "bench", assembly.GetName().Name));
         _ = Optional(additions).Iter(config.Add);
 
-        using MeterListener? commands = host is BenchHost.Metal ? MetalGpuDiagnoser.Meter.Listen() : null;
-        Summary[] summaries = BenchmarkRunner.Run(assembly, config, args, CancellationToken.None);
+        Summary[] Cases() => BenchmarkRunner.Run(assembly, config, args, CancellationToken.None);
+        Summary[] summaries = host is BenchHost.Metal metal ? MetalGpuDiagnoser.Measured(metal.Clock, Cases) : Cases();
         bool listed = ConfigParser.Parse(args, NullLogger.Instance).options is { PrintInformation: true } or { ListBenchmarkCaseMode: not ListBenchmarkCaseMode.Disabled };
         return listed || (summaries.Length > 0 && summaries.All(static summary => !summary.Reports.IsEmpty && summary.Reports.All(static report => report.Success))) ? 0 : 1;
     }
@@ -92,7 +91,7 @@ public static class BenchmarkEntry {
         CaseDiagnoser<CpuCounterHandler> counters = new(benchmark => host is BenchHost.Rhino || benchmark.Descriptor.HasCategory(CpuCounterDiagnoser.ProcessCounters)
             || benchmark.Descriptor.WorkloadMethod.ReturnType.GetMethod(nameof(Task.GetAwaiter)) is not null ? CpuCounterDiagnoser.ProcessCounters : null);
         return (profile, host) switch {
-            (BenchProfile.Default, BenchHost.Metal) => [.. Diagnosers(profile, BenchHost.Headless), new CaseDiagnoser<MetalGpuHandler>()],
+            (BenchProfile.Default, BenchHost.Metal) => [.. Diagnosers(profile, new BenchHost.Headless()), new CaseDiagnoser<MetalGpuHandler>()],
             (BenchProfile.Default, _) => [
                 MemoryDiagnoser.Default, ThreadingDiagnoser.Default, ExceptionDiagnoser.Default,
                 new AllocationProfiler(EventPipeProfile.Jit), new CaseDiagnoser<NativeMemoryHandler>(), counters,

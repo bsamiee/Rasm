@@ -7,6 +7,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Render.Lighting;
 using Rasm.RhinoCommon.Render.Materials;
@@ -163,12 +164,10 @@ public static class Contents {
             .Subscribe(deliver)
         select unit));
 
-    private static readonly HostEvent<ContentChange> s_described = new(nameof(ContentEvent), static deliver => when(
-        IO.lift(static () => Native.Available),
-        (ContentEvent.Family.Of<ContentEvent.TextChanged>().WithHeadless().Choose(static text => text.Document.Bind(doc => Live<RenderContent>(doc, text.Content)).Bind(Touched))
-            + ContentEvent.Family.Of<ContentEvent.AutoDeletion>().WithHeadless()
-                .Choose(static change => change.Document.Bind(doc => Live<RenderContent>(doc, change.Content)).Bind(Touched)))
-            .Subscribe(deliver)).As());
+    private static readonly HostEvent<ContentChange> s_described =
+        RenderEvents.ContentTextChanged.WithHeadless().Choose(static text => text.Document.Bind(doc => Live<RenderContent>(doc, text.Content)).Bind(Touched))
+        + RenderEvents.ContentAutoDeletion.WithHeadless().Choose(static change => change.Document.Bind(doc => Live<RenderContent>(doc, change.Content)).Bind(Touched))
+        | HostEvent.Empty<ContentChange>();
 
     public static DocumentEvent<ContentChange> Changes { get; } = new(
         nameof(Changes),
@@ -383,10 +382,11 @@ public static class Contents {
             Calls.Accepted(() => table.Remove(doc, content)).Map(static _ => unit),
             (held, _) => Calls.Accepted(() => table.Add(doc, held)).Map(static _ => unit))));
 
-    [Description("Takes out what nothing in the model shows, and answers which contents went. RhinoDoc.Purge also clears the wallpaper of every named view, whatever it is asked for")]
-    public static IO<Seq<Guid>> Purge(RhinoDoc doc, RenderContentKind kinds)
+    [Description("Takes out what nothing in the model shows, of the contents named or of all, and answers which contents went. One that is named goes as soon as the edit that let go of it is made, where Rhino counts uses later. RhinoDoc.Purge also clears the wallpaper of every named view, whatever it is asked for")]
+    public static IO<Seq<Guid>> Purge(RhinoDoc doc, RenderContentKind kinds, Option<Seq<Guid>> among = default)
         => (from used in Used(doc)
-            from unused in IO.lift(() => Listed(doc, table => kinds.HasFlag(table.Kind)).Filter(content => !content.IsReference() && content.UseCount() is 0 && !used.Contains(content.Id)).Strict())
+            from unused in IO.lift(() => Listed(doc, table => kinds.HasFlag(table.Kind)).Filter(content => !content.IsReference() && !used.Contains(content.Id)
+                && among.Match(Some: named => named.Exists(id => id == content.Id), None: () => content.UseCount() is 0)).Strict())
             let ids = unused.Map(static content => content.Id).Strict()
             from removed in Remove(doc, unused)
             select ids).OnMainThread;
@@ -395,7 +395,8 @@ public static class Contents {
     public static IO<FrozenSet<Guid>> Used(RhinoDoc doc)
         => from grounded in RenderSettingsSource.Read(doc, static settings => settings.GroundPlane, static ground => Fin.Succ(ground.MaterialInstanceId))
            from lit in RenderEnvironments.Read(doc)
-           from worn in IO.lift(() => (Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true, LockedObjects = true, IdefObjects = true, ReferenceObjects = true })).Bind(static owner => Materials(owner))
+           from standing in ObjectTarget.All.Every(ObjectType.AnyObject).In(doc)
+           from worn in IO.lift(() => (standing.Bind(static owner => Materials(owner))
                + Conversions.Rows(doc.Layers).Filter(static layer => !layer.IsDeleted).Choose(static layer => Optional(layer.RenderMaterial))).Strict())
            select (worn.Map(static material => material.Id) + worn.Choose(static material => Optional(material as IAppearanceContent)).Choose(static held => held.Follows)
                + lit.Choose(static row => row.Content)).Add(grounded).ToFrozenSet();

@@ -4,6 +4,7 @@ using MathNet.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
@@ -12,6 +13,9 @@ using Rasm.Traversals;
 namespace Rasm.Imaging.Effects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+[Description("A step that can read around each pixel: a filter, or a rounding to fewer levels or colors")]
+public readonly union PictureStep(ImageFilter, QuantizationScheme);
 
 public sealed record EffectReach(
     [property: Description("Pixels read on every side of one")] int Pixels,

@@ -9,8 +9,6 @@ namespace MaterialStudio;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class StudioTheme {
-    internal const float Control = 30f;
-
     private static readonly Backdrop.Blur s_frost = new(new StyleLength(20f)) { Saturation = 1.16d };
     private static readonly ColorValue.Ink s_ink = new(Ink.Strong);
     private static readonly ViewStyle s_chosen = ViewStyle.Contrasting(s_ink);
@@ -25,7 +23,6 @@ internal static class StudioTheme {
     };
 
     internal static StyleRole Bar { get; } = new(StyleRole.Toolbar);
-    internal static StyleRole Swatch { get; } = new();
 
     private static readonly StyleSheet s_rules = new([
         (Bar, ViewStyle.Unpainted with {
@@ -40,9 +37,6 @@ internal static class StudioTheme {
                 }),
             ],
         }),
-        (Swatch, ViewStyle.Unpainted with {
-            Strokes = Seq(new Stroke(s_ink with { Alpha = Fraction.Create(0.18f) })), Lengths = [(LengthProperty.Radius, Gap.Inset)],
-        }),
         (StyleRole.Menu, new ViewStyle {
             Lengths = [(LengthProperty.Inset, Gap.Cell), (LengthProperty.Radius, Gap.Group)],
             Within = [(StyleRole.ListRow, s_action)],
@@ -56,7 +50,7 @@ internal static class StudioTheme {
     internal static Theme Themed(Theme host) => host with {
         Rules = host.Rules.Combine(StyleSheet.Hueless).Combine(s_rules),
         Metrics = host.Metrics with {
-            Control = Control,
+            Control = 30f,
             Stated = [(Gap.Row, 2f), (Gap.Inner, 4f), (Gap.Cell, 5f), (Gap.Group, 12f), (Gap.Float, 10f), (Gap.Inset, 8f)],
         },
         TypeScale = host.TypeScale with {

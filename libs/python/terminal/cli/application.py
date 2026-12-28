@@ -43,7 +43,7 @@ from rasm.cli.results import Output
 from rasm.cli.settings import LogTarget, Settings, SettingsFile
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.telemetry.process import instrument_process
-from rasm.telemetry.spans import record_result
+from rasm.telemetry.spans import record_faults
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -172,7 +172,7 @@ def _run(app: App, packages: tuple[str, ...], tokens: tuple[str, ...], settings:
 
         match output.faults:
             case [first, *rest] if cut is None:
-                record_result(span, Error((first, *rest)))
+                record_faults(span, (first, *rest))
             case _ if cut is not None and not isinstance(ended, Exception):
                 span.set_status(trace.StatusCode.ERROR, cut)
             case _:

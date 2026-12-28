@@ -21,10 +21,10 @@ public closed record PictureSource {
 
     public sealed record Screen(ViewportSet Set, ViewCapture Capture) : PictureSource;
 
-    [Description("Views as they are shown, or in a mode by its id, edited by steps on its attributes. With poses, each view is taken from every one of them in turn")]
+    [Description("Views as they are shown, or in a mode by its id, edited by steps on its attributes. With cameras, each view is taken from every one of them in turn, at the size asked for")]
     public sealed record View(ViewportSet Set, Option<Guid> Mode = default, Option<Size> Pixels = default) : PictureSource {
         public Seq<Step<DisplayPipelineAttributes>> Steps { get; init; }
-        public Seq<CameraPose> Poses { get; init; }
+        public Seq<CameraView> Cameras { get; init; }
 
         internal IO<Bitmap> Taken(ViewportRef row)
             => (from mode in IO.lift(() => (Mode || Viewports.Mode(row.Viewport)).ToFin(Fault.Of(RhinoReason.Missing, row.Id)))
@@ -44,10 +44,11 @@ public closed record PictureSource {
                 page.Drawn(static settings => Captured(Calls.Of(() => ViewCapture.CaptureToBitmap(settings)).OnMainThread, Some(settings.Resolution))))),
             Screen { Set: var set, Capture: var capture } => Viewports.Resolve(doc, set).Map(rows =>
                 Viewports.Views(rows).Map(view => Captured(Calls.Of(() => capture.CaptureToBitmap(view)).OnMainThread)).Strict()).OnMainThread,
-            View { Set: var set, Poses: var poses } shown => Viewports.Resolve(doc, set).Map(rows =>
-                toSeq(rows.DistinctBy(static row => row.View.RuntimeSerialNumber)).Bind(row => poses.IsEmpty
+            View { Set: var set, Cameras: var cameras } shown => Viewports.Resolve(doc, set).Map(rows =>
+                toSeq(rows.DistinctBy(static row => row.View.RuntimeSerialNumber)).Bind(row => cameras.IsEmpty
                     ? Seq(Captured(shown.Taken(row)))
-                    : poses.Map(pose => Captured(CameraView.Within(row, pose.Write, shown.Taken(row))))).Strict()).OnMainThread,
+                    : cameras.Map(camera => Captured(IO.lift(camera.In(Viewports.Units(doc, Some(row.Viewport))).Sized(shown.Pixels.IfNone(row.Viewport.Size)))
+                        .Bind(framed => framed.Within(row, shown.Taken(row)))))).Strict()).OnMainThread,
             Depth { Source: var source } => IO.pure(Seq(Captured(DepthReading.Read(doc, source, static reading => IO.lift(reading.Grayscale))))),
             Made { Pictures: var pictures } => IO.pure(pictures.Map(static picture => Captured(picture))),
         };

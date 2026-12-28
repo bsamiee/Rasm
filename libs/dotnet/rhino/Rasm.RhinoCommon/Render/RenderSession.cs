@@ -35,87 +35,7 @@ public enum SessionControl {
     Close = (int)rhino_render_session_command.close,
 }
 
-public enum RenderSetting {
-    Dithering = (int)rhino_rendering_info.dithering,
-    CustomReflectiveEnvironment = (int)rhino_rendering_info.custom_reflective_environment,
-    RhinoSettings = (int)rhino_rendering_info.rhino_settings,
-    BackgroundEnvironment = (int)rhino_rendering_info.background_environment,
-    CustomSkylightEnvironment = (int)rhino_rendering_info.custom_skylight_environment,
-    GammaLinearWorkflow = (int)rhino_rendering_info.gamma_linear_workflow,
-    PostEffects = (int)rhino_rendering_info.post_effects,
-    RenderChannels = (int)rhino_rendering_info.render_channels,
-    SafeFrame = (int)rhino_rendering_info.safe_frame,
-    GroundPlane = (int)rhino_rendering_info.ground_plane,
-    Skylight = (int)rhino_rendering_info.skylight,
-    Sun = (int)rhino_rendering_info.sun,
-}
-
 public sealed record RenderSessionState(RenderStatus Status, bool Canceled, Guid Renderer, NodaTime.Duration Elapsed, bool Valuable, bool CanPause);
-
-public closed record RenderingEvent {
-    public sealed record SettingsChanged(RhinoDoc Document, RenderSetting Setting) : RenderingEvent;
-    public sealed record RhinoSettingsChanged(RhinoDoc Document) : RenderingEvent;
-    public sealed record Finished(Guid Session, Option<RhinoDoc> Document, bool Succeeded) : RenderingEvent;
-    public sealed record EngineStateChanged(bool Busy) : RenderingEvent;
-    public sealed record BakingCompleted : RenderingEvent;
-    public sealed record PostEffectParameterChanged : RenderingEvent;
-    public sealed record PostEffectSettingsChanged(RhinoDoc Document) : RenderingEvent;
-    public sealed record TextureMappingsChanged(RhinoDoc Document, Guid Mapping) : RenderingEvent;
-    public sealed record Cloned(Guid From, Guid To) : RenderingEvent;
-    public sealed record ImageFileChanged(ImageFileEventArgs Change) : RenderingEvent;
-
-    public static EventFamily<RenderingEvent> Events { get; } = new(nameof(RenderingEvent),
-        static raised => raised switch {
-            SettingsChanged { Document: var document } => Some(document.RuntimeSerialNumber),
-            RhinoSettingsChanged { Document: var document } => Some(document.RuntimeSerialNumber),
-            Finished { Document: var document } => document.Map(static held => held.RuntimeSerialNumber),
-            PostEffectSettingsChanged { Document: var document } => Some(document.RuntimeSerialNumber),
-            TextureMappingsChanged { Document: var document } => Some(document.RuntimeSerialNumber),
-            EngineStateChanged or BakingCompleted or PostEffectParameterChanged or Cloned or ImageFileChanged => Option<uint>.None,
-        },
-        DocumentEvents.RenderSettingsChanged<RenderingEvent, SettingsChanged>(static (document, setting) => new SettingsChanged(document, (RenderSetting)setting)),
-        EventRow.Of<RenderingEvent, RhinoSettingsChanged>(rhino_event_flags.rhino_settings_changed,
-            static raised => raised.Document.Map(static document => new RhinoSettingsChanged(document))),
-        EventRow.Of<RenderingEvent, RaisedEvent.OfRendering, Finished>(rhino_event_flags.rendering_finished,
-            static raised => Some(new Finished(raised.Session, raised.Document, raised.Succeeded))),
-        EventRow.Of<RenderingEvent, RaisedEvent.OfRendering, EngineStateChanged>(rhino_event_flags.render_engine_state_changed,
-            static raised => Some(new EngineStateChanged(raised.Busy))),
-        EventRow.Of<RenderingEvent, BakingCompleted>(rhino_event_flags.asynchronous_baking_completed, static _ => Some(new BakingCompleted())),
-        EventRow.Of<RenderingEvent, PostEffectParameterChanged>(rhino_event_flags.post_effect_param_changed, static _ => Some(new PostEffectParameterChanged())),
-        EventRow.Of<RenderingEvent, PostEffectSettingsChanged>(rhino_event_flags.post_effect_settings_changed,
-            static raised => raised.Document.Map(static document => new PostEffectSettingsChanged(document))),
-        EventRow.Of<RenderingEvent, RaisedEvent.OfId, TextureMappingsChanged>(rhino_event_flags.texture_mapping_table_changed,
-            static raised => raised.Document.Map(document => new TextureMappingsChanged(document, raised.Id))),
-        EventRow.Of<RenderingEvent, RaisedEvent.OfRendering, Cloned>(rhino_event_flags.render_window_cloned,
-            static raised => Some(new Cloned(raised.Session, raised.Copy))) with {
-            Fallback = Some(HostEvent.Of<RenderWindowClonedEventArgs>(static handler => RenderWindow.Cloned += handler, static handler => RenderWindow.Cloned -= handler)
-                .Choose(static args => Some<RenderingEvent>(new Cloned(args.OldSessionId, args.NewSessionId)))),
-        },
-        EventRow.Of<RenderingEvent, ImageFileChanged>(
-            (HostEvent.Of<ImageFileEventArgs>(static handler => ImageFile.Saved += handler, static handler => ImageFile.Saved -= handler)
-             + HostEvent.Of<ImageFileEventArgs>(static handler => ImageFile.Loaded += handler, static handler => ImageFile.Loaded -= handler)
-             + HostEvent.Of<ImageFileEventArgs>(static handler => ImageFile.Deleted += handler, static handler => ImageFile.Deleted -= handler))
-            .Choose(static args => Some(new ImageFileChanged(args)))));
-}
-
-public closed record RenderWindowEvent {
-    public sealed record ChannelChanged : RenderWindowEvent;
-    public sealed record SessionStateChanged : RenderWindowEvent;
-    public sealed record PostEffectProgressed : RenderWindowEvent;
-    public sealed record HistogramChanged : RenderWindowEvent;
-    public sealed record PostEffectToggled : RenderWindowEvent;
-
-    private static readonly Seq<EventRow<RenderWindowEvent>> s_events = [
-        EventRow.Of<RenderWindowEvent, ChannelChanged>(rhino_event_flags.render_window_channel, static _ => Some(new ChannelChanged())),
-        EventRow.Of<RenderWindowEvent, SessionStateChanged>(rhino_event_flags.render_window_session_state, static _ => Some(new SessionStateChanged())),
-        EventRow.Of<RenderWindowEvent, PostEffectProgressed>(rhino_event_flags.render_window_post_effect_progress, static _ => Some(new PostEffectProgressed())),
-        EventRow.Of<RenderWindowEvent, HistogramChanged>(rhino_event_flags.render_window_histogram, static _ => Some(new HistogramChanged())),
-        EventRow.Of<RenderWindowEvent, PostEffectToggled>(rhino_event_flags.render_window_post_effect_on_off, static _ => Some(new PostEffectToggled())),
-    ];
-
-    internal static EventFamily<RenderWindowEvent> Of(Guid session, uint document)
-        => new(nameof(RenderWindowEvent), _ => Conversions.Present(document), s_events) { Subject = Some(session) };
-}
 
 public sealed unsafe record RenderSession {
     private readonly uint _document;
@@ -130,7 +50,7 @@ public sealed unsafe record RenderSession {
 
     public Option<RhinoDoc> Document => Optional(RhinoDoc.FromRuntimeSerialNumber(_document));
 
-    public EventFamily<RenderWindowEvent> Events => RenderWindowEvent.Of(Id, _document);
+    public HostEvent<Unit> Changed(RenderWindowChange change) => RenderEvents.WindowChanged(Id, change);
 
     public IO<CameraView> Camera
         => SourceCamera.Match(
@@ -149,7 +69,7 @@ public sealed unsafe record RenderSession {
                 return HostNative.rhino_render_window_read(Id, read);
             }, viewport).Map(static read => read.view))
             from size in Frame.Size
-            from camera in IO.lift(CameraSource.Viewed(viewport, size, document.ModelUnits,
+            from camera in IO.lift(CameraView.Of(viewport, size, document.ModelUnits,
                 Some(new FocalBlur((ViewInfoFocalBlurModes)view.blur, view.blur_distance, view.blur_aperture, view.blur_jitter, view.blur_samples))))
             select camera).Bracket();
 

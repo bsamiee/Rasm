@@ -30,7 +30,7 @@ public sealed class CalloutProjection {
     public Primitive.Inset.Model Model(double radius)
         => _live.Match(
             Some: source => new Primitive.Inset.Model(Focus, Zoom, radius) { Viewport = Some(source.View.Id), Clip = _clip },
-            None: () => new Primitive.Inset.Model(Focus, PointsPerUnit, radius) { Camera = new InsetCamera.Planar(_frame), Clip = _clip });
+            None: () => new Primitive.Inset.Model(Focus, PointsPerUnit, radius) { Camera = InsetCamera.Planar(_frame), Clip = _clip });
 
     public Option<Point2d> TryProject(Point3d point)
         => _live.Match(

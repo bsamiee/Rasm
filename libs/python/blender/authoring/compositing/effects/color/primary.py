@@ -181,7 +181,7 @@ class PrimaryGrade(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Grades scene light directly, and log, lift, gamma and gain in the grading space."""
-        config, working = inputs.config, PyOpenColorIO.ROLE_SCENE_LINEAR
+        config, working = inputs.context.config, PyOpenColorIO.ROLE_SCENE_LINEAR
         entering = PyOpenColorIO.ColorSpaceTransform(src=working, dst=self.space)
         gray = converted(config, entering, numpy.full((1, 3), GRAY, dtype=numpy.float32)).map(lambda found: float(found[0, 1]))
 
@@ -233,7 +233,7 @@ class Saturation(CompositorRecord, frozen=True, kw_only=True):
         vivid = 1.0 - muted
         weight = switch(math("GREATER_THAN", self.vibrance, 0.0), vivid * vivid * 0.5, muted * muted)
         factor = math("MULTIPLY_ADD", self.vibrance, weight, 1.0) * self.saturation
-        return luminance(inputs.config, color).map(lambda level: vector_math("MULTIPLY_ADD", vector_math("SUBTRACT", color, level), factor, level))
+        return luminance(inputs.context.config, color).map(lambda level: vector_math("MULTIPLY_ADD", vector_math("SUBTRACT", color, level), factor, level))
 
 
 NEUTRAL: Final = PyOpenColorIO.GradingTone(PyOpenColorIO.GRADING_LIN)

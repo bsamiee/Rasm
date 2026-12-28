@@ -15,10 +15,10 @@ namespace Rasm.Storage.Records;
 internal sealed record SqlQueue(SqlDialect Dialect, string Name, [CallerMemberName] string Operation = "") {
     // --- [SUBMISSION]
 
-    internal Func<DataConnection, Instant, IO<WriteOutcome<WorkId>>> Enqueue(string partition, EncodedBytes data, int priority, int maxAttempts, Option<NodaTime.Duration> delay,
+    internal Func<DataConnection, Instant, IO<WriteOutcome<Guid>>> Enqueue(string partition, EncodedBytes data, int priority, int maxAttempts, Option<NodaTime.Duration> delay,
         Option<Dedupe> dedupe)
         => (db, at) =>
-            from id in IO.lift(() => WorkId.From(Guid.CreateVersion7(Instant.Max(at, NodaConstants.UnixEpoch).ToDateTimeOffset())))
+            from id in IO.lift(Guid () => Guid.CreateVersion7(Instant.Max(at, NodaConstants.UnixEpoch).ToDateTimeOffset()))
             let dedupeKey = dedupe.Map(static stated => stated.Key).ValueUnsafe()
             from outcome in Queued(
                     db,
@@ -28,7 +28,7 @@ internal sealed record SqlQueue(SqlDialect Dialect, string Name, [CallerMemberNa
                         DedupeFor = dedupe.Bind(static stated => stated.For).ToNullable(),
                         HeldKey = dedupeKey,
                     })
-                .Map<WriteOutcome<WorkId>>(held => held.Id == id ? new WriteOutcome<WorkId>.Created(id) : new WriteOutcome<WorkId>.Deduplicated(held.Id))
+                .Map<WriteOutcome<Guid>>(held => held.Id == id ? new WriteOutcome<Guid>.Created(id) : new WriteOutcome<Guid>.Deduplicated(held.Id))
             select outcome;
 
     private IO<WorkRow> Queued(DataConnection db, Instant at, WorkRow row) {
@@ -89,7 +89,7 @@ internal sealed record SqlQueue(SqlDialect Dialect, string Name, [CallerMemberNa
                     .ToArrayAsync(env.Token))
             select toSeq(picked.Join(leased, static id => id, static row => row.Id, (_, row) => row.Held(token))).Strict();
 
-    private IO<WorkId[]> PickWork(IQueryable<WorkRow> scoped, IQueryable<WorkRow> eligible, Instant at, int count, Option<string> partition, Option<int> maxActive) {
+    private IO<Guid[]> PickWork(IQueryable<WorkRow> scoped, IQueryable<WorkRow> eligible, Instant at, int count, Option<string> partition, Option<int> maxActive) {
         IQueryable<WorkRow> active = scoped.Where(row => row.Status == WorkStatus.Leased && row.VisibleAt > at);
         return maxActive.Match(
             Some: cap => partition.IsSome
@@ -97,21 +97,21 @@ internal sealed record SqlQueue(SqlDialect Dialect, string Name, [CallerMemberNa
                 : PickAcrossPartitions(cap),
             None: () => Pick(count));
 
-        IO<WorkId[]> Pick(int budget)
+        IO<Guid[]> Pick(int budget)
             => budget is 0
-                ? IO.pure<WorkId[]>([])
+                ? IO.pure<Guid[]>([])
                 : IO.liftAsync(env => Dialect.Unlocked(OrderedReady(eligible).Take(budget)).Select(static row => row.Id).ToArrayAsync(env.Token));
 
-        IO<WorkId[]> PickAcrossPartitions(int cap)
+        IO<Guid[]> PickAcrossPartitions(int cap)
             => IO.liftAsync(env => active
                     .GroupBy(static row => row.Partition)
                     .Select(static group => new { Partition = group.Key, Count = group.Count() })
                     .ToArrayAsync(env.Token))
-                .Bind(totals => +Monad.recur<IO, (Seq<WorkId> Selected, HashMap<string, int> Counts), WorkId[]>(
+                .Bind(totals => +Monad.recur<IO, (Seq<Guid> Selected, HashMap<string, int> Counts), Guid[]>(
                     ([], toHashMap(totals.Select(static row => (row.Partition, row.Count)))),
                     state => {
                         string[] full = [.. state.Counts.AsIterable().Where(entry => entry.Value >= cap).Select(static entry => entry.Key)];
-                        WorkId[] selected = [.. state.Selected];
+                        Guid[] selected = [.. state.Selected];
                         IQueryable<WorkRow> remaining = full.Length is 0 ? eligible : eligible.Where(row => !Enumerable.Contains(full, row.Partition));
                         IQueryable<WorkRow> candidates = selected.Length is 0 ? remaining : remaining.Where(row => !Enumerable.Contains(selected, row.Id));
                         int take = count - state.Selected.Count;
@@ -119,15 +119,15 @@ internal sealed record SqlQueue(SqlDialect Dialect, string Name, [CallerMemberNa
                                 .Select(static row => new { row.Id, row.Partition })
                                 .ToArrayAsync(env.Token))
                             .Map(batch => {
-                                (Seq<WorkId> picked, HashMap<string, int> capacities) = toSeq(batch).Fold(
+                                (Seq<Guid> picked, HashMap<string, int> capacities) = toSeq(batch).Fold(
                                     state,
                                     (acc, row) => {
                                         int held = acc.Counts.Find(row.Partition).IfNone(0);
                                         return held < cap ? (acc.Selected.Add(row.Id), acc.Counts.AddOrUpdate(row.Partition, held + 1)) : acc;
                                     });
                                 return picked.Count >= count || picked.Count - state.Selected.Count == batch.Length
-                                    ? Next.Done<(Seq<WorkId> Selected, HashMap<string, int> Counts), WorkId[]>([.. picked])
-                                    : Next.Loop<(Seq<WorkId> Selected, HashMap<string, int> Counts), WorkId[]>((picked, capacities));
+                                    ? Next.Done<(Seq<Guid> Selected, HashMap<string, int> Counts), Guid[]>([.. picked])
+                                    : Next.Loop<(Seq<Guid> Selected, HashMap<string, int> Counts), Guid[]>((picked, capacities));
                             });
                     }));
     }
@@ -138,13 +138,12 @@ internal sealed record SqlQueue(SqlDialect Dialect, string Name, [CallerMemberNa
             .ThenBy(static row => row.VisibleAt)
             .ThenBy(static row => row.Id);
 
-    internal Func<DataConnection, Instant, IO<LeaseTransition>> Apply(WorkId id, DeliveryToken token, LeaseAction action)
+    internal Func<DataConnection, Instant, IO<LeaseTransition>> Apply(Guid id, DeliveryToken token, LeaseUpdate update)
         => (db, at) =>
-            from updated in IO.liftVAsync(env => Advanced(
+            from updated in IO.liftVAsync(env => Updated(
                     Items(db).Where(Matches(id, token)).Where(row => row.Status == WorkStatus.Leased && row.VisibleAt > at),
-                    action,
+                    update,
                     at)
-                .Set(static row => row.HeartbeatAt, at)
                 .UpdateWithOutputAsync(static (_, row) => new { row.CancelRequested, row.VisibleAt, row.Status })
                 .ToArrayAsync(env.Token))
             from cancelled in updated is []
@@ -158,7 +157,7 @@ internal sealed record SqlQueue(SqlDialect Dialect, string Name, [CallerMemberNa
                 _ => new LeaseTransition(LeaseOutcome.Lost, None),
             };
 
-    internal Func<DataConnection, Instant, IO<bool>> Release(WorkId id, ReleaseAction action)
+    internal Func<DataConnection, Instant, IO<bool>> Release(Guid id, ReleaseAction action)
         => (db, at) => IO
             .liftAsync(env => Released(Items(db).Where(row => row.Id == id), action, at).UpdateAsync(env.Token))
             .Map(static count => count > 0);
@@ -170,7 +169,7 @@ internal sealed record SqlQueue(SqlDialect Dialect, string Name, [CallerMemberNa
             .liftAsync(env => Filtered(db, at, filter).ToArrayAsync(env.Token))
             .Map(static rows => toSeq(rows).Map(static row => row.Described()).Strict());
 
-    internal Func<DataConnection, Instant, IO<Seq<WorkSummary>>> Summarize(WorkFilter filter)
+    internal Func<DataConnection, Instant, IO<Seq<WorkItem<Unit, Unit>>>> Summarize(WorkFilter filter)
         => (db, at) => IO
             .liftAsync(env => Filtered(db, at, filter)
                 .Select(static row => new {
@@ -190,11 +189,12 @@ internal sealed record SqlQueue(SqlDialect Dialect, string Name, [CallerMemberNa
                     row.Detail,
                 })
                 .ToArrayAsync(env.Token))
-            .Map(static rows => toSeq(rows).Map(static row => new WorkSummary(
+            .Map(static rows => toSeq(rows).Map(static row => new WorkItem<Unit, Unit>(
                 row.Id,
                 row.Partition,
                 row.Status,
-                row.HasCheckpoint,
+                unit,
+                row.HasCheckpoint ? Some(unit) : None,
                 (row.Status, row.OwnerHost, row.OwnerProcess, row.OwnerStart) is (WorkStatus.Leased, { } host, { } process, { } start)
                     ? Some(new WorkerId(host, process, start))
                     : None,
@@ -207,13 +207,12 @@ internal sealed record SqlQueue(SqlDialect Dialect, string Name, [CallerMemberNa
                 Optional(row.Detail))).Strict());
 
     private IQueryable<WorkRow> Filtered(DataConnection db, Instant at, WorkFilter filter) {
-        WorkStatus[] statuses = [.. filter.Statuses.Distinct()];
+        WorkStatus[] statuses = [.. filter.Status.Distinct()];
         IQueryable<WorkRow> source = Items(db);
         IQueryable<WorkRow> rows = statuses.Length is 0 ? source : source.Where(row => Enumerable.Contains(statuses, row.Status));
         IQueryable<WorkRow> identified = filter.Id.Fold(rows, static (current, id) => current.Where(row => row.Id == id));
         IQueryable<WorkRow> partitioned = filter.Partition.Fold(identified, static (current, partition) => current.Where(row => row.Partition == partition));
-        IQueryable<WorkRow> stated = filter.Status.Fold(partitioned, static (current, status) => current.Where(row => row.Status == status));
-        IQueryable<WorkRow> stale = filter.StaleAfter.Map(span => at - span).Fold(stated, static (current, silent) => current.Where(row => row.HeartbeatAt <= silent));
+        IQueryable<WorkRow> stale = filter.StaleAfter.Map(span => at - span).Fold(partitioned, static (current, silent) => current.Where(row => row.HeartbeatAt <= silent));
         IQueryable<WorkRow> after = filter.After.Fold(stale, static (current, cursor) => current.Where(row => row.Id > cursor));
         IQueryable<WorkRow> updated = filter.UpdatedSince.Fold(after, static (current, since) => current.Where(row => row.UpdatedAt >= since));
         return filter.Limit.Fold<IQueryable<WorkRow>>(updated.OrderBy(static row => row.Id), static (current, count) => current.Take(count));
@@ -236,24 +235,19 @@ internal sealed record SqlQueue(SqlDialect Dialect, string Name, [CallerMemberNa
     private static IUpdatable<WorkRow> Reopened(IQueryable<WorkRow> leased, Instant at)
         => Moved(leased, WorkStatus.Ready, at).Set(static row => row.Fence, static row => row.Fence + 1).Set(static row => row.VisibleAt, at);
 
-    private static IUpdatable<WorkRow> Advanced(IQueryable<WorkRow> held, LeaseAction action, Instant at)
-        => action switch {
-            LeaseAction.Renew { Extension: var extension } => Extended(Moved(held, WorkStatus.Leased, at), at + extension),
-            LeaseAction.Checkpoint { State: var state, Extension: var extension } => extension.Fold(
-                Moved(held, WorkStatus.Leased, at)
-                    .Set(static row => row.Checkpoint, state.Bytes.ToArray())
-                    .Set(static row => row.CheckpointCodec, state.Kind),
-                (update, span) => Extended(update, at + span)),
-            LeaseAction.Finish { Outcome: WorkOutcome.Complete } => Moved(held, WorkStatus.Completed, at),
-            LeaseAction.Finish { Outcome: WorkOutcome.Retry { Delay: var delay, Detail: var detail } } => Moved(held, WorkStatus.Ready, at)
-                .Set(static row => row.VisibleAt, at + delay)
-                .Set(static row => row.Detail, detail.ValueUnsafe()),
-            LeaseAction.Finish { Outcome: WorkOutcome.DeadLetter { Detail: var detail } } => Moved(held, WorkStatus.DeadLettered, at).Set(static row => row.Detail, detail),
-            LeaseAction.Finish { Outcome: WorkOutcome.Cancel } => Moved(held, WorkStatus.Cancelled, at),
-        };
-
-    private static IUpdatable<WorkRow> Extended(IUpdatable<WorkRow> item, Instant expiry)
-        => item.Set(static row => row.VisibleAt, row => row.VisibleAt > expiry ? row.VisibleAt : expiry);
+    private static IUpdatable<WorkRow> Updated(IQueryable<WorkRow> held, LeaseUpdate update, Instant at) {
+        IUpdatable<WorkRow> moved = Moved(held, update.Outcome.Map(static outcome => outcome.Status).IfNone(WorkStatus.Leased), at).Set(static row => row.HeartbeatAt, at);
+        IUpdatable<WorkRow> saved = update.Checkpoint.Fold(moved, static (item, state) => item
+            .Set(static row => row.Checkpoint, state.Bytes.ToArray())
+            .Set(static row => row.CheckpointCodec, state.Kind));
+        IUpdatable<WorkRow> extended = update.Extension.Map(span => at + span)
+            .Fold(saved, static (item, expiry) => item.Set(static row => row.VisibleAt, row => row.VisibleAt > expiry ? row.VisibleAt : expiry));
+        return update.Outcome.Fold(extended, (item, outcome) => outcome.Status switch {
+            WorkStatus.Ready => item.Set(static row => row.VisibleAt, at + outcome.Delay).Set(static row => row.Detail, outcome.Detail.ValueUnsafe()),
+            WorkStatus.DeadLettered => item.Set(static row => row.Detail, outcome.Detail.ValueUnsafe()),
+            WorkStatus.Completed or WorkStatus.Cancelled or WorkStatus.Leased => item,
+        });
+    }
 
     private static IUpdatable<WorkRow> Released(IQueryable<WorkRow> item, ReleaseAction action, Instant at)
         => action switch {
@@ -283,5 +277,5 @@ internal sealed record SqlQueue(SqlDialect Dialect, string Name, [CallerMemberNa
                 .Set(static row => row.UpdatedAt, at),
         };
 
-    private static Expression<Func<WorkRow, bool>> Matches(WorkId id, DeliveryToken token) => row => row.Id == id && row.Fence == token.Fence && row.Token == token.Token;
+    private static Expression<Func<WorkRow, bool>> Matches(Guid id, DeliveryToken token) => row => row.Id == id && row.Fence == token.Fence && row.Token == token.Token;
 }

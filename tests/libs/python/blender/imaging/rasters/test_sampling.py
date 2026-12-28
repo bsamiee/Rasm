@@ -89,7 +89,7 @@ def test_pupil_kernel_has_unit_rgb_sums_centrosymmetry_and_respects_closed_or_ze
     assert settled(Pupil(core=0.0).kernel(ocio_config, data, camera=camera)) is NOTHING
     assert settled(Pupil(iris=Aperture(obstruction=1.0)).kernel(ocio_config, data, camera=camera)) is NOTHING
 
-    (kernel,) = settled(Pupil(iris=Aperture(blades=5, roundness=0.0), core=0.05).kernel(ocio_config, data, camera=camera)).to_list()
+    (kernel,) = settled(Pupil(iris=Aperture(blades=7, roundness=0.0), core=0.05).kernel(ocio_config, data, camera=camera)).to_list()
     assert kernel.shape == (7, 9, 3)
     assert float(kernel.min()) >= -1e-7
     numpy.testing.assert_allclose(kernel.sum(axis=(0, 1)), [1.0, 1.0, 1.0], atol=2e-4)

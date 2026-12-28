@@ -8,8 +8,8 @@ from typing import Final
 import bpy
 from expression import Ok
 
+from rasm.datablocks.collections import change_members, collection_entries, create_collection
 from rasm.datablocks.ids.ownership import Ownership, Persistence
-from rasm.datablocks.objects.collections import change_members, collection_entries, create_collection
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import struct_at
 from rasm.datablocks.rna.writes import write

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
@@ -13,6 +14,7 @@ using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino.DocObjects;
 using Rhino.Render;
+using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Render.Materials;
 
@@ -300,4 +302,13 @@ public static class MaterialSampling {
             from pixels in IO.lift(() => Evaluated(maps, role, heightSpan, tangentTurns, whiteLuminance, scatteringRadius).Bind(light => Encoded(light, gamma)))
             from file in publish(role, pixels)
             select Sampled(role, file, projection, heightSpan, scatteringRadius));
+
+    // --- [PICTURES]
+
+    [Description("A picture as a screen shows it. What is brighter than white keeps its value")]
+    public static Fin<SKImage> Shown(PixelFrame picture)
+        => picture.Straight.Converted(ColorEncoding.Srgb).Bind(static shown => {
+            SKImageInfo info = new(shown.Size.Width, shown.Size.Height, SKColorType.RgbaF32, SKAlphaType.Unpremul, SKColorSpace.CreateSrgb());
+            return Optional(SKImage.FromPixelCopy(info, MemoryMarshal.AsBytes(shown.Block), info.RowBytes)).ToFin(Fault.Of(RhinoReason.Unreadable, shown.Size));
+        });
 }

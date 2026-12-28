@@ -147,32 +147,20 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     // --- [QUEUES]
 
-    protected internal virtual Fin<Execution<WriteOutcome<WorkId>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
+    protected internal virtual Fin<Execution<WriteOutcome<Guid>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
         Option<NodaTime.Duration> delay, Option<Dedupe> dedupe) => Refused();
 
     protected internal virtual Fin<Execution<Seq<Lease<EncodedBytes, EncodedBytes>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,
         Option<string> partition, Option<int> maxActive) => Refused();
 
-    protected internal virtual Fin<Execution<LeaseTransition>> ApplyLease(string queue, WorkId id, DeliveryToken token, LeaseAction action) => Refused();
+    protected internal virtual Fin<Execution<LeaseTransition>> ApplyLease(string queue, Guid id, DeliveryToken token, LeaseUpdate update) => Refused();
 
-    protected internal virtual Fin<Execution<bool>> Release(string queue, WorkId id, ReleaseAction action) => Refused();
+    protected internal virtual Fin<Execution<bool>> Release(string queue, Guid id, ReleaseAction action) => Refused();
 
     protected internal virtual Fin<Execution<Seq<WorkItem<EncodedBytes, EncodedBytes>>>> Inspect(string queue, WorkFilter where) => Refused();
 
-    protected internal virtual Fin<Execution<Seq<WorkSummary>>> InspectSummary(string queue, WorkFilter where)
-        => Inspect(queue, where).Map(static plan => plan.Map(static items => items.Map(static item => new WorkSummary(
-            item.Id,
-            item.Partition,
-            item.Status,
-            item.Checkpoint.IsSome,
-            item.Owner,
-            item.HeartbeatAt,
-            item.Attempts,
-            item.MaxAttempts,
-            item.Priority,
-            item.VisibleAt,
-            item.UpdatedAt,
-            item.Detail)).Strict()));
+    protected internal virtual Fin<Execution<Seq<WorkItem<Unit, Unit>>>> InspectSummary(string queue, WorkFilter where)
+        => Inspect(queue, where).Map(static plan => plan.Map(static items => items.Map(static item => item.With(unit, item.Checkpoint.Map(static _ => unit))).Strict()));
 
     // --- [BLOBS]
 

@@ -1,10 +1,8 @@
+using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
-using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia.Styling;
-using Rhino;
 using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Widgets;
@@ -76,8 +74,7 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     internal WidgetStyleSheet StyleScope { get; init; } = WidgetStyleSheet.Empty;
 
     internal Seq<Bound> Fields
-        => (toSeq(Primitives.OfType<Primitive.Label>().Select(static label => label.Readout)) + Readout.ToSeq())
-            .Bind(static readout => toSeq(readout.Runs.OfType<ReadoutRun.Field>().Select(static target => target.Of)));
+        => (toSeq(Primitives.OfType<Primitive.Label>().Select(static label => label.Readout)) + Readout.ToSeq()).Bind(static readout => readout.Fields);
 
     public static WidgetPart Anchored(Point3d at) => new() { Frame = new PartFrame.Model(new Plane(at, Vector3d.ZAxis)) };
 
@@ -102,9 +99,27 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
         FocusKey = FocusKey.Map(focus => focus.Under(occurrence)),
     };
 
-    public Scalar In(WidgetStyleState state) => new Scalar.State(this) { Test = Some(state) };
-
     public static Widget operator +(WidgetPart left, Widget right) => (Widget)left + right;
+
+    // --- [READINGS]
+
+    [Description("1 while the part is in the state, 0 otherwise")]
+    public Scalar In(WidgetStyleState state) => new Scalar.State(this, state);
+
+    [Description("1 while the part is in one of the states, 0 otherwise, passing between the two as its style changes")]
+    public Scalar Eased(params Seq<WidgetStyleState> states) => new Scalar.StateWeight(this, states);
+
+    [Description("Length of one point of the screen where the part stands, in units of the model")]
+    public Scalar PointLength() => new Scalar.PointAt(this);
+
+    [Description("Distance of the pointer from the part, or from a place in it, in points")]
+    public Scalar PointerDistance(Option<ScalarPoint> at = default) => new Scalar.Proximity(this) { At = at };
+
+    [Description("1 while nothing in the model hides the origin of the part, 0 otherwise")]
+    public Scalar Seen() => new Scalar.Seen(this);
+
+    [Description("1 while this part stands outside the viewport and the other one inside it, 0 otherwise")]
+    public Scalar GivesWayTo(WidgetPart other) => new Scalar.Taken(this, other);
 
     // --- [PLACEMENT]
 
@@ -121,18 +136,6 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     internal Point3d Anchor(ScalarScope scope, Transform placed)
         => placed * Primitives.Filter(static primitive => primitive is not Primitive.Geometry)
             .Bind(primitive => primitive.Positions(scope)).Head.IfNone(Point3d.Origin);
-
-    private Option<Drag> Dragged => Input is PartInput.Hold hold ? hold.Drag : None;
-
-    internal IO<Option<(PointRequest Request, Func<PointPick, IO<Unit>> Commit)>> Held(RhinoDoc doc, ScalarScope scope, PickMoment moment,
-        Func<IO<Unit>, IO<Unit>> together, Option<SolvedTheme> theme = default, Option<Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>>> feedback = default,
-        Option<(Guid Viewport, Point2d Client, double Dpi, Option<Point3d> Surface)> contact = default, Option<Point3d> anchor = default)
-        => Dragged.Traverse(drag =>
-            IO.lift(anchor.Match(Some: Fin.Succ, None: () => Placed(scope).Map(placed => Anchor(scope, placed))))
-                .Bind(at => drag.Requested(doc, scope, at, moment, together, theme, feedback, contact: contact, carriers: Motions))).As();
-
-    internal IO<Unit> Moved(ScalarScope scope, Point3d to, EditPhase phase, Option<Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>>> feedback = default)
-        => Dragged.Map(drag => drag.Moved(scope, Anchor(scope), to, phase, feedback: feedback)).IfNone(unitIO);
 
     // --- [TARGETS]
 

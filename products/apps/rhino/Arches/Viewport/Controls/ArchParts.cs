@@ -37,12 +37,8 @@ internal static class ArchParts {
     private static PropertyHandle<ArchState, T> Part<T>(Property<ArchState, T> value, Func<Bound<T>, Arch, WidgetState<ArchState>, Seq<Handle>> placed) where T : notnull
         => new(value, (bound, state) => placed(bound, state.Value.Arch, state).Map(static handle => handle.Gripped(static grip => grip with {
             Style = s_engaged.Combine(grip.Style),
-            Readout = grip.Readout.Map(readout => {
-                Scalar size = grip.In(WidgetStyleState.Pressed).Max(grip.In(WidgetStyleState.Faulted)).Choose(20d, 17.5d);
-                return new Readout(readout.Runs.Map(run => run is ReadoutRun.Value or ReadoutRun.Field
-                    ? run with { Size = Some(size), Weight = run.Weight | Some(Font.FontWeight.Normal) }
-                    : run));
-            }),
+            Readout = grip.Readout.Map(readout => readout.Numbers(number =>
+                number.Sized(grip.In(WidgetStyleState.Pressed).Max(grip.In(WidgetStyleState.Faulted)).Choose(20d, 17.5d)))),
         }) with {
             Paint = handle.Paint | Some<WidgetPaint>(GuideDrawing.Active),
             Feedback = (GuideDrawing.Caught, GuideDrawing.Fault),
@@ -103,13 +99,12 @@ internal static class ArchParts {
     private static Handle Quiet(Handle handle, int rank, double pickbox, double near)
         => (handle with { Paint = Some<WidgetPaint>(GuideDrawing.Ink) }).Gripped(grip => Near(grip, rank, pickbox, near));
 
-    private static Scalar Fits(WidgetPart grip, Arch arch, double share, double points) => share * arch.Length >= points * new Scalar.PointAt(grip);
+    private static Scalar Fits(WidgetPart grip, Arch arch, double share, double points) => share * arch.Length >= points * grip.PointLength();
 
-    private static ReadoutRun.Field StoneCount(Bound<int> count)
-        => new(count, new Notation.Number(0) { Suffix = " stones" }) { Accelerator = Some('N') };
+    private static Readout StoneCount(Bound<int> count)
+        => Readout.Field(count, new Notation.Number(0) { Suffix = " stones" }, 'N').Weighted(Font.FontWeight.Normal);
 
-    private static ReadoutRun.Field Mortar(Bound<double> joint)
-        => new(joint, Scale.Length.Notation) { Accelerator = Some('J') };
+    private static Readout Mortar(Bound<double> joint) => Readout.Field(joint, Scale.Length.Notation, 'J').Weighted(Font.FontWeight.Normal);
 
     private static Func<ArchState, Detent, Widget> Matches(Func<Arch, Arch, Widget> drawn) => (state, mark) => state.Other(mark).Map(other => drawn(state.Arch, other)).IfNone(Widget.Empty);
 
@@ -209,7 +204,7 @@ internal static class ArchParts {
         Handle handle = Handles.Of(new PartMotion.Rotate(tilt, turning)).Gripped(grip => grip with {
             Frame = new PartFrame.Model(turning with { Origin = turning.PointAt(radius, 0d) }),
             Primitives = [new Primitive.Sector(Plane.WorldXY with { Origin = new Point3d(-radius, 0d, 0d) }, radius,
-                double.Min(side * 18d, side * 42d) / radius * new Scalar.PointAt(grip), double.Max(side * 18d, side * 42d) / radius * new Scalar.PointAt(grip)) {
+                double.Min(side * 18d, side * 42d) / radius * grip.PointLength(), double.Max(side * 18d, side * 42d) / radius * grip.PointLength()) {
                 Start = DimensionStyle.ArrowType.SolidTriangle, End = DimensionStyle.ArrowType.SolidTriangle,
             }],
             Role = WidgetRole.Axis,
@@ -217,7 +212,7 @@ internal static class ArchParts {
             Style = new WidgetStyle { PickboxRadius = 13d, Reveal = WidgetReveal.Near(90d) },
             Shown = Some(Fits(grip, arch, radius / arch.Length, 90d)),
         });
-        return handle with { Middle = ScalarPoint.Polar(turning, radius, (Scalar)tilt + side * 30d / radius * new Scalar.PointAt(handle.Grip)) };
+        return handle with { Middle = ScalarPoint.Polar(turning, radius, (Scalar)tilt + side * 30d / radius * handle.Grip.PointLength()) };
     }
 
     private static Seq<Handle> Row(Bound<int> bays, Arch arch, WidgetState<ArchState> _) {
@@ -290,7 +285,7 @@ internal static class ArchParts {
                     Scroll = state.Value.Arch.Ring.Map<Bound>(_ => state.Of(ArchParameters.StoneCount)),
                     Tooltip = section.IsSome ? "Drag to size the ring · Scroll for stones · N types count" : "Pull outward to add stones",
                     Readout = grip.Readout.Map(readout => section.IsSome
-                        ? readout + new Readout(new ReadoutRun.Text("   "), StoneCount(state.Of(ArchParameters.StoneCount))) : readout),
+                        ? readout + "   " + StoneCount(state.Of(ArchParameters.StoneCount)) : readout),
                     Shown = Some(section.Map(held => Fits(grip, arch, held.Ring.Crown, 6d)).IfNone(() => Fits(grip, arch, 1d, 30d))),
                 }),
         ];
@@ -330,7 +325,7 @@ internal static class ArchParts {
                 Handle handle = BedGrip(count, row.Track, row.Bed, 7, section.Ring.Crown * arch.Length).Gripped(grip => grip with {
                     HoverInstance = new Key.Ordinal((uint)row.Index),
                     Shown = Some(grip.Shown.IfNone(1d) * Fits(grip, arch, section.Length / section.Ring.Count, 10d)),
-                    Readout = Some(new Readout(StoneCount(count), new ReadoutRun.Text("   "), Mortar(joint), new ReadoutRun.Text(" joint"))),
+                    Readout = Some(StoneCount(count) + "   " + Mortar(joint) + " joint"),
                     Tooltip = "Drag or scroll for stones · J types joint width",
                 });
                 return (row.Index, inspected == Some(row.Index) ? handle with { Follows = Edges(section.Stones[row.Index <= section.Ring.Count / 2 ? row.Index - 1 : row.Index], arch) } : handle);
@@ -374,7 +369,7 @@ internal static class ArchParts {
         Vector3d half = bed.Direction / 2d;
         return Handles.Along(value, track)
             .Drawn(new PartFrame.Model(Plane.WorldXY with { Origin = middle }), new Primitive.Path(Point3d.Origin - half, Point3d.Origin + half))
-            .Gripped(grip => Near(grip, rank, 6d, 15d) with { Role = WidgetRole.Edge, Shown = Some(thickness >= 9d * new Scalar.PointAt(grip)) });
+            .Gripped(grip => Near(grip, rank, 6d, 15d) with { Role = WidgetRole.Edge, Shown = Some(thickness >= 9d * grip.PointLength()) });
     }
 
     private static readonly PropertyHandle<ArchState> s_stones = RingPart(ArchParameters.Thrust, static (_, arch, section, state) => {
@@ -426,14 +421,14 @@ internal static class ArchParts {
             HoverInstance = key,
             Style = s_face,
             Scroll = Some<Bound>(count),
-            Readout = grip.Readout.Map(readout => title + readout + new Readout(new ReadoutRun.Text("   "), StoneCount(count))),
+            Readout = grip.Readout.Map(readout => title + readout + "   " + StoneCount(count)),
             Step = middle ? None : Some<Bound>(state.Of(ArchParameters.Ring)),
             Click = Some(middle ? state.Press(ArchParameters.Keystone, static set => !set) : state.Press(ArchParameters.Thrust, static shown => !shown)),
             Shown = Some(Fits(grip, arch, section.Ring.Crown, 6d)),
         });
         WidgetPart held = handle.Grip;
         Scalar hot = held.In(WidgetStyleState.Hover).Max(held.In(WidgetStyleState.Focused));
-        Scalar point = new Scalar.PointAt(held);
+        Scalar point = held.PointLength();
         WidgetPart lift = new(new Primitive.Path(outer.Map(at => ((ScalarPoint)arch.At(at)).Offset(plane, 2.6d * point, 0d)).Strict())) {
             Shown = Some(hot), Style = WidgetStyle.Empty.Stroked(GuideDrawing.Active, 1d).Faded(0.64d) with { HaloWidth = 0d, Reveal = WidgetReveal.Always },
         };

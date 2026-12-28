@@ -54,7 +54,7 @@ public class RenderFrameBenchmarks {
     public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 
     private IO<(IO<Memory2D<float>> Read, IO<Unit> Verify)> Prepared(RhinoDoc document, RhinoView view)
-        => from camera in new CameraSource.Port(ViewportTarget.Of(view)).Read(document)
+        => from camera in CameraView.Read(document, ViewportTarget.Of(view))
            let pixels = new Size(Width, Width * 9 / 16)
            from sized in IO.lift(camera.Sized(pixels))
            from frame in RenderFrame.Create(document, sized)

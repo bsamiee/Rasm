@@ -19,7 +19,7 @@ from rasm.compositing.effects.color.display import current_view, displays, refor
 from rasm.compositing.effects.declaration import Entry
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import enum_items, IconedItem
+from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import BpyStruct, owning_id
 from rasm.image_data.color import display_view, NO_LOOK
 from rasm.nodes.interfaces.controls import item_key
@@ -73,8 +73,8 @@ class FormationLooks(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         names = dict.fromkeys((NO_LOOK, *PyOpenColorIO.GetCurrentConfig().getLookNames()))
         return enum_items((name, title, bpy.types.UILayout.enum_item_description(settings, member, name)) for name in names if (title := bpy.types.UILayout.enum_item_name(settings, member, name)))
 
-    def _offered(self, addon: Addon, owner: BpyStruct, _context: bpy.types.Context | None) -> tuple[IconedItem, ...]:
-        def pictured(scene: bpy.types.Scene) -> tuple[IconedItem, ...]:
+    def _offered(self, addon: Addon, owner: BpyStruct, _context: bpy.types.Context | None) -> tuple[EnumItem[int], ...]:
+        def pictured(scene: bpy.types.Scene) -> tuple[EnumItem[int], ...]:
             view = current_view(addon, scene).default_with(lambda _: display_view(scene))
             entries = ((item, Entry(ViewTransform(display_view=_with_look(item[0], view)))) for item in self._named(addon, scene))
             return tuple((name, title, about, self.tile(addon, scene, item_key(self.picked.key, name), entry).default_value(0), number) for (name, title, about, _, number), entry in entries)

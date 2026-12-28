@@ -5,6 +5,7 @@ using Grasshopper2.Doc;
 using Grasshopper2.Framework;
 using Grasshopper2.Interop;
 using Grasshopper2.SpecialObjects;
+using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
 using GrasshopperIO.DataBase;
 using Rasm.Grasshopper.Documents;
@@ -28,6 +29,8 @@ public sealed record DefinitionFragment(ReadOnlyMemory<byte> Content) {
 }
 
 public sealed record Grasshopper1Content(string Xml);
+
+public enum RecentPeriod { Today, Yesterday, ThisWeek, ThisMonth, Older }
 
 public readonly union DefinitionSource(FilePath, Stream, SessionEntry, ClipboardKind, DefinitionFragment, Grasshopper1Content, IO<Document>);
 
@@ -97,29 +100,18 @@ public static class DocumentFiles {
 
     // --- [SOURCES]
 
-    private static Option<(string Path, Option<SessionEntry> Recovery)> Stored(DefinitionSource source) {
-        return source switch {
+    private static Option<(string Path, Option<SessionEntry> Recovery)> Stored(DefinitionSource source)
+        => source switch {
             FilePath path => Some((path.To(), Option<SessionEntry>.None)),
-            SessionEntry { Kind: SessionEntryKind.Named } entry => Named(entry),
-            SessionEntry entry => AutoSaved(entry),
+            SessionEntry entry => Conversions.Present(entry.AutoSavePath).Filter(path => entry.Kind is SessionEntryKind.Unnamed || (File.Exists(path) && Recovers(entry)))
+                    .Map(path => (Path: path, Recovery: Some(entry)))
+                || Conversions.Present(entry.OriginalPath).Map(static path => (Path: path, Recovery: Option<SessionEntry>.None)),
             Stream or ClipboardKind or DefinitionFragment or Grasshopper1Content or IO<Document> => None,
         };
 
-        static Option<(string Path, Option<SessionEntry> Recovery)> AutoSaved(SessionEntry entry)
-            => Conversions.Present(entry.AutoSavePath).Map(path => (Path: path, Recovery: Some(entry)));
-
-        static Option<(string Path, Option<SessionEntry> Recovery)> Named(SessionEntry entry) {
-            Option<(string Path, Option<SessionEntry> Recovery)> original = Conversions.Present(entry.OriginalPath)
-                .Map(static path => (Path: path, Recovery: Option<SessionEntry>.None));
-            bool wanted = original.Match(
-                Some: file => new FileInfo(file.Path) switch {
-                    { Exists: false } => true,
-                    { LastWriteTimeUtc: var changed } => entry.WasModified && (entry.OriginalLastWriteUtc == default || changed <= entry.OriginalLastWriteUtc.AddSeconds(1)),
-                },
-                None: static () => true);
-            return (wanted ? AutoSaved(entry).Filter(static file => File.Exists(file.Path)) : None) || original;
-        }
-    }
+    private static bool Recovers(SessionEntry entry)
+        => !File.Exists(entry.OriginalPath) || (entry.WasModified && (entry.OriginalLastWriteUtc == default
+            || File.GetLastWriteTimeUtc(entry.OriginalPath) <= entry.OriginalLastWriteUtc.AddSeconds(1)));
 
     private static Option<Document> Held(Opening opening, (string Path, Option<SessionEntry> Recovery) file)
         => (opening.Blocking + opening.Bag.ToSeq().Bind(static bag => toSeq(bag.All).Map(static stack => stack.Root)))
@@ -316,6 +308,47 @@ public static class DocumentFiles {
                 from written in IO.lift(() => Try.lift(() => File.Copy(path.To(), backup)).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, (path, method), inner: error)))
                 select written).As()
             select unit).OnMainThread;
+
+    // --- [RECENT_FILES]
+
+    public static IO<Seq<(RecentPeriod Period, Seq<RecentFiles.File> Files)>> Recent(TimeProvider time)
+        => IO.lift(() => {
+            DateTime today = time.GetLocalNow().Date;
+            return toSeq(RecentFiles.GetFiles().Where(static entry => File.Exists(entry.Path))
+                .GroupBy(entry => (today - TimeZoneInfo.ConvertTimeFromUtc(entry.Time, time.LocalTimeZone).Date).Days switch {
+                    <= 0 => RecentPeriod.Today,
+                    1 => RecentPeriod.Yesterday,
+                    <= 7 => RecentPeriod.ThisWeek,
+                    <= 31 => RecentPeriod.ThisMonth,
+                    _ => RecentPeriod.Older,
+                }).OrderBy(static group => group.Key))
+                .Map(static group => (Period: group.Key, Files: toSeq(group).Strict())).Strict();
+        });
+
+    public static IO<Unit> Remember(FilePath path, RecentFiles.State state = RecentFiles.State.Unchanged)
+        => IO.lift(() => Fault.Unless(path.To().AsSpan().IndexOfAny(',', '\r', '\n') < 0, RhinoReason.Invalid, path).Map(_ => fun(() => RecentFiles.AddFile(path.To(), state))()));
+
+    public static IO<int> Forget(FilePath path)
+        => IO.lift(() => RecentFiles.GetFiles().Count(entry => StringComparer.OrdinalIgnoreCase.Equals(entry.Path, path.To()) && RecentFiles.PurgeFile(entry.Path)));
+
+    // --- [SESSIONS]
+
+    public static IO<Seq<SessionEntry>> Recoverable
+        => Entries(static entry => entry is { WasModified: true } and not { Kind: SessionEntryKind.Unnamed, ParentEntryIndex: >= 0 } && File.Exists(entry.AutoSavePath));
+
+    extension(Editor editor) {
+        public IO<Unit> SaveSession
+            => IO.lift(() => Fault.Unless(Settings.SandBox || (fun(editor.Documents.FlushModifiedAutoSavesForShutdown)().Return(anything: true)
+                && SessionFile.TrySave(SessionFile.CaptureCurrent(editor.Documents))), RhinoReason.Unwritable, SessionFile.Path)).OnMainThread;
+
+        public IO<Seq<(SessionEntry Entry, Fin<Document> Document)>> RestoreSession(Opening? opening = null)
+            => Entries(static entry => Settings.ReinstateSession.Value && entry.ParentEntryIndex < 0 && (File.Exists(entry.OriginalPath) || (entry.WasModified && File.Exists(entry.AutoSavePath))))
+                .Bind(entries => entries.MapM(entry => Document.Open(entry, (opening ?? new Opening()) with { Bag = Some(editor.Documents) })
+                    .Try().runFin.As().Map(document => (Entry: entry, Document: document)))).OnMainThread;
+    }
+
+    private static IO<Seq<SessionEntry>> Entries(Func<SessionEntry, bool> wanted)
+        => IO.lift(() => Optional(SessionFile.TryLoad()).ToSeq().Bind(static record => toSeq(record.Entries)).Filter(wanted).Strict());
 
     // --- [HOST_INTERNALS]
 

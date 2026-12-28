@@ -314,23 +314,21 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
             Place of the copy. Nodes an artist linked between two steps of the original stay with it alone.
         """
 
-        def copied[P: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeGroup](
-            origin: PlacedStack[P], stack: LayerStack, pairs: Mapping[StackPlace, StackPlace], tree: bpy.types.NodeTree, theirs: bpy.types.NodeTree
-        ) -> Outcome[StackPlace]:
+        def copied(plan: tuple[LayerStack, Mapping[StackPlace, StackPlace]], tree: bpy.types.NodeTree, theirs: bpy.types.NodeTree) -> Outcome[StackPlace]:
+            stack, pairs = plan
             leads = {old.lead: new.lead for old, new in pairs.items() if place.mask is not None or old.mask is None}
             with ExitStack() as rollback:
                 made = (
                     self
                     .write(stack, scope=rollback)
                     .bind(lambda _: accumulated(copy_group(theirs, tree, old, new, self.namespace, scope=rollback) for old, new in leads.items()))
-                    .bind(lambda _: self.copy_keyframes(origin, leads))
+                    .bind(lambda _: self.copy_keyframes(self, leads) if source is None else self.copy_keyframes(source, leads))
                 )
                 return commit(made.map(lambda _: pairs[place]), rollback, scope)
 
-        if source is None:
-            return combined(self.read().bind(lambda held: held.copied(place, onto=onto)), self.group).bind(lambda found, tree: copied(self, *found, tree, tree))
-        planned = combined(self.read(), source.read()).bind(lambda held, theirs: held.copied(place, source=theirs, onto=onto))
-        return combined(planned, self.group, source.group).bind(lambda found, tree, theirs: copied(source, *found, tree, theirs))
+        theirs: Outcome[LayerStack | None] = Ok(None) if source is None else source.read()
+        planned = combined(self.read(), theirs).bind(lambda held, other: held.copied(place, source=other, onto=onto))
+        return combined(planned, self.group, self.group if source is None else source.group).bind(copied)
 
     def _synced(self, stack: LayerStack, /) -> Outcome[LayerStack]:
         """Brings the light groups of each recombined layer up to date with its view layer."""

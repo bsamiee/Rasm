@@ -10,7 +10,7 @@ namespace Rasm.RhinoCommon.Tests.Render;
 
 public sealed class RenderCheckTests(Fixtures fixtures) {
     [Fact]
-    public async Task RefusalsKeepTheOrderOfTheChecksAndTheNumberOfTheirJobAndACautionRefusesNothing() {
+    public async Task PreflightKeepsRefusalsInCheckOrderWithTheirJobNumbersAndExcludesCautionsFromFailure() {
         RenderJob view = new() { View = Some<RenderView>(new RenderView.Named("Absent")) };
         RenderJob snapshot = new() { View = Some<RenderView>(new RenderView.Snapshot("Absent")), Overscan = 0.1d };
         RenderCheck advice = new(static _ => IO.pure(Seq(new RenderFinding(CheckGrade.Caution, Fault.Of(RhinoReason.Unavailable, nameof(CheckGrade.Caution))))));
@@ -50,10 +50,15 @@ public sealed class RenderCheckTests(Fixtures fixtures) {
             from found in RenderFindings.Of(new RenderPlan(doc, [], []), Some(Seq(RenderCheck.LinksReadable)))
             select found));
 
-        Seq<Fault<RhinoReason>> refusals = findings.Accepted.RequireFailure().Failures<Fault<RhinoReason>>();
-        Assert.Equal([RhinoReason.Unreadable, RhinoReason.Unreadable], refusals.Choose(static refusal => refusal.Reason));
-        Assert.Equal(("missing", Some(missing)), Assert.IsType<(string, Option<string>)>(refusals[0].Subject));
-        Assert.Equal(toHashSet(Seq(first, last)), toHashSet(Assert.IsType<Seq<string>>(refusals[1].Subject)));
+        Seq<object?> subjects = findings.Found.Map(static finding => {
+            Assert.Equal(CheckGrade.Refusal, finding.Grade);
+            Fault<RhinoReason> refusal = Assert.IsType<Fault<RhinoReason>>(finding.Reason);
+            Assert.Equal(Some(RhinoReason.Unreadable), refusal.Reason);
+            return refusal.Subject;
+        }).Strict();
+        Assert.Equal(2, subjects.Count);
+        Assert.Equal(("missing", Some(missing)), Assert.Single(subjects.OfType<(string, Option<string>)>()));
+        Assert.Equal(toHashSet(Seq(first, last)), toHashSet(Assert.Single(subjects.OfType<Seq<string>>())));
 
         static void Save(string path, params Seq<string> references) {
             using File3dm model = new();

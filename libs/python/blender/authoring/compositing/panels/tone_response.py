@@ -41,8 +41,6 @@ from rasm.render.previews.feeds import PictureFeed
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-DEFAULT_TONE_WINDOW: Final[tuple[float, float]] = (-8.0, 6.0)
-
 VIEWER_IMAGE: Final[Condition] = image_shown("COMPOSITING")
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -215,8 +213,8 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def compositing_log_window(config: PyOpenColorIO.Config, *, fallback: tuple[float, float] = DEFAULT_TONE_WINDOW) -> tuple[float, float]:
-    """Reads stop bounds relative to middle gray from `ROLE_COMPOSITING_LOG` `AllocationTransform`, safely falling back to `[-8, +6]` stops on configs lacking one."""
+def compositing_log_window(config: PyOpenColorIO.Config, *, fallback: tuple[float, float] = (-8.0, 6.0)) -> tuple[float, float]:
+    """Reads stop bounds relative to middle gray from `ROLE_COMPOSITING_LOG` `AllocationTransform`, or the fallback on a configuration without one."""
     return (
         option
         .of_optional(config.getColorSpace(PyOpenColorIO.ROLE_COMPOSITING_LOG))
@@ -237,4 +235,4 @@ def default_encoding(config: PyOpenColorIO.Config, scene: bpy.types.Scene) -> Ou
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ToneResponse"]
+__all__ = ["ToneResponse", "compositing_log_window"]

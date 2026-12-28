@@ -16,9 +16,8 @@ from rasm.records.structs import case_types
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type EnumItem = tuple[str, str, str, str, int]
-type IconedItem = tuple[str, str, str, int, int]
-type EnumRow = tuple[str, str, str] | tuple[str, str, str, int] | EnumItem | IconedItem | None
+type EnumItem[I: (str, int) = str] = tuple[str, str, str, I, int]
+"""Identifier, name, description, icon and number of an item, the icon by its name or, for a picture of one's own, by its number."""
 
 
 class DescribedEnum(enum.StrEnum):
@@ -47,10 +46,10 @@ class DescribedEnum(enum.StrEnum):
 @overload
 def enum_items(source: type[enum.Enum] | TypeAliasType | Iterable[bpy.types.EnumPropertyItem | enum.Enum | tuple[str, str, str | None] | EnumItem]) -> tuple[EnumItem, ...]: ...
 @overload
-def enum_items(source: Iterable[IconedItem]) -> tuple[IconedItem, ...]: ...
-@overload
-def enum_items(source: Iterable[bpy.types.EnumPropertyItem | enum.Enum | tuple[str, str, str | None] | EnumItem | IconedItem]) -> tuple[EnumItem | IconedItem, ...]: ...
-def enum_items(source: type[enum.Enum] | TypeAliasType | Iterable[bpy.types.EnumPropertyItem | enum.Enum | tuple[str, str, str | None] | EnumItem | IconedItem]) -> tuple[EnumItem | IconedItem, ...]:
+def enum_items(source: Iterable[EnumItem[int]]) -> tuple[EnumItem[int], ...]: ...
+def enum_items(
+    source: type[enum.Enum] | TypeAliasType | Iterable[bpy.types.EnumPropertyItem | enum.Enum | tuple[str, str, str | None] | EnumItem | EnumItem[int]],
+) -> tuple[EnumItem | EnumItem[int], ...]:
     """Returns enum property items for an enum class, a tagged union of records, or rows, members of an enum among them.
 
     A member gives its name in words, a `DescribedEnum` member its description, a flag member its bits, and a union case its class name and docstring. A row without a value takes the
@@ -72,7 +71,7 @@ def enum_items(source: type[enum.Enum] | TypeAliasType | Iterable[bpy.types.Enum
             raise ValueError(shared)
 
 
-def numbered(row: bpy.types.EnumPropertyItem | enum.Enum | tuple[str, str, str | None] | EnumItem | IconedItem, /) -> tuple[EnumItem | IconedItem, bool]:
+def numbered(row: bpy.types.EnumPropertyItem | enum.Enum | tuple[str, str, str | None] | EnumItem | EnumItem[int], /) -> tuple[EnumItem | EnumItem[int], bool]:
     """Returns a row with its number, and whether that number is the hash of its identifier."""
 
     def hashed(identifier: str, name: str, description: str, icon: str = "NONE") -> tuple[EnumItem, bool]:
@@ -95,7 +94,7 @@ def numbered(row: bpy.types.EnumPropertyItem | enum.Enum | tuple[str, str, str |
             return row, False
 
 
-def items_or_none[R: EnumItem | IconedItem](rows: tuple[R, ...], /) -> tuple[R | EnumItem, *tuple[R | EnumItem, ...]]:
+def items_or_none[R: EnumItem | EnumItem[int]](rows: tuple[R, ...], /) -> tuple[R | EnumItem, *tuple[R | EnumItem, ...]]:
     """Returns a dynamic enum's rows, falling back to the host's `NONE` item at value 0 when empty."""
     match rows:
         case (first, *rest):
@@ -111,4 +110,4 @@ def enum_flag[F: enum.Flag](kind: type[F], names: Iterable[str]) -> F:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DescribedEnum", "EnumItem", "EnumRow", "IconedItem", "enum_flag", "enum_items", "items_or_none"]
+__all__ = ["DescribedEnum", "EnumItem", "enum_flag", "enum_items", "items_or_none"]

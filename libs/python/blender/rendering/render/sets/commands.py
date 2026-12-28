@@ -12,11 +12,11 @@ from expression.extra.result import catch
 
 from rasm.addons.operators.operator import Call
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
+from rasm.datablocks.collections import change_members
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.blocks import copy_id
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.objects.collections import change_members
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write

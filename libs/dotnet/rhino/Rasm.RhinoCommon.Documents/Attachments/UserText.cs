@@ -269,7 +269,7 @@ public static class UserText {
 
     public static Step<T> Staged<T>(HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Func<T, TextOwner> owner) where T : class
         => new(target => Apply(owner(target), edits, None).Map(_ => target), edits) {
-            Holds = Some<Func<T, bool>>(target => Opened(owner(target), None).Exists(entries => Changed(entries.Read(), edits).IsEmpty)),
+            Holds = target => Opened(owner(target), None).Exists(entries => Changed(entries.Read(), edits).IsEmpty),
         };
 
     internal static IO<bool> Apply(TextOwner owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Option<KeyName> section)

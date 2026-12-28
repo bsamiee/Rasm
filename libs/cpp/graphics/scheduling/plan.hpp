@@ -168,6 +168,13 @@ public:
         own.source = taken ? scheduling_source_caller : own.source;
     }
 
+    auto deliver(std::uint32_t role, Resource made) -> void {
+        auto& own = resources_[std::to_underlying(made) - 1U];
+        const bool taken = own.source == scheduling_source_scratch && !holds(role) && wants(role);
+        own.role = taken ? role : own.role;
+        own.source = taken ? scheduling_source_caller : own.source;
+    }
+
     auto delivered(std::uint32_t role, Resource made) -> Resource {
         deliver(role, made);
         return holds(role) ? required(role, resources_[std::to_underlying(made) - 1U]) : made;

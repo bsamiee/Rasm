@@ -148,8 +148,7 @@ public static class Manipulators {
         Primitive.Path Witness(Scalar x) => new(ScalarPoint.On(axes, x, offset), ScalarPoint.On(axes, x, level + extension));
         Track track = new(new Primitive.Path(At(low), At(high)), low, high);
         WidgetPart grip = Handles.Of(new PartMotion.Translate(value, line, Axes.X)).Grip;
-        ReadoutFormat format = value.Rows.ToOption().Bind(static rows => rows.Head).Map(static row => row.Format).IfNone(new ReadoutFormat.Measured(Scale.Length.Notation));
-        Readout field = new(new ReadoutRun.Field(value, format));
+        Readout field = Readout.Field(value);
         ScalarPoint at = ScalarPoint.On(line, distance * 0.5d, gap + scale * style.TextHeight * 0.5d);
         Scalar height = scale * style.TextHeight / new Scalar.PointAt(grip);
         return new Widget(

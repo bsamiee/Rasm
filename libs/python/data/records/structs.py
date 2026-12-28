@@ -1,5 +1,6 @@
-"""Record bases for union cases and for records holding arrays, and text enums whose members hold fields."""
+"""Record bases for union cases and for records holding arrays, records laid over each other, and text enums whose members hold fields."""
 
+from collections import ChainMap
 from collections.abc import Mapping
 from enum import StrEnum
 from functools import cache
@@ -47,6 +48,29 @@ class FieldEnum(StrEnum):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def layered[S: msgspec.Struct](first: S, /, *others: msgspec.Struct) -> S:
+    """Lays records over each other, the others of the kind of the first or of one it extends.
+
+    Returns:
+        What the first states, and each field it leaves at its default as the next that states it has it. Mappings join by their keys and sets as one, a record held by default is laid field by field, and every other value is taken whole.
+    """
+
+    def laid(field: msgspec.structs.FieldInfo, /) -> object:
+        usual = field.default if field.default_factory is msgspec.NODEFAULT else field.default_factory()
+        held = tuple(getattr(record, field.name, usual) for record in (first, *others))
+        match usual:
+            case Mapping():
+                return dict(ChainMap(*held))
+            case frozenset():
+                return usual.union(*held)
+            case msgspec.Struct():
+                return layered(*held)
+            case _:
+                return next((value for value in held if value != usual), usual)
+
+    return type(first)(**{field.name: laid(field) for field in msgspec.structs.fields(first)})
+
+
 @cache
 def case_types(union: TypeAliasType, /) -> Mapping[str, type[Case]]:
     """Returns the record classes of a tagged union by tag, in declaration order."""
@@ -55,4 +79,4 @@ def case_types(union: TypeAliasType, /) -> Mapping[str, type[Case]]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ArrayRecord", "Case", "FieldEnum", "case_types"]
+__all__ = ["ArrayRecord", "Case", "FieldEnum", "case_types", "layered"]

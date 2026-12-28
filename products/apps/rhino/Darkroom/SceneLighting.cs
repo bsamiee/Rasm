@@ -248,7 +248,7 @@ internal static class SceneLighting {
     internal static Command<Workspace> AimAtSample { get; } = Row.Run<Workspace>(Word("AimSample"), static workspace =>
         Clicked(workspace.Document, from sample in IO.lift(Sample(workspace).ToFin(Fault.Of(RhinoReason.Unavailable, nameof(AimAtSample))))
                                     from light in Selected(workspace.Document, s_aim)
-                                    from changes in sample.Stamp.ChangesIn(workspace.Document)
+                                    from changes in DocumentStamp.Of(workspace.Document).Map(now => DocumentChanges.Between(sample.Stamp, now))
                                     from current in IO.lift(() => Fault.Unless(Aligned(changes, sample.Ray, workspace.Document.ModelAbsoluteTolerance)
                                         && sample.Unit == workspace.Document.ModelUnits, RhinoReason.Mismatched, sample.Ray.To)).OnMainThread
                                     from aimed in Committed(workspace.Document, "Aim", Lights.AimAt(workspace.Document, light.Id, sample.Ray.To))

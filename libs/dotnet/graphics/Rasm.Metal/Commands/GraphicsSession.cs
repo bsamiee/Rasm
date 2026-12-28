@@ -54,7 +54,7 @@ internal sealed unsafe class GraphicsSession : IDisposable {
 
     internal Fin<HashMap<(int Operation, uint Role), IMTLResource>> Record(CommandStream stream, Seq<PlannedOperation> operations, object subject)
         => Written(stream, operations, subject)
-            .BindFail(error => stream.Purpose is not CommandPurpose.Lent && error is Fault<MetalReason> fault && fault.HasReason(MetalReason.Unsupported)
+            .BindFail(error => stream.Purpose is not CommandPurpose.Lent && error is { Count: 1, Head: Fault<MetalReason> fault } && fault.HasReason(MetalReason.Unsupported)
                 ? Prepared(operations.Map(static operation => operation.Undated).Strict(), subject).Bind(_ => Written(stream, operations, subject))
                 : error)
             .Map(made => made.Map(resource => stream.Resources.Hold(resource)));

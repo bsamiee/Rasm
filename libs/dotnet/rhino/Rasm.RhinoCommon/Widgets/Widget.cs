@@ -152,7 +152,7 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
             Primitive.Ruler ruler => ruler with { SnapTo = None },
             Primitive.Painting painting => painting with { Interactive = false },
             Primitive.Built built => built with { Project = value => built.Project(value).Map(Drawn) },
-            Primitive.Geometry or Primitive.Sector or Primitive.Path or Primitive.Samples or Primitive.Shape or Primitive.Field or Primitive.Burst
+            Primitive.Geometry or Primitive.Sector or Primitive.Path or Primitive.Shape or Primitive.Field or Primitive.Burst
                 or Primitive.Inset or Primitive.Image or Primitive.Object or Primitive.Grip or CameraPicture => primitive,
         };
     }

@@ -1,0 +1,52 @@
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using Rasm.Imaging.Shading;
+
+namespace Rasm.Imaging.Transitions;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+[Description("Pictures a transition reads beside the two it joins")]
+public enum TransitionGuide { Motion, Depths, Order }
+
+public sealed partial record Transition {
+    [Description("What it cannot do without as it is set, for a host to offer what it has the pictures for")]
+    public Seq<TransitionGuide> Needs
+        => Seq<(TransitionGuide Guide, bool Needed)>(
+                (TransitionGuide.Motion, Geometry.Exists(static form => form is TransitionMorph) || Scene.Flow.Carried is not 0f),
+                (TransitionGuide.Depths, Scene.Camera.ParallaxX != UnitsNet.Length.Zero || Scene.Camera.ParallaxY != UnitsNet.Length.Zero),
+                (TransitionGuide.Order, Scene.Wipe is { Influence: > 0f, Light: var light } && light.X.Equals(light.Y)))
+            .Filter(static row => row.Needed).Map(static row => row.Guide).Strict();
+
+    [Description("What it needs and this moment does not bring")]
+    public Seq<TransitionGuide> Missing(TransitionMoment moment) => Needs.Filter(guide => !moment.Holds(guide)).Strict();
+}
+
+[Description("One moment between two pictures, with what the transition reads beside them")]
+public sealed record TransitionMoment([property: Description("Share of the transition done, eased by the host. 0 is the first picture and 1 the second")][property: Range(0d, 1d)] float Progress) {
+    [Description("Number of the shown frame, so noise moves between frames")]
+    public uint Frame { get; init; }
+
+    [Description("Change of progress in a second, which motion blur follows. Even over the length of the transition where none is stated, and 0 at rest")]
+    public Option<float> Rate { get; init; }
+
+    [Description("Way each place of the first picture takes into the second. The whole transition is one second of its clip")]
+    public Option<(Picture Vectors, motion_field Field)> Motion { get; init; }
+
+    [Description("The same from the second picture back to the first, where a morph has one of its own")]
+    public Option<(Picture Vectors, motion_field Field)> Returning { get; init; }
+
+    [Description("Depths of the two pictures in red, from 0 at the nearest point to 1")]
+    public Option<(Picture First, Picture Second)> Depths { get; init; }
+
+    [Description("Moment each place changes, in red")]
+    public Option<Picture> Order { get; init; }
+
+    [Description("Share of its sites a crazed pane keeps at each place, in red, so its shards are small where it is 1 and large near 0")]
+    public Option<Picture> Density { get; init; }
+
+    public static implicit operator TransitionMoment(float progress) => new(progress);
+
+    internal bool Holds(TransitionGuide guide)
+        => guide switch { TransitionGuide.Motion => Motion.IsSome, TransitionGuide.Depths => Depths.IsSome, TransitionGuide.Order => Order.IsSome };
+}

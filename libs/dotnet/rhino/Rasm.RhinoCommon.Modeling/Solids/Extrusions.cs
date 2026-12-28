@@ -1,7 +1,13 @@
+using System.ComponentModel;
+using Rasm.Geometry;
+using Rasm.Geometry.Curves;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Analysis;
+using Rasm.RhinoCommon.Modeling.Curves;
+using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling.Solids;
@@ -10,7 +16,7 @@ namespace Rasm.RhinoCommon.Modeling.Solids;
 
 public sealed record ProfileExtrusion(Plane Plane, double Height) : IOperation<Seq<Curve>, Shapes<Extrusion>> {
     public bool Cap { get; init; } = true;
-
+    [Description("Makes one extrusion of the first profile, with a hole for each other one")]
     public bool Nested { get; init; }
 
     public IO<Shapes<Extrusion>> Run(Conditions conditions, Seq<Curve> profiles)
@@ -33,28 +39,65 @@ public sealed record ProfileExtrusion(Plane Plane, double Height) : IOperation<S
             .Bracket();
 }
 
-public closed record FaceExtrusion : ISingleOperation<BrepFace, Brep> {
-    public sealed record Along(Curve Path) : FaceExtrusion {
-        public bool Cap { get; init; } = true;
+[Description("Solid an outline of straight and circular sides makes between two distances along the normal of its frame, with one face for the sides that go on smoothly")]
+public sealed record OutlineSolid(Plane Frame, Interval Through) : ISingleOperation<ArcPolygon, Brep> {
+    [Description("Length of one unit of the outline")]
+    public double Scale { get; init; } = 1d;
+    [Description("The outline at either end, where the ends differ. It keeps every ring with the number and the order of its sides, and each side runs straight from one end to the other")]
+    public Option<Func<ArcPolygon, double, ArcPolygon>> Drafted { get; init; }
 
-        public Option<int> Loop { get; init; }
+    public IO<Brep> Run(Conditions conditions, ArcPolygon outline)
+        => IO.lift(() => Fault.Unless(double.Abs(Through.Length) > conditions.Tolerances.Absolute, RhinoReason.OutOfRange, Through))
+            >> Drafted.Match(
+                Some: drafted => Tapered(conditions, outline, drafted),
+                None: () => Straight(conditions, outline));
+
+    private IO<Brep> Straight(Conditions conditions, ArcPolygon outline)
+        => (from rings in Scopes.Acquired(Scopes.Transfer(Drawn(conditions, outline, Seams(conditions, outline), Through.T0)))
+            from extruded in Scopes.Acquired(new ProfileExtrusion(At(Through.T0), Through.Length) { Nested = true }.Single(conditions, rings))
+            from solid in Parted(conditions, extruded)
+            select solid).Bracket();
+
+    private IO<Brep> Tapered(Conditions conditions, ArcPolygon outline, Func<ArcPolygon, double, ArcPolygon> drafted)
+        => (from ends in IO.lift(() => (First: drafted(outline, Through.T0), Last: drafted(outline, Through.T1)))
+            from paired in IO.lift(() => Fault.Unless(Sides(ends.First) == Sides(outline) && Sides(ends.Last) == Sides(outline),
+                RhinoReason.Mismatched, (Sides(outline), Sides(ends.First), Sides(ends.Last))))
+            let seams = Seams(conditions, ends.First)
+            from near in Scopes.Acquired(Scopes.Transfer(Drawn(conditions, ends.First, seams, Through.T0)))
+            from far in Scopes.Acquired(Scopes.Transfer(Drawn(conditions, ends.Last, seams, Through.T1)))
+            from walls in Scopes.Acquired(Scopes.Transfer(near.Zip(far, (start, end) =>
+                Scopes.Acquired(Calls.Of(() => NurbsSurface.CreateRuledSurface(start, end))).Bind(surface => Parted(conditions, surface)).Bracket())))
+            from caps in Scopes.Acquired(Scopes.Transfer(Seq(near, far).Map(rings =>
+                Calls.Many(() => Brep.CreatePlanarBreps(rings, conditions.Tolerances.Absolute)).Bind(static made => new Shapes<Brep>(made).Only))))
+            from solid in BrepCombination.Joined.With(conditions, (walls + caps).Strict(), made =>
+                IO.lift(() => made.Values is [{ IsSolid: true }]
+                    ? Fin.Succ(unit)
+                    : Fault.Of(RhinoReason.Declined, Diagnosis.Located(conditions.Tolerances.Absolute, made.Values, DefectKind.NakedEdges)))
+                >> Scopes.Transfer(made.Only, BrepEdit.Outward))
+            select solid).Bracket();
+
+    private static IO<Brep> Parted(Conditions conditions, GeometryBase shape)
+        => Scopes.Acquired(new BrepConversion().Run(conditions, shape)).Bind(whole => new BrepEdit.SplitKinks().Run(conditions, whole)).Bracket();
+
+    private static Seq<int> Sides(ArcPolygon outline) => outline.Rings.Map(static ring => ring.Count).Strict();
+
+    private static Seq<int> Seams(Conditions conditions, ArcPolygon outline) {
+        double smooth = conditions.Tolerances.Angle;
+        return outline.Rings.Map(ring => ring.Map((side, at) => (Before: ring[(at + ring.Count - 1) % ring.Count], After: side, At: at))
+            .Find(corner => double.Abs((corner.After.Tangent(0d) / corner.Before.Tangent(1d)).Phase) > smooth)
+            .Map(static corner => corner.At).IfNone(0)).Strict();
     }
 
-    public sealed record ToPoint(Point3d Apex) : FaceExtrusion;
+    private Plane At(double distance) => Frame with { Origin = Frame.Origin + distance * Frame.ZAxis };
 
-    public IO<Brep> Run(Conditions conditions, BrepFace face)
-        => Calls.OnGeometry(this is Along along ? [face, along.Path] : [face], (
-            from alone in Scopes.Acquired(Calls.Of(() => face.DuplicateFace(duplicateMeshes: false)))
-            from made in Scopes.Transfer(this switch {
-                Along { Path: var path, Cap: var cap, Loop: var loop } => loop.Match(
-                    Some: index =>
-                        from held in IO.lift(() => face.Brep.Within(ComponentIndexType.BrepLoop, [index]))
-                        from place in IO.lift(() => toSeq(face.Loops).Map(static (boundary, at) => (boundary.LoopIndex, At: at)).Find(row => row.LoopIndex == index)
-                            .ToFin(Fault.Of(RhinoReason.Mismatched, (Loop: index, Face: face.FaceIndex))))
-                        from swept in Calls.Of(() => alone.Faces[0].Loops[place.At].CreateExtrusion(path, cap))
-                        select swept,
-                    None: () => Calls.Of(() => alone.Faces[0].CreateExtrusion(path, cap))),
-                ToPoint { Apex: var apex } => Calls.Of(() => alone.Faces[0].CreateExtrusionToPoint(apex)),
-            }, BrepEdit.Outward)
-            select made).Bracket());
+    private Seq<IO<Curve>> Drawn(Conditions conditions, ArcPolygon outline, Seq<int> seams, double distance) {
+        Transform place = Transform.PlaneToPlane(Plane.WorldXY, At(distance)) * Transform.Scale(Point3d.Origin, Scale);
+        double least = conditions.Tolerances.Absolute / 100d;
+        return outline.Rings.Zip(seams, (ring, seam) => Scopes.Transfer(CurveCombination.Appended((ring.Skip(seam) + ring.Take(seam)).Map(side => Calls.Of<Curve>(() => {
+            (Point3d from, Point3d to) = (side.Start.Raised.ToPoint3d(), side.End.Raised.ToPoint3d());
+            return side.Sagitta * Scale > least
+                ? new ArcCurve(new Arc(from, side.Tangent(0d).Raised.ToDirection(), to), 0d, 1d)
+                : new LineCurve(new Line(from, to), 0d, 1d);
+        }))), curve => Calls.Accepted(() => curve.Transform(place)).Map(_ => curve)));
+    }
 }

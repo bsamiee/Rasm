@@ -16,14 +16,14 @@ public sealed class DisplayModeTests {
     [Fact]
     public Task AStyleReadFromAModeAndLaidBackOnItLeavesEveryStoredRowAsItWas()
         => RhinoHost.RunAsync(RhinoHost.Native(DisplayModes.Temporary(
-            new DisplayModeDefinition(nameof(DisplayModeTests), DisplayModeDescription.RenderedId) { Rows = HashMap<ModeKey, ModeValue>((s_shadowMap, 3)) },
-            static id => from before in DisplayModes.Keys(id)
+            new DisplayModeDefinition(nameof(DisplayModeTests), DisplayModeDescription.RenderedId) { Rows = HashMap<ModeKey, string>((s_shadowMap, "3")) },
+            static id => from before in DisplayModes.Rows(id)
                          from style in DisplayModes.Style(id)
                          from edited in DisplayModes.Edit([id], style)
-                         from after in DisplayModes.Keys(id)
+                         from after in DisplayModes.Rows(id)
                          from verified in IO.lift(() => {
-                             Assert.Equal(Some("3"), before.Rows.Find(s_shadowMap));
-                             Assert.Equal(before.Rows, after.Rows);
+                             Assert.Equal(Some("3"), before.Find(s_shadowMap));
+                             Assert.Equal(before, after);
                          })
                          select verified)));
 
@@ -46,7 +46,7 @@ public sealed class DisplayModeTests {
         string name = Guid.NewGuid().ToString();
 
         await Expect.FailReasonAsync(RhinoHost.Native(DisplayModes.Temporary(
-            new DisplayModeDefinition(name, DisplayModeDescription.ShadedId) { Rows = HashMap<ModeKey, ModeValue>((s_shadowMap, float.NaN)) }, static _ => unitIO)), RhinoReason.Invalid);
+            new DisplayModeDefinition(name, DisplayModeDescription.ShadedId) { Rows = HashMap<ModeKey, string>((s_shadowMap, "NaN")) }, static _ => unitIO)), RhinoReason.Declined);
 
         Assert.DoesNotContain(await RhinoHost.RunAsync(DisplayModes.Catalog), mode => string.Equals(mode.EnglishName, name, StringComparison.Ordinal));
     }

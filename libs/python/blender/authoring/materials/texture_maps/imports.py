@@ -21,9 +21,10 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.values import length_scale
 from rasm.image_data.images import IMAGE_EXTENSIONS
 from rasm.materials.baking.surfaces import install_maps, PACKED_TEXELS, texture_folder
-from rasm.materials.designs.materials import active_item, scene_unit
+from rasm.materials.designs.materials import active_item
 from rasm.materials.designs.trees import NAMESPACE
 from rasm.materials.slots import assign_material
 from rasm.materials.surfaces.outputs import install_surface
@@ -200,7 +201,7 @@ def make_repeating_material(call: Call[RepeatingTile]) -> Generator[float, None,
         return (yield from continued(Ok(None) if math.prod(size) <= PACKED_TEXELS * pitch**2 else texture_folder(packed=True), laid))
 
     def made(item: bpy.types.Object, /) -> Generator[float, None, Outcome[OperatorResult]]:
-        unit = scene_unit(call.context)
+        unit = length_scale(call.context.scene)
         yield 0.0
         return (yield from continued(_exemplars(paths, width * unit, evened * unit), partial(solved, item, unit)))
 

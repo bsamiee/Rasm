@@ -162,7 +162,7 @@ public sealed class EffectCatalog {
         Registered("film-grain", EffectStage.SceneLight, EffectFamily.Film,
             ["grain", "35mm", "analog", "film"], static (FilmGrain state) => state.Intensity) with { Fine = true },
         Registered("film-photograph", EffectStage.SceneLight, EffectFamily.Film,
-            ["negative", "print", "halation", "stock", "push", "scan"], static (FilmPhotograph state) => state.Process.Camera.Stops),
+            ["negative", "print", "halation", "stock", "push", "scan", "dodge", "burn in"], static (FilmPhotograph state) => state.Process.Camera.Stops),
         Registered("sensor-noise", EffectStage.SceneLight, EffectFamily.Optics,
             ["iso", "noise", "low light", "photon", "infrared", "night vision", "thermal", "digicam"], static (SensorCapture state) => state.Exposure.Sensitivity) with {
             Fine = true,
@@ -199,6 +199,7 @@ public sealed class EffectCatalog {
         },
         Registered("camera-motion-blur", EffectStage.SceneLight, EffectFamily.Optics,
             ["shutter", "motion blur", "walkthrough", "camera movement"], static (CameraMotionBlur state) => state.Shutter.Seconds),
+        Registered<PathBlur>("path-blur", EffectStage.SceneLight, EffectFamily.Optics, ["motion blur", "spin blur", "zoom blur", "radial blur", "directional blur", "speed", "wheel"]),
         Registered("ambient-occlusion", EffectStage.SceneLight, EffectFamily.Patterns,
             ["ambient", "ao", "contact", "clay"], static (AmbientOcclusion state) => state.Strength),
         Registered("sun-shadow", EffectStage.SceneLight, EffectFamily.Patterns, ["sunlight", "shade", "daylight"], static (SunShadow state) => state.Strength),
