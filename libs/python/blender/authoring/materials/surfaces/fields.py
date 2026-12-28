@@ -42,6 +42,7 @@ FACINGS: Final = ("geometry_normal", "geometry_coat_normal")
 _SIGNED: Final = frozenset({"subsurface_radius_scale", "flash_normal", *FACINGS})
 _LOBES: Final = ("specular", "coat", "haze")
 _RIM: Final = (6.0 / 7.0) ** 5
+_HALF: Final = 2.0**-10
 _WHITE: Final = (1.0, 1.0, 1.0, 1.0)
 _SOURCE: Final = "material:source"
 _SCENE_SETTINGS: Final = msgspec.structs.replace(DATA_SETTINGS, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR)
@@ -459,8 +460,10 @@ class _Spectrum(msgspec.Struct, frozen=True):
 def _measured(maps: MaterialMaps, /) -> dict[str, Plane]:
     """Uses a listed metal's index where its head-on reflection and edge tint remain intact.
 
-    A coat, a colored haze or a mix of metals needs the full OpenPBR closure. A film can lie directly
-    on the measured conductor, and shares its normal and both highlights.
+    A coat, a colored haze, a glow or a mix of metals needs the full OpenPBR closure. A film can lie directly
+    on the measured conductor, and shares its normal and both highlights. Each band keeps the extinction measured
+    there, as far as the listed color allows it, and takes the index that returns that color, which light of every
+    wavelength makes. Three wavelengths alone show gold paler than the same gold beside it under a lacquer.
 
     Returns:
         One index and extinction in three bands and the area they cover, or nothing for an unmatched finish.
@@ -469,7 +472,7 @@ def _measured(maps: MaterialMaps, /) -> dict[str, Plane]:
     part = maps.listing.parts.get("shading_conductor")
     if part is None or not (metal[..., 3] == 1.0).any():
         return {}
-    plain = (maps["coat_color"][..., 3] == 0.0) & (maps["fuzz_color"][..., 3] == 0.0) & (maps["conductor_weight"][..., 0] == 1.0)
+    plain = (maps["conductor_weight"][..., 0] == 1.0) & reduce(numpy.logical_and, (maps[name][..., 3] == 0.0 for name in ("coat_color", "fuzz_color", "emission_color")))
     bare = plain & (metal[..., 3] == 1.0) & (numpy.ptp(maps["haze"][..., :3], axis=-1) == 0.0)
     if not bare.any():
         return {}
@@ -480,11 +483,22 @@ def _measured(maps: MaterialMaps, /) -> dict[str, Plane]:
 
     face, rim = span(metal[..., :3]), span(edge)
     for preset in part.settings:
-        if numpy.allclose(face, numpy.asarray(preset.values["reflectance"], numpy.float32)) and numpy.allclose(rim, numpy.asarray(preset.values["edge"], numpy.float32)):
-            record = part.document(preset)
-            index, extinction = (msgspec.convert(record[name], _Spectrum) for name in ("index", "extinction"))
-            return {"conductor_ior": index.bands, "conductor_extinction": extinction.bands, "conductor_share": bare[..., None].astype(numpy.float32)}
+        color, tint = (numpy.asarray([[preset.values[name]]], numpy.float32) for name in ("reflectance", "edge"))
+        if numpy.allclose(face, color, rtol=_HALF) and numpy.allclose(rim, tint, rtol=_HALF):
+            record, returned = part.document(preset), numpy.minimum(_converted(color), 1.0 - 2.0**-20)
+            index, measured = (msgspec.convert(record[name], _Spectrum).bands for name in ("index", "extinction"))
+            middle = (1.0 + returned) / (1.0 - returned)
+            extinction = numpy.minimum(measured, numpy.sqrt(middle**2 - 1.0))
+            far = middle + numpy.sqrt(numpy.maximum(middle**2 - 1.0 - extinction**2, 0.0))
+            near = (1.0 + extinction**2) / far
+            return {"conductor_ior": numpy.where(index < middle, near, far), "conductor_extinction": extinction, "conductor_share": bare[..., None].astype(numpy.float32)}
     return {}
+
+
+def _converted(color: Plane, /) -> Plane:
+    """States a color of linear Rec.709 in the scene's own color space."""
+    linear = primaries(Color.from_rec709_linear_to_scene_linear)
+    return color if numpy.allclose(linear, numpy.eye(3), atol=1e-6) else numpy.maximum(color @ linear, 0.0)
 
 
 def _restated(maps: MaterialMaps, white_luminance: float, /) -> dict[str, Plane]:
@@ -495,24 +509,19 @@ def _restated(maps: MaterialMaps, white_luminance: float, /) -> dict[str, Plane]
     Returns:
         Planes by field, the share of a haze as a color where its bands differ and the color of a metal apart where a body beside it has another.
     """
-    surface, channels, linear = maps.openpbr(white_luminance=white_luminance), maps.listing.channels, primaries(Color.from_rec709_linear_to_scene_linear)
-    native = numpy.allclose(linear, numpy.eye(3), atol=1e-6)
-
-    def converted(color: Plane, /) -> Plane:
-        return color if native else numpy.maximum(color @ linear, 0.0)
-
+    surface, channels = maps.openpbr(white_luminance=white_luminance), maps.listing.channels
     body, metal, (least, most) = maps.reach("base_color"), maps.reach("conductor")[:, :3], maps.reach("base_metalness")
     parted = least[0] < 1.0 and most[0] > 0.0 and not numpy.array_equal(body[:, :3] * body[:, 3:], metal)
     share, bands, flashes = surface.haze[..., :3], maps.reach("haze"), maps.flashes
     terms = {**surface.terms, **({"base_color": maps.returned, "conductor_color": maps["conductor"][..., :3]} if parted else {}), **_clouded(maps, surface.terms)}
     return {
-        **{term: converted(plane) if plane.shape[-1] == 3 and term not in _SIGNED else plane for term, plane in terms.items()},
+        **{term: _converted(plane) if plane.shape[-1] == 3 and term not in _SIGNED else plane for term, plane in terms.items()},
         **{name: maps[name] for name, channel in channels.items() if channel.lanes == 1 and not channel.derived and not channel.inputs and name != "coat_height"},
         **{name: plane for name in ("coat_height", *FACINGS) if (plane := maps.sampled(name)) is not None},
-        "haze": converted(share) if bands[1, 3] > 0.0 and numpy.ptp(bands[:, :3]) > 0.0 else share[..., :1],
+        "haze": _converted(share) if bands[1, 3] > 0.0 and numpy.ptp(bands[:, :3]) > 0.0 else share[..., :1],
         "haze_roughness": surface.haze[..., 3:],
         **({"flash": surface.flash[..., 3:4], "flash_normal": surface.flash[..., 4:]} if flashes else {}),
-        **({"flash_color": converted(surface.flash[..., :3])} if flashes and (bands[:, :3] != 1.0).any() else {}),
+        **({"flash_color": _converted(surface.flash[..., :3])} if flashes and (bands[:, :3] != 1.0).any() else {}),
         "coat_thickness": maps.laid,
         "element": (maps["element"] @ numpy.array(((2.0**-32,), (2.0**-16,)))).astype(numpy.float32),
         **{f"{lobe}_{axis}": surface.axes[lobe][..., lane : lane + 1] for lobe in _LOBES for lane, axis in enumerate(("cosine", "sine"))},
@@ -538,7 +547,8 @@ def interior(maps: MaterialMaps, coordinates: Input, /, *, meters_per_unit: floa
     if coordinates is None or not bulk.any():
         return face, None
     tiny = numpy.finfo(numpy.float32).tiny
-    loss = -numpy.log(numpy.clip(color[..., :3], tiny, 1.0)) * (numpy.where(bulk, meters_per_unit, 0.0).astype(numpy.float32) / numpy.maximum(depth, tiny))
+    passed, rate = numpy.clip(color[..., :3], tiny, 1.0), numpy.where(bulk, meters_per_unit, 0.0).astype(numpy.float32) / numpy.maximum(depth, tiny)
+    loss = -numpy.log(numpy.clip(_converted(passed), tiny, 1.0)) * rate
     if not loss.any():
         return face, None
 
@@ -549,7 +559,7 @@ def interior(maps: MaterialMaps, coordinates: Input, /, *, meters_per_unit: floa
         image = image_texture(ImagePlane(name, (plane,)), coordinates, members={"extension": extension})
         return image["Red"] if least.size == 1 else image
 
-    scatter = loss * maps["scattering"]
+    scatter = numpy.minimum(_converted(-numpy.log(passed) * maps["scattering"]) * rate, loss)
     rates = {
         "Absorption Coefficients": sample("Absorption", loss - scatter),
         "Scatter Coefficients": sample("Scattering", scatter),
