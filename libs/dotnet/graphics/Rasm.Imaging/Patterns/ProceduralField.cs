@@ -46,7 +46,9 @@ public closed record ProceduralField {
 
     [Description("Matter a noise forms, with its colors worked out and the place of a sun behind it in its own lengths")]
     public sealed record DensityLayer(
-        NoiseTexture Settings, double Time, Matrix3x2 Frame, HashSeed Seed, RampTable Colors, Option<RampTable> Glow, ColorEncoding Encoding, Option<Vector2> Sun) : ProceduralField;
+        NoiseTexture Settings, double Time, Matrix3x2 Frame, HashSeed Seed, RampTable Colors, Option<RampTable> Glow, ColorEncoding Encoding, Option<Vector2> Sun) : ProceduralField {
+        [Description("Pixels from one place that is drawn to the next, counted from the first. What lies between is laid back smooth")] public int Step { get; init; } = 1;
+    }
 
     // --- [GUIDES]
 

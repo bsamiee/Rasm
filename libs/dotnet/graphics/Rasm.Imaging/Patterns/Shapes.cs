@@ -280,6 +280,9 @@ public sealed record Shapes(ShapePrimitive First, ShapeStyle Style, int Seed = 0
 
     public EffectNeeds Needs => Copies.Map(copies => copies.Timed(Clock)).IfNone(EffectNeeds.None);
 
+    [Description("None where a copy follows the picture, which it reads at its own place, however far that lies from the pixel it covers")]
+    public Option<EffectReach> Reach(EffectContext context) => Copies.ForAll(static copies => copies.Alone) ? new EffectReach(0) : Option<EffectReach>.None;
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from first in First.Field(context.Canvas)
            from field in Join.Map(other => other.Joined(first, context.Canvas)).IfNone(first)

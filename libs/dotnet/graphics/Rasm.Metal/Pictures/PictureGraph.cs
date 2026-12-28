@@ -413,8 +413,12 @@ internal sealed class PictureGraph {
             Picture.Warped warped => WarpMaps.Moved(warped.Input, warped.Warp, warped.Role).Bind(moved => Walked(moved)),
             Picture.Generated { Field: ProceduralField.STMap map } generated =>
                 WarpMaps.Places(map.Warp, new Picture.Frame(), Some(map), Some(generated.Extent)).Bind(places => Walked(places)),
-            Picture.Generated { Field: ProceduralField.DensityLayer layer } generated when layer.Settings.Noise is { Basis: not White } noise =>
-                Sampled(generated, frame => layer with { Frame = frame * layer.Frame }, noise.Basis is Voronoi ? 2 : 1, double.Min(double.Abs(noise.ScaleX), double.Abs(noise.ScaleY))),
+            Picture.Generated { Field: ProceduralField.DensityLayer { Step: > 1 and var step } layer } generated =>
+                from size in PixelExtent.Validated((generated.Extent.Width + step - 1) / step, (generated.Extent.Height + step - 1) / step)
+                from covered in PixelExtent.Validated(size.Width * step, size.Height * step)
+                from laid in Walked(new Picture.Filtered(new Picture.Generated(size, layer with { Frame = Matrix3x2.CreateScale(step) * layer.Frame, Step = 1 }),
+                    new ImageFilter.Scale(generated.Extent, Resampling.BSpline) { Window = Some((covered, Point.Empty)), Apart = true }))
+                select laid,
             Picture.Generated { Field: StreamFrame frame } generated =>
                 from read in Walked(frame.Picture)
                 let known = frame is { Runs: true, Interval.IsSome: true } && _lowered[read].Constant
@@ -486,16 +490,4 @@ internal sealed class PictureGraph {
             ProceduralField.DamagedSignal signal => Videos.Damaged(signal, generated.Extent),
         })
         .Map(work => work is Work.Kernel kernel ? kernel with { Extent = Some(generated.Extent) } : work);
-
-    private Fin<UInt128> Sampled(Picture.Generated pass, Func<Matrix3x2, ProceduralField> field, int spacing = 1, double period = 1d) {
-        PixelExtent extent = pass.Extent;
-        int rate = extent.ShortSide / PixelExtent.Reference.ShortSide;
-        int step = int.Min(rate * spacing, int.CreateSaturating(period * extent.ShortSide / 16d));
-        return rate < 2 || step < 2
-            ? Generated(pass).Bind(work => Lower(pass, work))
-            : PixelExtent.Validated(extent.Width / step, extent.Height / step).Bind(size => {
-                Vector2 scale = extent.Point(Vector2.One) / size.Point(Vector2.One);
-                return Walked(new Picture.Filtered(new Picture.Generated(size, field(Matrix3x2.CreateScale(scale))), new ImageFilter.Scale(extent, Resampling.BSpline) { Apart = true }));
-            });
-    }
 }
