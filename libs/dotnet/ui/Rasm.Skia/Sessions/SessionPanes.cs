@@ -128,7 +128,7 @@ internal sealed class SessionPanes<TState>(
             Accessibility = new() { Label = localized.Title },
         }) {
             Entrance = Some<Entrance>(new Entrance.Fade()),
-        }, dismissed, mount.Keys.Focused.Bind(static path => path.Head.Map(pane => (Pane: pane, Node: (Key)new Key.Path(path)))));
+        }, dismissed, mount.Returns);
     }
 
     private Seq<PaneContent> Tools(Interface<TState> declared, Snapshot<TState> snapshot, Mount mount, SessionLayout layout, Option<UnitPoint> dockEdge,

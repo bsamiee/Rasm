@@ -16,7 +16,7 @@ namespace MaterialStudio.Editing;
 
 internal static class Inlay {
     private static IO<Unit> Lay(StudioState state)
-        => Prompt.FromPanel(state.Document,
+        => StudioPanel.Interface.Prompted(state.Document,
             from picked in Prompt.Of("Pick the closed curves and hatches of the drawing", new ObjectRequest(ObjectType.Curve | ObjectType.Hatch) {
                 Maximum = None, Scope = Some(SelectionScope.Groups),
             }).Ask(state.Document)

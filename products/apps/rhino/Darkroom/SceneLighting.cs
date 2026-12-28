@@ -239,7 +239,7 @@ internal static class SceneLighting {
 
     private static IO<Unit> Clicked(RhinoDoc doc, IO<Unit> work)
         => IO.lift(() => Fault.Unless(RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber, RhinoReason.Unavailable, doc.RuntimeSerialNumber)).OnMainThread
-            >> Prompt.FromPanel(doc, Picking(doc, work));
+            >> FinishingPanel.Interface.Prompted(doc, Picking(doc, work));
 
     // --- [SAMPLES]
 

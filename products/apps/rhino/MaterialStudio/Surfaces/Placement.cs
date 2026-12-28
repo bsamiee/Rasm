@@ -360,7 +360,7 @@ internal static class Placement {
         => SurfaceTarget.Accepts(hit.Object) && (!face || (hit.Piece.Within.IsEmpty && SurfaceTarget.IsFace(hit.Face)));
 
     internal static IO<Unit> Asked(StudioState state, string prompt, Func<FaceHit, bool> accepts, Func<FaceHit, IO<Unit>> picked)
-        => Prompt.FromPanel(state.Document, Prompt.Of(prompt, new PointRequest().OnFaces(accepts),
+        => StudioPanel.Interface.Prompted(state.Document, Prompt.Of(prompt, new PointRequest().OnFaces(accepts),
             pick => IO.lift(pick.Face.ToFin(Fault.Of(RhinoReason.Missing, nameof(FaceHit)))).Bind(picked)).Ask(state.Document));
 
     internal static IO<Unit> Sampled(StudioState state, string prompt, Func<RenderMaterial, IO<Unit>> picked)
@@ -392,7 +392,7 @@ internal static class Placement {
         }
 
         IO<Unit> rested = state.Bring(static bench => bench with { Aimed = None });
-        return Prompt.FromPanel(state.Document,
+        return StudioPanel.Interface.Prompted(state.Document,
             from picked in Prompt.Of(face ? "Pick a face for the material" : "Pick an object for the material", new PointRequest().OnFaces(Accept)
                 .OnMouseMove((PointPick pick) => pick.Face.Match(Some: hit => Show(hit, At(hit)), None: () => rested))
                 .Previewed(pick => pick.Face.Map(hit => At(hit).Outline(state.Units)).IfNone(Widget.Empty))).Ask(state.Document)

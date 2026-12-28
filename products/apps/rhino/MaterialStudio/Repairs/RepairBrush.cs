@@ -152,7 +152,7 @@ internal sealed class RepairBrush {
            select toSeq(rows.Map(static row => row.Placed).DistinctBy(static placed => placed.Path)).Strict();
 
     private static IO<Unit> Paint(StudioState state)
-        => Prompt.FromPanel(state.Document, Pieces(state).Bind(pieces => {
+        => StudioPanel.Interface.Prompted(state.Document, Pieces(state).Bind(pieces => {
             HashSet<Seq<Guid>> paths = toHashSet(pieces.Map(static placed => placed.Path));
             return new Stages<Repairing, Unit>(state.Bench.Repair, brush => Asked(state.Document, paths, brush)) {
                 Properties = static _ => Property.Derived<Repairing>(),
@@ -172,7 +172,7 @@ internal sealed class RepairBrush {
             .OnEnter(IO.pure(Next.Done<Repairing, Unit>(unit)));
 
     private static IO<Unit> Along(StudioState state)
-        => Prompt.FromPanel(state.Document,
+        => StudioPanel.Interface.Prompted(state.Document,
             from pieces in Pieces(state)
             from edges in Prompt.Of("Pick the edges or curves to follow", new ObjectRequest(ObjectType.Curve) { Maximum = None }).Ask(state.Document)
             from strokes in edges.MapM(edge => IO.lift(() => Conversions.Required(edge.Curve(), subject: edge.ObjectId).Bind(curve => SurfaceStroke.Along(
@@ -187,7 +187,7 @@ internal sealed class RepairBrush {
     }
 
     private static IO<Unit> Move(StudioState state)
-        => Prompt.FromPanel(state.Document,
+        => StudioPanel.Interface.Prompted(state.Document,
             from pieces in Pieces(state)
             let paths = toHashSet(pieces.Map(static placed => placed.Path))
             from start in Prompt.Of("Point to move the stroke from", new PointRequest().OnFaces(hit => paths.Contains(hit.Piece.Path))).Ask(state.Document)
