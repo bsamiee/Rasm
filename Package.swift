@@ -421,7 +421,7 @@ let layouts: [Target] = [
     layout(
         "ImagingLayout", "libs/cpp/graphics/imaging", ["SchedulingLayout", "ShadingLayout"],
         exclude: [
-            "analysis/differences.metal", "analysis/light_rigs.json", "analysis/lighting.metal", "analysis/measurement.metal", "analysis/motion_layers.metal", "analysis/optical_flow.metal",
+            "analysis/differences.metal", "analysis/light_rigs.json", "analysis/lighting.metal", "analysis/measurement.metal", "analysis/motion.metal",
             "analysis/overlays.metal", "analysis/pyramids.metal", "analysis/reference_lighting.json", "analysis/reference_lighting.metal", "analysis/scores.metal", "analysis/sorting.metal",
             "analysis/stripes.metal", "analysis/structure_tensor.metal", "camera/aperture.json", "camera/defocus.json", "camera/defocus.metal", "camera/diffraction.json", "camera/diffraction.metal",
             "camera/exposure.json", "camera/flares.json", "camera/flares.metal", "camera/glare.json", "camera/glare.metal", "camera/lens.json", "camera/lens.metal", "camera/motion_blur.metal", "camera/sensors.json",
@@ -439,7 +439,7 @@ let layouts: [Target] = [
             "warping/strokes.metal"
         ],
         sources: [
-            "pixel_format.m", "analysis/differences.cpp", "analysis/lighting.cpp", "analysis/measurement.cpp", "analysis/motion_layers.cpp", "analysis/optical_flow.cpp", "analysis/pyramids.cpp", "analysis/sorting.cpp",
+            "pixel_format.m", "analysis/differences.cpp", "analysis/lighting.cpp", "analysis/measurement.cpp", "analysis/motion.cpp", "analysis/pyramids.cpp", "analysis/sorting.cpp",
             "analysis/stripes.cpp", "analysis/structure_tensor.cpp", "camera/defocus.cpp", "camera/diffraction.cpp", "camera/flares.cpp", "camera/glare.cpp", "camera/motion_blur.cpp",
             "camera/sensors.cpp", "color/aces.cpp", "color/dither.cpp", "color/grading.cpp", "color/layers.cpp", "color/matching.cpp", "film/photograph.cpp", "filters/blur.cpp",
             "filters/convolution.cpp", "filters/distance_transform.cpp", "filters/edges.cpp", "filters/guided.cpp", "filters/local_tone.cpp", "filters/morphology.cpp", "filters/neural_network.cpp",

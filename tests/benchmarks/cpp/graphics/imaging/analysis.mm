@@ -16,7 +16,7 @@
 
 extern "C" {
 #include "graphics/imaging/analysis/measurement.h"
-#include "graphics/imaging/analysis/optical_flow.h"
+#include "graphics/imaging/analysis/motion.h"
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/structure_tensor.h"
 }
