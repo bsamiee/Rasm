@@ -148,7 +148,7 @@ public sealed record Sky : IEffect<Sky> {
         return (context.View, Lights.Traverse(light => Pictured(light.Face)).As(), Pictured(Night.Bind(static night => night.Galaxy)))
             .Apply((camera, faces, galaxy) => new ProceduralField.SkyView(
                 this, context.Time.IsSome ? drawing : drawing with { HalfLife = NodaTime.Duration.Zero }, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
-                Faces = faces, Galaxy = galaxy, Volumes = context.Volumes,
+                Faces = faces, Galaxy = galaxy, Volumes = context.Volumes.Map(static grid => grid.Cells),
             }).As();
 
         Fin<Option<Picture>> Pictured(Option<string> path) => path.Traverse(file => context.Image(file).Map(static frame => Picture.Of(frame, s_light))).As();

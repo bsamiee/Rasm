@@ -15,6 +15,7 @@ using Rasm.Imaging.Print;
 using Rasm.Imaging.Reconstruction;
 using Rasm.Imaging.Skies;
 using Rasm.Imaging.Video;
+using Rasm.Imaging.Volumes;
 using Rasm.Imaging.Warping;
 
 namespace Rasm.Imaging.Effects;
@@ -43,6 +44,7 @@ public sealed class EffectCatalog {
             ["haze", "mist", "atmosphere", "aerial"], static (Fog state) => state.Amount) with { Exposure = 0f },
         Registered("sky", EffectStage.SceneLight, EffectFamily.Atmosphere,
             ["sun", "clouds", "horizon", "daylight", "aerial perspective"], static (Sky state) => state.White),
+        Registered<VolumeScene>("volumes", EffectStage.SceneLight, EffectFamily.Atmosphere, ["fog", "smoke", "fire", "steam", "shafts", "god rays"]) with { Exposure = 0f },
         Registered("noise-texture", EffectStage.SceneLight, EffectFamily.Atmosphere,
             ["clouds", "smoke", "perlin", "voronoi"], static (NoiseTexture state) => state.Warp) with { Exposure = 0f },
         Registered("fire", EffectStage.SceneLight, EffectFamily.Atmosphere,

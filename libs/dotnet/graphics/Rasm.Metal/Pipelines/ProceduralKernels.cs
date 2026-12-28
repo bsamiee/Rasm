@@ -39,6 +39,7 @@ internal static class ProceduralKernels {
             Drafting drawing => EffectKernels.Encode(drawing, generated.Extent),
             ProceduralField.SkyView sky => Atmospheres.Encode(sky, generated.Extent),
             ProceduralField.Fog fog => Atmospheres.Encode(fog, generated.Extent),
+            ProceduralField.Volumes volumes => LitVolumes.Encode(volumes, generated.Extent),
             ProceduralField.Slice slice => Atmospheres.Encode(slice, generated.Extent),
             Shading shade => EffectKernels.Encode(shade, generated.Extent),
             Matching match => ColorMatching.Encode(match, generated.Extent),

@@ -41,7 +41,7 @@ def quantities: def held($type; $unit): {type: "UnitsNet.\($type)", from: "Units
         "s": {type: "NodaTime.Duration", from: "NodaTime.Duration.FromSeconds", to: "TotalSeconds", power: "", factor: ""}
     };
 
-def plain_units: {"kg.m-4": "kg/m⁴", "m2.kg-1": "m²/kg"};
+def plain_units: {"kg.m-4": "kg/m⁴", "kg.m-3.s-1": "kg/(m³·s)", "m2.kg-1": "m²/kg", "W.m-2.sr-1": "W/(m²·sr)", "W.m-3.sr-1": "W/(m³·sr)"};
 
 def quantity: (.code // "1") as $code | if $code == "1" or ($code | startswith("{")) or plain_units[$code] != null then null else quantities[$code] // error("\(.path) is in \($code), which no quantity holds") end;
 

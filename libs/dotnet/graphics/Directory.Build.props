@@ -28,8 +28,10 @@
         <RecordHeader Include="$(NativeSources)imaging/painting/glyphs.h;$(NativeSources)imaging/painting/kuwahara.h;$(NativeSources)imaging/painting/mosaics.h;$(NativeSources)imaging/painting/paint.h;$(NativeSources)imaging/painting/stippling.h;$(NativeSources)imaging/print/sheet_light.h;$(NativeSources)shading/color/pigment.h;$(NativeSources)shading/fields/paper.h" Namespace="Rasm.Imaging.Painting" />
         <RecordHeader Include="$(NativeSources)imaging/film/burn.h;$(NativeSources)imaging/film/emulsions.h;$(NativeSources)imaging/film/frame.h;$(NativeSources)imaging/film/stocks.h" Namespace="Rasm.Imaging.Film" />
         <RecordHeader Include="$(NativeSources)imaging/video/codecs.h" Namespace="Rasm.Imaging.Video" />
-        <RecordHeader Include="$(NativeSources)effects/sky/air.h;$(NativeSources)effects/sky/clouds.h;$(NativeSources)effects/sky/lightning.h;$(NativeSources)effects/sky/stars.h;$(NativeSources)imaging/patterns/density.h;$(NativeSources)shading/fields/paths.h;$(NativeSources)shading/light/media.h" Namespace="Rasm.Imaging.Skies" />
+        <RecordHeader Include="$(NativeSources)effects/sky/air.h;$(NativeSources)effects/sky/clouds.h;$(NativeSources)effects/sky/lightning.h;$(NativeSources)effects/sky/stars.h;$(NativeSources)imaging/patterns/density.h;$(NativeSources)shading/fields/paths.h" Namespace="Rasm.Imaging.Skies" />
+        <RecordHeader Include="$(NativeSources)effects/volumes/fire.h;$(NativeSources)effects/volumes/froxels.h;$(NativeSources)effects/volumes/scene.h;$(NativeSources)shading/light/media.h;$(NativeSources)shading/light/transport.h;$(NativeSources)shading/visibility.h" Namespace="Rasm.Imaging.Volumes" />
         <RecordType Include="Rasm.Imaging.Patterns.NoiseSource" Declaration="metal_noise_source_parameters" />
+        <RecordType Include="Rasm.Imaging.Patterns.Octaves" Declaration="metal_octaves_parameters" />
     </ItemGroup>
 
     <ItemGroup Label="Material Interface">

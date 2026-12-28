@@ -34,6 +34,12 @@ public readonly record struct OctaveSlope(
 [ComplexValueObject]
 [ValidationError<Fault<ImagingReason>>]
 public sealed partial class Octaves {
+    public static Octaves Default { get; } = Create(2f, 0.5f, 2f, default);
+
+    [Description("The octaves a native record states")]
+    public static Octaves Of(metal_octaves_parameters stated)
+        => Create(stated.detail, stated.roughness, stated.lacunarity, new OctaveSlope(stated.damping, stated.advection, Angle.FromRadians(stated.turn)));
+
     public float Detail { get; }
     public float Roughness { get; }
     public float Lacunarity { get; }
@@ -246,12 +252,11 @@ public closed record NoiseBasis {
 
         NoiseDimensions Sized() => NoiseDimensions.Get(stated.dimensions);
 
-        Octaves Folded() => Octaves.Create(stated.octaves.detail, stated.octaves.roughness, stated.octaves.lacunarity,
-            new OctaveSlope(stated.octaves.damping, stated.octaves.advection, Angle.FromRadians(stated.octaves.turn)));
+        Octaves Folded() => Octaves.Of(stated.octaves);
     }
 
     public sealed record Perlin(PerlinNoise Noise) : NoiseBasis {
-        public static Perlin Default { get; } = Fbm(Octaves.Create(2f, 0.5f, 2f, default)).ThrowIfFail();
+        public static Perlin Default { get; } = Fbm(Octaves.Default).ThrowIfFail();
         public static Perlin Plain { get; } = Fbm(Octaves.Create(0f, Default.Noise.Octaves.Roughness, Default.Noise.Octaves.Lacunarity, default)).ThrowIfFail();
 
         public static Fin<Perlin> Fbm(Octaves octaves, float distortion = 0f, Option<NoiseDimensions> dimensions = default)

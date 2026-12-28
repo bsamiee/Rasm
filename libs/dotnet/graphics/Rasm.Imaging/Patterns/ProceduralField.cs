@@ -14,6 +14,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging.Skies;
 using Rasm.Imaging.Video;
+using Rasm.Imaging.Volumes;
 using Rasm.Imaging.Warping;
 using UnitsNet;
 using Wacton.Unicolour;
@@ -274,6 +275,13 @@ public closed record ProceduralField {
         ShapeStyle Style, DistanceField Field, PointScatter Elements, float Radius, float Turn, float SizeSpread, float Thinness, float Band, HashSeed Seed,
         ColorEncoding Encoding) : ProceduralField;
 
+    [Description("A scene seen through the volumes around it. Linear Rec.709")]
+    public sealed record Volumes(VolumeScene Settings, Camera Camera, double Time, uint Stream) : ProceduralField {
+        public Option<Picture> Scene { get; init; }
+        public Option<Picture> Depth { get; init; }
+        public Seq<VolumeGrid> Grids { get; init; }
+    }
+
     [Description("A bolt through places before a camera, over the scene where one is given. Linear Rec.709")]
     public sealed record Bolt(Lightning Settings, Camera Camera, Seq<Vector3> Places) : ProceduralField {
         [Description("Seconds since this flash began")] public double Elapsed { get; init; }
@@ -311,4 +319,3 @@ public closed record ProceduralField {
         public Vector2 Speeds { get; init; }
     }
 }
-

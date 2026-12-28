@@ -107,12 +107,15 @@ internal static class Atmospheres {
                 direction: Upright(light.Direction), lit: light.Lit.Map(Upright).IfNone(Vector3.Zero), north: Upright(light.North))).ToArray(), count = (uint)sky.Lights.Count,
             towns = sky.Towns.Map(static town => town.Parameters()).ToArray(), town_count = (uint)sky.Towns.Count,
             discs = sky.Discs ? 1u : 0u, samples = (uint)sky.Samples, exposure = (float)(1d / sky.White.CandelasPerSquareMeter),
-            view = (camera with { ViewToWorld = camera.ViewToWorld * s_upright }).Metric(), most = float.MaxValue,
+            view = Upright(camera), most = float.MaxValue,
         };
 
     private static metal_seed_parameters Seeded(ProceduralField.SkyView sky, int seed) => new HashSeed(seed, 0u, sky.Stream).Parameters();
 
-    private static Vector3 Upright(Vector3 direction) => Vector3.TransformNormal(direction, s_upright);
+    internal static Vector3 Upright(Vector3 direction) => Vector3.TransformNormal(direction, s_upright);
+
+    [Description("The same camera in a world with y up")]
+    internal static shading_camera_view Upright(Camera camera) => (camera with { ViewToWorld = camera.ViewToWorld * s_upright }).Metric();
 
     [Description("Turn from the axes of a sky, y up, to those of the world")]
     internal static Vector3 Level(Vector3 direction) => Vector3.TransformNormal(direction, Matrix4x4.Transpose(s_upright));
