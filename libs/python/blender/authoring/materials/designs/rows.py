@@ -7,21 +7,19 @@ from typing import Final, TYPE_CHECKING
 from bl_ui.node_add_menu import NodeMenu
 from bl_ui.space_node import NODE_MT_add, NODE_MT_swap
 import bpy
-from expression import Ok, Some
+from expression import Ok
 from expression.collections import seq
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
-from rasm.addons.operators.operator import OperatorType
-from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
+from rasm.addons.operators.operator import Draw, OperatorType
+from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.datablocks.operators import OperatorValue
 from rasm.datablocks.rna.structs import BpyStruct
-from rasm.editors.elements.menus import Append, Menu, Submenus
-from rasm.editors.elements.panels import EditorRegion, Panel
-from rasm.editors.layout.buttons import operator_button
-from rasm.editors.layout.rows import RowDraw
-from rasm.editors.layout.sections import Section
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.menus import Append, Menu
+from rasm.editors.interface.panels import EditorRegion, Panel
 from rasm.materials.designs.baking import active_design, bake_material_design, export_material_atlas, export_material_textures, import_material_atlas, LIBRARY, MaterialDesign, receiving_maps
 from rasm.materials.designs.files import edit_material_design, open_material_design, save_material_design
 from rasm.materials.designs.nodes import ControlSocket, draw_stage, OutputNode, StageNode
@@ -64,12 +62,12 @@ class DesignRows(msgspec.Struct, frozen=True):
             export_material_atlas,
             import_material_atlas,
         )
-        return (*design_classes(addon, self.listing), *declared_by((LIBRARY, *commands, *_menus(addon, self.listing))))
+        return (*design_classes(addon, self.listing), LIBRARY, *commands, *_menus(addon, self.listing))
 
     @staticmethod
-    def drawn(addon: Addon, /) -> Outcome[RowDraw]:
+    def drawn(_addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Binds the rows to the extension that owns the designs."""
-        return Ok(partial(_drawn, addon))
+        return Ok(_drawn)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -77,9 +75,9 @@ class DesignRows(msgspec.Struct, frozen=True):
 # --- [PANEL]
 
 
-def _drawn(addon: Addon, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context, /) -> None:
+def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyStruct, addon: Addon, /) -> None:
     def press(under: bpy.types.UILayout, command: OperatorType, title: str = "", /, icon: "rna_enums.IconItems | None" = None, **values: OperatorValue) -> None:
-        addon.log.faults(operator_button(under, addon, OperatorCall(command, values), {"text": title, "icon": icon or command.icon or "NONE"}))
+        Button(OperatorCall(command, values), text=title, icon=icon).draw(under, context, addon)
 
     def connect(node: StageNode, row: bpy.types.UILayout, socket: ControlSocket, /) -> None:
         if socket.is_linked:
@@ -155,14 +153,14 @@ def _menus(addon: Addon, listing: Callable[[], Outcome[Listing]], /) -> tuple[Ap
     tree, kind = addon.name(bpy.types.NodeTree, "material_design"), addon.name(bpy.types.Node, "design_stage")
     output = addon.name(bpy.types.Node, "design_output")
 
-    def entry(menu: type[NodeMenu], stage: Stage, /) -> RowDraw:
+    def entry(menu: type[NodeMenu], stage: Stage, /) -> Draw[BpyStruct]:
         def placed(layout: bpy.types.UILayout, title: str, settings: dict[str, str], /) -> None:
             operator = menu.node_operator(layout, kind, label=title, translate=False)
             for name, value in settings.items():
                 setting = operator.settings.add()
                 setting.name, setting.value = name, repr(value)
 
-        def drawn(layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
+        def drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyStruct, _addon: Addon) -> None:
             title = label(stage.name)
             placed(layout, title, {"stage": stage.name})
             if getattr(context, "is_menu_search", False):
@@ -172,24 +170,22 @@ def _menus(addon: Addon, listing: Callable[[], Outcome[Listing]], /) -> tuple[Ap
 
     def listed(key: str, menu: type[NodeMenu], /) -> tuple[Append, Menu]:
         stages = sorted(listing().map(lambda held: tuple(held.stages.values())).default_value(()), key=lambda stage: (stage.role, stage.name))
-        held = Menu(
-            key=key, description="Stages and fields of a material design", title=Some("Material"), body=Submenus(entries=tuple((stage.role.value, entry(menu, stage)) for stage in stages), search=True)
-        )
+        held = Menu.grouped(tuple((stage.role.value, entry(menu, stage)) for stage in stages), key=key, description="Stages and fields of a material design", title="Material", search=True)
 
-        def shown(layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
+        def shown(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyStruct, _addon: Addon) -> None:
             space = context.space_data
             if isinstance(space, bpy.types.SpaceNodeEditor) and space.tree_type == tree:
                 layout.menu(addon.name(bpy.types.Menu, key))
                 menu.node_operator(layout, output)
 
-        return Append(target=menu, rows=(shown,)), held
+        return Append(target=menu, items=(shown,)), held
 
     return tuple(item for pair in (listed("add_design_node", NODE_MT_add), listed("swap_design_node", NODE_MT_swap)) for item in pair)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-MATERIAL_PANEL: Final = Panel(section=Section(key="material_design", title=Some("Design"), rows=(DesignRows(),), opened=True), at=EditorRegion(space="PROPERTIES", region="WINDOW", context="material"))
+MATERIAL_PANEL: Final = Panel(key="material_design", title="Design", items=(DesignRows(),), at=(EditorRegion(space="PROPERTIES", region="WINDOW", context="material"),))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
