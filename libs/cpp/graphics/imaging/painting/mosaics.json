@@ -1,0 +1,53 @@
+{
+    "imaging_mosaic_face": {
+        "level": { "source": "Chosen, as cut stone ground level", "tilt": 0.02, "roughness": 0.5 },
+        "hand_set": { "source": "Chosen, as cubes pressed into mortar by hand", "tilt": 0.12, "roughness": 0.3 },
+        "gilded": { "source": "Emerson H. Swift, Byzantine Gold Mosaic, AJA 38, 1934: gold set tilted out and down toward the viewer. Amounts chosen", "facing": 0.7, "tilt": 0.1, "roughness": 0.15 }
+    },
+    "imaging_mosaic_setting": {
+        "flat": { "title": "Colors alone", "source": "Defaults of the C# and Swift mosaics, without their rim", "grout": [0.0, 0.0, 0.0, 1.0], "joint_roughness": 1.0, "stone": "level", "gold": "level", "lamp": { "toward": [0.0, 0.0, 1.0], "ambient": 1.0 } },
+        "floor": {
+            "title": "Floor under a lamp",
+            "source": "Joint of 1 mm and rim of 0.3 mm in a panel 3 m high, chosen",
+            "grout": [0.3, 0.28, 0.25, 1.0],
+            "joint": 0.00033,
+            "crown": -0.3,
+            "bevel": 0.0001,
+            "incline": 0.6,
+            "variation": 0.1,
+            "joint_roughness": 0.9,
+            "stone": "hand_set",
+            "gold": "gilded",
+            "hung": [0.0, 0.6, 1.5],
+            "distance": 1.6,
+            "lamp": { "toward": [-0.6, -0.6, 0.6], "ambient": 0.4, "spread": 0.05 }
+        },
+        "leaded": { "title": "Glass between leads", "source": "Round came, chosen", "grout": [0.08, 0.08, 0.09, 1.0], "crown": 1.0, "joint_roughness": 0.6, "joint_metal": 1.0, "stone": "level", "gold": "level", "lamp": { "toward": [-0.6, -0.6, 0.6], "ambient": 0.6, "spread": 0.1 } }
+    },
+    "imaging_mosaic_work": {
+        "regulatum": { "title": "Opus regulatum", "source": "Squares of 24 in 1080, the default of the C# and Swift mosaics", "arrangement": "lattice", "piece": [0.0222, 0.0222], "cuts": { "exponent": 2.0 }, "setting": "flat" },
+        "palladianum": { "title": "Opus palladianum", "source": "Broken pieces without rows. Spacing as the cellular mosaic of C#", "base": "regulatum", "cuts": { "scatter": 1.0, "exponent": 2.0 } },
+        "tessellatum": {
+            "title": "Opus tessellatum",
+            "source": "Cubes over 4 mm, 5 to 15 mm as a rule: Wikipedia, Opus tessellatum, and World History Encyclopedia, Mosaic. Here 10 mm in a panel 3 m high",
+            "arrangement": "rows",
+            "piece": [0.0033, 0.0033],
+            "rows": { "stagger": 0.5, "following": 1.0, "middle": 1.0, "ground": 1.0, "reach": 1.0 },
+            "smoothing": 0.008,
+            "contrast": 0.1,
+            "rounds": 2,
+            "fitting": { "settled": 1.0, "fitted": 0.5, "slack": 0.15 },
+            "setting": "floor"
+        },
+        "vermiculatum": {
+            "title": "Opus vermiculatum",
+            "source": "Cubes of 4 mm or less, Wikipedia, Opus vermiculatum. The Alexander Mosaic is said to hold 4 to 5 mm in the ground and 1 to 2 mm in faces, Roman Mosaic Workshops, unsourced there. Ten times smaller where the picture of detail is white",
+            "base": "tessellatum",
+            "piece": [0.0015, 0.0015],
+            "rows": { "stagger": 0.5, "following": 1.0, "crowding": [1.0, 1.0], "middle": 0.1, "ground": 0.1, "tone": [0.9, 0.0, 0.0, 0.0], "reach": 10.0 },
+            "smoothing": 0.003,
+            "contrast": 0.06
+        },
+        "stained_glass": { "title": "Stained glass", "source": "Lead of 6 mm in a window 1 m wide, chosen", "arrangement": "drawing", "leading": { "line": 0.006, "across": "clamp", "down": "clamp" }, "setting": "leaded" }
+    }
+}
