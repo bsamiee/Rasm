@@ -32,7 +32,7 @@ public sealed record ScreenKey(Seq<Unicolour> Backings) : IEffect<ScreenKey>, ID
     public EffectNeeds Needs => Seq(Core, Holdout).Somes().Fold(new EffectNeeds { Images = Plate.ToSeq() + Ground.ToSeq() }, static (needs, place) => needs + place.Needs);
 
     public Option<EffectReach> Reach(EffectContext context)
-        => Seq(Core, Holdout).Somes().Traverse(place => place.Reach(context)).As().Map(static places => places.Fold(new EffectReach(0), static (held, place) => held | place));
+        => EffectReach.Widest(Seq(Core, Holdout).Somes(), place => place.Reach(context));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         return from plate in Plate.Traverse(Image).As()

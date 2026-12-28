@@ -34,7 +34,7 @@ public sealed record Deband(
 
     bool IEffect<Deband>.Idle => (float)Radius is 0f && Dither is 0f;
 
-    public Option<EffectReach> Reach(EffectContext context) => context.Reads.Bind(reads => reads(Evened(new Picture.Frame(), context)).ToOption());
+    public Option<EffectReach> Reach(EffectContext context) => context.Reach(Evened(new Picture.Frame(), context));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Some(context.Replacement(Evened(input, context)));
 
@@ -69,7 +69,7 @@ public sealed record Defringe([property: Unit(RatioUnit.DecimalFraction), Range(
     [Description("Hues removed on each side"), Range(0d, double.Pi, MinimumIsExclusive = true)]
     public Angle HueWidth { get; init; } = Angle.FromDegrees(60d);
 
-    public Option<EffectReach> Reach(EffectContext context) => context.Reads.Bind(reads => reads(Cleaned(context)).ToOption());
+    public Option<EffectReach> Reach(EffectContext context) => context.Reach(Cleaned(context));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Amount is 0f || (float)Radius is 0f ? Option<EffectResult>.None : Some<EffectResult>(new Picture.Filtered(input, Cleaned(context)));
@@ -205,7 +205,7 @@ public sealed record NoiseRemoval(
 
     public Option<EffectReach> Reach(EffectContext context)
         => from placed in Strength.Reach(context)
-           from quiet in context.Reads.Bind(reads => reads(Quieting with { Profile = Known || Some(NoiseProfile.Even(Levels)) }).ToOption())
+           from quiet in context.Reach(Quieting with { Profile = Known || Some(NoiseProfile.Even(Levels)) })
            select placed | quiet;
 
     public Option<Func<PixelReader, IRenderer, IO<NoiseRemoval>>> Measuring()

@@ -104,7 +104,7 @@ public sealed record PixelSort(
 
     public int Seed { get; init; }
 
-    public Option<EffectReach> Reach(EffectContext context) => context.Reads.Bind(reads => reads(Runs(context)).ToOption());
+    public Option<EffectReach> Reach(EffectContext context) => context.Reach(Runs(context));
 
     [Description("The moves of the sort as a map, so a chain of warps with a sort in it reads the picture once, and the planes of the scene go along. A mix fades from the picture to the sorted one, where Share stops pixels on their way")]
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {

@@ -159,7 +159,7 @@ public sealed record BrightnessKey : IEffect<BrightnessKey> {
     public bool ShowMatte { get; init; }
 
     public Option<EffectReach> Reach(EffectContext context)
-        => Edge(context).Match(Some: edge => context.Reads.Bind(reads => reads(edge).ToOption()), None: static () => Some(new EffectReach(0)));
+        => Edge(context).Match(Some: edge => context.Reach(edge), None: static () => Some(new EffectReach(0)));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         Picture matte = Edge(context).Match<Picture>(
@@ -208,7 +208,7 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
                let across = Lines.Bind(static lines => lines.Width).Map(width => (int)double.Ceiling(width.Value.Pixels(context.Canvas))).IfNone(0)
                select (found | steep | width) + new EffectReach(across + 2) | tone;
 
-        Option<EffectReach> Softened(ShortSideLength sigma) => context.Reads.Bind(reads => reads(new ImageFilter.Gaussian(sigma.Pixels(context.Canvas), WrapMode.Mirror)).ToOption());
+        Option<EffectReach> Softened(ShortSideLength sigma) => context.Reach(new ImageFilter.Gaussian(sigma.Pixels(context.Canvas), WrapMode.Mirror));
 
         Option<EffectReach> Finding(Func<PictureStep, Fin<EffectReach>> reads, EdgeOperator edge)
             => edge == EdgeOperator.Canny ? reads(Tracing(context)).ToOption()
@@ -251,7 +251,7 @@ public sealed record InkLines : IEffect<InkLines> {
     public Unicolour Paper { get; init; } = new(ColourSpace.Rgb, 1d);
 
     public bool Idle => (float)Width is 0f;
-    public Option<EffectReach> Reach(EffectContext context) => context.Reads.Bind(reads => reads(Lines(context)).ToOption());
+    public Option<EffectReach> Reach(EffectContext context) => context.Reach(Lines(context));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Some<EffectResult>(context.Encoded(new Picture.Filtered(context.Decoded(input), Lines(context))));

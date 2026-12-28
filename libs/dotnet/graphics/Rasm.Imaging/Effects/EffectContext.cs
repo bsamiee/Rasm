@@ -374,9 +374,11 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Picture Diffused(Picture layer, Picture input, Option<ShortSideLength> radius)
         => radius.Fold(layer, (held, reach) => held.Times(new Picture.Filtered(input.Straight, new ImageFilter.Gaussian(reach.Pixels(Canvas) / 3d, WrapMode.Clamp))));
 
+    internal Option<EffectReach> Reach(PictureStep step) => Reads.Bind(reads => reads(step).ToOption());
+
     [Description("How far a layer gathers the light around it, 0 where it keeps its own")]
     internal Option<EffectReach> Diffusing(Option<ShortSideLength> radius)
-        => radius.Match(Some: reach => Reads.Bind(reads => reads(new ImageFilter.Gaussian(reach.Pixels(Canvas) / 3d, WrapMode.Clamp)).ToOption()), None: static () => new EffectReach(0));
+        => radius.Match(Some: reach => Reach(new ImageFilter.Gaussian(reach.Pixels(Canvas) / 3d, WrapMode.Clamp)), None: static () => new EffectReach(0));
 
     // --- [COLORS]
 

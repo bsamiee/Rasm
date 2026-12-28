@@ -170,10 +170,9 @@ public sealed record PopulationLayer(PointPopulation Points, RampTable Colors) :
         Seq<PointScatter> groups = Points.Elements.Cons(Points.Clusters.Map(static cluster => cluster.Places).ToSeq());
         Seq<Coverage> sources = groups.Bind(static group => group.Places.Followed);
         return sources.IsEmpty && groups.ForAll(static group => group.Stream.IsNone) ? new EffectReach(0)
-            : from reads in context.Reads
-              from places in sources.Traverse(source => source.Reach(context)).As()
-              from sites in reads(this).ToOption()
-              select sites + places.Fold(new EffectReach(0), static (held, place) => held | place);
+            : from sites in context.Reach(this)
+              from places in EffectReach.Widest(sources, source => source.Reach(context))
+              select sites + places;
     }
 }
 

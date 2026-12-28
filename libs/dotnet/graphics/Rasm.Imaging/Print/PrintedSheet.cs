@@ -188,7 +188,7 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
 
     [Description("Margin the print needs around a window. A copier reads the entire picture first")]
     internal Option<EffectReach> Reach(EffectContext context)
-        => Toner.IsSome ? None : context.Reads.Bind(reads => reads(new Printing.Stage(this, PrintStage.Proof)).ToOption());
+        => Toner.IsSome ? None : context.Reach(new Printing.Stage(this, PrintStage.Proof));
 
     // --- [PLATES]
 

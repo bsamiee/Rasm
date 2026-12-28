@@ -20,7 +20,7 @@ public sealed record Sharpen([property: Range(0d, 8d), Usual(0d, 2d)] float Shar
     [Description("Exposure-adjusted luminance contrast at which sharpening stops"), Range(0d, double.PositiveInfinity), Usual(0d, 1d)]
     public float Ceiling { get; init; } = 0.85f;
 
-    public Option<EffectReach> Reach(EffectContext context) => context.Reads.Bind(reads => reads(Sharpening(context)).ToOption());
+    public Option<EffectReach> Reach(EffectContext context) => context.Reach(Sharpening(context));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Sharpness is 0f || (float)Radius is 0f ? Option<EffectResult>.None : Some<EffectResult>(new Picture.Filtered(input, Sharpening(context)));

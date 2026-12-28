@@ -169,11 +169,11 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
         => !Visible ? new EffectReach(0)
             : from layers in Motes(new Picture.Frame(), context).ToOption()
               from gathered in context.Diffusing(Diffusion)
-              from reaches in layers.Traverse(layer =>
+              from reach in EffectReach.Widest(layers, layer =>
                   from sites in layer.Population.Reach(context)
-                  from streaked in layer.Exposure.Traverse(blur => context.Reads.Bind(reads => reads(blur).ToOption())).As()
-                  select sites + streaked.IfNone(new EffectReach(0))).As()
-              select reaches.Fold(new EffectReach(0), static (held, reach) => held | reach) + gathered;
+                  from streaked in layer.Exposure.Traverse(blur => context.Reach(blur)).As()
+                  select sites + streaked.IfNone(new EffectReach(0)))
+              select reach + gathered;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => !Visible ? Option<EffectResult>.None

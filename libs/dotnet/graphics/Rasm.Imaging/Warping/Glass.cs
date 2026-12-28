@@ -76,7 +76,7 @@ public sealed record Glass : IEffect<Glass> {
     public Seq<EffectLamp> Lamps { get; init; }
 
     public Option<EffectReach> Reach(EffectContext context)
-        => context.Reads.Bind(reads => reads(new GlassFilter(this, context.Canvas, Point.Empty, context.Working)).ToOption());
+        => context.Reach(new GlassFilter(this, context.Canvas, Point.Empty, context.Working));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         ColorEncoding light = ColorEncoding.Linear(context.Working);

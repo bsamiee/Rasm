@@ -64,10 +64,10 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
     public Option<EffectReach> Reach(EffectContext context)
         => from reads in context.Reads
            from placed in Masked.Match(Some: mask => mask.Place.Reach(context), None: static () => Some(new EffectReach(0)))
-           from strokes in Strokes.Traverse(stroke => stroke.Reach(context)).As()
+           from strokes in EffectReach.Widest(Strokes, stroke => stroke.Reach(context))
            from sheet in Lined(new Picture.Frame(), context).ToOption()
            from drawn in sheet.Match(Some: filter => reads(filter).ToOption(), None: static () => Some(new EffectReach(0)))
-           select strokes.Fold(placed, static (held, stroke) => held | stroke) + drawn;
+           select (placed | strokes) + drawn;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Lined(input, context).Map(sheet => sheet.Map(filter => (EffectResult)new EffectResult.Layer(context.Encoded(new Picture.Filtered(input, filter)))));
@@ -133,8 +133,7 @@ public sealed record ContourStroke {
     internal EffectNeeds Needs => Width.Needs + Wobble.Needs + Breaks.Needs;
 
     internal Option<EffectReach> Reach(EffectContext context)
-        => Seq(Width.Follows, Wobble.Follows, Breaks.Follows).Somes().Traverse(place => place.Reach(context)).As()
-            .Map(static places => places.Fold(new EffectReach(0), static (held, place) => held | place));
+        => EffectReach.Widest(Seq(Width.Follows, Wobble.Follows, Breaks.Follows).Somes(), place => place.Reach(context));
 
     internal Fin<ContourLine> Along(Seq<(ContourMarks Marks, Picture Guide)> sources, Picture input, EffectContext context)
         => from width in context.Varied(input, Width)

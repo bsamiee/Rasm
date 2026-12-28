@@ -191,7 +191,7 @@ public sealed partial record SensorCapture : IEffect<SensorCapture> {
     public EffectNeeds Needs => (Flickers ? Clock.Needs : Clock.Reseeding) with { Guides = InfraredPlane.ToSeq() + LampPlane.ToSeq() };
 
     public Option<EffectReach> Reach(EffectContext context)
-        => context.Reads.Bind(reads => reads(Exposed(context) with { Columns = Sensor.Smear > 0f ? Some<Picture>(new Picture.Frame()) : None }).ToOption());
+        => context.Reach(Exposed(context) with { Columns = Sensor.Smear > 0f ? Some<Picture>(new Picture.Frame()) : None });
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from infrared in InfraredPlane.Traverse(context.Required).As()

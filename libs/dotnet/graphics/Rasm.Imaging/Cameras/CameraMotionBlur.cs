@@ -49,7 +49,7 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
 
     public Option<EffectReach> Reach(EffectContext context)
         => from blurred in Exposed(new Picture.Frame(), context).ToOption()
-           from reach in blurred.Match(Some: blur => context.Reads.Bind(reads => reads(blur).ToOption()), None: static () => Some(new EffectReach(0)))
+           from reach in blurred.Match(Some: blur => context.Reach(blur), None: static () => Some(new EffectReach(0)))
            select reach;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Exposed(input, context).Map(blurred => blurred.Map(context.Replacement));

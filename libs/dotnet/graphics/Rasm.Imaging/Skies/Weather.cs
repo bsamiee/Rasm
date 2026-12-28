@@ -160,7 +160,7 @@ public sealed record WetPane : IEffect<WetPane> {
 
     [Description("A drop shows the scene of the whole picture, so a window reads its own pixels and those beside them")]
     public Option<EffectReach> Reach(EffectContext context)
-        => context.Reads.Bind(reads => reads(new PaneFrame(this, new Picture.Frame()) { Whole = Some<Picture>(new Picture.Frame()) }).ToOption());
+        => context.Reach(new PaneFrame(this, new Picture.Frame()) { Whole = Some<Picture>(new Picture.Frame()) });
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from whole in context.Surveyed()

@@ -58,7 +58,7 @@ public sealed record GainMap : IEffect<GainMap>, IDomains<GainMap> {
            select weight is 0f ? standard : new Picture.Generated(extent, new GainMapDecoding(standard, gain, this, weight) { Window = window });
 
     public Option<EffectReach> Reach(EffectContext context)
-        => context.Reads.Bind(reads => reads(new GainMapDecoding(new Picture.Frame(), new Picture.Frame(), this, 1f) { Window = context.Window }).ToOption());
+        => context.Reach(new GainMapDecoding(new Picture.Frame(), new Picture.Frame(), this, 1f) { Window = context.Window });
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Map.Traverse(path =>

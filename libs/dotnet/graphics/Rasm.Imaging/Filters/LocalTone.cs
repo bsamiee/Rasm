@@ -60,7 +60,7 @@ public sealed record LocalTone : IEffect<LocalTone>, IDomains<LocalTone> {
     [Description("Stops from middle gray to half of the change in shadows or highlights")]
     [Range(0.25f, 8f)] public float Reach { get; init; } = 2f;
 
-    Option<EffectReach> IEffect<LocalTone>.Reach(EffectContext context) => context.Reads.Bind(reads => reads(Toning(context)).ToOption());
+    Option<EffectReach> IEffect<LocalTone>.Reach(EffectContext context) => context.Reach(Toning(context));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => this is { Shadows: 0f, Highlights: 0f, Sharpness: 0f, Texture: 0f, Clarity: 0f, Structure: 0f }
@@ -129,7 +129,7 @@ public sealed record Equalize(
     [Description("Moves areas and leaves their texture and noise as they are. Off, each pixel moves alone")]
     public bool KeepsDetail { get; init; } = true;
 
-    public Option<EffectReach> Reach(EffectContext context) => context.Reads.Bind(reads => reads(Evening(context)).ToOption());
+    public Option<EffectReach> Reach(EffectContext context) => context.Reach(Evening(context));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Amount is 0f ? Option<EffectResult>.None : Evening(context).In(input, context).Map(evening => Some<EffectResult>(new Picture.Filtered(input, evening)));

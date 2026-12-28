@@ -25,7 +25,7 @@ public sealed record LumaChroma : IEffect<LumaChroma> {
 
     public Option<EffectReach> Reach(EffectContext context)
         => Softening(context, (float)LumaSoftening > (float)ChromaSoftening ? LumaSoftening : ChromaSoftening).Match(
-            Some: filter => context.Reads.Bind(reads => reads(filter).ToOption()), None: static () => Some(new EffectReach(0)));
+            Some: filter => context.Reach(filter), None: static () => Some(new EffectReach(0)));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Matrix.Decomposed(input, context, planes => {

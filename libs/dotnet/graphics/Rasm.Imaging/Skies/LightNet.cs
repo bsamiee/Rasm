@@ -17,7 +17,7 @@ public sealed partial record LightNet : IEffect<LightNet> {
     public EffectNeeds Needs => Speed == UnitsNet.RotationalSpeed.Zero ? EffectNeeds.None : Clock.Needs;
 
     [Description("A window reads as far around a pixel as the water moves what lies under it")]
-    public Option<EffectReach> Reach(EffectContext context) => context.Reads.Bind(reads => reads(Thrown(new Picture.Frame(), context)).ToOption());
+    public Option<EffectReach> Reach(EffectContext context) => context.Reach(Thrown(new Picture.Frame(), context));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Some<EffectResult>(context.Generated(Thrown(input, context) with { Window = context.Window }).Converted(s_light, context.Encoding));

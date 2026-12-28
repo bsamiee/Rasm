@@ -318,7 +318,7 @@ public abstract record Effect(Guid Id) {
     internal abstract Option<Func<PixelReader, IRenderer, IO<Effect>>> Measuring();
 
     private protected Option<EffectReach> PlaceReach(EffectContext context)
-        => Where.Cons(Mix.Follows.ToSeq()).Traverse(place => place.Reach(context)).As().Map(static reaches => reaches.Fold(new EffectReach(0), static (held, reach) => held | reach));
+        => EffectReach.Widest(Where.Cons(Mix.Follows.ToSeq()), place => place.Reach(context));
 
     internal abstract Fin<Option<EffectStep>> Stepped(Picture input, EffectContext context, Func<int, Option<PixelExtent>, Fin<(Picture Input, EffectContext Context)>> ahead);
 

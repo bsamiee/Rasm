@@ -405,7 +405,7 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
 
     [Description("How far finding the place reads around a pixel, none when the whole picture decides it")]
     public Option<EffectReach> Reach(EffectContext context)
-        => Layers.Traverse(layer => layer.Source.ReachOf(context)).As().Map(static reaches => reaches.Fold(new EffectReach(0), static (held, reach) => held | reach));
+        => EffectReach.Widest(Layers, layer => layer.Source.ReachOf(context));
 
     [Description("Pixels across the widest thing it covers, none where nothing but the picture tells")]
     internal Option<double> Across(EffectContext context)

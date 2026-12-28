@@ -116,7 +116,7 @@ public closed record QuantizationScheme {
         => this switch {
             Uniform { Amount: 0f } or Uniform { Pattern: not DitherPattern.Diffusion } => new EffectReach(0),
             Palettized { Colors.IsRight: true, Strength: 0f } or Palettized { Colors.IsRight: true, Pattern: not DitherPattern.Diffusion } => new EffectReach(0),
-            Uniform or Palettized or Jpeg => context.Reads.Bind(reads => reads(this).ToOption()),
+            Uniform or Palettized or Jpeg => context.Reach(this),
         };
 }
 

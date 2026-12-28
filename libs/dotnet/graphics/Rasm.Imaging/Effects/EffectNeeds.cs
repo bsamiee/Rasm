@@ -30,6 +30,9 @@ public sealed record EffectReach(
     [Description("Reach of a step done on a picture so many times smaller each way, whose detail is put back after")]
     public static EffectReach operator *(EffectReach reach, int times) => times is 1 ? reach : new(times * (reach.Pixels + 2), times * reach.Grid);
 
+    internal static Option<EffectReach> Widest<T>(Seq<T> parts, Func<T, Option<EffectReach>> reach)
+        => parts.Traverse(part => reach(part)).As().Map(static reaches => reaches.Fold(new EffectReach(0), static (held, part) => held | part));
+
     private static int Shared(EffectReach first, EffectReach second) => (int)Euclid.LeastCommonMultiple(first.Grid, second.Grid);
 }
 

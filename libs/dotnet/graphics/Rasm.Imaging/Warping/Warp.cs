@@ -126,7 +126,7 @@ public sealed record Warp {
 
     [Description("How far a pixel reads through the maps, none where all of the picture decides")]
     public Option<EffectReach> Reach(EffectContext context)
-        => Still ? new EffectReach(0) : context.Reads.Bind(reads => reads(new STMap(this with { Window = None }, context.Canvas)).ToOption());
+        => Still ? new EffectReach(0) : context.Reach(new STMap(this with { Window = None }, context.Canvas));
 
     // --- [CHAINS]
 
