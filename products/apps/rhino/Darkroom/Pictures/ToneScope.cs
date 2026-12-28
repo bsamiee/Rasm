@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
 using Darkroom.Grading;
@@ -24,7 +23,6 @@ using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using SkiaSharp;
-using SuperLinq;
 using Wacton.Unicolour;
 
 namespace Darkroom.Pictures;
@@ -358,14 +356,8 @@ internal static class ToneScope {
     // --- [WAVEFORMS]
 
     internal static Option<WaveformCell> WaveformAt(LevelsReading levels, WaveformSignal signal, UnitPoint at, bool includeFootprints = true)
-        => WaveformInput(levels, signal).Bind(held => {
-            Vector2 pixel = at.Vector * new Vector2(held.Cells.Cells.Width, held.Cells.Cells.Height);
-            int x = int.Min(held.Cells.Cells.Width - 1, (int)pixel.X);
-            int y = int.Min(held.Cells.Cells.Height - 1, (int)pixel.Y);
-            int index = (int)held.Cells.Cells.Span[y, x][signal.Key];
-            return Waveform(levels, signal, held.Plot, index, includeFootprints ? Some(held.Cells) : None)
-                .Map(static cell => cell with { FromPicture = true });
-        });
+        => WaveformInput(levels, signal).Bind(held => Waveform(levels, signal, held.Plot, held.Cells.At(at, signal.Key), includeFootprints ? Some(held.Cells) : None))
+            .Map(static cell => cell with { FromPicture = true });
 
     internal static Option<WaveformCell> WaveformAt(LevelsReading levels, WaveformSignal signal, int index, bool includeFootprints = true)
         => WaveformInput(levels, signal).Bind(held => Waveform(levels, signal, held.Plot, index, includeFootprints ? Some(held.Cells) : None));
@@ -386,17 +378,10 @@ internal static class ToneScope {
                select new WaveformCell(new Key.Ordinal((uint)index).Under(new Key.Named(signal.Caption)), index, signal, Share(first, width), Share(last, width),
                    row is 0 ? None : Some(Share(row, plot.Rows)),
                    row == plot.Rows - 1 ? None : Some(Share(row + 1, plot.Rows)), count) {
-                   Footprints = membership.Map(cells => toSeq(Enumerable.Range(0, cells.Cells.Height).SelectMany(y => Runs(cells, y, first, last))).Strict()).IfNone([]),
+                   Footprints = membership.Map(cells => cells.Parts(index, signal.Key, (first, last))).IfNone([]),
                };
 
         int Pixel(int column) => (int)(((long)column * width + plot.Columns - 1) / plot.Columns);
-
-        IEnumerable<UnitRect> Runs(ScopeCells cells, int y, int start, int last)
-            => Enumerable.Range(start, last - start).Where(x => cells.Cells.Span[y, x][signal.Key] == index)
-                .Select(static (x, position) => (Gap: x - position, X: x))
-                .GroupAdjacent(static hit => hit.Gap, (_, hits) => new UnitRect(
-                    new UnitPoint(Share(hits[0].X, width), Share(y, cells.Cells.Height)),
-                    new UnitPoint(Share(hits[^1].X + 1, width), Share(y + 1, cells.Cells.Height))));
 
         static Fraction Share(int at, int length) => Fraction.Clamped((float)((double)at / length));
     }

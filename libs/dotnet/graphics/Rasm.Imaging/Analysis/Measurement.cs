@@ -78,6 +78,22 @@ public sealed record ClippedPixels(ImmutableArray<int> Below, ImmutableArray<int
     public int AboveAny { get; init; }
 }
 
-public sealed record ScopeCells(PixelExtent Plot, ReadOnlyMemory2D<Vector4> Cells);
+public sealed record ScopeCells(PixelExtent Plot, ReadOnlyMemory2D<Vector4> Cells) {
+    private Vector2 Whole => new(Cells.Width, Cells.Height);
+
+    public int At(UnitPoint place, int plane) {
+        Vector2 pixel = Vector2.Min(Vector2.Truncate(place.Vector * Whole), Whole - Vector2.One);
+        return (int)Cells.Span[(int)pixel.Y, (int)pixel.X][plane];
+    }
+
+    [Description("Parts of the picture whose pixels fall in one cell, looked for between two columns where a scope keeps the columns of the picture")]
+    public Seq<UnitRect> Parts(int cell, int plane, Option<(int First, int End)> columns = default) {
+        (int first, int end) = columns.IfNone((0, Cells.Width));
+        return toSeq(from row in Enumerable.Range(0, Cells.Height)
+                     from run in Enumerable.Range(first, end - first).Where(column => Cells.Span[row, column][plane] == cell)
+                         .Select(static (column, position) => (Gap: column - position, Column: column)).GroupBy(static hit => hit.Gap, static hit => hit.Column)
+                     select new UnitRect(UnitPoint.Clamped(new Vector2(run.First(), row) / Whole), UnitPoint.Clamped(new Vector2(run.Last() + 1, row + 1) / Whole))).Strict();
+    }
+}
 
 public sealed record PictureComparison(double Psnr, Option<double> Nrmse, PixelFrame Difference);
