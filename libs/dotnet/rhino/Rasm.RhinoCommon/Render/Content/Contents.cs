@@ -6,6 +6,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Render.Lighting;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI.Views;
@@ -292,7 +293,7 @@ public static class Contents {
                 || Optional(content as IAppearanceContent).Map(static held => held.Prepare())).Strict())
             .OnMainThread.Bind(static work => work.IterM(identity));
 
-    public static unsafe IO<Unit> Attach(RhinoDoc doc, params Seq<RenderContent> contents) {
+    public static IO<Unit> Attach(RhinoDoc doc, params Seq<RenderContent> contents) {
         return IO.lift(() => contents.Distinct().Map(Fin<Option<(RenderContent Content, ContentTable Table)>> (RenderContent content) => content.DocumentOwner switch {
             null => Table(content).Map(table => Some((Content: content, Table: table))),
             { RuntimeSerialNumber: var serial } when serial == doc.RuntimeSerialNumber => Option<(RenderContent Content, ContentTable Table)>.None,
@@ -304,19 +305,41 @@ public static class Contents {
             }).OnMainThread;
 
         IO<Unit> Added(Seq<(RenderContent Content, ContentTable Table)> floating) {
-            IO<Unit> added = Changing(doc, floating.IterM(row =>
-                when(IO.lift(() => doc.UndoRecordingIsActive && Native.Available), IO.lift(() => Native.Value<byte>(row.Content,
-                    _ => HostNative.rhino_content_addition_record(doc.RuntimeSerialNumber, (void*)row.Content.CppPointer), row.Content)).Map(unit)).As()
-                >> EditTransaction.Created(
-                    Calls.Accepted(() => Adopted(row.Content, row.Table.Add(doc, row.Content))).Map(_ => row.Content.Id),
-                    id => IO.lift(() => Live<RenderContent>(doc, id)).Bind(live => live.Traverse(held =>
-                        Calls.Accepted(() => row.Table.Remove(doc, held)) >> IO.lift(held.Dispose)).As().Map(static _ => unit))).Map(static _ => unit)));
+            IO<Unit> added = Changing(doc, floating.IterM(row => EditTransaction.Created(
+                Calls.Accepted(() => Adopted(row.Content, row.Table.Add(doc, row.Content))).Map(_ => row.Content.Id),
+                id => IO.lift(() => Live<RenderContent>(doc, id)).Bind(live => live.Traverse(held =>
+                    Calls.Accepted(() => row.Table.Remove(doc, held)) >> IO.lift(held.Dispose)).As().Map(static _ => unit))).Map(static _ => unit)));
             return floating.Count switch {
                 1 => added,
                 _ => Batch(added, floating.Count),
             };
         }
     }
+
+    public static IO<Unit> Remove(RhinoDoc doc, params Seq<RenderContent> contents)
+        => contents.Distinct().Strict() switch {
+            [] => unitIO,
+            [var first, ..] and var leaving => Commits.Commit(doc, first.Name,
+                Released(doc, leaving.Map(static content => content.Id).ToFrozenSet()) >> Changing(doc, leaving.IterM(content => Removed(doc, content)))).Map(static _ => unit).OnMainThread,
+        };
+
+    private static IO<Unit> Released(RhinoDoc doc, FrozenSet<Guid> leaving)
+        => from layers in IO.lift(() => Conversions.Rows(doc.Layers).Filter(layer => !layer.IsDeleted && !layer.IsReference
+               && Optional(layer.RenderMaterial).Exists(worn => leaving.Contains(worn.Id))).Map(static layer => layer.Id).Strict())
+           from bared in layers.IterM(id => Layers.Table.Put(doc, id, [LayerSteps.Material(doc, None)]).Map(static _ => unit))
+           from uses in RenderEnvironments.Read(doc)
+           let lit = uses.Filter(row => row.Content.Exists(leaving.Contains)).Map(static row => row with { Content = None, Overrides = false }).Strict()
+           from unlit in unless(lit.IsEmpty, RenderEnvironments.Write(doc, lit)).As()
+           from grounded in RenderSettingsSource.Read(doc, static settings => settings.GroundPlane, ground => Fin.Succ(leaving.Contains(ground.MaterialInstanceId)))
+           from cleared in when(grounded, RenderSettingsSource.Edit(doc, RenderSettingsSource.Part(static settings => settings.GroundPlane,
+               Step.Set<GroundPlane, Guid>(static ground => ground.MaterialInstanceId, static (ground, id) => ground.MaterialInstanceId = id, Guid.Empty)))).As()
+           select unit;
+
+    private static IO<Unit> Removed(RhinoDoc doc, RenderContent content)
+        => IO.lift(Table(content)).Bind(table => Undoable(doc, undo => undo.ModifyContent(content), EditTransaction.Recorded(
+            Scopes.Acquired(IO.pure(content), static held => when(IO.lift(() => held.DocumentOwner is null), IO.lift(held.Dispose)).As()),
+            Calls.Accepted(() => table.Remove(doc, content)).Map(static _ => unit),
+            (held, _) => Calls.Accepted(() => table.Add(doc, held)).Map(static _ => unit))));
 
     public static IO<Seq<Guid>> Purge(RhinoDoc doc, RenderContentKind kinds)
         => (from before in IO.lift(() => Ids(doc, kinds))
@@ -352,10 +375,14 @@ public static class Contents {
 
     private static IO<RenderContent> Recorded<TPrior>(
         RhinoDoc doc, RenderContent content, Func<ContentUndoHelper, bool> record, IO<TPrior> prior, IO<RenderContent> edit, Func<RenderContent, TPrior, IO<RenderContent>> restore)
-        => Commits.Commit(doc, content.Name, (from undo in use(() => new ContentUndoHelper(doc))
-                                              from recorded in Calls.Accepted(() => !doc.UndoRecordingIsActive || record(undo))
-                                              from edited in Restorable(doc, content, prior, Changing(doc, edit), (target, held) => Changing(doc, restore(target, held)).Map(static _ => unit))
-                                              select edited).Bracket());
+        => Commits.Commit(doc, content.Name, Undoable(doc, record,
+            Restorable(doc, content, prior, Changing(doc, edit), (target, held) => Changing(doc, restore(target, held)).Map(static _ => unit))));
+
+    private static IO<T> Undoable<T>(RhinoDoc doc, Func<ContentUndoHelper, bool> record, IO<T> edit)
+        => (from undo in use(() => new ContentUndoHelper(doc))
+            from recorded in Calls.Accepted(() => !doc.UndoRecordingIsActive || record(undo))
+            from edited in edit
+            select edited).Bracket();
 
     internal static IO<T> Restorable<TPrior, T>(RhinoDoc doc, RenderContent content, IO<TPrior> prior, IO<T> write, Func<RenderContent, TPrior, IO<Unit>> restore)
         => IO.lift(() => (Top: Top(content).Id, Slots: Slots(content))).Bind(place => EditTransaction.Recorded(prior, write, (held, _) => IO.lift(() => Live<RenderContent>(doc, place.Top))

@@ -52,8 +52,6 @@ typedef struct rhino_bake_need {
 
 [[gnu::nothrow]] rhino_status rhino_content_hold_add(rhino_session* session, int32_t expected_changes, bool wait_cursor, rhino_handle* handle);
 
-[[gnu::nothrow]] rhino_status rhino_content_addition_record(uint32_t document, const void* content);
-
 [[gnu::nothrow]] rhino_status rhino_content_refresh(const void* content);
 
 // --- [USER_DATA]

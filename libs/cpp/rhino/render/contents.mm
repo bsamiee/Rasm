@@ -1,7 +1,5 @@
 #include "contents.h"
 
-#include <RhRdkContentUndo.h>
-
 #include <algorithm>
 #include <bit>
 #include <cstddef>
@@ -85,21 +83,6 @@ auto begin_content_change(const CRhRdkContent& content) -> CRhRdkContent::Change
     return CRhRdkContent::Change<CRhRdkContent>{content, content.RdkDocumentOwner() == nullptr ? RhRdkChangeContext::Ignore : RhRdkChangeContext::Program};
 }
 
-}
-
-extern "C" rhino_status rhino_content_addition_record(uint32_t document, const void* content) noexcept {
-    return values::boundary(
-        [document](const CRhRdkContent& target) {
-            return values::require_main_thread()
-                .and_then([] static { return require_rdk(values::Rhino_error::declined); })
-                .and_then([document] { return values::document_of(document); })
-                .and_then([&target](const CRhinoDoc& doc) {
-                    return values::require(target.IsTopLevel() && target.RdkDocumentOwner() == nullptr, values::Rhino_error::mismatched).and_then([&] {
-                        return values::require(doc.UndoRecordingIsActive() && CRhRdkContentUndo{doc}.AddContent(target, nullptr), values::Rhino_error::declined);
-                    });
-                });
-        },
-        borrowed(static_cast<const CRhRdkContent*>(content)));
 }
 
 extern "C" rhino_status rhino_content_refresh(const void* content) noexcept {

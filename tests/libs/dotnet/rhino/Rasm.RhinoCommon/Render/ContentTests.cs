@@ -135,7 +135,7 @@ public sealed class ContentTests(Fixtures fixtures) {
                 from live in materials.In(doc)
                 from opened in read.SwapIO(static _ => Seq<Guid>())
                 from pasted in Made(doc, "Brick").Map(static content => content.Id)
-                from removed in use(() => doc.RenderMaterials.Find(glass)).Bind(content => Calls.Accepted(() => doc.RenderMaterials.Remove(content))).Bracket()
+                from removed in Contents.Find<RenderMaterial>(doc, glass).Bind(content => Contents.Remove(doc, content))
                 from renamed in Contents.Find<RenderMaterial>(doc, brick).Bind(static content => Renamed(content, "Clay"))
                 from edited in materials.State(doc).Read
                 from back in Calls.Accepted(doc.Undo)
@@ -166,6 +166,34 @@ public sealed class ContentTests(Fixtures fixtures) {
 
         Assert.Same(refusal, outcome.RequireFailure());
         Assert.Equal(before, after);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARemovedMaterialReturnsToTheLayerAndTheObjectThatWoreIt(bool accepted) {
+        (Guid glass, Seq<Option<Guid>> left, Seq<Option<Guid>> back) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from glass in Made(doc, "Glass").Map(static content => content.Id)
+            from ball in IO.lift(() => doc.Objects.AddSphere(new Sphere(Point3d.Origin, 1d)))
+            from dressed in Commits.Commit(doc, "Dress", IO.lift(() => {
+                RhinoObject worn = doc.Objects.FindId(ball);
+                (doc.Layers[0].RenderMaterial, worn.RenderMaterial) = (doc.RenderMaterials.Find(glass), doc.RenderMaterials.Find(glass));
+                Assert.True(worn.CommitChanges());
+            }))
+            let wearing = IO.lift(() => Seq(doc.RenderMaterials.Find(glass), doc.Layers[0].RenderMaterial, doc.Objects.FindId(ball).RenderMaterial)
+                .Map(static found => Optional(found).Map(static content => content.Id)).Strict())
+            from left in atomIO(Seq<Option<Guid>>())
+            from outcome in Commits.Commit(doc, "Finish", Commits.Commit(doc, "Remove",
+                from removed in Contents.Find<RenderMaterial>(doc, glass).Bind(content => Contents.Remove(doc, content))
+                from kept in wearing.Bind(found => left.SwapIO(_ => found))
+                from settled in IO.lift(Fault.Unless(accepted, RhinoReason.Declined, glass))
+                select unit).Try().Run().As())
+            from undone in when(accepted, Calls.Accepted(doc.Undo).Map(static _ => unit)).As()
+            from back in wearing
+            select (glass, left.Value, back)));
+
+        Assert.Equal([None, None, None], left);
+        Assert.Equal([Some(glass), Some(glass), Some(glass)], back);
     }
 
     [Fact]
