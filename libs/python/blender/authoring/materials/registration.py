@@ -20,10 +20,9 @@ from rasm.materials.designs.definitions import Offered
 from rasm.materials.designs.rows import DesignRows, open_material_design, save_material_design
 from rasm.materials.forming.menus import ProcessMenu
 from rasm.materials.interchange.commands import DOCUMENT, export_materialx, import_materialx
-from rasm.materials.texture_maps.imports import import_texture_set
+from rasm.materials.texture_maps.imports import import_texture_set, make_repeating_material
 from rasm.materials.texture_maps.sampling import FIELDS
 from rasm.materials.texture_maps.sets import Textured
-from rasm.materials.texture_maps.synthesis import make_repeating_material
 from rasm.records.faults import Outcome
 from rasm.textures.materials.listing import Listing, packaged_listing
 

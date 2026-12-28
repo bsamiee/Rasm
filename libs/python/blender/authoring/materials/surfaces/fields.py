@@ -637,8 +637,8 @@ def _joined(shader: Expr, factors: tuple[Input[float], ...], layers: tuple[dict[
     coats = tuple(product(share, layer.get("coat_weight", 0.0)) for share, layer in zip(shown, layers, strict=True))
     beyond = dict.fromkeys(name for layer in layers for name in layer if name not in surface and name not in {"conductor_ior", "conductor_extinction", "conductor_share"})
     rest = {name: tuple(layer.get(name, float(name == COVERAGE)) for layer in layers) for name in beyond}
-    beside = {name: graph.averaged(coats, terms, 0.0) if name == "coat_thickness" else _layered(_mixed, factors, terms) for name, terms in rest.items()}
-    return {name: settled(term) if isinstance(term, Expr) else term for name, term in (surface | beside).items()}
+    averages = {name: graph.averaged(coats, terms, 0.0) if name == "coat_thickness" else _layered(_mixed, factors, terms) for name, terms in rest.items()}
+    return {name: settled(term) if isinstance(term, Expr) else term for name, term in (surface | averages).items()}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
