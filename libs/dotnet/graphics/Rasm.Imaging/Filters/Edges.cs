@@ -218,7 +218,6 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Lines.Match<Fin<Option<EffectResult>>>(
-            None: () => Some<EffectResult>(input.Recolored(Detected(input, context))),
             Some: lines => lines.Fill.IsNone && lines.Width.ForAll(static width => (float)width.Value is 0f) ? Option<EffectResult>.None :
                 from width in lines.Width.Traverse(value => context.Varied(input, value)).As()
                 let ink = context.Working.Linear(lines.Line)
