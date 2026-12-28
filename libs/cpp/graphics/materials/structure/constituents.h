@@ -128,28 +128,11 @@ static_assert(sizeof(material_constituent) == 100U && alignof(material_constitue
 #ifdef __METAL_VERSION__
 
 struct Constituent_mixture {
-    struct Slab {
-        static constexpr constant float faintest = 0x1p-10F;
-
-        shading::Sheet light MEANING("Light its matter sends back and lets through, or that its face shows where none leaves the back") = {float3(0.0F), float3(0.0F)};
-        float3 traveled MEANING("Free path by the light sent back") = 0.0F;
-
-        static auto of(const material_constituent solved, const float thickness) -> Slab {
-            const auto own = thickness > 0.0F ? solved.matter().sheet(thickness) : shading::Sheet{float3(solved.color), float3(0.0F)};
-            return {own, (own.reflected + faintest) * float3(solved.free_path)};
-        }
-
-        auto matched(const material_constituent body, const float depth) const -> material_constituent {
-            return body.matching(depth > 0.0F ? light : body.bare(light), depth, traveled / (light.reflected + faintest), body.kept());
-        }
-
-        friend auto operator+(const Slab a, const Slab b) -> Slab { return {a.light + b.light, a.traveled + b.traveled}; }
-
-        friend auto operator*(const Slab a, const float factor) -> Slab { return {a.light * float3(factor), a.traveled * factor}; }
-    };
+    static constexpr constant float faintest = 0x1p-10F;
 
     float thickness MEANING("Thickness of the piece, which settles what its patches let through, 0 where no light leaves its back") = 0.0F;
-    Slab patches = {};
+    shading::Sheet light MEANING("Light the matter of its patches sends back and lets through, or that their faces show where none leaves the back") = {float3(0.0F), float3(0.0F)};
+    float3 traveled MEANING("Free path by the light sent back") = 0.0F;
     float3 absorbed = 0.0F;
     float3 turned = 0.0F;
     float forward = 0.0F;
@@ -161,9 +144,11 @@ struct Constituent_mixture {
     [[gnu::always_inline]] auto joined(const material_constituent part, const float amount) const -> Constituent_mixture {
         const material_constituent body = part.solved();
         const float3 scattered = amount * float3(body.scattering);
+        const auto own = thickness > 0.0F ? body.matter().sheet(thickness) : shading::Sheet{float3(body.color), float3(0.0F)};
         return {
             .thickness = thickness,
-            .patches = patches + Slab::of(body, thickness) * amount,
+            .light = light + own * float3(amount),
+            .traveled = traveled + amount * (own.reflected + faintest) * float3(body.free_path),
             .absorbed = absorbed + amount * float3(body.absorption),
             .turned = turned + scattered,
             .forward = forward + body.asymmetry * metal::dot(scattered, float3(1.0F)),
@@ -188,8 +173,10 @@ struct Constituent_mixture {
             .hardness = safe_div(firm.x, firm.y)
         };
         const auto parted = [&] {
-            const Slab apart = patches * (scale * segregation);
-            return (segregation < 1.0F ? apart + Slab::of(stirred.solved(), thickness) * (1.0F - segregation) : apart).matched(stirred, thickness);
+            const float left = scale * segregation;
+            const Constituent_mixture apart{.thickness = thickness, .light = light * float3(left), .traveled = traveled * left};
+            const Constituent_mixture whole = segregation < 1.0F ? apart.joined(stirred, 1.0F - segregation) : apart;
+            return stirred.matching(thickness > 0.0F ? whole.light : stirred.bare(whole.light), thickness, whole.traveled / (whole.light.reflected + faintest), stirred.kept());
         };
         return segregation > 0.0F ? parted() : stirred;
     }
