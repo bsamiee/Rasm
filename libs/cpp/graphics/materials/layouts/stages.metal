@@ -354,7 +354,7 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
             const Zone_cut there = cut(zoned(index, middle + float2(way) * period_of));
             const material_zone around = there.rings.zone;
             const auto line = [&](const bool inside, const uint corners, const auto corner) {
-                const Unit_place place{.address = int3(int(inside), int(around.panel), material_leaf_line)};
+                const Unit_place place{.address = int3(int(inside), int(around.panel != 0U && laid.coursed()), material_leaf_line)};
                 rows.outlined(search, laid, {}, place, {float2(around.place), float2(0.0F), float2(1.0F, 0.0F), float2(0.0F), 0U}, index + 1U, 0U, corners, corners, corner);
             };
             const auto written = [&] {
