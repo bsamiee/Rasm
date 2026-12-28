@@ -83,7 +83,9 @@ internal static class Filtering {
             ImageFilter.RowMinimum => Pass(static target => target.Scope.Encode(MPSImageEdgeMode.Zero, static device => new MPSImageReduceRowMin(device), target.Source, target.Destination),
                 static source => PixelExtent.Validated(2, source.Height)),
             ImageFilter.Film film => Pass(target => Films.Photographed(target, film)),
+            ImageFilter.FilmDamage damage => Pass(target => Films.Worn(target, damage)),
             ImageFilter.FilmGate gate => Pass(target => Films.Gated(target, gate)),
+            ImageFilter.LightLeak leak => Pass(target => Films.Fogged(target, leak)),
             ImageFilter.NormalScores scores => Pass(target => Sorting.Score(target.Scope, scores, target.Extent, target.Source, target.Destination)),
             ImageFilter.Bloom bloom => Pass(target => {
                 return IO.lift(Fault.Unless(

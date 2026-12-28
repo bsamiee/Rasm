@@ -15,163 +15,27 @@ internal import simd
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum MediaFunction: String, EffectFunction {
-    case grain = "effect_picture_grain"
-    case damage = "film_damage"
     case phosphor
     case glitch
     case dither
     case mosaic
     case glyphs = "glyph_mosaic"
 
-    var name: String { self == .grain ? "\(rawValue)_view" : rawValue }
-    var textureName: String? { self == .grain ? rawValue : self == .dither ? "image_dither" : nil }
+    var textureName: String? { self == .dither ? "image_dither" : nil }
 
     var usage: Shader.UsageType {
         switch self {
-        case .grain, .damage, .dither: .colorEffect
+        case .dither: .colorEffect
         case .phosphor, .glitch, .mosaic, .glyphs: .layerEffect
         }
     }
 }
 
 public enum MediaEffect: Sendable {
-    public struct FilmWindow: Equatable, Sendable {
-        public let extent: SIMD2<Int>
-        public let origin: SIMD2<Int>
-
-        public init(extent: SIMD2<Int>, origin: SIMD2<Int> = .zero) throws(RenderingError) {
-            try RenderingError.require((0..<2).allSatisfy { extent[$0] > 0 && origin[$0] >= 0 && origin[$0] < extent[$0] }, .region)
-            self.extent = extent
-            self.origin = origin
-        }
-
-        fileprivate var first: metal_grid_origin { metal_grid_origin(x: UInt32(origin.x), y: UInt32(origin.y)) }
-    }
-
-    @MemberwiseInit(.public) public struct FilmGauge: Equatable, Sendable {
-        public static let super35 = Self(frame: SIMD2(24_890, 18_660), pitch: 19_000)
-        public static let super16 = Self(frame: SIMD2(12_520, 7_410), pitch: 7_620)
-        public static let still35 = Self(frame: SIMD2(36_000, 24_000), pitch: 38_000)
-
-        public var frame: SIMD2<Float>
-        public var pitch: Float
-
-        fileprivate func pixel(across width: Int) -> Float { max(frame.x, 1) / Float(max(1, width)) }
-    }
-
     public enum DitherMode: Equatable, Sendable {
         case bayer(doublings: UInt32 = 2)
         case blueNoise
         case whiteNoise
-    }
-
-    // --- [FILM]
-
-    @MemberwiseInit(.public) public struct Grain: DrawnEffect {
-        public var stock: film_stock_code = .vision3Tungsten500
-        public var amount: SIMD3<Float> = SIMD3(repeating: 1.3)
-        public var chromatic: CGFloat = 1
-        public var gauge: FilmGauge = .super35
-        public var seed: UInt32 = 0
-        public var rate: Double = 24
-        public var window: FilmWindow? = nil
-
-        public var drivers: EffectDriver { rate > 0 ? .clock : [] }
-
-        private func record(width: Int, at context: EffectContext) -> Picture_grain {
-            Picture_grain(
-                stock == .measured ? .none : stock, pixelMicrometers: gauge.pixel(across: window?.extent.x ?? width), amount: simd_max(amount, .zero), chroma: unit(chromatic),
-                origin: window?.first ?? .init(), seed: seed, frame: context.period(rate))
-        }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            EffectDraw(MediaFunction.grain, record(width: Int((frame.bounds.size.width / frame.context.pixelLength).rounded()), at: frame.context))
-        }
-    }
-
-    @MemberwiseInit(.public) public struct Damage: DrawnEffect {
-        public static let worn = [film_marks_dust, film_marks_lint, film_marks_scratches, film_marks_chips]
-
-        public var marks: [Film_marks] = Self.worn
-        public var amount: Float = 1
-        public var stock: film_stock_code = .vision_2383
-        public var gauge: FilmGauge = .super35
-        public var rate: Double = 18
-        public var defocus: Float = 0
-        public var lamp: SIMD2<Float> = .zero
-        public var fading: SIMD3<Float> = .zero
-        public var unevenness: Float = 0
-        public var unevennessSize: Float = 5_000
-        public var seed: UInt32 = 0
-        public var window: FilmWindow? = nil
-
-        public var drivers: EffectDriver { rate > 0 && !marks.isEmpty ? .clock : [] }
-
-        public static func == (lhs: Self, rhs: Self) -> Bool {
-            Data(elements: lhs.populations) == Data(elements: rhs.populations) && (lhs.stock, lhs.gauge, lhs.rate, lhs.defocus) == (rhs.stock, rhs.gauge, rhs.rate, rhs.defocus)
-                && (lhs.lamp, lhs.fading, lhs.unevenness, lhs.unevennessSize, lhs.seed) == (rhs.lamp, rhs.fading, rhs.unevenness, rhs.unevennessSize, rhs.seed) && lhs.window == rhs.window
-        }
-
-        private var populations: [Film_marks] {
-            marks.prefix(Int(Film_damage_limit.film_damage_limit_populations.rawValue)).map { mark in
-                var held = mark
-                held.density *= max(0, amount)
-                held.seed = metal_seed_parameters(seed: mark.seed.seed ^ Int32(bitPattern: seed), draw: mark.seed.draw, stream: Film_marks.self)
-                return held
-            }
-        }
-
-        private func record(width: Int, at context: EffectContext) -> Picture_damage {
-            var record = Picture_damage(
-                stock == .measured ? .none : stock, pixelMicrometers: gauge.pixel(across: window?.extent.x ?? width), frameMicrometers: gauge.frame, pitchMicrometers: gauge.pitch,
-                index: context.period(rate), origin: window?.first ?? .init(), defocus: min(max(defocus, 0), 1), lamp: lamp, fading: simd_clamp(fading, .zero, .one),
-                unevenness: (min(max(unevenness, 0), 1), max(unevennessSize, 100)), seed: seed)
-            record.damage.populations = UInt32(populations.count)
-            return record
-        }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            EffectDraw(MediaFunction.damage, record(width: Int((frame.bounds.size.width / frame.context.pixelLength).rounded()), at: frame.context), payload: Data(elements: populations))
-        }
-
-        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            let source = try textures.content()
-            let (record, populations) = (record(width: source.width, at: frame.context), populations)
-            let step = ColorDrawing.Step(record) { _ throws(RenderingError) in try .damage(record, marks: populations) }
-            try ColorDrawing(MediaFunction.damage.name, in: .linear, steps: [step]).encode(
-                source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph)
-        }
-    }
-
-    @MemberwiseInit(.public) public struct GateWeave: WarpStep {
-        public var amount: CGFloat = 0.0006
-        public var rate: Double = 3
-        public var seed: UInt32 = 0
-
-        public var drivers: EffectDriver { rate > 0 && amount > 0 ? .clock : [] }
-
-        public func maps(in frame: EffectFrame) -> [WarpMap] {
-            let turn = frame.context.time * max(0, rate)
-            let share = Float(max(0, amount)) * frame.bounds.size.extent.min() / simd_max(frame.bounds.size.extent, .one)
-            let offset = share * SIMD2(Float(sin(turn + Double(seed))), Float(sin(turn * 0.73 - Double(seed))) / 2)
-            return [WarpMap(unit: simd_float3x3(SIMD3(1, 0, 0), SIMD3(0, 1, 0), SIMD3(offset, 1)), in: frame)]
-        }
-    }
-
-    @MemberwiseInit(.public) public struct Flicker: ColorEffect {
-        public var stops: Float = 0.04
-        public var rate: Double = 12
-        public var seed: UInt32 = 0
-
-        public var drivers: EffectDriver { rate > 0 && stops > 0 ? .clock : [] }
-        public var withoutFlashes: Self { with { lamp in lamp.stops = 0 } }
-
-        public func drawing(in frame: EffectFrame) -> ColorDrawing {
-            let turn = frame.context.time * max(0, rate)
-            let sway = [1.0, 0.618, 2.414].enumerated().reduce(0) { sum, wave in sum + sin(turn * wave.element + Double(seed &+ UInt32(wave.offset))) } / 3
-            let gain = exp2(max(0, stops) * Float(sway))
-            return stops > 0 ? ColorDrawing(Affine_parameters.function, in: .linear, steps: [.init(Affine_parameters(simd_float3x3(diagonal: SIMD3(repeating: gain))))]) : .unchanged
-        }
     }
 
     // --- [SIGNALS]
@@ -508,13 +372,9 @@ extension EffectContext {
     }
 }
 
-extension SurfaceEffect where Self == MediaEffect.Grain { public static var grain: Self { Self() } }
-extension SurfaceEffect where Self == MediaEffect.Damage { public static var damage: Self { Self() } }
 extension SurfaceEffect where Self == MediaEffect.CRTRaster { public static var crtRaster: Self { Self() } }
 extension SurfaceEffect where Self == MediaEffect.VHSStatic { public static var vhsStatic: Self { Self() } }
 extension SurfaceEffect where Self == MediaEffect.BlockGlitch { public static var blockGlitch: Self { Self() } }
-extension SurfaceEffect where Self == MediaEffect.GateWeave { public static var gateWeave: Self { Self() } }
-extension SurfaceEffect where Self == MediaEffect.Flicker { public static var flicker: Self { Self() } }
 extension SurfaceEffect where Self == MediaEffect.Dither { public static var dither: Self { Self() } }
 extension SurfaceEffect where Self == MediaEffect.Mosaic { public static var mosaic: Self { Self() } }
 extension SurfaceEffect where Self == MediaEffect.ASCIIMosaic { public static var asciiMosaic: Self { Self() } }

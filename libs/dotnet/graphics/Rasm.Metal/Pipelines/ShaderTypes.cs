@@ -54,7 +54,10 @@ public static partial class ShaderTypes {
             instant: film_stock_code.instant, colorPaper: film_stock_code.color_paper, silverPaper: film_stock_code.silver_paper, scanner: film_stock_code.scanner);
 
     internal static film_mark_code Code(this FilmMarkShape item)
-        => item.Map(stroke: film_mark_code.stroke, particle: film_mark_code.particle, fiber: film_mark_code.fiber, mold: film_mark_code.mold, water: film_mark_code.water);
+        => item.Map(stroke: film_mark_code.stroke, particle: film_mark_code.particle, fiber: film_mark_code.fiber, mold: film_mark_code.mold, water: film_mark_code.water,
+            path: film_mark_code.path);
+
+    internal static film_place_code Code(this FilmPlace item) => item.Map(strip: film_place_code.strip, gate: film_place_code.gate);
 
     internal static Channel_source_code Code(this ChannelSource item) => (Channel_source_code)item.Key;
 
@@ -255,8 +258,6 @@ public static partial class ShaderTypes {
     [MapProperty(nameof(Finishing.Antialiasing.Search), nameof(Antialias.search), Use = nameof(UnsignedCount))]
     internal static partial Antialias Parameters(this Finishing.Antialiasing source, uint encoded);
 
-    internal static partial Light_leak Parameters(this LightLeak source, Vector3 color, float angle, float time, float exposure);
-
     internal static partial Tone_curve_segmented_parameters Parameters(this ToneCurveShape.Segmented source, Tone_curve_parameters tone_curve);
 
     internal static partial Bright_pass_parameters Parameters(this PositionalOperation.BrightPass source);
@@ -369,14 +370,6 @@ public static partial class ShaderTypes {
     private static float Radians(Angle value) => (float)value.Radians;
 
     // --- [FILM]
-
-    internal static partial Film_marks Parameters(this FilmMarks source, film_place_code place, Vector2 position, uint frame, metal_seed_parameters seed);
-
-    internal static partial Film_damage Parameters(
-        this FilmWear source, Film_format format, metal_grid_origin origin, Vector2 frame, float pitch, uint index, metal_seed_parameters seed, uint populations);
-
-    internal static partial Film_gate Parameters(
-        this FilmGate source, Film_format format, metal_grid_origin origin, Vector2 frame, Vector2 weave, float phase, uint index, metal_seed_parameters seed);
 
     internal static metal_working_gamut Parameters(this Gamut gamut)
         => new() { to_xyz = gamut.ToXyz.Packed(), from_xyz = Matrix4x4.Invert(gamut.ToXyz, out Matrix4x4 back) ? back.Packed() : default };

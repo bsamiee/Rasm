@@ -204,8 +204,6 @@ public closed record ProceduralField {
 
     public sealed record FilmTable(FilmProcess Process, Gamut Working) : ProceduralField;
 
-    public sealed record FlickerStops(float Depth, float Position, Octaves Flutter, HashSeed Seed) : ProceduralField;
-
     public sealed record ScatterSites(uint Seed, Relaxation Relaxation) : ProceduralField;
 
     public sealed record PopulationLayer(

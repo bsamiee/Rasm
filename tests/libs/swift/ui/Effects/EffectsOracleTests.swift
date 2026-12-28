@@ -76,7 +76,7 @@ struct EffectsOracleTests {
         expectNoDifference(FieldSimulation.Wave(speed: speed).pace(over: 540, deltaTime: deltaTime).steps, steps)
     }
 
-    @Test(arguments: [Lightning(), MediaEffect.BlockGlitch(), MediaEffect.Flicker(), Lightning().limited(mix: 0.5)] as [any InlineSurfaceEffect]) func nothingFlashesForAPersonWhoAskedForNoFlashes(
+    @Test(arguments: [Lightning(), MediaEffect.BlockGlitch(), Lightning().limited(mix: 0.5)] as [any InlineSurfaceEffect]) func nothingFlashesForAPersonWhoAskedForNoFlashes(
         _ source: any InlineSurfaceEffect
     ) throws {
         let effect = EffectChain.buildExpression(source)

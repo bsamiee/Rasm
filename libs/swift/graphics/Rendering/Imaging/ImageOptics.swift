@@ -298,18 +298,6 @@ extension Ray_march: ImageKernel {
 
 // --- [LEAKS]
 
-extension Light_leak: ImageKernel {
-    public static let function = "light_leak"
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) {
-        let limit = Int(leak_opening_limit)
-        try RenderingError.require(Int(openings) <= limit, .capacity(Int(openings), limit: limit))
-        try RenderingError.require([exposure, peak, transmission, angle, place, scatter, width, distance, reach, variation, drift, time].allSatisfy(\.isFinite), .parameters)
-    }
-
-    public func passes(over picture: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, matching: [picture])] }
-}
-
 // --- [POINT_SPREADS] -------------------------------------------------------------------
 
 extension Eye_spread: ImageKernel {

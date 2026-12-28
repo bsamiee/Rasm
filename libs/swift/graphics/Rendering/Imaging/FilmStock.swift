@@ -49,9 +49,3 @@ public struct FilmStock: Equatable, Sendable {
         try RenderingError.require(table.pixelFormat == .rgba32Float && table.width == extent.width && table.height == extent.height, .pixelFormat(.rgba32Float))
     }
 }
-
-// --- [LAMP]
-
-extension Flicker_stops {
-    public func drawn(into texel: any MTLTexture) -> Pass { ImageGPU.kernel("flicker_stops", into: texel, reading: [], buffers: [.bytes(withUnsafeBytes(of: self) { unsafe Array($0) })]) }
-}

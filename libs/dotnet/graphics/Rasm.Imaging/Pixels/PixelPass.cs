@@ -143,7 +143,6 @@ public closed class PixelPass {
             Positional pass => pass.Operation switch {
                 PositionalOperation.Difference or PositionalOperation.Contours or PositionalOperation.Isolation or PositionalOperation.Pull
                     or PositionalOperation.PhotonNoise or PositionalOperation.PictureGrain or PositionalOperation.BrightPass
-                    or PositionalOperation.PictureDamage or PositionalOperation.FlickerGain
                     or PositionalOperation.ChromaKey or PositionalOperation.ThresholdMatte or PositionalOperation.ColorFill or PositionalOperation.Premultiply
                     => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
                 PositionalOperation.Matte or PositionalOperation.EdgeSource or PositionalOperation.WorldPosition or PositionalOperation.BokehDepth
@@ -158,7 +157,7 @@ public closed class PixelPass {
             Generated { Field: ProceduralField.Slice slice } => slice.Table.Content,
             Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Effects.Printing and not Effects.Printing.Sheet)
                 or ProceduralField.Normals or ProceduralField.Surface or ProceduralField.NoiseMask
-                or ProceduralField.FilmTable or ProceduralField.FlickerStops or Effects.Finishing.EncodeGain or Effects.Reprojection.Flow or Effects.Reprojection.Velocity ? s_values : s_colors,
+                or ProceduralField.FilmTable or Effects.Finishing.EncodeGain or Effects.Reprojection.Flow or Effects.Reprojection.Velocity ? s_values : s_colors,
             Placed => s_values,
             Filtered { Filter: ImageFilter.Film film } => new PixelContent.Colors(AlphaConvention.Associated, Some(film.Output)),
             InputPass pass when pass is Filtered or Warped or Convolved or Upscaled => pass.Input.Content.WithAlpha(AlphaConvention.Associated),

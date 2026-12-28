@@ -3,7 +3,6 @@
 #include "callable.h"
 #include "graphics/effects/imaging/filters.h"
 #include "graphics/effects/imaging/tones.h"
-#include "graphics/imaging/film/light_leaks.h"
 #include "graphics/imaging/filters/guided.h"
 #include "graphics/imaging/filters/local_tone.h"
 #include "graphics/imaging/painting/hatching.h"
@@ -19,20 +18,6 @@ namespace finishing {
 static inline auto mapped(const Site at) {
     return [=](const float2 point) { return float4(at.image.sample(finishing_uv, (point - at.bounds.xy) / at.extent())); };
 }
-
-struct Leak_view {
-    Light_leak record;
-
-    auto operator()(const Site at) const -> float4 {
-        const auto exposed = [&] {
-            const float2 extent = at.extent();
-            const float4 source = at.linear(at.color);
-            const Light_leak leak = with<&Light_leak::color>(record, metal::packed_float3(at.linear(at.colors[0]).rgb));
-            return at.shown(float4(source.rgb + source.a * leak(at.uv(), extent.x / extent.y), source.a));
-        };
-        return record.exposure > 0.0F && record.openings > 0U ? exposed() : at.color;
-    }
-};
 
 struct Guided_view {
     Nearby_guided record;
@@ -79,7 +64,6 @@ struct Engraving_view {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 INSTANTIATE_NAMED_VIEW("effect_gain_decode_view", Gain_decode);
-INSTANTIATE_NAMED_VIEW("light_leak", finishing::Leak_view);
 INSTANTIATE_NAMED_VIEW("effect_deband_view", Deband);
 INSTANTIATE_NAMED_VIEW("effect_antialias_view", Antialias);
 INSTANTIATE_NAMED_VIEW("nearby_guided", finishing::Guided_view);

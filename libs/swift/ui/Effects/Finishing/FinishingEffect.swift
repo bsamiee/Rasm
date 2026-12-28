@@ -14,7 +14,6 @@ internal import simd
 
 internal enum FinishingFunction: String, EffectFunction {
     case gainMap = "effect_gain_decode"
-    case lightLeak = "light_leak"
     case deband = "effect_deband"
     case antialias = "effect_antialias"
     case engraving
@@ -24,13 +23,13 @@ internal enum FinishingFunction: String, EffectFunction {
     var textureName: String? {
         switch self {
         case .gainMap, .deband, .antialias: rawValue
-        case .lightLeak, .engraving: nil
+        case .engraving: nil
         }
     }
 
     var usage: Shader.UsageType {
         switch self {
-        case .gainMap, .lightLeak, .engraving: .colorEffect
+        case .gainMap, .engraving: .colorEffect
         case .deband, .antialias: .layerEffect
         }
     }
@@ -101,49 +100,6 @@ public enum FinishingEffect: Sendable {
             switch fault {
             case let fault?: throw fault
             case nil: ()
-            }
-        }
-    }
-
-    @MemberwiseInit(.public) public struct LightLeak: DrawnEffect {
-        public var color: Color
-        public var angle: Angle = .zero
-        public var strength: Float = 1
-        public var seed: UInt32 = 0
-        public var cutProgress: Float? = nil
-        public var peak: Float = 2
-        public var transmission: Float = 0.29
-        public var place: Float = 0
-        public var scatter: Float = 1
-        public var width: Float = 0.35
-        public var distance: Float = 0.05
-        public var reach: Float = 0.3
-        public var variation: Float = 0.6
-        public var drift: Float = 0.2
-        public var rate: Double = 1
-        public var openings: UInt8 = 3
-
-        public var drivers: EffectDriver { rate > 0 && drift > 0 && strength > 0 && openings > 0 ? .clock : [] }
-        public var authoredColors: Set<Color> { [color] }
-
-        private func record(in context: EffectContext, color light: SIMD3<Float>) -> Light_leak {
-            let envelope = cutProgress.map { progress in sin(.pi * min(max(progress, 0), 1)) } ?? 1
-            let turn = (context.time * max(rate, 0)).truncatingRemainder(dividingBy: 2 * .pi)
-            return Light_leak(
-                color: .init(light), exposure: strength.held(from: 0, or: 0) * Float(envelope).held(from: 0, or: 1), peak: peak.held(from: 0, or: 2),
-                transmission: min(transmission.held(from: 0, or: 0.29), 1), angle: angle.turned, place: place.held(from: -4, or: 0), scatter: scatter.held(from: 0, or: 1),
-                width: width.held(from: 0, or: 0.35), distance: distance.held(from: 0.0001, or: 0.05), reach: reach.held(from: 0.0001, or: 0.3), variation: min(variation.held(from: 0, or: 0.6), 1),
-                drift: drift.held(from: 0, or: 0.2), time: Float(turn), seed: seed, openings: UInt32(openings))
-        }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw { EffectDraw(FinishingFunction.lightLeak, record(in: frame.context, color: .zero), colors: [frame.context.resolveRGBA(color)]) }
-
-        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            let source = try textures.content()
-            let light = EffectContext.convertLinearDisplayP3(frame.context.resolveRGBA(color), to: frame.context.destination.stored(in: source.pixelFormat).linear)
-            let record = record(in: frame.context, color: SIMD3(light.x, light.y, light.z) * light.w)
-            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) { input, output, _ in
-                [Pass("light_leak", bindings: Pass.bindings([output, input], buffers: [.value(record)]), library: .rendering)]
             }
         }
     }
@@ -265,4 +221,3 @@ extension Float { fileprivate func held(from least: Float, or fallback: Float) -
 
 extension SurfaceEffect where Self == FinishingEffect.Deband { public static var deband: Self { Self() } }
 extension SurfaceEffect where Self == FinishingEffect.EdgeAntialias { public static var edgeAntialias: Self { Self() } }
-extension SurfaceEffect where Self == FinishingEffect.LightLeak { public static func lightLeak(_ color: Color) -> Self { Self(color: color) } }

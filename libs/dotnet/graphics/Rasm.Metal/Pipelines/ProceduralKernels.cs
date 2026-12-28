@@ -76,9 +76,6 @@ internal static class ProceduralKernels {
             }).Called("star_instrument_spread", (long)pupil.Samples * pupil.Samples * (4L + pupil.Vanes + pupil.Edges))),
             ProceduralField.InstrumentReach reach => new Work.Kernel(Parameters.NoArguments.Called("star_instrument_reach", generated.Extent.Width), [reach.Instrument]),
             ProceduralField.FilmTable film => Films.Table(film),
-            ProceduralField.FlickerStops lamp => Dispatch(new Flicker_stops {
-                depth = lamp.Depth, position = lamp.Position, octaves = lamp.Flutter.Parameters(), seed = lamp.Seed.Parameters(),
-            }, [], taps: 2L * lamp.Flutter.Parameters().Folds),
             ProceduralField.ScatterSites sites => Work.Draw((sites, generated.Extent), new TensorImage(generated.Extent), Populations.Relaxed),
             ProceduralField.PopulationLayer population =>
                 from visits in Populations.Visits(population)

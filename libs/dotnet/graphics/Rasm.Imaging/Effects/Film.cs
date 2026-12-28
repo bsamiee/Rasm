@@ -5,6 +5,7 @@ using System.Numerics;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Shading;
 using Rasm.Imaging.Tone;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
@@ -111,11 +112,9 @@ public sealed record SensorNoise(
 }
 
 public sealed record FilmFlicker(
-    [property: Description("Exposure swing in stops")] float Depth = 0.03f,
-    [property: Description("Flicker changes per second")] float Rate = 12f,
+    [property: Description("Deviation of the exposure from frame to frame in stops")] float Depth = 0.03f,
+    [property: Description("Changes of the light each second")] float Rate = 12f,
     int Seed = 0) : IEffect<FilmFlicker>, IDomains<FilmFlicker> {
-    private static readonly PixelExtent s_lamp = PixelExtent.Validated(1, 1).ThrowIfFail();
-
     public static Seq<DomainRule<FilmFlicker>> Domains { get; } = [
         DomainRule.Of(static (FilmFlicker state) => state.Depth, static _ => Scale.Free with { Usual = Some((0d, 0.5d)) }),
     ];
@@ -124,15 +123,15 @@ public sealed record FilmFlicker(
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    public Octaves Flutter { get; init; } = NoiseBasis.Perlin.Default.Noise.Octaves;
+    [Description("Frames each second, through each of which the light holds")][Range(1d, 1000d)] public float Frames { get; init; } = FilmFrame.Cinema35.Rate;
 
     public bool Idle => Depth is 0f;
 
     public EffectNeeds Needs => Clock.Needs;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => Some<EffectResult>(new PixelPass.Positional(input, new PositionalOperation.FlickerGain(new PixelPass.Generated(
-            s_lamp, new ProceduralField.FlickerStops(Depth, (float)(Clock.At(context).Held.TotalSeconds * Rate), Flutter, HashSeed.Of<FilmFlicker>(Seed))))));
+        => Some<EffectResult>(input.Exposed(Depth * ShadingTypes.drift_at(
+            HashSeed.Of<FilmFlicker>(Seed).Field, int.CreateSaturating(double.Floor(Clock.At(context).Held.TotalSeconds * Frames)), Frames, Rate)));
 }
 
 public sealed record FilmDamage(FilmWear Wear, FilmStock Stock, FilmFrame Frame) : IEffect<FilmDamage> {

@@ -103,11 +103,7 @@ public closed record PositionalOperation {
         public Option<PixelPass> Scan { get; init; }
         public Point Origin { get; init; }
     }
-    public sealed record PictureDamage(FilmStock Stock, FilmWear Wear, FilmFrame Frame, PixelExtent Extent) : PositionalOperation {
-        public Point Origin { get; init; }
-    }
     public sealed record BrightPass(float Threshold, float Knee) : PositionalOperation;
-    public sealed record FlickerGain(PixelPass Stops) : PositionalOperation;
     public sealed record Channels(PixelPass Source, ChannelSource Red, ChannelSource Green, ChannelSource Blue, ChannelSource Alpha) : PositionalOperation;
     public sealed record Opaque : PositionalOperation;
     public sealed record Unpremultiply : PositionalOperation;

@@ -12,7 +12,6 @@ namespace Rasm.Metal.Pipelines;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class EffectKernels {
-    private static readonly PixelPass s_black = PixelPass.Table([Vector4.UnitW]).ThrowIfFail();
     private static readonly PixelPass s_white = PixelPass.Table([Vector4.One]).ThrowIfFail();
 
     // --- [DRAFTING]
@@ -165,8 +164,6 @@ internal static class EffectKernels {
             Finishing.Antialiasing edges => Antialiased(edges.Parameters(edges.Encoded.Flag), edges, extent),
             Finishing.EncodeGain encode => Dispatch(Gains(encode.Map, encode.Gamut.Luminance), [encode.Standard, encode.Alternate], taps: 2),
             Finishing.DecodeGain decode => Dispatch(Gains(decode.Map).Parameters(decode.Weight, decode.Map.Channels.Map(rgb: 3u, luminance: 1u)), [decode.Standard, decode.Gain], taps: 2),
-            Finishing.Leak leak => Dispatch(leak.Settings.Parameters(leak.Color, (float)double.Ieee754Remainder(leak.Settings.Angle.Radians, double.Tau), leak.Time, leak.Exposure),
-                [s_black], taps: leak.Settings.Openings),
         };
 
     private static Work.Kernel Antialiased(Antialias record, Finishing.Antialiasing edges, PixelExtent extent)

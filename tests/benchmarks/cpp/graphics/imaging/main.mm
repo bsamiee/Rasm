@@ -16,6 +16,7 @@ auto bench::register_benchmarks() -> void {
             std::array{
                 imaging::register_optics,
                 imaging::register_camera,
+                imaging::register_film,
                 imaging::register_focus,
                 imaging::register_warping,
                 imaging::register_painting,

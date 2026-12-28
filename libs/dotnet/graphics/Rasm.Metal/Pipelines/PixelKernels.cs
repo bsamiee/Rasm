@@ -100,8 +100,6 @@ internal static class PixelKernels {
                     })).Called(noise, taps: 1L + noise.Hot.Cells),
             PositionalOperation.PictureGrain grain => Films.Grained(grain).Called(grain),
             PositionalOperation.BrightPass bright => Parameters.Of(bright.Parameters()).Called(bright),
-            PositionalOperation.PictureDamage damage => Films.Worn(damage.Wear).Map(units => Films.Damaged(damage).Called(damage, taps: units)),
-            PositionalOperation.FlickerGain flicker => Parameters.Of(bind => new Flicker_gain { stops = bind(flicker.Stops) }).Called(flicker),
             PositionalOperation.Channels channels => Parameters.Of(bind => new Channels_parameters {
                 source = bind(channels.Source), red = channels.Red.Code(), green = channels.Green.Code(), blue = channels.Blue.Code(), alpha = channels.Alpha.Code(),
             }).Called(channels),

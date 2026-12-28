@@ -163,16 +163,18 @@ public sealed record FilmProcess([property: Description("Stock in the camera")] 
 public sealed record FilmFrame(
     [property: Description("Width of the picture on the film")][property: Range(1e-3d, 0.3d)] UnitsNet.Length Width,
     [property: Description("Travel of the film from frame to frame")][property: Range(1e-3d, 0.3d)] UnitsNet.Length Pitch) {
-    public static FilmFrame Still35 { get; } = new(FromMillimeters(36), FromMillimeters(38));
+    public static FilmFrame Still35 { get; } = new(FromMillimeters(36), FromMillimeters(38)) { Travel = Angle.FromDegrees(90) };
     public static FilmFrame Cinema35 { get; } = new(FromMillimeters(24.89), FromMillimeters(19));
     public static FilmFrame Super16 { get; } = new(FromMillimeters(12.52), FromMillimeters(7.62));
-    public static FilmFrame Super8 { get; } = new(FromMillimeters(5.79), FromMillimeters(4.23)) { Rate = 18f };
+    public static FilmFrame Super8 { get; } = new(FromMillimeters(5.79), FromMillimeters(4.234)) { Rate = 18f };
     public static FilmFrame Medium645 { get; } = new(FromMillimeters(56), FromMillimeters(45));
 
+    [Description("Direction in the picture in which the next frame lies, 0 below it and a quarter turn beside it")][Range(-double.Pi, double.Pi)] public Angle Travel { get; init; }
     [Description("Grain of the fast, medium and slow crystals of the camera film against a diffuse densitometer, about 1.3 for dyes and 1.6 for silver in a scan")]
     public Vector3 CameraGrain { get; init; } = Vector3.One;
     [Description("Grain of the fast, medium and slow crystals of the print")] public Vector3 PrintGrain { get; init; } = Vector3.One;
     [Description("Swing of the exposure from frame to frame in stops")][Range(0d, 4d)] public float Flicker { get; init; }
+    [Description("Light that reached the camera film past the lens")] public Seq<FilmLeak> Leaks { get; init; }
     [Description("Wear of the camera film, which prints light where it blocks light")] public Option<FilmWear> CameraWear { get; init; }
     [Description("Wear of the film in the projector")] public Option<FilmWear> PrintWear { get; init; }
     [Description("Gate the picture is shown through. Omit to hold it still and whole")] public Option<FilmGate> Gate { get; init; }
@@ -183,40 +185,102 @@ public sealed record FilmFrame(
 
     internal Seq<FilmWear> Wear => CameraWear.ToSeq() + PrintWear.ToSeq();
 
-    public FilmFrame At(NodaTime.Duration time) => this with { Index = int.CreateSaturating(Index + double.Floor(double.Max(time.TotalSeconds, 0d) * Rate)) };
+    public FilmFrame At(NodaTime.Duration time) => this with { Index = int.CreateSaturating(Index + double.Floor(double.Max(time.TotalSeconds, 0d) * Rate + 1d / 256d)) };
 
     internal FilmFrame InStage() => this with { CameraWear = CameraWear.Bind(static wear => wear.OnStrip()), PrintWear = PrintWear.Bind(static wear => wear.OnStrip()), Gate = None };
 
     internal Fin<FilmFrame> Admitted()
         => from frame in FilmLimits.Admitted(this)
            from grain in Fault.Unless(Vector3.GreaterThanOrEqualAll(Vector3.Min(CameraGrain, PrintGrain), Vector3.Zero), ImagingReason.Range, (CameraGrain, PrintGrain))
+           from count in Fault.Unless(Leaks.Count <= FilmLeak.Most, ImagingReason.Miscounted, Leaks.Count)
+           from leaks in Leaks.Traverse(static held => held.Admitted()).As()
            from wear in Wear.Traverse(static held => held.Admitted()).As()
            from gate in Gate.Traverse(static held => FilmLimits.Admitted(held)).As()
            select frame;
 
     internal PixelPass Shown(PixelPass picture, Seq<FilmWear> wear, FilmStock stock, PixelExtent extent, Point origin) {
-        return Marked(
-            Gate.Fold(Marked(picture, static held => held.OnStrip()), (held, gate) => new PixelPass.Filtered(held, new ImageFilter.FilmGate(gate, this, extent) { Origin = origin })),
-            static held => held.InGate());
-
-        PixelPass Marked(PixelPass under, Func<FilmWear, Option<FilmWear>> chosen)
-            => wear.Choose(chosen).Fold(under, (held, marks) => new PixelPass.Positional(held, new PositionalOperation.PictureDamage(stock, marks, this, extent) { Origin = origin }));
+        PixelPass worn = wear.Choose(static held => held.OnStrip())
+            .Fold(picture, (under, held) => new PixelPass.Filtered(under, new ImageFilter.FilmDamage(stock, held, this, extent) { Origin = origin }));
+        Option<FilmWear> sitting = wear.Choose(static held => held.InGate()).Fold(Option<FilmWear>.None, static (held, next)
+            => Some(held.Map(first => first with { Marks = first.Marks + next.Marks, Events = first.Events + next.Events }).IfNone(next)));
+        return Gate.IsNone && sitting.IsNone ? worn
+            : new PixelPass.Filtered(worn, new ImageFilter.FilmGate(Gate.IfNone(FilmGate.Still), sitting.IfNone(new FilmWear([])), this, extent) { Origin = origin });
     }
 }
+
+public sealed record FilmSpan(
+    [property: Description("Frame it begins at")] int First = 0,
+    [property: Description("Frames it lasts, 0 to the end of the reel")][property: Range(0, int.MaxValue)] int Count = 0,
+    [property: Description("Frames over which it comes in, and over which it goes")][property: Range(0d, 1e5d)] float Fade = 0f);
+
+public sealed record FilmSlip(
+    [property: Description("Frame at which the film slips")] int Frame,
+    [property: Description("Frames it slips by")][property: Range(-100d, 100d)] float Distance,
+    [property: Description("Frames over which the picture comes back, 0 where nobody frames it again")][property: Range(0d, 1e5d)] float Settling = 0f);
 
 public sealed record FilmGate(
     [property: Description("Deviation of the picture across the film")][property: Range(0d, 1e-3d)] UnitsNet.Length Across,
     [property: Description("Deviation of the picture along the film")][property: Range(0d, 1e-3d)] UnitsNet.Length Along) {
-    public static FilmGate Default { get; } = new(FromMicrometers(6), FromMicrometers(6));
+    public static FilmGate Default { get; } = new(FromMicrometers(6), FromMicrometers(6)) {
+        Opening = 0.97f, Corner = FromMillimeters(0.4), Edge = FromMicrometers(25), Jump = FromMicrometers(4), Breathing = FromMicrometers(20),
+    };
+    public static FilmGate Still { get; } = new(default, default);
 
-    [Description("Share of the picture the opening shows")][Range(0.5d, 1d)] public float Opening { get; init; } = 1f;
+    [Description("Size of the opening against the picture. Past 1 the line between frames shows")][Range(0d, 2d)] public float Opening { get; init; } = 1f;
     [Description("Radius of the corners of the opening")][Range(0d, 1e-2d)] public UnitsNet.Length Corner { get; init; }
-    [Description("Blur of the edge of the opening")][Range(0d, 1e-3d)] public UnitsNet.Length Edge { get; init; } = FromMicrometers(25);
-    [Description("Changes of the picture's place per second")][Range(0d, 60d)] public float Rate { get; init; } = 3f;
-    [Description("Deviation of the step from frame to frame")][Range(0d, 5e-3d)] public UnitsNet.Length Jump { get; init; } = FromMicrometers(4);
-    [Description("Deviation of the film out of the plane in focus")][Range(0d, 1e-3d)] public UnitsNet.Length Breathing { get; init; } = FromMicrometers(20);
-    [Description("Blur for each unit out of focus, the reciprocal of the f-number")][Range(0d, 1d)] public float Defocus { get; init; } = 0.25f;
+    [Description("Blur of the edge of the opening")][Range(0d, 1e-3d)] public UnitsNet.Length Edge { get; init; }
+    [Description("Place of the picture across the film, as it is framed")][Range(-0.1d, 0.1d)] public UnitsNet.Length ShiftAcross { get; init; }
+    [Description("Place of the picture along the film, as it is framed")][Range(-0.1d, 0.1d)] public UnitsNet.Length ShiftAlong { get; init; }
+    [Description("Changes of the picture's place and focus per second")][Range(0d, 1000d)] public float Rate { get; init; } = 3f;
+    [Description("Deviation of the step from frame to frame")][Range(0d, 5e-3d)] public UnitsNet.Length Jump { get; init; }
+    [Description("Loop the projector lost")] public Option<FilmSlip> Slip { get; init; }
+    [Description("Deviation of the film out of the plane in focus")][Range(0d, 1e-3d)] public UnitsNet.Length Breathing { get; init; }
+    [Description("Blur for each unit out of focus, the reciprocal of the f-number")][Range(0d, 1d)] public float Defocus { get; init; } = 0.3f;
     [Range(1e-3d, 1d)] public UnitsNet.Length FocalLength { get; init; } = FromMillimeters(50);
+    [Description("Travel of a shadow across the picture for each unit of height, the slant of the lamp")] public Vector2 Lamp { get; init; } = new(0.6f, 0.4f);
+    [Description("Deviation of the lamp's light from frame to frame in stops")][Range(0d, 8d)] public float Flicker { get; init; }
+    [Description("Changes of that light each second")][Range(0d, 1000d)] public float Flutter { get; init; } = 12f;
+}
+
+// --- [LEAKS]
+
+public sealed record FilmLeak {
+    internal const int Most = 16;
+
+    public static FilmLeak CameraBack { get; } = new();
+    public static FilmLeak EdgeFog { get; } = new() {
+        Place = FilmPlace.Strip, Span = new(Count: 72, Fade: 24f), Exposure = 12f, Transmission = 0.4f, Scatter = FromMillimeters(90), Width = FromMillimeters(30), Distance = FromMillimeters(2.5),
+        Reach = FromMillimeters(3.8), Variation = 0.8f, Interval = 9f, Openings = 5,
+    };
+    public static FilmLeak RollEnd { get; } = new() {
+        Place = FilmPlace.Strip, Exposure = 400f, Back = false, Transmission = 0.55f, Angle = Angle.FromDegrees(90), Scatter = default, Width = FromMeters(1), Distance = FromMillimeters(4),
+        Reach = FromMillimeters(11), Variation = 0f, Openings = 1,
+    };
+
+    [Description("Whether the gaps stay with the camera, or the strip took the light before it ran")] public FilmPlace Place { get; init; } = FilmPlace.Gate;
+    [Description("Frames the light falls on")] public FilmSpan Span { get; init; } = new();
+    [Description("Color of the light outside, linear")] public Vector3 Color { get; init; } = new(1f, 0.95f, 0.86f);
+    [Description("Exposure right at a gap, 1 for the metered middle gray")][Range(0d, 65504d)] public float Exposure { get; init; } = 24f;
+    [Description("Light through the base, which red takes first, in place of light on the emulsion")] public bool Back { get; init; } = true;
+    [Description("Share of the light each layer passes to the next")][Range(0d, 1d)] public float Transmission { get; init; } = 0.29f;
+    [Description("Side the gaps lie on, 0 for the left one. On the strip a quarter turn is the end of a roll")][Range(-double.Tau, double.Tau)] public Angle Angle { get; init; }
+    [Description("Middle of the gaps along that side, from the middle of the frame")][Range(-1d, 1d)] public UnitsNet.Length Along { get; init; }
+    [Description("Length over which the gaps lie")][Range(0d, 10d)] public UnitsNet.Length Scatter { get; init; } = FromMillimeters(18);
+    [Description("Length of the widest gap")][Range(0d, 1d)] public UnitsNet.Length Width { get; init; } = FromMillimeters(6.5);
+    [Description("Way from a gap to the edge of the frame, which softens the ends of its light")][Range(1e-6d, 1d)] public UnitsNet.Length Distance { get; init; } = FromMillimeters(0.9);
+    [Description("Distance over which the film takes all but 1/e of the light")][Range(1e-6d, 10d)] public UnitsNet.Length Reach { get; init; } = FromMillimeters(5.6);
+    [Description("Share by which gaps differ in length and light")][Range(0d, 1d)] public float Variation { get; init; } = 0.6f;
+    [Description("Deviation of a gap's place as the camera is handled")][Range(0d, 1d)] public UnitsNet.Length Drift { get; init; } = FromMillimeters(2.6);
+    [Description("Changes of that place and of the light each second")][Range(0d, 1000d)] public float Pace { get; init; } = 1f;
+    [Description("Deviation of the light from frame to frame in stops")][Range(0d, 8d)] public float Flicker { get; init; } = 0.4f;
+    [Description("Frames in one turn of the roll, after which fog on the strip comes back. 0 for fog that falls once")][Range(0d, 1e5d)] public float Interval { get; init; }
+    [Description("Gaps")] public byte Openings { get; init; } = 3;
+    public int Seed { get; init; }
+
+    internal Fin<FilmLeak> Admitted()
+        => from leak in FilmLimits.Admitted(this)
+           from color in Fault.Unless(Vector3.GreaterThanOrEqualAll(Color, Vector3.Zero), ImagingReason.Range, Color)
+           select leak;
 }
 
 // --- [WEAR]
@@ -228,89 +292,107 @@ public sealed partial class FilmMarkShape {
     public static readonly FilmMarkShape Fiber = new(nameof(Fiber));
     public static readonly FilmMarkShape Mold = new(nameof(Mold));
     public static readonly FilmMarkShape Water = new(nameof(Water));
+    public static readonly FilmMarkShape Path = new(nameof(Path));
 }
 
-public closed record FilmPlace {
-    [Description("Scattered over the film and carried by it")] public sealed record Strip : FilmPlace;
-    [Description("Scattered in the gate, still while the film passes")] public sealed record Gate : FilmPlace;
-    [Description("One mark on one frame, placed from the middle across and along the film")]
-    public sealed record Single([property: Range(0, int.MaxValue)] int Frame = 0, UnitsNet.Length Across = default, UnitsNet.Length Along = default) : FilmPlace;
+[SmartEnum<string>]
+public sealed partial class FilmPlace {
+    [Display(Name = "On the film", Description = "Travels with the film")] public static readonly FilmPlace Strip = new(nameof(Strip));
+    [Display(Name = "In the gate", Description = "Stays in place as the film passes")] public static readonly FilmPlace Gate = new(nameof(Gate));
 }
+
+public sealed record FilmPoint(
+    [property: Description("Place across the film in shares of the size of the path")] float Across,
+    [property: Description("Place along the film in the same shares")] float Along,
+    [property: Description("Width against the one the marks state")][property: Range(0d, 100d)] float Width = 1f,
+    [property: Description("Depth and density against theirs")][property: Range(0d, 1d)] float Pressure = 1f);
+
+public sealed record FilmEvent(
+    FilmSpan Span,
+    [property: Description("Marks gained over these frames as a share of the usual number, -1 for none left")][property: Range(-1d, 100d)] float Lift);
 
 public sealed record FilmMarks(
     FilmMarkShape Shape,
-    [property: Description("Marks on a square centimeter of film")][property: Range(0d, 1e4d)] float Density,
-    [property: Description("Median length or diameter")][property: Range(1e-6d, 10d)] UnitsNet.Length Size) {
+    [property: Description("Marks on a square centimeter of film, on average. 0 sets one mark by hand")][property: Range(0d, 1e4d)] float Density,
+    [property: Description("Median length or diameter, 0 for a stroke that runs through every frame of its span")][property: Range(0d, 10d)] UnitsNet.Length Size) {
     [Description("Width of a stroke, a fiber, a hypha or the rim of a stain")][Range(5e-7d, 5e-2d)] public UnitsNet.Length Width { get; init; } = FromMicrometers(10);
-    public FilmPlace Place { get; init; } = new FilmPlace.Strip();
+    [Description("Whether the marks travel with the film or sit in the gate")] public FilmPlace Place { get; init; } = FilmPlace.Strip;
+    [Description("Frames the marks are there. One set by hand on the film lies on the first of them")] public FilmSpan Span { get; init; } = new();
     [Description("Deviation of the logarithm of size")][Range(0d, 1.5d)] public float SizeSpread { get; init; } = 0.6f;
-    [Description("Share of the film between bursts of marks, 0 spreads them evenly")][Range(0d, 1d)] public float Gathering { get; init; }
+    [Description("Share of the film left clear between bursts of marks, 0 spreads them evenly")][Range(0d, 0.95d)] public float Gathering { get; init; }
     [Range(1e-4d, 10d)] public UnitsNet.Length Burst { get; init; } = FromMillimeters(9);
     [Description("Direction against the travel of the film")][Range(-double.Pi, double.Pi)] public Angle Angle { get; init; }
     [Range(0d, double.Pi)] public Angle AngleSpread { get; init; } = Angle.FromDegrees(180);
     [Description("Turn from one end to the other")][Range(0d, 12d)] public Angle Curl { get; init; }
+    [Description("Deviation of the place: along a stroke, from copy to copy, and from frame to frame in the gate")][Range(0d, 0.1d)] public UnitsNet.Length Wander { get; init; }
+    [Description("Changes of place and strength each second as the film runs")][Range(0d, 1e5d)] public float Pace { get; init; }
+    [Description("Share of the strength that differs from mark to mark and comes and goes at that pace")][Range(0d, 1d)] public float Variation { get; init; }
     [Description("Depth cut from the surface into the emulsion")][Range(0d, 1e-2d)] public UnitsNet.Length Depth { get; init; }
-    [Description("Share of the depth that varies")][Range(0d, 1d)] public float DepthSpread { get; init; }
-    [Description("Density of the matter of the mark")][Range(0d, 6d)] public float Opacity { get; init; }
-    [Description("Distance of the mark from the plane in focus")][Range(0d, 2e-3d)] public UnitsNet.Length Height { get; init; }
-    [Description("Density of the shadow the mark casts, against its own")][Range(0d, 1d)] public float Shadow { get; init; }
+    [Description("Density of the matter of the mark, or of the walls of a scratch where they turn light away")][Range(0d, 6d)] public float Opacity { get; init; }
+    [Description("Loss of that density as a mark grows")][Range(0d, 2d)] public float Thinning { get; init; }
+    [Description("Mean distance of the mark from the plane in focus")][Range(0d, 2e-3d)] public UnitsNet.Length Height { get; init; }
+    [Description("Density of the shadow the mark casts against its own, or of the line along the edges of a stroke")][Range(0d, 6d)] public float Shadow { get; init; }
+    [Description("Share of its density the middle of a fiber lacks, which leaves its outline dark")][Range(0d, 1d)] public float Clearness { get; init; }
     [Description("Share of a stroke's length over which its ends narrow")][Range(0d, 1d)] public float Taper { get; init; }
-    [Description("Wander of an edge against its size")][Range(0d, 1d)] public float Roughness { get; init; }
+    [Description("Deviation of an outline as a share of its size")][Range(0d, 1d)] public float Roughness { get; init; }
+    [Description("Place of a mark set by hand, from the middle of the film")][Range(-0.1d, 0.1d)] public UnitsNet.Length Across { get; init; }
+    [Description("Its place along the film in frames from the middle of the first, -0.5 for the line before it")][Range(-0.5d, 0.5d)] public float Along { get; init; }
+    [Description("Frames from one copy of it to the next, 0 for a single mark")][Range(0d, 1e5d)] public float Interval { get; init; }
+    [Description("Points of a path a maker drew")] public Seq<FilmPoint> Points { get; init; }
     public int Seed { get; init; }
 
-    internal double Crowd {
-        get {
-            const double Largest = 2.5d;
-            double turned = Shape == FilmMarkShape.Stroke ? double.Sin(double.Min(double.Abs(Angle.Radians) + Largest * AngleSpread.Radians + 0.5d * Curl.Radians, double.Pi / 2d)) : 1d;
-            double longest = Size.Centimeters * double.Exp(Largest * SizeSpread);
-            double around = 4d * Width.Centimeters;
-            return Density * (longest * turned + around) * (longest + around);
-        }
-    }
-
-    public static FilmMarks Dust { get; } = new(FilmMarkShape.Particle, 25f, FromMicrometers(14)) {
-        Roughness = 0.75f, SizeSpread = 0.9f, Gathering = 0.3f, Opacity = 1.6f, Height = FromMicrometers(14), Shadow = 0.25f,
+    public static FilmMarks Dust { get; } = new(FilmMarkShape.Particle, 15f, FromMicrometers(14)) {
+        Roughness = 0.23f, SizeSpread = 0.9f, Gathering = 0.3f, Opacity = 1.6f, Thinning = 0.4f, Height = FromMicrometers(14), Shadow = 0.25f,
     };
-    public static FilmMarks Lint { get; } = new(FilmMarkShape.Fiber, 0.5f, FromMicrometers(700)) {
-        Width = FromMicrometers(9), SizeSpread = 0.6f, Gathering = 0.2f, Curl = Angle.FromRadians(4.5), Opacity = 1.7f, Height = FromMicrometers(28), Shadow = 0.3f,
+    public static FilmMarks Lint { get; } = new(FilmMarkShape.Fiber, 0.35f, FromMicrometers(700)) {
+        Width = FromMicrometers(9), SizeSpread = 0.6f, Gathering = 0.2f, Curl = Angle.FromRadians(4.5), Opacity = 1.7f, Height = FromMicrometers(28), Shadow = 0.3f, Clearness = 0.5f,
     };
-    public static FilmMarks GateHair { get; } = new(FilmMarkShape.Fiber, 0.12f, FromMillimeters(3.2)) {
-        Place = new FilmPlace.Gate(), Width = FromMicrometers(34), SizeSpread = 0.5f, Curl = Angle.FromRadians(2.4), Opacity = 2.2f, Height = FromMicrometers(90), Shadow = 0.1f,
+    public static FilmMarks GateHair { get; } = new(FilmMarkShape.Fiber, 0f, FromMillimeters(3.2)) {
+        Place = FilmPlace.Gate, Width = FromMicrometers(34), SizeSpread = 0f, Angle = Angle.FromRadians(0.5), AngleSpread = default, Curl = Angle.FromRadians(2.4), Wander = FromMicrometers(6), Pace = 5f,
+        Variation = 0.1f, Opacity = 2.2f, Height = FromMicrometers(90), Shadow = 0.1f, Across = FromMillimeters(7.6), Along = 0.44f,
     };
-    public static FilmMarks Scratches { get; } = new(FilmMarkShape.Stroke, 0.25f, FromMillimeters(26)) {
+    public static FilmMarks GateDust { get; } = new(FilmMarkShape.Particle, 3f, FromMicrometers(40)) {
+        Place = FilmPlace.Gate, SizeSpread = 0.8f, Roughness = 0.23f, Opacity = 2f, Thinning = 0.4f, Height = FromMicrometers(90),
+    };
+    public static FilmMarks Scratches { get; } = new(FilmMarkShape.Stroke, 0.09f, FromMillimeters(26)) {
         Width = FromMicrometers(11), Taper = 0.2f, SizeSpread = 0.9f, Gathering = 0.6f, Burst = FromMillimeters(60), AngleSpread = Angle.FromRadians(0.012), Curl = Angle.FromRadians(0.02),
-        Depth = FromMicrometers(6), DepthSpread = 0.95f, Opacity = 0.2f,
+        Wander = FromMicrometers(4), Pace = 40f, Variation = 0.95f, Depth = FromMicrometers(6), Opacity = 0.9f,
     };
-    public static FilmMarks Abrasion { get; } = new(FilmMarkShape.Stroke, 14f, FromMillimeters(1.5)) {
+    public static FilmMarks RunningScratch { get; } = new(FilmMarkShape.Stroke, 0f, default) {
+        Span = new(Count: 40), Width = FromMicrometers(14), Taper = 0.05f, SizeSpread = 0f, AngleSpread = default, Wander = FromMicrometers(40), Pace = 3f, Variation = 0.5f, Depth = FromMicrometers(9),
+        Opacity = 0.9f, Across = FromMillimeters(2.4),
+    };
+    public static FilmMarks Abrasion { get; } = new(FilmMarkShape.Stroke, 3.7f, FromMillimeters(1.5)) {
         Width = FromMicrometers(7), Taper = 0.2f, SizeSpread = 0.7f, Gathering = 0.7f, Burst = FromMillimeters(5), Angle = Angle.FromRadians(0.25), AngleSpread = Angle.FromRadians(0.35),
-        Curl = Angle.FromRadians(0.25), Depth = FromMicrometers(3), DepthSpread = 1f, Opacity = 0.12f,
+        Curl = Angle.FromRadians(0.25), Wander = FromMicrometers(3), Pace = 260f, Variation = 1f, Depth = FromMicrometers(3), Opacity = 0.7f,
     };
-    public static FilmMarks Cinch { get; } = new(FilmMarkShape.Stroke, 60f, FromMillimeters(2.6)) {
+    public static FilmMarks Cinch { get; } = new(FilmMarkShape.Stroke, 6.3f, FromMillimeters(2.6)) {
         Width = FromMicrometers(9), Taper = 0.2f, SizeSpread = 0.45f, Gathering = 0.88f, Burst = FromMillimeters(7), Angle = Angle.FromRadians(0.05), AngleSpread = Angle.FromRadians(0.03),
-        Depth = FromMicrometers(4), DepthSpread = 0.9f, Opacity = 0.12f,
+        Wander = FromMicrometers(3), Pace = 200f, Variation = 0.9f, Depth = FromMicrometers(4), Opacity = 0.7f,
     };
-    public static FilmMarks Chips { get; } = new(FilmMarkShape.Particle, 1.2f, FromMicrometers(60)) {
-        Roughness = 0.75f, SizeSpread = 0.8f, Gathering = 0.5f, Burst = FromMillimeters(15), Depth = FromMicrometers(24), DepthSpread = 0.6f,
+    public static FilmMarks Chips { get; } = new(FilmMarkShape.Particle, 0.5f, FromMicrometers(60)) {
+        Roughness = 0.23f, SizeSpread = 0.8f, Gathering = 0.5f, Burst = FromMillimeters(15), Variation = 0.6f, Depth = FromMicrometers(24),
     };
-    public static FilmMarks Mold { get; } = new(FilmMarkShape.Mold, 0.35f, FromMillimeters(4.2)) {
-        Width = FromMicrometers(13), SizeSpread = 0.5f, Gathering = 0.5f, Burst = FromMillimeters(12), Depth = FromMicrometers(9), DepthSpread = 0.7f, Opacity = 0.18f,
+    public static FilmMarks Mold { get; } = new(FilmMarkShape.Mold, 0.15f, FromMillimeters(4.2)) {
+        Width = FromMicrometers(13), SizeSpread = 0.5f, Gathering = 0.5f, Burst = FromMillimeters(12), Variation = 0.7f, Depth = FromMicrometers(9), Opacity = 0.18f,
     };
-    public static FilmMarks Water { get; } = new(FilmMarkShape.Water, 0.2f, FromMillimeters(4.2)) {
-        Width = FromMicrometers(26), Roughness = 0.45f, Gathering = 0.2f, Burst = FromMillimeters(20), AngleSpread = Angle.FromRadians(0.6), Opacity = 0.3f,
+    public static FilmMarks Water { get; } = new(FilmMarkShape.Water, 0.14f, FromMillimeters(4.2)) {
+        Width = FromMicrometers(26), Roughness = 0.14f, Gathering = 0.2f, Burst = FromMillimeters(20), AngleSpread = Angle.FromRadians(0.6), Opacity = 0.3f,
     };
     public static FilmMarks Tear { get; } = new(FilmMarkShape.Stroke, 0f, FromMillimeters(18)) {
-        Place = new FilmPlace.Single(Across: FromMillimeters(9)), Width = FromMillimeters(0.42), SizeSpread = 0f, Taper = 1f, Roughness = 0.12f, Angle = Angle.FromRadians(1.4),
-        AngleSpread = default, Depth = FromMillimeters(10), Shadow = 0.5f,
+        Width = FromMillimeters(0.42), SizeSpread = 0f, Taper = 1f, Angle = Angle.FromRadians(1.4), AngleSpread = default, Wander = FromMillimeters(0.6), Pace = 90f, Depth = FromMillimeters(10),
+        Shadow = 0.5f, Across = FromMillimeters(9),
     };
-    public static FilmMarks Splice { get; } = new(FilmMarkShape.Stroke, 0f, FromMillimeters(100)) {
-        Place = new FilmPlace.Single(), Width = FromMillimeters(0.9), SizeSpread = 0f, Angle = Angle.FromDegrees(90), AngleSpread = default, Opacity = 0.25f,
+    public static FilmMarks Splice { get; } = new(FilmMarkShape.Stroke, 0f, FromMillimeters(200)) {
+        Width = FromMillimeters(1.8), SizeSpread = 0f, Angle = Angle.FromDegrees(90), AngleSpread = default, Opacity = 0.25f, Shadow = 0.6f, Along = -0.5f,
     };
-    public static FilmMarks Tape { get; } = Splice with { Width = FromMillimeters(7), Opacity = 0.08f };
+    public static FilmMarks Tape { get; } = Splice with { Width = FromMillimeters(19), Opacity = 0.05f, Shadow = 0.35f };
 }
 
 public sealed record FilmWear(Seq<FilmMarks> Marks) : IDomains<FilmWear> {
-    private const int Most = 12;
-    private const double Crowded = 128d;
+    private const int MostMarks = 64;
+    private const int MostEvents = 16;
+    private const int MostPoints = 256;
 
     public static Seq<DomainRule<FilmWear>> Domains { get; } = [
         DomainRule.Of(static (FilmWear state) => state.Amount, static _ => Scale.Percent.Within(0d, 10d) with { Usual = Some((0d, 2d)) }),
@@ -318,35 +400,40 @@ public sealed record FilmWear(Seq<FilmMarks> Marks) : IDomains<FilmWear> {
     ];
 
     public static FilmWear Default { get; } = new([FilmMarks.Dust, FilmMarks.Lint, FilmMarks.Scratches, FilmMarks.Abrasion]);
-    public static FilmWear Vintage { get; } = Default with { Fading = new(0.28f, 0.06f, 0.14f), Unevenness = 0.02f };
-    public static FilmWear Dusty { get; } = new([FilmMarks.Dust with { Density = 70f }, FilmMarks.Lint with { Density = 3f }]);
-    public static FilmWear GateHair { get; } = new([FilmMarks.Dust, FilmMarks.GateHair with { Density = 0.6f }]);
+    public static FilmWear Vintage { get; } = Default with { Fading = new(0.28f, 0.06f, 0.14f), Stain = 0.06f, Unevenness = 0.02f };
+    public static FilmWear Dusty { get; } = new([FilmMarks.Dust with { Density = 43f }, FilmMarks.Lint with { Density = 2.1f }]);
+    public static FilmWear GateHair { get; } = new([FilmMarks.Dust, FilmMarks.GateHair, FilmMarks.GateDust]);
     public static FilmWear Damaged { get; } = new([
-        FilmMarks.Dust with { Density = 50f }, FilmMarks.Lint with { Density = 2f }, FilmMarks.Scratches with { Density = 1.5f }, FilmMarks.Abrasion, FilmMarks.Cinch,
+        FilmMarks.Dust with { Density = 30f }, FilmMarks.Lint with { Density = 1.4f }, FilmMarks.Scratches with { Density = 0.52f }, FilmMarks.Abrasion, FilmMarks.Cinch,
         FilmMarks.Chips, FilmMarks.Mold, FilmMarks.Water,
-    ]) { Fading = new(0.4f, 0.1f, 0.25f), Unevenness = 0.05f };
+    ]) { Fading = new(0.4f, 0.1f, 0.25f), Stain = 0.1f, Unevenness = 0.05f };
 
-    [Description("Marks against the ones stated")] public float Amount { get; init; } = 1f;
+    [Description("Scattered marks against the number each kind states")] public float Amount { get; init; } = 1f;
+    [Description("Runs of frames on which scattered marks come more or less often")] public Seq<FilmEvent> Events { get; init; }
+    [Description("Picture of the share of the scattered marks that stay at each place")] public Option<PixelPass> Guide { get; init; }
     [Description("Share of the cyan, magenta and yellow dye lost with age")] public Vector3 Fading { get; init; }
+    [Description("Yellow density that age leaves in the gelatin")][Range(0d, 2d)] public float Stain { get; init; }
     [Description("Deviation of density over the film from uneven development")][Range(0d, 1d)] public float Unevenness { get; init; }
     [Range(1e-4d, 1d)] public UnitsNet.Length UnevennessSize { get; init; } = FromMillimeters(9);
     [Description("Blur of matter above the film for each unit of height, the reciprocal of the f-number")][Range(0d, 1d)] public float Defocus { get; init; } = 0.3f;
     [Description("Travel of a shadow across the film for each unit of height")] public Vector2 Lamp { get; init; } = new(0.6f, 0.4f);
+    [Description("Share of a scratch the liquid of a wet gate fills")][Range(0d, 1d)] public float Wetting { get; init; }
 
-    internal Option<FilmWear> OnStrip() => Chosen(static place => place is not FilmPlace.Gate);
+    internal Option<FilmWear> OnStrip()
+        => Some(this with { Marks = Marks.Filter(static marks => marks.Place == FilmPlace.Strip).Strict() })
+            .Filter(static wear => !wear.Marks.IsEmpty || wear.Fading != Vector3.Zero || wear.Stain > 0f || wear.Unevenness > 0f);
 
-    internal Option<FilmWear> InGate() => (this with { Fading = Vector3.Zero, Unevenness = 0f }).Chosen(static place => place is FilmPlace.Gate);
+    internal Option<FilmWear> InGate()
+        => Some(new FilmWear(Marks.Filter(static marks => marks.Place == FilmPlace.Gate).Map(marks => marks with { Density = Amount * marks.Density }).Strict()) { Events = Events, Guide = Guide })
+            .Filter(wear => !wear.Marks.IsEmpty && (Amount > 0f || wear.Marks.Exists(static marks => marks.Density is 0f)));
 
     internal Fin<FilmWear> Admitted()
         => from wear in FilmLimits.Admitted(this)
-           from count in Fault.Unless(Marks.Count <= Most, ImagingReason.Miscounted, Marks.Count)
+           from count in Fault.Unless(Marks.Count <= MostMarks && Events.Count <= MostEvents, ImagingReason.Miscounted, (Marks.Count, Events.Count))
            from marks in Marks.Traverse(static held => FilmLimits.Admitted(held)).As()
-           from apart in Fault.Unless(Marks.ForAll(held => held.Crowd * Amount <= Crowded), ImagingReason.Range, Marks.Map(held => held.Crowd * Amount))
+           from points in Fault.Unless(Marks.ForAll(static held => held.Points.Count <= MostPoints), ImagingReason.Miscounted, Marks.Map(static held => held.Points.Count))
+           from events in Events.Traverse(static held => FilmLimits.Admitted(held)).As()
            select wear;
-
-    private Option<FilmWear> Chosen(Func<FilmPlace, bool> place)
-        => Some(this with { Marks = Amount > 0f ? Marks.Filter(marks => place(marks.Place)).Strict() : [] })
-            .Filter(static wear => !wear.Marks.IsEmpty || wear.Fading != Vector3.Zero || wear.Unevenness > 0f);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

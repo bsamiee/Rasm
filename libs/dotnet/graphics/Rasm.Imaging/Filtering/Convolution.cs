@@ -56,7 +56,13 @@ public closed record ImageFilter {
         public Tone.FilmExposureSource Exposure { get; init; } = new Tone.FilmExposureSource.Scene();
         public ColorEncoding Output { get; init; } = ColorMetadata.LinearSrgb.Encoding;
     }
-    public sealed record FilmGate(Tone.FilmGate Gate, Tone.FilmFrame Frame, PixelExtent Extent) : ImageFilter {
+    public sealed record FilmDamage(Tone.FilmStock Stock, Tone.FilmWear Wear, Tone.FilmFrame Frame, PixelExtent Extent) : ImageFilter {
+        public Point Origin { get; init; }
+    }
+    public sealed record FilmGate(Tone.FilmGate Gate, Tone.FilmWear Wear, Tone.FilmFrame Frame, PixelExtent Extent) : ImageFilter {
+        public Point Origin { get; init; }
+    }
+    public sealed record LightLeak(Seq<Tone.FilmLeak> Leaks, Tone.FilmFrame Frame, PixelExtent Extent) : ImageFilter {
         public Point Origin { get; init; }
     }
     public sealed record LocalTone(Seq<float> Gains, Gamut Working) : ImageFilter {

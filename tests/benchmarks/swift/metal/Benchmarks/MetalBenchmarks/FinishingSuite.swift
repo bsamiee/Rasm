@@ -20,13 +20,17 @@ private let reliefMaps: [(name: String, relief: FinishingEffect.LineEngraving.Re
 private let engraving = FinishingEffect.LineEngraving(spacing: 6, bend: 0.4, ink: .black, paper: .white)
 
 private let finishingEffects: KeyValuePairs<String, any DrawnEffect> = [
-    "lightLeak": FinishingEffect.LightLeak(color: .orange), "deband": FinishingEffect.Deband(), "edgeAntialias": FinishingEffect.EdgeAntialias(threshold: 0.05, searchLength: 24),
+    "deband": FinishingEffect.Deband(), "edgeAntialias": FinishingEffect.EdgeAntialias(threshold: 0.05, searchLength: 24),
     "lineEngraving": engraving
 ]
 
 private let mediaCatalog: KeyValuePairs<String, any ComputeEffect> = [
-    "grain": MediaEffect.Grain(), "damage": MediaEffect.Damage(), "crtRaster": MediaEffect.CRTRaster(), "vhsStatic": MediaEffect.VHSStatic(), "blockGlitch": MediaEffect.BlockGlitch(),
+    "crtRaster": MediaEffect.CRTRaster(), "vhsStatic": MediaEffect.VHSStatic(), "blockGlitch": MediaEffect.BlockGlitch(),
     "jpegDegrade": MediaEffect.JPEGDegrade(), "mosaic": MediaEffect.Mosaic(), "asciiMosaic": MediaEffect.ASCIIMosaic()
+]
+
+private let filmStages: KeyValuePairs<String, WornFilm> = [
+    "leak": WornFilm(leaks: [WornFilm.Leak(tint: .orange)], grain: nil, damage: nil), "grain": WornFilm(damage: nil), "damage": WornFilm(grain: nil), "gate": WornFilm(grain: nil, damage: nil, gate: .projector)
 ]
 
 private let ditherModes: KeyValuePairs<String, MediaEffect.DitherMode> = ["bayer": .bayer(), "blueNoise": .blueNoise, "whiteNoise": .whiteNoise]
@@ -57,6 +61,8 @@ internal enum FinishingSuite {
         finishingEffects.forEach { name, effect in registerEffect("FinishingEffect.encode", tags: ["variant": name]) { _ in effect } }
 
         mediaCatalog.forEach { name, media in registerEffect("MediaEffect.encode", tags: ["variant": name]) { _ in media } }
+
+        filmStages.forEach { name, film in registerEffect("WornFilm.encode", tags: ["stage": name]) { _ in film } }
 
         ditherModes.forEach { name, mode in registerEffect("MediaEffect.encode", tags: ["variant": "dither", "mode": name]) { _ in MediaEffect.Dither(mode: mode) } }
 
