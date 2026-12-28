@@ -10,7 +10,6 @@ using Rasm.Skia.Media;
 using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
 using SkiaSharp;
-using SuperLinq;
 
 namespace Rasm.Skia.Sessions;
 
@@ -136,7 +135,7 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
             => !dragging || !path.Inits.Rev().Choose(map.Node)
                 .Filter(static node => node.View.Style.Role.Exists(static role => role.Is(StyleRole.Field)) || node.View.Accessibility.Role == Some(AccessibilityRole.Slider))
                 .Exists(node => slow || capture.Exists(owner => owner.StartsWith(node.Path) || path.StartsWith(owner))
-                    || segments.Exists(key => !key.IsEmpty && new Key.Path(path).Segments.Window(key.Count).Any(run => run.SequenceEqual(key))));
+                    || segments.Exists(key => !key.IsEmpty && new Key.Path(path).Segments.AsSpan().IndexOf(key.AsSpan()) >= 0));
 
         int Rank(Seq<Key> path, Well well)
             => well.Frame.IntersectsWith(well.Clip) switch {

@@ -17,7 +17,6 @@ using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using SkiaSharp;
-using SuperLinq;
 
 namespace Rasm.Skia.Sessions;
 
@@ -341,10 +340,11 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     private Seq<(Binding Target, Shortcut Keys)> Bindings(Held held, Func<Shortcut, bool> struck) {
         Snapshot<TState> snapshot = held.Snapshot;
         Interface<TState> localized = _localized(held.Mount.Theme.Host.Format.Culture);
+        Seq<Tool<TState>> tools = localized.Shown(snapshot);
         Seq<(Binding Target, Shortcut Keys, bool Kept)> declared =
             Visible(localized.Commands).Choose(row => Bound(row.Key, row.Keys, keys => Acted(snapshot, row, keys)))
-            + localized.Shown(snapshot).Choose(tool => Bound(tool.Key, tool.Keys, _ => new Binding(next => Ran(next, Relaid(layout => localized.Opened(layout, tool.Key))))))
-            + Interface<TState>.Current(localized.Shown(snapshot), held.State.Layout.Tool).Bind(tool => Bound(tool.SearchField, tool.Search.Keys, _ =>
+            + tools.Choose(tool => Bound(tool.Key, tool.Keys, _ => new Binding(next => Ran(next, Relaid(layout => localized.Opened(layout, tool.Key))))))
+            + Interface<TState>.Current(tools, held.State.Layout.Tool).Bind(tool => Bound(tool.SearchField, tool.Search.Keys, _ =>
                 new Binding(next => Reshown(next, next.State, (Pane: Slots.Tools, Node: tool.SearchField))))).ToSeq()
             + SessionPanes<TState>.Visible(localized, held.State, held.View, snapshot).Choose(pane => Bound(pane.Key, pane.Keys || pane.Open.Bind(static open => open.Keys), keys => pane.Open.Match(
                 Some: open => Acted(snapshot, open, keys),
@@ -404,7 +404,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             ? new ChoiceTiles(choose, owner.Layout).Under(path).Map(static tile => tile.Key)
             : None).Head
             || mount.Laid.Map.Node(path).Bind(static layout => layout.View.Case<View.Mark>()).Bind(static mark => mark.Key)
-            || s_properties.Find(property => segments.Window(property.Segments.Count).Any(run => run.SequenceEqual(property.Segments))).Map(static property => property.Key)
+            || s_properties.Find(property => segments.AsSpan().IndexOf(property.Segments.AsSpan()) >= 0).Map(static property => property.Key)
             || path.Rev().Find(static key => key is Key.Named or Key.Path);
     }
 
