@@ -276,7 +276,8 @@ template <typename Layer, typename Read>
 
 static inline auto drawn(const thread effect_layer_sweep& record, const Site at) -> Lit_layer {
     const float4 under = at.linear(at.color);
-    return {under, (under.a * specular_sweep_band(at.uv(), float2(record.heading), record.progress, record.width)) * float3(record.color)};
+    const float away = metal::dot(at.uv() - 0.5F, safe_normalize(float2(record.heading))) - (2.0F * record.progress - 1.0F);
+    return {under, under.a * (1.0F - metal::smoothstep(0.0F, metal::max(record.width, FLT_MIN), metal::abs(away))) * float3(record.color)};
 }
 
 #endif

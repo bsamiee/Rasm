@@ -38,10 +38,10 @@ public sealed class PageTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         (Fin<Unit> refused, string[] pages, double width, int blocks) = await RhinoHost.RunAsync((
             from page in Page(doc, 297d, 210d, active: false)
-            from frame in IO.lift(() => new FrameStyle(doc.Layers.CurrentLayer.Id, doc.DimStyles.Current.Id))
+            from frame in IO.lift(() => new MarkStyle(doc.Layers.CurrentLayer.Id, doc.DimStyles.Current.Id))
             from outcome in Commits.Commit(doc, "Outer", Seq(nameof(PageTests), "Added").IterM(name =>
                     IO.lift(LayoutName.Validated(name)).Bind(valid => Layouts.Ensure(doc, new LayoutSource.Created(
-                        new LayoutSheet(valid, new Sheet(SheetSize.Standard.A3, SheetOrientation.Landscape), None, Some(frame), None)))).Map(static _ => unit))
+                        new LayoutSheet(valid, new Sheet(SheetSize.A3, SheetOrientation.Landscape), None, Some(frame), None)))).Map(static _ => unit))
                 >> IO.lift(() => doc.InstanceDefinitions.ActiveCount).Bind(static framed => IO.fail<Unit>(Fault.Of(RhinoReason.Declined, framed)))).Try().Run().As()
             select (outcome, doc.Views.GetPageViews().Select(static view => view.PageName).ToArray(), page.PageWidth, doc.InstanceDefinitions.ActiveCount))
             .Bracket().OnMainThread);

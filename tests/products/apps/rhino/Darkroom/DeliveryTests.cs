@@ -232,7 +232,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         (FolderPath folder, OutputCapture capture) = await studio.PlacedAsync(new OutputTarget.Png(), new OutputTarget.Dng());
 
         (DeliveryPlan plan, Fin<DeliveryPlan> sent, DeliveryReading report) = await RhinoHost.RunAsync((
-            from planned in DeliveryPlan.For(doc, capture, LookLibrary.Empty, None, EffectCatalog.Standard.Initial, [lost, bare, ready])
+            from planned in DeliveryRequest.Of(doc, capture, LookLibrary.Empty, None, EffectCatalog.Standard.Initial, [lost, bare, ready]).Bind(static request => DeliveryPlan.Of(request))
             from dropped in KeptFrames.Drop([lost.Id])
             from result in DeliveryReading.Publish(doc, planned).Try().runFin.As()
             from reports in DeliveryReading.Of(doc).Read
@@ -278,14 +278,14 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         Expect.Close(raised, bright.Block, 0.002f);
 
         Task<DeliveryPlan> PlannedAsync(float stops)
-            => RhinoHost.RunAsync(DeliveryPlan.For(doc, capture, LookLibrary.Empty, None,
-                EffectChain.Validated([light with { State = new SceneExposure(stops) }]).ThrowIfFail(), [shot]).OnMainThread);
+            => RhinoHost.RunAsync(DeliveryRequest.Of(doc, capture, LookLibrary.Empty, None,
+                EffectChain.Validated([light with { State = new SceneExposure(stops) }]).ThrowIfFail(), [shot]).Bind(static request => DeliveryPlan.Of(request)).OnMainThread);
     }
 
     // --- [FIXTURES]
 
     private static IO<Seq<FilePath>> Written(RhinoDoc doc, OutputCapture capture, LookLibrary looks, EffectChain stack, QueuedRender shot)
-        => from plan in DeliveryPlan.For(doc, capture, looks, None, stack, [shot])
+        => from plan in DeliveryRequest.Of(doc, capture, looks, None, stack, [shot]).Bind(static request => DeliveryPlan.Of(request))
            from published in DeliveryReading.Publish(doc, plan)
            select published.Files.Map(static file => file.Destination);
 

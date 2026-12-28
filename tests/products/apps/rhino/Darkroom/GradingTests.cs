@@ -46,8 +46,8 @@ public sealed class GradingTests(Fixtures fixtures) {
         Effect glowing = EffectSamples.Entry(GlareScene.Bloom) with { Where = Coverage.Shadows, Mix = 0.8f };
         Effect<GlareScene> dark = EffectSamples.Entry(GlareScene.Bloom with { Causes = [] }) with { Mix = 0f };
         EffectChain Graded(Effect<GlareScene> glow)
-            => LightPoint.Warmth.Written(Studio.Room(doc) with { Stack = EffectChain.Validated([cooled, glowing, glow]).ThrowIfFail() }, new(3200d))
-                .Bind(static warm => LightPoint.Glow.Written(warm, Fraction.Half)).ThrowIfFail().Stack;
+            => BaseAdjustments.Warmth.Written(Studio.Room(doc) with { Stack = EffectChain.Validated([cooled, glowing, glow]).ThrowIfFail() }, new(3200d))
+                .Bind(static warm => BaseAdjustments.Glow.Written(warm, Fraction.Half)).ThrowIfFail().Stack;
 
         EffectChain revived = Graded(dark);
         Effect<GlareScene> faint = dark with { State = GlareScene.Veil };

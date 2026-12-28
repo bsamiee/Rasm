@@ -12,7 +12,6 @@ using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;

@@ -43,6 +43,12 @@ public abstract record Property<TState>(Key Key, string Name) where TState : not
 
     public abstract Property<TOuter> Under<TOuter>(Property<TOuter, TState> owner) where TOuter : notnull;
 
+    [Description("The same property with its scale changed, where it has one")]
+    public abstract Property<TState> Scaled(Func<Scale, Scale> change);
+
+    [Description("The same property with the value it has in another state as its default")]
+    public abstract Property<TState> Defaulted(Func<TState, TState> rest);
+
     public abstract Seq<Difference<TState>> Differences(TState start, TState end);
 }
 
@@ -154,12 +160,16 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
            select made.Bind(held => Written(state, Domain(state).Nearest(held).At));
 
     public Property<TState, TOther> Mapped<TOther>(Func<T, TOther> read, Func<TOther, Fin<T>> write, Option<Func<TState, Domain<TOther>>> domain = default) where TOther : notnull
-        => new(Key, Name, state => Read(state).Map(read)) {
+        => Projected((_, value) => Some(read(value)), (state, value) => write(value).Bind(original => Written(state, original)), domain.IfNone(static () => static _ => new Domain<TOther>.Any()));
+
+    private Property<TState, TOther> Projected<TOther>(
+        Func<TState, T, Option<TOther>> read, Func<TState, TOther, Fin<TState>> write, Func<TState, Domain<TOther>> domain) where TOther : notnull
+        => new(Key, Name, state => Read(state).Bind(value => read(state, value))) {
             Section = Section,
             Help = Help,
-            Write = Write.Map<Func<TState, TOther, Fin<TState>>>(_ => (state, value) => write(value).Bind(original => Written(state, original))),
-            Domain = domain.IfNone(static () => static _ => new Domain<TOther>.Any()),
-            Default = Default.Map<Func<TState, Option<TOther>>>(rest => state => rest(state).Map(read)),
+            Write = Write.Map(_ => write),
+            Domain = domain,
+            Default = Default.Map<Func<TState, Option<TOther>>>(rest => state => rest(state).Bind(value => read(state, value))),
         };
 
     public override Property<TOuter, T> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
@@ -193,14 +203,19 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
     }
 
     public Property<TState, T> Rescaled(Func<TState, double> factor)
-        => new(Key, Name, state => Read(state).Bind(value => Domain<T>.Multiplied(value, Times(state, factor)).ToOption())) {
-            Section = Section,
-            Help = Help,
-            Write = Write.Map<Func<TState, T, Fin<TState>>>(own => (state, value) => Domain<T>.Multiplied(value, 1d / Times(state, factor)).Bind(held => own(state, held))),
-            Domain = state => Domain(state).Rescaled(Times(state, factor)),
-            Default = Default.Map<Func<TState, Option<T>>>(own => state => own(state).Bind(rest => Domain<T>.Multiplied(rest, Times(state, factor)).ToOption())),
-            ResolvedShape = ResolvedShape,
+        => Projected((state, value) => Domain<T>.Multiplied(value, Times(state, factor)).ToOption(),
+            (state, value) => Domain<T>.Multiplied(value, 1d / Times(state, factor)).Bind(held => Write.ToFin(Fault.Of(EditingReason.ReadOnly, Key)).Bind(own => own(state, held))),
+            state => Domain(state).Rescaled(Times(state, factor))) with { ResolvedShape = ResolvedShape };
+
+    public override Property<TState, T> Scaled(Func<Scale, Scale> change)
+        => this with {
+            Domain = state => Domain(state) switch {
+                Domain<T>.Measured measured => measured with { Scale = change(measured.Scale) },
+                var other => other,
+            },
         };
+
+    public override Property<TState, T> Defaulted(Func<TState, TState> rest) => this with { Default = Some<Func<TState, Option<T>>>(state => Read(rest(state))) };
 
     private double Times(TState state, Func<TState, double> factor) => Domain(state).Times(factor(state)).IfNone(1d);
 
@@ -257,7 +272,8 @@ public static class Property {
                         Section = Section,
                         Help = Help,
                         Write = Write,
-                        Domain = state => Rulings.Choose(ruling => ruling.Owner(state).Bind(owner => owner.Ruled<TOwner>(ruling.Path))).Head.IfNone(() => fallback.Value),
+                        Domain = state => (Rulings.Choose(ruling => ruling.Owner(state).Bind(owner => owner.Ruled<TOwner>(ruling.Path))).Head
+                            || Read(state).Bind(static held => held is IDomains own ? own.Ruled<TOwner>(new Key.Path([])) : None)).IfNone(() => fallback.Value),
                         Default = Default.IsSome ? Some<Func<TState, Option<TOwner>>>(_ => Default) : None,
                         ResolvedShape = Some(Shape),
                     };

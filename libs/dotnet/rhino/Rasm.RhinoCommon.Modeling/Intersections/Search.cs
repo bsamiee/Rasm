@@ -31,7 +31,7 @@ public sealed record DuplicateShapes(Seq<(int Object, bool Entire, Seq<Component
 }
 
 public sealed record Duplicates(Plane Plane) : IOperation<Seq<GeometryBase>, DuplicateShapes> {
-    private readonly record struct Change(int Object, bool Entire, Seq<ComponentIndex> Removed, Curve? Replacement);
+    private sealed record Change(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement);
 
     public DuplicateExtent Extent { get; init; }
 
@@ -45,15 +45,14 @@ public sealed record Duplicates(Plane Plane) : IOperation<Seq<GeometryBase>, Dup
             from plane in IO.lift(Fault.Unless(Plane.IsValid, RhinoReason.Invalid, Plane))
             from token in cancelToken
             from result in IO.lift(static () => Native.Available).Bind(native => native
-                ? Scopes.Captured(IO.lift(() => Read(conditions.Tolerances, objects, token)), static rows => rows.Map(static row => row.Replacement).AsEnumerable())
+                ? Scopes.Captured(IO.lift(() => Read(conditions.Tolerances, objects, token)), static rows => rows.Choose(static row => row.Replacement).AsEnumerable())
                 : extent is DuplicateExtent.Partial
                     ? IO.fail<Seq<Change>>(Fault.Of(RhinoReason.Unavailable, extent))
                     : Managed(conditions.Tolerances, objects))
             from completed in token.Active
-            from changes in Calls.Each(result.Map(row =>
-                from valid in IO.lift(Conversions.Within(row.Object, objects.Count))
-                from curve in Calls.Maybe(() => row.Replacement)
-                select (row.Object, row.Entire, row.Removed, curve)))
+            from changes in IO.lift(() => Calls.Each(result, (row, _) =>
+                (Conversions.Within(row.Object, objects.Count), row.Replacement.Traverse(curve => Calls.Validated<Curve>(curve, row.Object)).As())
+                    .Apply((_, curve) => (row.Object, row.Entire, row.Removed, curve)).As()))
             select new DuplicateShapes(changes)).BracketFail());
 
     private IO<Seq<Change>> Managed(Tolerances tolerances, Seq<GeometryBase> objects)
@@ -67,7 +66,7 @@ public sealed record Duplicates(Plane Plane) : IOperation<Seq<GeometryBase>, Dup
            from removed in IO.lift(Conversions.Required(answer.Removed))
            from paired in IO.lift(Fault.Unless(indices.Length == entire.Length && indices.Length == removed.Length && indices.Length == replacements.Length,
                RhinoReason.Mismatched, (indices.Length, entire.Length, removed.Length, replacements.Length)))
-           select toSeq(replacements).Map((replacement, at) => new Change(indices[at], entire[at], Conversions.Rows(removed[at]), replacement)).Strict();
+           select toSeq(replacements).Map((replacement, at) => new Change(indices[at], entire[at], Conversions.Rows(removed[at]), Optional(replacement))).Strict();
 
     private unsafe Fin<Seq<Change>> Read(Tolerances tolerances, Seq<GeometryBase> objects, CancellationToken token) {
         nint[] pieces = [.. objects.Map(static piece => Interop.NativeGeometryConstPointer(piece))];
@@ -75,7 +74,7 @@ public sealed record Duplicates(Plane Plane) : IOperation<Seq<GeometryBase>, Dup
         return Native.Cancelable(cancellation => Native.GeometryRows<rhino_overlap_fate, Change>(
             (Extent, objects.Count), static (fate, geometry) => geometry.Traverse(value => Calls.Validated<Curve>(value, fate.@object)).As()
                 .Map(curve => new Change(fate.@object, fate.entire,
-                    LanguageExt.Seq.createRange(new ReadOnlySpan<ComponentIndex>(fate.segments, checked((int)fate.segment_count))), curve.ValueUnsafe())),
+                    LanguageExt.Seq.createRange(new ReadOnlySpan<ComponentIndex>(fate.segments, checked((int)fate.segment_count))), curve)),
             fates => {
                 fixed (nint* first = pieces)
                 fixed (nint* held = locked) {

@@ -136,36 +136,35 @@ struct Mirror_lobe {
         return index != 1.0F ? bent() : inside;
     }
 
-    struct Escape {
-        float3 lateral;
-        float width;
-        float share;
-    };
-
-    auto escaping() const -> Escape {
-        const float rising = metal::max(metal::dot(axis, outward), narrowest);
-        const float3 level = axis - metal::dot(axis, outward) * outward;
-        const float sine = metal::length(level);
-        const float width = rise() * along * rising;
-        const float2 margin = metal::min(1.0F / index, 1.0F) + float2(-sine, sine);
-        const float2 inverse = metal::rsqrt(width * width + margin * margin);
-        const float share = metal::max(0.5F * metal::dot(margin, inverse), FLT_EPSILON);
-        return {(sine - 0.5F * width * width * (inverse.x - inverse.y) / share) * safe_normalize(level), width * share, share};
-    }
-
     auto leaving() const -> Mirror_lobe {
         const auto refracted = [&]() -> Mirror_lobe {
-            const Escape seen = escaping();
-            const float3 lateral = index * seen.lateral;
-            const float rising = metal::max(metal::sqrt(metal::max(1.0F - metal::length_squared(lateral), 0.0F)), narrowest);
+            constexpr float half_quartiles = 0.8660254F;
+            constexpr float steepest = 0x1p-12F;
+            const metal::float3x3 surface = basis(outward, axis);
+            const float3 ahead = metal::cross(surface[1], axis);
+            const float2 widths(breadth(ahead), breadth(surface[1]));
+            const float joined = breadth(ahead + surface[1]);
+            const float rising = metal::max(metal::dot(axis, outward), narrowest);
+            const float slant = metal::dot(axis, surface[0]) / rising;
+            const float width = widths.x / (rising * rising);
+            const float critical = metal::rsqrt(metal::max((index - 1.0F) * (index + 1.0F), narrowest * narrowest));
+            const float2 margin = float2(-critical, critical) - slant;
+            const float2 escaping = margin * metal::rsqrt(width * width + margin * margin);
+            const auto bent = [&](const float share) {
+                const float rank = metal::mix(escaping.x, escaping.y, share);
+                const float inside = metal::clamp(metal::fma(width, rank * metal::rsqrt(metal::max(1.0F - rank * rank, steepest)), slant), -critical, critical);
+                const float sine = index * inside * metal::rsqrt(metal::fma(inside, inside, 1.0F));
+                return sine * metal::rsqrt(metal::max(1.0F - sine * sine, narrowest * narrowest));
+            };
+            const float3 middle = safe_normalize(bent(0.5F) * surface[0] + outward);
             return {
-                .axis = safe_normalize(lateral + rising * outward),
+                .axis = middle,
                 .normal = outward,
-                .along = index * seen.width / (rising * rising),
-                .across = index * across,
+                .along = metal::max(half_quartiles * (bent(0.75F) - bent(0.25F)) * metal::dot(middle, outward), narrowest),
+                .across = index * widths.y,
                 .facets = metal::min(index * facets, 1.0F),
                 .cosine = refraction_cosine(cosine, 1.0F / index),
-                .correlation = correlation,
+                .correlation = metal::clamp(0.5F * safe_div(joined * joined - metal::length_squared(widths), widths.x * widths.y), -steepest_moment, steepest_moment),
             };
         };
         return index != 1.0F ? refracted() : *this;

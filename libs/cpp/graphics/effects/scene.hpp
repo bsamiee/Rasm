@@ -73,9 +73,8 @@ inline auto placed_in(const shading_camera_lens& whole, const shading_camera_len
 }
 
 inline auto accepted(const shading_camera_view& view) -> std::expected<void, scheduling_refusal> {
-    using scheduling::greatest_finite;
-    using scheduling::within;
-    return scheduling::every(within("view.camera.lens.width", view.camera.lens.width, 1U, greatest_finite), within("view.camera.lens.height", view.camera.lens.height, 1U, greatest_finite));
+    return scheduling::every(scheduling::within("view.camera.lens.width", view.camera.lens.width, 1U, scheduling::greatest_finite),
+        scheduling::within("view.camera.lens.height", view.camera.lens.height, 1U, scheduling::greatest_finite));
 }
 
 inline auto wrapped(double time, double cycle) -> float { return static_cast<float>(time - (cycle * std::floor(time / cycle))); }

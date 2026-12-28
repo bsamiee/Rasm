@@ -29,7 +29,17 @@ public sealed class FilmTests {
     public static TheoryData<Func<FilmRun, ImageFilter>> Films => new() {
         static run => new ImageFilter.Photographed(FilmPhotograph.Default with { Gauge = FilmGauge.Super8, Camera = FilmWear.Dusty, Print = FilmWear.Vintage }, run, Gamut.StandardRgb),
         static run => new ImageFilter.Worn(WornFilm.Damaged with { Gauge = FilmGauge.Super8, Leaks = [LightLeak.CameraBack] }, run, Gamut.StandardRgb),
+        static run => Burnt(run, static held => new ImageFilter.Photographed(FilmPhotograph.Default with { Gauge = FilmGauge.Super8, Burn = s_hot }, held, Gamut.StandardRgb)),
+        static run => Burnt(run, static held => new ImageFilter.Burned(s_hot, held)),
     };
+
+    private static readonly FilmBurn s_hot = FilmBurn.Default with { Stop = FilmStop.Default with { Crawl = UnitsNet.Length.Zero }, Lamp = FilmBurn.Default.Lamp with { Pace = 12f } };
+
+    private static ImageFilter Burnt(FilmRun run, Func<FilmRun, ImageFilter> film) {
+        PixelExtent small = PixelExtent.Validated(256, 192).ThrowIfFail();
+        Picture frame = new Picture.Filtered(s_street, new ImageFilter.Scale(small, Sampling.Linear));
+        return film(run with { Heat = Some<Picture>(new Picture.Filtered(frame, new ImageFilter.Heated(film(new FilmRun(small, run.Time) { Reel = run.Reel })))) });
+    }
 
     [Theory]
     [MemberData(nameof(Films), DisableDiscoveryEnumeration = true)]
@@ -56,6 +66,28 @@ public sealed class FilmTests {
 
         Assert.True(MetalRenderer.FilterReach(new ImageFilter.Photographed(burning, Seen(3d), Gamut.StandardRgb)).IsSucc);
         _ = Expect.FailedReason(MetalRenderer.FilterReach(new ImageFilter.Photographed(burning, Seen(6d), Gamut.StandardRgb)), ImagingReason.Unsupported);
+    }
+
+    // --- [EXPOSURES]
+
+    [Fact]
+    public void AnExposureTheLayersHeldBeforeMovesWithTheGateAsTheSceneDoes() {
+        const int Shift = 10;
+        FilmGate moved = FilmGate.Camera with {
+            WeaveAcross = UnitsNet.Length.Zero,
+            WeaveAlong = UnitsNet.Length.Zero,
+            Jump = UnitsNet.Length.Zero,
+            ShiftAcross = Shift * FilmGauge.Super35.PictureWidth / s_extent.Width,
+        };
+        FilmPhotograph film = FilmPhotograph.Default with { CameraGrain = Vector3.Zero, PrintGrain = Vector3.Zero, Print = new FilmWear { Gate = moved } };
+        ImageFilter.Photographed layered = new(film, Seen(1d), Gamut.StandardRgb) { Layered = true };
+        Picture dark = TextureSamples.Pass(PixelSamples.Create(s_extent.Width, s_extent.Height, Vector4.UnitW), s_extent);
+
+        Vector4[] scene = Drawn(new Picture.Filtered(s_street, layered), s_extent);
+        Vector4[] before = Drawn(new Picture.Filtered(dark, layered with { Before = s_street }), s_extent);
+
+        int[] inside = [.. Enumerable.Range(0, scene.Length).Where(static index => index % s_extent.Width is > 64 and < 448)];
+        Expect.Close([.. inside.Select(index => scene[index])], [.. inside.Select(index => before[index])], 0.01f);
     }
 
     // --- [BURNS]

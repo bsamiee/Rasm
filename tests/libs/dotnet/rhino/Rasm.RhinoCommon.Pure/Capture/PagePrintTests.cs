@@ -10,11 +10,11 @@ namespace Rasm.RhinoCommon.Pure.Tests.Capture;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class PagePrintTests {
-    private static readonly Sheet s_a1 = new(SheetSize.Standard.A1, SheetOrientation.Landscape);
+    private static readonly Sheet s_a1 = new(SheetSize.A1, SheetOrientation.Landscape);
 
     private static PrintPaper A3(double margin) {
         UnitsNet.Length side = UnitsNet.Length.FromMillimeters(margin);
-        return PrintPaper.Of(new Sheet(SheetSize.Standard.A3, SheetOrientation.Landscape)) with { Margins = new PrinterMargins(side, side, side, side) };
+        return PrintPaper.Of(new Sheet(SheetSize.A3, SheetOrientation.Landscape)) with { Margins = new PrinterMargins(side, side, side, side) };
     }
 
     private static PagePrint Halved(double margin) => PagePrint.Validated(s_a1.Extent, A3(margin), DrawingScale.FromTerms(1, 2).ThrowIfFail(), density: 600d).ThrowIfFail();
@@ -52,7 +52,7 @@ public sealed class PagePrintTests {
         Seq<PrinterForm> forms = Seq((Name: "A3", Short: 297d, Long: 420d), (Name: "A4", Short: 210d, Long: 297d)).Map(static form => new PrinterForm(form.Name,
             UnitsNet.Length.FromMillimeters(form.Short), UnitsNet.Length.FromMillimeters(form.Long),
             HashMap((SheetOrientation.Portrait, PrinterMargins.None), (SheetOrientation.Landscape, PrinterMargins.None))));
-        Sheet sheet = new(SheetSize.Standard.A4, upright ? SheetOrientation.Portrait : SheetOrientation.Landscape);
+        Sheet sheet = new(SheetSize.A4, upright ? SheetOrientation.Portrait : SheetOrientation.Landscape);
 
         PagePrint print = Assert.Single(PagePrint.Fitted(sheet.Extent, sheet.DrawingSpace, forms.Choose(form => form.Turned(sheet.Extent)), ScaleSeries.Iso5455, density: 600d).ToSeq());
 

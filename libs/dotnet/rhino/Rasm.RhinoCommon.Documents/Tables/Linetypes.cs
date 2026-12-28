@@ -220,14 +220,14 @@ public sealed class Linetypes : CurrentTable<Linetype> {
     // --- [STANDARD]
 
     public static string Name(StrokeStyle style)
-        => StyleSets.Sized(style.Cap.Map(butt: $"ISO 128 {style.Type.Key}", round: $"ISO 128 {style.Type.Key} Round"), style.Width);
+        => StyleSets.Sized(style.Rounded ? $"ISO 128 {style.Type.Key} Round" : $"ISO 128 {style.Type.Key}", style.Width);
 
     public static RowSpec<Linetype> Standard(StrokeStyle style)
         => new(Name(style), [
             SetPattern(toSeq(style.Pattern)),
             Step.Set(static (Linetype row) => row.Width, style.Width.Width.Millimeters.ToDouble()),
             Step.Set(static (Linetype row) => row.WidthUnits, UnitSystem.Millimeters),
-            Step.Set(static (Linetype row) => row.LineCapStyle, style.Cap.Map(butt: LineCapStyle.Flat, round: LineCapStyle.Round)),
+            Step.Set(static (Linetype row) => row.LineCapStyle, style.Rounded ? LineCapStyle.Round : LineCapStyle.Flat),
             SetTaper([]),
             Step.Write<Linetype>(static row => IO.lift(() => {
                 row.RemoveAllShapes();

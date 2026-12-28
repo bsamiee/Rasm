@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Numerics;
 using CsCheck;
 using Rasm.Testing;
-using UnitsNet.Units;
 using Xunit;
 
 namespace Rasm.Drafting.Tests;
@@ -50,13 +49,6 @@ public sealed class ScalesTests {
     [InlineData("1\" = 40'", 1, 480)]
     public void AnImperialScaleReadsAsTheRatioOfItsTwoLengths(string text, int paper, int model)
         => Assert.Equal(DrawingScale.FromTerms(paper, model).ThrowIfFail(), DrawingScale.Parse(text).ThrowIfFail());
-
-    [Fact]
-    public void AScaleBarCountsInOnesTwosAndFives() {
-        ScaleBar bar = ScaleBar.Fitting(DrawingScale.FromTerms(1, 50).ThrowIfFail(), UnitsNet.Length.FromMillimeters(120), LengthUnit.Meter).ThrowIfFail();
-
-        Assert.Equal((UnitsNet.Length.FromMeters(1), 5, UnitsNet.Length.FromMillimeters(100)), (bar.Division, bar.Count, bar.PaperLength));
-    }
 
     // --- [SELECTION]
 

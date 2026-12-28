@@ -1,4 +1,5 @@
 using CsCheck;
+using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Materials;
 using Rasm.Drafting.Sheets;
@@ -37,7 +38,7 @@ public sealed class MaterialsTests {
 
     [Fact]
     public void APaperHatchKeepsTheLeastGapOfIso128WhateverThePen()
-        => Assert.All(toSeq(SectionMaterial.Din.Items).Bind(static material => toSeq(LineWidth.Series).Map(pen => (Material: material, Pen: pen))), static row =>
+        => Assert.All(SectionMaterial.Din.Bind(static material => toSeq(LineWidth.Series).Map(pen => (Material: material, Pen: pen))), static row =>
             Assert.True(row.Material.At(DrawingScale.Full, row.Pen).Exists(fill => fill is not HatchFill.Lined lined
                 || (lined.Pitch >= row.Pen.Width * 2 && lined.Pitch >= UnitsNet.Length.FromMillimeters(0.7m)))));
 
@@ -64,7 +65,7 @@ public sealed class MaterialsTests {
     [Fact]
     public void ACoursingFollowsTheScaleAndDropsItsJointFacesBeforeItsCourses() {
         Seq<(UnitsNet.Length Offset, Seq<UnitsNet.Length> Units)> Courses(decimal unit) => [(UnitsNet.Length.Zero, [UnitsNet.Length.FromMillimeters(unit)])];
-        SectionMaterial.Custom brickwork = SectionMaterial.Custom.Validated("Coursed brick", [
+        SectionMaterial brickwork = SectionMaterial.Validated("Coursed brick", [
             (None, HatchFill.Lined.Coursed(UnitsNet.Length.FromMillimeters(75), UnitsNet.Length.Zero, Courses(225)).ThrowIfFail()),
             (DrawingScale.FromTerms(1, 100).ThrowIfFail(), HatchFill.Lined.Coursed(UnitsNet.Length.FromMillimeters(65), UnitsNet.Length.FromMillimeters(10), Courses(215)).ThrowIfFail()),
         ]).ThrowIfFail();
@@ -78,27 +79,31 @@ public sealed class MaterialsTests {
 
     // --- [CUT_AREAS]
 
+    private static StyleMetrics Style(int model) => new(SheetSize.A2, DrawingScale.FromTerms(1, model).ThrowIfFail());
+
+    private static Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Rectangle(double width, double height)
+        => new SheetBounds(UnitsNet.Length.Zero, UnitsNet.Length.Zero, UnitsNet.Length.FromMeters(width), UnitsNet.Length.FromMeters(height)).Outline;
+
     [Fact]
     public void AnUnhatchedCutTakesTheExtraWideOutlineAndAThinOneIsBlackened() {
-        DrawingScale hundredth = DrawingScale.FromTerms(1, 100).ThrowIfFail();
-        (Option<HatchFill> none, StrokeStyle bold, _) = SectionMaterial.Ncs.BoardInsulation.Poche(UnitsNet.Length.FromMeters(1), hundredth, LineGroup.Group050);
-        (Option<HatchFill> hatched, StrokeStyle wide, _) = SectionMaterial.Din.Brick.Poche(UnitsNet.Length.FromMeters(1), hundredth, LineGroup.Group050);
-        (Option<HatchFill> solid, _, UnitsNet.Length clearance) = SectionMaterial.Din.Brick.Poche(UnitsNet.Length.FromMillimeters(12), hundredth, LineGroup.Group050);
+        DrawingMarks bare = SectionMaterial.NcsBoardInsulation.Cut(Rectangle(1d, 1d), Style(100));
+        DrawingMarks hatched = SectionMaterial.DinBrick.Cut(Rectangle(1d, 1d), Style(100));
+        DrawingMarks thin = SectionMaterial.DinBrick.Cut(Rectangle(3d, 0.012d), Style(100));
 
-        Assert.Equal((true, LineWidth.Width100), (none.IsNone, bold.Width));
-        Assert.Equal((true, LineWidth.Width050), (hatched.IsSome, wide.Width));
-        Assert.Equal((Some<HatchFill>(HatchFill.Tinted.Solid), UnitsNet.Length.FromMillimeters(0.7m)), (solid, clearance));
+        Assert.Equal((0, LineWidth.Width100), (bare.Fills.Count, bare.Strokes[0].Style.Width));
+        Assert.Equal((1, LineWidth.Width050), (hatched.Fills.Count, hatched.Strokes[0].Style.Width));
+        Assert.Equal(HatchFill.Tinted.Solid, Assert.Single(thin.Fills).Fill);
+        Assert.Equal(UnitsNet.Length.FromMillimeters(0.7m), SectionMaterial.DinBrick.Poche(Style(100), UnitsNet.Length.FromMillimeters(12)).Clearance);
     }
 
     // --- [PLANTS]
 
     [Fact]
     public void AnExistingTreeIsAThinCrownRoundItsTrunkAndAProposedOneAThickCrownRoundAThinCross() {
-        DrawingMarks Tree(PlantStatus status) => PlantSymbol.Iso11091.At(UnitsNet.Length.FromMeters(6), DrawingScale.FromTerms(1, 50).ThrowIfFail(),
-            status, LineGroup.Group050, UnitsNet.Length.FromMeters(0.4m)).ThrowIfFail();
+        DrawingMarks Tree(PlantStatus status) => PlantSymbol.Iso11091.Marks(UnitsNet.Length.FromMeters(6), status, Style(50), UnitsNet.Length.FromMeters(0.4m)).ThrowIfFail();
         (DrawingMarks existing, DrawingMarks proposed) = (Tree(PlantStatus.Existing), Tree(PlantStatus.Proposed));
 
-        Assert.Equal([(LineWidth.Width025, UnitsNet.Length.FromMeters(3)), (LineWidth.Width050, UnitsNet.Length.FromMeters(0.2m))],
+        Assert.Equal([(LineWidth.Width025, UnitsNet.Length.FromMillimeters(60)), (LineWidth.Width050, UnitsNet.Length.FromMillimeters(4))],
             existing.Strokes.Map(static stroke => (stroke.Style.Width, stroke.Points[0].X)));
         Assert.Equal([LineWidth.Width050, LineWidth.Width025, LineWidth.Width025], proposed.Strokes.Map(static stroke => stroke.Style.Width));
         Assert.All(proposed.Strokes[1].Points, static at => Assert.Equal(UnitsNet.Length.Zero, at.Y));

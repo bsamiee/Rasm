@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <concepts>
@@ -214,11 +215,11 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first,
     Boolean_output& output) -> std::expected<bool, values::Rhino_error> {
     ON_ProgressReporter reporter;
     reporter.SetSynchronousProgressCallbackFunction(
-        [](ON__UINT_PTR context, double fraction) static noexcept {
-            const auto& progress = *std::bit_cast<const rhino_progress*>(context);
-            values::contain([&] { progress.report(progress.context, fraction); });
+        [](ON__UINT_PTR share, double fraction) static noexcept {
+            const std::atomic_ref done{*std::bit_cast<double*>(share)};
+            done.store(std::max(done.load(), fraction));
         },
-        std::bit_cast<ON__UINT_PTR>(&request.progress));
+        std::bit_cast<ON__UINT_PTR>(request.share));
     return values::Cancellation{request.cancellation}.run([&](ON_Terminator* stop) {
         const auto run = [&](auto operation) {
             return operation(request.tolerance,
@@ -229,20 +230,18 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first,
                 nullptr,
                 log ? &*log : nullptr,
                 stop,
-                request.progress.report == nullptr ? nullptr : &reporter,
+                request.share == nullptr ? nullptr : &reporter,
                 &output.sources,
                 &options);
         };
         const auto resolve = [&](const ON_Mesh& alone) {
-            return require(alone.IsClosed() && alone.IsValid(), values::Rhino_error::invalid)
-                .and_then([&] { return values::assign_range(output.sources.AppendNew(), std::array{0}); })
-                .transform([&] {
-                    const auto resolved = borrowed(MX_MeshBooleanSelfUnion(alone, request.tolerance, stop, &output.changed));
-                    const bool accepted = resolved || !output.changed;
-                    output.changed = output.changed || resolved;
-                    std::ranges::for_each(resolved, [&output](ON_Mesh& mesh) { output.meshes.items.Append(&mesh); });
-                    return accepted;
-                });
+            return require(alone.IsClosed() && alone.IsValid(), values::Rhino_error::invalid).and_then([&] { return values::assign_range(output.sources.AppendNew(), std::array{0}); }).transform([&] {
+                const auto resolved = borrowed(MX_MeshBooleanSelfUnion(alone, request.tolerance, stop, &output.changed));
+                const bool accepted = resolved || !output.changed;
+                output.changed = output.changed || resolved;
+                std::ranges::for_each(resolved, [&output](ON_Mesh& mesh) { output.meshes.items.Append(&mesh); });
+                return accepted;
+            });
         };
         const auto pair = [&](auto operation) { return require(second.Count() > 0, values::Rhino_error::invalid).transform([&] { return run(operation); }); };
         return values::visit_enumerator(request.kind,

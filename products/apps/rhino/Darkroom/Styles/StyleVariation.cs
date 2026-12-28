@@ -5,6 +5,7 @@ using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon.UI;
 using Rasm.Traversals;
 
 namespace Darkroom.Styles;
@@ -78,6 +79,13 @@ internal sealed record StyleVariation(Guid Id, VisualStyle Source, StyleEdits Ed
         string name = trimmed.Length > 0 ? trimmed : Source.Name;
         return string.Equals(name, Edits.Name, StringComparison.Ordinal) ? this : this with { Edits = Edits with { Name = name } };
     }
+
+    internal string CopyName => Wording.Write(LocalText.Culture, "Style.Copy", ("name", Named().Edits.Name));
+
+    internal StyleVariation Copied(string name) => this with { Id = Guid.CreateVersion7(), Edits = Edits with { Name = name } };
+
+    internal Seq<StyleVariation> In(Seq<StyleVariation> held)
+        => held.Exists(style => style.Id == Id) ? held.Map(style => style.Id == Id ? this : style).Strict() : this.Cons(held);
 
     internal StyleVariation Reset() => Revise(static edits => new StyleEdits(edits.Name));
 

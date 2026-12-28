@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { hashFile, hashObject } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Array, Effect, FileSystem, Option, Predicate, String, Struct } from 'effect';
+import { Array, Effect, FileSystem, Option, Order, Predicate, String, Struct } from 'effect';
 import { UserDirectories } from 'effect/persistence';
 import { CompilerCache } from '#/compiler-cache';
 import { Includes } from '#/includes';
@@ -60,7 +60,7 @@ const MetalCompiler = Object.assign(
             return { text: ended.stderr, failed: !ended.hasExitCode(0), files };
         });
         const textures = Effect.fnUntraced(function* (folder: string, options: readonly string[], configurations: readonly string[]) {
-            const headers = ['module.modulemap', 'textures.h'].map((name) => hashFile(join(folder, name)));
+            const headers = (yield* fs.readDirectory(folder, { recursive: true })).toSorted(Order.String).map((name) => [name, hashFile(join(folder, name))] as const);
             const cache = 'Modules';
             const modules = (directory: string) => ['-fmodules-validate-input-files-content', `-fmodules-cache-path=${directory}`];
             const emit = ['-Xclang', '-module-file-deps', '-Xclang', '-emit-module', '-Xclang', '-fmodule-name=textures', '-x', 'metal', '-c'];

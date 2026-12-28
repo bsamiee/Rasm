@@ -21,12 +21,12 @@ enum { material_track_lanes = 128 };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(pattern) material_lanes {
-    float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between ways a wheel or a walker could take, 0 for ground nobody crossed") USUAL(0.03F, 4.0F);
+    float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between ways a wheel or a walker could take, 0 for ground nobody crossed") USUAL(0.03F, 4.0F) PER_SURFACE;
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those ways that were taken");
     float gauge PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between the two wheels of an axle or the two feet of a walk, 0 for a single line") USUAL(0.0F, 1.9F);
     float wander PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Standard deviation of a way from a straight line, every pass taking its own where the ways do not bend") USUAL(0.0F, 0.3F);
-    float reach PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between its bends") USUAL(1.0F, 10.0F);
-    float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction walked or driven in");
+    float reach PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between its bends") USUAL(1.0F, 10.0F) PER_SURFACE;
+    float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction walked or driven in") PER_SURFACE;
     uint32_t seed SEED("Draw of the ways");
 #ifdef __METAL_VERSION__
     auto placed(const Surface_location at, const float step, const Pattern_period period) const -> struct Lane_place;

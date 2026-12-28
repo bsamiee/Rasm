@@ -1,5 +1,4 @@
 using NodaTime;
-using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Sheets;
 using Rasm.Testing;
 using Xunit;
@@ -89,10 +88,9 @@ public sealed class TitleBlocksTests {
 
     [Fact]
     public void TheRevisionTableHangsFromTheUpperRightCornerAndGrowsDownward() {
-        Sheet sheet = new(SheetSize.Standard.AnsiD, SheetOrientation.Landscape);
-        StyleMetrics style = new(SheetSize.Standard.AnsiD, DrawingScale.Full);
+        Sheet sheet = new(SheetSize.AnsiD, SheetOrientation.Landscape);
         Revision first = new(RevisionIndex.Read(RevisionScheme.AsmeY14, "A").ThrowIfFail(), new LocalDate(2026, 1, 15), "Bore enlarged", Zone: "B4");
-        DrawingMarks marks = sheet.RevisionTable([first], RevisionTableForm.AsmeY14(UnitsNet.Length.FromInches(4)).ThrowIfFail(), style);
+        DrawingMarks marks = sheet.RevisionTable([first], RevisionTableForm.AsmeY14(UnitsNet.Length.FromInches(4)).ThrowIfFail());
         SheetBounds space = sheet.DrawingSpace;
 
         Assert.Equal(new SheetBounds(space.Right - UnitsNet.Length.FromInches(7.4m), space.Top - UnitsNet.Length.FromInches(0.25m), space.Right, space.Top).Outline, marks.Strokes[0].Points);

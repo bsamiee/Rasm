@@ -174,7 +174,7 @@ public closed class Picture : KernelResource {
                 or ProceduralField.Normals or ProceduralField.NoiseMask
                 or ProceduralField.FilmTable or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity or Depth.Shading { Counts: true } ? s_values : s_colors,
             Filtered { Filter: ImageFilter.ReliefMap { Measure: ReliefMeasure.Carried { Load: var load } } } => load.Content.WithAlpha(AlphaConvention.Associated),
-            Filtered { Filter: ImageFilter.ReliefMap or ImageFilter.Defects or ImageFilter.Repair { Evidence: true } } => s_values,
+            Filtered { Filter: ImageFilter.ReliefMap or ImageFilter.Heated or ImageFilter.Defects or ImageFilter.Repair { Evidence: true } } => s_values,
             Masked => s_values,
             Filtered { Filter: ImageFilter.Photographed film } => new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Linear(film.Working))),
             InputPass pass when pass is Filtered or Warped or Convolved or Reconstructed => pass.Input.Content.WithAlpha(AlphaConvention.Associated),

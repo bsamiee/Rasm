@@ -11,7 +11,6 @@
 #include "surface.h"
 
 using shading::backed;
-using shading::draine;
 using shading::Environment;
 using shading::Lamps;
 using shading::Light;
@@ -111,7 +110,7 @@ struct Water_depths {
         const float3 loss(look.absorption);
         return fold(Steps<effect_water_most_lamps>(lamps), skylight * metal::exp(-loss * under), [&](const uint index, const float3 held) {
             const Sunken lamp = sunken[index];
-            const float lean = 4.0F * M_PI_F * draine(metal::dot(heading, lamp.toward), metal_phase_lobe{look.asymmetry, 0.0F});
+            const float lean = 4.0F * M_PI_F * metal_phase_lobe{look.asymmetry, 0.0F}(metal::dot(heading, lamp.toward));
             return held + lean * lamp.light * metal::exp(-loss * (under / metal::max(lamp.toward.y, grazing)));
         });
     }

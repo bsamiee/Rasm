@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import Concurrency
 public import MaterialsLayout
 internal import MemberwiseInit
@@ -59,11 +60,6 @@ public final class MaterialViewport: Sendable {
         public static func == (one: Self, other: Self) -> Bool { one.texture === other.texture && one.number == other.number && one.isFinished == other.isFinished }
     }
 
-    private enum Refinement: Sendable {
-        case settling(Int)
-        case gathering(samples: UInt32, Canvas)
-    }
-
     fileprivate final class Canvas: Sendable {
         let texture: any MTLTexture
 
@@ -75,6 +71,29 @@ public final class MaterialViewport: Sendable {
         }
 
         func fits(_ device: any MTLDevice, _ width: Int, _ height: Int) -> Bool { texture.device === device && texture.width == width && texture.height == height }
+    }
+
+    private struct Drawing: Sendable {
+        let shapes: [MaterialScene.Shape]
+        let programs: [MaterialProgram]
+        let framing: Framing
+        let studio: Studio?
+        let scene: MaterialScene
+        let isRested: Bool
+        let live: Canvas
+        let guides: (depths: Canvas, identities: Canvas)?
+        let opening: (method: material_method, samples: UInt32)
+        let settling: Int
+
+        func render(_ scene: MaterialScene, _ sampling: (method: material_method, samples: UInt32), into canvas: Canvas, pace: scheduling_pace) async throws(RenderingError) {
+            let shots = try framing.shots(of: scene, width: canvas.texture.width, height: canvas.texture.height).map { stated in
+                var shot = stated
+                (shot.sampling.method, shot.sampling.samples) = sampling
+                return shot
+            }
+            let picture = MaterialScene.Picture(radiance: canvas.texture, depths: guides?.depths.texture, identities: guides?.identities.texture)
+            try await scene.render(shots, by: studio, into: picture, pace: pace)
+        }
     }
 
     private struct State: Sendable {
@@ -90,69 +109,68 @@ public final class MaterialViewport: Sendable {
     }
 
     private let state = Mutex(State())
-    private let edits = AsyncLock()
+    private let turns = AsyncLock()
 
     public init() {}
 
     // --- [DRAWING]
 
     @concurrent public func draw(
-        _ shapes: [MaterialScene.Shape], _ framing: Framing = .views([.face]), by studio: Studio? = nil, width: Int, height: Int, quality: Quality = Quality(), isIdentified: Bool = false,
-        show: @Sendable (Picture) async -> Void
+        _ shapes: @Sendable @autoclosure () async throws(RenderingError) -> [MaterialScene.Shape], _ framing: Framing = .views([.face]), by studio: Studio? = nil, width: Int, height: Int,
+        quality: Quality = Quality(), isIdentified: Bool = false, show: @Sendable (Picture) async -> Void
     ) async throws(RenderingError) {
+        try await turns.withLock { () async throws(RenderingError) in
+            let drawing = try await withTaskCancellationShield { () async throws(RenderingError) in
+                let begun = try await opened(shapes(), framing, by: studio, width: width, height: height, quality: quality, isIdentified: isIdentified)
+                try await begun.render(begun.scene, begun.opening, into: begun.live, pace: scheduling_pace_frame)
+                await show(shown(begun.live, of: begun, isFinished: begun.isRested && begun.settling == 0 && quality.samples == 0))
+                return begun
+            }
+            try RenderingError.checkCancellation()
+            try await refine(drawing, quality: quality, show: show)
+        }
+    }
+
+    private func opened(
+        _ shapes: [MaterialScene.Shape], _ framing: Framing, by studio: Studio?, width: Int, height: Int, quality: Quality, isIdentified: Bool
+    ) async throws(RenderingError) -> Drawing {
         let programs = shapes.flatMap(\.surfaces).compactMap(\.source)
         let isRested = state.withLock(\.rested).elementsEqual(programs, by: ===)
-        let opened = try await placed(shapes, texels: isRested ? quality.resting : quality.moving, in: studio?.library)
-        func canvas(_ format: MTLPixelFormat) throws(RenderingError) -> Canvas { try self.canvas(format, on: opened.library.device, width: width, height: height) }
-        let live = try canvas(.rgba16Float)
-        let guides: (depths: Canvas, identities: Canvas)? = try isIdentified ? (canvas(.r32Float), canvas(.rg32Uint)) : nil
-        let denoises = framing.isFlat && opened.library.supports(.denoised)
-        let settles = denoises && quality.settling > 0
+        let scene = try await placed(shapes, texels: isRested ? quality.resting : quality.moving, in: studio?.library)
+        func canvas(_ format: MTLPixelFormat) throws(RenderingError) -> Canvas { try self.canvas(format, on: scene.library.device, width: width, height: height) }
+        let denoises = framing.isFlat && scene.library.supports(.denoised)
+        return try Drawing(
+            shapes: shapes, programs: programs, framing: framing, studio: studio, scene: scene, isRested: isRested, live: canvas(.rgba16Float),
+            guides: isIdentified ? (canvas(.r32Float), canvas(.rg32Uint)) : nil, opening: denoises ? (.denoised, 2) : (.formed, 1), settling: denoises ? quality.settling : 0)
+    }
 
-        func render(_ scene: MaterialScene, _ method: material_method, samples: UInt32, into canvas: Canvas, pace: scheduling_pace) async throws(RenderingError) {
-            let shots = try framing.shots(of: scene, width: width, height: height).map { stated in
-                var shot = stated
-                (shot.sampling.method, shot.sampling.samples) = (method, samples)
-                return shot
-            }
-            let picture = MaterialScene.Picture(radiance: canvas.texture, depths: guides?.depths.texture, identities: guides?.identities.texture)
-            try await scene.render(shots, by: studio, into: picture, pace: pace)
+    private func refine(_ drawing: Drawing, quality: Quality, show: @Sendable (Picture) async -> Void) async throws(RenderingError) {
+        let scene = drawing.isRested ? drawing.scene : try await placed(drawing.shapes, texels: quality.resting, in: drawing.studio?.library)
+        state.withLock { held in held.rested = drawing.programs }
+        let frames = max(drawing.settling, drawing.isRested || quality.samples > 0 ? 0 : 1)
+        try await (0..<frames).async.forEach { frame async throws(RenderingError) in
+            try await drawing.render(scene, drawing.opening, into: drawing.live, pace: scheduling_pace_frame)
+            await show(shown(drawing.live, of: drawing, isFinished: quality.samples == 0 && frame == frames - 1))
         }
-        func shown(_ canvas: Canvas, isFinished: Bool = false) async {
-            await show(
-                Picture(
-                    texture: canvas.texture, depths: guides?.depths.texture, identities: guides?.identities.texture, isFinished: isFinished, number: state.withLock { held in held.counted() },
-                    canvases: [canvas, guides?.depths, guides?.identities].compactMap(\.self)))
-        }
-
-        try await render(opened, denoises ? .denoised : .formed, samples: denoises ? 2 : 1, into: live, pace: scheduling_pace_frame)
-        await shown(live, isFinished: isRested && !settles && quality.samples == 0)
-        let scene = isRested ? opened : try await placed(shapes, texels: quality.resting, in: studio?.library)
-        state.withLock { held in held.rested = programs }
-
-        func next(after step: Refinement) async throws(RenderingError) -> Refinement? {
-            switch step {
-            case .settling(let frame) where denoises && frame < quality.settling:
-                try await render(scene, .denoised, samples: 2, into: live, pace: scheduling_pace_frame)
-                await shown(live, isFinished: quality.samples == 0 && frame == quality.settling - 1)
-                return .settling(frame + 1)
-            case .settling(0) where quality.samples == 0 && !isRested:
-                try await render(scene, .formed, samples: 1, into: live, pace: scheduling_pace_frame)
-                await shown(live, isFinished: true)
-                return nil
-            case .settling: return try quality.samples == 0 ? nil : .gathering(samples: 0, canvas(.rgba32Float))
-            case .gathering(let samples, let gathered):
-                try await render(scene, .traced, samples: 8, into: gathered, pace: scheduling_pace_shared)
-                let isWhole = max(samples + 8, scene.samples(in: gathered.texture)) >= quality.samples
-                switch isWhole || !denoises {
-                case true: await shown(gathered, isFinished: isWhole)
-                case false: ()
+        switch quality.samples {
+        case 0: ()
+        case let samples:
+            let gathered = try canvas(.rgba32Float, on: scene.library.device, width: drawing.live.texture.width, height: drawing.live.texture.height)
+            try await stride(from: 0, to: samples, by: 8).async.prefix { _ in scene.samples(in: gathered.texture) < samples }.forEach { _ async throws(RenderingError) in
+                try await drawing.render(scene, (.traced, 8), into: gathered, pace: scheduling_pace_shared)
+                switch drawing.settling {
+                case 0: await show(shown(gathered, of: drawing))
+                case _: ()
                 }
-                return isWhole ? nil : .gathering(samples: samples + 8, gathered)
             }
+            await show(shown(gathered, of: drawing, isFinished: true))
         }
-        var step = Refinement.settling(0)
-        while let following = try await next(after: step) { step = following }
+    }
+
+    private func shown(_ canvas: Canvas, of drawing: Drawing, isFinished: Bool = false) -> Picture {
+        Picture(
+            texture: canvas.texture, depths: drawing.guides?.depths.texture, identities: drawing.guides?.identities.texture, isFinished: isFinished, number: state.withLock { held in held.counted() },
+            canvases: [canvas, drawing.guides?.depths, drawing.guides?.identities].compactMap(\.self))
     }
 
     private func placed(_ shapes: [MaterialScene.Shape], texels: Int, in library: MaterialLibrary?) async throws(RenderingError) -> MaterialScene {
@@ -162,16 +180,14 @@ public final class MaterialViewport: Sendable {
             return shape
         }
         let owner = shapes.lazy.flatMap(\.surfaces).compactMap(\.source).first?.library ?? library
-        return try await edits.withLock { () async throws(RenderingError) in
-            switch state.withLock(\.scene) {
-            case let scene? where owner == nil || owner === scene.library:
-                try await scene.edit(sized)
-                return scene
-            case nil, .some:
-                let scene = try await MaterialScene(sized, in: owner)
-                state.withLock { held in held.scene = scene }
-                return scene
-            }
+        switch state.withLock(\.scene) {
+        case let scene? where owner == nil || owner === scene.library:
+            try await scene.edit(sized)
+            return scene
+        case nil, .some:
+            let scene = try await MaterialScene(sized, in: owner)
+            state.withLock { held in held.scene = scene }
+            return scene
         }
     }
 

@@ -1,3 +1,4 @@
+using System.Drawing;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
@@ -40,6 +41,30 @@ public sealed class FilmPhotographTests {
             }).Root);
             return toSeq(Range(0, s_frames.Count)).Find(at => ReferenceEquals(s_frames[at], scene)).IfNone(-1);
         }));
+
+    public static TheoryData<IEffect> Burning => new() { FilmPhotograph.Default with { Burn = FilmBurn.Default with { Stop = s_stop } }, FilmBurn.Default with { Stop = s_stop } };
+
+    [Theory]
+    [MemberData(nameof(Burning), DisableDiscoveryEnumeration = true)]
+    public void APartOfABurningFrameTakesItsHeatFromAllOfTheFrameThatStands(IEffect film) {
+        EffectContext part = s_scene with { Window = Some((PixelExtent.Validated(3200, 1800).ThrowIfFail(), new Point(320, 180))), Time = NodaTime.Duration.FromSeconds(120 / Rate) };
+        Seq<Picture> small = [.. s_frames.Map(static _ => new Picture.Frame())];
+        Shot shot = new(Rate, static number => (UInt128)number, (number, size) => size.Match<(Picture, EffectContext)>(
+            Some: extent => (small[number], s_scene with { Extent = extent }), None: () => (s_frames[number], part)));
+
+        Option<Picture> heat = Run(Graph(film, s_frames[120], part with { Shot = shot }).Root).Heat;
+
+        Assert.Same(small[100], heat.Map(Scene).IfNone(s_frames[0]));
+        Assert.True(Run(Graph(film, s_frames[120], part with { Shot = new Shot(Rate, static number => (UInt128)number, (_, _) => (s_frames[120], part)) }).Root).Heat.IsNone);
+    }
+
+    private static FilmRun Run(Picture picture)
+        => picture switch {
+            Picture.Filtered { Filter: ImageFilter.Photographed { Run: var run } } => run,
+            Picture.Filtered { Filter: ImageFilter.Burned { Run: var run } } => run,
+            Picture.InputPass pass => Run(pass.Input),
+            _ => throw new InvalidOperationException($"{picture.GetType().Name} leads to no film"),
+        };
 
     public static TheoryData<IEffect, bool> Read => new() {
         { FilmPhotograph.Default, true },

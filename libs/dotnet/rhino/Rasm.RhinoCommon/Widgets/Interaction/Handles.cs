@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -424,7 +425,8 @@ public static class Handles {
         => spot.Direction.Length / double.Max(double.Cos(share * spot.Angle.Radians.ToDouble()), 0.02d);
 
     extension(WidgetState<LightState> light) {
-        public Widget Grips(Plane facing) {
+        [Description("Grips that place and aim the light over its outline, with those of its radius, sides and beam where it is sized")]
+        public Widget Grips(Plane facing, bool sized = true) {
             LightShape shape = light.Value.Spec.Shape;
             double least = light.Units.Tolerances.Absolute;
             return shape.Center.Map(center => shape.Outline(facing)
@@ -432,10 +434,13 @@ public static class Handles {
                     new Drag(new PartMotion.Translate(at, Plane.WorldXY, Axes.XYZ)) { Guide = new Guide { Elevator = ElevatorMode.FromPlane } }))
                 + (shape.Aim.Exists(aim => aim.Direction.Length > least)
                     ? Grip(LightProperties.Target, GripUserInterfaceObjectShape.Triangle, static at => Point(at)) : Widget.Empty)
-                + (light.Of(LightProperties.Radius).Value.Exists(radius => radius > least)
+                + (sized ? Sized(center) : Widget.Empty)).IfNone(Widget.Empty);
+
+            Widget Sized(Point3d center)
+                => (light.Of(LightProperties.Radius).Value.Exists(radius => radius > least)
                     ? Rounded(LightProperties.Radius, radius => Of(new PartMotion.Translate(radius, facing with { Origin = center }, Axes.X))) : Widget.Empty)
                 + shape.Sides.Map(sides => Edge(LightProperties.Length, center, sides.Length) + Edge(LightProperties.Width, center, sides.Width)).IfNone(Widget.Empty)
-                + (shape is LightShape.SpotLight spot ? Rims(spot) : Widget.Empty)).IfNone(Widget.Empty);
+                + (shape is LightShape.SpotLight spot ? Rims(spot) : Widget.Empty);
 
             Widget Edge(Property<LightState, double> side, Point3d center, Vector3d along)
                 => along.Length > least ? Rounded(side, length => Along(length, new Ray3d(center, along), 0.5d)) : Widget.Empty;

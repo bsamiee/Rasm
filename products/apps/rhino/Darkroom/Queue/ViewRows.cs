@@ -327,12 +327,13 @@ internal static class ViewRows {
 
     // --- [PICTURES]
 
-    internal static ItemPicture.Live Picture(Workspace workspace, QueuedRender entry)
-        => new((workspace.Stack, workspace.Looks, workspace.View.Preview, entry,
-            Moment: workspace.View.Entry == Some(entry.Id) ? workspace.View.Moment : 0,
+    internal static ItemPicture.Live Picture(Workspace workspace, QueuedRender entry) {
+        int moment = workspace.View.Entry == Some(entry.Id) ? workspace.View.Moment : 0;
+        return new((workspace.Stack, workspace.Looks, workspace.View.Preview, entry, moment,
             Revision: workspace.Picture.SourceId == entry.Id ? workspace.Picture.Revision : 0L, Kept: KeptFrames.Revision(entry.Id)),
-            size => RenderPicture.Entry(PictureCache.Of(workspace.Document), workspace, entry,
+            size => RenderPicture.Entry(workspace, entry, moment, KeptFrames.At(entry.Id, moment),
                 workspace.View.Preview.Filter(static preview => preview is not PicturePreview.Layer).Map(preview => preview.Applied(workspace.Stack)), size));
+    }
 
     internal static IO<Option<KeptGeneration>> Printed(Workspace workspace, Guid entry, int moment)
         => workspace.Run.Work.IsNone ? KeptFrames.At(entry, moment) : IO.pure(workspace.Run.Generation(entry, moment));

@@ -38,8 +38,8 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
 
     [Fact]
     public void APaperFrameHasThePixelsItsSheetTakesAtTheStatedDensity() {
-        Assert.Equal(new Size(7016, 4961), new FrameRatio.Paper(SheetSize.Standard.A2, SheetOrientation.Landscape).Pixels);
-        Assert.Equal(new Size(3456, 5184), new FrameRatio.Paper(SheetSize.Standard.ArchD, SheetOrientation.Portrait, 144d).Pixels);
+        Assert.Equal(new Size(7016, 4961), new FrameRatio.Paper(SheetSize.A2, SheetOrientation.Landscape).Pixels);
+        Assert.Equal(new Size(3456, 5184), new FrameRatio.Paper(SheetSize.ArchD, SheetOrientation.Portrait, 144d).Pixels);
     }
 
     [Fact]
@@ -60,7 +60,7 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
                 let split = new FrameKey.Line(new UnitLine(UnitPoint.Bottom with { X = x }, UnitPoint.Top with { X = x }))
                 let view = new WorkspaceView { Tool = Some<PictureTool>(new PictureTool.Compare(split, new CompareSide.Prior())) }
                 let room = Studio.Room(doc) with { Stack = EffectChain.Empty, Picture = picture, View = view }
-                from drawn in use(RenderPicture.Shown(PictureCache.Of(doc), room, frames[0], room.Shown(session))(size))
+                from drawn in use(RenderPicture.Shown(room, frames[0], room.Shown(session))(size))
                 from source in use(IO.lift(drawn.Retain().ToFin(Errors.Cancelled).Bind(static held => MetalImages.Backed(held.Texture, held))))
                 from image in use(IO.lift(Assert.IsType<Rasm.Skia.Media.ImageSource.Backed>(source).Open(new PaintDevice.Raster())))
                 from pixels in use(() => SKBitmap.FromImage(image))
@@ -76,7 +76,7 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
     public async Task SimultaneousReadersShareOneRenderAndDroppingItsSourceKeepsOtherPicturesAndHeldTextures() {
         using PictureCache cache = new();
         using TextureLease texture = await RhinoHost.RunAsync(MetalRenderer.Default.Bind(static renderer => IO.lift(renderer.Textures.Leased(Painted(Vector4.One)))));
-        PictureKey picture = new(Guid.NewGuid(), 1, new PictureKind.Plain(), UnitRect.Unit, s_extent);
+        PictureKey picture = new(Guid.NewGuid(), 1, new PictureKind.Graded(EffectChain.Empty), UnitRect.Unit, s_extent);
         PictureKey other = picture with { SourceId = Guid.NewGuid() };
         Atom<int> renders = Atom(0);
         TaskCompletionSource<Unit> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);

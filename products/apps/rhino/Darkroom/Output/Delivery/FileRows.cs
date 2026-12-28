@@ -292,8 +292,7 @@ internal static class CompanionRows {
         Option<string> unavailable = plan.Filter(held => !table && held.Unmapped > 0).Map(held => Wording.Write(LocalText.Culture, "Files.MapUnavailable", ("count", held.Unmapped)));
         Option<ItemPicture> picture = table
             ? workspace.Picture.Frame.Map<ItemPicture>(_ => new ItemPicture.Live((option.Key, workspace.Picture.SourceId, workspace.Picture.Revision, workspace.Stack, workspace.Picture.LutOmitted),
-                size => RenderPicture.Frame(PictureCache.Of(workspace.Document), workspace,
-                    EffectChain.Validated(toSeq(workspace.Stack.Effects.Except(workspace.Picture.LutOmitted))), None, size)))
+                size => RenderPicture.Frame(workspace, EffectChain.Validated(toSeq(workspace.Stack.Effects.Except(workspace.Picture.LutOmitted))), size)))
             : from held in plan
               from first in files.Head
               select (ItemPicture)new ItemPicture.Drawn(ProofImages.CoordinatePreview(held, first));

@@ -1,7 +1,9 @@
 use core::mem;
 use core::time::Duration;
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io;
+use std::path::PathBuf;
 
 use camino::Utf8Path;
 use itertools::Itertools as _;
@@ -48,6 +50,7 @@ struct Run<'context> {
 }
 
 struct Ran {
+    external: BTreeMap<PathBuf, outcome::CopyBack>,
     mirrored: sync::Outcome<Option<Finished>>,
     outcome: Outcome,
     interrupted: Option<u8>,
@@ -186,9 +189,11 @@ impl Run<'_> {
     fn ended(&mut self, connection: &Connection<'_>, ran: Ran) -> (u8, Option<MirrorState>) {
         let status = ran.mirrored.end.as_ref().map(|finished| finished.exit_code);
         let copy_back = outcome::copied_back(self, connection, &ran);
-        let brought = super::fetch::bring_back(&connection.taken.target, &self.record.caller.paths);
-        brought.err().into_iter().for_each(|error| self.stream.note(format_args!("warning: could not bring back a path the arguments named: {error}")));
-        let unapplied = status == Some(0) && copy_back.unapplied(self.record.commit.is_some());
+        let result = ran.external.values().find(|change| change.unapplied(false)).unwrap_or_else(|| match &copy_back {
+            outcome::CopyBack::None => ran.external.values().next().unwrap_or(&copy_back),
+            outcome::CopyBack::Returned { .. } | outcome::CopyBack::Failed { .. } => &copy_back,
+        });
+        let unapplied = status == Some(0) && result.unapplied(self.record.commit.is_some());
         let own = status.map_or(EXIT_TOOL_FAILURE, i32::saturating_cast);
         let exit = ran.interrupted.or(unapplied.then_some(122)).unwrap_or(own);
         let overloaded = ran.outcome.cpu_steal_percent.filter(|&percent| percent >= OVERLOADED_PERCENT);
@@ -196,7 +201,7 @@ impl Run<'_> {
         self.record.exit_code = status;
         outcome::report(self, &connection.taken.member, &ran, exit, &copy_back);
         let Ran { mirrored: sync::Outcome { pack_bytes, pack_route, sync, .. }, outcome, .. } = ran;
-        self.record.end = Some(End { outcome, pack_bytes, pack_route, copy_back: copy_back.status() });
+        self.record.end = Some(End { outcome, pack_bytes, pack_route, copy_back: result.status() });
         (exit, status.map(|_| sync).filter(|sync| *sync != connection.taken.member.sync))
     }
 }

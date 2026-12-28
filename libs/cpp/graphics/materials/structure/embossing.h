@@ -160,7 +160,7 @@ struct Nearest_shape {
 [[gnu::always_inline]] inline auto material_shapes::nearest(const Surface_state held) const -> Nearest_shape {
     const Surface_location at = located(held);
     const bool walled = ground == material_shape_ground_unit || ground == material_shape_ground_wall;
-    const Fixing_rows laid = united(held) ? rows.rows(held) : rows.on(at, walled ? Pattern_period(float2(held.unit.period), held.period.stretch) : held.period, held.object, alternated());
+    const Fixing_rows laid = united(held) ? rows.rows(held) : rows.on(at, walled ? wall_period(held) : held.period, held.object, alternated());
     const float2 step = laid.pitch;
     const float members = float(Steps<material_most_bars>(metal::max(bars, 1U)).count);
 
@@ -236,7 +236,10 @@ struct Nearest_shape {
         const bool inside = shape.outside.value < 0.0F;
         const bool set = attached != 0U;
         const Dual<2> cover = shape.covered();
-        const Surface_state laid = set && piece.stated() ? held.replaced(piece.surface(), cover, held.constituent).with<&Surface_state::conductor>(inside ? Band_spectrum{} : held.conductor) : held;
+        const Surface_state laid = set && piece.stated() ? held.replaced(piece.surface(), cover, held.constituent)
+                                                               .with<&Surface_state::conductor, &Surface_state::hardness>(
+                                                                   inside ? Band_spectrum{} : held.conductor, mix(held.hardness, piece.resistance(held.hardness), cover))
+                                                         : held;
         return laid.raised(risen + shapes.located(held).hidden(gauge * section.energy() * shape.measure.y, visible))
             .with<&Surface_state::surface, &Surface_state::recess, &Surface_state::edge, &Surface_state::contact, &Surface_state::element, &Surface_state::constituent, &Surface_state::wear>(
                 with<&metal_surface_properties::opacity>(laid.surface, laid.surface.opacity * (1.0F - open * cover.value)),

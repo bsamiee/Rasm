@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <utility>
 #include <vector>
 
 #include "graphics/scheduling/plan.h"
@@ -21,6 +20,7 @@ using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::Plan;
 using scheduling::plane;
+using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
@@ -47,7 +47,9 @@ auto planned(const imaging_guided_filter& settings, const scheduling_request& re
             const auto reduction = settings.reduction != 0U ? settings.reduction : settings.radius >= 16U ? 4U : settings.radius >= 8U ? 2U : 1U;
             const bool scalar = settings.scalar != 0U;
             const bool colored = settings.guide.color > 0.0F;
-            const Record record{Imaging_guided{.guide = settings.guide, .tolerance = variance, .radius = static_cast<float>(1U + (settings.radius - 1U) / reduction)}};
+            const auto cells = static_cast<std::uint16_t>(1U + (settings.radius - 1U) / reduction);
+            const auto cell = static_cast<std::uint16_t>(reduction);
+            const Record record{Imaging_guided{.guide = settings.guide, .tolerance = variance, .radius = static_cast<float>(cells)}};
             const auto averages = [&](std::uint32_t layers) {
                 auto content = plane(scheduling_format_rgba32_float, 1U + (request.width - 1U) / reduction, 1U + (request.height - 1U) / reduction);
                 content.kind = scheduling_resource_kind_planes;
@@ -55,28 +57,28 @@ auto planned(const imaging_guided_filter& settings, const scheduling_request& re
                 content.step = reduction;
                 return content;
             };
-            const auto pass = [&](const char* function, const scheduling_resource& output, std::vector<Resource> reads, Averaging averaging = {}) {
+            const auto pass = [&](const char* function, const scheduling_resource& output, const std::vector<Resource>& reads, Reach reach, Averaging averaging = {}) {
                 return plan.run({.function = function},
                     output,
-                    {.resources = std::move(reads),
+                    {.resources = reads,
                         .records = {record},
-                        .constants = {
-                            constant(imaging_guided_constant_scalar, scalar),
-                            constant(imaging_guided_constant_colored, colored),
-                            constant(imaging_guided_constant_column, averaging.down),
-                            constant(imaging_guided_constant_fitted, averaging.fitted)
-                        }});
+                        .constants =
+                            {constant(imaging_guided_constant_scalar, scalar),
+                                constant(imaging_guided_constant_colored, colored),
+                                constant(imaging_guided_constant_column, averaging.down),
+                                constant(imaging_guided_constant_fitted, averaging.fitted)},
+                        .reach = std::vector(reads.size(), reach)});
             };
             const auto moments = averages(scalar ? (colored ? 4U : 2U) : (colored ? 7U : 3U));
             const auto lines = averages(scalar ? 1U : (colored ? 4U : 2U));
             const auto picture = plan.required(imaging_guided_role_picture, any);
             const auto guide = plan.holds(imaging_guided_role_guide) ? plan.required(imaging_guided_role_guide, any_size(any)) : picture;
-            const auto measured = pass("imaging_guided_moments", moments, {picture, guide, plan.supplied(imaging_guided_role_weights, any_size(any))});
-            const auto across = pass("imaging_guided_average", moments, {measured});
-            const auto fitted = pass("imaging_guided_average", lines, {across}, {.down = true, .fitted = true});
-            const auto smoothed = pass("imaging_guided_average", lines, {fitted});
-            const auto finished = pass("imaging_guided_average", lines, {smoothed}, {.down = true});
-            pass("imaging_guided", as_role(imaging_guided_role_smoothed, any), {guide, finished});
+            const auto measured = pass("imaging_guided_moments", moments, {picture, guide, plan.supplied(imaging_guided_role_weights, any_size(any))}, {.across = cell, .down = cell});
+            const auto across = pass("imaging_guided_average", moments, {measured}, {.across = cells});
+            const auto fitted = pass("imaging_guided_average", lines, {across}, {.down = cells}, {.down = true, .fitted = true});
+            const auto smoothed = pass("imaging_guided_average", lines, {fitted}, {.across = cells});
+            const auto finished = pass("imaging_guided_average", lines, {smoothed}, {.down = cells}, {.down = true});
+            pass("imaging_guided", as_role(imaging_guided_role_smoothed, any), {guide, finished}, {.across = 1U, .down = 1U});
             return plan;
         });
 }

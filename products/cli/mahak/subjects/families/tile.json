@@ -4,7 +4,18 @@
         "reference": "Etched Ceramic Tile, Cream_12324_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [0.272, 0.203], "joint": [0.006, 0.006], "depth": 0.003, "bond": { "base": "running", "divisions": { "stretchers": { "scatter": [0.05, 0, 0] }, "lapped": { "scatter": [0.05, 0, 0] } } }, "tolerance": "machined", "edge": "eased", "cut": [1, 1, 1] },
+            {
+                "stage": "material_units",
+                "base": "hexagon_pavers",
+                "turns": 1,
+                "size": [0.272, 0.203],
+                "joint": [0.006, 0.006],
+                "depth": 0.003,
+                "bond": { "base": "running", "divisions": { "stretchers": { "scatter": [0.05, 0, 0] }, "lapped": { "scatter": [0.05, 0, 0] } } },
+                "tolerance": "machined",
+                "edge": "eased",
+                "cut": [1, 1, 1]
+            },
             { "stage": "material_mix", "base": "clay_porcelain", "matrix": { "body": { "color": [0.52, 0.44, 0.37] }, "mottle": 0.06 } },
             { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.05, 0.06, 0.08] } } },
             { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.36, 0.27, 0.17] } } }, "joint": { "recess": 0.001 } }
@@ -36,7 +47,7 @@
         "reference": "Tiles 119_ambientCG",
         "width": 0.7,
         "formed": [
-            { "stage": "material_fired_clay", "base": "penny_tile", "units": { "cell": "penny_dotted", "joint": [0.0015, 0.0015] } },
+            { "stage": "material_fired_clay", "base": "penny_tile", "units": { "bond": "penny_dotted", "joint": [0.0015, 0.0015] } },
             { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.6, 0.72, 0.56] }, "share": 1 }] }, "film": { "roughness": 0.04 } } } }] },
             {
                 "stage": "material_shade_variation",
@@ -75,7 +86,7 @@
         "reference": "Rectangular Matte Ceramic Tile, Teal Blue_11282_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_fired_clay", "base": "frit_tile", "units": { "size": [0.52, 0.134], "joints": { "perpend": { "width": 0.009, "least": 0.0063, "most": 0.0135 }, "bed": { "width": 0.009, "least": 0.0063, "most": 0.0135 } } } },
+            { "stage": "material_fired_clay", "base": "frit_tile", "units": { "size": [0.52, 0.134], "joint": [0.009, 0.009] } },
             { "stage": "material_ceramic_glazing", "base": "turquoise", "glazes": [{ "glaze": { "base": "turquoise", "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.133, 0.283, 0.287] }, "share": 1 }], "dyes": [] }, "film": { "roughness": 0.44 } } } }] },
             { "stage": "material_pointing", "base": "tile_grout", "mortar": { "matrix": { "body": { "color": [0.36, 0.28, 0.17] } } }, "joint": { "recess": 0.003 } }
         ]
@@ -95,7 +106,7 @@
         "reference": "Tiles 107_ambientCG",
         "width": 1.2,
         "formed": [
-            { "stage": "material_fired_clay", "base": "wall_tile", "units": { "size": [0.147, 0.147], "joints": { "perpend": { "width": 0.003, "least": 0.0021, "most": 0.0045 }, "bed": { "width": 0.003, "least": 0.0021, "most": 0.0045 } } } },
+            { "stage": "material_fired_clay", "base": "wall_tile", "units": { "size": [0.147, 0.147], "joint": [0.003, 0.003] } },
             { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.9, 0.9, 0.9] }, "share": 1 }] }, "film": { "roughness": 0.05 } } } }] },
             { "stage": "material_pointing", "base": "tile_grout", "mortar": { "matrix": { "body": { "color": [0.42, 0.42, 0.4] } } } }
         ]

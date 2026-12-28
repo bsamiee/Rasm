@@ -64,8 +64,10 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_transition_role 
 // --- [PICTURES]
 
 typedef struct SUBJECT(motion) effect_transition_frame {
-    simd_float4 surround MEANING("Light beside a picture that does not fill the frame, linear and premultiplied");
-    packed_float4 window MEANING("Rectangle of the output the pictures fill, as origin and size in shares of it, beside which the output stays clear. Empty for the whole output");
+    simd_float4 surround PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light beside a picture that does not fill the frame, linear and premultiplied") USUAL(0.0F, 1.0F);
+    packed_float4 window PARAMETER(
+        parameter_unit_one, -INFINITY, INFINITY, "Rectangle of the output the pictures fill, as origin and size in shares of it, beside which the output stays clear. Empty for the whole output")
+        USUAL(0.0F, 1.0F);
     metal_pixel_encoding source MEANING("Form of the first picture. One with mip levels is linear and premultiplied");
     metal_pixel_encoding destination;
     metal_pixel_encoding output;
@@ -99,7 +101,7 @@ typedef struct SUBJECT(motion) effect_transition_dissolve {
 } effect_transition_dissolve;
 
 typedef struct SUBJECT(motion) effect_transition_camera {
-    simd_float4 veil MEANING("Linear light the pictures pass through at the middle, with its share in alpha");
+    simd_float4 veil PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Linear light the pictures pass through at the middle, with its share in alpha") USUAL(0.0F, 1.0F);
     packed_float2 center PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Point a zoom and a roll hold still, in shares of the frame");
     packed_float2 travel PARAMETER(parameter_unit_one, -64.0F, 64.0F, "Path of the camera across the transition, in frames. 1 lays the pictures side by side");
     packed_float2 parallax PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Shift of the nearest point across the transition, right and down, where the pictures have depth") USUAL(-0.2F, 0.2F);
@@ -141,15 +143,15 @@ typedef struct SUBJECT(motion) effect_transition_wipe {
     float cell_corners PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Sides of the hole a piece opens by, 0 for a circle");
     float cell_angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading of the first side of that hole") USUAL(-3.1415927F, 3.1415927F);
     float influence PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the guide against the outline");
-    packed_float2 light MEANING("Light of the first picture, by its sRGB level, that changes first and last. Equal numbers read the guide picture instead");
+    packed_float2 light PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of the first picture, by its sRGB level, that changes first and last. Equal numbers read the guide picture instead");
     uint32_t hexagonal MEANING("Six-sided pieces in place of squares");
     uint32_t inverted MEANING("Runs the wipe from its end");
     uint32_t reserved;
 } effect_transition_wipe;
 
 typedef struct SUBJECT(motion) effect_transition_front {
-    simd_float4 emission MEANING("Linear light at the front, with the share of the picture it hides in alpha");
-    simd_float4 stain MEANING("Color light keeps passing the changed picture, with its amount in alpha");
+    simd_float4 emission PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Linear light at the front, with the share of the picture it hides in alpha") USUAL(0.0F, 16.0F);
+    simd_float4 stain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color light keeps passing the changed picture, with its amount in alpha");
     float duration PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the transition one place takes to change");
     float lag PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the transition this front trails the one before");
     float ahead PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the transition its light arrives early");
@@ -180,8 +182,8 @@ typedef struct SUBJECT(motion) effect_transition_flow {
 // --- [MATTER]
 
 typedef struct SUBJECT(relief) effect_transition_stock {
-    simd_float4 back MEANING("Back of the sheet, linear, with the share it hides of the picture shining through");
-    simd_float4 edge MEANING("Color of the cut edge, linear, which glass gives the light it lets through, with its share on chipped rims in alpha");
+    simd_float4 back PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Back of the sheet, linear, with the share it hides of the picture shining through");
+    simd_float4 edge PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of the cut edge, linear, which glass gives the light it lets through, with its share on chipped rims in alpha");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Thickness of the sheet, the pane or the wet film") USUAL(0.0F, 0.05F);
     float roughness PARAMETER(parameter_unit_one, 0.02F, 1.0F, "Polish of the surface");
     float ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Refractive index of the surface. 1 reflects nothing");
@@ -191,8 +193,8 @@ typedef struct SUBJECT(relief) effect_transition_stock {
 } effect_transition_stock;
 
 typedef struct SUBJECT(light) effect_transition_light {
-    simd_float4 direction MEANING("Toward the lamp (right, down, viewer), with its angular radius in radians in w");
-    simd_float4 color MEANING("Light of the lamp in highlights, linear");
+    simd_float4 direction PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Toward the lamp (right, down, viewer), with its angular radius in radians in w") USUAL(-1.0F, 1.0F);
+    simd_float4 color PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light of the lamp in highlights, linear") USUAL(0.0F, 1.0F);
     float ambient PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light arriving from all around");
     float shadow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth of cast and contact shadows");
     uint32_t reserved[2];
@@ -203,13 +205,14 @@ typedef struct SUBJECT(light) effect_transition_light {
 typedef struct SUBJECT(motion) effect_transition_scene {
     effect_transition_frame frame;
     effect_transition_timing timing;
-    uint32_t front_count PARAMETER(parameter_unit_one, 0U, effect_transition_limit_fronts, "Fronts in use, on whatever sheet bears the first picture. The last one opens what lies behind it");
+    uint32_t front_count COUNTS("fronts");
     effect_transition_camera camera;
     effect_transition_wipe wipe MEANING("When each place changes");
-    effect_transition_front fronts MEANING("What passes over a place in turn: chars, glows, wets, freezes, opens")[effect_transition_limit_fronts];
+    effect_transition_front fronts MEANING("What passes over a place in turn, on whatever sheet bears the first picture: chars, glows, wets, freezes, opens. The last one opens what lies behind it")
+    [effect_transition_limit_fronts];
     effect_transition_flow flow MEANING("Where a place moves while a front changes it");
-    motion_field motion MEANING("What the vectors of the picture of motion mean. The whole transition is one second of their clip. A span of 0 for no motion");
-    motion_field returning MEANING("The same for the motion the second picture reads");
+    motion_field motion SUPPLIED("What the vectors of the picture of motion mean. The whole transition is one second of their clip. A span of 0 for no motion");
+    motion_field returning SUPPLIED("The same for the motion the second picture reads");
     effect_transition_stock stock MEANING("What the first picture is printed on, whatever moves it");
     effect_transition_light light;
     COSTS(1U, 64U)
@@ -238,9 +241,9 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_transition_edge 
 } effect_transition_edge;
 
 typedef struct SUBJECT(form) effect_transition_prisms {
-    simd_float4 ground MEANING("Wall and floor behind the prisms, linear, clear at alpha 0");
+    simd_float4 ground PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Wall and floor behind the prisms, linear, clear at alpha 0");
     simd_float2 count PARAMETER(parameter_unit_one, 0.0F, effect_transition_limit_prisms, "Prisms across and down, in rows that follow the angle. 0 down for square ones");
-    simd_float2 extent MEANING("Size of the drawing surface used to place the prism delays");
+    simd_float2 extent SUPPLIED("Size of the drawing surface used to place the prism delays");
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading each prism turns toward") USUAL(-3.1415927F, 3.1415927F);
     float turn PARAMETER(parameter_unit_radian, 0.1F, 3.1415927F, "Angle between the pictures: a quarter turn is a cube, a half turn a card");
     float lift PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Rise toward the eye halfway") USUAL(0.0F, 1.0F);
@@ -283,7 +286,7 @@ typedef struct SUBJECT(motion) effect_transition_melt {
 } effect_transition_melt;
 
 typedef struct SUBJECT(motion) effect_transition_genie {
-    packed_float4 into MEANING("Rectangle the picture is drawn into, as origin and size in shares of the frame, which can lie outside it");
+    packed_float4 into PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Rectangle the picture is drawn into, as origin and size in shares of the frame, which can lie outside it") USUAL(0.0F, 1.0F);
     packed_float2 near PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Start and end of the side by the edge moving and narrowing, in shares of the transition");
     packed_float2 far PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Start and end of the opposite side following it");
     effect_transition_edge edge MEANING("Edge the picture leaves through");
@@ -292,9 +295,9 @@ typedef struct SUBJECT(motion) effect_transition_genie {
 } effect_transition_genie;
 
 typedef struct SUBJECT(form) effect_transition_container {
-    simd_float4 from_rect MEANING("Origin and size at the start, in shares of the frame");
-    simd_float4 to_rect MEANING("Origin and size at the end, in shares of the frame");
-    simd_float4 shadow MEANING("Linear color of the shadow, with its depth in alpha");
+    simd_float4 from_rect PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Origin and size at the start, in shares of the frame") USUAL(0.0F, 1.0F);
+    simd_float4 to_rect PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Origin and size at the end, in shares of the frame") USUAL(0.0F, 1.0F);
+    simd_float4 shadow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Linear color of the shadow, with its depth in alpha");
     float from_radius PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Corner at the start") USUAL(0.0F, 0.5F);
     float to_radius PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Corner at the end") USUAL(0.0F, 0.5F);
     float shadow_feather PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Softness of the shadow") USUAL(0.0F, 0.2F);
@@ -335,7 +338,7 @@ typedef struct SUBJECT(motion) effect_transition_shatter {
 
 // --- [TRANSITION]
 
-typedef struct effect_transition {
+typedef struct __attribute__((swift_attr("BitwiseCopyable"))) effect_transition {
     effect_transition_scene scene;
     effect_transition_geometry geometry MEANING("How the sheet that bears the first picture moves");
     uint32_t reserved[3];
@@ -390,266 +393,6 @@ static inline simd_float2 effect_transition_counted(const simd_float2 count, con
 }
 
 #ifndef __METAL_VERSION__
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-#define LAMP(around, depth) .light = {.direction = {-0.42F, -0.5F, 0.75F, 0.1F}, .color = {1.0F, 1.0F, 1.0F, 1.0F}, .ambient = around, .shadow = depth}
-#define SHEET(...) .stock = {__VA_ARGS__, .roughness = 0.3F, .ior = 1.5F}, LAMP(0.4F, 0.75F)
-#define CENTERED .center = {0.5F, 0.5F}
-#define SHUTTER(open) .shutter = {.seconds = open, .opening = 0.3F, .closing = 0.3F}
-#define WIPE(length, softness, ...) .timing = {.seconds = length}, .front_count = 1U, .wipe = {CENTERED, __VA_ARGS__}, .fronts = {{.duration = softness}}
-#define CROSSING(start, end) .dissolve = {.leaving = {start, end}, .arriving = {start, end}}
-#define GLASS_PANE(clearness) \
-    .scene = { \
-        .frame = {.side = 1.0F, .taps = 16U}, \
-        .timing = {SHUTTER(0.028F), .seconds = 1.4F}, \
-        .camera = {.perspective = 0.45F}, \
-        .stock = {.back = {0.25F, 0.28F, 0.28F, 1.0F}, .edge = {0.72F, 0.86F, 0.82F, 0.5F}, .thickness = 0.006F, .roughness = 0.12F, .ior = 1.5F, .clarity = clearness, .bevel = 0.004F}, \
-        LAMP(0.4F, 0.6F) \
-    }
-#define GLASS_STAR \
-    .unevenness = 0.8F, .straying = 0.5F, .forks = 1U, .forking = 0.16F, .fork_angle = 0.55F, .first = 0.02F, .growth = 1.6F, .concentric = 0.9F, .reach = 1.2F, .chord = 1.0F, .arc = 1.6F, \
-    .drift = 0.4F, .stepping = 0.02F
-#define GLASS_FALL .toughness = 8.0F, .rupture = 0.12F, .hold = 0.35F, .settle = 0.05F, .reach = 0.35F, .tumble = 7.0F, .gravity = 9.81F, .depth = 0.12F
-
-// --- [WIPES]
-
-PRESET effect_transition effect_transition_crossfade = {.scene = {.timing = {.seconds = 0.4F}, .camera = {CENTERED, CROSSING(0.0F, 1.0F)}}};
-PRESET effect_transition effect_transition_linear_wipe = {.scene = {WIPE(0.6F, 0.08F, .corners = 1.0F)}};
-PRESET effect_transition effect_transition_iris_wipe = {.scene = {.timing = {.seconds = 0.6F}, .front_count = 1U, .wipe = {CENTERED}, .fronts = {{.duration = 0.02F}}}};
-PRESET effect_transition effect_transition_star_wipe = {.scene = {WIPE(0.6F, 0.02F, .angle = -0.9424778F, .corners = 5.0F, .inset = 0.55F)}};
-PRESET effect_transition effect_transition_clock_wipe = {.scene = {WIPE(0.8F, 0.02F, .angle = -1.5707963F, .winding = 1.0F)}};
-PRESET effect_transition effect_transition_spiral = {.scene = {WIPE(0.9F, 0.04F, .winding = 0.45F, .turns = 2.5F)}};
-PRESET effect_transition effect_transition_blinds = {.scene = {WIPE(0.6F, 0.05F, .corners = 1.0F, .repeats = 9.0F)}};
-PRESET effect_transition effect_transition_honeycomb = {.scene = {WIPE(0.8F, 0.02F, .angle = 0.6F, .corners = 1.0F, .cell = 0.1F, .growth = 0.35F, .cell_corners = 6.0F, .hexagonal = 1U)}};
-PRESET effect_transition effect_transition_splinters = {.scene = {WIPE(0.8F, 0.06F, .angle = 0.4F, .corners = 1.0F, .scatter = 0.5F, .cell = 0.12F, .jitter = 1.0F)}};
-PRESET effect_transition effect_transition_burn = {
-    .scene = {
-        .frame = {.side = 0.05F},
-        .timing = {.seconds = 2.2F},
-        .front_count = 2U,
-        .wipe = {CENTERED, .angle = 0.5F, .corners = 1.0F, .roughness = 0.55F, .grain = 0.0125F},
-        .fronts =
-            {{.emission = {0.0F, 0.0F, 0.0F, 0.3F}, .stain = {0.05F, 0.025F, 0.012F, 1.0F}, .duration = 0.02F, .ahead = 0.08F, .behind = 0.06F},
-                {.emission = {14.0F, 3.2F, 0.35F, 0.2F}, .duration = 0.008F, .lag = 0.05F, .ahead = 0.02F, .behind = 0.012F, .breakup = 0.7F, .grain = 0.002F, .relief = 0.0003F}},
-        .stock = {.roughness = 0.6F, .ior = 1.5F},
-        LAMP(0.5F, 0.6F)
-    }
-};
-PRESET effect_transition effect_transition_discharge = {
-    .scene = {
-        .timing = {.seconds = 1.8F},
-        .front_count = 2U,
-        .wipe = {.center = {0.5F, 1.0F}, .branches = 7.0F, .roughness = 0.5F, .grain = 0.07F, .growth = 0.45F},
-        .fronts = {
-            {.emission = {2.4F, 5.0F, 14.0F, 0.0F}, .stain = {0.08F, 0.05F, 0.04F, 0.9F}, .duration = 0.01F, .ahead = 0.015F, .behind = 0.05F},
-            {.emission = {3.0F, 0.7F, 0.1F, 0.0F}, .duration = 0.01F, .lag = 0.12F, .behind = 0.02F}
-        }
-    }
-};
-PRESET effect_transition effect_transition_tear = {
-    .scene = {
-        .timing = {.seconds = 0.9F},
-        .front_count = 1U,
-        .wipe = {CENTERED, .angle = 0.25F, .corners = 1.0F, .roughness = 0.12F, .grain = 0.2F},
-        .fronts = {{.emission = {0.85F, 0.83F, 0.79F, 1.0F}, .duration = 0.002F, .ahead = 0.012F, .breakup = 0.4F, .grain = 0.025F, .relief = 0.008F}},
-        .stock = {.roughness = 0.9F, .ior = 1.5F},
-        LAMP(0.5F, 0.7F)
-    }
-};
-PRESET effect_transition effect_transition_ink = {
-    .scene = {
-        .timing = {.seconds = 1.8F},
-        .front_count = 2U,
-        .wipe = {CENTERED, .roughness = 0.6F, .grain = 0.33F},
-        .fronts = {{.stain = {0.02F, 0.02F, 0.05F, 1.0F}, .duration = 0.05F, .ahead = 0.04F, .behind = 0.2F}, {.duration = 0.18F, .lag = 0.16F}},
-        .flow = {.turbulence = 0.022F, .eddy = 0.2F}
-    }
-};
-PRESET effect_transition effect_transition_smoke = {
-    .scene = {
-        .timing = {.seconds = 1.6F},
-        .front_count = 1U,
-        .wipe = {CENTERED, .angle = -1.5707963F, .corners = 1.0F, .roughness = 0.75F, .grain = 0.33F},
-        .fronts = {{.emission = {0.25F, 0.25F, 0.27F, 0.6F}, .duration = 0.3F, .ahead = 0.12F, .behind = 0.2F, .breakup = 0.6F, .grain = 0.2F}},
-        .flow = {.turbulence = 0.045F, .eddy = 0.33F}
-    }
-};
-PRESET effect_transition effect_transition_wind = {
-    .scene = {WIPE(0.8F, 0.1F, .corners = 1.0F, .roughness = 0.35F, .grain = 0.017F, .stretch = 16.0F), .flow = {.drift = {0.15F, 0.0F}, .streak = 0.006F, .unevenness = 1.0F}}
-};
-PRESET effect_transition effect_transition_meniscus = {
-    .scene = {
-        .timing = {.seconds = 0.9F},
-        .front_count = 2U,
-        .wipe = {CENTERED, .corners = 1.0F, .roughness = 0.1F, .grain = 0.33F, .smoothness = 1.0F},
-        .fronts =
-            {{.duration = 0.01F, .ahead = 0.04F, .refraction = 0.024F},
-                {.emission = {0.5F, 0.55F, 0.6F, 0.0F}, .duration = 0.01F, .ahead = 0.04F, .behind = 0.04F, .refraction = -0.024F, .relief = 0.01F}},
-        .stock = {.roughness = 0.08F, .ior = 1.5F},
-        LAMP(0.4F, 0.4F)
-    }
-};
-PRESET effect_transition effect_transition_sound_figure = {.scene = {WIPE(1.4F, 0.03F, .modes = {3.0F, 5.0F}, .roughness = 0.08F, .grain = 0.005F)}};
-PRESET effect_transition effect_transition_swirl = {
-    .scene = {.timing = {.seconds = 0.9F}, .front_count = 1U, .fronts = {{.duration = 1.0F}}, .flow = {CENTERED, .turn = 8.0F, .radius = 0.75F, .falloff = 2.0F}}
-};
-
-PRESET effect_transition effect_transition_displacement = {.scene = {.timing = {.seconds = 0.6F}, .front_count = 1U, .fronts = {{.duration = 1.0F}}, .flow = {.turbulence = 0.03F, .eddy = 0.125F}}};
-PRESET effect_transition effect_transition_squeeze = {.scene = {WIPE(0.6F, 0.09F, .angle = -0.15F, .corners = 1.0F), .flow = {.drift = {-0.5F, 0.0F}}}};
-PRESET effect_transition effect_transition_closing_grid = {
-    .scene = {WIPE(0.7F, 0.03F, .angle = 0.7853982F, .corners = 1.0F, .cell = 0.03F, .growth = -0.7F, .cell_corners = 4.0F, .cell_angle = 0.7853982F)}
-};
-PRESET effect_transition effect_transition_rising_dust = {
-    .scene = {WIPE(1.2F, 0.1F, .angle = -1.5707963F, .corners = 1.0F, .roughness = 0.85F, .grain = 0.2F), .flow = {.turbulence = 0.04F, .eddy = 0.2F}}
-};
-PRESET effect_transition effect_transition_coarse_sand = {
-    .scene = {
-        .frame = {.side = 1.2F},
-        .timing = {.seconds = 1.2F},
-        .front_count = 1U,
-        .wipe = {CENTERED, .angle = 0.4F, .corners = 1.0F, .roughness = 0.35F, .grain = 0.24F},
-        .fronts = {{.duration = 0.001F, .behind = 0.399F}}
-    }
-};
-PRESET effect_transition effect_transition_dust = {
-    .scene = {
-        .frame = {.side = 1.2F},
-        .timing = {.seconds = 1.5F},
-        .front_count = 1U,
-        .wipe = {CENTERED, .angle = 3.1415927F, .corners = 1.0F, .roughness = 0.4F, .grain = 0.3F},
-        .fronts = {{.duration = 0.001F, .behind = 0.379F}}
-    }
-};
-PRESET effect_transition effect_transition_glass_clusters = {
-    .scene = {
-        .timing = {.seconds = 0.9F},
-        .front_count = 2U,
-        .wipe = {CENTERED, .corners = 1.0F, .cell = 0.18F, .jitter = 1.0F, .growth = 0.18F},
-        .fronts = {{.duration = 0.08F, .ahead = 0.01F, .refraction = 0.011F}, {.emission = {0.25F, 0.25F, 0.25F, 0.25F}, .duration = 0.08F, .behind = 0.01F, .refraction = -0.011F}}
-    }
-};
-
-// --- [CAMERAS]
-
-PRESET effect_transition effect_transition_push = {.scene = {.timing = {.seconds = 0.5F}, .camera = {CENTERED, .travel = {1.0F, 0.0F}, .border = effect_transition_border_open}}};
-PRESET effect_transition effect_transition_whip = {
-    .scene = {.frame = {.taps = 24U}, .timing = {SHUTTER(0.042F), .seconds = 0.35F}, .camera = {CENTERED, .travel = {2.0F, 0.0F}, CROSSING(0.35F, 0.65F)}}
-};
-PRESET effect_transition effect_transition_zoom = {.scene = {.frame = {.taps = 24U}, .timing = {SHUTTER(0.07F), .seconds = 0.5F}, .camera = {CENTERED, CROSSING(0.325F, 0.675F), .zoom = 2.5F}}};
-PRESET effect_transition effect_transition_spin = {
-    .scene = {.frame = {.taps = 24U}, .timing = {SHUTTER(0.072F), .seconds = 0.6F}, .camera = {CENTERED, CROSSING(0.35F, 0.65F), .zoom = 1.2F, .roll = 2.2F}}
-};
-PRESET effect_transition effect_transition_defocus = {
-    .scene = {
-        .frame = {.highlights = 3.0F, .taps = 48U},
-        .timing = {.seconds = 0.7F},
-        .camera = {CENTERED, CROSSING(0.3F, 0.7F), .iris = {.blades = 6, .roundness = 0.25F, .squeeze = 1.0F, .circumradius = 1.0F}, .defocus = 0.05F}
-    }
-};
-PRESET effect_transition effect_transition_flash = {.scene = {.timing = {.seconds = 0.4F}, .camera = {CENTERED, CROSSING(0.375F, 0.625F), .exposure = 4.0F}}};
-PRESET effect_transition effect_transition_dip = {.scene = {.timing = {.seconds = 0.8F}, .camera = {.veil = {0.0F, 0.0F, 0.0F, 1.0F}, CENTERED, CROSSING(0.5F, 0.5F)}}};
-PRESET effect_transition effect_transition_light_leak = {.scene = {.timing = {.seconds = 0.8F}, .camera = {.veil = {6.0F, 1.6F, 0.25F, 0.85F}, CENTERED, CROSSING(0.3F, 0.7F), .exposure = 1.0F}}};
-PRESET effect_transition effect_transition_pixelate = {.scene = {.timing = {.seconds = 0.6F}, .camera = {CENTERED, CROSSING(0.25F, 0.75F), .mosaic = 0.04F}}};
-PRESET effect_transition effect_transition_glitch = {
-    .scene = {.timing = {.delay = {0.0F, 0.06F, 0.12F}, .seconds = 0.4F}, .camera = {CENTERED, .travel = {1.0F, 0.0F}, .mosaic = 0.0055F, .border = effect_transition_border_open}}
-};
-PRESET effect_transition effect_transition_depth = {.scene = {.timing = {.seconds = 0.8F}, .camera = {CENTERED, .parallax = {0.075F, 0.0F}, CROSSING(0.0F, 1.0F), .steps = 24U}}};
-
-// --- [MOVING_SHEETS]
-
-PRESET effect_transition effect_transition_cube = {
-    .scene = {.timing = {.seconds = 0.9F}, .camera = {.perspective = 0.45F}, SHEET(.edge = {0.1F, 0.1F, 0.1F, 1.0F})},
-    .geometry = effect_transition_geometry_prisms,
-    .prisms = {.ground = {0.012F, 0.012F, 0.015F, 1.0F}, .count = {1.0F, 1.0F}, .angle = 3.1415927F, .turn = 1.5707963F, .recede = 0.55F, .mirror = 0.12F}
-};
-PRESET effect_transition effect_transition_cards = {
-    .scene =
-        {.timing = {.stagger = 0.5F, .ease = {1.0F, 1.0F}, .seconds = 1.1F},
-            .camera = {.perspective = 0.5F},
-            .wipe = {CENTERED, .angle = 0.5F, .corners = 1.0F},
-            SHEET(.edge = {0.6F, 0.6F, 0.58F, 1.0F}, .thickness = 0.012F)},
-    .geometry = effect_transition_geometry_prisms,
-    .prisms = {.ground = {0.02F, 0.02F, 0.025F, 1.0F}, .count = {6.0F, 4.0F}, .turn = 3.1415927F, .lift = 0.12F}
-};
-PRESET effect_transition effect_transition_slats = {
-    .scene = {.timing = {.stagger = 0.55F, .seconds = 1.0F}, .camera = {.perspective = 0.3F}, .wipe = {CENTERED, .corners = 1.0F}, SHEET(.edge = {0.05F, 0.05F, 0.05F, 1.0F})},
-    .geometry = effect_transition_geometry_prisms,
-    .prisms = {.ground = {0.02F, 0.02F, 0.02F, 1.0F}, .count = {9.0F, 1.0F}, .turn = 2.0943951F}
-};
-PRESET effect_transition effect_transition_doors = {
-    .scene = {.frame = {.surround = {0.0F, 0.0F, 0.0F, 1.0F}}, .timing = {.seconds = 1.0F}, .camera = {.perspective = 0.55F}, SHEET(.back = {0.2F, 0.12F, 0.07F, 1.0F}, .thickness = 0.02F)},
-    .geometry = effect_transition_geometry_panels,
-    .panels = {.count = 2.0F, .swing = 1.75F, .recede = 0.8F}
-};
-PRESET effect_transition effect_transition_folding_screen = {
-    .scene = {.timing = {.seconds = 0.9F}, .camera = {.perspective = 0.45F}, SHEET(.back = {0.8F, 0.78F, 0.74F, 0.85F}, .thickness = 0.006F)},
-    .geometry = effect_transition_geometry_panels,
-    .panels = {.count = 6.0F}
-};
-PRESET effect_transition effect_transition_page_peel = {
-    .scene = {.timing = {.seconds = 0.9F}, .camera = {.perspective = 0.35F}, SHEET(.back = {0.8F, 0.78F, 0.74F, 0.85F})},
-    .geometry = effect_transition_geometry_page,
-    .page = {.corner = {1.0F, 1.0F}, .radius = 0.13F}
-};
-PRESET effect_transition effect_transition_book_page = {
-    .scene = {.timing = {.seconds = 0.9F}, .camera = {.perspective = 0.35F}, SHEET(.back = {0.8F, 0.78F, 0.74F, 0.85F})},
-    .geometry = effect_transition_geometry_page,
-    .page = {.corner = {1.0F, 1.0F}, .angle = 0.75F, .radius = 0.2F}
-};
-PRESET effect_transition effect_transition_drawn_curtain = {
-    .scene = {.timing = {.seconds = 1.3F}, .camera = {.perspective = 0.4F}, .stock = {.roughness = 0.6F, .ior = 1.5F}, LAMP(0.4F, 0.75F)},
-    .geometry = effect_transition_geometry_curtain,
-    .curtain = {.folds = 9.0F, .fullness = 5.0F, .irregularity = 0.8F, .sway = 0.25F, .leaves = 1U}
-};
-PRESET effect_transition effect_transition_stage_curtain = {
-    .scene = {.timing = {.seconds = 1.6F}, .camera = {.perspective = 0.4F}, .stock = {.roughness = 0.6F, .ior = 1.5F}, LAMP(0.4F, 0.75F)},
-    .geometry = effect_transition_geometry_curtain,
-    .curtain = {.folds = 14.0F, .fullness = 5.0F, .irregularity = 0.8F, .sway = 0.2F, .leaves = 2U}
-};
-PRESET effect_transition effect_transition_melting_paint = {
-    .scene = {.timing = {.seconds = 1.6F}, .stock = {.thickness = 0.02F, .roughness = 0.2F, .ior = 1.5F}, LAMP(0.4F, 0.6F)},
-    .geometry = effect_transition_geometry_melt,
-    .melt = {.run = 0.17F, .unevenness = 1.4F, .stretch = 0.45F}
-};
-PRESET effect_transition effect_transition_dock = {
-    .scene = {.timing = {.seconds = 0.5F}, .camera = {.dissolve = {.leaving = {0.85F, 1.0F}}}},
-    .geometry = effect_transition_geometry_genie,
-    .genie = {.into = {0.46F, 1.0F, 0.08F, 0.0F}, .near = {0.0F, 1.0F}, .far = {0.0F, 1.0F}}
-};
-PRESET effect_transition effect_transition_motion_morph = {
-    .scene = {.timing = {.seconds = 0.8F}}, .geometry = effect_transition_geometry_morph, .morph = {.consistency = 0.015F, .strength = 1.0F, .longest = 0.4F}
-};
-PRESET effect_transition effect_transition_breaking_pane = {
-    GLASS_PANE(0.0F),
-    .geometry = effect_transition_geometry_shatter,
-    .shatter = {.cracks = {.center = {-0.14F, -0.05F}, GLASS_STAR}, .energy = 1.6F, GLASS_FALL, .speed = 2.6F, .push = 0.55F, .steps = 1U}
-};
-PRESET effect_transition effect_transition_breaking_window = {
-    GLASS_PANE(0.75F),
-    .geometry = effect_transition_geometry_shatter,
-    .shatter = {.cracks = {.center = {0.27F, -0.15F}, GLASS_STAR}, .energy = 1.0F, GLASS_FALL, .speed = 2.6F, .push = 0.55F, .steps = 1U}
-};
-PRESET effect_transition effect_transition_blast = {
-    GLASS_PANE(0.0F),
-    .geometry = effect_transition_geometry_shatter,
-    .shatter = {.cracks = {.center = {0.0F, 0.3F}, GLASS_STAR}, .energy = 1.6F, GLASS_FALL, .speed = 4.0F, .push = -0.3F, .bounce = 0.4F, .steps = 48U}
-};
-PRESET effect_transition effect_transition_crazed_pane = {
-    GLASS_PANE(0.0F),
-    .geometry = effect_transition_geometry_shatter,
-    .shatter = {.cracks = {GLASS_STAR}, .sites = 420U, .evenness = 0.4F, .energy = 1.6F, GLASS_FALL, .speed = 0.6F, .push = 0.2F, .steps = 1U}
-};
-
-#undef CENTERED
-#undef CROSSING
-#undef GLASS_FALL
-#undef GLASS_PANE
-#undef GLASS_STAR
-#undef LAMP
-#undef SHEET
-#undef SHUTTER
-#undef WIPE
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

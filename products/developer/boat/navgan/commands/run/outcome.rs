@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
 use bstr::BString;
 use itertools::Itertools as _;
 use rasm_boat::access::HostedPort;
@@ -35,6 +38,22 @@ pub(super) enum CopyBack {
 }
 
 impl CopyBack {
+    pub(super) fn external(stream: &mut Stream, path: &Path, outcome: Result<PatchOutcome, AppError>) -> Self {
+        match outcome {
+            Ok(changes) => {
+                match &changes {
+                    PatchOutcome::Conflict { patch, reason, .. } => stream.note(format_args!("CONFLICT: {} changed locally, conflicting edits kept at {} ({reason})", path.display(), patch.display())),
+                    PatchOutcome::Applied { .. } | PatchOutcome::Kept { .. } => stream.note(format_args!("received changes to {}", path.display())),
+                }
+                Self::Returned { changes, route: PackRoute::Ssh }
+            }
+            Err(error) => {
+                stream.note(format_args!("could not retrieve changes to {}: {error}", path.display()));
+                Self::Failed { error: error.message().to_owned() }
+            }
+        }
+    }
+
     pub(super) const fn unapplied(&self, committed: bool) -> bool {
         match self {
             Self::Returned { changes: PatchOutcome::Kept { .. }, .. } => !committed,
@@ -58,7 +77,7 @@ struct Report<'run> {
     #[serde(skip_serializing_if = "Option::is_none")]
     commit: Option<&'run Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    scratch: Option<&'run std::path::Path>,
+    scratch: Option<&'run Path>,
     exit_code: u8,
     command_exit_code: Option<i32>,
     seconds: Seconds,
@@ -68,6 +87,8 @@ struct Report<'run> {
     #[serde(flatten)]
     mirrored: &'run sync::Outcome<Option<Finished>>,
     copy_back: &'run CopyBack,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    external: &'run BTreeMap<PathBuf, CopyBack>,
     #[serde(flatten)]
     serve: Option<&'run ServeArgs>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -156,6 +177,7 @@ pub(super) fn report(run: &mut Run<'_>, member: &Member, ran: &Ran, exit_code: u
             outcome: &ran.outcome,
             mirrored: &ran.mirrored,
             copy_back,
+            external: &ran.external,
             serve: run.serve.as_ref(),
             exposed: run.serve.as_ref().map(|_| run.exposed.as_slice()),
         }),

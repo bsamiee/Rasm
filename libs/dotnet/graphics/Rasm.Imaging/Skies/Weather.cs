@@ -6,10 +6,28 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 
 namespace Rasm.Imaging.Skies;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public sealed partial record WeatherWind {
+    [Description("The wind a native record states")]
+    public static WeatherWind Of(shading_weather_wind stated)
+        => new() {
+            VelocityX = UnitsNet.Speed.FromMetersPerSecond(stated.velocity.X), VelocityY = UnitsNet.Speed.FromMetersPerSecond(stated.velocity.Y), VelocityZ = UnitsNet.Speed.FromMetersPerSecond(stated.velocity.Z),
+            Roughness = UnitsNet.Length.FromMeters(stated.roughness), Gustiness = stated.gustiness, GustLength = UnitsNet.Length.FromMeters(stated.gust_length),
+            GustLife = NodaTime.Duration.FromSeconds(stated.gust_life), Seed = stated.seed,
+        };
+
+    [Description("The wind as a native record states it")]
+    public shading_weather_wind Parameters()
+        => new() {
+            velocity = new Vector3((float)VelocityX.MetersPerSecond, (float)VelocityY.MetersPerSecond, (float)VelocityZ.MetersPerSecond), roughness = (float)Roughness.Meters,
+            gustiness = Gustiness, gust_length = (float)GustLength.Meters, gust_life = (float)GustLife.TotalSeconds, seed = Seed,
+        };
+}
 
 [Description("Rain, sleet or snow of a storm between the camera and a scene in meters. Its wind runs along x, y and z, y up and z against the second axis of the world")]
 public sealed record Weather : IEffect<Weather> {

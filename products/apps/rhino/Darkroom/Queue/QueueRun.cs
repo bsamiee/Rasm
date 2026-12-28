@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using Darkroom.Cameras;
 using NodaTime;
@@ -211,14 +212,17 @@ internal static partial class QueueRun {
 
     public static IO<Unit> Follow => ViewRendering.Follow >> IO.lift(static () => ignore(Session.StartAsync(Offered)));
 
+    [Description("The folder another Rhino started this one to render. It renders that one alone, then quits")]
+    internal static IO<Option<FolderPath>> Assigned
+        => IO.lift(static () => Variable(FolderVariable).ToOption().Bind(static key => Conversions.Present(Environment.GetEnvironmentVariable(key))).Traverse(FolderPath.From).As());
+
     internal static IO<Unit> RenderFolder(RhinoDoc doc)
-        => from key in IO.lift(Variable(FolderVariable))
-           from keyed in IO.lift(() => Conversions.Present(Environment.GetEnvironmentVariable(key)))
-           from folder in keyed.Match(
-               Some: static held => IO.lift(FolderPath.From(held)),
+        => from assigned in Assigned
+           from folder in assigned.Match(
+               Some: IO.pure,
                None: () => Prompt.Of(Wording.Write(LocalText.Culture, "Queue.FolderPrompt"), new ValueRequest<string>(new Domain<string>.File(new FileRules(FileChoice.Folder))))
                    .Ask(doc).Bind(static entered => IO.lift(FolderPath.From(entered.Value))))
-           from started in keyed.IsNone ? ViewRendering.Start(folder)
+           from started in assigned.IsNone ? ViewRendering.Start(folder)
                : IO.lift(() => ignore(ProcessEnvironment.WithInherited(Session.Activities.Map(static source => source.Name).ToOption(), inherited => Session.StartAsync(
                    ViewRendering.Rendered(folder).Ensuring(RhinoProcess.Quit.OnMainThread), nameof(RenderFolder),
                    inherited.TraceId != default ? Some(new TraceLink(inherited, ActivityKind.Consumer)) : None))))

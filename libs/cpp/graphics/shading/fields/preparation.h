@@ -22,7 +22,8 @@ typedef struct field_grid {
     packed_float3 across MEANING("Way from one to the next along a row");
     packed_float3 down MEANING("Way from one row to the next");
     packed_float3 inward MEANING("Way from one layer of cells to the next");
-    packed_float2 extent MEANING("Width and height of the whole picture, for fields laid by a share of it");
+    packed_float2 extent MEANING("Width and height of the whole picture, for fields laid by a share of it or read once for all of it");
+    packed_float2 corner MEANING("Place of its first corner");
     packed_float3 right MEANING("Way to the same place one repeat further along a row, 0 where the picture does not repeat");
     packed_float3 below MEANING("Way to it one repeat further down");
     float stretch PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Most a regular spacing may change by to come round with it");
@@ -64,7 +65,7 @@ typedef struct field_distribution {
     uint32_t bins MEANING("How many lie in each of the even steps from the least to the greatest")[field_distribution_bins];
 } field_distribution;
 
-static_assert(sizeof(field_grid) == 96U && alignof(field_grid) == 4U && sizeof(field_point) == 44U && alignof(field_point) == 4U);
+static_assert(sizeof(field_grid) == 104U && alignof(field_grid) == 4U && sizeof(field_point) == 44U && alignof(field_point) == 4U);
 static_assert(sizeof(field_output) == 16U && alignof(field_output) == 8U);
 static_assert(sizeof(field_distribution) == 16U + 4U * field_distribution_bins && __builtin_offsetof(field_distribution, bins) == 16U);
 
@@ -119,7 +120,7 @@ template <typename Host, typename... Type>
 [[kernel]] void fields_plane(const device uchar* chain [[buffer(0)]], const constant field_grid& grid [[buffer(1)]], const device field_output* outputs [[buffer(2)]]) {
     const uint2 cell = grid_position();
     const Field_site at = grid_site(grid, uint3(cell, 0U));
-    const Field_textures textures = Field_textures::behind(chain, float2(grid.extent));
+    const Field_textures textures = Field_textures::behind(chain, float2(grid.extent), float2(grid.corner));
     const auto host = [&]() -> Host {
         if constexpr (metal::is_same_v<Host, Field_textures>) {
             return textures;
@@ -144,7 +145,7 @@ template <typename None, typename... Type>
         return uint3(blocks[thread_there.y]) * grid.block + uint3(thread_there.x % grid.block, row % grid.block, row / grid.block);
     };
     const uint3 cell = fields_are_sparse ? listed() : thread_there;
-    fields_taken(chain, Field_types<None, Type...>{}, grid_site(grid, cell), Field_textures::behind(chain, float2(grid.extent)), [&](const uint index, const Field_sample found) {
+    fields_taken(chain, Field_types<None, Type...>{}, grid_site(grid, cell), Field_textures::behind(chain, float2(grid.extent), float2(grid.corner)), [&](const uint index, const Field_sample found) {
         const Field_volume_output output = outputs[index];
         output.texture.write(prepared_texel(output.holds, output.lane, found), cell);
     });
@@ -160,7 +161,7 @@ template <typename None, typename... Type>
     const uint row = grid_position().x;
     const field_point there = points[row];
     const Field_site at(Surface_location{float3(there.point), float3(there.across), float3(there.down)}, there.time, there.shutter);
-    fields_taken(chain, Field_types<None, Type...>{}, at, Field_textures::behind(chain, float2(grid.extent)), [&](const uint index, const Field_sample found) {
+    fields_taken(chain, Field_types<None, Type...>{}, at, Field_textures::behind(chain, float2(grid.extent), float2(grid.corner)), [&](const uint index, const Field_sample found) {
         values[row * results + index] = packed_float4(prepared_texel(outputs[index].holds, outputs[index].lane, found));
     });
 }

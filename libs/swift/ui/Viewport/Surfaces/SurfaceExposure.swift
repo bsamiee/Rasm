@@ -109,17 +109,15 @@ extension SurfacePicture {
             library: Self.library)
     }
 
-    @discardableResult public func exposed(
-        by exposure: SurfaceExposure, through rays: SurfaceRays, into values: any MTLTexture, on ring: FrameRing, within budget: SubmissionBudget = SubmissionBudget(ceiling: 4)
-    ) async throws(RenderingError) -> SubmissionBudget {
-        let totals = try (0..<2).map { _ throws(RenderingError) in
-            try values.device.texture(SurfacePlanes.descriptor(.rg32Float, width: values.width, height: values.height, usage: [.shaderRead, .shaderWrite]), label: "Viewport.Exposure")
-        }
-        return try await ring.submit(units: exposure.rounds, within: budget, label: "Viewport.Exposure") { graph, range throws(RenderingError) in
-            let passes = try range.map { round throws(RenderingError) in
-                try exposed(by: exposure, round: round, through: rays, adding: round == 0 ? nil : totals[(round + 1) % 2], total: totals[round % 2], into: values)
+    public func exposed(by exposure: SurfaceExposure, through rays: SurfaceRays, into values: any MTLTexture) -> Pass {
+        @Sendable func sum() -> MTLTextureDescriptor { SurfacePlanes.descriptor(.rg32Float, width: values.width, height: values.height, usage: [.shaderRead, .shaderWrite]) }
+        return .transient(sum(), label: "Viewport.Exposure") { even in
+            Pass.transient(sum(), label: "Viewport.Exposure") { odd throws(RenderingError) in
+                try (0..<exposure.rounds).map { round throws(RenderingError) in
+                    let (earlier, total) = round.isMultiple(of: 2) ? (odd, even) : (even, odd)
+                    return try exposed(by: exposure, round: round, through: rays, adding: round == 0 ? nil : earlier, total: total, into: values)
+                }
             }
-            try graph.encode(passes, label: "Viewport.Exposure")
         }
     }
 }

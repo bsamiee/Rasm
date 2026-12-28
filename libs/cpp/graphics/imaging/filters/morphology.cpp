@@ -20,31 +20,32 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::Plan;
+using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::texels;
 using scheduling::within;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto reaches(const imaging_extremum_line& line) -> bool { return std::abs(line.radius) > 0.0F; }
 
-auto swept(Plan& plan, Resource picture, const scheduling_resource& content, const imaging_extremum_line& line, const scheduling_resource& output) -> Resource {
+auto swept(Plan& plan, Resource picture, const scheduling_resource& content, const std::vector<imaging_extremum_line>& lines, const scheduling_resource& output) -> Resource {
     const auto [width, height, _] = content.extent;
-    const bool level = line.down == 0;
-    const Record record{line};
     auto runs = content;
     runs.kind = scheduling_resource_kind_planes;
     runs.extent[2] = 2U;
-    const auto held =
-        plan.run({.function = "imaging_extremum_runs", .grid = {level ? 1U : width, level ? height : 1U, 2U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(level ? width : height)},
+    return std::ranges::fold_left(lines, picture, [&](Resource held, const imaging_extremum_line& line) {
+        const bool level = line.down == 0;
+        const auto along = [&](float steps) { return Reach{.across = texels(line.across != 0 ? steps : 0.0F), .down = texels(level ? 0.0F : steps)}; };
+        const auto reach = along(std::abs(line.radius));
+        const Record record{line};
+        const auto run = plan.run(
+            {.function = "imaging_extremum_runs", .grid = {level ? 1U : width, level ? height : 1U, 2U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(level ? width : height)},
             runs,
-            {.resources = {picture}, .records = {record}});
-    return plan.run({.function = "imaging_extremum"}, output, {.resources = {picture, held}, .records = {record}});
-}
-
-auto swept(Plan& plan, Resource picture, const scheduling_resource& content, const std::vector<imaging_extremum_line>& lines, const scheduling_resource& output) -> Resource {
-    return std::ranges::fold_left(
-        std::views::indices(lines.size()), picture, [&](Resource held, std::size_t index) { return swept(plan, held, content, lines[index], index + 1UZ == lines.size() ? output : content); });
+            {.resources = {held}, .records = {record}, .reach = {along(2.0F * std::abs(line.radius))}});
+        return plan.run({.function = "imaging_extremum"}, &line == &lines.back() ? output : content, {.resources = {held, run}, .records = {record}, .reach = {reach, reach}});
+    });
 }
 
 auto lines_of(const imaging_extremum& extremum) -> std::vector<imaging_extremum_line> {
@@ -66,12 +67,10 @@ auto lines_of(const imaging_extremum& extremum) -> std::vector<imaging_extremum_
 }
 
 auto padded(scheduling_resource content, const std::vector<imaging_extremum_line>& lines) -> scheduling_resource {
-    auto slants = lines
-                  | std::views::filter([](const imaging_extremum_line& line) static { return line.across * line.down != 0; })
-                  | std::views::transform([](const imaging_extremum_line& line) static { return static_cast<std::uint32_t>(std::abs(line.radius)); });
-    const auto margin = std::ranges::fold_left(slants, 0U, [](std::uint32_t held, std::uint32_t slant) static { return std::max(held, slant); });
-    content.extent[0] = std::min<std::uint32_t>(content.extent[0] + 2U * margin, extremum_longest_side);
-    content.extent[1] = std::min<std::uint32_t>(content.extent[1] + 2U * margin, extremum_longest_side);
+    const auto beyond = [](const imaging_extremum_line& line) static { return line.across * line.down != 0 ? 2U * static_cast<std::uint32_t>(std::abs(line.radius)) : 0U; };
+    const auto margin = std::ranges::max(lines | std::views::transform(beyond));
+    content.extent[0] = std::min<std::uint32_t>(content.extent[0] + margin, extremum_longest_side);
+    content.extent[1] = std::min<std::uint32_t>(content.extent[1] + margin, extremum_longest_side);
     return content;
 }
 

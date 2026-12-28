@@ -85,7 +85,7 @@ typedef struct SUBJECT(light) imaging_glare_eye {
     float years PARAMETER(parameter_unit_one, 0.0F, 120.0F, "Age of the viewer in years, as an older eye scatters more") USUAL(20.0F, 80.0F);
 } imaging_glare_eye;
 
-typedef struct SUBJECT(light) imaging_glare_cause {
+typedef struct __attribute__((swift_attr("BitwiseCopyable"))) SUBJECT(light) imaging_glare_cause {
     imaging_glare_kind kind MEANING("What spreads the light");
 
     union {

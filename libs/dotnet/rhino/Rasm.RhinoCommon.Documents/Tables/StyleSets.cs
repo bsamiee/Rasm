@@ -1,9 +1,8 @@
+using System.ComponentModel;
 using System.Globalization;
 using LanguageExt.ClassInstances;
-using Rasm.Drafting;
 using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
-using Rasm.Drafting.Sheets;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
@@ -49,18 +48,16 @@ public sealed record StyleSpec {
 
     public Option<Prune> Prune { get; init; }
 
-    public static StyleSpec From(RhinoDoc doc, SheetSize size, Seq<DrawingScale> scales, Option<DraftingConvention> convention = default, Seq<StrokeStyle> additionalStrokes = default) {
-        DraftingConvention held = convention.IfNone(size.Convention);
-        return From(doc, held.Lines.At(size), scales.Distinct().Map(scale => new StyleMetrics(size, scale, held)), additionalStrokes);
-    }
-
-    public static StyleSpec From(RhinoDoc doc, LineGroup lines, Seq<StyleMetrics> lettering, Seq<StrokeStyle> additionalStrokes = default) {
-        Seq<StyleMetrics> styles = lettering.Strict();
+    [Description("Styles of drawings that each stand at their scale on a sheet, with a section style for every material of their practice")]
+    public static StyleSpec From(RhinoDoc doc, Seq<StyleMetrics> drawings, Seq<StrokeStyle> additionalStrokes = default) {
+        Seq<StyleMetrics> styles = drawings.Strict();
+        Seq<LineGroup> lines = styles.Map(static style => style.Lines).Distinct().Strict();
         return new() {
-            HatchPatterns = Tables.HatchPatterns.Standard(lines).Cons(styles.Bind(metrics => metrics.Convention.Materials
-                .Choose(material => Tables.HatchPatterns.Standard(material, metrics.Scale, lines.Stroke(LineRole.Hatching).Width)))).Strict(),
-            Linetypes = (lines.StandardStrokes() + additionalStrokes).Distinct().Map(Tables.Linetypes.Standard).Strict(),
-            SectionStyles = [Tables.SectionStyles.Standard(doc, lines)],
+            HatchPatterns = (lines.Map(static group => Tables.HatchPatterns.Standard(group))
+                + styles.Bind(static style => style.Convention.Materials.Choose(material => Tables.HatchPatterns.Standard(material, style)))).Strict(),
+            Linetypes = (lines.Bind(static group => group.StandardStrokes()) + additionalStrokes).Distinct().Map(Tables.Linetypes.Standard).Strict(),
+            SectionStyles = (lines.Map(group => Tables.SectionStyles.Standard(doc, group))
+                + styles.Bind(static style => style.Convention.Materials).Distinct().Map(material => Tables.SectionStyles.Standard(doc, material, styles))).Strict(),
             DimensionStyles = styles.Map(metrics => Tables.DimensionStyles.Standard(doc, metrics)).Strict(),
             CurrentDimensionStyle = styles.Head.Map(metrics => new ComponentRef<DimensionStyle>(Tables.DimensionStyles.Name(metrics.Size, metrics.Scale))),
         };

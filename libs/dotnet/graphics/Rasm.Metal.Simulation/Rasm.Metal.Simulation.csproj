@@ -7,7 +7,7 @@
         <Description>Simulate fluids, fire, smoke, waves and particles in physical units on a Metal GPU, fed by drawn masks and moving pictures</Description>
         <InterfaceLibrary>rasm-simulation</InterfaceLibrary>
         <RecordForm>Followed</RecordForm>
-        <RecordFixed>simulation_medium;simulation_particle_emission</RecordFixed>
+        <RecordFixed>simulation_medium;simulation_particle_emission;simulation_ocean_sea;simulation_ocean_swell;simulation_ocean_gain</RecordFixed>
         <RecordUsings>Rasm.Imaging.Shading;Rasm.Metal.Pipelines</RecordUsings>
     </PropertyGroup>
 
@@ -37,15 +37,17 @@
 
     <ItemGroup Label="Typed Records">
         <RecordHeader Remove="@(RecordHeader)" />
-        <RecordHeader Include="$(NativeSources)simulation/particles/forces.h;$(NativeSources)simulation/particles/look.h;$(NativeSources)simulation/particles/sources.h" Namespace="$(RootNamespace)" />
+        <RecordHeader Include="$(NativeSources)simulation/particles/forces.h;$(NativeSources)simulation/particles/look.h;$(NativeSources)simulation/particles/sources.h;$(NativeSources)simulation/water/ocean.h" Namespace="$(RootNamespace)" />
+        <RecordType Include="$(RootNamespace).OceanFoam" Declaration="simulation_foam" />
         <RecordType Include="$(RootNamespace).SpriteShape" Declaration="effect_sprite_shape" />
+        <RecordType Include="Rasm.Imaging.Skies.WeatherWind" Declaration="shading_weather_wind" />
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
         <InterfaceHeader Include="$(NativeSources)simulation/**/*.h" />
-        <BindingHeader Include="$(NativeSources)effects/water/surface.h" MethodClassName="EffectTypes" Access="Public" Using="Rasm.Imaging.Shading" Plans="exclude" />
-        <BindingHeader Include="$(NativeSources)simulation/particles/state.h" MethodClassName="ParticleTypes" Access="Public" />
-        <BindingHeader Include="$(NativeSources)simulation/**/*.h;$(NativeSources)shading/fields/lowering.h" Exclude="$(NativeSources)simulation/particles/state.h" LibraryPath="$(InterfaceLibrary)"
-            Using="Rasm.Imaging;Rasm.Imaging.Shading;Rasm.Metal.Commands;Rasm.Metal.Pipelines" />
+        <BindingHeader Include="$(NativeSources)simulation/particles/neighbors.h;$(NativeSources)simulation/particles/state.h" MethodClassName="ParticleTypes" Access="Public" Plans="exclude" />
+        <BindingHeader Include="$(NativeSources)simulation/particles/neighbors.h" MethodClassName="Planners" Access="Internal" Layout="false" Plans="include" />
+        <BindingHeader Include="$(NativeSources)simulation/**/*.h;$(NativeSources)shading/fields/lowering.h" Exclude="$(NativeSources)simulation/particles/neighbors.h;$(NativeSources)simulation/particles/state.h" LibraryPath="$(InterfaceLibrary)"
+            Using="Rasm.Imaging;Rasm.Imaging.Shading;Rasm.Imaging.Skies;Rasm.Metal.Commands;Rasm.Metal.Pipelines" />
     </ItemGroup>
 </Project>

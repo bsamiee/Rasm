@@ -1,7 +1,10 @@
+using System.ComponentModel;
+using System.Globalization;
 using NodaTime;
 using NodaTime.Text;
 using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
+using Rasm.Unicode;
 using UnitsNet;
 
 namespace Rasm.Drafting.Sheets;
@@ -132,6 +135,8 @@ public sealed record TitleBlockForm {
     public UnitsNet.Length Width { get; }
     public UnitsNet.Length Height { get; }
     public Seq<(Seq<TitleField> Fields, SheetBounds Area)> Cells { get; }
+    [Description("What stands over the value of a field in small letters, in the language or languages of the office. A field without one shows its value alone")]
+    public HashMap<TitleField, string> Captions { get; init; }
     public Option<Clause> Source { get; private init; }
 
     // --- [ISO_7200]
@@ -190,17 +195,33 @@ public sealed record TitleBlockForm {
                 DraftingReason.Range, cell.Area, index)).Traverse(static held => held).As())
             .Apply((_, _) => new TitleBlockForm(width, height, cells.Strict())).As();
 
+    [Description("This form with a row of equal cells above it, one for each field")]
+    public TitleBlockForm Extended(params Seq<TitleField> fields) {
+        UnitsNet.Length row = Cells.Filter(cell => cell.Area.Top == Height).Map(static cell => cell.Area.Height).Fold(Height, static (least, height) => UnitMath.Min(least, height));
+        UnitsNet.Length width = Width / int.Max(1, fields.Count);
+        return fields.IsEmpty ? this : new(Width, Height + row,
+            Cells + fields.Map((field, index) => (Fields: Seq(field), Area: new SheetBounds(width * index, Height, width * (index + 1), Height + row)))) { Captions = Captions, Source = Source };
+    }
+
     // --- [MARKS]
 
     internal DrawingMarks Marks(TitleBlock block, StyleMetrics style) {
         StrokeStyle thin = style.Lines.Narrow;
+        UnitsNet.Length margin = style.LineThickness * 4;
         return new(
             ((StrokeStyle)style.Lines.Wide, new SheetBounds(UnitsNet.Length.Zero, UnitsNet.Length.Zero, Width, Height).Outline).Cons(Cells.Map(cell => (thin, cell.Area.Outline))),
             Cells.Bind(cell => {
-                Seq<string> texts = cell.Fields.Choose(field => block.Text(field)).Strict();
-                UnitsNet.Length height = UnitMath.Min(style.Height, cell.Area.Height / (texts.Count + 1));
-                UnitsNet.Length pitch = cell.Area.Height / int.Max(1, texts.Count);
-                return texts.Map((text, index) => (text, (cell.Area.Left + style.LineThickness * 4, cell.Area.Top - pitch * (index + 0.5m)), height, LabelAnchor.Left));
+                Seq<(Option<string> Caption, Option<string> Text)> rows = cell.Fields.Map(field => (Caption: Captions.Find(field), Text: block.Text(field)))
+                    .Filter(static row => row.Caption.IsSome || row.Text.IsSome).Strict();
+                UnitsNet.Length pitch = cell.Area.Height / int.Max(1, rows.Count);
+                return rows.Map((row, index) => (row.Caption, row.Text, Top: cell.Area.Top - pitch * index)).Bind(row =>
+                    row.Caption.Map(caption => Label(caption, row.Top - pitch / 5, UnitMath.Min(style.Height * 0.7m, pitch / 4))).ToSeq()
+                    + row.Text.Map(text => Label(text, row.Top - pitch * (row.Caption.IsSome ? 0.65m : 0.5m), UnitMath.Min(style.Height, pitch / 2))).ToSeq());
+
+                (string Text, (UnitsNet.Length X, UnitsNet.Length Y) At, UnitsNet.Length Height, LabelAnchor Anchor) Label(string text, UnitsNet.Length y, UnitsNet.Length height)
+                    => new Bidi(text, CultureInfo.InvariantCulture).ParagraphDirection(0) is TextDirection.RightToLeft
+                        ? (text, (cell.Area.Right - margin, y), height, LabelAnchor.Right)
+                        : (text, (cell.Area.Left + margin, y), height, LabelAnchor.Left);
             }));
     }
 }

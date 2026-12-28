@@ -324,7 +324,7 @@ public enum VectorReading {
     [Description("Share of each pixel the drawing covers, whatever its opacity")] Coverage,
     [Description("Pixels to the nearest edge, negative inside, then the direction out of the shape, then coverage")] Distance,
     [Description("Distance in three channels, for a map read larger than it was drawn")] MultichannelDistance,
-    [Description("Distance along the path, half width, pressure and side of the nearest stroke")] Stroke,
+    [Description("Place in the stroke a pixel lies on: distance along its path, pixels from its middle, negative on the left, half its width in pixels, and its heading in radians")] Stroke,
     [Description("Whole number of the topmost shape, whatever its paint, 0 on empty ground")] Shape,
 }
 
@@ -342,7 +342,7 @@ public sealed record VectorView(PixelExtent Extent) {
     [Description("Pixels of the sheet to pixels of the picture, perspective included")] public Matrix4x4 Projection { get; init; } = Matrix4x4.Identity;
     [Description("Pixels an outline may leave its curve by, the finest step at 0")] public float Flatness { get; init; }
     [Description("Amplitude of the noise that hides the steps of a gradient")] public float Dither { get; init; }
-    [Description("Pixels from an edge at which a distance ends, more than 0 to read one. Edges as far beside the view count")] public float Reach { get; init; }
+    [Description("Pixels from an edge at which a distance ends, more than 0 to read one. A stroke is read as far beside its line. Edges as far beside the view count")] public float Reach { get; init; }
 
     public Matrix4x4 Placement(UnitsNet.Length unit)
         => new Matrix4x4(Matrix3x2.CreateScale((float)((unit / Pixel).ToDouble() * Scale))

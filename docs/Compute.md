@@ -185,7 +185,7 @@ The helper refreshes missing, aged or changed bases from the locally known tip o
 - Changes staged as new return as intent-to-add. Files marked `-diff` can return as binary patches. A remote commit, tag or stash stays on the sandbox.
 - Navgan keeps `navgan-<id>.patch` in the worktree's Git directory for conflicts, interrupted commands and `--commit` runs.
 - When a command succeeds but Navgan cannot retrieve or fully apply its changes, the local exit status is 122.
-- Linked calls resolve absolute paths under the caller's checkout through a sandbox symlink. Eligible paths outside the checkout travel when named by an argument. The directory transfer limit is 64 MiB. Copy ignored build outputs explicitly with `fetch`.
+- Linked calls resolve absolute paths under the caller's checkout through a sandbox symlink. Outside the checkout, a linked command can name a file or a directory up to 64 MiB. On success, only the command’s changes return as patches relative to each path’s parent. A read leaves local files and timestamps alone. Conflicts keep the local edits and report the patch path. Failed and cancelled commands leave these paths alone. Use `fetch --merge` to request a whole directory.
 - A dropped connection can reattach to a started command and resume its output. Reconnection after launch never runs the command a second time. Pipe or file input uses an attached connection, and terminal input is omitted.
 - The SSH control socket is named by sandbox ID under a short per-user directory. An absolute `NAVGAN_CONTROL_DIR` overrides that directory. Dedicated serve connections own their forwards.
 

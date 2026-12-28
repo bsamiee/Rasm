@@ -34,14 +34,10 @@ typedef struct SUBJECT(light) material_glaze {
     float reoxidized PARAMETER(parameter_unit_meter, 0.0F, 0.005F, "Depth air turned back as the kiln cooled, which bleaches a copper red where it lies thin") USUAL(0.0F, 0.0003F);
     float stray PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of the weight of its oxides between pieces") USUAL(0.0F, 0.3F);
 #ifdef __METAL_VERSION__
-    auto drawn(const uint piece) const -> float2;
-    auto reached(const uint piece, const float clay) const -> float;
-    auto doublings(const float kelvin) const -> float;
-    auto fired(const float kelvin, const float years) const -> material_coating;
-    auto mixture(const uint piece) const -> struct Glaze_mixture;
+    auto fired(const uint piece, const float heat, const float years) const -> struct Fired_glaze;
 
     template <typename Overglaze>
-    auto over(const Surface_state bare, const Surface_state raw, const float kelvin, const Film_laying laying, const struct Glaze_mixture glass, const Overglaze overglaze) const -> Surface_state;
+    auto over(const Surface_state bare, const struct Fired_glaze fired, const Film_laying laying, const struct Glaze_mixture glass, const Overglaze overglaze) const -> Surface_state;
 #endif
 } material_glaze;
 
@@ -71,39 +67,33 @@ struct Glaze_mixture {
     }
 };
 
+struct Fired_glaze {
+    material_coating coat MEANING("As the heat of this piece let it flow and the years since stained it");
+    float fluid MEANING("Its flow over that at its maturity");
+    Glaze_mixture mixture;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_glaze::drawn(const uint piece) const -> float2 {
-    enum Stream : uint { fire = 8U };
-
-    return normal_draws(int4(as_type<int>(piece), 0, 0, 0), branch(melt.seed, fire)).xy;
-}
-
-inline auto material_glaze::reached(const uint piece, const float clay) const -> float {
-    const float once = clay > 0.0F ? clay : maturity;
-    return temperature > 0.0F ? temperature + spread * drawn(piece).x : once;
-}
-
-inline auto material_glaze::doublings(const float kelvin) const -> float { return flow.knots.count > 0U ? flow(kelvin - maturity).x : 0.0F; }
-
-[[gnu::always_inline]] inline auto material_glaze::fired(const float kelvin, const float years) const -> material_coating {
+[[gnu::always_inline]] inline auto material_glaze::fired(const uint piece, const float heat, const float years) const -> Fired_glaze {
     constexpr float oldest = 1.0e+6F;
+    constexpr uint firing = 8U;
+    const float2 departure = normal_draws(int4(as_type<int>(piece), 0, 0, 0), branch(melt.seed, firing)).xy;
+    const float once = heat > 0.0F ? heat : maturity;
+    const float kelvin = temperature > 0.0F ? temperature + spread * departure.x : once;
+    const float doublings = flow.knots.count > 0U ? flow(kelvin - maturity).x : 0.0F;
     const float marked = staining.knots.count > 0U ? metal::saturate(staining(metal::min(years, oldest)).x) : 1.0F;
     const material_fracture_filling stain = melt.cracks.pattern.filling;
     const auto taken = with<&material_fracture_filling::opacity, &material_fracture_filling::alteration_strength>(stain, stain.opacity * marked, stain.alteration_strength * marked);
     const auto crazes = with<&material_shrinkage::pattern>(melt.cracks, with<&material_fractures::filling>(melt.cracks.pattern, taken));
     const auto standing = with<&material_detachment::age>(melt.loss, metal::min(melt.loss.age, years));
-    return with<&material_coating::cracks, &material_coating::loss>(melt, crazes, standing).flowing(doublings(kelvin));
-}
-
-[[gnu::always_inline]] inline auto material_glaze::mixture(const uint piece) const -> Glaze_mixture {
-    return Glaze_mixture{.reduction = reduction, .reoxidized = reoxidized, .strength = metal::exp(stray * (drawn(piece).y - 0.5F * stray))}.holding(melt.pigments, melt.film.ior);
+    const Glaze_mixture raw{.reduction = reduction, .reoxidized = reoxidized, .strength = metal::exp(stray * (departure.y - 0.5F * stray))};
+    return {with<&material_coating::cracks, &material_coating::loss>(melt, crazes, standing).flowing(doublings), metal::exp2(doublings), raw.holding(melt.pigments, melt.film.ior)};
 }
 
 template <typename Overglaze>
-[[gnu::always_inline]] inline auto material_glaze::over(
-    const Surface_state bare, const Surface_state raw, const float kelvin, const Film_laying laying, const Glaze_mixture glass, const Overglaze overglaze) const -> Surface_state {
-    const float fluid = metal::exp2(doublings(kelvin));
+[[gnu::always_inline]] inline auto material_glaze::over(const Surface_state bare, const Fired_glaze fired, const Film_laying laying, const Glaze_mixture glass, const Overglaze overglaze) const
+    -> Surface_state {
     const auto topped = [&](const Surface_state set, const Dual<2> kept) {
         const Dual<2> thickness = max(set.coat - bare.coat, 0.0F);
         const auto gathered = [&](const material_spots feature, const Surface_state ground, const float left, const bool bubble) {
@@ -115,11 +105,11 @@ template <typename Overglaze>
             };
             return feature.share * feature.size * survives.value > 0.0F ? settled() : ground;
         };
-        return overglaze(gathered(pinholes, gathered(spots, set, metal::min(1.0F, fluid), false), metal::min(1.0F, 1.0F / fluid), true), kept);
+        return overglaze(gathered(pinholes, gathered(spots, set, metal::min(1.0F, fired.fluid), false), metal::min(1.0F, 1.0F / fired.fluid), true), kept);
     };
     const bool crawled = metal::min(crawling.sites.spacing, crawling.sites.speed) > 0.0F;
-    const Film_laying drawn_back = crawled ? with<&Film_laying::margin>(laying, min(laying.margin, -crawling(raw, 1.0F).depth)) : laying;
-    return melt.film.thickness > 0.0F ? fired(kelvin, bare.age).applied(bare, drawn_back, glass, topped).shown() : bare;
+    const Film_laying drawn_back = crawled ? with<&Film_laying::margin>(laying, min(laying.margin, -crawling(bare.with<&Surface_state::site>(bare.stock), 1.0F).depth)) : laying;
+    return melt.film.thickness > 0.0F ? fired.coat.applied(bare, drawn_back, glass, topped).shown() : bare;
 }
 
 #endif

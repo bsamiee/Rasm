@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-// --- [RASTER] --------------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[vertex]] float4 rhino_light_vertex(const uint corner [[vertex_id]]) { return float4(corner == 1U ? 3.0F : -1.0F, corner == 2U ? 3.0F : -1.0F, 0.0F, 1.0F); }
 

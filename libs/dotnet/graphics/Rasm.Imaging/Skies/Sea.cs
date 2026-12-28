@@ -1,0 +1,53 @@
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using Rasm.Editing.Properties;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
+using Rasm.Imaging.Patterns;
+using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
+
+namespace Rasm.Imaging.Skies;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+[Description("Waves of a sea on the graphics card, square tiles that repeat, one for each band of lengths, with what lies on them, as a solver gives them")]
+public sealed record SeaRelief(
+    [property: Description("Two layers for each band: displacement in meters and shear, then slope and stretch along both axes of the water")] KernelVolume Waves, effect_water_bands Bands) {
+    [Description("Age of the foam, a layer for each ring of its region")] public Option<(KernelVolume Ages, effect_water_window Region)> Foam { get; init; }
+    [Description("Heights in meters that ride on the waves, one cell deep, as rings from a hull, an oar or a finger")] public Option<(KernelVolume Heights, effect_water_ripples Region)> Ripples { get; init; }
+}
+
+[Description("Sea, lake or harbor in a scene in meters, level or raised by a solved sea. It mirrors the scene and its sky, shows the ground through clear water and carries foam. The water lies along x and z of the ground, where x is that of the world and z runs against its second axis")]
+public sealed record Sea : IEffect<Sea> {
+    private static readonly ColorEncoding s_light = ColorEncoding.Linear(Gamut.StandardRgb);
+
+    public static Sea Default { get; } = new();
+    public static Sea Harbor { get; } = new() { Look = WaterLook.Harbor };
+    public static Sea Peat { get; } = new() { Look = WaterLook.Peat };
+
+    [Description("Color, clearness and foam of the water")]
+    public WaterLook Look { get; init; } = WaterLook.Sea;
+
+    [Description("Number of the sea that raises it, among those given with the picture, counted from 1. The water is level without one")]
+    public Option<int> Waves { get; init; } = 1;
+
+    [Description("Height of the still water in the world")]
+    public UnitsNet.Length Level { get; init; }
+
+    [Description("Sun, moon and lamps that glitter on it"), MaxLength(16)]
+    public Seq<EffectLamp> Lamps { get; init; }
+
+    [Description("Steps a ray takes to the waves, and a reflection through the scene. More keep far crests whole"), Range(1, 128), Usual(12d, 48d)]
+    public int Steps { get; init; } = 24;
+
+    [Description("Steps a ray takes through the water"), Range(1, 32), Usual(4d, 12d)]
+    public int Samples { get; init; } = 8;
+
+    public EffectNeeds Needs => EffectNeeds.None with { OptionalGuides = [PlaneRole.Depth] };
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => context.View.Map(camera => Some<EffectResult>(context.Field(new ProceduralField.Sea(this, input.Converted(context.Encoding, s_light), camera) {
+            Depth = context.Guide(PlaneRole.Depth), Relief = Waves.Bind(number => context.Seas.At(number - 1)), Surroundings = context.Surroundings, Window = context.Window,
+        }).Converted(s_light, context.Encoding)));
+}
