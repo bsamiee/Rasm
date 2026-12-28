@@ -141,12 +141,12 @@ struct Surface_corner {
 struct Surface_surroundings {
     float3 sky;
     Differential visibility;
+    float narrowed MEANING("What later events left of the span between the shallowest and the deepest place within a texel, 1 where they took as much everywhere") = 1.0F;
     metal::array<Surface_shape, material_shape_scales> shapes;
     float finest MEANING("Radius of the first of those shapes where their slopes were measured on the relief, 0 where they were not");
     float narrowest MEANING("Radius their convexity is held at from the first, each after it 4 times as wide") = 0.0F;
     metal::array<Differential, 2> runoff;
     Dual<2> worn MEANING("Depth later events take below the top of the stage that reads it. A texel is formed apart for its marks and for the face between them, so this is what went at one place");
-    float narrowed MEANING("What those events left of the span between the shallowest and the deepest place within a texel, 1 where they took as much everywhere") = 1.0F;
     Differential level MEANING("Height of the surface a stage lies on with its relief evened out, valid only while a film that flows over it runs"){};
     float spanned MEANING("Meters of relief that height evens out, 0 where nobody asked") = 0.0F;
     uint region;
@@ -338,7 +338,6 @@ struct Surface_state {
     Differential ice
         MEANING("Share of the matter lying loose on that ground that is ice, as it lay before feet pressed it, 0 for dust, sand and bare ground, and below 0 where a later thaw left none of it"){};
     Differential overburden MEANING("Meters laid over ice, or over or into loose matter, since it came to lie, as grit on a frozen puddle and leaves on snow or between two falls of it"){};
-    float lying MEANING("Share of a texel the layer on that ground lies on, below 1 where a thaw bared the rest") = 1.0F;
     MATERIAL_PROPERTIES(HELD_MEMBER, NOTHING, NOTHING)
     float4 spread MEANING("Variance over the texel of oxide, deposit, wear and heat, where a mixture averaged them") = 0.0F;
     float gap_depth MEANING("Meters the joint lies below the faces, above 0 where it waits to be cut and below 0 once it was");
@@ -346,6 +345,7 @@ struct Surface_state {
     Dual<2> pore_light MEANING("Meters light fills of its open pores from inside the body, where it wanders farther than their walls stand apart, its hidden part what that takes off the relief. It "
                                "shows in no stage, only in the relief a texel gives") = 0.0F;
     float moisture_ior MEANING("Refractive index of that liquid") = 1.333F;
+    float lying MEANING("Share of a texel the layer over its bed lies on, below 1 where a thaw bared the rest") = 1.0F;
     shading::Soaked_face soaked MEANING("What the face shows once that liquid fills its pores"){};
     float local_visibility = 1.0F;
     shading::Flakes flakes MEANING("Facets of the face that flash on their own, fine and coarse"){};
