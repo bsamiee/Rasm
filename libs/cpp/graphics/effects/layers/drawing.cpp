@@ -49,6 +49,8 @@ using scheduling::any_size;
 using scheduling::as_role;
 using scheduling::each_row;
 using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::Reach;
 using scheduling::Record;
