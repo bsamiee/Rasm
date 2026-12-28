@@ -98,15 +98,7 @@ class Sources:
 
     @contextmanager
     def catalog(
-        self,
-        cache: Path,
-        /,
-        *,
-        medium: Medium | None = None,
-        width: float | None = None,
-        rate: float | None = None,
-        materials: str = "",
-        remember: Callable[[str], Outcome[object]] = Ok,
+        self, cache: Path, /, *, medium: Medium | None = None, width: float | None = None, rate: float | None = None, materials: str = "", remember: Callable[[str], Outcome[object]] = Ok
     ) -> Generator[Catalog]:
         """Opens a library or takes a copy of a press once, when a design first needs it."""
         source, lock = self.source, Lock()
