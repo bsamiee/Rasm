@@ -79,7 +79,7 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
         => input switch {
             InputEvent.Pointer pointer when pointer.Phase != EditPhase.Begin => Some(new InputEvent.Drop(pointer.Phase, pointer.At, drag.Transfer) { Modifiers = pointer.Modifiers }),
             InputEvent.Pressed { Key.Canonical: var key } pressed when key is ConsoleKey.Escape => Some(new InputEvent.Drop(EditPhase.Cancel, SKPoint.Empty, drag.Transfer) { Modifiers = pressed.Modifiers }),
-            _ => None,
+            InputEvent.Located or InputEvent.Hover or InputEvent.Pressed or InputEvent.Released or InputEvent.TextInput or InputEvent.Unfocused or InputEvent.Closed or InputEvent.Perform or InputEvent.Act => None,
         };
 
     public IO<Unit> Request(HostRequest request)
