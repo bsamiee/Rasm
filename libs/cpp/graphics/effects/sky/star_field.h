@@ -20,8 +20,10 @@ enum { effect_star_most_visits = 2048, effect_star_most_spikes = 64 };
 typedef struct SUBJECT(light) effect_star_spread {
 #ifdef __METAL_VERSION__
     metal::texture2d<float, metal::access::sample> instrument;
+    metal::texture2d<float, metal::access::sample> reach;
 #else
-    metal_table_texture instrument MEANING("Light an instrument spreads each star over, a share of the whole in each texel and the widest reach of a level of light in the first row's alpha");
+    metal_table_texture instrument MEANING("Light an instrument spreads each star over, a share of the whole in each texel, as imaging_diffraction_plan draws it");
+    metal_table_texture reach MEANING("Greatest share on each ring of that table or past it, as the same plan gives it. Without it every star is drawn as wide as the table");
 #endif
     float instrument_radius PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Half width of that spread, 0 for the halo and spikes below");
     float halo PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light scattered into a halo") USUAL(0.0F, 0.2F);
@@ -59,9 +61,9 @@ typedef struct SUBJECT(light) effect_star_field {
     float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of stars, clusters and the way they move about the middle of the picture");
 } effect_star_field;
 
-static_assert(sizeof(effect_star_spread) == 48U && alignof(effect_star_spread) == 8U);
-static_assert(sizeof(effect_star_field) == 688U && alignof(effect_star_field) == 8U);
-static_assert(__builtin_offsetof(effect_star_field, spread) == 544U && __builtin_offsetof(effect_star_field, streak) == 592U && __builtin_offsetof(effect_star_field, gas) == 656U);
+static_assert(sizeof(effect_star_spread) == 56U && alignof(effect_star_spread) == 8U);
+static_assert(sizeof(effect_star_field) == 696U && alignof(effect_star_field) == 8U);
+static_assert(__builtin_offsetof(effect_star_field, spread) == 544U && __builtin_offsetof(effect_star_field, streak) == 600U && __builtin_offsetof(effect_star_field, gas) == 664U);
 
 #ifdef __METAL_VERSION__
 
@@ -100,10 +102,11 @@ static inline auto star_recorded(const effect_star_spread spread) -> bool { retu
         return metal::max3(core, halo, spikes);
     };
     const auto recorded = [&] {
-        const uint half_width = spread.instrument.get_width() / 2U;
-        const float texel = spread.instrument_radius / float(metal::max(half_width, 1U));
-        const uint ring = partition_point<14U>(0U, half_width, [&](const uint index) { return spread.instrument.read(uint2(index, 0U)).a * light > spread.floor * texel * texel; });
-        return texel * float(ring);
+        const float texel = 2.0F * spread.instrument_radius / float(spread.instrument.get_width());
+        const auto ranked = [&] {
+            return texel * float(partition_point<14U>(0U, spread.reach.get_width(), [&](const uint ring) { return spread.reach.read(uint2(ring, 0U)).r * light > spread.floor * texel * texel; }));
+        };
+        return metal::is_null_texture(spread.reach) ? spread.instrument_radius : ranked();
     };
     return star_recorded(spread) ? recorded() + pixel : modeled();
 }
@@ -156,7 +159,7 @@ struct Star_picture {
 
     auto density() const -> float { return safe_div(1.0F, texel.x * texel.y); }
 
-    auto position(const float2 offset) const -> float2 { return offset / texel + 0.5F * extent; }
+    auto position(const float2 offset) const -> float2 { return offset / texel + metal::floor(0.5F * extent) + 0.5F; }
 
     auto wide(const float pixel) const -> float2 { return metal::max(pixel - texel, 0.0F) / texel; }
 

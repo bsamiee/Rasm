@@ -206,3 +206,25 @@ template <typename Power>
     const float3 light = metal::is_null_texture(waves) ? star_of_blades(star, offset, opening, edges) : star_of_waves(star, offset, waves, extent);
     output.write(float4(light, float(metal::all(offset == 0.0F))), position);
 }
+
+[[kernel]] void imaging_diffraction_rings(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> light [[texture(1)]]) {
+    const uint2 position = grid_position();
+    const int ring = int(position.x);
+    const int2 extent = int2(texture_extent(light));
+    const auto level = [&](const int across, const int down) {
+        const int2 at = extent / 2 + int2(across, down);
+        const float3 seen = metal::all(at >= 0 && at < extent) ? light.read(uint2(at)).rgb : float3(0.0F);
+        return metal::max3(seen.r, seen.g, seen.b);
+    };
+    const float brightest = fold(Steps<2U * uint(imaging_diffraction_ring_limit)>(2U * position.x + 1U), 0.0F, [&](const uint index, const float held) {
+        const int along = int(index) - ring;
+        return metal::max3(held, metal::max(level(along, -ring), level(along, ring)), metal::max(level(-ring, along), level(ring, along)));
+    });
+    output.write(float4(brightest), position);
+}
+
+[[kernel]] void imaging_diffraction_reach(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> rings [[texture(1)]]) {
+    const uint2 position = grid_position();
+    const Steps<uint(imaging_diffraction_ring_limit)> outward(metal::subsat(rings.get_width(), position.x));
+    output.write(float4(fold(outward, 0.0F, [&](const uint index, const float held) { return metal::max(held, rings.read(uint2(position.x + index, 0U)).r); })), position);
+}

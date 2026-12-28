@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <expected>
 #include <numbers>
+#include <ranges>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -105,9 +106,17 @@ auto planned(imaging_diffraction diffraction, const scheduling_request& request)
                     transformed(plan, diffraction, pupil, sampling.pupil, axis(sampling, request.width, diffraction.iris.squeeze), plane(scheduling_format_rgba32_float, sampling.pupil, columns));
                 return transformed(plan, diffraction, across, sampling.pupil, axis(sampling, request.height, 1.0F), plane(scheduling_format_rgba16_float, columns, rows));
             };
-            plan.output({.function = "imaging_diffraction_star"},
-                as_role(imaging_diffraction_role_picture, plan.picture(scheduling_format_any)),
-                {.resources = {drawn ? waves() : Resource::none}, .records = {Record{diffraction}}});
+            const auto shown = plan.picture(plan.wants(imaging_diffraction_role_picture) ? scheduling_format_any : scheduling_format_rgba32_float);
+            const auto star = plan.run(
+                {.function = "imaging_diffraction_star"}, as_role(imaging_diffraction_role_picture, shown), {.resources = {drawn ? waves() : Resource::none}, .records = {Record{diffraction}}});
+            const auto longest = std::max(request.width, request.height);
+            const auto rings = [longest](scheduling_format format) { return plane(format, (longest / 2U) + 1U, 1U); };
+            std::ranges::for_each(std::views::repeat(star, plan.wants(imaging_diffraction_role_reach) ? 1 : 0), [&](Resource light) {
+                const auto brightest = plan.run({.function = "imaging_diffraction_rings", .weight = static_cast<float>(longest)}, rings(scheduling_format_r32_float), {.resources = {light}});
+                plan.output({.function = "imaging_diffraction_reach", .weight = static_cast<float>(longest)},
+                    as_role(imaging_diffraction_role_reach, rings(scheduling_format_any)),
+                    {.resources = {brightest}});
+            });
             return plan;
         });
 }

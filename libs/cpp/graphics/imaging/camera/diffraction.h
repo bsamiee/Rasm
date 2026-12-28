@@ -16,14 +16,15 @@
 PRESET float airy_zero = 3.83170597F;
 PRESET float airy_wavelength = 0.55F;
 
-enum { imaging_diffraction_pupil_limit = 4096, imaging_diffraction_ray_limit = 64, imaging_diffraction_tap_limit = 256, imaging_diffraction_sample_limit = 256 };
+enum { imaging_diffraction_pupil_limit = 4096, imaging_diffraction_ray_limit = 64, imaging_diffraction_tap_limit = 256, imaging_diffraction_sample_limit = 256, imaging_diffraction_ring_limit = 8193 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_diffraction_role : uint32_t {
     imaging_diffraction_role_aperture MEANING("Picture hung in the opening, by whose mean light passes: a cut shape, eyelashes, scratches"),
     imaging_diffraction_role_pupil MEANING("Waves each point of the opening lets through, in red, and their power, in blue"),
-    imaging_diffraction_role_picture MEANING("Where the light of one point lands, in red, green and blue, around column width / 2 and row height / 2")
+    imaging_diffraction_role_picture MEANING("Where the light of one point lands, in red, green and blue, around column width / 2 and row height / 2"),
+    imaging_diffraction_role_reach MEANING("Greatest share of that light on each square ring around the middle or past it, in one row of half the longer side and one texel, from the middle out")
 } imaging_diffraction_role;
 
 typedef struct SUBJECT(light) imaging_diffraction {
