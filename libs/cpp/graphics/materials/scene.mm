@@ -711,6 +711,11 @@ auto frame_of(const material_shape& shape) -> Affine {
     return data::outcomes::borrowed(body).transform(standing).value_or(Affine{.axes = rotation, .origin = loaded(shape.center)});
 }
 
+auto unit_lengths(const material_shape& shape) -> packed_float3 {
+    const auto lengths = [](const mesh_frame& frame) static { return packed_float3{simd_length(loaded(frame.x)), simd_length(loaded(frame.y)), simd_length(loaded(frame.z))}; };
+    return data::outcomes::borrowed(shape.mesh->frame).transform(lengths).value_or(packed_float3{1.0F, 1.0F, 1.0F});
+}
+
 auto described(const Affine& frame) -> material_frame {
     return {.axes = {stored(frame.axes.columns[0]), stored(frame.axes.columns[1]), stored(frame.axes.columns[2])}, .origin = stored(frame.origin)};
 }
@@ -761,7 +766,7 @@ auto relief_of(const material_shape& shape, const Surface_rows& surface) -> mate
     };
 }
 
-auto form_key(const material_shape& shape, std::span<const std::shared_ptr<const Surface_rows>> surfaces, const material_relief& relief, const Affine& frame) -> Form_key {
+auto form_key(const material_shape& shape, std::span<const std::shared_ptr<const Surface_rows>> surfaces, const material_relief& relief) -> Form_key {
     const bool named = shape.contents != 0U;
     const auto heights = [&] {
         const auto& surface = *surfaces.front();
@@ -771,8 +776,7 @@ auto form_key(const material_shape& shape, std::span<const std::shared_ptr<const
     };
     const auto triangles = [&] {
         const auto& mesh = *shape.mesh;
-        const auto scale = simd_float3{simd_length(frame.axes.columns[0]), simd_length(frame.axes.columns[1]), simd_length(frame.axes.columns[2])};
-        auto key = digest_of(shape.form, shape.contents, mesh.vertex_count, mesh.triangle_count, mesh.coordinates == nullptr ? stored(scale) : packed_float3{});
+        auto key = digest_of(shape.form, shape.contents, mesh.vertex_count, mesh.triangle_count, mesh.coordinates == nullptr ? unit_lengths(shape) : packed_float3{});
         const std::array<const void*, 6> places{mesh.positions, mesh.triangles, mesh.normals, mesh.coordinates, mesh.slots, mesh.parts};
         key.add(std::as_bytes(std::span{places}.first(named ? 0U : places.size())));
         std::ranges::for_each(surfaces, [&](const auto& surface) { key.add(digest_of(surface->extent, surface->is_opaque(false)).value()); });
@@ -850,8 +854,7 @@ auto pend_mesh(const Library& library, const material_shape& shape, const Placed
     const id<MTLBuffer> ordered = storing.copy(order);
     const id<MTLBuffer> objects = named.empty() ? nil : storing.copy(named);
     const id<MTLBuffer> vertices = storing.room<material_vertex>(corner_count, MTLResourceStorageModeShared);
-    const auto axes = placed.instance.frame.axes;
-    const packed_float3 scale{simd_length(loaded(axes.c0)), simd_length(loaded(axes.c1)), simd_length(loaded(axes.c2))};
+    const auto scale = unit_lengths(shape);
     const auto arranged = [&] {
         Pending_form pending{.form = {.key = placed.key, .reached = {vertices}}, .descriptor = {}, .outline = vertices};
         pending.form.reached.append_range(filled(objects));
@@ -1194,7 +1197,7 @@ auto formed_shapes(const Library& library, std::span<const material_shape> state
                     .frame = described(frame), .previous = described(frame), .object = shape.object, .cut = shape.cut, .changed = edit, .outward = std::copysign(1.0F, simd_determinant(frame.axes))
                 }
             };
-            made.key = form_key(shape, made.surfaces, relief, frame);
+            made.key = form_key(shape, made.surfaces, relief);
             std::ranges::for_each(former_of(index), [&](const Placed_shape& before) {
                 const bool stays = std::ranges::equal(bytes(before.instance.frame), bytes(made.instance.frame));
                 const bool same = before.key.shape == made.key.shape && std::ranges::equal(before.surfaces, made.surfaces) && before.materials == made.materials;
