@@ -327,7 +327,7 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
             const float2 joint(laid.bond.between(row.joint, laid.joint).width);
             const auto listed = [&](const uint voussoir, const uint brick) {
                 const Unit_wedge wedge = own.rings.brick(ring, voussoir, voussoirs, brick, metal::float2x2(1.0F));
-                const Unit_place place{.address = own.rings.address(index, nearest.key(), ring, voussoir, voussoirs, brick), .zone = nearest.numbered(index)};
+                const Unit_place place{.address = own.rings.address(nearest.apart(index), ring, voussoir, voussoirs, brick), .zone = nearest.numbered(index)};
                 const auto corner = inset_corners([&](const uint next) { return wedge.corners[next % wedge.count]; }, wedge.count, joint);
                 const float2 half_extent = metal::max(wedge.half_extent - 0.5F * Unit_layout<Unit_distortion>::parted(wedge.axis, joint), finest_relief);
                 frame.holds(wedge.middle) ? rows.outlined(search,
@@ -362,7 +362,7 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
                 const material_zone around = there.rings.zone;
                 const auto line = [&](const bool inside, const uint corners, const auto corner) {
                     const Unit_place place{.address = int3(int(inside), int(around.panel != 0U && laid.coursed()), material_leaf_line), .zone = standing.numbered(index)};
-                    rows.outlined(search, laid, {}, place, {float2(around.place), float2(0.0F), float2(1.0F, 0.0F), float2(0.0F), 0U}, 0U, corners, corners, corner);
+                    rows.outlined(search, laid, {index + 1U, number, 0.0F}, place, {float2(around.place), float2(0.0F), float2(1.0F, 0.0F), float2(0.0F), around.name}, 0U, corners, corners, corner);
                 };
                 const Zone_line back{there.rings, 0.5F * laid.gaps().x};
                 const auto soffit = [&](const uint next) {

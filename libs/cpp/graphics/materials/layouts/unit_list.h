@@ -38,8 +38,8 @@ typedef struct SUBJECT(pattern) material_set_unit {
     float piece_depth PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance this piece of it reaches in, less where it was split behind its face");
     float standing PARAMETER(parameter_unit_one, -0.5F, 0.5F, "Place within its batch, as from the bottom of a kiln to its top, 0 in the middle");
     packed_float3 stock PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Sides of the unit it is sawn from, as the yard sells it, 0 for one bought in its own size");
-    uint32_t zone
-        MEANING("Zone it was laid in, counted from 1 through those of the design and then those of the wall, and 65,536 more for each copy of it before this one. 0 for the wall around them");
+    uint32_t zone MEANING("Number of the zone it was laid in, from its name and the copy it is. A zone without a name takes its place, counted from 1 through those of the design and then those of "
+                          "the wall, and 65,536 more for each copy before it. 0 for the wall around them");
 } material_set_unit;
 
 ROWS(material_set_unit);

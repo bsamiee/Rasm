@@ -794,7 +794,7 @@ public:
                     const uint brick = bricks[visit % 2U];
                     const bool once = (zone.closed != 0U ? visit / 2U < count : next == int(voussoir)) && (visit % 2U == 0U || bricks.y != bricks.x);
                     const Unit_wedge wedge = cut.rings.brick(ring, voussoir, count, brick, grid.tile.stated);
-                    const Unit_place unit{.address = cut.rings.address(index, own.key(), ring, voussoir, count, brick), .zone = own.numbered(index)};
+                    const Unit_place unit{.address = cut.rings.address(own.apart(index), ring, voussoir, count, brick), .zone = own.numbered(index)};
                     return once && near(wedge.middle, wedge.half_box) ? last.met(contact(unit, cut.rings.kind(ring, voussoir, count), wedge, joint, -INFINITY, zone.rings.first[ring].joint)) : last;
                 });
             };
@@ -933,7 +933,8 @@ MEANING("Corner a unit stands at, 0 for none") [[gnu::always_inline]] inline aut
     const uint corner = elsewhere ? 0U : quoin(from, wall);
     const int3 place = corner != 0U ? int3(-1 - int(corner), from.y, from.z) : int3(from.xyz);
     const uint whose = elsewhere ? named(choice.object, instance) : corner != 0U ? 0U : object;
-    const uint drawer = from.w != 0 && from.z != material_leaf_voussoir ? branch(whose, uint(from.w)) : whose;
+    const bool zoned = from.w < 0 || (from.w > 0 && from.z != material_leaf_voussoir);
+    const uint drawer = zoned ? branch(whose, uint(from.w)) : whose;
     const material_lot_rows own = row_at(bond.kinds, unit.kind).lots;
     const Unit_draw found = batch(own.count > 0U ? own : lots, metal::max(hashed(int4(place, as_type<int>(drawer)), seed).x, 1U), drawer, float2(place.xy), period);
     return choice.lot != 0U ? with<&Unit_draw::lot>(found, choice.lot) : found;

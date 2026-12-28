@@ -62,7 +62,8 @@ auto flags_of(const glz::generic& row) -> std::uint32_t {
         std::pair{"per_piece", material_parameter_flags_piece},
         std::pair{"supplied", material_parameter_flags_supplied},
         std::pair{"flags", material_parameter_flags_combined},
-        std::pair{"per_surface", material_parameter_flags_surface}
+        std::pair{"per_surface", material_parameter_flags_surface},
+        std::pair{"own_name", material_parameter_flags_own}
     };
     return std::ranges::fold_left(flags, 0U, [&](std::uint32_t held, const auto& flag) { return held | (member(row, flag.first) ? std::to_underlying(flag.second) : 0U); });
 }
