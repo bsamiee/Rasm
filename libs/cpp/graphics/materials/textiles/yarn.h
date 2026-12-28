@@ -141,7 +141,7 @@ ROWS(material_yarn_run);
 
 typedef struct SUBJECT(pattern) material_yarn_order {
     material_yarn_run_rows runs MEANING("Runs of yarn side by side, none for one yarn throughout");
-    uint32_t mirrored PARAMETER(parameter_unit_one, 0, 1, "1 where the order turns back at its ends, as a tartan does");
+    uint32_t mirrored PARAMETER(parameter_unit_one, 0, 1, "1 where the order turns back at its ends, as a tartan does. An end run then meets its own copy, so a pivot takes half its registered count");
     uint32_t reserved;
 } material_yarn_order;
 
