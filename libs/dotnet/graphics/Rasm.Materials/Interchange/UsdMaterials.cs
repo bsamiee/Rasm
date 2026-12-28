@@ -70,10 +70,10 @@ internal sealed class UsdAsset {
     private const string Placement = "xformOp:translate";
     private const float CentimetersPerMeter = 100f;
 
-    private static readonly SurfacePicture s_body = new("preview_diffuse", SurfacePicture.Substrate, static point => new Vector4(point.Body * (1f - point.Metalness), 1f)) { Color = true };
+    private static readonly SurfacePicture s_body = new("preview_diffuse", SurfacePicture.Substrate, static point => new Vector4(point.Matte * (1f - point.Metalness), 1f)) { Color = true };
     private static readonly SurfacePicture s_facing = new("preview_specular", [material_property.specular, material_property.specular_ior, .. SurfacePicture.Substrate],
         static point => new Vector4(Vector3.Lerp(point.Reflectance, point.Metal, point.Metalness), 1f)) { Color = true };
-    private static readonly SurfacePicture s_color = new("preview_color", SurfacePicture.Substrate, static point => new Vector4(point.Color, 1f)) { Color = true };
+    private static readonly SurfacePicture s_color = new("preview_color", SurfacePicture.Substrate, static point => new Vector4(Vector3.Lerp(point.Matte, point.Metal, point.Metalness), 1f)) { Color = true };
     private static readonly SurfacePicture s_surface = new("preview_orm", [material_property.visibility, material_property.conductor, .. SurfacePicture.Highlight],
         static point => new Vector4(point.Visibility, point.Roughness, point.Metalness, 1f));
     private static readonly SurfacePicture s_light = new("preview_emissive", [material_property.emission, material_property.coat], static point => new Vector4(point.Emission, 1f)) { Color = true, Colors = LaneFit.Peak };
@@ -496,7 +496,6 @@ internal sealed class UsdNetwork {
         (Func<int, Vector4> normal, Func<int, Vector4> height, Func<int, Vector4> shade) = (input("normal"), input("displacement"), input("occlusion"));
         (Func<int, Vector4> roughness, Func<int, Vector4> cover, Func<int, Vector4> coatRoughness, Func<int, Vector4> light) = (input("roughness"), input("clearcoat"), input("clearcoatRoughness"), input("emissiveColor"));
         MetallicRoughness common = new() {
-            Attenuation = Vector3.One,
             SheenRoughness = surface_fuzz_sheen(material_texel.Unformed.surface.fuzz_roughness),
             FilmIndex = material_texel.Unformed.surface.film_ior,
         };
@@ -523,7 +522,7 @@ internal sealed class UsdNetwork {
                 Transmission = clear ? 1f - opacity : 0f,
                 Emission = light(at).AsVector3(),
                 Height = height(at).X * _meters,
-            }).Texel(known);
+            }).Texel(known).With(material_property.transmission, [1f, 1f, 1f, clear ? 1f - opacity : 0f]);
         };
     }
 
