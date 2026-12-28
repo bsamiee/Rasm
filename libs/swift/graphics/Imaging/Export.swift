@@ -18,18 +18,47 @@ private let supportedImageTypes = Set(CGImageDestinationCopyTypeIdentifiers() as
 
 public enum StreamingPixelLayout: Sendable {
     case rgba8
+    case rgba16
     case rgba16Float
+    case rgba32Float
+
+    init(bitsPerComponent bits: Int, isFloating: Bool) {
+        self =
+            switch (bits, isFloating) {
+            case (...8, false): .rgba8
+            case (...16, false): .rgba16
+            case (...16, true): .rgba16Float
+            default: .rgba32Float
+            }
+    }
+
+    init(holding image: CIImage) {
+        let picture = image.cgImage
+        self.init(bitsPerComponent: picture?.bitsPerComponent ?? UInt8.bitWidth, isFloating: picture?.bitmapInfo.component == .float || image.contentHeadroom > 1)
+    }
 
     public var bitsPerComponent: Int { traits.bitsPerComponent }
     public var bytesPerPixel: Int { traits.bitsPerComponent * SIMD4<UInt8>.scalarCount / UInt8.bitWidth }
     public var ciFormat: CIFormat { traits.ciFormat }
     public var bitmapInfo: CGBitmapInfo { traits.bitmapInfo }
-    var colorSpace: CGColorSpace { CGColorSpace(name: self == .rgba16Float ? CGColorSpace.extendedLinearDisplayP3 : CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB() }
+    public var isFloating: Bool { bitmapInfo.component == .float }
+    var grayFormat: CIFormat { traits.grayFormat }
+    var colorSpace: CGColorSpace { CGColorSpace(name: isFloating ? CGColorSpace.extendedLinearDisplayP3 : CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB() }
 
-    private var traits: (bitsPerComponent: Int, ciFormat: CIFormat, bitmapInfo: CGBitmapInfo) {
+    private var traits: (bitsPerComponent: Int, ciFormat: CIFormat, grayFormat: CIFormat, bitmapInfo: CGBitmapInfo) {
         switch self {
-        case .rgba8: (UInt8.bitWidth, .RGBA8, CGBitmapInfo(alpha: .premultipliedLast))
-        case .rgba16Float: (MemoryLayout<Float16>.size * UInt8.bitWidth, .RGBAh, CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order16Little))
+        case .rgba8: (8, .RGBA8, .LA8, CGBitmapInfo(alpha: .premultipliedLast))
+        case .rgba16: (16, .RGBA16, .LA16, CGBitmapInfo(alpha: .premultipliedLast, byteOrder: .order16Little))
+        case .rgba16Float: (16, .RGBAh, .LAh, CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order16Little))
+        case .rgba32Float: (32, .RGBAf, .LAf, CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order32Little))
+        }
+    }
+
+    func covering(_ range: DynamicRangeMode?) -> Self {
+        switch (range?.isExtended, isFloating) {
+        case (nil, _), (true?, true), (false?, false): self
+        case (true?, false): .rgba16Float
+        case (false?, true): .rgba16
         }
     }
 }
@@ -108,7 +137,7 @@ extension RasterRevision {
         let type = encoding.type ?? UTType(filenameExtension: url.pathExtension) ?? .png
         try requireDestination(url, as: type, count: 1)
         let (extent, width, height) = try pixelBounds(in: region).finitePixelExtent()
-        let layout = layout ?? (encoding.range.requiresFloat ? .rgba16Float : self.layout)
+        let layout = layout ?? (encoding.range.requiresFloat && !self.layout.isFloating ? .rgba16Float : self.layout)
         let folder = FileManager.default.temporaryDirectory
         let budget: PixelBudget =
             switch disk {
@@ -117,10 +146,10 @@ extension RasterRevision {
             }
         try budget.admit(width: width, height: height, bytesPerPixel: layout.bytesPerPixel)
         let bytesPerRow = width * layout.bytesPerPixel
-        try RenderingError.require(!encoding.range.requiresFloat || layout != .rgba8, .parameters)
+        try RenderingError.require(!encoding.range.requiresFloat || layout.isFloating, .parameters)
         try RenderingError.require(bytesPerRow <= maximumStripBytes, .capacity(bytesPerRow, limit: maximumStripBytes))
         let resolvedSpace = colorSpace ?? outputColorSpace(for: layout)
-        let renderContext = context ?? ImagingContextCache.displayP3
+        let renderContext = context ?? ImagingContextCache.displayP3(for: layout)
         let stripRows = min(height, maximumStripBytes / bytesPerRow)
         let staging = folder.appending(path: UUID().uuidString)
         defer { _ = Result { try FileManager.default.removeItem(at: staging) } }
@@ -147,6 +176,7 @@ extension RasterRevision {
         }
         let rendered: CGImage =
             switch bitmap {
+            case let bitmap? where layout.isFloating: bitmap.copyWithCalculatedHDRStats() ?? bitmap
             case let bitmap?: bitmap
             case nil: throw .exportFailed(nil)
             }
@@ -161,14 +191,14 @@ extension RasterRevision {
         try RenderingError.checkCancellation()
         let image = try image(in: region).fitted(longestSide: maximumPixelDimension).image
         let layout = layout ?? self.layout
-        return try await ImagingContextCache.displayP3.cgImage(
-            of: image, in: image.extent, format: layout.ciFormat, colorSpace: colorSpace ?? outputColorSpace(for: layout), calculatesHDRStats: layout == .rgba16Float, within: memory)
+        return try await ImagingContextCache.displayP3(for: layout).cgImage(
+            of: image, in: image.extent, format: layout.ciFormat, colorSpace: colorSpace ?? outputColorSpace(for: layout), calculatesHDRStats: layout.isFloating, within: memory)
     }
 
     fileprivate func outputColorSpace(for layout: StreamingPixelLayout) -> CGColorSpace {
-        switch (colorSpace, layout) {
-        case (let source?, .rgba8) where source.model == .rgb: CGColorSpaceCreateCopyWithStandardRange(source)
-        case (let source?, .rgba16Float) where source.model == .rgb: CGColorSpaceCreateExtendedLinearized(source) ?? layout.colorSpace
+        switch (colorSpace, layout.isFloating) {
+        case (let source?, false) where source.model == .rgb: CGColorSpaceCreateCopyWithStandardRange(source)
+        case (let source?, true) where source.model == .rgb: CGColorSpaceCreateExtendedLinearized(source) ?? layout.colorSpace
         default: layout.colorSpace
         }
     }

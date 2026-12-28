@@ -14,10 +14,20 @@ enum ImagingContextCache {
     private static let software = MTLCreateSystemDefaultDevice()?.supportsFamily(.metal4) != true
     static let linearSRGBSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
     static let displayP3 = context(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
+    private static let deepDisplayP3 = context(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3), format: .RGBAf)
     static let linearSRGBUnpremultiplied = linearSRGBSpace.map { space in context(space, premultiplied: false) }
 
-    private static func context(_ space: CGColorSpace?, premultiplied: Bool = true) -> CIContext {
-        let options: [CIContextOption: Any?] = [.workingColorSpace: space, .cacheIntermediates: false, .useSoftwareRenderer: software, .outputPremultiplied: premultiplied]
+    static func displayP3(for layout: StreamingPixelLayout) -> CIContext {
+        switch layout {
+        case .rgba8, .rgba16Float: displayP3
+        case .rgba16, .rgba32Float: deepDisplayP3
+        }
+    }
+
+    private static func context(_ space: CGColorSpace?, format: CIFormat = .RGBAh, premultiplied: Bool = true) -> CIContext {
+        let options: [CIContextOption: Any?] = [
+            .workingColorSpace: space, .workingFormat: format.rawValue, .cacheIntermediates: false, .useSoftwareRenderer: software, .outputPremultiplied: premultiplied
+        ]
         return CIContext(options: options.compactMapValues { $0 })
     }
 }

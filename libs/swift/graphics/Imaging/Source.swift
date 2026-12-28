@@ -151,8 +151,7 @@ public enum ImageSource: Hashable, Sendable {
         try RenderingError.checkCancellation()
         let isWhole = region == nil && colorSpace == nil
         func preview(_ revision: RasterRevision) async throws(RenderingError) -> CGImage {
-            let layout: StreamingPixelLayout? = range.map { range in range.isExtended ? .rgba16Float : .rgba8 }
-            return try await revision.preview(maximumPixelDimension: maximumPixelDimension, in: region, layout: layout, colorSpace: colorSpace, within: memory)
+            try await revision.preview(maximumPixelDimension: maximumPixelDimension, in: region, layout: revision.layout.covering(range), colorSpace: colorSpace, within: memory)
         }
         switch self {
         case .movie(let url, let time):
@@ -255,7 +254,7 @@ public enum ImageSource: Hashable, Sendable {
         let (right, top): (CGFloat, CGFloat) = (shown.maxX < bounds.maxX ? 1 : 0, shown.maxY < bounds.maxY ? 1 : 0)
         let unmixed = CGRect(x: reduced.minX + left, y: reduced.minY + bottom, width: reduced.width - left - right, height: reduced.height - bottom - top)
         let stated = pixels.width < width ? image.cropped(to: unmixed).clampedToExtent().transformed(by: scale).cropped(to: bounds) : image
-        let layout: StreamingPixelLayout = decoded.contentHeadroom > 1 || pixels.bitsPerComponent > UInt8.bitWidth ? .rgba16Float : .rgba8
+        let layout = StreamingPixelLayout(holding: decoded)
         try memory.admit(pixels, as: layout)
         return try RasterRevision(stated, metadata: metadata, layout: layout, colorSpace: pixels.colorSpace)
     }
@@ -302,7 +301,7 @@ public enum ImageSource: Hashable, Sendable {
             case true: [try await track.load(.naturalSize)]
             }
         }
-        let layout: StreamingPixelLayout = range?.isExtended == true ? .rgba16Float : .rgba8
+        let layout = StreamingPixelLayout.rgba8.covering(range)
         try memory.admit(
             sizes.map { size throws(RenderingError) in
                 let (width, height) = try size.fittedPixels(longestSide: longestSide ?? .max)
@@ -313,7 +312,7 @@ public enum ImageSource: Hashable, Sendable {
         generator.appliesPreferredTrackTransform = true
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
-        generator.dynamicRangePolicy = layout == .rgba16Float ? .matchSource : .forceSDR
+        generator.dynamicRangePolicy = layout.isFloating ? .matchSource : .forceSDR
         generator.maximumSize = longestSide.map { side in CGSize(width: side, height: side) } ?? .zero
         let frame = try await RenderingError.bridging(as: failure) { try await generator.image(at: CMTime(time)).image }
         try RenderingError.checkCancellation()
@@ -327,7 +326,7 @@ public enum ImageSource: Hashable, Sendable {
 
     private func bytesPerPixel(in properties: [CFString: Any], range: DynamicRangeMode?) -> Int {
         let bits = max(1, properties[kCGImagePropertyDepth] as? Int ?? UInt8.bitWidth)
-        let layout: StreamingPixelLayout = range?.isExtended == true || bits > UInt8.bitWidth ? .rgba16Float : .rgba8
+        let layout = StreamingPixelLayout(bitsPerComponent: bits, isFloating: properties[kCGImagePropertyIsFloat] as? Bool ?? false).covering(range)
         return max(layout.bytesPerPixel, SIMD4<UInt8>.scalarCount * (1 + (bits - 1) / UInt8.bitWidth))
     }
 

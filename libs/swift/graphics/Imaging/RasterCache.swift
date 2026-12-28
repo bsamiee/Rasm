@@ -61,15 +61,14 @@ public struct RasterRevision: Hashable, Sendable {
 
     public init(_ image: CIImage, metadata: CGImageMetadata? = nil, layout: StreamingPixelLayout? = nil, colorSpace: CGColorSpace? = nil) throws(RenderingError) {
         let (bounds, _, _) = try image.extent.finitePixelExtent()
-        self.init(id: ID(value: UUID()), bounds: bounds, colorSpace: colorSpace ?? image.colorSpace, layout: layout ?? (image.contentHeadroom > 1 ? .rgba16Float : .rgba8), metadata: metadata) {
-            region in image.cropped(to: region)
+        self.init(id: ID(value: UUID()), bounds: bounds, colorSpace: colorSpace ?? image.colorSpace, layout: layout ?? StreamingPixelLayout(holding: image), metadata: metadata) { region in
+            image.cropped(to: region)
         }
     }
 
     public init(_ image: CGImage) {
         let source = CIImage(cgImage: image)
-        let layout: StreamingPixelLayout = source.contentHeadroom > 1 || image.bitsPerComponent > 8 ? .rgba16Float : .rgba8
-        self.init(id: ID(value: UUID()), bounds: source.extent, colorSpace: image.colorSpace, layout: layout) { source.cropped(to: $0) }
+        self.init(id: ID(value: UUID()), bounds: source.extent, colorSpace: image.colorSpace, layout: StreamingPixelLayout(holding: source)) { source.cropped(to: $0) }
     }
 
     fileprivate init(id: ID, bounds: CGRect, colorSpace: CGColorSpace?, layout: StreamingPixelLayout, metadata: CGImageMetadata? = nil, renderRegion: @escaping @Sendable (CGRect) -> CIImage) {
@@ -200,6 +199,8 @@ public struct RasterSnapshot: Equatable, Sendable {
         let layout: StreamingPixelLayout =
             switch format {
             case .A8, .R8, .RG8, .RGBA8, .BGRA8: .rgba8
+            case .R16, .RG16, .RGBA16: .rgba16
+            case .Rf, .RGf, .RGBAf: .rgba32Float
             default: .rgba16Float
             }
         return RasterRevision(id: .init(value: revisionID, level: level), bounds: bounds, colorSpace: colorSpace, layout: layout) { region in
