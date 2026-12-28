@@ -27,6 +27,7 @@
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
+#include "graphics/shading/fields/pictures.h"
 #include "loss.h"
 #include "records.hpp"
 #include "spacings.h"

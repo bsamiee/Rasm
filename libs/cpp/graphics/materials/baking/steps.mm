@@ -25,7 +25,6 @@ using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
 using graphics::scheduling::Recording;
 using graphics::scheduling::Schedule;
-using graphics::scheduling::Step;
 using graphics::scheduling::stopped;
 
 namespace graphics::materials {
@@ -91,7 +90,7 @@ auto Recorder::pass(Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> 
 }
 
 auto Recorder::enqueue(const Pass& pass) -> void {
-    const Step step{pass};
+    const scheduling::Step step{pass};
     storing.outcome = storing.outcome.and_then([&] { return send(std::span{&step, 1UZ}); });
 }
 
@@ -203,7 +202,7 @@ auto Recorder::batch(double most, id<NSObject> _Nullable backing, const Progress
         return storing.outcome;
     };
     const auto form = [&](Schedule& schedule) {
-        send = [&schedule](std::span<const Step> steps) { return schedule.run(steps); };
+        send = [&schedule](std::span<const scheduling::Step> steps) { return schedule.run(steps); };
         land = [&] { return schedule.wait().transform([&] { settle(taken.size() - 1U); }); };
         return repeated(
             [&] { return !tasks.empty() && work < most; }, [&] { return stopped(data::outcomes::borrowed(progress.cancelled)) ? failure(Cause::cancelled, "the caller stopped the work") : take(); });
@@ -233,7 +232,7 @@ auto Recorder::gather() -> std::expected<Gathered, Failure> {
         return storing.outcome;
     };
     land = nullptr;
-    send = [&](std::span<const Step> steps) -> std::expected<void, Failure> {
+    send = [&](std::span<const scheduling::Step> steps) -> std::expected<void, Failure> {
         made.steps.append_range(steps);
         return {};
     };

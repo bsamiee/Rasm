@@ -147,7 +147,7 @@ auto Surveys::plan(const Program& program, const Evaluations& evaluations, std::
         };
         return found == held.end() ? added() : static_cast<std::size_t>(found - held.begin());
     };
-    const auto external = [&](std::size_t at) -> std::optional<std::size_t> { return at == surfaces.formed ? std::optional{add_survey({.source = at, .external = true})} : std::nullopt; };
+    const auto external = [&](std::size_t at) -> std::optional<std::size_t> { return at == surfaces.graph.formed ? std::optional{add_survey({.source = at, .external = true})} : std::nullopt; };
     const auto measured = [&](const Field_evaluation& evaluation, std::uint32_t number) {
         const auto& field = surfaces.fields[number - 1U];
         const auto stated = got<material_shelter>(field.made.record);

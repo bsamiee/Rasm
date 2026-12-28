@@ -25,6 +25,7 @@
 #include "data/outcomes/traversal.hpp"
 #include "design.h"
 #include "graphics/scheduling/outcome.hpp"
+#include "graphics/shading/fields/pictures.h"
 #include "library.h"
 
 #pragma clang assume_nonnull begin
