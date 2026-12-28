@@ -11,9 +11,8 @@ namespace Rasm.RhinoCommon.Documents.Tests.Tables;
 public sealed class LinetypesTests {
     public static TheoryData<LinetypeRef, RhinoReason> RefusedPatterns
         => new() {
-            { BuiltInLinetype.ByLayer, RhinoReason.Declined },
-            { BuiltInLinetype.ByParent, RhinoReason.Declined },
             { new ComponentRef<Linetype>(Linetype.Continuous.Index), RhinoReason.Missing },
+            { Linetype.Dashed, RhinoReason.Unsupported },
         };
 
     [Theory]
@@ -23,7 +22,7 @@ public sealed class LinetypesTests {
             IO<(int Pattern, ObjectLinetypeSource Source, double Scale)> held = IO.lift(() => (doc.Linetypes.CurrentLinetypeIndex, doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.LinetypeScale));
             return from broken in Calls.Accepted(() => doc.Linetypes.SetCurrentLinetypeIndex(doc.Linetypes.Add("Broken line", [3d, -1d]), quiet: true))
                    from before in held
-                   from result in Linetypes.WriteTable(doc, new LinetypeTableState(proposed, ObjectLinetypeSource.LinetypeFromObject, before.Scale * 2d)).Try().Run().As()
+                   from result in Linetypes.WriteTable(doc, new LinetypeTableState(proposed, before.Scale * 2d)).Try().Run().As()
                    from after in held
                    select (result, before, after);
         }));

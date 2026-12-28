@@ -64,49 +64,35 @@ public sealed record DocumentStatistics {
                from layers in IO.lift(() => Conversions.Rows(doc.Layers).Filter(static layer => !layer.IsDeleted)
                    .Map(static layer => (layer.Index, layer.Id, layer.ParentLayerId)).Strict())
                from depths in IO.lift(Depths(layers))
-               let indices = layers.ToFrozenDictionary(static layer => layer.Index, static layer => layer.Id)
+               let ids = layers.ToFrozenDictionary(static layer => layer.Index, static layer => layer.Id)
                from definitions in Definitions.Live(doc)
-               let facts = new DocumentStatistics {
+               from standing in ObjectTarget.All.InSpace(ActiveSpace.None).In(doc)
+               let rows = (standing + definitions.Bind(static definition => Conversions.Rows(definition.GetObjects()))).Map(found => {
+                   ObjectAttributes attributes = found.Attributes;
+                   using Material? material = found.GetMaterial(frontMaterial: true);
+                   return (Kind: found.ObjectType, attributes.Space, attributes.Mode, Layer: ids.TryGetValue(attributes.LayerIndex, out Guid layer) ? Some(layer) : None,
+                       attributes.MaterialSource, Material: Optional(material).Bind(static held => Conversions.Present(held.RenderMaterialInstanceId)), Memory: found.MemoryEstimate());
+               }).Strict()
+               select new DocumentStatistics {
+                   Kinds = Counted(rows, static row => row.Kind),
+                   Spaces = Counted(rows, static row => row.Space),
+                   Modes = Counted(rows, static row => row.Mode),
+                   LayerUsage = Counted(rows.Choose(static row => row.Layer), static id => id),
+                   MaterialUsage = Counted(rows, static row => row.Material),
+                   MaterialSources = Counted(rows, static row => row.MaterialSource),
+                   MemoryEstimate = rows.Fold(0UL, static (total, row) => total + row.Memory),
+                   OrphanedLayerCount = rows.Filter(static row => row.Layer.IsNone).Count,
                    LayerDepths = depths,
                    DefinitionGraph = DefinitionGraph.Of(doc, definitions),
                    Created = Conversions.PresentUtc(doc.DateCreated).IfNone(Instant.MinValue),
                    Edited = Conversions.PresentUtc(doc.DateLastEdited).IfNone(Instant.MinValue),
                    FileVersion = doc.ReadFileVersion(),
                    Template = Conversions.Present(doc.TemplateFileUsed).Bind(static used => FilePath.From(used).ToOption()),
-               }
-               from standing in ObjectTarget.All.InSpace(ActiveSpace.None).In(doc)
-               select (standing + definitions.Bind(static definition => Conversions.Rows(definition.GetObjects()))).AggregateBy(
-                       static found => {
-                           ObjectAttributes attributes = found.Attributes;
-                           using Material? material = found.GetMaterial(frontMaterial: true);
-                           return (Kind: found.ObjectType, attributes.Space, attributes.Mode, attributes.LayerIndex, attributes.MaterialSource,
-                               Material: Optional(material).Bind(static held => Conversions.Present(held.RenderMaterialInstanceId)));
-                       },
-                       (Count: 0, Memory: 0UL),
-                       static (total, found) => (Count: total.Count + 1, Memory: total.Memory + found.MemoryEstimate()))
-                   .Aggregate(facts, (current, tally) => current.Add(
-                       tally.Key.Kind, tally.Key.Space, tally.Key.Mode,
-                       indices.TryGetValue(tally.Key.LayerIndex, out Guid layer) ? Some(layer) : None,
-                       tally.Key.MaterialSource, tally.Key.Material, tally.Value))).Bracket().OnMainThread
+               }).Bracket().OnMainThread
            from file in DocumentFileMetrics.Read(doc)
            select counted with { FileLength = file.FileLength };
 
-    private DocumentStatistics Add(
-        ObjectType kind, ActiveSpace space, ObjectMode mode, Option<Guid> layer, ObjectMaterialSource source, Option<Guid> material,
-        (int Count, ulong Memory) total) {
-        HashMap<TKey, int> Count<TKey>(HashMap<TKey, int> counts, TKey key) where TKey : notnull => counts.AddOrUpdate(key, previous => previous + total.Count, total.Count);
-
-        return this with {
-            Kinds = Count(Kinds, kind),
-            Spaces = Count(Spaces, space),
-            Modes = Count(Modes, mode),
-            LayerUsage = layer.Match(Some: id => Count(LayerUsage, id), None: () => LayerUsage),
-            MaterialUsage = Count(MaterialUsage, material),
-            MaterialSources = Count(MaterialSources, source),
-            MemoryEstimate = MemoryEstimate + total.Memory,
-            OrphanedLayerCount = OrphanedLayerCount + (layer.IsNone ? total.Count : 0),
-        };
-    }
+    private static HashMap<TKey, int> Counted<T, TKey>(Seq<T> rows, Func<T, TKey> key) where TKey : notnull => LanguageExt.HashMap.createRange(rows.CountBy(key));
 
     private static Fin<HashMap<Guid, int>> Depths(Seq<(int Index, Guid Id, Guid ParentLayerId)> layers) {
         ILookup<Guid, Guid> children = layers.Filter(static layer => layer.Id != Guid.Empty).ToLookup(static layer => layer.ParentLayerId, static layer => layer.Id);
