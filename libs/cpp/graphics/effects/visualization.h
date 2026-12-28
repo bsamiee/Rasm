@@ -12,57 +12,9 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t {
-    shader_comparison_most_reach = 8U,
-    shader_most_series_samples = 1U << 19U,
-    shader_most_stroke_columns = 256U,
-    shader_most_extrusion_steps = 256U,
-    shader_most_tube_breaks = 64U,
-    shader_most_bevel_heights = 256U
-};
+enum : uint32_t { shader_comparison_most_reach = 8U, shader_most_extrusion_steps = 256U, shader_most_tube_breaks = 64U, shader_most_bevel_heights = 256U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-// --- [CHARTS]
-
-typedef struct shader_series_reduction {
-    simd_uint2 samples;
-    uint32_t columns;
-    uint32_t bucket_size;
-    float peak;
-} shader_series_reduction;
-
-typedef struct shader_series_column {
-    simd_float2 endpoints;
-    simd_float2 extent;
-    float mean_square;
-    uint32_t finite_count;
-    uint32_t sample_count;
-} shader_series_column;
-
-typedef struct shader_series_style {
-    simd_float4 line;
-    simd_float2 viewport;
-    float lowest MEANING("Value at the bottom of the viewport");
-    float span MEANING("Values from there to the top");
-    float width MEANING("Pixels the line covers");
-    float baseline MEANING("Value the fill reaches down or up to");
-    float fill_opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity of the fill");
-    uint32_t columns;
-    uint32_t colors;
-} shader_series_style;
-
-typedef struct shader_waveform_style {
-    simd_float4 played;
-    simd_float4 remaining;
-    simd_float2 viewport;
-    float peak MEANING("Level that reaches the edge of the viewport");
-    float playhead PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the width already played");
-    float width MEANING("Pixels a bar covers, 0 for a continuous envelope");
-    float gap MEANING("Least pixels between two bars");
-    float rms_contrast PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity peaks lose beyond the root mean square");
-    uint32_t columns;
-} shader_waveform_style;
 
 // --- [RASTERS]
 
@@ -285,10 +237,6 @@ typedef struct shader_trail_style {
     uint32_t reserved;
 } shader_trail_style;
 
-static_assert(sizeof(shader_series_reduction) == 24U && alignof(shader_series_reduction) == 8U);
-static_assert(sizeof(shader_series_column) == 32U && alignof(shader_series_column) == 8U);
-static_assert(sizeof(shader_series_style) == 64U && alignof(shader_series_style) == 16U);
-static_assert(sizeof(shader_waveform_style) == 64U && alignof(shader_waveform_style) == 16U);
 static_assert(sizeof(shader_image_comparison) == 52U && alignof(shader_image_comparison) == 4U);
 static_assert(sizeof(shader_glyph_tile) == 20U && alignof(shader_glyph_tile) == 4U);
 static_assert(sizeof(shader_glyph_halo) == 12U && alignof(shader_glyph_halo) == 4U);

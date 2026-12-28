@@ -27,6 +27,7 @@ public struct ChartColumn: Sendable {
     public let count: Int?
     let buffers: [any MTLBuffer]
     private let record: chart_column
+    private var shift = 0.0
 
     private init(record: chart_column, buffers: [any MTLBuffer], count: Int?) { (self.record, self.buffers, self.count) = (record, buffers, count) }
 
@@ -50,8 +51,15 @@ public struct ChartColumn: Sendable {
         try self.init(buffer, of: Number.scalar, count: values.count, stride: MemoryLayout<Number>.stride)
     }
 
+    public func shifted(by offset: Double) -> Self {
+        var shifted = self
+        shifted.shift += offset
+        return shifted
+    }
+
     func measured(from origin: Double) -> chart_column {
         var measured = record
+        let origin = origin - shift
         let high = Float(origin)
         measured.origin = SIMD2(high, Float(origin - Double(high)))
         return measured
@@ -59,7 +67,7 @@ public struct ChartColumn: Sendable {
 }
 
 extension ChartColumn: Equatable {
-    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.count == rhs.count && identical(lhs.record, rhs.record) && lhs.buffers.elementsEqual(rhs.buffers, by: ===) }
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.count == rhs.count && lhs.shift == rhs.shift && identical(lhs.record, rhs.record) && lhs.buffers.elementsEqual(rhs.buffers, by: ===) }
 }
 
 public final class ChartSignal<Number: ChartNumber>: Sendable {
