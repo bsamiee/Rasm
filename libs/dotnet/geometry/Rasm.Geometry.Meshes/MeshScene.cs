@@ -40,8 +40,8 @@ public sealed unsafe class MeshScene : IDisposable {
                 nuint* at = &refused;
                 mesh_scene* made = null;
                 mesh_scene** opened = &made;
-                return NativeCall.Watched(token, progress.ValueUnsafe(), (cancelled, share) => Checked(
-                        NativeMethods.mesh_scene_create(First(stated), (nuint)stated.Length, cancelled, share, at, opened), nameof(MeshPlacement), (int)*at))
+                return NativeCall.Watched(progress.ValueUnsafe(), (cancelled, share) => Checked(
+                        NativeMethods.mesh_scene_create(First(stated), (nuint)stated.Length, cancelled, share, at, opened), nameof(MeshPlacement), (int)*at), token)
                     .Map(_ => new MeshScene((nint)(*opened), origin));
             })
             select scene).Bracket();

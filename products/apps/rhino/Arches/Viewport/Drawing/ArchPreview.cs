@@ -123,13 +123,13 @@ internal static class ArchPreview {
         Arch bay = new(arch.Shape, ArchSpan.Create(new Point3d(-half, 0d, 0d), new Point3d(half, 0d, 0d), Vector3d.ZAxis)) {
             Stilt = arch.Stilt, Ring = arch.Ring, OutwardDepth = arch.OutwardDepth,
         };
-        return style.Of(new Primitive.Built(bay, conditions => conditions.Fidelity == Fidelity.Draft
+        return style.Of(new Primitive.Built(bay, conditions => conditions.Quality == Quality.Draft
             ? DraftMesh(bay)
             : (from stones in Scopes.Acquired(ArchGeometry.Stones(conditions, bay))
                from meshes in Scopes.Acquired(Scopes.Transfer(stones.Values.Map(piece => new Tessellation.Meshed().Run(conditions, piece))))
                from joined in new MeshCombination.Joined().Single(conditions, meshes.Bind(static batch => batch.Values))
                select Seq<GeometryBase>(joined)).Bracket()) {
-            Fidelity = settled ? Fidelity.Final : Fidelity.Draft, RequiredForPresentation = false,
+            Quality = settled ? Quality.Final : Quality.Draft, RequiredForPresentation = false,
         });
     }
 

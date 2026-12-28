@@ -338,13 +338,13 @@ internal sealed unsafe class NativeScene : IDisposable {
         Func<Fin<NativeScene>> stated = () => {
             material_shape[] rows = shapes(pins);
             material_shape* first = pins.Of<material_shape>(rows);
-            return NativeCall.Watched(cancellation, progress: null, (cancelled, _) => held.Match(
+            return NativeCall.Watched(progress: null, (cancelled, _) => held.Match(
                 Some: scene => scene._native.Retained(address => library.Called((_, error) =>
                     (MetalMaterials.Interface->scene_edit((material_scene*)address, first, (nuint)rows.Length, cancelled, error), scene), nameof(MaterialScene))),
                 None: () => library.Created((native, error) => {
                     material_scene* made = null;
                     return (MetalMaterials.Interface->scene_create(native, first, (nuint)rows.Length, cancelled, &made, error), (nint)made);
-                }, nameof(MaterialScene), made => new NativeScene(library, made))));
+                }, nameof(MaterialScene), made => new NativeScene(library, made))), cancellation);
         };
         return programs.Fold(stated, static (inner, program) => () => program.Design.Bound.Bind(design => design.Retained(() => program.Native.Retained(_ => inner()))))();
     }
@@ -361,7 +361,7 @@ internal sealed unsafe class NativeScene : IDisposable {
 
     [Description("Samples the picture holds afterwards, whole ones also where the call was stopped")]
     internal Fin<uint> Render(ScenePicture picture, material_shot[] shots, NativeLighting lighting, WorkPace pace, CancellationToken stop)
-        => NativeCall.Watched(stop, progress: null, (cancelled, _) => lighting.Native.Retained(light => _native.Retained(address => _library.Called((_, error) => {
+        => NativeCall.Watched(progress: null, (cancelled, _) => lighting.Native.Retained(light => _native.Retained(address => _library.Called((_, error) => {
             material_picture planes = picture.Parameters;
             fixed (material_shot* first = shots) {
                 material_status status = MetalMaterials.Interface->scene_render(
@@ -371,5 +371,5 @@ internal sealed unsafe class NativeScene : IDisposable {
                 GC.KeepAlive(picture);
                 return (holds ? material_status.done : status, samples);
             }
-        }, nameof(ScenePicture)))));
+        }, nameof(ScenePicture)))), stop);
 }

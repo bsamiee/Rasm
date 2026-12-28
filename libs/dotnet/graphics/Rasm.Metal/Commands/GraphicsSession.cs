@@ -115,12 +115,12 @@ internal sealed unsafe class GraphicsSession : IDisposable {
 
     private Fin<HashMap<(int Operation, uint Role), IMTLResource>> Running(
         Seq<PlannedOperation> operations, WorkPace pace, object subject, Option<IProgress<double>> progress, CancellationToken token)
-        => NativeCall.Watched(token, progress.ValueUnsafe(), (cancelled, share) => {
+        => NativeCall.Watched(progress.ValueUnsafe(), (cancelled, share) => {
             using PlannedCall call = new(operations);
             graphics_submission submission = new() { pace = pace.Parameters, cancelled = cancelled, share = share };
             graphics_submission* submitted = &submission;
             return Called(call, (session, first, error) => NativeMethods.graphics_session_run(session, first, call.Count, submitted, error), subject).Map(_ => call.Made());
-        });
+        }, token);
 
     // --- [PARTS]
 

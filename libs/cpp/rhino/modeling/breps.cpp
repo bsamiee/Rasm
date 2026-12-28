@@ -18,7 +18,6 @@
 #include <ranges>
 #include <set>
 #include <span>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -788,18 +787,12 @@ auto crossing_of(ON_SSX_EVENT& event, std::vector<std::unique_ptr<ON_Curve>>& cu
 
 auto intersection(const ON_Surface& first, const ON_Surface& second, const rhino_surface_intersection& options, const rhino_rows& receiver, const rhino_rows& curves)
     -> std::expected<void, values::Rhino_error> {
-    const auto limits = std::bit_cast<std::array<ON_Interval, 4>>(std::array{options.a, options.b});
     return require(ON_IsValidPositiveNumber(options.tolerance) && ON_IsValid(options.overlap_tolerance) && ON_IsValid(options.fitting_tolerance)
-                       && (options.overlap_tolerance == 0.0 || options.overlap_tolerance >= options.tolerance) && options.fitting_tolerance >= 0.0
-                       && std::ranges::all_of(limits, [](const ON_Interval& limit) static { return limit.IsEmptyInterval() || limit.IsIncreasing(); }),
+                       && (options.overlap_tolerance == 0.0 || options.overlap_tolerance >= options.tolerance) && options.fitting_tolerance >= 0.0,
         values::Rhino_error::invalid)
         .and_then([&] {
             ON_ClassArray<ON_SSX_EVENT> crossings;
-            const auto count = std::apply(
-                [&](const auto&... limit) {
-                    return first.IntersectSurface(&second, crossings, options.tolerance, options.overlap_tolerance, options.fitting_tolerance, (limit.IsEmptyInterval() ? nullptr : &limit)...);
-                },
-                limits);
+            const auto count = first.IntersectSurface(&second, crossings, options.tolerance, options.overlap_tolerance, options.fitting_tolerance);
             return require(count == crossings.Count(), values::Rhino_error::failed).and_then([&] {
                 std::vector<std::unique_ptr<ON_Curve>> harvested;
                 std::vector<rhino_surface_crossing> rows;
