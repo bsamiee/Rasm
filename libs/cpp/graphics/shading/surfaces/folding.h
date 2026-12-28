@@ -77,9 +77,9 @@ struct Creased_sheet {
     float strain MEANING("Share of the face broken here") = 0.0F;
     float beside MEANING("1 on a crease, fading over the reach of a crossing") = 0.0F;
     float crossing MEANING("1 where two creases cross, fading over that reach") = 0.0F;
-    Dual<2> away MEANING("Distance to the nearest crease, below 0 to its left") = INFINITY;
-    Dual<2> run MEANING("Distance along it from its start") = 0.0F;
-    uint nearest MEANING("That crease, counted from 1 in the order they were folded, each repeat drawn apart") = 0U;
+    Dual<2> away MEANING("Distance to the nearest crease or crushed ridge, below 0 to its left") = INFINITY;
+    Dual<2> run MEANING("Distance along it. That of a crushed ridge jumps where the ridge turns") = 0.0F;
+    uint nearest MEANING("Name of it, each repeat and each crushing drawn apart, 0 for none") = 0U;
     uint count MEANING("Creases folded so far") = 0U;
 
     static auto laid(const Dual<2> across, const Dual<2> down) -> Creased_sheet {
@@ -236,6 +236,9 @@ static inline auto crushed(const thread Creased_sheet& sheet, const Sheet_crushi
         Dual<2> height = 0.0F;
         float whole = 1.0F;
         float beside = 0.0F;
+        Dual<2> away = INFINITY;
+        Dual<2> run = 0.0F;
+        uint name = 0U;
     };
 
     const Steps<sheet_crushings_limit> steps(crushing.count);
@@ -276,19 +279,30 @@ static inline auto crushed(const thread Creased_sheet& sheet, const Sheet_crushi
                 const Dual<2> share = (reached < 1.0F ? patches() : Dual<2>(1.0F)) * seen;
                 const float zone = metal::length(float2(crushing.width, stiffness.thickness));
                 const float blurred = metal::length(float2(zone, pixel));
-                const float away = metal::abs(from.value) / metal::max(steepness, FLT_MIN);
+                const Dual<2> aside = from.without_unresolved_variance() * safe_div(1.0F, steepness);
+                const float away = steepness > 0.0F ? metal::abs(aside.value) : INFINITY;
                 const float severity = share.value * -expm1(-metal::pow(safe_div(steepness, crushing.slope), 2.0F));
                 const auto fading = [&](const float width) { return metal::exp(-0.5F * metal::pow(metal::min(away / width, 16.0F), 2.0F)); };
+                const float beside = severity * fading(metal::length(float2(stiffness.crossing, pixel)));
+                const float2 heading(-aside.slope.y, aside.slope.x);
+                const bool stronger = beside > held.beside;
                 return {
                     held.height + (crest * (draw.w < 0.5F ? -1.0F : 1.0F) - from) * share,
                     held.whole * (1.0F - crushing.wear * severity * fading(blurred) * zone / blurred),
-                    metal::max(held.beside, severity * fading(metal::length(float2(stiffness.crossing, pixel))))
+                    metal::max(held.beside, beside),
+                    select(held.away, aside, stronger),
+                    select(held.run, Dual<2>(metal::dot(place, heading), heading), stronger),
+                    stronger ? field : held.name
                 };
             };
             const Crumpled next = seen > 0.0F ? mirrored() : held;
             return with<&Crumpled::height>(next, next.height + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, 2.0F * grade * grade * reached * (1.0F - seen * seen)));
         });
-        return with<&Creased_sheet::height>(sheet.worn(1.0F - found.whole, found.beside), sheet.height + composed<2>(found.height, sheet.flat));
+        const Creased_sheet ridged = with<&Creased_sheet::height>(sheet.worn(1.0F - found.whole, found.beside), sheet.height + composed<2>(found.height, sheet.flat));
+        const auto led = [&] {
+            return with<&Creased_sheet::away, &Creased_sheet::run, &Creased_sheet::nearest>(ridged, composed<2>(found.away, sheet.flat), composed<2>(found.run, sheet.flat), found.name);
+        };
+        return found.beside > sheet.beside ? led() : ridged;
     };
     return steps.count > 0U && crushing.slope > 0.0F ? battered() : sheet;
 }
