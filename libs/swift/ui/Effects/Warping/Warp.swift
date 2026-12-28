@@ -108,23 +108,24 @@ public struct Warp: DrawnEffect {
         return simd_min(farthest, extent)
     }
 
-    public func draw(in frame: EffectFrame) -> EffectDraw {
+    public func draw(in frame: EffectFrame) -> EffectDraw { drawn(in: frame) }
+
+    private func drawn(in frame: EffectFrame, holding held: [FieldPicture: any MTLTexture]? = nil) -> EffectDraw {
         let extent = frame.bounds.size.extent
         var sampling = sampled(in: frame)
         sampling.share = Float(share.value)
         let moments = moments(in: frame, of: sampling)
         let maps = Array(moments.joined())
-        let images = maps.compactMap { entry in entry.map.image }
+        let shown = held == nil ? maps.map { entry in entry.map.picture }.shared : (picture: nil, refusal: nil)
         let fits = moments.allSatisfy { maps in maps.count <= Int(warp_most_maps) } && maps.allSatisfy { entry in entry.map.rows <= Int(warp_most_rows) }
-        let chains = moments.map { maps in AuthoredRecord.step(maps.map { entry in entry.map.step(share: entry.step.share, border: entry.step.border) }) }
+        let chains = moments.map { maps in AuthoredRecord.step(maps.map { entry in entry.map.step(share: entry.step.share, border: entry.step.border, holding: held ?? [:]) }) }
         let joined = chains.dropFirst().reduce(chains[0]) { chain, next in chain.followed(by: next) }
         let record = AuthoredRecord(effect_warp(sampling: sampling, numbers: content == .numbers ? 1 : 0, reserved: 0), share.members(at: \.sampling.share, reach: .element))
         return maps.isEmpty
             ? .unchanged
             : EffectDraw(
-                authored: record.followed(by: joined), picture: images.first.map(FieldPicture.image), reach: CGSize(reach(of: sampling, over: joined, extent: extent)),
-                reads: maps.compactMap { entry in entry.map.texture },
-                refusal: maps.firstNonNil { entry in entry.map.refusal } ?? (!fits ? .textureInputs : images.allSatisfy { image in image == images.first } ? nil : .distinctImages))
+                authored: record.followed(by: joined), picture: shown.picture, reach: CGSize(reach(of: sampling, over: joined, extent: extent)), reads: held.map { held in Array(held.values) } ?? [],
+                needsTextures: maps.contains { entry in entry.map.needsTexture }, refusal: maps.firstNonNil { entry in entry.map.refusal } ?? (fits ? shown.refusal : .textureInputs))
     }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { draw(in: frame).refusals + steps.flatMap { step in step.maps(in: frame).flatMap(\.refusals) + ((step as? UnreadEffect)?.refusals(in: frame) ?? []) } }
@@ -133,7 +134,9 @@ public struct Warp: DrawnEffect {
         let source = try textures.content()
         var laid = self
         laid.steps = try steps.enumerated().map { index, step throws(RenderingError) in try step.laid(over: source, session: textures.session.instance(index), into: &graph) }
-        try laid.draw(in: frame).encode(textures, in: frame, into: &graph)
+        let pictures = Set(laid.steps.flatMap { step in step.maps(in: frame) }.compactMap(\.picture))
+        let held = try pictures.map { picture throws(RenderingError) in (picture, try graph.texture(of: picture, over: textures, in: frame)) }
+        try laid.drawn(in: frame, holding: Dictionary(uniqueKeysWithValues: held).compactMapValues(\.self)).encode(textures, in: frame, into: &graph)
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {

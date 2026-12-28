@@ -63,8 +63,9 @@ extension Workload {
 
         Self(LayerBody(outline: joined, surface: nil, styles: [.fill(regions: [.stated(.blue), .stated(.red)]), rim]), "joined-fill").shows(light: 0.7...1.3, detail: 0.6...1.05, changed: 0.05...0.4)
         Self(LayerBody(outline: joined, surface: nil, styles: [.fill(carrying: 64), rim]), "joined-carrying").shows(light: 0.05...1.1, detail: 0.05...1.2, changed: 0.0005...0.98)
-        Self(LayerBody(outline: .shape(.image(blank), range: 0), surface: nil, styles: .ants()), "ants-along-a-picture") { stage in
-            try await stage.disc { distance in SIMD4(Float16(distance), Float16(max(0, distance)), Float16(max(0, -distance)), distance < 0 ? 1 : 0) }
+        Self("ants-along-a-picture") { stage in
+            let disc = try await stage.disc { distance in SIMD4(Float16(distance), Float16(max(0, distance)), Float16(max(0, -distance)), distance < 0 ? 1 : 0) }
+            return LayerBody(outline: .shape(.texture(disc), range: 0), surface: nil, styles: .ants())
         }.shows(light: 0.98...1.02, detail: 0.98...1.05, changed: 0.0003...0.01)
         Self(AlphaOutline(position: .center), "both-sides").with { outline in outline.subject = .cutout }.shows(light: 0.8...1.2, detail: 0.8...1.3, changed: 0.0005...0.05)
         Self(
@@ -115,7 +116,8 @@ extension Workload {
         Self(PixelLoupe(lenses: [.init(center: .at(middle), zoom: 8)]), "8-times").shows(light: 0.8...1.2, detail: 0.7...1.1, changed: 0.0005...0.5)
         Self(LiquidLevel(level: 0.55), "waves").shows(light: 0.4...1.6, detail: 0.3...1.1, changed: 0.4...0.75)
         Self(FrontMark.holdFill(0.6, from: .at(middle)), "hold-fill").shows(light: 0.4...1.8, detail: 0.2...1.1, changed: 0.05...0.98)
-        Self(FrontMark.scanReveal(0.5, over: .image(blank)), "scan-over-a-picture") { stage in try await stage.disc { distance in SIMD4(Float16(max(0, 1 - abs(distance))), distance < 0 ? 1 : 0, 0, 1) } }
-            .shows(light: 0.3...2, detail: 0.3...1.5, changed: 0.001...1)
+        Self("scan-over-a-picture") { stage in
+            FrontMark.scanReveal(0.5, over: .texture(try await stage.disc { distance in SIMD4(Float16(max(0, 1 - abs(distance))), distance < 0 ? 1 : 0, 0, 1) }))
+        }.shows(light: 0.3...2, detail: 0.3...1.5, changed: 0.001...1)
     }
 }

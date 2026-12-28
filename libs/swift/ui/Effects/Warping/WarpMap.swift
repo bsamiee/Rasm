@@ -1,62 +1,37 @@
+public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 internal import Foundation
 public import Imaging
 public import ImagingLayout
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 public import ShadingLayout
-public import SwiftUI
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct WarpMap: Sendable {
-    public enum Plane: Equatable, Sendable {
-        case grid([SIMD4<Float>], columns: Int)
-        case image(Image)
-        case texture(any MTLTexture)
+    @TaggedCodable(tag: "kind") public enum Plane: Equatable, Sendable {
+        case grid(_ texels: [SIMD4<Float>], columns: Int)
+        case picture(_ picture: FieldPicture)
         case light(texel: CGFloat)
-        case field(Following, texel: CGFloat)
+        case field(_ height: Following, texel: CGFloat)
 
         internal var isWhole: Bool {
             switch self {
             case .grid(let texels, let columns): columns > 0 && !texels.isEmpty && texels.count % columns == 0
-            case .image, .texture, .light, .field: true
-            }
-        }
-
-        internal var image: Image? {
-            switch self {
-            case .image(let image): image
-            case .grid, .texture, .light, .field: nil
-            }
-        }
-
-        internal var texture: (any MTLTexture)? {
-            switch self {
-            case .texture(let texture): texture
-            case .grid, .image, .light, .field: nil
-            }
-        }
-
-        public static func == (lhs: Self, rhs: Self) -> Bool {
-            switch (lhs, rhs) {
-            case (.grid(let left, let across), .grid(let right, let columns)): across == columns && left == right
-            case (.image(let left), .image(let right)): left == right
-            case (.texture(let left), .texture(let right)): left === right
-            case (.light(let left), .light(let right)): left == right
-            case (.field(let left, let near), .field(let right, let far)): left == right && near == far
-            case (.grid, _), (.image, _), (.texture, _), (.light, _), (.field, _): false
+            case .picture, .light, .field: true
             }
         }
     }
 
     private let record: String
     private let layout: RecordLayout
-    private let authored: @Sendable (_ share: Varying, Warp.Border, _ controls: [FieldControl]) -> AuthoredRecord
+    private let authored: @Sendable (_ share: Varying, Warp.Border, _ controls: [FieldControl], _ held: (any MTLTexture)?) -> AuthoredRecord
     internal let rows: Int
-    internal let image: Image?
-    internal let texture: (any MTLTexture)?
+    internal let picture: FieldPicture?
+    internal let needsTexture: Bool
     internal let refusals: [RenderingError.Refusal]
     private var controls: [FieldControl] = []
     internal private(set) var refusal: RenderingError?
@@ -92,21 +67,22 @@ extension Warp.Driven: WrappedEffect { internal var layer: EffectLayer { .contro
 
 extension WarpMap {
     private init<Record: BitwiseCopyable & Sendable>(
-        _ kind: warp_map_code, _ record: Record, members: [FieldMember<Record>] = [], rows: Int = 0, image: Image? = nil, texture: (any MTLTexture)? = nil, refusals: [RenderingError.Refusal] = [],
-        leading payload: @escaping @Sendable (AuthoredRecord) -> AuthoredRecord = { head in head }
+        _ kind: warp_map_code, _ record: Record, members: [FieldMember<Record>] = [], rows: Int = 0, picture: FieldPicture? = nil,
+        at plane: (WritableKeyPath<Record, metal_table_texture> & Sendable)? = nil, needsTexture: Bool = false, refusals: [RenderingError.Refusal] = [],
+        leading payload: @escaping @Sendable (_ head: AuthoredRecord, _ isHeld: Bool) -> AuthoredRecord = { head, _ in head }
     ) {
         self.init(
             record: String(describing: Record.self), layout: RecordLayout(of: Record.self),
-            authored: { share, border, driven in
+            authored: { share, border, driven, held in
                 let shares = share.control.map { following in [FieldControl(\Warp_map.share, following: following)] } ?? []
                 let controls = members + (driven + shares).map(FieldMember<Record>.control)
-                var stated = record
+                var stated = plane.map { plane in Pass.attach(record, [(plane, held)]) } ?? record
                 withUnsafeMutableBytes(of: &stated) { bytes in
                     let map = Warp_map(kind: kind, share: Float(share.value), across: border.across, down: border.down, fields: controls.isEmpty ? 0 : 1)
                     unsafe bytes.storeBytes(of: map, as: Warp_map.self)
                 }
-                return payload(AuthoredRecord(stated, controls))
-            }, rows: rows, image: image, texture: texture, refusals: refusals)
+                return payload(AuthoredRecord(stated, controls), held != nil)
+            }, rows: rows, picture: picture?.holding(.data), needsTexture: needsTexture, refusals: refusals)
     }
 
     public init<Record: WarpRecord & BitwiseCopyable>(_ record: Record, members: [FieldMember<Record>] = [], refusals: [RenderingError.Refusal] = []) {
@@ -115,11 +91,11 @@ extension WarpMap {
 
     public init<Row: WarpRow & BitwiseCopyable>(_ rows: some Collection<Row>, members: [FieldMember<Warp_rows>] = []) {
         let held = Array(rows)
-        self.init(Row.kind, Warp_rows(map: .init(), count: UInt32(clamping: held.count)), members: members, rows: held.count) { head in head.followed(by: RecordRows(held)) }
+        self.init(Row.kind, Warp_rows(map: .init(), count: UInt32(clamping: held.count)), members: members, rows: held.count) { head, _ in head.followed(by: RecordRows(held)) }
     }
 
-    public init(_ motion: Warp_motion, in texture: any MTLTexture, members: [FieldMember<Warp_motion>] = []) {
-        self.init(.motion, Pass.attach(motion, [(\.plane, texture)]), members: members, texture: texture)
+    public init(_ motion: Warp_motion, in picture: FieldPicture, members: [FieldMember<Warp_motion>] = []) {
+        self.init(.motion, motion, members: members, picture: picture, at: \.plane, needsTexture: true)
     }
 
     public init(
@@ -130,25 +106,26 @@ extension WarpMap {
             AuthoredRecord(effect_plane(width: UInt32(size.x), height: UInt32(size.y), source: source, level: Float(level.value)), level.members(at: \.level))
         }
         func cells(_ side: CGFloat) -> SIMD2<Float> { simd_max(.one, (frame.bounds.size.extent / Float(max(side, frame.context.pixelLength))).rounded(.up)) }
-        let record = Pass.attach(Warp_picture(reading, gain: gain, farthest: farthest, sampling: sampling), [(\.plane, plane.texture)])
+        let record = Warp_picture(reading, gain: gain, farthest: farthest, sampling: sampling)
         switch plane {
         case .grid(let texels, let columns):
             let size = SIMD2(Float(columns), Float(texels.count / max(1, columns)))
-            self.init(.picture, record, members: members) { head in head.followed(by: placed(size, .rows)).followed(by: RecordRows(texels)) }
-        case .image(let image): self.init(.picture, record, members: members, image: image) { head in head.followed(by: placed(.zero, .image)) }
-        case .texture(let texture): self.init(.picture, record, members: members, texture: texture) { head in head.followed(by: placed(.zero, .table)) }
+            self.init(.picture, record, members: members) { head, _ in head.followed(by: placed(size, .rows)).followed(by: RecordRows(texels)) }
+        case .picture(let picture): self.init(.picture, record, members: members, picture: picture, at: \.plane) { head, isHeld in head.followed(by: placed(.zero, isHeld ? .table : .image)) }
         case .light(let texel):
             let size = cells(texel)
-            self.init(.picture, record, members: members) { head in head.followed(by: placed(size, .light)) }
+            self.init(.picture, record, members: members) { head, _ in head.followed(by: placed(size, .light)) }
         case .field(let field, let texel):
             let size = cells(texel)
-            self.init(.picture, record, members: members) { head in head.followed(by: placed(size, .level, Varying(1, follows: field))) }
+            self.init(.picture, record, members: members) { head, _ in head.followed(by: placed(size, .level, Varying(1, follows: field))) }
         }
     }
 
     internal func layout(of record: String) -> RecordLayout? { self.record == record ? layout : nil }
 
-    internal func step(share: Varying, border: Warp.Border) -> AuthoredRecord { .step([authored(share, border, controls)]) }
+    internal func step(share: Varying, border: Warp.Border, holding held: [FieldPicture: any MTLTexture]) -> AuthoredRecord {
+        .step([authored(share, border, controls, picture.flatMap { picture in held[picture] })])
+    }
 
     fileprivate func driven(by control: FieldControl, of record: String) -> Self {
         let isNamed = self.record == record
