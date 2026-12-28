@@ -217,7 +217,7 @@ struct Division {
         const auto drawn = [&] {
             ON_SimpleArray<const CRhinoObject*> holders;
             const auto _ = pipeline.ActiveObjectNestingLevel(&holders);
-            const auto nested = holders | std::views::drop(1) | std::views::transform([](const CRhinoObject* held) static { return borrowed(held); }) | std::views::join;
+            auto nested = holders | std::views::drop(1) | std::views::transform([](const CRhinoObject* held) static { return borrowed(held); }) | std::views::join;
             const auto inner = [](const viewport::Object_clipping& held, const CRhinoObject& holder) static { return held.within(holder); };
             const auto cutting = std::ranges::fold_left(nested, object, inner).within(member).clipping;
             return cutting.holds(clipping) && (CRhinoInstanceObject::Cast(&member) != nullptr || clipping.holds(cutting));
