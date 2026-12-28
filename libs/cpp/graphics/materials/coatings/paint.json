@@ -180,7 +180,7 @@
                 "chalking": 0.12
             },
             "strokes": "spray",
-            "cracks": { "base": "aged_paint", "depth": 0.0 },
+            "cracks": { "base": "aged_paint", "depth": 0.0, "spacing": 1.05, "loss": 0.002, "closest": 100.0 },
             "blisters": { "spacing": 0.03, "share": 0.12, "radius": 0.006, "rise": 0.0009, "spread": 3.0, "mouth": 0.8, "burst": 0.2 },
             "loss": "underfilm_rust"
         },
