@@ -31,8 +31,7 @@ public sealed record EditStage<T>(Func<T, IO<T>> Copy, Func<T, T, bool> Unchange
                         ? IO.pure(held)
                         : row.Step.Run(held)).Flatten().Scoped(Some(scope)))
                     .Bind(next => Dropped(held, live, next).Map(_ => next))
-                    | @catch(error => Dropped(held, live) >> IO.fail<T>(
-                        Error.Many(error.FoldM(leaf => Seq(leaf is Fault<RhinoReason> { Index.IsNone: true } fault ? fault with { Index = row.Index } : leaf)).As()))))
+                    | @catch(error => Dropped(held, live) >> IO.fail<T>(error.Indexed(row.Index))))
             from result in OnTarget([live, current],
                     (from value in IO.pure(current).Bind(edit)
                      from written in !Unchanged(live, current) ? Commit(live, current) : IO.pure(live)

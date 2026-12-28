@@ -64,7 +64,7 @@ public static class Commits {
                 from serial in IO.lift(() => Conversions.Present(doc.BeginUndoRecord(name)).ToFin(Fault.Of(RhinoReason.Unavailable, name)))
                 from attempt in EditTransaction.Owned(doc, IO.liftVAsync(() => edit.RunAsync(scope)))
                 from committed in IO.lift(() => Finish(docSerial, serial, attempt.Outcome, attempt.Shared)).OnMainThread
-                    | @catch(error => attempt.Settled.OnMainThread.MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<Committed<T>>(error))
+                    .Ensuring(outcome => outcome.IsFail ? attempt.Settled.OnMainThread : unitIO)
                 select committed).Uninterrupted;
 
         static Fin<Committed<T>> Finish(uint document, uint serial, Fin<T> outcome, bool shared)
@@ -74,16 +74,9 @@ public static class Commits {
         static Fin<Committed<T>> Complete(RhinoDoc open, uint serial, Fin<T> outcome, bool shared) {
             Fin<Unit> ended = Try.lift(() => Fault.Unless(
                 open.CurrentUndoRecordSerialNumber != serial || open.EndUndoRecord(serial), RhinoReason.Declined, serial)).Run();
-            return ended.MapFail(failure => outcome.Match(_ => failure, original => Error.Many(Seq(original, failure))))
-                .Bind(_ => outcome.Match(
-                    Succ: value => new Committed<T>(value,
-                        !open.IsClosing && open.GetUndoRecords().Any(record => record.SerialNumber == serial) ? new Recording.Own(serial) : new Recording.Empty()),
-                    Fail: Rejected));
-
-            Fin<Committed<T>> Rejected(Error original)
-                => (shared ? Fin.Succ(unit) : Try.lift(() => Rollback(open, serial)).Run())
-                    .MapFail(failure => Error.Many(Seq(original, failure)))
-                    .Bind(_ => Fin.Fail<Committed<T>>(original));
+            return (outcome, ended.Bind(_ => outcome.IsSucc || shared ? unit : Try.lift(() => Rollback(open, serial)).Run()))
+                .Apply((value, _) => new Committed<T>(value,
+                    !open.IsClosing && open.GetUndoRecords().Any(record => record.SerialNumber == serial) ? new Recording.Own(serial) : new Recording.Empty())).As();
         }
     }
 
