@@ -2,6 +2,7 @@ internal import Algorithms
 internal import Concurrency
 internal import Containers
 internal import Foundation
+internal import SchedulingLayout
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -26,7 +27,7 @@ struct CommandCosts: Sendable {
     let target: TimeInterval
     private var costs = BoundedCache<Kind, (seconds: TimeInterval, measured: Double)>(capacity: 1_024)
 
-    init(target: TimeInterval = 0.008) { self.target = target }
+    init(target: TimeInterval = TimeInterval(scheduling_pace_frame.command)) { self.target = target }
 
     func count(of works: some Collection<Work>) -> Int {
         let minimum = min(works.count, 1)

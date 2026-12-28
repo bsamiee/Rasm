@@ -78,7 +78,7 @@ public struct ScratchArena: ~Copyable, Sendable {
     private mutating func reserve(_ byteCount: Int, alignment: Int) throws(RenderingError) -> ScratchSlice {
         let bytes = max(byteCount, 1)
         let limit = device.maxBufferLength
-        let alignment = min(max(alignment, MemoryLayout<UInt32>.alignment), limit).nextPowerOfTwo
+        let alignment = min(max(alignment, MemoryLayout<SIMD4<UInt32>>.alignment), limit).nextPowerOfTwo
         try RenderingError.require(bytes <= limit - alignment, .capacity(max(bytes, alignment), limit: limit))
         switch active.flatMap({ active in active.slab.start(after: active.end, bytes: bytes, alignment: alignment).map { (active.slab, $0) } }) {
         case (let slab, let start)?:

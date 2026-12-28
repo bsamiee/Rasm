@@ -262,7 +262,7 @@ public struct Pass: Sendable {
 
         enum Invocation: Sendable {
             case draw(RenderShader, Draw)
-            case mesh(RenderShader, MeshGrid, meshThreads: MTLSize, objectThreads: MTLSize?)
+            case mesh(RenderShader, MeshGrid, meshThreads: MTLSize?, objectThreads: MTLSize?)
             case tile(String, library: Library?, constants: FunctionConstants, threads: MTLSize?)
         }
 
@@ -285,7 +285,7 @@ public struct Pass: Sendable {
         ) -> Self { Self(invocation: .draw(shader, geometry), stageArguments: [.vertex: vertexBindings, .fragment: fragmentBindings], sharedArguments: sharedBindings, state: state) }
 
         public static func mesh(
-            _ shader: RenderShader, _ grid: MeshGrid, meshThreads: MTLSize, objectThreads: MTLSize? = nil, objectBindings: [Binding: Argument] = [:], meshBindings: [Binding: Argument] = [:],
+            _ shader: RenderShader, _ grid: MeshGrid, meshThreads: MTLSize? = nil, objectThreads: MTLSize? = nil, objectBindings: [Binding: Argument] = [:], meshBindings: [Binding: Argument] = [:],
             fragmentBindings: [Binding: Argument] = [:], sharedBindings: [Binding: Argument] = [:], state: RenderState = RenderState()
         ) -> Self {
             Self(
@@ -334,6 +334,7 @@ public struct Pass: Sendable {
 
     let operation: Operation
     var allowsSpareArguments = false
+    var weight = 1.0
 
     public init(_ shader: String, bindings: [Binding: Argument] = [:], library: Library? = nil, constants: FunctionConstants = [:], linkage: FunctionLinkage = FunctionLinkage(), grid: Grid? = nil) {
         operation = .compute(.function(shader, constants, library, linkage), bindings, grid: grid)
