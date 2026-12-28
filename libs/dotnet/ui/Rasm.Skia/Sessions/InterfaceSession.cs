@@ -37,7 +37,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         internal Presentation Presented { get; init; } = Presentation.Empty;
         private uint Told { get; init; }
 
-        internal SessionView View => new(Mount.Stage, State.Layout.Panel, State.Layout.Tool, State.Hidden) {
+        internal SessionView View => new(Mount.Stage.Untoned, State.Layout.Panel, State.Layout.Tool, State.Hidden) {
             Spot = State.Spot,
             Hover = from key in State.Hovered
                     from path in Mount.Pointers.Hover.Head
