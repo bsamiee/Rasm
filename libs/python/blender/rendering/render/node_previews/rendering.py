@@ -34,7 +34,7 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color import display_view, working_space
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.groups.graphs import Graph
-from rasm.nodes.trees.editing import active_output, group_tree, new_node, set_group_tree, tree_of
+from rasm.nodes.trees.editing import active_output, group_tree, new_node, set_group_tree
 from rasm.nodes.trees.links import endpoints, new_link, socket_at
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color.viewing import DisplayView
@@ -302,7 +302,7 @@ def _swatched(addon: Addon, target: PreviewTarget) -> Outcome[bpy.types.Material
 
     desired = editor.held().bind(lambda root: present(editor, target.node, editor.tree(root))).bind(partial(_node, name=target.node)).bind(graph)
     return combined(SWATCH.acquire(addon.manifest.id, lambda: bpy_call("Swatch", bpy.data.materials.new, "Swatch")), desired).bind(
-        lambda material, graph: tree_of(material).bind(lambda tree: reconcile_tree(graph, tree, addon.manifest.id)).map(lambda _: material)
+        lambda material, graph: reconcile_tree(graph, material, addon.manifest.id).map(lambda _: material)
     )
 
 

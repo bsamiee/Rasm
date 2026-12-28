@@ -221,7 +221,15 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
                 return stored
         kept = frozenset(paths.values())
         sources = {pack: place / f"{name}_{index}.{next(iter(files)) if periodic else '<UDIM>'}.exr" for index, pack in enumerate(packs)}
-        surface = cls._sampled(tiles.summary.listing, tiles.limits, lambda pack, _: sources[pack], mesh_height if isinstance(mesh_height, float) else None, uv_map=uv_map or tiles.summary.uv_map or "", repeat=repeat, extension="REPEAT" if periodic else "EXTEND")
+        surface = cls._sampled(
+            tiles.summary.listing,
+            tiles.limits,
+            lambda pack, _: sources[pack],
+            mesh_height if isinstance(mesh_height, float) else None,
+            uv_map=uv_map or tiles.summary.uv_map or "",
+            repeat=repeat,
+            extension="REPEAT" if periodic else "EXTEND",
+        )
         cleared = accumulated(remove_file(path) for path in place.glob(f"{name}_*.*.exr") if path not in kept)
         return cleared.map(lambda _: (surface, frozenset(path for _, wanted in stale for path, _ in wanted.values())))
 

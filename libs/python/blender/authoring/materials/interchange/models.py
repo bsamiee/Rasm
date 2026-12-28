@@ -9,10 +9,10 @@ import bpy
 import numpy
 from numpy.typing import NDArray
 
-from rasm.materials.interchange.values import frame_axis, PortValue, ReadNode
+from rasm.materials.interchange.values import bitangent_of, PortValue, ReadNode
 from rasm.materials.surfaces.closures import conductor_colors, stretch_gain
 from rasm.materials.surfaces.inputs import arithmetic, product, value_or
-from rasm.materials.surfaces.normals import geometry_normal, tangent_normal
+from rasm.materials.surfaces.normals import geometry_normal, tangent_normal, uv_frame
 from rasm.nodes.expressions.simplification import simplified
 from rasm.nodes.expressions.values import broadcast, Expr, Input, mix, vector_math, vector_rotate
 from rasm.textures.materialx.documents import length_units
@@ -228,7 +228,7 @@ def _highlight(node: ReadNode, /) -> Terms:
     return {
         "specular_roughness": product(arithmetic("SQRT", x) if even else arithmetic("POWER", product(x, y), 0.25), stretch_gain(stretch)),
         "specular_roughness_anisotropy": stretch,
-        "geometry_tangent": frame_axis("bitangent") if crossed else node.terms["tangent"],
+        "geometry_tangent": bitangent_of("") if crossed else node.terms["tangent"],
         "geometry_normal": node.terms["normal"],
         **_filmed(node, "thinfilm_thickness", "thinfilm_ior"),
     }
@@ -241,7 +241,7 @@ def _turned(tangent: Input, turn: Input, normal: Input, /) -> Input:
     """Turns a tangent counterclockwise about the normal."""
     if turn == 0.0:
         return tangent
-    return vector_rotate(value_or(tangent, frame_axis("tangent")), turn, value_or(normal, geometry_normal()))
+    return vector_rotate(value_or(tangent, uv_frame("")[1]), turn, value_or(normal, geometry_normal()))
 
 
 def _cut(opacity: Input, threshold: Input, /) -> Input:

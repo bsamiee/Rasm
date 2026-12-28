@@ -61,14 +61,11 @@ type Method = Literal["BUMP", "DISPLACEMENT", "BOTH"]
 
 
 class MaterialPlan(Struct, frozen=True):
-    """What a document shows on each output of a Blender material, with what Blender cannot hold of it."""
+    """What a document shows on each output of a Blender material by its name, how that moves the mesh, and what Blender cannot hold of it."""
 
-    surface: Input = None
-    displacement: Input = None
-    volume: Input = None
-    thickness: Input = None
-    method: Method | None = None
-    losses: tuple[Fault, ...] = ()
+    terms: Mapping[str, Input]
+    method: Method | None
+    losses: tuple[Fault, ...]
 
 
 class ImportedMaterial(Struct, frozen=True):
@@ -194,8 +191,12 @@ def material_document(name: str, live: LiveTree, frame: Frame, lost: Callable[[F
             owner = document.addNode("volumematerial", f"{worn.getName()}_volume", "material") if terminal == "Volume" else worn
             owner.setConnectedNode(f"{terminal.lower()}shader", made)
     if (thickness := terminals.get("Thickness")) is not None:
-        held, port = value(product(thickness, frame.meters_per_unit), "float"), document.addOutput(THICKNESS, "float")
-        port.setConnectedNode(held) if isinstance(held, Node) else port.setValue(held)
+        port = document.addOutput(THICKNESS, "float")
+        match value(product(thickness, frame.meters_per_unit), "float"):
+            case Node() as held:
+                port.setConnectedNode(held)
+            case held:
+                port.setValue(*float_values(held))
     return document
 
 
@@ -206,10 +207,10 @@ def _worn(context: bpy.types.Context, wearer: bpy.types.Object | None, /) -> Rec
     """Reads the UV maps of an object by name, the drawn one blank, with their density, its bounds and its size."""
     if wearer is None:
         return Receiver()
-    held, scale = wearer.evaluated_get(context.evaluated_depsgraph_get()).data, float(numpy.mean(numpy.abs(wearer.matrix_world.to_scale())))
+    held, scale = wearer.evaluated_get(context.evaluated_depsgraph_get()).data, sum(map(abs, wearer.matrix_world.to_scale())) / 3.0
     if not isinstance(held, bpy.types.Mesh):
         return Receiver(world_scale=scale)
-    charts = {layer.name: "" if layer.active_render else layer.name for layer in held.uv_layers}
+    charts = {layer.name: "" if layer.active_render is True else layer.name for layer in held.uv_layers}
     source = wearer.data if isinstance(wearer.data, bpy.types.Mesh) else held
     size, center = (numpy.asarray(lanes, dtype=numpy.float64) for lanes in (source.texspace_size, source.texspace_location))
     densities = {charts[name]: density / scale for name, density in uv_densities(held).items()}
@@ -325,14 +326,14 @@ def material_plan(document: Document, material: Node, scene: Callable[..., Scene
             losses.extend(Fault.of(TextureReason.OMITTED, material.getNamePath(), str(cause), member=f"its {name.removesuffix('shader')}"))
             return None
 
-    front, back = (terminal(f"{side}surfaceshader", material) for side in ("", "back"))
-    surface = front
-    if isinstance(front, Expr) and isinstance(back, Expr):
-        facing = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Backfacing", socket_type=bpy.types.NodeSocketFloat)
-        surface = mix_shader(facing, front, back)
-    height = terminal("displacementshader", material)
-    volume = terminal("volumeshader", material if filling is None else filling)
-    if surface is height is volume is None:
+    front, back, height = (terminal(f"{name}shader", material) for name in ("surface", "backsurface", "displacement"))
+    facing = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Backfacing", socket_type=bpy.types.NodeSocketFloat)
+    terms = {
+        "surface": mix_shader(facing, front, back) if isinstance(front, Expr) and isinstance(back, Expr) else front,
+        "displacement": height,
+        "volume": terminal("volumeshader", material if filling is None else filling),
+    }
+    if not any(isinstance(term, Expr) for term in terms.values()):
         return Error((losses[0], *losses[1:]) if losses else Fault.of(Reason.ABSENT, material.getNamePath(), member="shader"))
     method = (
         converted_value(Literal["BUMP", "DISPLACEMENT", "BOTH"], material.getNamePath(), material.getAttribute("blender_displacement_method")).default_value("DISPLACEMENT")
@@ -340,7 +341,7 @@ def material_plan(document: Document, material: Node, scene: Callable[..., Scene
         else None
     )
     thickness = product(read(port).term, 1.0 / receiving.meters_per_unit) if (port := document.getOutput(THICKNESS)) is not None else None
-    return Ok(MaterialPlan(surface, height, volume, thickness, method, tuple(dict.fromkeys(losses))))
+    return Ok(MaterialPlan({**terms, "thickness": thickness}, method, tuple(dict.fromkeys(losses))))
 
 
 def install_material(material: bpy.types.Material, plan: MaterialPlan, namespace: str, /) -> Outcome[bpy.types.Material]:
@@ -352,8 +353,7 @@ def install_material(material: bpy.types.Material, plan: MaterialPlan, namespace
             return Error(Fault.of(Reason.OUTSIDE, material, "a connected material output", member="an unbound material output"))
         with ExitStack() as changes:
             changes.callback(lambda: seq.iter(tree.nodes.remove)(tuple(node for node in tree.nodes if node not in before)))
-            terms = {"surface": plan.surface, "volume": plan.volume, "displacement": plan.displacement, "thickness": plan.thickness}
-            result = install_surface(material, terms, namespace, method=plan.method, scope=changes)
+            result = install_surface(material, plan.terms, namespace, method=plan.method, scope=changes)
             return commit(result.bind(lambda held: Ok(held) if before else arrange_tree(tree, namespace).map(lambda _: held)), changes)
 
     return tree_of(material).bind(install)

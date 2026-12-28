@@ -1,7 +1,6 @@
 """What a lens does to a picture: blur away from focus, distortion and color fringes with ST map export, and darkening toward the corners."""
 
 from enum import auto
-from functools import partial
 from math import pi
 import sys
 from typing import Annotated, Final, override
@@ -41,7 +40,7 @@ from rasm.rasters.camera.lenses import Radial
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Raster, StMap
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, present, Reason
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.resolution.framing import Framing
 from rasm.render.view_layers.passes import PassRequest
@@ -230,7 +229,7 @@ def match_camera_iris(call: Call[EffectForm]) -> Outcome[OperatorResult]:
         camera = option.of_optional(scene.camera).bind(
             lambda held: option.of_optional(try_downcast(bpy.types.Camera, held.data)).bind(lambda data: option.of_optional(data.dof)).map(lambda dof: (held.name, dof))
         )
-        return combined(camera.to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="camera")), EffectForm.placed(call, defocus)).bind(copied)
+        return combined(present(scene, "camera", camera), EffectForm.placed(call, defocus)).bind(copied)
 
     return context_member(call.context, bpy.types.Scene).bind(matching)
 

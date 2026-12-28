@@ -1,4 +1,4 @@
-"""Integrals over pixels, shapes drawn into them, diffraction, and patterns that stay with their seed."""
+"""Scrambled Sobol integration, disc mass conservation, occlusion, diffraction pupils, specks and noise."""
 
 import math
 
@@ -9,24 +9,32 @@ import pytest
 
 from rasm.rasters.camera.lenses import Aperture, Pupil
 from rasm.rasters.frames import Raster, Rectangle
+from rasm.rasters.sampling import noise
 from rasm.rasters.sampling.integration import Estimate, footprints, Population, Precision, Splats
-from rasm.rasters.sampling.noise import Specks, uniforms
+from rasm.rasters.sampling.noise import blue_noise_tile, rng, SEED_BOUND, Specks, stream, uniforms
+from rasm.records.hashes import content_hash
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-# --- [INTEGRALS]
 
-
-def test_the_mean_of_a_plane_over_a_pixel_is_its_value_at_the_center() -> None:
-    """Samples fill the whole square of each pixel evenly."""
-    raster = Raster(bounds=Rectangle(right=4.0, top=2.0), shape=(2, 4))
+def test_precision_estimate_and_footprints_match_analytic_integrals() -> None:
+    """A seed and a replicate fix their Sobol points, and footprints are exact on constants and match the cell means of a plane."""
     precision = Precision(power=7, seed=11)
-    means = settled(Estimate.gathered(footprints(lambda points: Ok((points @ [1.5, -0.5])[:, None]), raster, precision), precision))
-    numpy.testing.assert_allclose(means.value[..., 0], raster.centers @ [1.5, -0.5], atol=1e-2)
+    p0 = precision.points(2, 0)
+    assert p0.shape == (128, 2)
+    assert numpy.all((p0 >= 0.0) & (p0 < 1.0))
+    numpy.testing.assert_array_equal(p0, precision.points(2, 0))
+    assert not numpy.array_equal(p0, precision.points(2, 1))
 
-
-# --- [SHAPES]
+    raster = Raster(bounds=Rectangle(right=4.0, top=2.0), shape=(2, 4))
+    replicates = footprints(lambda pts: Ok(numpy.column_stack((numpy.full(len(pts), -5.0), 1.5 * pts[:, 0] - 0.5 * pts[:, 1] + 4.0))), raster, precision)
+    estimate = settled(Estimate.gathered(replicates, precision))
+    assert estimate.replicates is None
+    numpy.testing.assert_allclose(estimate.value[..., 0], -5.0, atol=1e-12)
+    numpy.testing.assert_allclose(estimate.standard_error[..., 0], 0.0, atol=1e-12)
+    centers = raster.centers
+    numpy.testing.assert_allclose(estimate.value[..., 1], 1.5 * centers[..., 0] - 0.5 * centers[..., 1] + 4.0, atol=1e-2)
 
 
 def test_population_coverage_matches_a_disc_split_by_an_offset_pixel_boundary() -> None:
@@ -34,7 +42,8 @@ def test_population_coverage_matches_a_disc_split_by_an_offset_pixel_boundary() 
     population = Population(spacing=0.5, density=1.0, size=0.1, variation=0.0, spread=0.0, softness=0.0)
     discs = population.discs(Rectangle(left=-1.0, bottom=-1.0, right=2.0, top=2.0), stream=3)
     disc = next(item for item in discs if item.cell in {(0, 0), (0, 1), (1, 0), (1, 1)} and all(item is other or math.dist(item.center, other.center) > 4 * item.radius for other in discs))
-    (x, y), radius = disc.center, disc.radius
+    x, y = disc.center
+    radius = disc.radius
     image = Raster(bounds=Rectangle(left=x - 1.5 * radius, right=x + 2.5 * radius, bottom=y - radius, top=y + radius), shape=(2, 2))
     precision = Precision(power=11, seed=5)
     estimate = settled(Estimate.gathered(population.sampled(image, precision=precision, stream=3, paint=lambda tone: 0.2 + tone), precision))
@@ -45,18 +54,18 @@ def test_population_coverage_matches_a_disc_split_by_an_offset_pixel_boundary() 
     numpy.testing.assert_allclose(estimate.value[..., 1], expected * (0.2 + disc.tone), atol=5e-3, rtol=0)
 
 
-@pytest.mark.parametrize("travel", [0.0, 0.3])
-def test_a_nearer_shape_hides_what_lies_behind_it_for_as_long_as_the_shutter_is_open(travel: float) -> None:
-    """Hard discs keep their area while they move together, and a disc behind a larger one of the same center shows nothing."""
-    centers, radii = numpy.array([[0.3, 0.5], [0.3, 0.5], [0.6, 0.2]]), numpy.array([0.1, 0.05, 0.05])
+@pytest.mark.parametrize("travel", [0.0, 0.3], ids=("still", "moving"))
+def test_transmittance_multiplies_opacity_from_overlapping_shapes(travel: float) -> None:
+    """Two half opaque discs leave a quarter of the light of one behind both, an opaque one leaves nothing, and a disc elsewhere shines whole, also while all of them move."""
+    centers, radii = numpy.array([[0.3, 0.5]] * 4 + [[0.6, 0.2]]), numpy.array([0.1, 0.08, 0.05, 0.03, 0.05])
     splats = Splats(
-        keys=numpy.arange(3)[:, None],
+        keys=numpy.arange(5)[:, None],
         centers=centers,
         extents=radii + travel,
         radii=radii,
-        gains=numpy.ones(3),
-        cover=numpy.array([[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]]),
-        light=numpy.zeros((3, 3)),
+        gains=numpy.array([0.5, 0.5, 1.0, 1.0, 1.0]),
+        cover=numpy.array([[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0], [1.0, 0.0, 0.0, 1.0]]),
+        light=numpy.zeros((5, 3)),
     )
     raster = Raster(bounds=Rectangle(), shape=(40, 50))
     planes = settled(
@@ -69,21 +78,22 @@ def test_a_nearer_shape_hides_what_lies_behind_it_for_as_long_as_the_shutter_is_
         )
     )
     areas = planes.mean(axis=0).sum(axis=(0, 1)) * numpy.prod(raster.step)
-    numpy.testing.assert_allclose(areas, math.pi * numpy.array([0.01, 0.0, 0.0025, 0.0125]), atol=1e-9)
+    front, middle, back, elsewhere = 0.1**2, 0.08**2 / 2, 0.05**2 / 4, 0.05**2
+    numpy.testing.assert_allclose(areas, math.pi * numpy.array([front + elsewhere, middle, back, front + middle + back + elsewhere]), atol=1e-9)
 
 
-def test_diffraction_spreads_light_alike_to_opposite_sides_and_keeps_all_of_it(ocio_config: PyOpenColorIO.Config) -> None:
-    """The far field of a real pupil has the same power at opposite angles, and a closed iris or a core of no size spreads none."""
+def test_pupil_kernel_has_unit_rgb_sums_centrosymmetry_and_respects_closed_or_zero_core(ocio_config: PyOpenColorIO.Config) -> None:
+    """Diffraction kernel sums to 1 per RGB channel, is centrosymmetric for odd blades as for any real pupil, and yields NOTHING when closed."""
     data, camera = (Raster(bounds=Rectangle(), shape=shape) for shape in ((4, 5), (8, 8)))
+
+    assert settled(Pupil(core=0.0).kernel(ocio_config, data, camera=camera)) is NOTHING
+    assert settled(Pupil(iris=Aperture(obstruction=1.0)).kernel(ocio_config, data, camera=camera)) is NOTHING
+
     (kernel,) = settled(Pupil(iris=Aperture(blades=5, roundness=0.0), core=0.05).kernel(ocio_config, data, camera=camera)).to_list()
     assert kernel.shape == (7, 9, 3)
-    numpy.testing.assert_allclose(kernel.sum(axis=(0, 1)), 1.0, atol=2e-4)
+    assert float(kernel.min()) >= -1e-7
+    numpy.testing.assert_allclose(kernel.sum(axis=(0, 1)), [1.0, 1.0, 1.0], atol=2e-4)
     numpy.testing.assert_allclose(kernel, kernel[::-1, ::-1], atol=1e-5)
-    for pupil in (Pupil(core=0.0), Pupil(iris=Aperture(obstruction=1.0))):
-        assert settled(pupil.kernel(ocio_config, data, camera=camera)) is NOTHING
-
-
-# --- [PATTERNS]
 
 
 def test_a_seed_gives_one_dirt_pattern_at_every_picture_size() -> None:
@@ -94,10 +104,46 @@ def test_a_seed_gives_one_dirt_pattern_at_every_picture_size() -> None:
     assert float(small.mean()) == pytest.approx(float(large.mean()), rel=0.15)
 
 
-def test_a_cell_draws_the_same_numbers_in_whatever_tile_it_falls() -> None:
-    """Grain and rain drawn tile by tile or frame by frame would otherwise jump at each border."""
-    cells = numpy.array([[0, 0], [0, 1], [1, 0]], dtype=numpy.int64)
-    draws = uniforms(cells, 5, 4, seed=9)
-    assert ((draws >= 0.0) & (draws < 1.0)).all()
-    assert len(numpy.unique(draws)) == draws.size
-    numpy.testing.assert_array_equal(uniforms(cells[[2, 0]], 5, 4, seed=9), draws[[2, 0]])
+def test_specks_gaussian_tile_normal_scores_correlated_and_streams() -> None:
+    """Specks hits coverage quantile and 1x1 edge; tiles standardize and correlate; streams are deterministic within float32 mantissa."""
+    field = Specks(coverage=0.25, scale=0.08, seed=7).field((64, 64))
+    assert field.shape == (64, 64)
+    assert numpy.all((field >= 0.0) & (field <= 1.0))
+    assert float((field > 0.0).mean()) == pytest.approx(0.25, abs=0.02)
+
+    assert numpy.isfinite(Specks(coverage=0.5, seed=3).field((1, 1))).all()
+
+    tile_sharp, tile_smooth = (noise.gaussian_tile(rng(content_hash(Specks), 42), 32, 2, deviation=d) for d in (0.5, 3.0))
+    assert tile_sharp.shape == (32, 32, 2)
+    numpy.testing.assert_allclose(tile_sharp.mean(axis=(0, 1)), 0.0, atol=1e-5)
+    numpy.testing.assert_allclose(numpy.sqrt((tile_sharp**2).mean(axis=(0, 1))), 1.0, atol=1e-5)
+    assert float(noise.correlated(tile_smooth).mean()) > float(noise.correlated(tile_sharp).mean())
+
+    checker = numpy.fromfunction(lambda r, c, _: numpy.where((r + c) % 2 == 0, 1.0, -1.0), (8, 8, 1), dtype=numpy.int32).astype(numpy.float32)
+    numpy.testing.assert_allclose(noise.correlated(checker)[:, 0], [-1.0, -1.0, 1.0, 1.0], atol=1e-12)
+
+    skewed = numpy.array([[[1.0], [1.0], [10.0], [100.0]]], dtype=numpy.float32)
+    scored = noise.normal_scores(skewed)
+    assert scored[0, 0, 0] == scored[0, 1, 0]
+    assert scored[0, 1, 0] < scored[0, 2, 0] < scored[0, 3, 0]
+    assert float(scored.mean()) == pytest.approx(0.0, abs=1e-5)
+    assert float(numpy.sqrt((scored**2).mean())) == pytest.approx(1.0, abs=1e-5)
+
+    s1 = stream(Pupil, Pupil.core, 1)
+    s2 = stream(Pupil, Pupil.squeeze, 1)
+    assert 0 <= s1 < SEED_BOUND
+    assert s1 == stream(Pupil, Pupil.core, 1)
+    assert s1 != s2
+
+    keys = numpy.array([[0, 0], [0, 1], [1, 0]], dtype=numpy.int64)
+    u1 = uniforms(keys, s1, 4, seed=9)
+    assert u1.shape == (3, 4)
+    assert numpy.all((u1 >= 0.0) & (u1 < 1.0))
+    numpy.testing.assert_array_equal(u1, uniforms(keys, s1, 4, seed=9))
+    numpy.testing.assert_array_equal(u1[::-1], uniforms(keys[::-1], s1, 4, seed=9))
+    assert not numpy.array_equal(u1[0], u1[1])
+
+    bn = blue_noise_tile(3)
+    assert bn.shape == (256, 256, 3)
+    assert bn.dtype == numpy.float32
+    assert not bn.flags.writeable

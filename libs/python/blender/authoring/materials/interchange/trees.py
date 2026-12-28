@@ -264,10 +264,10 @@ def live_tree(tree: bpy.types.ShaderNodeTree, target: Literal["ALL", "CYCLES", "
 
     @cache
     def term(inlet: SocketOccurrence, /) -> Input:
-        match next((held for held in reachable((inlet,), feeding) if not feeding(held)), None):
+        match next((held for held in reachable((inlet,), feeding) if not feeding(held)), inlet):
             case SocketOccurrence(socket, groups) as held if socket.is_output:
                 found = placed(held.node, groups).at(socket.identifier, base_socket(type(socket)))
-            case held if held is None or (held == inlet and inlet.socket.hide_value) or (inlet.socket.hide_value and default_input(held) == "AUTO"):
+            case held if inlet.socket.hide_value and (held == inlet or default_input(held) == "AUTO"):
                 return None
             case held if held != inlet and (supplied := _SUPPLIED.get(default_input(held))) is not None:
                 found = supplied

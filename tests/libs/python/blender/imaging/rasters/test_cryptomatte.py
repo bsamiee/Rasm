@@ -9,6 +9,7 @@ from expression import Some
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
+import pytest
 
 from rasm.rasters.files.cryptomatte import Matte
 from rasm.rasters.files.manifests import IdLifetime
@@ -19,7 +20,7 @@ from rasm.testing.outcomes import refused, settled
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_mattes_match_the_clamped_hashes_of_a_manifest_in_each_view(tmp_path: pathlib.Path) -> None:
+def test_cryptomatte_clamps_exponents_partitions_views_computes_coverage_and_refuses_bad_manifests(tmp_path: pathlib.Path) -> None:
     """Cryptomatte flips a bit of a hash whose exponent would make it zero, infinite or NaN, and its manifest keeps the hash as it was."""
     floor, hero = 0x00923456, 0xFF654321
 
@@ -48,10 +49,13 @@ def test_mattes_match_the_clamped_hashes_of_a_manifest_in_each_view(tmp_path: pa
         assert output.write_image(ranks(hero, floor))
 
     file = settled(Multilayer.read(path))
-    mattes = {matte.view: settled(matte.read()) for matte in settled(Matte.found(file, header=file.parts[0]))}
-    left, right = mattes[Some("left")], mattes[Some("right")]
+    mattes = {matte.view: matte for matte in settled(Matte.found(file, header=file.parts[0]))}
+    assert mattes.keys() == {Some("left"), Some("right")}
+    assert mattes[Some("left")].ids == {"floor": floor, "hero": hero}
+    left, right = (settled(mattes[Some(view)].read()) for view in ("left", "right"))
     numpy.testing.assert_array_equal(left.coverage({"floor", "unknown"}), [[0, 0.5, 0], [0, 0, 0]])
-    numpy.testing.assert_array_equal(right.coverage({"floor"}), [[0, 0.25, 0], [0, 0, 0.625]])
+    numpy.testing.assert_array_equal(right.coverage({"floor", "unknown"}), [[0, 0.25, 0], [0, 0, 0.625]])
+    assert left.areas() == pytest.approx({"floor": 0.5 / 6, "hero": 0.875 / 6})
     shown = left.shown()
     assert [(matte.name, matte.origin) for matte in shown] == [("floor", (1, 0)), ("hero", (1, 0))]
     numpy.testing.assert_array_equal(shown[0].coverage, [[0.5]])
@@ -59,10 +63,10 @@ def test_mattes_match_the_clamped_hashes_of_a_manifest_in_each_view(tmp_path: pa
 
     unreadable = OpenImageIO.ImageSpec(file.parts[0])
     unreadable.attribute("cryptomatte/abc1234/manifest", '{"bad": "not8hex!"}')
-    refused(Matte.found(file, header=unreadable), Reason.UNREADABLE)
+    assert len(refused(Matte.found(file, header=unreadable), Reason.UNREADABLE)) == 1
     joined = OpenImageIO.ImageSpec(file.parts[0])
     joined.attribute("multiView", OpenImageIO.TypeDesc("string[2]"), ["left", "right"])
-    refused(Matte.found(Multilayer(path=path, parts={0: joined}), header=file.parts[0]), Reason.OUTSIDE)
+    assert len(refused(Matte.found(Multilayer(path=path, parts={0: joined}), header=file.parts[0]), Reason.OUTSIDE)) == 1
 
 
 def test_id_manifest_reads_packed_groups_and_variable_length_deltas(tmp_path: pathlib.Path) -> None:

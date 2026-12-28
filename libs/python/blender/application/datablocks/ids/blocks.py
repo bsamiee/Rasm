@@ -4,18 +4,17 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack
 
 import bpy
-from expression import Error, Ok, option
 
-from rasm.datablocks.errors import BlenderReason
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.datablocks.errors import bpy_call
+from rasm.records.faults import Outcome, present
 from rasm.records.transactions import commit
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def copy_id[T: bpy.types.ID](block: T, /) -> Outcome[T]:
-    """Copies a Blender data-block, returning an absent fault when Blender refuses a copy."""
-    return option.of_optional(block.copy()).to_result_with(lambda: Fault.of(Reason.ABSENT, block, member=block.copy.__name__))
+    """Copies a data-block, a fault where Blender refuses or makes none."""
+    return bpy_call(block, block.copy).bind(lambda made: present(block, "copy", made))
 
 
 def build_id[B: bpy.types.ID, T](made: Outcome[B], fill: Callable[[B], Outcome[T]], scope: ExitStack | None = None, *, data: bpy.types.BlendData | None = None) -> Outcome[T]:
@@ -38,14 +37,15 @@ def remove_ids(blocks: tuple[bpy.types.ID, ...], *, data: bpy.types.BlendData | 
         How many went.
     """
     database = bpy.data if data is None else data
-    try:
-        present = {block.session_uid: block for block in blocks}
-        present |= {member.session_uid: member for member in hierarchy_members(tuple(present.values()), database)}
-        if present:
-            database.batch_remove(ids=tuple(present.values()))
-        return Ok(len(present))
-    except (ReferenceError, RuntimeError) as error:
-        return Error(Fault.of(BlenderReason.REFUSED, blocks, error))
+
+    def removed() -> int:
+        held = {block.session_uid: block for block in blocks}
+        held |= {member.session_uid: member for member in hierarchy_members(tuple(held.values()), database)}
+        if held:
+            database.batch_remove(ids=tuple(held.values()))
+        return len(held)
+
+    return bpy_call(blocks, removed)
 
 
 def hierarchy_members(blocks: tuple[bpy.types.ID, ...], data: bpy.types.BlendData, /) -> Iterator[bpy.types.ID]:

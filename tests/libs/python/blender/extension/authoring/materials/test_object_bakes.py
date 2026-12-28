@@ -67,7 +67,9 @@ def test_an_object_is_read_as_it_renders_with_its_tiles_slots_and_paint(scene: b
     assert numpy.unique(held.blank(1001).slots).tolist() == [1, 2]
     unit = scene.unit_settings.scale_length
     numpy.testing.assert_allclose(second.positions[0, 0], (*(numpy.array((1.0625, 0.9375, 0.5)) * unit), 1.0), rtol=1e-5)
-    numpy.testing.assert_allclose(first.attributes["Damage"][3, :, 0], (numpy.arange(8) + 0.5) / 8, atol=1e-5)
+    damage = first.painted("Damage")
+    assert damage is not None
+    numpy.testing.assert_allclose(damage[3, :, 0], (numpy.arange(8) + 0.5) / 8, atol=1e-5)
     assert (raised.show_viewport, raised.show_render) == (False, True)
 
 

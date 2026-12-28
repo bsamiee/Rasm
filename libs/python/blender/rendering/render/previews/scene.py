@@ -31,7 +31,6 @@ from rasm.nodes.expressions.values import Expr, mix, set_alpha
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.socket_types import DATA_TYPES
-from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color.processors import space_processor, WorkingSpace
 from rasm.rasters.color.viewing import DisplayView
@@ -101,9 +100,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                         world = present(bpy.data.worlds, named.name, named.resolve(bpy.types.World))
                     case _:
                         held = self.world.acquire(addon.manifest.id, lambda: bpy_call("Preview World", bpy.data.worlds.new, "Preview World"))
-                        world = combined(held, staging.lighting.graph()).bind(
-                            lambda block, graph: tree_of(block).bind(lambda tree: reconcile_tree(graph, tree, addon.manifest.id)).map(lambda _: block)
-                        )
+                        world = combined(held, staging.lighting.graph()).bind(lambda block, graph: reconcile_tree(graph, block, addon.manifest.id).map(lambda _: block))
                 return world.bind(lambda block: write(scene, {"world": block}, scope=release)).map(lambda _: None)
 
             def viewed(scene: bpy.types.Scene, camera: bpy.types.Object, data: bpy.types.Camera) -> Outcome[None]:
