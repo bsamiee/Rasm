@@ -48,9 +48,12 @@ class Enabled(StrEnum):
         return frozenset(flag for flag in cls if flag.descriptor.read(effect) is True)
 
     @classmethod
-    def write(cls, effect: bpy.types.SceneCompositorEffect, enables: frozenset["Enabled"], /) -> Outcome[bool]:
-        """Runs an effect in these evaluations alone, answering whether a flag changed."""
-        changed = cls.read(effect) ^ enables
+    def write(cls, effect: bpy.types.SceneCompositorEffect, enables: frozenset["Enabled"], /, *, scope: ExitStack | None = None) -> Outcome[bool]:
+        """Runs an effect in these evaluations alone, answering whether a flag changed. The scope brings the ones before back when it closes."""
+        before = cls.read(effect)
+        changed = before ^ enables
+        if scope is not None and changed:
+            scope.callback(lambda: unwrap(cls.write(effect, before)))
         return accumulated(flag.descriptor.write(effect, flag in enables) for flag in changed).map(lambda _: bool(changed))
 
 

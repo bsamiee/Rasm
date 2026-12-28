@@ -103,8 +103,8 @@ def test_a_saved_look_returns_its_effects_and_shows_other_programs_the_same_pict
     for path in (look, cube):
         assert_pixels_close(_read(ocio_config, path), shown, atol=1e-2, label=path.suffix)
 
-    saved = settled(commands.look_files.of(addon, camera_scene)).effects
+    saved = settled(commands.look_files.of(addon, camera_scene)).look
     for held in effects.entries():
         settled(effects.remove(held.owner.name))
     settled(commands.look_files.give(addon, camera_scene, settled(commands.look_files.read(look))))
-    assert settled(commands.look_files.of(addon, camera_scene)).effects == saved
+    assert settled(commands.look_files.of(addon, camera_scene)).look == saved
