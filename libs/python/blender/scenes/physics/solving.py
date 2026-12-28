@@ -56,7 +56,7 @@ class FluidSolver:
     def frames(self, recording: Recording, folder: Path, /, *earlier: Path) -> Generator[float, None, Outcome[Path]]:
         """Solves the frames of a recording into a folder of their own, and takes over those an earlier one holds.
 
-        Blender keeps what it read at a path for as long as it runs, so frames that changed need another path. The folder is named by what its last frame was solved from.
+        Blender keeps what it read at a path for as long as it runs, so frames that changed need another path. The folder is named by what its last frame was solved from, and by which steps are frames.
 
         Args:
             recording: Everything the solver needs of the scene.
@@ -120,9 +120,9 @@ def _library() -> Outcome[SolverLibrary]:
 
 def _planned(recording: Recording, folder: Path, earlier: tuple[Path, ...], identity: ContentHash, /) -> Outcome[_Plan]:
     """States what each frame is solved from, which is all that came before it, and links those an earlier folder holds."""
-    first = content_hash(Recording, identity, recording.made, recording.step, recording.quantities)
+    first = content_hash(Recording, identity, msgspec.structs.astuple(recording.box), recording.made, recording.step, recording.quantities)
     marks = tuple(mark.hex() for mark in accumulate(map(_marked, recording.moments), partial(content_hash, Recording), initial=first))[1:]
-    target = folder / marks[-1]
+    target = folder / content_hash(Recording, marks[-1], recording.first, recording.stride).hex()
     frames = {target / f"{number:04}.vdb": index for number, index in enumerate(recording.frames, 1)}
     files = chain(*(held.glob("*.vdb") for held in earlier), folder.glob("*/*.vdb"))
     held = {mark: file for file in files for mark in grid_mark(file).to_list()}

@@ -1,9 +1,12 @@
 """Meshes in a box of smoke, as the solver takes them: the way to their surface from every cell beside it."""
 
 import ctypes
-from functools import cached_property, lru_cache
-from typing import override
+from functools import cached_property
+from math import prod
+from threading import Lock
+from typing import Final, override
 
+from cachetools import cached, LRUCache
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -15,6 +18,10 @@ from rasm.records.faults import combined
 from rasm.records.hashes import ContentHash
 from rasm.records.transactions import unwrap
 from rasm.solvers.simulations import SolverLibrary
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_ROOM: Final = 1 << 30
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -76,9 +83,9 @@ class MeshField(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@lru_cache(maxsize=64)
+@cached(LRUCache(_ROOM, getsizeof=lambda volume: prod(volume.texture.shape) * numpy.float32().itemsize), lock=Lock())
 def _measured(field: MeshField, /) -> Volume:
-    """Measures the way to a surface and hands it to the GPU, those used last kept for the steps after."""
+    """Measures the way to a surface and hands it to the GPU, where a gigabyte of those used last is kept for the steps after."""
     matrix, low = numpy.asarray(field.placement, dtype=numpy.float64).reshape(4, 4), numpy.asarray(field.low, dtype=numpy.float64)
     points = field.surface.points @ matrix[:3, :3].T + matrix[:3, 3]
     columns, rows, slices = numpy.maximum(numpy.ceil((numpy.asarray(field.high) - low) / field.cell), 1.0).astype(int).tolist()

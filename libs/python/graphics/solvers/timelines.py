@@ -72,7 +72,7 @@ class Timeline:
         return (self._start() if held is None or target < self._index(held.earliest) else Ok(held)).bind(reached)
 
     def edit(self, settings: Mapping[str, Settings], /) -> Outcome[None]:
-        """Takes other settings, and solves again from the first frame they differ at. What makes a solver starts all of them anew."""
+        """Takes other settings, and solves again from the first frame they differ at. What makes a solver starts all of them anew, as does a change that a solver refused."""
         before, simulation, self.settings = self.settings, self._simulation, settings
         same = before.keys() == settings.keys() and all(held.kind == settings[name].kind and held.made == settings[name].made for name, held in before.items())
         times = ((index, index * self.frame) for index in range(self._driven + 1))
@@ -80,9 +80,12 @@ class Timeline:
         if first is None or simulation is None:
             return Ok(None)
         if first <= self._index(simulation.earliest):
-            self._simulation = None
+            self._simulation, self.solvers = None, {}
             return Ok(None)
-        return self._drive(simulation, first, None, None)
+        self._simulation = None
+        driven = self._drive(simulation, first, None, None)
+        self._simulation = simulation if driven.is_ok() else None
+        return driven
 
     def _index(self, time: float, /) -> int:
         return max(round(time / self.frame), 0)

@@ -21,6 +21,7 @@ from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.forms import Form, properties
 from rasm.addons.layout.items import Label, Layout
 from rasm.addons.layout.properties import DataPath, Property
+from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.menus import Append
 from rasm.addons.operators.dialogs import Popup
@@ -43,7 +44,7 @@ from rasm.datablocks.rna.writes import write
 from rasm.physics.recording import recorded, Recording
 from rasm.physics.settings import BODY, BoxSide, FluidDomain, FluidRole, Medium, PART, SmokeLook, SOURCE, SourceKind
 from rasm.physics.solving import FluidSolver
-from rasm.physics.volumes import DOMAIN, forget_frames, frames_folder, MATERIALS, OBJECTS, show_frames, shown_folder, VOLUMES
+from rasm.physics.volumes import clear_frames, DOMAIN, FOLDERS, forget_frames, frames_folder, MATERIALS, note_frames, OBJECTS, show_frames, shown_folder, VOLUMES
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.progress import continued, portion, threaded
 
@@ -96,10 +97,23 @@ class _Solve(msgspec.Struct, frozen=True, eq=False):
 class SmokeAndFire(msgspec.Struct, frozen=True, kw_only=True):
     """Settings, commands and panel of solved smoke and fire. The panel stands in the Physics tab, and a product places it where else it wants it."""
 
-    def declarations(self, _addon: Addon) -> Outcome[Declarations]:
-        """Returns what objects keep, the volumes made, the commands with their Add menu entry, and the panel in the Physics tab."""
+    def declarations(self, addon: Addon) -> Outcome[Declarations]:
+        """Returns what objects keep, the volumes made and their folders, the commands with their Add menu entry, and the panel in the Physics tab."""
+        folders = (FOLDERS, Handler(bpy.app.handlers.save_post, partial(note_frames, addon)), Handler(bpy.app.handlers.load_pre, lambda: clear_frames(FOLDERS[addon])))
         return bpy_type(bpy.types.Menu, VIEW3D_MT_volume_add.__name__).map(
-            lambda menu: (PART, SOURCE, BODY, DOMAIN, OBJECTS, VOLUMES, MATERIALS, SOLVERS, Append(target=menu, items=(Button(smoke_add),)), self.panel.placed(EditorRegion.of(PHYSICS_PT_add)))
+            lambda menu: (
+                PART,
+                SOURCE,
+                BODY,
+                DOMAIN,
+                OBJECTS,
+                VOLUMES,
+                MATERIALS,
+                SOLVERS,
+                *folders,
+                Append(target=menu, items=(Button(smoke_add),)),
+                self.panel.placed(EditorRegion.of(PHYSICS_PT_add)),
+            )
         )
 
     @property
@@ -253,7 +267,7 @@ def smoke_solve(call: Call) -> Generator[float, None, Outcome[OperatorResult]]:
 
 @Operator.of()
 def smoke_remove(call: Call) -> Outcome[OperatorResult]:
-    """Remove the smoke of the box with its frames, and leave the box and its settings."""
+    """Remove the smoke of the box, and leave the box and its settings. Its frames go as the file closes, once it was saved without them."""
 
     def removed(box: bpy.types.Object) -> Outcome[OperatorResult]:
         SOLVERS[call.addon].pop(box.session_uid, None)
