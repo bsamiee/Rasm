@@ -7,12 +7,11 @@
 #include <cstdint>
 #include <expected>
 #include <limits>
-#include <ranges>
 #include <utility>
 
+#include "graphics/imaging/analysis/pyramids.h"
+#include "graphics/imaging/analysis/pyramids.hpp"
 #include "graphics/imaging/analysis/structure_tensor.hpp"
-#include "graphics/imaging/filters/downsampling.h"
-#include "graphics/imaging/filters/downsampling.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "region_mask.h"
@@ -54,10 +53,8 @@ auto planned(const imaging_kuwahara& kuwahara, const scheduling_request& request
         const auto finished = as_role(imaging_kuwahara_role_finished, plane(scheduling_format_any, request.width, request.height));
         const auto full = plane(scheduling_format_rgba16_float, request.width, request.height);
         const auto steps = regions == Resource::none ? halvings(kuwahara, request) : 0U;
-        const auto content = level_of(full, steps);
-        const auto read = std::ranges::fold_left(std::views::indices(steps), picture, [&](Resource finer, std::uint32_t step) {
-            return plan.run({.function = "imaging_downsample"}, level_of(full, step + 1U), {.resources = {finer}, .records = {Record{Imaging_downsample{.restraint = 0.0F}}}});
-        });
+        const auto content = plane(scheduling_format_rgba16_float, pyramid_level_side(request.width, steps), pyramid_level_side(request.height, steps));
+        const auto read = reduced(plan, picture, full, steps, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .restraint = 0.0F});
         const auto measured = [&] { return form(plan, {{.picture = read}}, content, kuwahara.uniformity * static_cast<float>(std::min(content.extent[0], content.extent[1]))); };
         const auto along = kuwahara.eccentricity == 0.0F ? Resource::none : plan.holds(imaging_kuwahara_role_form) ? supplied(imaging_kuwahara_role_form) : measured();
         const auto kind = [&](std::uint32_t index, bool holds) {

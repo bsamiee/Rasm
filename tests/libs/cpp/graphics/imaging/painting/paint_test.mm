@@ -27,10 +27,12 @@ namespace {
 struct Stated {
     std::vector<std::byte> storage;
 
-    static auto of(const imaging_paint_work& work, std::span<const imaging_paint_step> steps, const scheduling_request& request) -> Stated {
-        Stated plan{.storage = std::vector<std::byte>(imaging_paint_plan(&work, steps.data(), steps.size(), &request, nullptr, 0U, nullptr))};
+    static auto of(imaging_paint_work work, std::span<const imaging_paint_step> steps, const scheduling_request& request) -> Stated {
+        work.steps = steps.data();
+        work.step_count = static_cast<std::uint32_t>(steps.size());
+        Stated plan{.storage = std::vector<std::byte>(imaging_paint_plan(&work, &request, nullptr, 0U, nullptr))};
         REQUIRE(!plan.storage.empty());
-        REQUIRE(imaging_paint_plan(&work, steps.data(), steps.size(), &request, plan.storage.data(), plan.storage.size(), nullptr) == plan.storage.size());
+        REQUIRE(imaging_paint_plan(&work, &request, plan.storage.data(), plan.storage.size(), nullptr) == plan.storage.size());
         return plan;
     }
 
@@ -107,10 +109,12 @@ TEST_CASE("A painting is handed on after its last step, with the ground its last
 
 TEST_CASE("A brush without a drawing needs a picture to paint", "[painting]") {
     const std::array steps{imaging_paint_step{.kind = imaging_paint_step_kind_brush, .brush = {.width = 0.01F, .length = 4.0F}}};
-    const auto work = studio(1.0e-4F);
+    auto work = studio(1.0e-4F);
+    work.steps = steps.data();
+    work.step_count = 1U;
     const scheduling_request request{.width = 64U, .height = 64U};
     scheduling_refusal refusal{};
-    CHECK(imaging_paint_plan(&work, steps.data(), steps.size(), &request, nullptr, 0U, &refusal) == 0U);
+    CHECK(imaging_paint_plan(&work, &request, nullptr, 0U, &refusal) == 0U);
     CHECK(std::string_view{refusal.control} == "steps.drawing");
 }
 
