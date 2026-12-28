@@ -270,11 +270,7 @@ def rig_reference_apply(call: Call) -> Outcome[Finished]:
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 REFERENCE_SETUPS: Final = PresetList(
-    preset=Preset(
-        key="reference_lighting",
-        decoder=lambda path: read_setup(path).map(lambda named: named[1]),
-        stock={title: lighting for title, (_, lighting) in REFERENCES.items()},
-    ),
+    preset=Preset(key="reference_lighting", decoder=lambda path: read_setup(path).map(lambda named: named[1]), stock={title: lighting for title, (_, lighting) in REFERENCES.items()}),
     current=active_reference,
     apply=lambda addon, context, lighting: write_reference(addon, context, lambda _setup, _state: Ok(lighting)),
 )
