@@ -173,15 +173,12 @@ public static class DocumentFiles {
            from target in FilePublication.Identity(path, follow: true)
            let same = target.IsSome && source.Flatten() == target
            from writable in IO.lift(Fault.Unless(!held.ReadOnly || !same, RhinoReason.Unwritable, path))
-           from unlocked in IO.lift(() => model && target.IsSome && !same ? Unlocked(path) : unit)
+           from unlocked in IO.lift(Fin<Unit> () => model && target.IsSome && !same && Seq(".rhl", "rhl").Exists(mark => File.Exists(path.To() + mark))
+               ? Fault.Of(RhinoReason.Taken, path, inner: Error.New(Worksession.GetLockInformation(path)))
+               : unit)
            let staged = !file.Saves && !same && file.Format is not ModelFormat { Backups.IsSome: true }
            from free in IO.lift(Fault.Unless(staged || target.IsNone || file.Path.IsNone || mode is FileWriteMode.Overwrite, RhinoReason.Taken, path))
            select new PlannedFile(file, path, lowered.Write, model, staged);
-
-    private static Fin<Unit> Unlocked(FilePath path)
-        => Seq(".rhl", "rhl").Exists(mark => File.Exists(path.To() + mark))
-            ? Fault.Of(RhinoReason.Taken, path, inner: Error.New(Worksession.GetLockInformation(path)))
-            : unit;
 
     [Description("""
         Converts one model after another. Each arrives with all of its files or none, and a person at Rhino gets a turn between two.
