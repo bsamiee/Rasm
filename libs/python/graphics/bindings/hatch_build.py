@@ -1,6 +1,6 @@
 """Packs what CMake projects build into the distributions of a package, or the listing of a library alone. Packages that ship any of it link this file."""
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 import os
 from pathlib import Path
 import platform
@@ -9,7 +9,7 @@ import subprocess
 import sys
 import sysconfig
 from tempfile import TemporaryDirectory
-from typing import override
+from typing import Any, override
 
 from hatchling.builders.config import BuilderConfig
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
@@ -19,55 +19,52 @@ from packaging.tags import mac_platforms
 
 
 class NativeBuildHook(BuildHookInterface[BuilderConfig]):
-    """Adds the files of CMake projects where this checkout or source distribution holds them, under the names of their projects, by which one library finds another beside it.
+    """Adds the files of CMake projects, under the names of their projects, by which one library finds another beside it.
 
     The manifest states:
     - `projects`, `configuration`: Projects to pack, and the preset that builds them, or one for each system by its name in `sys.platform`
     - `platforms`: Systems and processors their files are for, as `linux-x86_64`, left out where they fit any
     - `folder`: Where the package looks for them, its root if left out
     - `files`: Files and folders each project has to write, `{}` for its name, a library and its listing if left out
-    - `headers`, `exports`: Folders the first library is listed from where nothing is built, its own first, and what its functions open with
+    - `headers`, `exports`: Folders the first library is listed from where none is packed, its own first, and what its functions open with
 
     A project that builds `<project>-processor` where there is no Metal has that packed as its library.
     """
 
     @override
-    def initialize(self, version: str, build_data: dict[str, object]) -> None:
-        """Packages one native build as a platform wheel, or the listing alone as a wheel for any platform, which `WHEEL_PLATFORM=any` asks for where both build.
+    def initialize(self, version: str, build_data: dict[str, Any]) -> None:
+        """Packages the libraries built for this platform as its wheel, and the listing alone in anything that fits every platform.
 
-        An editable install gets the listing in its environment, or the files where no library is packed, at the place a wheel holds them, and a warning where it goes without.
-        A source distribution takes the file behind a link, as this one is to the packages that ship a library.
+        A checkout makes the wheel of a platform. A source distribution holds the listing and no library, so what is built from it is the wheel for any,
+        and an editable install gets the listing too, at the place a wheel holds it. It warns where it goes without.
+        A source distribution takes the file behind a link, as this one is to the packages that link it.
 
         Raises:
-            FileNotFoundError: No build wrote a file, or a source distribution made on another platform lacks it.
+            OSError: No build wrote a file that is packed.
+            CalledProcessError: The declarations of the library cannot be listed.
         """
-        match build_data:
-            case {"force_include": dict() as included}:
-                build_data["force_include"] = {str(Path(str(source)).resolve()): place for source, place in included.items()}
-        projects: Sequence[str] = self.config["projects"]
-        listing, platforms = f"{projects[0]}.json", self.config.get("platforms", ())
-        built = not platforms or os.environ.get("WHEEL_PLATFORM", f"{sys.platform}-{platform.machine()}".lower()) in platforms
-        needed = self.config.get("files", ({"darwin": "lib{}.dylib", "win32": "{}.dll"}.get(sys.platform, "lib{}.so"), "{}.json"))
+        build_data["force_include"] = {str(Path(source).resolve()): place for source, place in build_data["force_include"].items()}
+        projects, platforms = tuple(self.config["projects"]), self.config.get("platforms", ())
+        listing, listed = f"{projects[0]}.json", "headers" in self.config
         root = next((root for root in Path(self.root).parents if (root / "CMakePresets.json").is_file()), None)
-        if version != "standard":
-            if root is not None:
-                try:
-                    build_data["force_include_editable"] = self._listed(root / "libs/cpp", listing) if "headers" in self.config else self._written(root, projects, needed)
-                except (OSError, subprocess.CalledProcessError) as error:
-                    self.app.display_warning(f"This install holds no {listing}, so nothing that reads it works. {error}")
+        if root is None:
+            held = (listing,) if listed else (form.format(project) for project in projects for form in self.config["files"])
+            build_data["artifacts"] = [(self._folder / file).as_posix() for file in held]
             return
-        held = {file: Path(self.root, self._folder, file) for file in ([form.format(project) for project in projects for form in needed] if built else [listing])}
-        if root is not None:
-            placed = self._written(root, projects, needed) if built else self._listed(root / "libs/cpp", listing)
+        native = self.target_name == "wheel" and version == "standard" and f"{sys.platform}-{platform.machine()}".lower() in platforms
+        try:
+            placed = self._listed(root / "libs/cpp", listing) if listed and not native else self._written(root, projects)
+        except (OSError, subprocess.CalledProcessError) as error:
+            if version == "standard":
+                raise
+            self.app.display_warning(f"This install holds no {listing}, so nothing that reads it works. {error}")
+            return
+        if version == "standard":
             self.build_config.build_force_include.update(placed)
-            sources: Iterable[Path] = map(Path, placed)
-        elif missing := [file for file, source in held.items() if not source.exists()]:
-            raise FileNotFoundError(f"This source distribution holds no {', '.join(missing)}. Build it on {' or '.join(platforms) or 'any platform'}, or build the wheel from a checkout")
         else:
-            build_data["artifacts"] = [(self._folder / file).as_posix() for file in (*(f"*{project}.*" for project in projects), *held)]
-            sources = held.values()
-        if built and platforms and self.target_name == "wheel":
-            build_data.update(pure_python=False, tag=f"py3-none-{self._system(sources)}")
+            build_data["force_include_editable"] = placed
+        if native:
+            build_data.update(pure_python=False, tag=f"py3-none-{self._system(map(Path, placed))}")
 
     @property
     def _folder(self) -> Path:
@@ -91,9 +88,9 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
             case _:
                 return re.sub(r"\W", "_", sysconfig.get_platform())
 
-    def _written(self, root: Path, projects: Sequence[str], needed: Sequence[str], /) -> dict[str, str]:
+    def _written(self, root: Path, projects: tuple[str, ...], /) -> dict[str, str]:
         """Places what the build of each project wrote, with the shaders and pipelines a library may have."""
-        preset = self.config["configuration"]
+        preset, needed = self.config["configuration"], self.config.get("files", ({"darwin": "lib{}.dylib", "win32": "{}.dll"}.get(sys.platform, "lib{}.so"), "{}.json"))
         build = root / ".artifacts" / "cmake" / (preset if isinstance(preset, str) else preset[sys.platform])
         names = {project: next((name for name in (project, f"{project}-processor") if all((build / project / form.format(name)).exists() for form in needed)), None) for project in projects}
         if missing := [project for project, name in names.items() if name is None]:
