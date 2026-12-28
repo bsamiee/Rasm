@@ -11,10 +11,10 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Tone;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -40,7 +40,7 @@ namespace Darkroom.Pictures;
 
 internal sealed class LevelsReading(
     PixelExtent proxyExtent, Seq<ReadOnlyMemory<uint>> histograms, ReadOnlyMemory<uint> formedHistogram, Option<(Fraction Shadows, Fraction Highlights)> clipping,
-    Seq<(UnitPoint At, int Stops)> stopLabels, Option<(ScopeKind Kind, Rasm.Imaging.Pixels.Scope Specification, Seq<Figure.Field> Fields)> scopePlot, Option<MeasuredValue.ScopeCells> scopeCells) {
+    Seq<(UnitPoint At, int Stops)> stopLabels, Option<(ScopeKind Kind, Rasm.Imaging.Analysis.Scope Specification, Seq<Figure.Field> Fields)> scopePlot, Option<MeasuredValue.ScopeCells> scopeCells) {
     private static readonly Samples s_empty = new(ReadOnlyMemory<float>.Empty);
     private readonly Samples _formed = Plot(formedHistogram);
 
@@ -49,7 +49,7 @@ internal sealed class LevelsReading(
     public Seq<Samples> PictureHistogram { get; } = histograms.Map(Plot).Strict();
     public Option<(Fraction Shadows, Fraction Highlights)> Clipping { get; } = clipping;
     public Seq<(UnitPoint At, int Stops)> StopLabels { get; } = stopLabels;
-    public Option<(ScopeKind Kind, Rasm.Imaging.Pixels.Scope Specification, Seq<Figure.Field> Fields)> ScopePlot { get; } = scopePlot;
+    public Option<(ScopeKind Kind, Rasm.Imaging.Analysis.Scope Specification, Seq<Figure.Field> Fields)> ScopePlot { get; } = scopePlot;
     public Option<MeasuredValue.ScopeCells> ScopeCells { get; } = scopeCells;
 
     public (Samples Picture, Samples Formed) Luma => (PictureHistogram.Last.IfNone(s_empty), _formed);
@@ -139,7 +139,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     private static readonly PixelExtent s_grid = PixelExtent.Validated(108, 74).ThrowIfFail();
     private static readonly ColorEncoding s_linearDisplay = new(ColorEncoding.Srgb.Gamut, new Transfer.Linear());
     private static readonly float s_labelHeadroom = ScopeKind.Stops.High;
-    private static readonly Fin<Rasm.Imaging.Pixels.Scope> s_histogram = ScopeKind.Histogram.Scoped(s_linearDisplay.Gamut);
+    private static readonly Fin<Rasm.Imaging.Analysis.Scope> s_histogram = ScopeKind.Histogram.Scoped(s_linearDisplay.Gamut);
 
     public Guid SourceId { get; init; }
     public long Revision { get; init; }
@@ -408,11 +408,11 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                        ? bars
                        : new Picture.Measured(baseline.Root.Converted(baseline.Context.Encoding, s_linearDisplay), new Measurement.Scope(histogram))
                    let field = plot.Map(kind => new Picture.Measured(kind switch {
-                       Rasm.Imaging.Pixels.Scope.Histogram or Rasm.Imaging.Pixels.Scope.Chromaticity => linear,
-                       Rasm.Imaging.Pixels.Scope.Waveform or Rasm.Imaging.Pixels.Scope.Vectorscope => picture,
+                       Rasm.Imaging.Analysis.Scope.Histogram or Rasm.Imaging.Analysis.Scope.Chromaticity => linear,
+                       Rasm.Imaging.Analysis.Scope.Waveform or Rasm.Imaging.Analysis.Scope.Vectorscope => picture,
                    }, new Measurement.Scope(kind)))
-                   let cells = plot.Bind(specification => specification is Rasm.Imaging.Pixels.Scope.Grid grid
-                       ? Some(new Picture.Measured(specification is Rasm.Imaging.Pixels.Scope.Chromaticity ? linear : picture, new Measurement.ScopeCells(grid))) : None)
+                   let cells = plot.Bind(specification => specification is Rasm.Imaging.Analysis.Scope.Grid grid
+                       ? Some(new Picture.Measured(specification is Rasm.Imaging.Analysis.Scope.Chromaticity ? linear : picture, new Measurement.ScopeCells(grid))) : None)
                    let requests = display.ToSeq() + Seq(clipping, bars, reference).Distinct() + scope.Map(_ => scene).ToSeq() + field.ToSeq() + cells.ToSeq()
                    select (graph.Root, requests, new Func<HashMap<Picture.Measured, MeasuredValue>, PictureReading>(readings => {
                        Seq<ReadOnlyMemory<uint>> measured = Histograms(readings, bars);
@@ -432,8 +432,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                    }));
         }
 
-        Option<(ScopeKind Kind, Rasm.Imaging.Pixels.Scope Specification, Seq<Figure.Field> Fields)> ScopePlot(HashMap<Picture.Measured, MeasuredValue> readings,
-            Option<Rasm.Imaging.Pixels.Scope> plot, Option<Picture.Measured> field)
+        Option<(ScopeKind Kind, Rasm.Imaging.Analysis.Scope Specification, Seq<Figure.Field> Fields)> ScopePlot(HashMap<Picture.Measured, MeasuredValue> readings,
+            Option<Rasm.Imaging.Analysis.Scope> plot, Option<Picture.Measured> field)
             => from kind in scope
                from specification in plot
                from measured in field.Bind(readings.Find)

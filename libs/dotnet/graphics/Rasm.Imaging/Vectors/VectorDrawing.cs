@@ -2,7 +2,8 @@ using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing.Values;
 using Rasm.Geometry.Paths;
-using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Masks;
 using UnitsNet;
 using Wacton.Unicolour.Datasets;
 

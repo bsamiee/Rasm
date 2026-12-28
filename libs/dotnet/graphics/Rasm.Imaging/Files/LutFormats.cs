@@ -12,7 +12,6 @@ using MathNet.Numerics;
 using MathNet.Numerics.Interpolation;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.PixelFormats;

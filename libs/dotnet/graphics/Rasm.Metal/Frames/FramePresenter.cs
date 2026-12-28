@@ -4,6 +4,7 @@ using Foundation;
 using Metal;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Pipelines;

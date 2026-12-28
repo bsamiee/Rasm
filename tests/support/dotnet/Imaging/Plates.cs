@@ -2,10 +2,13 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.Benchmarking;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Grading;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Effects.Optics;
 using Rasm.Imaging.Files;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using Rasm.Testing;
 

@@ -1,8 +1,10 @@
 using System.Numerics;
 using Rasm.Imaging;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Cameras;
+using Rasm.Imaging.Filters;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Video;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Pictures;
 

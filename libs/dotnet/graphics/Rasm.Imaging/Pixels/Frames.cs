@@ -8,7 +8,6 @@ using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Helpers;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
-using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Shading;
 using SixLabors.ImageSharp.PixelFormats;
 

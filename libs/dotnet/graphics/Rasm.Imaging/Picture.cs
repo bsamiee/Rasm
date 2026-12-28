@@ -1,9 +1,11 @@
 using System.Numerics;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Filters;
+using Rasm.Imaging.Masks;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
-using Rasm.Imaging.Quantization;
+using Rasm.Imaging.Reconstruction;
 using Rasm.Imaging.Warping;
 
 namespace Rasm.Imaging;
@@ -151,7 +153,7 @@ public closed class Picture {
             Generated { Field: ProceduralField.Slice slice } => slice.Table.Content,
             Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not Print.Printing.Stage { Wanted: Print.PrintStage.Proof })
                 or ProceduralField.Normals or ProceduralField.Surface or ProceduralField.NoiseMask
-                or ProceduralField.FilmTable or ProceduralField.FlickerStops or Effects.Finishing.EncodeGain or Effects.Reprojection.Flow or Effects.Reprojection.Velocity ? s_values : s_colors,
+                or ProceduralField.FilmTable or ProceduralField.FlickerStops or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity ? s_values : s_colors,
             Placed => s_values,
             Filtered { Filter: ImageFilter.Film film } => new PixelContent.Colors(AlphaConvention.Associated, Some(film.Output)),
             InputPass pass when pass is Filtered or Warped or Convolved or Upscaled => pass.Input.Content.WithAlpha(AlphaConvention.Associated),

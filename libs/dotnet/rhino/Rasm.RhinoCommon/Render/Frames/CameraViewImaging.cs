@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rhino;

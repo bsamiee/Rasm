@@ -1,6 +1,6 @@
 using System.ComponentModel;
 using Metal;
-using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Analysis;
 using Rasm.Metal.Commands;
 
 namespace Rasm.Metal.Frames;

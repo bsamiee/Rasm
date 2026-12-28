@@ -2,8 +2,8 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using Rasm.Imaging.Media;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
 
 namespace Rasm.Imaging.Print;
 

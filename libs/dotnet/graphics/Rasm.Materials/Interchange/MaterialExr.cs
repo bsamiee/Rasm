@@ -6,7 +6,6 @@ using CommunityToolkit.HighPerformance;
 using Rasm.Imaging;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
 using Rasm.Materials.Maps;
 using Rasm.Traversals;
 

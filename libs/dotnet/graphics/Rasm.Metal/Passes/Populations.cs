@@ -2,10 +2,9 @@ using System.ComponentModel;
 using System.Numerics;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
-using Rasm.Imaging.Effects;
-using Rasm.Imaging.Effects.Atmosphere;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Skies;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
 

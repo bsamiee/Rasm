@@ -1,5 +1,5 @@
 using Rasm.Imaging.Media;
-using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Patterns;
 
 namespace Rasm.Imaging.Print;
 

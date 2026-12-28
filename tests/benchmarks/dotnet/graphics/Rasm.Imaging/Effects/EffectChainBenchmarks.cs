@@ -3,10 +3,10 @@ using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Grading;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
-using Rasm.Imaging.Tone;
 
 namespace Rasm.Imaging.Benchmarks.Effects;
 

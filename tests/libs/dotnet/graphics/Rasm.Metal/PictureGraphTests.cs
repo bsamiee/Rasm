@@ -1,10 +1,9 @@
 using System.Numerics;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Effects;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Reconstruction;
 using Rasm.Imaging.Warping;
 using Rasm.Testing;
 using Xunit;

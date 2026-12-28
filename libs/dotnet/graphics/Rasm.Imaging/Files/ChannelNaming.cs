@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 

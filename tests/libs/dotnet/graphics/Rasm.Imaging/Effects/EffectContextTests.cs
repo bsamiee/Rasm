@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Numerics;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Testing;
 using Xunit;

@@ -1,7 +1,7 @@
 using System.Numerics;
 using System.Resources;
 using System.Text.Json.Nodes;
-using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Analysis;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using UnitsNet;

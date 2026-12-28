@@ -1,5 +1,4 @@
 using Metal;
-using Rasm.Metal.Denoising;
 using Xunit;
 
 [assembly: AssemblyFixture(typeof(Rasm.Metal.Denoising.Tests.TestHost))]

@@ -1,4 +1,4 @@
-using Rasm.Imaging.Quantization;
+using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Files;
 

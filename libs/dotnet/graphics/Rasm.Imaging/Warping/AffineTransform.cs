@@ -6,9 +6,11 @@ using System.Numerics.Tensors;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Video;
 using UnitsNet;
 
 namespace Rasm.Imaging.Warping;

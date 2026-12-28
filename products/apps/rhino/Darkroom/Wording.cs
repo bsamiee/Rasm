@@ -13,6 +13,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Measurements;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;

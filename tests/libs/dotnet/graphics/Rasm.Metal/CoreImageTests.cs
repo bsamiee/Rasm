@@ -1,8 +1,8 @@
 using System.Numerics;
 using Rasm.Imaging;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Painting;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Print;
-using Rasm.Imaging.Quantization;
 using Rasm.Testing;
 using Xunit;
 

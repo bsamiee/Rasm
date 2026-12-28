@@ -4,7 +4,7 @@ using Foundation;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Pipelines;

@@ -5,8 +5,6 @@ using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Print;
-using Rasm.Imaging.Quantization;
 
 namespace Rasm.Metal.Pipelines;
 

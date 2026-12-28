@@ -4,10 +4,11 @@ using BenchmarkDotNet.Attributes;
 using Metal;
 using Rasm.Benchmarking;
 using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Filtering;
-using Rasm.Imaging.Grade;
+using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Warping;
 using Rasm.Metal.Frames;
 
 namespace Rasm.Metal.Benchmarks.Passes;

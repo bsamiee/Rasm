@@ -5,9 +5,9 @@ using System.Runtime.InteropServices;
 using System.Text;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Enumerables;
-using Rasm.Imaging.Grade;
+using Rasm.Imaging.Color.Grading;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Tone;
 using TinyEXR;
 using UnitsNet;
 using Wacton.Unicolour;
@@ -189,11 +189,11 @@ public closed record ColorTransform {
 
     public sealed record HueCurve(GradingStyle Style, Gamut Working, HashMap<HueCurveKind, CurveKnots> Curves) : ColorTransform;
 
-    public sealed record HueRange(Grade.HueRange Qualifier, GradingStyle Style, Gamut Working, float Shift, float Saturation, float Gain, bool Isolated) : ColorTransform {
+    public sealed record HueRange(Color.Grading.HueRange Qualifier, GradingStyle Style, Gamut Working, float Shift, float Saturation, float Gain, bool Isolated) : ColorTransform {
         [Description("Light the range is mixed toward, with its share as the last component")] public Vector4 Tint { get; init; }
     }
 
-    public sealed record HueWeight(Grade.HueRange Qualifier, GradingStyle Style, Gamut Working) : ColorTransform;
+    public sealed record HueWeight(Color.Grading.HueRange Qualifier, GradingStyle Style, Gamut Working) : ColorTransform;
 
     public sealed record SelectiveColor(InkFamilies Inks, Vector3 Response, float Monochrome, Gamut Working) : ColorTransform;
 

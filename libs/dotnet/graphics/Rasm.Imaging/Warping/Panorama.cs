@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using UnitsNet;

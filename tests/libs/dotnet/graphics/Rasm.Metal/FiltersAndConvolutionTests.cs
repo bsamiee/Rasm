@@ -1,10 +1,12 @@
 using System.Drawing;
 using System.Numerics;
 using Rasm.Imaging;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Filters;
+using Rasm.Imaging.Painting;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
 using Rasm.Testing;
 using Xunit;
 

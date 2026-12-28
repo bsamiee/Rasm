@@ -4,11 +4,12 @@ using System.Numerics;
 using System.Text.Json.Serialization;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Effects.Optics;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Filters;
+using Rasm.Imaging.Masks;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
 using UnitsNet;
 
 namespace Rasm.Imaging.Warping;

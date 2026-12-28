@@ -3,7 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using UnitsNet;

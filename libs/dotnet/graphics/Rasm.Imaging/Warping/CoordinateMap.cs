@@ -1,7 +1,8 @@
 using System.Numerics;
 using MathNet.Numerics.Integration;
+using Rasm.Imaging.Cameras;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
 
 namespace Rasm.Imaging.Warping;
 

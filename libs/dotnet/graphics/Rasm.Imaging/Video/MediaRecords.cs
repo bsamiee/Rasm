@@ -1,0 +1,59 @@
+using System.Globalization;
+using System.Numerics;
+using System.Reflection;
+using Rasm.Imaging.Effects;
+using Rasm.Imaging.Media;
+using Rasm.Imaging.Pixels;
+
+namespace Rasm.Imaging.Video;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class MediaRecords {
+
+    // --- [LOOKS]
+
+    internal static Seq<EffectLook<TEffect>> Looks<TEffect, TRecord>(Func<TRecord, TEffect> opened) where TEffect : class, IEffect<TEffect> where TRecord : unmanaged
+        => toSeq(typeof(MediaTypes).GetFields(BindingFlags.Public | BindingFlags.Static))
+            .Choose(static field => field.GetValue(null) is TRecord preset ? Some((Key: field.Name[(typeof(TRecord).Name.Length + 1)..], Preset: preset)) : None)
+            .Map(row => new EffectLook<TEffect>(row.Key, opened(row.Preset)) { Caption = CultureInfo.InvariantCulture.TextInfo.ToTitleCase(row.Key.Replace('_', ' ')) })
+            .Filter(static look => !look.State.Equals(TEffect.Default))
+            .Strict();
+
+    // --- [VIDEO]
+
+    extension(Video_path path) {
+        public Fin<PixelExtent> Samples(double perCycle = 4d)
+            => PixelExtent.Validated(
+                int.CreateSaturating(double.Ceiling(perCycle * path.standard.carrier.cycles / path.standard.carrier.run * path.standard.raster.picture / path.standard.raster.line)),
+                int.CreateSaturating(path.standard.raster.active));
+
+        public Video_path After(NodaTime.Duration time)
+            => path with { frame = unchecked(path.frame + (uint)(long)double.Floor(time.TotalSeconds / ((double)path.standard.raster.line * path.standard.raster.lines))) };
+    }
+
+    // --- [DISPLAYS]
+
+    extension(Display_screen screen) {
+        public Display_screen Fitted(PixelExtent picture)
+            => screen with { face = screen.face with { size = screen.face.size with { X = screen.face.size.Y * picture.Width / picture.Height } } };
+    }
+
+    extension(Display_face face) {
+        public Fin<PixelExtent> Halo(float perRadius = 8f) {
+            float radius = 2f * face.glass.thickness / float.Sqrt(face.glass.index * face.glass.index - 1f);
+            int width = int.Clamp(int.CreateSaturating(float.Ceiling(perRadius * face.size.X / radius)), 16, 256);
+            return PixelExtent.Validated(width, int.Max(1, int.CreateSaturating(float.Round(width * face.size.Y / face.size.X, MidpointRounding.ToEven))));
+        }
+    }
+
+    extension(Display_panel panel) {
+        public Display_view Lit
+            => panel.emission > 0f || panel.reflector == Vector3.Zero ? MediaTypes.display_view_front
+                : MediaTypes.display_view_front with { ambient = 1f / float.Max(panel.reflector.X, float.Max(panel.reflector.Y, panel.reflector.Z)) };
+    }
+
+    extension(Display_view view) {
+        public Display_view After(NodaTime.Duration time, float rate) => view with { opening = (float)((view.opening + time.TotalSeconds) % (1d / rate)) };
+    }
+}

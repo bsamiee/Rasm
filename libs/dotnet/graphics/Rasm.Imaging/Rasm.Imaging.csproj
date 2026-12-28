@@ -53,10 +53,10 @@
         <BindingHeader Include="$(NativeSources)shading/**/*.h" MethodClassName="ShadingTypes" Layout="true" Bodies="true" Namespace="$(RootNamespace).Shading" Presets="false" />
         <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'CameraTypes'))" Layout="true" Bodies="true" Namespace="$(RootNamespace).Shading" Presets="false" />
         <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'ReliefTypes'))" Layout="true" Namespace="$(RootNamespace).Relief" Using="$(RootNamespace).Shading" Presets="false" />
-        <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'ProceduralTypes'))" Layout="true" Namespace="$(RootNamespace).Procedural" Using="$(RootNamespace).Shading" />
+        <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'ProceduralTypes'))" Layout="true" Namespace="$(RootNamespace).Patterns" Using="$(RootNamespace).Shading" />
         <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'MediaTypes'))" Layout="true" Namespace="$(RootNamespace).Media" Using="$(RootNamespace).Shading" />
         <BindingHeader Include="$(NativeSources)imaging/analysis/appearance.h" MethodClassName="AnalysisTypes" Layout="true" Bodies="true" Namespace="$(RootNamespace).Analysis" />
-        <BindingHeader Include="$(NativeSources)effects/environment/clouds.h;$(NativeSources)effects/environment/sky.h;$(NativeSources)effects/environment/volumes.h" MethodClassName="AtmosphereTypes" Layout="true" Namespace="$(RootNamespace).Effects.Atmosphere" Using="$(RootNamespace).Shading" />
+        <BindingHeader Include="$(NativeSources)effects/environment/clouds.h;$(NativeSources)effects/environment/sky.h;$(NativeSources)effects/environment/volumes.h" MethodClassName="AtmosphereTypes" Layout="true" Namespace="$(RootNamespace).Skies" Using="$(RootNamespace).Shading" />
     </ItemGroup>
 
     <ItemGroup Label="Build Inputs">

@@ -6,6 +6,7 @@ using Metal;
 using ObjCRuntime;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Textures;

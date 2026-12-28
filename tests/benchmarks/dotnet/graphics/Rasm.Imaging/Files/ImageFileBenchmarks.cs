@@ -7,7 +7,6 @@ using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
 
 namespace Rasm.Imaging.Benchmarks.Files;
 

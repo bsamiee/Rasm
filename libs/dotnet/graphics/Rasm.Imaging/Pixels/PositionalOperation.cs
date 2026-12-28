@@ -2,10 +2,11 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Film;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Shading;
-using Rasm.Imaging.Tone;
 using UnitsNet;
 
 namespace Rasm.Imaging.Pixels;
@@ -111,7 +112,7 @@ public closed record PositionalOperation {
     public sealed record Opaque : PositionalOperation;
     public sealed record Unpremultiply : PositionalOperation;
     public sealed record Premultiply : PositionalOperation;
-    public sealed record EdgeSource(Filtering.EdgeSource Source) : PositionalOperation;
+    public sealed record EdgeSource(Filters.EdgeSource Source) : PositionalOperation;
     public sealed record BokehDepth(LensFocus Focus, Projection Lens, double Cap, VaryingNumber Scale) : PositionalOperation {
         [Description("Camera-space normal of the plane that is sharp, through the focus distance on the optical axis")]
         public Option<Vector3> FocusNormal { get; init; }

@@ -12,8 +12,8 @@ using BitMiracle.LibTiff.Classic;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 
 namespace Rasm.Imaging.Files;

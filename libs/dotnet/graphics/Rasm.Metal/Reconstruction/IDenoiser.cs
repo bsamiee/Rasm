@@ -1,6 +1,6 @@
 using System.ComponentModel;
 using Metal;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Reconstruction;
 
 namespace Rasm.Metal.Reconstruction;
 

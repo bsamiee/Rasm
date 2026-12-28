@@ -6,6 +6,7 @@ using Darkroom.Styles;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;

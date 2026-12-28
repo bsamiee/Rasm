@@ -2,11 +2,13 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Filters;
+using Rasm.Imaging.Masks;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
-using Rasm.Imaging.Procedural;
 using Rasm.Metal.Passes;
 
 namespace Rasm.Metal.Pipelines;

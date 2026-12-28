@@ -1,9 +1,20 @@
 using System.Linq.Expressions;
 using System.Text.Json.Serialization.Metadata;
-using Rasm.Imaging.Effects.Atmosphere;
-using Rasm.Imaging.Effects.Optics;
-using Rasm.Imaging.Effects.Video;
+using Rasm.Imaging.Cameras;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Grading;
+using Rasm.Imaging.Color.Views;
+using Rasm.Imaging.Depth;
+using Rasm.Imaging.Film;
+using Rasm.Imaging.Filters;
+using Rasm.Imaging.Masks;
+using Rasm.Imaging.Painting;
+using Rasm.Imaging.Particles;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Print;
+using Rasm.Imaging.Reconstruction;
+using Rasm.Imaging.Skies;
+using Rasm.Imaging.Video;
 using Rasm.Imaging.Warping;
 
 namespace Rasm.Imaging.Effects;

@@ -2,8 +2,8 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Metal;
 using Rasm.Imaging;
-using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Reconstruction;
 using Xunit;
 
 namespace Rasm.Metal.Denoising.Tests;

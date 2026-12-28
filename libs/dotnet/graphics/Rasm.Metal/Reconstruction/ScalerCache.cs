@@ -10,8 +10,8 @@ using MetalFX;
 using MetalPerformanceShaders;
 using ObjCRuntime;
 using Rasm.Imaging;
-using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Reconstruction;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
@@ -89,7 +89,7 @@ internal sealed class ScalerCache(IMTLDevice device) : IDisposable {
 
     private readonly IScopedCache<SpatialKey, LockedScaler<IMTLFXSpatialScaler>> _spatial =
         PipelineCache.Scoped<SpatialKey, LockedScaler<IMTLFXSpatialScaler>>(16);
-    private readonly ConditionalWeakTable<Imaging.Filtering.TemporalHistory, History> _histories = [];
+    private readonly ConditionalWeakTable<Imaging.Reconstruction.TemporalHistory, History> _histories = [];
 
     static ScalerCache() => _ = NativeLibrary.TryLoad(Constants.MetalFXLibrary, out _);
 
@@ -104,16 +104,16 @@ internal sealed class ScalerCache(IMTLDevice device) : IDisposable {
                 return PipelineCache.Refused(descriptor.Create(device), error: null, missing);
             }).Map(static made => new LockedScaler<IMTLFXSpatialScaler>(made)));
 
-    internal Fin<Lifetime<LockedScaler<IMTLFXTemporalScaler>>> Temporal(Imaging.Filtering.TemporalHistory history, TemporalKey key)
+    internal Fin<Lifetime<LockedScaler<IMTLFXTemporalScaler>>> Temporal(Imaging.Reconstruction.TemporalHistory history, TemporalKey key)
         => _histories.GetValue(history, static _ => new()).Open(key, CreatedTemporal);
 
-    internal Fin<Lifetime<LockedScaler<IMTLFXTemporalDenoisedScaler>>> TemporalDenoised(Imaging.Filtering.TemporalHistory history, TemporalDenoisedKey key)
+    internal Fin<Lifetime<LockedScaler<IMTLFXTemporalDenoisedScaler>>> TemporalDenoised(Imaging.Reconstruction.TemporalHistory history, TemporalDenoisedKey key)
         => _histories.GetValue(history, static _ => new()).Open(key, CreatedTemporalDenoised);
 
-    internal Fin<Lifetime<LockedScaler<IMTLFXFrameInterpolator>>> Interpolated(Imaging.Filtering.TemporalHistory history, InterpolationKey key)
+    internal Fin<Lifetime<LockedScaler<IMTLFXFrameInterpolator>>> Interpolated(Imaging.Reconstruction.TemporalHistory history, InterpolationKey key)
         => _histories.GetValue(history, static _ => new()).Open(key, CreatedInterpolator);
 
-    internal Fin<Lifetime<LockedScaler<AccumulatedFrames>>> Accumulated(Imaging.Filtering.TemporalHistory history, PixelExtent extent)
+    internal Fin<Lifetime<LockedScaler<AccumulatedFrames>>> Accumulated(Imaging.Reconstruction.TemporalHistory history, PixelExtent extent)
         => _histories.GetValue(history, static _ => new()).Open(extent, CreatedFrames);
 
     private Fin<AccumulatedFrames> CreatedFrames(PixelExtent extent) {

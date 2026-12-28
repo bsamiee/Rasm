@@ -1,6 +1,6 @@
 using MetalPerformanceShaders;
 using Rasm.Imaging;
-using Rasm.Imaging.Effects;
+using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;

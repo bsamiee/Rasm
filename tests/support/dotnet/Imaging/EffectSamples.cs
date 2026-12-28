@@ -1,8 +1,7 @@
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
-using Rasm.Imaging.Tone;
 using Xunit;
 
 namespace Rasm.Testing;

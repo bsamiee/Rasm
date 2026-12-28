@@ -10,8 +10,9 @@ using System.Text.Json.Nodes;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Masks;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
 
 namespace Rasm.Imaging.Effects;

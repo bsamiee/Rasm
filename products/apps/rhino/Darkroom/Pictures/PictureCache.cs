@@ -8,6 +8,7 @@ using Darkroom.Queue.Frames;
 using Darkroom.Styles;
 using Metal;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Textures;

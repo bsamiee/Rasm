@@ -9,7 +9,6 @@ using BitFaster.Caching.Lru;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
 using Rasm.Materials;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Documents;

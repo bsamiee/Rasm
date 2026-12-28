@@ -1,9 +1,9 @@
 using System.Runtime.InteropServices;
 using Metal;
 using Rasm.Imaging;
-using Rasm.Imaging.Effects.Atmosphere;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Skies;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;

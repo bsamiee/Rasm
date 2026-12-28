@@ -3,8 +3,8 @@ using System.Runtime.CompilerServices;
 using MathNet.Numerics.RootFinding;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Tone;
 
 namespace Rasm.Metal.Pipelines;
 

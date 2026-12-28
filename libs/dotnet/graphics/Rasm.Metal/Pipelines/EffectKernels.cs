@@ -1,9 +1,12 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.Imaging;
-using Rasm.Imaging.Effects;
+using Rasm.Imaging.Color.Views;
+using Rasm.Imaging.Depth;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Video;
 using Rasm.Metal.Pictures;
 using static Rasm.Metal.Pipelines.KernelPrograms;
 

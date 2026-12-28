@@ -1,6 +1,6 @@
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Tone;
 
 namespace Rasm.Imaging.Effects;
 

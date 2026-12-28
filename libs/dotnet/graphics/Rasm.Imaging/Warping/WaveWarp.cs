@@ -5,8 +5,8 @@ using System.Numerics.Tensors;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
 using UnitsNet;
 
 namespace Rasm.Imaging.Warping;

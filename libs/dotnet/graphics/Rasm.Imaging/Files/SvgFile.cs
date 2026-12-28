@@ -4,6 +4,7 @@ using CommunityToolkit.HighPerformance;
 using Rasm.Editing.Values;
 using Rasm.Geometry.Paths;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Vectors;
 using Rasm.Traversals;

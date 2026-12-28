@@ -6,7 +6,7 @@ using System.Xml;
 using System.Xml.Linq;
 using CommunityToolkit.HighPerformance;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Quantization;
+using Rasm.Imaging.Pixels;
 using TinyEXR;
 
 namespace Rasm.Imaging.Files;

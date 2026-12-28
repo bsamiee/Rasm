@@ -1,6 +1,8 @@
 using Darkroom.Filmstrips;
 using Rasm.Editing;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Filters;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Viewport.Cameras;

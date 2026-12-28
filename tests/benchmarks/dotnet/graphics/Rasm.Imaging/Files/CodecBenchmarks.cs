@@ -3,7 +3,6 @@ using Microsoft.IO;
 using Rasm.Benchmarking;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
 using Rasm.Testing;
 
 namespace Rasm.Imaging.Benchmarks.Files;

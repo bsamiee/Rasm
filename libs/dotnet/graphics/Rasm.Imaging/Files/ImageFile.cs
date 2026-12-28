@@ -4,7 +4,6 @@ using System.IO.Compression;
 using CommunityToolkit.HighPerformance;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Traversals;

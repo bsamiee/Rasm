@@ -11,7 +11,7 @@ using Darkroom.Queue.Runs;
 using NodaTime;
 using Rasm.Editing;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Quantization;
+using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;

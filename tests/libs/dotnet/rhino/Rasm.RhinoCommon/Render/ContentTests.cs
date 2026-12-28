@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Numerics;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
 using Rasm.Materials;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Documents;

@@ -3,12 +3,11 @@ using BenchmarkDotNet.Attributes;
 using Metal;
 using Rasm.Benchmarking;
 using Rasm.Imaging;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Effects;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Filters;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
-using Rasm.Imaging.Tone;
 using Rasm.Metal.Frames;
 using Rasm.Testing;
 

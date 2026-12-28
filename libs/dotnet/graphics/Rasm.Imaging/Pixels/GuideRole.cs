@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Patterns;
 
 namespace Rasm.Imaging.Pixels;
 

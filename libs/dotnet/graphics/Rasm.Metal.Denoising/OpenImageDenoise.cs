@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 using Metal;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Reconstruction;
 using Rasm.Metal.Reconstruction;
 
 namespace Rasm.Metal.Denoising;

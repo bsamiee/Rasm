@@ -4,8 +4,8 @@ using Metal;
 using Rasm.Benchmarking;
 using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
 using Rasm.Metal.Frames;
 
 namespace Rasm.Metal.Benchmarks.Passes;

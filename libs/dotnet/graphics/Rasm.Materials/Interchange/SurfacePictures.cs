@@ -2,7 +2,6 @@ using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
 using Rasm.Materials.Maps;
 
 namespace Rasm.Materials.Interchange;

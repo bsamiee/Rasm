@@ -3,13 +3,13 @@ using System.Drawing;
 using System.Numerics;
 using MathNet.Numerics.Integration;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Filtering;
-using Rasm.Imaging.Grade;
+using Rasm.Imaging.Color.Views;
+using Rasm.Imaging.Filters;
+using Rasm.Imaging.Masks;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
-using Rasm.Imaging.Quantization;
-using Rasm.Imaging.Tone;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects;

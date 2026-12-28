@@ -3,10 +3,11 @@ using BenchmarkDotNet.Attributes;
 using Metal;
 using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Grade;
+using Rasm.Imaging.Color.Grading;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Tone;
 
 namespace Rasm.Metal.Benchmarks;
 

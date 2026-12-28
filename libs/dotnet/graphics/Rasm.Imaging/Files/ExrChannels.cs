@@ -1,5 +1,4 @@
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
 using TinyEXR;
 
 namespace Rasm.Imaging.Files;

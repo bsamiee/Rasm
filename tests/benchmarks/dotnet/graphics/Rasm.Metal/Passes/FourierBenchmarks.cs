@@ -3,7 +3,7 @@ using BenchmarkDotNet.Attributes;
 using Metal;
 using Rasm.Benchmarking;
 using Rasm.Imaging;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Frames;
 

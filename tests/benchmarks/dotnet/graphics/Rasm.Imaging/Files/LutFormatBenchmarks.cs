@@ -6,7 +6,7 @@ using Microsoft.IO;
 using Rasm.Benchmarking;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
-using Rasm.Imaging.Quantization;
+using Rasm.Imaging.Pixels;
 using TinyEXR;
 
 namespace Rasm.Imaging.Benchmarks.Files;

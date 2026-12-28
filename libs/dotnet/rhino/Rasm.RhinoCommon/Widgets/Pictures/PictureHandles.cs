@@ -1,8 +1,8 @@
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Widgets.Details;

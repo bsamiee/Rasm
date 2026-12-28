@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging;

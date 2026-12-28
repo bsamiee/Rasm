@@ -2,9 +2,8 @@ using System.ComponentModel;
 using Metal;
 using MetalFX;
 using Rasm.Imaging;
-using Rasm.Imaging.Effects;
-using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Reconstruction;
 using Rasm.Metal.Textures;
 
 namespace Rasm.Metal.Reconstruction;
