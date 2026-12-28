@@ -1,6 +1,7 @@
 internal import ConcurrencyExtras
 public import CoreGraphics
 public import Foundation
+public import Imaging
 public import Interface
 @unsafe @preconcurrency internal import Metal
 internal import QuartzCore

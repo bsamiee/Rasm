@@ -1,5 +1,6 @@
 internal import Effects
 internal import Foundation
+internal import Imaging
 internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering

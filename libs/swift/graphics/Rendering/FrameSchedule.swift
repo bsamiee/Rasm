@@ -1,17 +1,19 @@
 internal import Concurrency
 internal import DequeModule
-internal import Dispatch
-internal import Foundation
+package import Dispatch
+package import Foundation
 internal import Synchronization
-internal import Tagged
+package import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-final class FrameSchedule: Sendable {
-    struct Feedback: Sendable {
+package final class FrameSchedule: Sendable {
+    package struct Feedback: Sendable {
         let start: TimeInterval
         let end: TimeInterval
         let error: NSError?
+
+        package init(start: TimeInterval, end: TimeInterval, error: NSError?) { (self.start, self.end, self.error) = (start, end, error) }
     }
 
     struct Fault: Sendable {
@@ -113,7 +115,7 @@ final class FrameSchedule: Sendable {
     private let access: GPUAccess
     private let state: Mutex<State>
 
-    init(depth: Int, limit: Duration, access: GPUAccess) {
+    package init(depth: Int, limit: Duration, access: GPUAccess) {
         self.access = access
         state = Mutex(State(free: Deque(0..<depth), deadline: QueueDeadline(limit: limit)))
     }
@@ -132,7 +134,7 @@ final class FrameSchedule: Sendable {
         }
     }
 
-    func acquire() async throws(RenderingError) -> Int {
+    package func acquire() async throws(RenderingError) -> Int {
         try RenderingError.checkCancellation()
         try access.check()
         let waiter = Deferred<Int, RenderingError>()
@@ -160,7 +162,7 @@ final class FrameSchedule: Sendable {
         }
     }
 
-    func release(_ slot: Int) {
+    package func release(_ slot: Int) {
         let waiter = state.withLock { held in
             let waiter = held.waiting.popFirst()
             held.free.append(contentsOf: waiter == nil ? [slot] : [])
@@ -174,7 +176,7 @@ final class FrameSchedule: Sendable {
 
     // --- [FRAMES]
 
-    func begin(
+    package func begin(
         on slot: Int, answer: @escaping @Sendable (GPUCommitMetrics.ID, Result<Feedback, RenderingError>) -> Void, signal: @escaping @Sendable () -> Void = {},
         retire: @escaping @Sendable () -> Void = {}
     ) throws(RenderingError) -> GPUCommitMetrics.ID {
@@ -201,7 +203,7 @@ final class FrameSchedule: Sendable {
         }
     }
 
-    func complete(_ id: GPUCommitMetrics.ID, with feedback: Feedback) {
+    package func complete(_ id: GPUCommitMetrics.ID, with feedback: Feedback) {
         let fault = feedback.error.map { Fault(first: id, failure: .submissionFailed(id, $0), reason: GPUFault($0)) }
         let now = access.scheduler.elapsed()
         let (refused, retired) = state.withLock { held in
@@ -263,7 +265,7 @@ final class FrameSchedule: Sendable {
 
     // --- [BLOCKING_WORK]
 
-    func run<Value: Sendable>(on queue: DispatchQueue, _ work: @escaping @Sendable () throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
+    package func run<Value: Sendable>(on queue: DispatchQueue, _ work: @escaping @Sendable () throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
         try await settled()
         _ = try clearFault()
         let slot = try await acquire()
@@ -288,7 +290,7 @@ final class FrameSchedule: Sendable {
 
     // --- [RECOVERY]
 
-    func settled() async throws(RenderingError) {
+    package func settled() async throws(RenderingError) {
         switch fault?.isRecoverable {
         case true?: try await drained()
         case false?, nil: ()
@@ -313,7 +315,7 @@ final class FrameSchedule: Sendable {
 
     private func returnsMemory(since ended: GPUCommitMetrics.ID) -> Bool { state.withLock { held in !held.isIdle || held.completed != ended } }
 
-    func clearFault() throws(RenderingError) -> Bool {
+    package func clearFault() throws(RenderingError) -> Bool {
         try access.check()
         return try state.withLock { held throws(RenderingError) in
             switch held.fault {

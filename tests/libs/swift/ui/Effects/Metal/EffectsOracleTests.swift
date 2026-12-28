@@ -3,6 +3,7 @@ internal import CustomDump
 internal import EffectsLayout
 internal import Fixtures
 internal import Foundation
+internal import Imaging
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import SwiftUI

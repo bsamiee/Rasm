@@ -317,7 +317,7 @@ Suites, fixtures, and runs:
 - Use the `gpu` argument in the child. The parent's task-local `GPU.current` stays in the parent
 - Use `Watchdog(limit:).run { … }` inside the child for blocking work. On expiry it records an issue and terminates the process
 - Tables of refused arguments come from the accepted range (`(0.0...1).valuesOutside`), which holds its neighbors, extremes, infinities and NaN
-- Default cases pass Rendering a `CIContext` with `.useSoftwareRenderer`, as its own contexts take the system device
+- Default cases pass Imaging a `CIContext` with `.useSoftwareRenderer`, as its own contexts take the system device
 - Test plan `Rasm-Package` holds one configuration, as each configuration reruns every test
 - Sanitizers run as `test` configurations `asan` (Address and Undefined Behavior) and `tsan` via `xcodebuild` switches, allowing 600 seconds per test
 - Nx stages each result in `$CACHE_DIR/xcode/Results` and moves it to `.artifacts/swift/<project>/results/<scheme>-<plan>[-<configuration>].xcresult`

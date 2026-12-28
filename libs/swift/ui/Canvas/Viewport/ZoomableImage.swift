@@ -1,8 +1,9 @@
 internal import AVFoundation
 public import CoreGraphics
 internal import Desktop
+public import Imaging
 internal import Interface
-public import Rendering
+internal import Rendering
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------

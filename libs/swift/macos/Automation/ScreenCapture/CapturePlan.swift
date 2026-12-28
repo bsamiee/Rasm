@@ -5,6 +5,7 @@ internal import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
 internal import Desktop
 internal import Encoding
+internal import Imaging
 @unsafe @preconcurrency internal import Metal
 internal import Processes
 internal import Rendering
