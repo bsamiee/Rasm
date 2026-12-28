@@ -11,8 +11,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.rasters.camera.panoramas import PanoramaView
-from rasm.rasters.frames import Homography, Quad
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import bounded_cache, Resource
@@ -29,13 +27,15 @@ from rasm.editors.drawing.overlays import HandlerTrigger, Overlay
 from rasm.editors.image_editor.viewers import image_editors, image_rect, image_shown, RENDER_SHOWN, shown_image
 from rasm.editors.theme import Metrics
 from rasm.image_data.color.management import image_editor_view
+from rasm.rasters.camera.panoramas import PanoramaView
 from rasm.rasters.color.calibration import Colors, converted_colors
 from rasm.rasters.color.charts import ChartPlacement, PublishedChart
 from rasm.rasters.color.viewing import DisplayView
+from rasm.rasters.frames import Homography, Quad
 from rasm.records.faults import combined, Fault, Outcome
 from rasm.render.previews.queue import PreviewQueue
 from rasm.render.previews.revisions import REVISIONS
-from rasm.review.history import RenderHistory
+from rasm.review.history import HISTORY
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -131,15 +131,13 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Chart attachment, patch cache, and recorded render sources."""
-        return self.charts, PATCHES, PreviewQueue(), RenderHistory()
+        return self.charts, PATCHES, PreviewQueue(), HISTORY
 
     def declarations(self, addon: Addon) -> Declarations:
         """Returns chart views and the cached patch overlay."""
         return (
             self.views,
-            Overlay(
-                area=image_editors(self.imaged), read=partial(self.patches, addon), draw=draw_patches, triggers=(RenderHistory.signal[addon], HandlerTrigger(ids=(bpy.types.Scene, bpy.types.Image)))
-            ),
+            Overlay(area=image_editors(self.imaged), read=partial(self.patches, addon), draw=draw_patches, triggers=(HISTORY[addon].changed, HandlerTrigger(ids=(bpy.types.Scene, bpy.types.Image)))),
         )
 
     def patches(self, addon: Addon, _metrics: Metrics, /) -> Outcome[Option[tuple[Geometry, Geometry]]]:
@@ -158,7 +156,7 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
                 return placement.means(pixels).map(lambda samples: samples.starmap(make).map(lambda layers: cache.setdefault(key, layers)))
 
             target = placement.chart.values(config).bind(lambda colors: view.form(config, numpy.asarray(colors, dtype=numpy.float32)))
-            plate = RenderHistory.image(addon, shown, config).bind(lambda file: view.form(config, file.rgba(), file.colorspace))
+            plate = HISTORY[addon].image(shown, config).bind(lambda file: view.form(config, file.rgba(), file.colorspace))
             return combined(target, plate).bind(sampled)
 
         def layered(charted: tuple[bpy.types.Image, PlacedChart, Attached[ChartImage], bpy.types.Image]) -> Outcome[Option[tuple[Geometry, Geometry]]]:

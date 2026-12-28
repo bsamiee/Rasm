@@ -1,24 +1,22 @@
 """Keep the renders Blender starts itself, and tell which stored one a render slot still holds."""
 
 import bpy
-import PyOpenColorIO
+from expression import Some
 
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.scenes import emission_plane
 from rasm.datablocks.rna.writes import written
 from rasm.editors.interface.preferences import PreferencesPage
-from rasm.render.capture.frames import picture_hash
 from rasm.render.capture.slots import holds_picture, slots_of
-from rasm.review.history import RenderHistory
+from rasm.review.history import HISTORY
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_history_keeps_each_render_blender_started(registered: Registered, camera_scene: bpy.types.Scene, ocio_config: PyOpenColorIO.Config) -> None:
+def test_history_keeps_each_render_blender_started(registered: Registered, camera_scene: bpy.types.Scene) -> None:
     """Store two native renders finished moments apart, and match each slot to its own."""
-    history = RenderHistory()
-    active = registered((PreferencesPage(), history))
+    history = HISTORY[registered((PreferencesPage(), HISTORY))]
     scene = camera_scene
     camera = scene.camera
     assert camera is not None
@@ -36,7 +34,9 @@ def test_history_keeps_each_render_blender_started(registered: Registered, camer
         material.diffuse_color = (shade, shade, shade, 1.0)
         assert bpy.ops.render.render() == {"FINISHED"}
 
-    later, earlier = settled(history.held(active)).history.past
-    pictures = tuple(settled(picture_hash(settled(history.completed(active, entry.value, ocio_config)).file)) for entry in (later, earlier))
+    later, earlier = history.stored.renders
+    assert history.stored.before(later) == Some(earlier)
+    assert history.stored.latest(history.origin(scene)) == (later,)
+    pictures = later.picture, earlier.picture
     last, previous = (slot for slot in slots_of(scene) if not slot.is_animation)
     assert [[settled(holds_picture(scene, slot, picture)) for picture in pictures] for slot in (last, previous)] == [[True, False], [False, True]]

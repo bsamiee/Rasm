@@ -44,7 +44,7 @@ from rasm.rasters.frames import Quad, StMap
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash
 from rasm.review.calibration.patches import ChartImage, Charting, Need, PlacedChart
-from rasm.review.history import RenderHistory
+from rasm.review.history import HISTORY
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -158,7 +158,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             return combined(means.map(lambda measured: measured[1]), image_aspect(call.context).bind(record.placement.findings)).bind(saved)
 
-        return self.located(call.addon, call.context).bind(lambda found: RenderHistory.image(call.addon, found[0], config, raw=True).bind(lambda file: kept(*found, file)))
+        return self.located(call.addon, call.context).bind(lambda found: HISTORY[call.addon].image(found[0], config, raw=True).bind(lambda file: kept(*found, file)))
 
     @staticmethod
     def clear_samples(_call: Call, _image: bpy.types.Image, record: PlacedChart) -> Outcome[PlacedChart]:
@@ -237,7 +237,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             image, record, _ = found
             placement = record.placement
             view = Some(placement) if placement.panorama is not None else placement.framed(call.properties.share)
-            return view.to_result_with(partial(Fault.of, Need.PLACED, image.name)).bind(lambda aligned: RenderHistory.image(call.addon, image, config, raw=True).bind(partial(baked, *found, aligned)))
+            return view.to_result_with(partial(Fault.of, Need.PLACED, image.name)).bind(lambda aligned: HISTORY[call.addon].image(image, config, raw=True).bind(partial(baked, *found, aligned)))
 
         return self.located(call.addon, call.context).bind(framed_chart)
 

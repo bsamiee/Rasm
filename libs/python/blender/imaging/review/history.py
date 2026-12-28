@@ -1,173 +1,143 @@
-"""Render history store: canonical EXR retention without re-hashing or config copying, preview tiling, and change signaling."""
+"""Render history: stores each render as it finishes, and finds it again from the image or render slot that shows it."""
 
-from collections.abc import Callable, Mapping
-from contextlib import ExitStack, nullcontext
+from collections.abc import Generator
+from contextlib import contextmanager, ExitStack
+from dataclasses import dataclass, field
 import datetime
 from functools import partial
 from pathlib import Path
-from typing import ClassVar, Final
+from typing import ClassVar, Final, Self
+from uuid import uuid4
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
-from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.lifecycle.resources import Resource
-from rasm.addons.registration.declarations import Declaration, Declarations
-from rasm.datablocks.evaluation.depsgraph import SceneFrame
-from rasm.datablocks.ids.blocks import remove_ids
+from rasm.datablocks.ids.blocks import remove_ids, rename_id
 from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.drawing.overlays import RedrawSignal
-from rasm.editors.image_editor.viewers import shown_image
+from rasm.editors.image_editor.viewers import reveal_render, shown_image
 from rasm.editors.previews import PreviewKey, PREVIEWS
+from rasm.editors.screens.areas import EditorArea
+from rasm.editors.screens.arrangements import EditorState
 from rasm.image_data.color.management import display_view
-from rasm.image_data.images import read_image
+from rasm.image_data.images import load_image, read_image
+from rasm.image_data.settings import ImageSettings
 from rasm.rasters.color.viewing import converted_image, DisplayView
-from rasm.rasters.files.buffers import fitted, rgba
-from rasm.rasters.files.images import ImageFile
+from rasm.rasters.files.buffers import Depth, rgba
+from rasm.rasters.files.formats import Storage
+from rasm.rasters.files.images import ImageFile, read_file
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.records.fields import Identifier
-from rasm.records.files import atomic_write, copy_files, RecordFile, remove_file
 from rasm.records.hashes import content_hash, ContentHash
-from rasm.records.history import Dated, History, Retention
-from rasm.records.transactions import commit, remove_on_exit
-from rasm.render.capture.frames import combined_part, CompletedRender, Consume, picture_hash, RenderSource, stable_metadata_key
-from rasm.render.capture.results import ResultRead
-from rasm.render.capture.slots import holds_picture, shown_slot
+from rasm.render.capture.frames import CompletedRender, Consume, picture_hash
+from rasm.render.capture.results import RENDER_ORIGINS, ResultRead
+from rasm.render.capture.slots import held_renders, holds_picture, RENDER_SLOTS, shown_render, shown_slot
 from rasm.render.execution.slots import RENDER_HISTORY
 from rasm.render.previews.pending import PreviewJob, PreviewPriority
 from rasm.render.previews.queue import PreviewFeed, PreviewQueue
+from rasm.review.stored_renders import RenderFiles, RenderOrigin, StoredRender, StoredRenders
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Renders(msgspec.Struct, frozen=True, kw_only=True):
-    """Stored render hashes newest first under retention, with the note written on each, keyed by its file stem."""
+@dataclass(eq=False, slots=True, kw_only=True)
+class RenderHistory:
+    """Finished renders of one add-on, read as `HISTORY[addon]`.
 
-    history: History[ContentHash] = History()
-    notes: Mapping[str, str] = msgspec.field(default_factory=dict)
-    origins: Mapping[str, tuple[str, RenderSource | None]] = msgspec.field(default_factory=dict)
-    samples: Mapping[str, SceneFrame] = msgspec.field(default_factory=dict)
+    `stored` holds them on disk, and `changed` fires when one is stored, noted or removed, in this Blender or another.
+    """
 
-    @property
-    def names(self) -> Mapping[ContentHash, str]:
-        """Stored render notes or newest-first `#n` labels."""
-        return {entry.value: self.notes.get(entry.value.hex()) or f"#{index}" for index, entry in enumerate(self.history.past, 1)}
+    images: ClassVar[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="stored_render", persistence=Persistence.USED)
 
-    def before(self, picked: str) -> Option[ContentHash]:
-        """Returns the stored render a pick names by its key, else the one stored before the newest, else the newest: the frame a compare draws as before."""
-        return (
-            option
-            .of_optional(next((entry for entry in self.history.past if entry.value.hex() == picked), None))
-            .or_else_with(lambda: self.history.at(2).or_else_with(lambda: self.history.at(1)))
-            .map(lambda entry: entry.value)
+    addon: Addon
+    stored: StoredRenders
+    changed: RedrawSignal = field(default_factory=RedrawSignal, init=False)
+    _session: str = field(default_factory=lambda: uuid4().hex, init=False)
+    _opened: dict[ContentHash, tuple[str, StoredRender, CompletedRender]] = field(default_factory=dict, init=False)
+    _keys: dict[int, ContentHash] = field(default_factory=dict, init=False)
+    _items: dict[ContentHash, int] = field(default_factory=dict, init=False)
+
+    # --- [READS]
+
+    def item(self, key: ContentHash, /) -> int:
+        """Returns the number of a render in every enum of this session, from 1."""
+        return self._items.setdefault(key, len(self._items) + 1)
+
+    def origin(self, scene: bpy.types.Scene, /) -> RenderOrigin:
+        """Returns what a render finishing now would state, which also names the scene to `StoredRenders.latest`."""
+        camera = scene.camera
+        return RenderOrigin(
+            moment=datetime.datetime.now(datetime.UTC),
+            session=self._named(scene.session_uid),
+            blend_file=bpy.data.filepath,
+            scene_name=scene.name,
+            camera_name="" if camera is None else camera.name,
+            engine=scene.render.engine,
         )
 
+    def completed(self, render: StoredRender, config: PyOpenColorIO.Config, /) -> Outcome[CompletedRender]:
+        """Opens the frame of a stored render under the color definitions of a config, reading its headers alone."""
+        current, files = config.getCacheID(config.getCurrentContext()), self.stored.files(render.key)
 
-RENDERS_DECODER: Final = msgspec.json.Decoder(Renders)
-SERVED: Final = Resource[dict[Path, Renders]](made=lambda _addon: nullcontext({}))
-COMPLETED: Final = Resource[dict[Path, tuple[str, CompletedRender]]](made=lambda _addon: nullcontext({}), renewed=lambda _held: {})
-SLOTS: Final = Resource[dict[tuple[int, int], object]](made=lambda _addon: nullcontext({}), renewed=lambda _held: {})
-
-
-class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
-    """Finished renders stored under retention from canonical single-EXR captures without re-hashing, each tiled for the preview collection."""
-
-    key: ClassVar[Identifier] = "history"
-    stored: ClassVar[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="stored_render", persistence=Persistence.USED)
-    signal: ClassVar[Resource[RedrawSignal]] = Resource[RedrawSignal](made=lambda _addon: nullcontext(RedrawSignal()))
-
-    # --- [STORAGE]
-
-    @staticmethod
-    def folder(addon: Addon) -> Path:
-        """Returns the history folder under the extension user folder."""
-        return addon.folder / RenderHistory.key
-
-    @staticmethod
-    def record(addon: Addon) -> RecordFile[Renders]:
-        """Returns the history file."""
-        return RecordFile(path=RenderHistory.folder(addon) / f"{RenderHistory.key}.json", decoder=RENDERS_DECODER)
-
-    @staticmethod
-    def frame(addon: Addon, key: ContentHash) -> Path:
-        """Returns a stored render's frame path."""
-        return RenderHistory.folder(addon) / f"{key.hex()}.exr"
-
-    @staticmethod
-    def snapshot(addon: Addon, key: ContentHash) -> RecordFile[Snapshot]:
-        """Returns a stored render's settings snapshot file."""
-        return RecordFile(path=RenderHistory.folder(addon) / f"{key.hex()}.json", decoder=msgspec.json.Decoder(Snapshot))
-
-    @staticmethod
-    def completed(addon: Addon, key: ContentHash, config: PyOpenColorIO.Config) -> Outcome[CompletedRender]:
-        """Returns an explicitly selected immutable history file under the current ordinary-file color definitions."""
-        path, cache, current = RenderHistory.frame(addon, key), COMPLETED[addon], config.getCacheID(config.getCurrentContext())
-        stem = key.hex()
-
-        def kept(renders: Renders, file: Multilayer) -> CompletedRender:
-            space, raw = renders.origins.get(stem, (None, None))
-            frame = CompletedRender.stored(file, config, space=option.of_optional(space), raw=option.of_optional(raw), sample=renders.samples.get(stem))
-            cache[path] = current, frame
+        def opened(file: Multilayer) -> CompletedRender:
+            frame = msgspec.structs.replace(
+                CompletedRender.stored(file, config, space=Some(render.space), raw=option.of_optional(render.raw), sample=render.sample),
+                picture=render.picture,
+                blend_file=render.origin.blend_file,
+                scene_name=render.origin.scene_name,
+                camera_name=render.origin.camera_name,
+                engine=render.origin.engine,
+                codes=Ok(files.codes.to_optional()),
+            )
+            self._opened[render.key] = current, render, frame
             return frame
 
-        match cache.get(path):
-            case (version, frame) if version == current:
+        match self._opened.get(render.key):
+            case (version, held, frame) if (version, held) == (current, render):
                 return Ok(frame)
             case _:
-                return RenderHistory.held(addon).bind(lambda renders: Multilayer.read(path).map(partial(kept, renders)))
+                return Multilayer.read(files.frame).map(opened)
 
-    @staticmethod
-    def opened(addon: Addon, image: bpy.types.Image, config: PyOpenColorIO.Config) -> Outcome[Option[CompletedRender]]:
-        """Returns an owned history image's immutable frame, absent for ordinary images."""
-        return RenderHistory.stored.tag(addon.manifest.id, image).bind(lambda mark: mark.content).map(lambda key: RenderHistory.completed(addon, key, config).map(Some)).default_value(Ok(NOTHING))
+    def opened(self, image: bpy.types.Image, config: PyOpenColorIO.Config, /) -> Outcome[Option[CompletedRender]]:
+        """Returns the frame of an image opened from the history, Nothing for any other image."""
+        return self._tagged(image).bind(self.stored.get).map(lambda render: self.completed(render, config).map(Some)).default_value(Ok(NOTHING))
 
-    @staticmethod
-    def shown(addon: Addon, context: bpy.types.Context) -> Option[ContentHash]:
-        """Returns the stored render the editor shows, opened from the history or produced by the render slot on display."""
+    def shown(self, context: bpy.types.Context, /) -> Option[StoredRender]:
+        """Returns the stored render an Image Editor shows, opened from the history or still in a render slot."""
 
-        def produced(image: bpy.types.Image) -> Option[ContentHash]:
-            slot = context_member(context, bpy.types.SpaceImageEditor).to_option().bind(lambda space: shown_slot(context.scene, space))
-            held = slot.bind(lambda pair: option.of_optional(SLOTS[addon].get((image.session_uid, pair[1].as_pointer()))))
-            return held.bind(lambda key: option.of_optional(key if isinstance(key, bytes) else None))
+        def produced() -> Option[ContentHash]:
+            space = context_member(context, bpy.types.SpaceImageEditor).to_option()
+            return space.bind(lambda editor: option.of_optional(shown_render(self.addon, context.scene, editor))).bind(lambda number: option.of_optional(self._keys.get(number)))
 
-        return shown_image(context.space_data).bind(lambda image: RenderHistory.stored.tag(addon.manifest.id, image).bind(lambda mark: mark.content).or_else_with(lambda: produced(image)))
+        return shown_image(context.space_data).bind(self._tagged).or_else_with(produced).bind(self.stored.get)
 
-    @staticmethod
-    def displayed(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:
+    def displayed(self, context: bpy.types.Context, /) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:
         """Returns the editor's image and its stored render for drawing over it. Commands writing or measuring the picture read `selected`."""
         missing = partial(Fault.of, Reason.ABSENT, context.space_data, member="stored render")
-        frame = RenderHistory.shown(addon, context).to_result_with(missing).bind(lambda key: RenderHistory.completed(addon, key, PyOpenColorIO.GetCurrentConfig()))
+        frame = self.shown(context).to_result_with(missing).bind(lambda render: self.completed(render, PyOpenColorIO.GetCurrentConfig()))
         return combined(shown_image(context.space_data).to_result_with(missing), frame).outcome
 
-    @staticmethod
-    def selected(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:
-        """Returns the editor's image and its stored render, refusing a render slot a viewport render has written over."""
+    def selected(self, context: bpy.types.Context, /) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:
+        """Returns the editor's image and its stored render, refusing a render slot that holds another picture by now."""
 
-        def confirmed(image: bpy.types.Image, frame: CompletedRender) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:
+        def confirmed(render: StoredRender) -> Outcome[bool]:
             slot = context_member(context, bpy.types.SpaceImageEditor).to_option().bind(lambda space: shown_slot(context.scene, space))
-            same = slot.map(lambda pair: picture_hash(frame.file, frame.finished).bind(partial(holds_picture, *pair))).default_value(Ok(True))
-            return same.filter_with(bool, lambda _: Fault.of(Reason.UNMET, image, member="the picture its stored render holds, as a later render replaced it")).map(lambda _: (image, frame))
+            return slot.map(lambda pair: holds_picture(*pair, render.picture)).default_value(Ok(value=True))
 
-        return RenderHistory.displayed(addon, context).bind(lambda pair: confirmed(*pair))
+        missing = partial(Fault.of, Reason.ABSENT, context.space_data, member="stored render")
+        same = self.shown(context).to_result_with(missing).bind(confirmed)
+        return same.filter_with(bool, lambda _: Fault.of(Reason.UNMET, context.space_data, member="the picture its stored render holds")).bind(lambda _: self.displayed(context))
 
-    @staticmethod
-    def working(frame: CompletedRender, /, *, raw: bool = False, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
-        """Reads saved pixels in current scene-linear space using their captured encoding."""
-        return combined((frame.source if raw else frame.read)(view=view), frame.source_encoding if raw else frame.encoding).bind(
-            lambda pixels, encoding: converted_image(frame.config, PyOpenColorIO.ROLE_SCENE_LINEAR, pixels, source=encoding)
-        )
-
-    @staticmethod
-    def image(addon: Addon, image: bpy.types.Image, config: PyOpenColorIO.Config, /, *, raw: bool = False) -> Outcome[ImageFile]:
-        """Reads scene-linear pixels from either an opened history entry or a regular image."""
+    def image(self, image: bpy.types.Image, config: PyOpenColorIO.Config, /, *, raw: bool = False) -> Outcome[ImageFile]:
+        """Reads scene-linear pixels of an image opened from the history or any other, `raw` for a render before its effects."""
 
         def ordinary() -> Outcome[ImageFile]:
             match image.type, raw:
@@ -176,196 +146,143 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
                 case _:
                     return read_image(image, config)
 
-        return (
-            RenderHistory
-            .opened(addon, image, config)
-            .bind(lambda held: held.map(lambda frame: RenderHistory.working(frame, raw=raw)).default_with(ordinary))
-            .map(lambda file: msgspec.structs.replace(file, pixels=rgba(file.pixels)) if raw else file)
+        pixels = self.opened(image, config).bind(lambda held: held.map(lambda frame: scene_linear(frame, raw=raw)).default_with(ordinary))
+        return pixels.map(lambda file: msgspec.structs.replace(file, pixels=rgba(file.pixels)) if raw else file)
+
+    def show(self, context: bpy.types.Context, render: StoredRender, /) -> Outcome[bpy.types.Image]:
+        """Opens a stored render in the current Image Editor, or in the one showing renders from any other editor."""
+        space = option.of_optional(PyOpenColorIO.GetCurrentConfig().getColorSpace(render.space)).filter(lambda color: not color.isData())
+        settings = ImageSettings(colorspace=render.space, use_view_as_render=space.filter(lambda color: color.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_SCENE).is_some())
+        opened = self.images.acquire(
+            self.addon.manifest.id,
+            lambda: load_image(self.stored.files(render.key).frame, settings, check_existing=False),
+            filled=lambda image: rename_id(image, render.title).map(lambda _: image),
+            content=Some(render.key),
         )
 
-    @staticmethod
-    def output(addon: Addon, key: ContentHash, config: PyOpenColorIO.Config, layer: Option[str] = NOTHING, *, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
-        """Reads final pixels or an explicitly selected view layer in its native encoding, also supporting entries without stored metadata."""
+        def shown(image: bpy.types.Image) -> Outcome[bpy.types.Image]:
+            editor = context_member(context, bpy.types.SpaceImageEditor).bind(lambda _: EditorArea.current(context)).or_else_with(lambda _: reveal_render(context))
+            return combined(EditorState.of(bpy.types.SpaceImageEditor, {("image",): IdName.of(image)}), editor).bind(EditorState.applied).map(lambda _: image)
 
-        def loaded(frame: CompletedRender) -> Outcome[ImageFile]:
-            match layer, frame.raw, frame.space:
-                case Some(), Some(), _:
-                    return frame.source(layer=layer, view=view)
-                case _, _, Some() if layer.is_none():
-                    return frame.read(view=view)
-                case _:
-                    return combined_part(frame.file, config, layer=layer, view=view)
+        return opened.bind(shown)
 
-        return RenderHistory.completed(addon, key, config).bind(loaded)
+    def _tagged(self, image: bpy.types.Image, /) -> Option[ContentHash]:
+        return self.images.tag(self.addon.manifest.id, image).bind(lambda mark: mark.content)
 
-    @staticmethod
-    def source(addon: Addon, key: ContentHash, config: PyOpenColorIO.Config, *, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
-        """Returns the captured raw source in its native encoding."""
-        return RenderHistory.completed(addon, key, config).bind(lambda frame: frame.source(view=view))
+    def _named(self, scene: int, /) -> str:
+        return f"{self._session}-{scene}"
 
-    @staticmethod
-    def served(addon: Addon, renders: Renders) -> Renders:
-        """Holds renders as the history file's read, returning them."""
-        SERVED[addon][RenderHistory.record(addon).path] = renders
-        return renders
+    # --- [STORING]
 
-    @staticmethod
-    def held(addon: Addon) -> Outcome[Renders]:
-        """Returns the served renders, read from the history file on first use and empty without one."""
-        record = RenderHistory.record(addon)
-        return option.of_optional(SERVED[addon].get(record.path)).map(Ok).default_with(lambda: record.found().map(lambda found: RenderHistory.served(addon, found.default_with(Renders))))
+    def store(self, completed: CompletedRender, settings: Snapshot, moment: datetime.datetime, /) -> Outcome[Option[StoredRender]]:
+        """Stores a finished render with the settings of its scene, Nothing while the preferences turn the history off."""
+        file = completed.file
 
-    def kept(self, addon: Addon, before: Renders, after: Renders, staged: Callable[[ExitStack], Outcome[None]] = lambda _scope: Ok(None)) -> Outcome[None]:
-        """Commits and publishes retained renders, then releases dropped files, tiles, and images while accumulating independent failures."""
-        live = {entry.value.hex() for entry in after.history.past}
-        current = msgspec.structs.replace(
-            after,
-            notes={stem: note for stem, note in after.notes.items() if stem in live},
-            origins={stem: origin for stem, origin in after.origins.items() if stem in live},
-            samples={stem: sample for stem, sample in after.samples.items() if stem in live},
-        )
+        def filled(files: RenderFiles) -> Outcome[object]:
+            codes = completed.codes.bind(lambda path: Ok(None) if path is None else files.keep_codes(path).map(lambda _: None))
+            self.addon.log.faults(combined(_write_picture(completed, files.picture), codes).outcome)
+            return files.keep_frame(file.path).bind(lambda _: files.settings.write(settings))
 
-        def erased(key: ContentHash) -> Outcome[None]:
-            COMPLETED[addon].pop(self.frame(addon, key), None)
-            slots = SLOTS[addon]
-            slots.update({slot: object() for slot, held in slots.items() if held == key})
-            return combined(
-                accumulated(map(remove_file, (self.frame(addon, key), self.snapshot(addon, key).path))),
-                PREVIEWS[addon].dropped(key.hex()),
-                remove_ids(tuple(self.stored.find(addon.manifest.id, content=Some(key)).to_list())),
-            ).map(lambda *_: None)
-
-        def published(_: Path) -> Outcome[None]:
-            cache = COMPLETED[addon]
-            self.served(addon, current)
-            stale = (
-                self.frame(addon, entry.value)
-                for entry in current.history.past
-                for stem in (entry.value.hex(),)
-                if (before.origins.get(stem), before.samples.get(stem)) != (current.origins.get(stem), current.samples.get(stem))
+        def stored(picture: ContentHash, space: str, capacity: int) -> Outcome[Option[StoredRender]]:
+            origin = RenderOrigin(
+                moment=moment,
+                session=completed.scene.map(lambda scene: self._named(scene.uid)).default_value(""),
+                blend_file=completed.blend_file,
+                scene_name=completed.scene_name,
+                camera_name=completed.camera_name,
+                engine=completed.engine,
             )
-            for path in stale:
-                cache.pop(path, None)
-            return combined(self.signal[addon].fired(), accumulated(erased(entry.value) for entry in before.history.past if entry.value.hex() not in live)).map(lambda *_: None)
+            raw, spec = completed.raw.to_optional(), next(iter(file.parts.values()))
+            made = origin.blend_file or origin.session, origin.scene_name, origin.camera_name, tuple(layer.name for layer in file.layers)
+            key = content_hash(StoredRender, made, settings, space, raw, *option.of_optional(completed.sample).to_list(), picture)
+            render = StoredRender(key=key, picture=picture, space=space, raw=raw, sample=completed.sample, size=(spec.full_width, spec.full_height), origin=origin)
 
-        with ExitStack() as rollback:
-            written = commit(staged(rollback).bind(lambda _: self.record(addon).write(current)), rollback)
-        return written.bind(published)
+            def linked(held: StoredRender) -> StoredRender:
+                numbers = held_renders(self.addon)
+                self._keys = {number: known for number, known in self._keys.items() if number in numbers} | ({} if completed.number is None else {completed.number: held.key})
+                self.addon.log.faults(self.stored.trim(capacity, origin))
+                return held
 
-    # --- [RECORDING]
+            return self.stored.add(render, filled).map(linked).map(Some)
 
-    def tiled(self, addon: Addon, key: ContentHash, view: DisplayView, config: PyOpenColorIO.Config) -> PreviewJob:
-        """Constructs a tile request from a stored frame through the cached OCIO viewing processor."""
-        shown = PreviewKey.read(content_hash(RenderHistory, key, view.content_key, config.getCacheID(config.getCurrentContext())))
-        return PreviewJob(
-            place=(RenderHistory, key),
-            key=shown,
-            rank=PreviewPriority.SHOWN,
-            run=lambda: (
-                self
-                .output(addon, key, config)
-                .bind(lambda file: view.form(config, file.pixels, file.colorspace))
-                .bind(lambda found: fitted(found, (shown.side, shown.side)))
-                .bind(lambda pixels: PREVIEWS[addon].written(key.hex(), shown, Some(shown.checkered(pixels))))
-                .map(lambda _: None)
-            ),
-        )
+        content = picture_hash(file, completed.finished) if completed.picture is None else Ok(completed.picture)
+        space = completed.space.to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member="captured output encoding"))
+        return RENDER_HISTORY.read(self.addon).bind(lambda held: combined(content, space, Ok(held.capacity)).bind(stored) if held.capacity else Ok(NOTHING))
 
-    def jobs(self, addon: Addon, context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
-        """Returns stale tile requests from one history read and one scene view without copying the OCIO config."""
-        previews, config = PREVIEWS[addon], PyOpenColorIO.GetCurrentConfig()
-        return combined(self.held(addon), context_member(context, bpy.types.Scene).map(display_view)).outcome.map(
-            lambda pair: tuple(job for entry in pair[0].history.past for job in (self.tiled(addon, entry.value, pair[1], config),) if previews.read(entry.value.hex(), job.key).is_none())
-        )
+    def prepare(self, scene: bpy.types.Scene, _config: PyOpenColorIO.Config, /) -> Outcome[Consume]:
+        """Reads the settings a render is stored with while its scene still has them."""
+        moment = datetime.datetime.now(datetime.UTC)
 
-    def recorded(self, addon: Addon, snapshot: Snapshot, moment: datetime.datetime, view: DisplayView, completed: CompletedRender) -> Outcome[ContentHash]:
-        """Stores a finished render and returns its key. Renders finishing close together each keep an entry."""
-        raw, config = completed.raw.to_optional(), completed.config
-        canonical_path = completed.capture.map(lambda cap: cap.path).default_value(completed.file.path)
-        content: Outcome[ContentHash] = completed.capture.map(lambda cap: Ok(cap.digest)).default_with(lambda: completed.file.fingerprint(stable_metadata_key))
+        def consumed(settings: Snapshot, completed: CompletedRender) -> Outcome[Option[str]]:
+            return self.store(completed, settings, moment).map(lambda _: NOTHING)
 
-        def stored(digest: ContentHash, space: str, renders: Renders, retention: Retention) -> Outcome[ContentHash]:
-            samples = option.of_optional(completed.sample).to_list()
-            key = content_hash(Renders, snapshot, space, raw, *samples, digest)
-            added = msgspec.structs.replace(
-                renders,
-                history=renders.history.add(Dated(moment=moment, value=key), retention),
-                origins={**renders.origins, key.hex(): (space, raw)},
-                samples={**renders.samples, **{key.hex(): sample for sample in samples}},
-            )
+        return Snapshot.capture(scene, owned=self.addon.owns).map(lambda settings: partial(consumed, settings))
 
-            fresh = any(entry.value == key for entry in added.history.past) and all(entry.value != key for entry in renders.history.past)
+    # --- [SESSION]
 
-            def staged(rollback: ExitStack) -> Outcome[None]:
-                frame, settings = self.frame(addon, key), self.snapshot(addon, key)
-                remove = addon.log.logging_faults(remove_file)
-                return (
-                    remove_on_exit(rollback, remove, placed_file(canonical_path, frame).map(lambda _: frame))
-                    .bind(lambda _: remove_on_exit(rollback, remove, settings.write(snapshot)))
-                    .map(lambda _: None)
-                )
+    def pictures(self, _addon: Addon, context: bpy.types.Context, /) -> Outcome[tuple[PreviewJob, ...]]:
+        """Returns the gallery pictures that do not match the view or theme, to draw after every other preview."""
+        previews, config = PREVIEWS[self.addon], PyOpenColorIO.GetCurrentConfig()
 
-            def scheduled() -> Outcome[None]:
-                PreviewQueue.invalidate(addon, feed=self.jobs)
-                return self.tiled(addon, key, view, config).run() if fresh else Ok(None)
+        def drawn(render: StoredRender, shown: PreviewKey, view: DisplayView) -> Outcome[None]:
+            pixels = read_file(self.stored.files(render.key).picture, config, colorspace=Some(render.space)).bind(lambda file: view.form(config, file.rgba(), file.colorspace))
+            return pixels.bind(lambda plane: previews.written(render.key.hex(), shown, Some(shown.checkered(plane)))).map(lambda _: None)
 
-            committed = self.kept(addon, renders, added, staged) if fresh else self.kept(addon, renders, added)
-            return committed.bind(lambda _: scheduled()).map(lambda _: key)
+        def queued(view: DisplayView) -> tuple[PreviewJob, ...]:
+            shown = PreviewKey.read(content_hash(RenderHistory, view.content_key, config.getCacheID(config.getCurrentContext())))
+            stale = (render for render in self.stored.renders if previews.read(render.key.hex(), shown).is_none())
+            return tuple(PreviewJob(place=render.key, key=shown, rank=PreviewPriority.REST, run=partial(drawn, render, shown, view)) for render in stale)
 
-        retention = RENDER_HISTORY.read(addon).map(lambda held: msgspec.structs.replace(held.retention, interval=datetime.timedelta()))
-        space = completed.space.to_result_with(partial(Fault.of, Reason.ABSENT, canonical_path, member="captured output encoding"))
-        return combined(content, space, self.held(addon), retention).bind(stored)
+        return context_member(context, bpy.types.Scene).map(display_view).map(queued)
 
-    def captured(self, addon: Addon, scene: bpy.types.Scene, _config: PyOpenColorIO.Config) -> Outcome[Consume]:
-        """Prepares the settings a finished render is stored with, and links its slot unless another render starts there first."""
-        links, slot = SLOTS[addon], slot_key(scene)
-        token = slot.map(lambda key: links.setdefault(key, object())).to_optional()
-        moment, view = datetime.datetime.now(datetime.UTC), display_view(scene)
+    def release(self, gone: frozenset[ContentHash], /) -> Outcome[Option[str]]:
+        """Lets go of the icon, image and frame of each render that is gone, and redraws what lists the others."""
+        seq.iter(lambda key: self._opened.pop(key, None))(gone)
+        images = tuple(image for image, tag in self.images.blocks(self.addon.manifest.id) if tag.content.filter(gone.__contains__).is_some())
+        PreviewQueue.invalidate(self.addon, feed=self.pictures)
+        return combined(accumulated(PREVIEWS[self.addon].dropped(key.hex()) for key in gone), remove_ids(images), self.changed.fired()).map(lambda *_: NOTHING)
 
-        def linked(renders: Renders, key: ContentHash) -> Option[str]:
-            if any(entry.value == key for entry in renders.history.past):
-                links.update((held, key) for held in slot.to_list() if links.get(held) == token)
-            return NOTHING
-
-        def consumed(snapshot: Snapshot, completed: CompletedRender) -> Outcome[Option[str]]:
-            return self.recorded(addon, snapshot, moment, view, completed).bind(lambda key: self.held(addon).map(lambda renders: linked(renders, key)))
-
-        return Snapshot.capture(scene, owned=addon.owns).map(lambda snapshot: partial(consumed, snapshot))
-
-    # --- [REGISTRATION]
-
-    @property
-    def prerequisites(self) -> tuple[Declaration, ...]:
-        """Served renders, the slots they came from, the change signal, and the preview collection."""
-        return (SERVED, COMPLETED, SLOTS, self.signal, PREVIEWS)
-
-    def declarations(self, addon: Addon) -> Declarations:
-        """Returns the retention preference, the stored images, the tile feed, the render read, and the release of a slot a render writes over."""
-
-        def replaced(scene: bpy.types.Scene) -> Outcome[None]:
-            links = SLOTS[addon]
-            for image in option.of_optional(scene.render_image).to_list():
-                live = {(image.session_uid, slot.as_pointer()) for slot in image.render_slots}
-                seq.iter(links.__delitem__)(tuple(key for key in links if key[0] == image.session_uid and key not in live))
-            links.update((key, object()) for key in slot_key(scene).to_list())
-            return Ok(None)
-
-        return (RENDER_HISTORY, Handler(bpy.app.handlers.render_pre, replaced), self.stored, PreviewFeed(feed=self.jobs), ResultRead(capture=partial(self.captured, addon)))
+    def renewed(self) -> Self:
+        """Forgets the frames and slots of the file that was open."""
+        self._opened.clear()
+        self._keys.clear()
+        return self
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def slot_key(scene: bpy.types.Scene, /) -> Option[tuple[int, int]]:
-    """Addresses the scene's active render slot while the slot exists."""
-    return option.of_optional(scene.render_image).bind(lambda image: option.of_optional(image.render_slots.active).map(lambda slot: (image.session_uid, slot.as_pointer())))
+def scene_linear(render: CompletedRender, /, *, raw: bool = False, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
+    """Reads a render in the scene-linear space of its config, `raw` before its effects."""
+    return combined((render.source if raw else render.read)(view=view), render.source_encoding if raw else render.encoding).bind(
+        lambda pixels, encoding: converted_image(render.config, PyOpenColorIO.ROLE_SCENE_LINEAR, pixels, source=encoding)
+    )
 
 
-def placed_file(source: Path, destination: Path) -> Outcome[None]:
-    """Stores the render through an atomic hard link or copy."""
-    return atomic_write(destination, lambda stage: catch(stage.hardlink_to, exception=OSError)(source).map(lambda _: ()).or_else_with(lambda _: copy_files(((source, stage),)))).map(lambda _: None)
+def _write_picture(render: CompletedRender, path: Path, /) -> Outcome[Path]:
+    """Writes a render at the size Blender draws previews, the first camera view of a stereo one."""
+    side = bpy.app.render_preview_size
+    view = option.of_optional(next(filter(None, (spec.get_string_attribute("view") for spec in render.file.parts.values())), None))
+    return render.read(view=view).bind(lambda file: file.fitted((side, side))).bind(lambda file: file.written(path, Storage(depth=Depth.HALF), {}, render.config))
 
+
+@contextmanager
+def _history(addon: Addon, /) -> Generator[RenderHistory]:
+    def released(gone: frozenset[ContentHash]) -> Outcome[Option[str]]:
+        return history.release(gone)
+
+    with ExitStack() as scope:
+        changed = scope.enter_context(addon.scheduler.deferred(released, captured=lambda _gone: None))
+        history = RenderHistory(addon=addon, stored=StoredRenders(folder=addon.folder / "history", log=addon.log, changed=changed))
+        scope.enter_context(ResultRead(capture=history.prepare, codes=True).declarations(addon))
+        scope.enter_context(PreviewFeed(feed=history.pictures).declarations(addon))
+        yield history
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+HISTORY: Final = Resource[RenderHistory](made=_history, renewed=RenderHistory.renewed, prerequisites=(RENDER_HISTORY, RENDER_ORIGINS, RENDER_SLOTS, PREVIEWS, PreviewQueue(), RenderHistory.images))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RenderHistory", "Renders"]
+__all__ = ["HISTORY", "RenderHistory", "scene_linear"]

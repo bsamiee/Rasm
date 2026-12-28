@@ -12,10 +12,10 @@ import PyOpenColorIO
 from rasm.addons.addon import Addon
 from rasm.blender_host.addons import Registered
 from rasm.compositing.panels.tone_response import compositing_log_window, DEFAULT_TONE_WINDOW
+from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.interface.preferences import PreferencesPage
 from rasm.rasters.color.charts import PublishedChart
-from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.images import emitted, Subimage
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import Outcome, Reason
@@ -26,7 +26,8 @@ from rasm.render.previews.revisions import SceneRevisions
 from rasm.review.calibration.charts import Aim, ChartCalibration
 from rasm.review.calibration.editing import ChartEditing
 from rasm.review.calibration.patches import Charting, PlacedChart
-from rasm.review.history import RenderHistory
+from rasm.review.history import HISTORY
+from rasm.review.stored_renders import StoredRender
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -99,46 +100,34 @@ def test_fingerprinted_determinism_invalidation_and_transient_or_filepath_nothin
     assert settled(content_fingerprint(mat.node_tree)) == NOTHING
 
 
-def test_render_history_deduplicates_identical_renders_and_isolates_selected(registered: Registered, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
-    """Reuse identical render bytes while distinguishing stable metadata and changed pixels."""
-    history = RenderHistory()
-    active = registered((PreferencesPage(), history))
+def test_history_replaces_the_same_picture_and_keeps_every_other(registered: Registered, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
+    """Move an unchanged render to its new moment, and tell another picture and another frame apart."""
+    history = HISTORY[registered((PreferencesPage(), HISTORY))]
     linear = ocio_config.getCanonicalName(PyOpenColorIO.ROLE_SCENE_LINEAR)
-    view = DisplayView(display=ocio_config.getDefaultDisplay(), view=ocio_config.getDefaultView(ocio_config.getDefaultDisplay()))
+    settings = Snapshot.of(bpy.types.Scene, {("frame_current",): 1})
+    start = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
 
-    snap = Snapshot.of(bpy.types.Scene, {("frame_current",): 1})
-    t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
-
-    def record(seconds: int, shade: float, frame: str) -> None:
-        time = t0 + datetime.timedelta(seconds=seconds)
+    def stored(seconds: int, shade: float, frame: int) -> StoredRender:
         rgba = numpy.full((4, 4, 4), (shade, shade, shade, 1.0), dtype=numpy.float32)
-        height, width, channels = rgba.shape
-        spec = OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.FLOAT)
+        spec = OpenImageIO.ImageSpec(4, 4, 4, OpenImageIO.FLOAT)
         spec.channelnames = tuple(f"ViewLayer.Combined.{channel}" for channel in "RGBA")
-        spec.attribute("DateTime", time.strftime("%Y:%m:%d %H:%M:%S"))
-        spec.attribute("Frame", frame)
         path = settled(emitted(tmp_path / f"{seconds}.exr", lambda _out: (Subimage(spec=spec, pixels=lambda: Ok(rgba)),)))
-        rendered = settled(Multilayer.read(path))
-        settled(history.recorded(active, snap, time, view, CompletedRender.stored(rendered, ocio_config, space=Some(linear))))
+        rendered = CompletedRender.stored(settled(Multilayer.read(path)), ocio_config, space=Some(linear), sample=SceneFrame(frame))
+        (render,) = settled(history.store(rendered, settings, start + datetime.timedelta(seconds=seconds))).to_list()
+        return render
 
-    record(0, 0.4, "1")
-    (original,) = settled(history.held(active)).history.past
-    record(5, 0.4, "1")
-    (deduplicated,) = settled(history.held(active)).history.past
-    assert deduplicated.value == original.value
+    first, again = stored(0, 0.4, 1), stored(5, 0.4, 1)
+    assert again.key == first.key
+    assert history.stored.renders == (again,)
 
-    record(10, 0.8, "1")
-    record(15, 0.8, "2")
-    newest, changed_pixels, earliest = settled(history.held(active)).history.past
-    assert earliest.value == original.value
-    assert len({item.value for item in (newest, changed_pixels, earliest)}) == 3
-    for entry, shade in ((newest, 0.8), (changed_pixels, 0.8), (earliest, 0.4)):
-        image = settled(history.output(active, entry.value, ocio_config, Some("ViewLayer")))
+    changed, moved = stored(10, 0.8, 1), stored(15, 0.8, 2)
+    assert history.stored.renders == (moved, changed, again)
+    for render, shade in ((moved, 0.8), (changed, 0.8), (again, 0.4)):
+        image = settled(settled(history.completed(render, ocio_config)).read())
         numpy.testing.assert_allclose(image.pixels, numpy.full((4, 4, 4), (shade, shade, shade, 1.0), dtype=numpy.float32), atol=1e-6)
 
-    plain_img = bpy.data.images.new("PlainImage", width=2, height=2)
-    assert settled(history.opened(active, plain_img, ocio_config)) == NOTHING
-    refused(history.selected(active, bpy.context), Reason.ABSENT)
+    assert settled(history.opened(bpy.data.images.new("PlainImage", width=2, height=2), ocio_config)) == NOTHING
+    refused(history.selected(bpy.context), Reason.ABSENT)
 
 
 def test_charting_and_chart_calibration_recover_synthetic_matrix_and_clear_stale_samples(registered: Registered, scene: bpy.types.Scene, ocio_config: PyOpenColorIO.Config) -> None:

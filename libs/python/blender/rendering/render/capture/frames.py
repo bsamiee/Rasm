@@ -35,15 +35,6 @@ COMPOSITE: Final = "Composite"
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class CanonicalCapture(msgspec.Struct, frozen=True, kw_only=True):
-    """Single canonical EXR capture passed atomically with its deterministic digest and stable metadata to history and exports."""
-
-    path: Path
-    digest: ContentHash
-    metadata: Mapping[str, str] = MappingProxyType({})
-    ephemeral: bool = False
-
-
 class RenderSource(msgspec.Struct, frozen=True, kw_only=True):
     """Captured raw encoding and native source selection, absent when a choice is unproven."""
 
@@ -88,7 +79,6 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     scene_name: str = ""
     camera_name: str = ""
     engine: str = ""
-    capture: Option[CanonicalCapture] = NOTHING
     codes: Outcome[Path | None] = Ok(None)
     written: tuple[Written, ...] = ()
 
@@ -212,10 +202,8 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
         owners = owners_of(file)
         return None if COMPOSITE in owners else next((name for name in self.layers if name in owners), None)
 
-    def completed(
-        self, file: Multilayer, picture: ContentHash, /, *, codes: Outcome[Path | None] = Ok(None), capture: Option[CanonicalCapture] = NOTHING, written: tuple[Written, ...] = ()
-    ) -> CompletedRender:
-        """Joins what made the frame with its saved pixels."""
+    def completed(self, file: Multilayer, picture: ContentHash, /, *, codes: Outcome[Path | None] | None = None, written: tuple[Written, ...] = ()) -> CompletedRender:
+        """Joins what made the frame with its saved pixels, and with its integer file where one was written."""
         owners, finished = owners_of(file), self.finished_layer(file)
         raw = tuple(name for name in owners if name and name != COMPOSITE)
         layer = finished or (self.first_layer if self.first_layer in raw else raw[0] if len(raw) == 1 else None)
@@ -239,27 +227,12 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
             scene_name=self.scene_name,
             camera_name=self.camera_name,
             engine=self.engine,
-            capture=capture,
-            codes=codes,
+            codes=Ok(None) if codes is None else codes,
             written=written,
         )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def stable_metadata_key(name: str) -> bool:
-    """Returns whether an EXR metadata attribute name is deterministic across identical renders."""
-    return name not in {"Date", "DateTime", "RenderTime", "Memory", "Hostname"} and not (
-        name.startswith("cycles.") and name.rpartition(".")[2] in {"total_time", "render_time", "synchronization_time"}
-    )
-
-
-def header_metadata(file: Multilayer) -> Mapping[str, str]:
-    """Extracts stable string header attributes from the first part of `file`."""
-    return MappingProxyType({
-        param.name: str(param.value) for spec in option.of_optional(next(iter(file.parts.values()), None)).to_list() for param in spec.extra_attribs if stable_metadata_key(param.name)
-    })
 
 
 def source_image(file: Multilayer, config: PyOpenColorIO.Config, raw: RenderSource, *, layer: Option[str] = NOTHING, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
@@ -334,4 +307,4 @@ def picture_hash(file: Multilayer, layer: str | None = None, /) -> Outcome[Conte
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CanonicalCapture", "CompletedRender", "Consume", "FrameCapture", "RenderSource", "combined_part", "combined_pass", "picture_hash"]
+__all__ = ["CompletedRender", "Consume", "FrameCapture", "RenderSource", "combined_part", "combined_pass", "picture_hash"]

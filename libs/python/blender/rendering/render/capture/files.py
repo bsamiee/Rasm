@@ -18,9 +18,9 @@ from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.hashes import ContentHash
-from rasm.render.capture.frames import CanonicalCapture, Consume, FrameCapture, header_metadata, picture_hash, stable_metadata_key
+from rasm.render.capture.frames import Consume, FrameCapture, picture_hash
 from rasm.render.files.written import Written
 from rasm.render.formats.images import Colorspace, OutputFormat
 from rasm.render.paths.templates import Pathed
@@ -105,13 +105,12 @@ def consume_capture(
     """Hands the saved frame to its readers, once `known` has the hash of its picture."""
 
     def ready(file: Multilayer) -> Outcome[Option[str]]:
-        def delivered(digest: ContentHash, picture: ContentHash) -> Outcome[Option[str]]:
+        def delivered(picture: ContentHash) -> Outcome[Option[str]]:
             known(frame.number, picture)
-            capture = CanonicalCapture(path=file.path, digest=digest, metadata=header_metadata(file), ephemeral=True)
-            held = frame.completed(file, picture, codes=codes, capture=Some(capture), written=written)
+            held = frame.completed(file, picture, codes=codes, written=written)
             return accumulated(consumer.bind(lambda run: run(held)) for consumer in consumers).map(lambda notes: Some(", ".join(note for item in notes for note in item.to_list())).filter(bool))
 
-        return combined(file.fingerprint(stable_metadata_key), picture_hash(file, frame.finished_layer(file))).bind(delivered)
+        return picture_hash(file, frame.finished_layer(file)).bind(delivered)
 
     return exr.bind(Multilayer.read).bind(ready)
 

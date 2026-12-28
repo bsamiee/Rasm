@@ -34,7 +34,7 @@ from rasm.render.capture.results import ResultRead
 from rasm.render.capture.slots import active_slot, held_renders, RENDER_SLOTS, shown_render
 from rasm.render.previews.pending import PreviewJob, PreviewPriority
 from rasm.render.previews.queue import PreviewFeed, PreviewQueue
-from rasm.review.history import RenderHistory
+from rasm.review.history import HISTORY, RenderHistory
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -146,7 +146,7 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Registers the held frames, their signal and the render history."""
-        return (FRAMES, READ, RENDER_SLOTS, RenderHistory(), PreviewQueue())
+        return (FRAMES, READ, RENDER_SLOTS, HISTORY, PreviewQueue())
 
     def declarations(self, addon: Addon) -> Declarations:
         """Returns the read of each finished render and the feed of opened ones."""
@@ -171,7 +171,7 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True):
             key: (IdReference.of(scene), IdReference.of(image))
             for scene, space in shown_editors()
             for key in picture_key(addon, scene, space).filter(lambda held: held[0] != 0).to_list()
-            if (image := space.image) is not None and RenderHistory.stored.tag(addon.manifest.id, image).is_some()
+            if (image := space.image) is not None and RenderHistory.images.tag(addon.manifest.id, image).is_some()
         }
         seq.iter(frames.__delitem__)(tuple(key for key in frames if key[0] != 0 and key not in shown))
 
@@ -182,7 +182,7 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True):
                 def framed(completed: CompletedRender) -> Outcome[None]:
                     return combined(self.view(addon, scene), working_space().space_name(config)).bind(partial(Frame.of, completed)).bind(partial(hold, addon, scene, key))
 
-                return RenderHistory.opened(addon, image, config).bind(lambda found: found.map(framed).default_value(Ok(None)))
+                return HISTORY[addon].opened(image, config).bind(lambda found: found.map(framed).default_value(Ok(None)))
 
             return combined(source.resolve(), picture.resolve()).bind(held)
 
