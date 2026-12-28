@@ -199,7 +199,7 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                 from found in IO.lift(corners.On(conditions.Tolerances, curve))
                 from seated in IO.lift(curve.IsClosed && !found.IsEmpty && found[^1] >= curve.Domain.T1
                     ? from whole in Conversions.Required(Some(curve.GetLength()).Filter(static length => length > 0d))
-                      from reached in Spacing.Measured(curve, curve.Domain.T0, found.Init.Last.IfNone(curve.Domain.T0))
+                      from reached in curve.LengthAt(found.Init.Last.IfNone(curve.Domain.T0))
                       from seam in curve.Parameter((CurveMeasure.Length, double.Lerp(reached, whole, after / (before + after))))
                       from moved in Fault.Unless(curve.ChangeClosedCurveSeam(seam), RhinoReason.Declined, seam)
                       from again in corners.On(conditions.Tolerances, curve)
@@ -207,8 +207,8 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                     : found)
                 from kept in IO.lift(
                     from reached in Spacing.Reached(curve, seated.Filter(t => t > curve.Domain.T0 && t < curve.Domain.T1).Add(curve.Domain.T1))
-                    let spans = reached.Init.Map(corner => new Interval(corner.Length - before, corner.Length + after)).Strict()
-                    from apart in Calls.Each(0d.Cons(spans.Map(static span => span.T1)).Zip(spans.Map(static span => span.T0).Add(reached[^1].Length)),
+                    let spans = reached.Init.Map(corner => new Interval(corner - before, corner + after)).Strict()
+                    from apart in Calls.Each(0d.Cons(spans.Map(static span => span.T1)).Zip(spans.Map(static span => span.T0).Add(reached[^1])),
                         static (edge, index) => Fault.Unless(edge.First < edge.Second, RhinoReason.OutOfRange, edge, index))
                     from stops in CurveMeasure.Length.Parameters(curve, spans.Map(static span => span.T0))
                     from starts in CurveMeasure.Length.Parameters(curve, spans.Map(static span => span.T1))

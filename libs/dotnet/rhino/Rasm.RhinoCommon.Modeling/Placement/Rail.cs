@@ -1,5 +1,6 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 
 namespace Rasm.RhinoCommon.Modeling.Placement;
@@ -67,9 +68,9 @@ public closed record Rail(Curve Path) {
         int skip = at[0] > domain.T0 ? 1 : 0;
         Seq<double> loop = skip is 0 ? at : domain.T0.Cons(at);
         return from frames in Railed(path, at[^1] < domain.T1 ? loop.Add(domain.T1) : loop, None)
-               from stations in Spacing.Normalized(path, domain, at)
+               from shares in CurveMeasure.NormalizedLength.Coordinates(path, at)
                let residual = Turn(frames[^1], frames[0])
-               select stations.Map((station, index) => Spun(frames[index + skip], residual * station.Normalized)).Strict();
+               select shares.Map((share, index) => Spun(frames[index + skip], residual * share)).Strict();
     }
 
     private static Fin<Seq<Plane>> Railed(Curve path, Seq<double> at, Option<Vector3d> up) {

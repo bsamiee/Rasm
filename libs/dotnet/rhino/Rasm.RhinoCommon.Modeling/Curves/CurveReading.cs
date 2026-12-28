@@ -30,11 +30,15 @@ public sealed partial class CurveMeasure {
             from held in Calls.Each(values, (length, index) => Fault.Ensure(length, reach => reach >= 0d && reach <= whole * (1d + RhinoMath.SqrtEpsilon), RhinoReason.OutOfRange, index))
             from found in Walked(curve, span, held.Map(length => length > 0d ? double.Min(length / whole, 1d) : 0d))
             select found,
-        static (curve, span, parameters) => Ascending(parameters, rising => Spacing.Reached(curve, rising, span.T0).Map(static rows => rows.Map(static row => row.Length))));
+        static (curve, span, parameters) => Ascending(parameters, rising => Spacing.Reached(curve, rising, span.T0)));
 
     public static readonly CurveMeasure NormalizedLength = new(
         static (curve, span, values) => Shares(values).Bind(shares => Walked(curve, span, shares)),
-        static (curve, span, parameters) => Ascending(parameters, rising => Spacing.Normalized(curve, span, rising).Map(static rows => rows.Map(static row => row.Normalized))));
+        static (curve, span, parameters) => Ascending(parameters, rising =>
+            from reached in Spacing.Reached(curve, rising.Add(span.T1), span.T0)
+            let whole = reached[^1]
+            from extended in Fault.Unless(whole > 0d, RhinoReason.Invalid, span)
+            select reached.Init.Map(length => length / whole).Strict()));
 
     public static readonly CurveMeasure NurbsForm = new(
         static (curve, span, values) => Calls.Each(values, (value, index) =>

@@ -143,12 +143,6 @@ public closed record Spacing {
            from coordinates in measure.Coordinates(curve, parameters, Within)
            select parameters.Zip(coordinates, static (parameter, coordinate) => (Parameter: parameter, Coordinate: coordinate)).Strict();
 
-    internal static Fin<Seq<(double Parameter, double Normalized)>> Normalized(Curve curve, Interval span, Seq<double> parameters)
-        => from reached in Reached(curve, parameters.Add(span.T1), span.T0)
-           let length = reached[^1].Length
-           from valid in Fault.Unless(length is > 0d and < double.PositiveInfinity, RhinoReason.Invalid, span)
-           select reached.Init.Map(station => (station.Parameter, Normalized: station.Length / length)).Strict();
-
     // --- [SCANS]
 
     internal static Seq<double> Breaks(Tolerances tolerances, Continuity kind, bool closed, Interval domain, Func<Continuity, double, double, double, double, Option<double>> next) {
@@ -189,44 +183,34 @@ public closed record Spacing {
             _ => Fault.Of(RhinoReason.Declined, (start, end)),
         };
 
-    internal static Fin<Seq<(double Parameter, double Length)>> Reached(Curve curve, Seq<double> ascending, Option<double> start = default) {
-        double origin = start.IfNone(curve.Domain.T0);
-        return Calls.Each(origin.Cons(ascending).Zip(ascending), (panel, _) =>
-                Measured(curve, panel.First, panel.Second).Map(length => (Parameter: panel.Second, Length: length)))
-            .Map(panels => panels.Scan((Parameter: origin, Length: 0d), static (held, panel) => (panel.Parameter, held.Length + panel.Length)).Tail.Strict());
-    }
+    internal static Fin<Seq<double>> Reached(Curve curve, Seq<double> ascending, Option<double> start = default)
+        => Calls.Each(start.IfNone(curve.Domain.T0).Cons(ascending).Zip(ascending), (panel, _) => Measured(curve, panel.First, panel.Second))
+            .Map(static lengths => lengths.Scan(0d, static (held, length) => held + length).Tail.Strict());
 }
 
-internal sealed class ArcLengths {
-    private readonly Curve _curve;
-    private readonly ImmutableArray<double> _parameters;
-    private readonly ImmutableArray<double> _lengths;
-
-    private ArcLengths(Curve curve, Seq<(double Parameter, double Length)> reached)
-        => (_curve, _parameters, _lengths) = (curve, [.. reached.Map(static anchor => anchor.Parameter)], [.. reached.Map(static anchor => anchor.Length)]);
-
-    internal double Total => _lengths[^1];
+internal sealed class ArcLengths(Curve curve, ImmutableArray<double> parameters, ImmutableArray<double> lengths) {
+    internal double Total => lengths[^1];
 
     internal static Fin<ArcLengths> Of(Curve curve)
         => from spans in Conversions.Required(curve.SpanVector())
            from valid in Fault.Unless(spans.Length > 1, RhinoReason.Invalid, curve.Domain)
            from reached in Spacing.Reached(curve, toSeq(spans))
-           from extended in Fault.Unless(reached[^1].Length > 0d, RhinoReason.Invalid, curve.Domain)
-           select new ArcLengths(curve, reached);
+           from extended in Fault.Unless(reached[^1] > 0d, RhinoReason.Invalid, curve.Domain)
+           select new ArcLengths(curve, [.. spans], [.. reached]);
 
     internal Fin<double> At(double t) {
-        int panel = Below(_parameters.AsSpan(), t);
-        return Conversions.Within(_curve.Domain, t).Bind(at => Spacing.Measured(_curve, _parameters[panel], at)).Map(length => _lengths[panel] + length);
+        int panel = Below(parameters.AsSpan(), t);
+        return Conversions.Within(curve.Domain, t).Bind(at => Spacing.Measured(curve, parameters[panel], at)).Map(length => lengths[panel] + length);
     }
 
     internal Fin<double> Parameter(double length) {
-        int panel = Below(_lengths.AsSpan(), length);
-        Interval span = new(_lengths[panel], _lengths[panel + 1]);
+        int panel = Below(lengths.AsSpan(), length);
+        Interval span = new(lengths[panel], lengths[panel + 1]);
         return length switch {
             _ when !(length >= 0d && length <= Total) => Fault.Of(RhinoReason.OutOfRange, length),
-            _ when length == span.T0 => _parameters[panel],
-            _ when length == span.T1 => _parameters[panel + 1],
-            _ => Fault.Unless(_curve.NormalizedLengthParameter(span.NormalizedParameterAt(length), out double t, new Interval(_parameters[panel], _parameters[panel + 1])),
+            _ when length == span.T0 => parameters[panel],
+            _ when length == span.T1 => parameters[panel + 1],
+            _ => Fault.Unless(curve.NormalizedLengthParameter(span.NormalizedParameterAt(length), out double t, new Interval(parameters[panel], parameters[panel + 1])),
                 RhinoReason.Declined, length).Map(_ => t),
         };
     }
