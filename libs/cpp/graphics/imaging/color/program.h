@@ -153,6 +153,8 @@ static_assert(sizeof(imaging_color_step) == sizeof(parameter_step) && alignof(im
 typedef struct imaging_color_function {
     const char* _Nullable name MEANING("Step of another library, by its stitchable function. Null for one of the codes");
     shading_color_alpha alpha MEANING("Form of the color that function takes and leaves");
+    const scheduling_constant* _Nullable constants MEANING("Constants of the named step, independent of the program and its other steps");
+    size_t constant_count;
 } imaging_color_function;
 
 typedef struct imaging_color_texture {

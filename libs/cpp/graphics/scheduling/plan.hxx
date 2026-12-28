@@ -370,16 +370,22 @@ private:
             draw.object = named(space, spelled(draw.object)).data();
             return draw;
         };
+        const auto constants = [&](const auto& row) { return kept_in(space, data::outcomes::borrowed(row.constants, row.constant_count)).data(); };
+        const auto function = [&](scheduling_function step) {
+            step.name = named(space, spelled(step.name)).data();
+            step.constants = constants(step);
+            return step;
+        };
         const auto chained = [&](scheduling_chain chain) {
             chain.name = named(space, spelled(chain.name)).data();
-            chain.steps = named(space, data::outcomes::borrowed(chain.steps, chain.step_count)).data();
+            chain.steps = kept_in(space, data::outcomes::borrowed(chain.steps, chain.step_count) | std::views::transform(function) | std::ranges::to<std::vector>()).data();
             chain.advance = named(space, spelled(chain.advance)).data();
             return chain;
         };
         pass.function = named(space, spelled(pass.function)).data();
         pass.linked = named(space, data::outcomes::borrowed(pass.linked, pass.linked_count)).data();
         pass.chain = kept_in(space, data::outcomes::borrowed(pass.chain, 1UZ) | std::views::transform(chained) | std::ranges::to<std::vector>()).data();
-        pass.constants = kept_in(space, data::outcomes::borrowed(pass.constants, pass.constant_count)).data();
+        pass.constants = constants(pass);
         pass.arguments = kept_in(space, arguments).data();
         pass.draw = kept_in(space, data::outcomes::borrowed(pass.draw, 1UZ) | std::views::transform(drawing) | std::ranges::to<std::vector>()).data();
         pass.counted = std::invoke(place, pass.counted);

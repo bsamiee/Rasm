@@ -184,7 +184,8 @@ public actor PipelineLibrary {
 
     private nonisolated func validate(functions: [String], linkage: FunctionLinkage = FunctionLinkage(), constants: [[Int: FunctionConstantValue]] = []) throws(RenderingError) {
         try RenderingError.require(linkage.chain.map { !$0.steps.isEmpty && $0.inputs > 1 } ?? true, .parameters)
-        switch ((functions + linkage.names).first { !functionNames.contains($0) }, constants.joined().lazy.map(\.key).filter { $0 < 0 }.min()) {
+        let values = constants + (linkage.chain?.steps.map(\.constants) ?? [])
+        switch ((functions + linkage.names).first { !functionNames.contains($0) }, values.joined().lazy.map(\.key).filter { $0 < 0 }.min()) {
         case (let missing?, _): throw .functionNotFound([missing])
         case (nil, let index?): throw .unmet(.functionConstant(index))
         case (nil, nil): ()

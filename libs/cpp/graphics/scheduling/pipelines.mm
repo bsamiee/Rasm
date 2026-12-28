@@ -231,7 +231,9 @@ struct Pipelines::Compilation {
 // --- [KERNELS]
 
 auto Function::specialized() const -> std::string {
-    return std::ranges::fold_left(constants, name, [](const std::string& held, const Constant& constant) static { return std::format("{}_{}_{:x}", held, constant.index, constant.value); });
+    return std::ranges::fold_left(constants, name, [](const std::string& held, const Constant& constant) static {
+        return std::format("{}_{}_{}_{:x}", held, constant.index, std::to_underlying(constant.type), constant.value);
+    });
 }
 
 auto Kernel::operator<(const Kernel& other) const -> bool {

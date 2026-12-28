@@ -47,7 +47,7 @@ struct Forms {
 };
 
 struct Step {
-    const char* function;
+    scheduling_function function;
     Forms forms;
     std::size_t start;
     std::span<const std::byte> bytes;
@@ -63,7 +63,7 @@ struct Covered {
 };
 
 struct Program {
-    std::vector<const char*> functions{};
+    std::vector<scheduling_function> functions{};
     std::vector<std::byte> bytes{};
     std::vector<std::size_t> starts MEANING("Where each step of the work lies in them"){};
 };
@@ -117,7 +117,7 @@ auto steps_of(const imaging_color_work& work) -> std::vector<Step> {
             const bool lacks = code == imaging_color_step_code_aces && record.size() < sizeof(imaging_aces) + sizeof(imaging_step_table) && loaded<imaging_aces>(record).tables.handle == 0U
                                && !std::ranges::contains(given, table, &imaging_color_texture::offset);
             return Step{
-                .function = imaging_color_step_name(code),
+                .function = {.name = imaging_color_step_name(code)},
                 .forms = forms_of(code, record),
                 .start = start,
                 .bytes = bytes,
@@ -127,8 +127,17 @@ auto steps_of(const imaging_color_work& work) -> std::vector<Step> {
             };
         };
         const auto brought = [&](const char& name) {
-            const auto alpha = functions[index].alpha;
-            return Step{.function = &name, .forms = {.takes = alpha, .leaves = alpha}, .start = start, .bytes = bytes, .turns = false, .presents = false, .lacks_table = false};
+            const auto& given_function = functions[index];
+            const auto alpha = given_function.alpha;
+            return Step{
+                .function = {.name = &name, .constants = given_function.constants, .constant_count = given_function.constant_count},
+                .forms = {.takes = alpha, .leaves = alpha},
+                .start = start,
+                .bytes = bytes,
+                .turns = false,
+                .presents = false,
+                .lacks_table = false
+            };
         };
         const auto name = borrowed(functions.empty() ? nullptr : functions[index].name);
         return name ? brought(*name) : own();
@@ -139,12 +148,12 @@ auto steps_of(const imaging_color_work& work) -> std::vector<Step> {
 auto joined(const imaging_color_work& work, const std::vector<Step>& steps) -> Program {
     constexpr imaging_color_step bare{.stride = sizeof(imaging_color_step)};
     Program program{};
-    const auto laid = [&](const char* function, std::span<const std::byte> bytes) {
+    const auto laid = [&](scheduling_function function, std::span<const std::byte> bytes) {
         program.functions.push_back(function);
         program.bytes.append_range(bytes);
     };
     const auto added = [&](const char* function, bool wanted) {
-        std::ranges::for_each(std::views::repeat(function, wanted ? 1 : 0), [&](const char* name) { laid(name, std::as_bytes(std::span{&bare, 1UZ})); });
+        std::ranges::for_each(std::views::repeat(function, wanted ? 1 : 0), [&](const char* name) { laid({.name = name}, std::as_bytes(std::span{&bare, 1UZ})); });
     };
     const auto turned = [&](shading_color_alpha held, shading_color_alpha wanted) {
         const auto code = wanted == shading_color_alpha_straight ? imaging_color_step_code_unpremultiplied : imaging_color_step_code_premultiplied;

@@ -192,9 +192,15 @@ typedef struct scheduling_draw {
 
 // --- [PLAN]
 
+typedef struct scheduling_function {
+    const char* name;
+    const scheduling_constant* _Nullable constants MEANING("Values for this function alone, the last at each index");
+    size_t constant_count;
+} scheduling_function;
+
 typedef struct scheduling_chain {
     const char* name MEANING("Function the kernel calls, made of the steps");
-    const char* _Nonnull const* _Nullable steps MEANING("Stitchable functions in the order they run, each taking the value of the one before");
+    const scheduling_function* _Nullable steps MEANING("Stitchable functions in the order they run, each taking the value of the one before");
     size_t step_count;
     const char* _Nullable advance MEANING("Function that moves the last input to the record of the next step, null where all steps read one record");
     uint32_t inputs MEANING("Inputs of the function: the value, what every step shares, and the record");
@@ -266,8 +272,8 @@ typedef uint32_t (*scheduling_frame_reader MEANING("Answers earlier of the plan 
     void* _Nullable context, uint64_t frame, uint64_t* carried);
 
 static_assert(sizeof(scheduling_resource) == 72U && sizeof(scheduling_argument) == 56U && sizeof(scheduling_constant) == 12U && sizeof(scheduling_target) == 40U);
-static_assert(sizeof(scheduling_draw) == 48U && sizeof(scheduling_chain) == 40U && sizeof(scheduling_pass) == 136U && sizeof(scheduling_plan) == 64U && sizeof(scheduling_request) == 32U
-              && sizeof(scheduling_refusal) == 40U);
+static_assert(sizeof(scheduling_draw) == 48U && sizeof(scheduling_function) == 24U && sizeof(scheduling_chain) == 40U && sizeof(scheduling_pass) == 136U && sizeof(scheduling_plan) == 64U
+              && sizeof(scheduling_request) == 32U && sizeof(scheduling_refusal) == 40U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

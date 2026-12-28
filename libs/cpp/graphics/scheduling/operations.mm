@@ -234,16 +234,23 @@ auto kernel_of(const Section& section, const scheduling_pass& stated) -> Kernel 
     constexpr auto listed = [](const char* const* _Nullable names, std::size_t count) static {
         return borrowed(names, count) | std::views::transform([](const char* name) static { return std::string{name}; }) | std::ranges::to<std::vector>();
     };
+    constexpr auto constants = [](const auto& row) static {
+        return borrowed(row.constants, row.constant_count)
+               | std::views::transform([](const scheduling_constant& constant) static { return Constant{.index = constant.index, .value = constant.value, .type = constant.type}; });
+    };
+    const auto function = [&](const scheduling_function& step) {
+        std::map<std::uint32_t, Constant> values{};
+        std::ranges::for_each(constants(step), [&](Constant constant) { values.insert_or_assign(constant.index, constant); });
+        return Function{.name = step.name, .constants = values | std::views::values | std::ranges::to<std::vector>()};
+    };
     return {
         .name = stated.function,
-        .constants = borrowed(stated.constants, stated.constant_count) | std::views::transform([](const scheduling_constant& constant) static {
-            return Constant{.index = constant.index, .value = constant.value, .type = constant.type};
-        }) | std::ranges::to<std::vector>(),
+        .constants = constants(stated) | std::ranges::to<std::vector>(),
         .reachable = listed(stated.linked, stated.linked_count),
         .chain = borrowed(stated.chain).transform([&](const scheduling_chain& chain) {
             return Chain{
                 .name = chain.name,
-                .steps = listed(chain.steps, chain.step_count) | std::views::transform([](const std::string& step) static { return Function{.name = step}; }) | std::ranges::to<std::vector>(),
+                .steps = borrowed(chain.steps, chain.step_count) | std::views::transform(function) | std::ranges::to<std::vector>(),
                 .advance = spelled(chain.advance),
                 .inputs = chain.inputs
             };

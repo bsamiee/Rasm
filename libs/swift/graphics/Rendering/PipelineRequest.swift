@@ -16,18 +16,34 @@ public struct FunctionConstantValue: Hashable, Sendable {
 
 @MemberwiseInit(.public) public struct FunctionLinkage: Hashable, Sendable {
     @MemberwiseInit(.public) public struct Chain: Hashable, Sendable {
+        @MemberwiseInit(.public) public struct Step: Hashable, Sendable, ExpressibleByStringLiteral {
+            @Init(label: "_") public var name: String
+            public var constants: [Int: FunctionConstantValue] = [:]
+
+            public init(stringLiteral name: String) { self.init(name) }
+
+            fileprivate var specialized: String {
+                constants.sorted { first, second in first.key < second.key }.reduce(name) { held, entry in
+                    "\(held)_\(entry.key)_\(entry.value.type.rawValue)_\(String(entry.value.bits, radix: 16))"
+                }
+            }
+        }
+
         public var name: String
-        public var steps: [String]
+        public var steps: [Step]
         public var advance: String? = nil
         public var inputs: Int = 2
 
-        fileprivate var functions: [String] { Array((steps + [steps.count > 1 ? advance : nil].compactMap(\.self)).uniqued()) }
+        fileprivate var functions: [Step] {
+            let next = steps.count > 1 ? advance.map { name in Step(name) } : nil
+            return Array((steps + [next].compactMap(\.self)).uniqued())
+        }
 
         fileprivate var graph: MTLFunctionStitchingGraph {
             let given = (0..<inputs).map { index -> any MTLFunctionStitchingNode in MTLFunctionStitchingInputNode(argumentIndex: index) }
-            func call(_ step: String, on value: any MTLFunctionStitchingNode, _ record: any MTLFunctionStitchingNode) -> MTLFunctionStitchingFunctionNode {
+            func call(_ step: Step, on value: any MTLFunctionStitchingNode, _ record: any MTLFunctionStitchingNode) -> MTLFunctionStitchingFunctionNode {
                 let arguments: [any MTLFunctionStitchingNode] = [value] + given.dropFirst().dropLast() + [record]
-                return MTLFunctionStitchingFunctionNode(name: step, arguments: arguments, controlDependencies: [])
+                return MTLFunctionStitchingFunctionNode(name: step.specialized, arguments: arguments, controlDependencies: [])
             }
             let first = call(steps[0], on: given[0], given[inputs - 1])
             let links = steps.dropFirst().reductions((nodes: [first], value: first, record: given[inputs - 1])) { held, step in
@@ -44,12 +60,15 @@ public struct FunctionConstantValue: Hashable, Sendable {
     @Init(label: "_") public var functions: [String] = []
     public var chain: Chain? = nil
 
-    var names: [String] { functions + (chain?.functions ?? []) }
+    var names: [String] { functions + (chain?.functions.map(\.name) ?? []) }
 
     fileprivate func descriptor(in library: any MTLLibrary) -> MTL4StaticLinkingDescriptor? {
         let stitched = chain.map { chain -> MTL4FunctionDescriptor in
             let descriptor = MTL4StitchedFunctionDescriptor()
-            (descriptor.functionGraph, descriptor.functionDescriptors) = (chain.graph, chain.functions.map { name in library.descriptor(of: name) })
+            descriptor.functionGraph = chain.graph
+            descriptor.functionDescriptors = chain.functions.map { step in
+                library.descriptor(of: step.name, constants: step.constants, specializedName: step.constants.isEmpty ? nil : step.specialized)
+            }
             return descriptor
         }
         let descriptor = MTL4StaticLinkingDescriptor()
@@ -59,19 +78,19 @@ public struct FunctionConstantValue: Hashable, Sendable {
 }
 
 extension MTLLibrary {
-    func descriptor(of name: String, constants: [Int: FunctionConstantValue] = [:]) -> MTL4FunctionDescriptor {
+    func descriptor(of name: String, constants: [Int: FunctionConstantValue] = [:], specializedName: String? = nil) -> MTL4FunctionDescriptor {
         let function = MTL4LibraryFunctionDescriptor()
         (function.library, function.name) = (self, name)
         let isPlain = constants.isEmpty && makeFunction(name: name)?.functionConstantsDictionary.isEmpty != false
-        return isPlain ? function : function.specialized(by: constants)
+        return isPlain ? function : function.specialized(by: constants, name: specializedName)
     }
 }
 
 extension MTL4LibraryFunctionDescriptor {
-    fileprivate func specialized(by constants: [Int: FunctionConstantValue]) -> MTL4FunctionDescriptor {
+    fileprivate func specialized(by constants: [Int: FunctionConstantValue], name: String?) -> MTL4FunctionDescriptor {
         let (specialized, values) = (MTL4SpecializedFunctionDescriptor(), MTLFunctionConstantValues())
         constants.forEach { index, value in withUnsafePointer(to: value.bits) { bits in unsafe values.setConstantValue(bits, type: value.type, index: index) } }
-        (specialized.functionDescriptor, specialized.constantValues) = (self, values)
+        (specialized.functionDescriptor, specialized.constantValues, specialized.specializedName) = (self, values, name)
         return specialized
     }
 }

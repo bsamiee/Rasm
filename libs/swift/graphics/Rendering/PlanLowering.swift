@@ -310,7 +310,8 @@ extension TransientPool {
             let start: [Pass.Binding: Pass.Argument] = origin == .zero ? [:] : [.buffer(Int(shading_grid_origin_slot)): .value(origin)]
             let bindings = try unsafe arguments(of: step, at: .main, in: places, reaching: plan.reaching).merging(start) { _, start in start }
             var pass = try unsafe Pass(
-                function, bindings: bindings, library: plan.library, constants: constants(of: step), linkage: FunctionLinkage(step), grid: Pass.Grid(step, in: places), cut: step.cut, weight: weight)
+                function, bindings: bindings, library: plan.library, constants: constants(step.constants, step.constant_count), linkage: FunctionLinkage(step),
+                grid: Pass.Grid(step, in: places), cut: step.cut, weight: weight)
             pass.allowsSpareArguments = true
             return pass
         }
@@ -327,7 +328,8 @@ extension TransientPool {
         let (size, origin, threads, counted) = unsafe (MTLSize(step.grid), step.origin, groupSize(of: step), counts(of: step, in: places))
         func shader(_ stages: RenderRequest.Stages) -> Pass.RenderShader {
             unsafe .request(
-                RenderRequest(stages, fragment: String(cString: step.function), attachments: targets, constants: constants(of: step), linkage: FunctionLinkage(step)), library: plan.library)
+                RenderRequest(stages, fragment: String(cString: step.function), attachments: targets, constants: constants(step.constants, step.constant_count), linkage: FunctionLinkage(step)),
+                library: plan.library)
         }
         switch unsafe draw.primitive.type {
         case let primitive?:
@@ -383,8 +385,8 @@ extension TransientPool {
 
 private func statedResources(of plan: scheduling_plan) -> [PlanResource] { unsafe listed(plan.resources, plan.resource_count).map { resource in unsafe PlanResource(resource) } }
 
-private func constants(of step: scheduling_pass) -> [Int: FunctionConstantValue] {
-    let stated = unsafe listed(step.constants, step.constant_count)
+@unsafe private func constants(_ first: UnsafePointer<scheduling_constant>?, _ count: Int) -> [Int: FunctionConstantValue] {
+    let stated = unsafe listed(first, count)
     return Dictionary(stated.map { constant in (Int(constant.index), FunctionConstantValue(type: MTLDataType(rawValue: UInt(constant.type.rawValue)) ?? MTLDataType.none, bits: constant.value)) }) {
         _, last in last
     }
@@ -484,7 +486,9 @@ extension FunctionLinkage {
 
 extension FunctionLinkage.Chain {
     fileprivate init(_ stated: scheduling_chain) {
-        unsafe self.init(
-            name: String(cString: stated.name), steps: texts(stated.steps, stated.step_count), advance: stated.advance.map { name in unsafe String(cString: name) }, inputs: Int(stated.inputs))
+        let steps = unsafe listed(stated.steps, stated.step_count).map { step in
+            unsafe Step(String(cString: step.name), constants: constants(step.constants, step.constant_count))
+        }
+        unsafe self.init(name: String(cString: stated.name), steps: steps, advance: stated.advance.map { name in unsafe String(cString: name) }, inputs: Int(stated.inputs))
     }
 }
