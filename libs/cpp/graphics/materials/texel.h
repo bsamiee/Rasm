@@ -92,7 +92,7 @@
     HELD(contact, 107U, 1, (UNBOUNDED), front, float, contact, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Way through the air to the nearest other piece, 0 where they touch and the largest number where none is near")) \
     AROUND(contact_height, 108U, 1, (UNBOUNDED), front, float, PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Rise above the line where the body meets what it stands on, against gravity and negative below it, the largest number where it meets nothing")) \
     SEEN(projection, 109U, 1, (0.0F), area, held.unit.projection, PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Way the layout sets the unit proud of its wall")) \
-    AROUND(rain, 110U, 1, (1.0F), area, float, PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Share of open rain that arrives, over 1 where a roof edge or the wind brings more")) \
+    AROUND(rain, 110U, 1, (1.0F), area, float, PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Share of the rain a free face there takes that arrives, over 1 where a roof edge or the wind brings more")) \
     AROUND(washed, 111U, 1, (0.0F), area, float, PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "What water carried here, in the unit of the property it was taken from")) \
     HELD(heat, 112U, 1, (0.0F), fired, float, heat, PARAMETER(parameter_unit_kelvin, 0.0F, __FLT_MAX__, "Temperature the piece reached in firing, 0 where it was never fired")) \
     HELD(age, 113U, 1, (UNBOUNDED), front, float, age, PARAMETER(parameter_unit_year, 0.0F, __FLT_MAX__, "Time since this face was laid or opened, the largest number where it is as old as the body")) \
