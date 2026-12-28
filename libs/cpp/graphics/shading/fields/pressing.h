@@ -18,8 +18,9 @@ typedef struct field_pressing {
     float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction across the ribs") SUBJECT(pattern);
     float depth PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Rise of a crown above its seams, below 0 for dishes that meet in ridges") SUBJECT(relief);
     float crown PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the rise that is one even lens from seam to seam, the rest standing in the shoulders under a flat top") SUBJECT(relief);
+    float facet PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Way from a lens at 0 to two straight flanks that meet in a ridge at 1, as in prisms and pyramids") SUBJECT(relief);
     float shoulder PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a rib its two rounded shoulders take, 1 for a rib round throughout") SUBJECT(relief);
-    float fillet PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Breadth to each side of a seam over which the lens is rounded off, 0 for a crease") SUBJECT(relief);
+    float fillet PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Breadth to each side of a seam and of a ridge over which the flanks are rounded off, 0 for a crease") SUBJECT(relief);
     float corners PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Height where two seams cross, level with the seams at 1 and as far below them as the crown stands above at 0") SUBJECT(relief);
     float weave PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which every other cell sinks as far as its neighbor rises") SUBJECT(relief);
 #ifdef __METAL_VERSION__
@@ -29,7 +30,7 @@ typedef struct field_pressing {
 #endif
 } field_pressing;
 
-static_assert(sizeof(field_pressing) == 44U && alignof(field_pressing) == 4U && __builtin_offsetof(field_pressing, depth) == 20U);
+static_assert(sizeof(field_pressing) == 48U && alignof(field_pressing) == 4U && __builtin_offsetof(field_pressing, depth) == 20U);
 
 #ifdef __METAL_VERSION__
 
@@ -54,15 +55,19 @@ inline auto field_pressing::section(const Dual<2> across, const float distance) 
     constexpr float widest = 0.5F;
     const float shoulder_width = widest * shoulder;
     const float standing = shoulder > 0.0F ? 1.0F - crown : 0.0F;
-    const float rounding = metal::min(fillet / distance, widest);
+    const float rounding = metal::min(fillet / distance, 0.5F * widest);
+    const float ridge = widest - rounding;
     const auto pressed = [&](const float place) -> Pressed_moments {
         const float side = place > widest ? -1.0F : 1.0F;
         const float inset = widest - metal::abs(place - widest);
-        const bool filleted = inset < rounding;
-        const float steepness = 1.0F - 2.0F * rounding;
-        const float3 lens = 4.0F * crown
-                            * (filleted ? float3(0.5F * (rounding + steepness * inset * inset / rounding), steepness * inset / rounding, steepness / rounding)
-                                        : float3(inset * (1.0F - inset), 1.0F - 2.0F * inset, -2.0F));
+        const auto flank = [&](const float at) { return float3((1.0F - facet) * at * (1.0F - at) + 0.5F * facet * at, (1.0F - facet) * (1.0F - 2.0F * at) + 0.5F * facet, -2.0F * (1.0F - facet)); };
+        const auto rounded = [&](const float edge, const float away) {
+            const float3 end = flank(edge);
+            const float turned = away * away / rounding;
+            const float way = metal::copysign(0.5F, inset - widest * 0.5F);
+            return float3(end.x + way * end.y * (rounding - turned), end.y * away / rounding, -2.0F * way * end.y / rounding);
+        };
+        const float3 lens = 4.0F * crown * (inset < rounding ? rounded(rounding, inset) : inset > ridge ? rounded(ridge, widest - inset) : flank(inset));
         const float rise = inset / shoulder_width;
         const float3 fallen =
             inset < shoulder_width ? standing * float3(rise * rise * (3.0F - 2.0F * rise) - 1.0F, 6.0F * rise * (1.0F - rise) / shoulder_width, 6.0F * (1.0F - 2.0F * rise) / (shoulder_width * shoulder_width)) : float3(0.0F);
@@ -74,9 +79,10 @@ inline auto field_pressing::section(const Dual<2> across, const float distance) 
         constexpr float2 nodes(0.16999052F, 0.43056816F);
         constexpr float2 weights(0.32607258F, 0.17392742F);
         const float near = metal::min(shoulder_width, rounding);
-        const float far = metal::max(shoulder_width, rounding);
-        const metal::array<float, 6> bounds{{0.0F, near, far, 1.0F - far, 1.0F - near, 1.0F}};
-        return fold(Steps<5U>(), Pressed_moments{}, [&](const uint index, const Pressed_moments held) {
+        const float middle_bound = metal::clamp(shoulder_width, rounding, ridge);
+        const float far = metal::max(shoulder_width, ridge);
+        const metal::array<float, 9> bounds{{0.0F, near, middle_bound, far, widest, 1.0F - far, 1.0F - middle_bound, 1.0F - near, 1.0F}};
+        return fold(Steps<8U>(), Pressed_moments{}, [&](const uint index, const Pressed_moments held) {
             const float from = metal::max(start, bounds[index]);
             const float span = metal::min(end, bounds[index + 1U]) - from;
             const float middle = from + 0.5F * span;
