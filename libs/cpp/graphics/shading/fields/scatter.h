@@ -361,11 +361,6 @@ struct Scatter_numbers {
 struct Scatter_frame {
     metal::float3x2 within;
 
-    static auto across(const float2 extent) -> Scatter_frame {
-        const float2 share = metal::max(metal::min(extent.x, extent.y), 0.0F) / metal::max(extent, FLT_MIN);
-        return {metal::float3x2(float2(share.x, 0.0F), float2(0.0F, share.y), float2(0.5F))};
-    }
-
     [[gnu::always_inline]] auto operator()(const thread metal_scatter_parameters& scatter, const float2 site) const -> Scatter_numbers {
         const float2 uv = within * float3(site, 1.0F);
         return {varied(scatter.density, uv), varied(scatter.size, uv), varied(scatter.gain, uv), varied(scatter.attractor, uv)};
@@ -383,13 +378,6 @@ struct Scatter_plain {
     }
 
     auto operator()(const metal_table_texture, const float2) const -> float2 { return float2(0.0F); }
-};
-
-struct Scatter_everywhere {
-    template <typename... T>
-    auto operator()(const T...) const -> bool {
-        return true;
-    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -524,9 +512,9 @@ template <typename Read>
     return metal::clamp(float2(perlin_noise(phase, key), perlin_noise(phase, ~key)), -M_SQRT1_2_F, M_SQRT1_2_F);
 }
 
-template <typename Read, typename Keep = Scatter_everywhere, typename Place = Scatter_even>
-[[gnu::always_inline]] static inline auto scatter_element(
-    const Scatter_population drawn, const Scatter_lattice lattice, const int2 cell, const float finest, const Read read, const Keep keep = {}, const Place place = {}) -> Scattered {
+template <typename Read, typename Place = Scatter_even>
+[[gnu::always_inline]] static inline auto scatter_element(const Scatter_population drawn, const Scatter_lattice lattice, const int2 cell, const float finest, const Read read, const Place place = {})
+    -> Scattered {
     const metal_scatter_parameters scatter = drawn.scatter;
     const int2 whole = int2(metal::rint(float2(drawn.period) * (scatter.spacing / lattice.cell)));
     const int3 key = int3(wrapped_cell<true>(as_type<int2>(as_type<uint2>(cell) - as_type<uint2>(lattice.shift)), whole), lattice.layer);
@@ -572,7 +560,7 @@ template <typename Read, typename Keep = Scatter_everywhere, typename Place = Sc
         const float excess = there.density * open - offset.z;
         return excess > 0.0F ? standing(excess, there) : Scattered{};
     };
-    return open > 0.0F && keep(site) ? entered() : Scattered{};
+    return open > 0.0F ? entered() : Scattered{};
 }
 
 template <typename Read>
@@ -631,18 +619,10 @@ static inline auto scatter_facing(const metal_scatter_parameters scatter) -> flo
 
 // --- [TRAVERSAL]
 
-template <typename T, typename Read, typename Paint, typename Near = Scatter_everywhere, typename Place = Scatter_even>
-[[gnu::always_inline]] static inline auto scatter_visited(const Scatter_population drawn,
-    const Scatter_band plan,
-    const uint index,
-    const float2 at,
-    const float finest,
-    const Read read,
-    const T held,
-    const Paint paint,
-    const Near near = {},
-    const Place place = {}) -> T {
-    const Scattered element = scatter_element(drawn, plan.lattice, plan.cell(index), finest, read, [&](const float2 site) __attribute__((always_inline)) { return near(plan, site); }, place);
+template <typename T, typename Read, typename Paint, typename Place = Scatter_even>
+[[gnu::always_inline]] static inline auto scatter_visited(
+    const Scatter_population drawn, const Scatter_band plan, const uint index, const float2 at, const float finest, const Read read, const T held, const Paint paint, const Place place = {}) -> T {
+    const Scattered element = scatter_element(drawn, plan.lattice, plan.cell(index), finest, read, place);
     return element.share > 0.0F ? paint(held, element, at - element.site, plan.lattice) : held;
 }
 
@@ -668,19 +648,14 @@ template <typename Reach>
     return scatter_window(lattice, at, float2(-spread), float2(spread), drawn.jitter, float2(0.0F), 0.0F, spread);
 }
 
-template <typename T, typename Read, typename Plan, typename Paint, typename Near = Scatter_everywhere>
-[[gnu::always_inline]] static inline auto scatter_swept(
-    const Scatter_population drawn, const float2 at, const float finest, const Read read, const T initial, const Plan planned, const Paint paint, const Near near = {}) -> T {
-    const auto opened = [&](const uint stratum) __attribute__((always_inline)) { return planned(scatter_lattice(drawn.scatter, scatter_start(drawn.scatter) + int(stratum))); };
-    return fold_groups(Steps<metal_scatter_visits>(), scatter_strata(drawn.scatter), initial, opened, [&](const Scatter_band plan, const uint index, const T held) __attribute__((always_inline)) {
-        return scatter_visited(drawn, plan, index, at, finest, read, held, paint, near);
-    });
-}
-
 template <typename T, typename Reach, typename Read, typename Paint>
 [[gnu::always_inline]] static inline auto scatter_fold(const Scatter_population drawn, const float2 at, const Reach reach, const float finest, const Read read, const T initial, const Paint paint)
     -> T {
-    return scatter_swept(drawn, at, finest, read, initial, [&](const Scatter_lattice lattice) { return scatter_window(drawn, lattice, at, reach, finest); }, paint);
+    const auto opened = [&](const uint stratum)
+                            __attribute__((always_inline)) { return scatter_window(drawn, scatter_lattice(drawn.scatter, scatter_start(drawn.scatter) + int(stratum)), at, reach, finest); };
+    return fold_groups(Steps<metal_scatter_visits>(), scatter_strata(drawn.scatter), initial, opened, [&](const Scatter_band plan, const uint index, const T held) __attribute__((always_inline)) {
+        return scatter_visited(drawn, plan, index, at, finest, read, held, paint);
+    });
 }
 
 // --- [CLUSTERS]
@@ -918,7 +893,7 @@ template <uint Most = metal_population_budget,
     const auto step = [&](const Population_cursor held, const uint index, const T state) __attribute__((always_inline)) {
         const auto visited = [&]() __attribute__((always_inline)) {
             const Scatter_population drawn = held.place.core == 0.0F ? field : with<&Scatter_population::field>(field, held.place.key);
-            return scatter_visited(drawn, held.band, index, view.at, view.finest, read, state, paint, Scatter_everywhere{}, held.place);
+            return scatter_visited(drawn, held.band, index, view.at, view.finest, read, state, paint, held.place);
         };
         return index < held.band.count ? visited() : averaged(state, held.unseen, held.band.lattice, kept.means[level_at(held.band.lattice, held.place.core > 0.0F)]);
     };
