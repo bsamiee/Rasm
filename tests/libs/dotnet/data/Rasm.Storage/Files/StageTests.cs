@@ -182,7 +182,7 @@ public sealed class FolderStageTests(Fixtures fixtures) : StageTests {
         string manifest = Assert.Single(Directory.EnumerateFiles(root, "*.manifest", SearchOption.AllDirectories));
         string noted = await File.ReadAllTextAsync(manifest, token);
         string mounted = Regex.Replace(noted, """(?<="Item1":\s*)\d+""", "7", RegexOptions.None, TimeSpan.FromSeconds(1));
-        Assert.NotEqual(noted, mounted);
+        Assert.NotEqual(noted, mounted, StringComparer.Ordinal);
         await File.WriteAllTextAsync(manifest, mounted, token);
 
         await using Store reopened = await address.Open(Now).RunAsync(token);

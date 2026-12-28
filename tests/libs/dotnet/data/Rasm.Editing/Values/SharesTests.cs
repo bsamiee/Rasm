@@ -9,7 +9,7 @@ namespace Rasm.Editing.Tests.Values;
 public sealed class SharesTests {
     [Fact]
     public void AnySequenceOfEditsLeavesPartsOfOneAndTheTotalOfItsWeights()
-        => Gen.Select(Gen.Int[0, 4], Gen.Int[0, 4], Gen.Double[0d, 1d]).Array[1, 40].Sample(static edits => {
+        => Gen.Int[0, 4].Select(Gen.Int[0, 4], Gen.Double[0d, 1d]).Array[1, 40].Sample(static edits => {
             Shares mixed = toSeq(edits).Fold(Shares.Of([62d, 18d, 14d, 6d]).ThrowIfFail(), static (held, edit) => (edit.Item1 switch {
                 0 => held.With(edit.Item2, edit.Item3),
                 1 => held.Traded(edit.Item2, edit.Item3 - 0.5d),
