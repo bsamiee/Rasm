@@ -143,7 +143,7 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
             ArgumentSlots slots = ArgumentSlots.Of(pass);
             arguments.Iter(argument => argument(slots));
             slots.Inline([piece.Origin.x, piece.Origin.y, 0u], ShadingTypes.shading_grid_origin_slot);
-            ignore(GroupBytes > 0 ? fun(() => pass.SetThreadgroupMemoryLength((nuint)((GroupBytes + 15) / 16 * 16), 0))() : unit);
+            ignore(GroupBytes > 0 ? fun(() => pass.SetThreadgroupMemoryLength(((nuint)GroupBytes + 15) / 16 * 16, 0))() : unit);
             textures.Iter(bound => pass.SetTexture(bound.Held, bound.Slot));
             handles.Iter(resource => pass.UseResource(resource, MTLResourceUsage.Read));
             (piece.Grouped ? pass.DispatchThreadgroups : (Action<MTLSize, MTLSize>)pass.DispatchThreads)(piece.Grid, piece.Group);
