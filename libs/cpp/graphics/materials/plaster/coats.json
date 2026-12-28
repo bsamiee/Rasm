@@ -2,21 +2,7 @@
     "material_strands": {
         "floated_sand": { "length": 0.012, "length_spread": 1.2, "width": 0.0018, "width_spread": 1.0, "depth": -0.0004, "depth_spread": 1.0, "curvature_spread": 60.0, "orientation_spread": 1.2, "density": 0.28, "density_spread": 1.0, "taper": 0.8, "displaced": 0.4, "seed": 4 },
         "burnisher": { "length": 0.06, "length_spread": 1.5, "width": 0.0006, "width_spread": 1.0, "depth": -1e-5, "depth_spread": 1.0, "orientation_spread": 0.1, "density": 0.15, "density_spread": 1.0, "taper": 0.9, "displaced": 0.3, "seed": 6 },
-        "comb": {
-            "source": "Steel comb of a scratch coat, teeth about 15 mm apart. An estimate",
-            "length": 0.5,
-            "length_spread": 0.4,
-            "width": 0.006,
-            "width_spread": 0.2,
-            "depth": -0.004,
-            "depth_spread": 0.4,
-            "orientation_spread": 0.03,
-            "density": 0.45,
-            "density_spread": 0.2,
-            "taper": 0.1,
-            "displaced": 0.4,
-            "seed": 8
-        }
+        "comb": { "source": "Steel comb of a scratch coat, eight teeth 15 mm apart on a tool of 120 mm. An estimate", "length": 0.5, "length_spread": 0.4, "width": 0.006, "depth": -0.004, "depth_spread": 0.4, "density": 1.0, "pitch": 0.015, "wander": 0.1, "taper": 0.1, "displaced": 0.4, "seed": 8 }
     },
     "material_application": {
         "sand_float": { "marks": "floated_sand", "pass": [0.18, 0.09], "overlap": 0.3, "swing": 3.1416, "bow": 8.0, "feather": 0.03, "load": 0.05, "burnish": 0.05, "seed": 22 },
@@ -54,8 +40,14 @@
     },
     "material_detachment": {
         "old_render": {
-            "source": "studies/evidence/masonry/coats.md: bare over 26% of an old plaster wall, the largest patch 309 mm across and the next five 86 to 131 mm, a count falling as the 1.31 power of the size. The speeds place that in fifty years and are fitted, not measured",
-            "fronts": { "preference": { "seam": -0.8, "pit": 0.4, "moisture": 2.0, "runoff": 0.5, "reach": 0.03, "clustering": 1.1, "cluster": 0.9 }, "sites": { "spacing": 0.55, "delay": 45.0, "speed": 0.0045, "speed_spread": 1.3, "raggedness": 0.55, "generations": 4 }, "grain": 0.12, "wander": 0.01, "seed": 161 },
+            "source": "studies/evidence/masonry/coats.md: bare over 26% of an old plaster wall, the largest patch 309 mm across and the next five 86 to 131 mm, a count falling as the 1.31 power of the size. The speeds place that in fifty years and are fitted, not measured. studies/materials.md, Salt sorts itself by height: a wall crumbles most in the band under the damp line and little at its wet foot. How strongly salt and damp pull is an estimate",
+            "fronts": {
+                "preference": { "seam": -0.8, "pit": 0.4, "moisture": 0.5, "runoff": 0.5, "soil": 2.0, "reach": 0.03, "clustering": 1.1, "cluster": 0.9 },
+                "sites": { "spacing": 0.55, "delay": 45.0, "speed": 0.0045, "speed_spread": 1.3, "raggedness": 0.55, "generations": 4 },
+                "grain": 0.12,
+                "wander": 0.01,
+                "seed": 161
+            },
             "age": 50.0,
             "breakage": 0.35,
             "scatter": 0.03,

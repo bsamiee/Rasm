@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/imaging/color/luminance.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -26,18 +27,18 @@ typedef struct Noise_reduction {
     float chroma MEANING("Strength on color in deviations of the noise, 0 leaves it alone");
 } Noise_reduction;
 
-typedef struct Defect_repair {
-    packed_float3 luminance MEANING("Share of each channel in luminance");
+typedef struct Defect_search {
+    Light_weights light;
     float threshold MEANING("Stops a defect stands beyond its bounds before it counts");
-    float softness MEANING("Stops over which the repair comes in");
+    float softness MEANING("Stops over which a mark comes in");
     float reach MEANING("Pixels around a defect whose texture it is compared with");
     float isolation MEANING("Times the surrounding texture a defect has to stand out, where 0 takes every spot");
-    float dark MEANING("Share of dark defects repaired, dust and dirt on a print");
-    float bright MEANING("Share of bright defects repaired, scratches and dirt on a negative");
-} Defect_repair;
+    float dark MEANING("Share in which dark defects are marked, dust and dirt on a print");
+    float bright MEANING("Share in which bright defects are marked, scratches and dirt on a negative");
+} Defect_search;
 
 typedef struct Fringe_removal {
-    packed_float3 luminance MEANING("Share of each channel in luminance");
+    Light_weights light;
     float radius MEANING("Reach of the fringe in pixels");
     float contrast MEANING("Stops across an edge that count as a full edge");
     float amount MEANING("Share of the fringe removed");
@@ -53,14 +54,14 @@ typedef struct Flicker_removal {
 static_assert(sizeof(Noise_profile) == 8U && alignof(Noise_profile) == 4U);
 static_assert(sizeof(Noise_measurement) == 8U && alignof(Noise_measurement) == 4U);
 static_assert(sizeof(Noise_reduction) == 20U && alignof(Noise_reduction) == 4U);
-static_assert(sizeof(Defect_repair) == 36U && alignof(Defect_repair) == 4U);
+static_assert(sizeof(Defect_search) == 36U && alignof(Defect_search) == 4U);
 static_assert(sizeof(Fringe_removal) == 32U && alignof(Fringe_removal) == 4U);
 static_assert(sizeof(Flicker_removal) == 8U && alignof(Flicker_removal) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-namespace cleaning {
+namespace restoration {
 
 constexpr constant metal::float3x3 rgb_to_opponent(float3(1.0F / 3.0F, 0.5F, 0.25F), float3(1.0F / 3.0F, 0.0F, -0.5F), float3(1.0F / 3.0F, -0.5F, 0.25F));
 constexpr constant metal::float3x3 opponent_to_rgb(float3(1.0F), float3(1.0F, 0.0F, -1.0F), float3(2.0F / 3.0F, -4.0F / 3.0F, 2.0F / 3.0F));

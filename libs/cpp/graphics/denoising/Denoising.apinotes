@@ -1,6 +1,4 @@
 ---
 Name: Denoising
 Tags:
-    - { Name: metal_error, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe }
-    - { Name: metal_denoiser, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
-    - { Name: metal_illumination_filter, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
+    - { Name: denoising_filter, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }

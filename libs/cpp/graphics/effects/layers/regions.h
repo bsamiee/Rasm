@@ -85,9 +85,15 @@ struct Region_shape {
     auto operator()(const Number x, const Number y) const -> Shape_sample<Number> {
         const auto outer = whole(x, y);
         const float narrow = metal::min(whole.half_size.x, whole.half_size.y);
-        const auto met = [&](const Number first, const Number second) { return corner_distance(first + rounding, second + rounding) - rounding; };
-        const Number ringed = hole > 0.0F ? met(outer.distance, -opening()(x, y).distance) : outer.distance;
-        return Shape_sample<Number>{cut ? met(ringed, wedge(x, y)) : ringed, hole > 0.0F ? (1.0F - hole) * narrow : outer.width};
+        const Number ringed = hole > 0.0F ? max(outer.distance, -opening()(x, y).distance) : outer.distance;
+        const float band = hole > 0.0F ? (1.0F - hole) * narrow : outer.width;
+        const auto severed = [&]() -> Shape_sample<Number> {
+            const float turned = edge.x > 0.0F ? edge.y : 1.0F;
+            const float corner = metal::min3(rounding, 0.5F * band, 0.5F * (1.0F + hole) * narrow * turned);
+            const float apart = edge.x > 0.0F ? 2.0F * edge.y * metal::length(float2(primal(x), primal(y))) : INFINITY;
+            return {corner_distance(ringed + corner, wedge(x, y) + corner) - corner, metal::min(band, apart)};
+        };
+        return cut ? severed() : Shape_sample<Number>{ringed, band};
     }
 
     auto place(const float2 local, const Shape_contour contour) const -> Outline_place {

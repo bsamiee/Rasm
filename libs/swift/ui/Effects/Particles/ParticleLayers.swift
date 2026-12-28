@@ -86,7 +86,7 @@ public enum ParticleLayers: Sendable {
     public enum RibbonFlow: Sendable {
         case curl(scale: Float)
         case planar(normalizedVelocity: any MTLTexture)
-        case volume(normalizedVelocity: any MTLTexture, minimum: SIMD3<Float>, maximum: SIMD3<Float>, camera: ViewportCamera)
+        case volume(normalizedVelocity: any MTLTexture, minimum: SIMD3<Float>, maximum: SIMD3<Float>, camera: Camera)
     }
 
     public enum RibbonWidth: Sendable {
@@ -238,7 +238,7 @@ public enum ParticleLayers: Sendable {
         let device = graph.commandQueue.device
         let pixels = SIMD2(Float(destination.width), Float(destination.height))
         let canvas = SIMD3(pixels.x, pixels.y, 0)
-        let domain: (minimum: SIMD3<Float>, extent: SIMD3<Float>, velocity: (any MTLTexture)?, camera: ViewportCamera?, curlScale: Float) =
+        let domain: (minimum: SIMD3<Float>, extent: SIMD3<Float>, velocity: (any MTLTexture)?, camera: Camera?, curlScale: Float) =
             switch flow {
             case .curl(let scale) where scale.isFinite && scale > 0: (.zero, canvas, nil, nil, scale * pixels.min())
             case .curl: throw RenderingError.unmet(.parameters)

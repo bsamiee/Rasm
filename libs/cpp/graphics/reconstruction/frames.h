@@ -19,6 +19,18 @@ extern "C" {
 
 // --- [SCALING]
 
+typedef struct reconstruction_size {
+    uint32_t width;
+    uint32_t height;
+} reconstruction_size;
+
+typedef struct reconstruction_region {
+    uint32_t x;
+    uint32_t y;
+    uint32_t width;
+    uint32_t height;
+} reconstruction_region;
+
 typedef enum __attribute__((enum_extensibility(closed))) reconstruction_color_mode : uint32_t {
     reconstruction_color_mode_perceptual,
     reconstruction_color_mode_linear,
@@ -62,8 +74,8 @@ typedef struct reconstruction_frame {
     metal_packed_float4x4 view_to_clip MEANING("Read with guides and with an interval, which takes the near and far distances and the field of view from it");
     packed_float2 jitter MEANING("Color pixels the whole picture is moved right and down in this frame, as in metal_depth_view");
     packed_float2 motion_scale MEANING("Color pixels, right and down, for a unit of motion, 0 for 1");
-    metal_grid_origin content_origin MEANING("First pixel the renderer filled in color, depth, motion and the reactive share");
-    metal_grid_origin content_size MEANING("Pixels it filled, 0 for all. Without noise guides a renderer may change it from frame to frame and keep its history");
+    reconstruction_region content MEANING(
+        "Pixels the renderer filled in color, depth, motion and the reactive share, all 0 for the whole. Without noise guides its size may change from frame to frame and the history stays");
     float pre_exposure MEANING("Factor color was already multiplied by, 0 for none");
     reconstruction_color_mode color_mode MEANING("How a picture without motion is encoded");
     uint32_t depth_reversed MEANING("1 where depth falls with distance");
@@ -123,11 +135,11 @@ typedef struct reconstruction_light_filter reconstruction_light_filter;
 
 [[gnu::nothrow]] reconstruction_support reconstruction_support_read(METAL_OBJECT(MTLDevice) device);
 
-[[gnu::nothrow]] MEANING("Pixels to render for an output, rounded up so that no side is enlarged past what the device allows for a moving view, with noise guides or without") metal_grid_origin
-    reconstruction_render_size(METAL_OBJECT(MTLDevice) device, metal_grid_origin output, float enlargement MEANING("Side of the output over that of the picture, 3 to render a third"));
+[[gnu::nothrow]] MEANING("Pixels to render for an output, rounded up so that no side is enlarged past what the device allows for a moving view, with noise guides or without") reconstruction_size
+    reconstruction_render_size(METAL_OBJECT(MTLDevice) device, reconstruction_size output, float enlargement MEANING("Side of the output over that of the picture, 3 to render a third"));
 
 [[gnu::nothrow]] MEANING("Shift of the picture for one frame of a sequence, at most half a pixel either way. The more it enlarges, the longer the sequence runs before it repeats") packed_float2
-    reconstruction_jitter(uint32_t frame, metal_grid_origin color MEANING("Pixels the renderer fills"), metal_grid_origin output MEANING("Pixels of the output"));
+    reconstruction_jitter(uint32_t frame, reconstruction_size color MEANING("Pixels the renderer fills"), reconstruction_size output MEANING("Pixels of the output"));
 
 // --- [SCALER]
 

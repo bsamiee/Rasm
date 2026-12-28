@@ -26,19 +26,19 @@ public enum PlatformImagePass: Sendable {
     }
 
     public static func frameInputs(
-        depth: any MTLTexture, objectIDs: any MTLTexture, motion: any MTLTexture, reactive: any MTLTexture, camera: ViewportCamera, previous: ViewportCamera, objects: [Object_motion],
+        depth: any MTLTexture, objectIDs: any MTLTexture, motion: any MTLTexture, reactive: any MTLTexture, camera: Camera, previous: Camera, objects: [Object_motion],
         into graph: inout PassGraph, currentJitterPixels: SIMD2<Float> = .zero
     ) throws(RenderingError) {
         try motion.requireFormat(in: [.rg16Float, .rg32Float, .rgba16Float, .rgba32Float])
         try reactive.requireFormat(in: [.r8Unorm, .r16Float, .r32Float])
         try RenderingError.require(currentJitterPixels.x.isFinite && currentJitterPixels.y.isFinite, .parameters)
         let frame = Frame_motion(
-            current: try camera.view(width: motion.width, height: motion.height, jitter: currentJitterPixels), previous: try previous.view(of: motion).camera, objects: 0)
+            current: try camera.view(width: motion.width, height: motion.height, jitter: currentJitterPixels), previous: try previous.measured(from: camera.origin).view(of: motion).camera, objects: 0)
         try EffectLibrary.encode(try frame.passes(from: depth, identifiers: objectIDs, objects: objects, into: motion, reactive: reactive), into: &graph)
     }
 
     public static func temporalUpscale(
-        _ frame: TemporalUpscaler.Frame, using upscaler: TemporalUpscaler, objectIDs: any MTLTexture, camera: ViewportCamera, previous: ViewportCamera, objects: [Object_motion],
+        _ frame: TemporalUpscaler.Frame, using upscaler: TemporalUpscaler, objectIDs: any MTLTexture, camera: Camera, previous: Camera, objects: [Object_motion],
         into graph: inout PassGraph
     ) throws(RenderingError) {
         let reactive: any MTLTexture =

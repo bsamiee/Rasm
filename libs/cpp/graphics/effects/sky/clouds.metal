@@ -98,7 +98,7 @@ auto surface_pixel(const uint2 pixel, const uint2 size, const metal::texture2d<f
             const Cloud_phase phase = phase_of(here.deck, here.ice, body, cosine);
             const auto diffusion = shading::diffusion_of(cloud_medium(decks[here.deck].matter, here.ice), phase.asymmetry());
             const float3 daylight = sight.exposure * shading::air_seen(atmosphere.direct(point, sight.bodies[body]));
-            const float3 skylight = sight.exposure * shading::air_seen(atmosphere.diffuse(point, sight.bodies[body]) + (body == 0U ? atmosphere.shone(point) : float4(0.0F)));
+            const float3 skylight = sight.exposure * shading::air_seen(atmosphere.diffuse(point, sight.bodies[body]) + (body == 0U ? atmosphere.shone(point, sight) : float4(0.0F)));
             const float4 whole = shades.around(here.deck, body, point, toward);
             const auto direct = [&] {
                 const metal::texture3d<float> volume = stored[body * march.decks + here.deck];

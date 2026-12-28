@@ -2,10 +2,7 @@
 #error "Denoising benchmarks compile with -fobjc-arc"
 #endif
 
-#include "graphics/denoising/denoiser.h"
-
-#import <Foundation/NSArray.h>
-#import <Foundation/NSObject.h>
+#import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <benchmark/benchmark_api.h>
 #include <benchmark/counter.h>
@@ -32,6 +29,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -39,7 +37,7 @@
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "graphics/denoising/interface_digest.h"
+#include "graphics/denoising/denoising.h"
 #include "metal/buffer.hpp"
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
@@ -48,7 +46,6 @@ namespace bench {
 
 namespace {
 
-using test::metal::buffer_span;
 using test::metal::Gpu_interval;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -61,10 +58,10 @@ constexpr auto resolutions = std::to_array<Extent>({{.width = 512U, .height = 51
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Fixture_spec {
-    metal_pixel_format format{metal_pixel_format_float4};
-    metal_denoise_kind kind{metal_denoise_kind_beauty};
-    metal_denoise_quality quality{metal_denoise_quality_fast};
-    bool guided{kind == metal_denoise_kind_beauty};
+    MTLPixelFormat format{MTLPixelFormatRGBA32Float};
+    denoising_kind kind{denoising_kind_beauty};
+    denoising_quality quality{denoising_quality_fast};
+    bool guided{kind == denoising_kind_beauty};
 };
 
 struct Surface {
@@ -75,14 +72,14 @@ struct Surface {
 };
 
 struct Frame {
-    metal_denoise_request request;
+    denoising_request request;
     double initial_mse;
 };
 
 struct Scene {
     std::vector<simd_float4> clean;
     std::vector<Frame> frames;
-    std::vector<id<MTLBuffer>> planes;
+    std::vector<id<MTLTexture>> planes;
 };
 
 struct Denoised {
@@ -171,24 +168,29 @@ namespace {
 
 template <auto Operation>
 auto call(std::string_view fallback, auto... arguments) -> std::expected<void, std::string> {
-    std::unique_ptr<const metal_error, std::constant_wrapper<metal_error_destroy>> error;
-    const auto status = Operation(arguments..., std::out_ptr(error));
-    return status == metal_status_done ? std::expected<void, std::string>{} : std::unexpected{std::string{error ? metal_error_message_read(error.get()) : fallback}};
+    void* error = nullptr;
+    const auto status = Operation(arguments..., &error);
+    const NSError* const reason = (__bridge_transfer NSError*)error;
+    return status == scheduling_status_done ? std::expected<void, std::string>{} : std::unexpected{reason != nil ? std::string{reason.localizedDescription.UTF8String} : std::string{fallback}};
 }
 
 struct Session {
     DNOCapturingQueue* _Nonnull queue;
-    std::unique_ptr<metal_denoiser, std::constant_wrapper<metal_denoiser_destroy>> denoiser{};
+    std::unique_ptr<denoising_filter, std::constant_wrapper<denoising_filter_destroy>> filter{};
 
-    auto submit(const metal_denoise_request& request) const {
+    auto submit(const denoising_request& request) const {
         @autoreleasepool {
-            auto submitted = call<metal_denoiser_execute>("metal_denoiser_execute failed", denoiser.get(), &request);
+            auto submitted = call<denoising_filter_execute>("denoising_filter_execute failed", filter.get(), &request);
             NSArray<id<MTLCommandBuffer>>* const commands = [queue drainCommands];
             return std::move(submitted).transform([commands] { return commands; });
         }
     }
 
-    auto sync() const { return call<metal_denoiser_sync>("metal_denoiser_sync failed", denoiser.get()); }
+    auto drain() const {
+        const auto last = [queue.upstream commandBuffer];
+        [last commit];
+        [last waitUntilCompleted];
+    }
 };
 
 struct Fixture {
@@ -225,22 +227,27 @@ auto surface_of(float across, float down) noexcept -> Surface {
     };
 }
 
-auto target_texel(const Surface& surface, metal_denoise_kind kind) noexcept -> simd_float4 {
+auto target_texel(const Surface& surface, denoising_kind kind) noexcept -> simd_float4 {
     switch (kind) {
-    case metal_denoise_kind_beauty:
-    case metal_denoise_kind_lightmap:
+    case denoising_kind_beauty:
+    case denoising_kind_lightmap:
+    case denoising_kind_directional_lightmap:
         return surface.clean;
-    case metal_denoise_kind_albedo:
+    case denoising_kind_albedo:
         return surface.albedo;
-    case metal_denoise_kind_normal:
+    case denoising_kind_normal:
         return simd_make_float4(surface.normal.xyz, 1.0F);
     }
-    return surface.clean;
 }
 
 auto squared_error(simd_float4 actual, simd_float4 target) noexcept -> double { return simd_length_squared(simd_double(actual.xyz) - simd_double(target.xyz)); }
 
-constexpr auto pixel_bytes(metal_pixel_format format) noexcept -> std::size_t { return format == metal_pixel_format_half4 ? sizeof(simd_half4) : sizeof(simd_float4); }
+template <typename Element>
+auto bytes_of(id<MTLTexture> _Nonnull texture) noexcept -> std::span<Element> {
+    return test::metal::buffer_span<Element>(texture.buffer);
+}
+
+constexpr auto pixel_bytes(MTLPixelFormat format) noexcept -> std::size_t { return format == MTLPixelFormatRGBA16Float ? sizeof(simd_half4) : sizeof(simd_float4); }
 
 auto timing_of(NSArray<id<MTLCommandBuffer>>* _Nonnull commands, double previous_end) -> std::expected<Queue_timing, std::string> {
     const auto widened = [](Gpu_interval held, Gpu_interval next) static { return Gpu_interval{.start = std::min(held.start, next.start), .end = std::max(held.end, next.end)}; };
@@ -277,25 +284,28 @@ auto scene_of(id<MTLDevice> _Nonnull device, Extent extent, Fixture_spec spec) -
     constexpr std::array guides{&Surface::albedo, &Surface::normal};
     const auto guide_count = spec.guided ? guides.size() : 0UZ;
     const auto plane_count = 1UZ + alternating_frames + guide_count;
-    return data::outcomes::traverse(std::views::indices(plane_count), [device, plane_bytes](std::size_t) -> std::expected<id<MTLBuffer>, std::string> {
-        const id<MTLBuffer> plane = [device newBufferWithLength:plane_bytes options:MTLResourceStorageModeShared];
-        return plane != nil && buffer_span<const std::byte>(plane).size() == plane_bytes ? std::expected<id<MTLBuffer>, std::string>{plane}
-                                                                                         : std::unexpected{std::string{"Cannot allocate shared HDR and AOV buffers"}};
-    }).transform([&](std::vector<id<MTLBuffer>> planes) {
-        std::ranges::fill(buffer_span<std::byte>(planes.front()), std::byte{});
+    return data::outcomes::traverse(std::views::indices(plane_count), [&](std::size_t) -> std::expected<id<MTLTexture>, std::string> {
+        const id<MTLBuffer> buffer = [device newBufferWithLength:plane_bytes options:MTLResourceStorageModeShared];
+        MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:spec.format width:extent.width height:extent.height mipmapped:NO];
+        descriptor.storageMode = MTLStorageModeShared;
+        const id<MTLTexture> plane = [buffer newTextureWithDescriptor:descriptor offset:0U bytesPerRow:extent.width * pixel_bytes(spec.format)];
+        return plane != nil && bytes_of<const std::byte>(plane).size() == plane_bytes ? std::expected<id<MTLTexture>, std::string>{plane}
+                                                                                      : std::unexpected{std::string{"Cannot allocate shared HDR and AOV textures"}};
+    }).transform([&](std::vector<id<MTLTexture>> planes) {
+        std::ranges::fill(bytes_of<std::byte>(planes.front()), std::byte{});
         const auto auxiliary = std::span{planes}.subspan(1UZ, guide_count);
-        const auto destinations = auxiliary | std::views::transform(buffer_span<std::byte>) | std::ranges::to<std::vector>();
+        const auto destinations = auxiliary | std::views::transform(bytes_of<std::byte>) | std::ranges::to<std::vector>();
         const auto colors = std::span{planes}.last<alternating_frames>();
         auto exposures = std::views::indices(colors.size()) | std::views::transform([&](std::size_t frame) {
             const auto seed = denoising_seed ^ static_cast<std::uint32_t>(frame * 0x9E37U) ^ ((extent.width * 31U) + extent.height);
-            return Exposure{.bytes = buffer_span<std::byte>(colors[frame]), .engine = std::mt19937{seed}};
+            return Exposure{.bytes = bytes_of<std::byte>(colors[frame]), .engine = std::mt19937{seed}};
         }) | std::ranges::to<std::vector>();
         std::vector<simd_float4> clean(pixels);
         const auto step = [](std::uint32_t length) static { return length > 1U ? 1.0F / static_cast<float>(length - 1U) : 1.0F; };
         const float across_step = step(extent.width);
         const float down_step = step(extent.height);
-        const bool unit_range = spec.kind == metal_denoise_kind_albedo;
-        const auto encode = [format = spec.format](simd_float4 values, auto store) { return format == metal_pixel_format_half4 ? store(simd_half(values)) : store(values); };
+        const bool unit_range = spec.kind == denoising_kind_albedo;
+        const auto encode = [format = spec.format](simd_float4 values, auto store) { return format == MTLPixelFormatRGBA16Float ? store(simd_half(values)) : store(values); };
         std::ranges::for_each(std::views::indices(pixels), [&](std::size_t at) {
             const auto write = [at](std::span<std::byte> bytes, const auto& texel) {
                 const auto encoded = std::as_bytes(std::span{&texel, 1UZ});
@@ -321,22 +331,22 @@ auto scene_of(id<MTLDevice> _Nonnull device, Extent extent, Fixture_spec spec) -
                 });
             });
         });
-        const auto plane = [format = spec.format](
-                               id<MTLBuffer> _Nullable buffer) { return metal_denoise_plane{.buffer = (__bridge void*)buffer, .byte_offset = 0U, .row_bytes = 0U, .format = format, .reserved = 0U}; };
-        const auto frame = [&](id<MTLBuffer> color, const Exposure& exposure) {
-            const metal_denoise_request request{
-                .image = plane(color),
-                .output = plane(planes.front()),
-                .albedo = plane(spec.guided ? auxiliary.front() : nil),
-                .normal = plane(spec.guided ? auxiliary.back() : nil),
-                .width = extent.width,
-                .height = extent.height,
-                .input_scale = 0.0F,
+        const auto frame = [&](id<MTLTexture> color, const Exposure& exposure) {
+            const denoising_request request{
+                .image = color,
+                .output = planes.front(),
+                .albedo = spec.guided ? auxiliary.front() : nil,
+                .normal = spec.guided ? auxiliary.back() : nil,
+                .cancelled = nullptr,
+                .share = nullptr,
+                .finished = [](void*, scheduling_status, void* error) static { std::ignore = (__bridge_transfer id)error; },
+                .context = nullptr,
+                .memory = 0U,
                 .kind = spec.kind,
                 .quality = spec.quality,
-                .flags = spec.guided ? metal_denoise_flags_clean_aux : metal_denoise_flags_none,
-                .memory_budget_mib = std::numeric_limits<std::uint32_t>::max(),
-                .reserved = 0U
+                .encoding = denoising_encoding_hdr,
+                .guides = spec.guided ? denoising_guides_clean : denoising_guides_noisy,
+                .input_scale = 0.0F
             };
             return Frame{.request = request, .initial_mse = exposure.squared / static_cast<double>(pixels * simd::traits<simd_float3>::count)};
         };
@@ -350,7 +360,7 @@ auto session_of(id<MTLDevice> _Nonnull device) -> std::expected<Session, std::st
         const id<MTLCommandQueue> queue = [device newCommandQueue];
         const auto open = [&] {
             Session session{.queue = [[DNOCapturingQueue alloc] initWithQueue:static_cast<id<MTLCommandQueue> _Nonnull>(queue)]};
-            const auto created = call<metal_denoiser_create>("metal_denoiser_create failed", denoising_interface_digest, (__bridge void*)session.queue, std::out_ptr(session.denoiser));
+            const auto created = call<denoising_filter_create>("denoising_filter_create failed", static_cast<id<MTLCommandQueue>>(static_cast<id>(session.queue)), std::out_ptr(session.filter));
             return created.transform([&] { return std::move(session); });
         };
         return queue != nil ? open() : std::unexpected{std::string{"Cannot create a Metal command queue for OIDN"}};
@@ -358,7 +368,7 @@ auto session_of(id<MTLDevice> _Nonnull device) -> std::expected<Session, std::st
 }
 
 auto denoised_of(const Scene& scene, const Frame& frame) -> std::expected<Denoised, std::string> {
-    const auto bytes = buffer_span<const std::byte>(scene.planes.front());
+    const auto bytes = bytes_of<const std::byte>(scene.planes.front());
     const auto format = frame.request.output.format;
     const auto read = [&] -> std::expected<Denoised, std::string> {
         std::vector<simd_float4> output(scene.clean.size());
@@ -370,7 +380,7 @@ auto denoised_of(const Scene& scene, const Frame& frame) -> std::expected<Denois
             });
         };
         const auto copy = [&] { std::ranges::copy(bytes, std::as_writable_bytes(std::span{output}).begin()); };
-        format == metal_pixel_format_half4 ? widen() : copy();
+        format == MTLPixelFormatRGBA16Float ? widen() : copy();
         const double squared = std::ranges::fold_left(std::views::zip_transform(squared_error, output, scene.clean), 0.0, std::plus{});
         const Denoised made{.digest = digest(output), .denoised_mse = squared / static_cast<double>(output.size() * simd::traits<simd_float3>::count)};
         const bool finite = std::ranges::all_of(output, [](simd_float4 pixel) static { return std::isfinite(pixel.w); }) && std::isfinite(squared);
@@ -389,7 +399,8 @@ auto fixture_of(Extent extent, Fixture_spec spec) -> std::expected<Fixture, std:
         })
         .and_then([](Fixture fixture) {
             const auto sample = [&](const Frame& frame) {
-                return fixture.session.submit(frame.request).and_then([&](NSArray<id<MTLCommandBuffer>>*) { return fixture.session.sync(); }).and_then([&] {
+                return fixture.session.submit(frame.request).and_then([&](NSArray<id<MTLCommandBuffer>>*) {
+                    fixture.session.drain();
                     return denoised_of(fixture.scene, frame);
                 });
             };
@@ -453,7 +464,8 @@ auto fixture_of(Extent extent, Fixture_spec spec) -> std::expected<Fixture, std:
             .and_then(run)
             .and_then([&] {
                 const std::size_t last_index = (submitted - 1U) % frames.size();
-                return fixture.session.sync().and_then([&] { return denoised_of(fixture.scene, frames[last_index]); }).and_then([&](const Denoised& actual) -> std::expected<void, std::string> {
+                fixture.session.drain();
+                return denoised_of(fixture.scene, frames[last_index]).and_then([&](const Denoised& actual) -> std::expected<void, std::string> {
                     const auto expected = fixture.expected[last_index].digest;
                     return actual.digest == expected ? std::expected<void, std::string>{}
                                                      : std::unexpected{std::format("Expected OIDN frame {} digest {:016x}, read {:016x}", last_index, expected, actual.digest)};
@@ -461,7 +473,7 @@ auto fixture_of(Extent extent, Fixture_spec spec) -> std::expected<Fixture, std:
             })
             .transform([&] {
                 const std::size_t alloc_after = output.device.currentAllocatedSize;
-                const auto allocated = std::ranges::fold_left(planes, 0UZ, [](std::size_t sum, id<MTLBuffer> plane) static { return sum + plane.allocatedSize; });
+                const auto allocated = std::ranges::fold_left(planes, 0UZ, [](std::size_t sum, id<MTLTexture> plane) static { return sum + plane.allocatedSize; });
                 const auto digests = fixture.expected | std::views::transform(&Denoised::digest) | std::ranges::to<std::vector>();
                 const double mse = std::ranges::fold_left(fixture.expected | std::views::transform(&Denoised::denoised_mse), 0.0, std::plus{}) / static_cast<double>(frames.size());
                 record_digest(state, digest(digests));
@@ -492,12 +504,12 @@ auto register_benchmarks() -> void {
         registered.Unit(benchmark::kMillisecond);
     };
     add("denoising/beauty/fast");
-    add("denoising/beauty/balanced", {.quality = metal_denoise_quality_balanced});
-    add("denoising/beauty/high", {.quality = metal_denoise_quality_high});
-    add("denoising/beauty/half4", {.format = metal_pixel_format_half4});
+    add("denoising/beauty/balanced", {.quality = denoising_quality_balanced});
+    add("denoising/beauty/high", {.quality = denoising_quality_high});
+    add("denoising/beauty/half4", {.format = MTLPixelFormatRGBA16Float});
     add("denoising/beauty/unguided", {.guided = false});
-    add("denoising/lightmap", {.kind = metal_denoise_kind_lightmap});
-    add("denoising/albedo", {.kind = metal_denoise_kind_albedo});
+    add("denoising/lightmap", {.kind = denoising_kind_lightmap});
+    add("denoising/albedo", {.kind = denoising_kind_albedo});
 }
 
 }

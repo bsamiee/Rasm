@@ -248,6 +248,11 @@ static inline auto ramp_sample(const device Color* const colors, const uint firs
     return ramp_value(count, offset, position, [&](const uint at) { return float4(colors[first + at]); });
 }
 
+template <typename Color>
+static inline auto ramp_sample(constant Color* const colors, const uint first, const uint count, const float offset, const float position) -> float4 {
+    return ramp_value(count, offset, position, [&](const uint at) { return float4(colors[first + at]); });
+}
+
 template <typename Read>
 [[gnu::always_inline]] static inline auto tetrahedral(const float3 share, const Read corner) {
     const float3 rank = float3(share.yzx < share) + float3(share.zxy <= share);

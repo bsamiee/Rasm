@@ -14,7 +14,7 @@ extension viewport_occlusion: CameraRecord {
     public static let standard = Self(camera: .init(), occlusion: metal_occlusion_parameters(radius: 0.6, thickness: 0.15, power: 1.2, slices: 2, steps: 6, seed: 0, frame: 0))
 
     public func passes(
-        _ surface: ViewportSurfaces, camera: ViewportCamera, filter: metal_occlusion_filter = .standard, over picture: (any MTLTexture)? = nil,
+        _ surface: ViewportSurfaces, camera: Camera, filter: metal_occlusion_filter = .standard, over picture: (any MTLTexture)? = nil,
         bouncing light: (picture: any MTLTexture, bounced: any MTLTexture)? = nil, open: (any MTLTexture)? = nil, through intermediate: any MTLTexture, into target: any MTLTexture
     ) throws(RenderingError) -> [Pass] {
         try target.requireExtent(of: [intermediate] + [picture, light?.picture, light?.bounced, open].compactMap(\.self))
@@ -38,7 +38,7 @@ extension viewport_shadow: CameraRecord {
         camera: .init(), contact: metal_contact_parameters(bias: 0, thickness: 0.12, growth: 1, soft: SIMD2(0.15, 0.4), clearance: 0, fade: 0.3, steps: 12), sun: packed_float3(x: 0.4, y: 0.7, z: 0.5),
         sun_cosine: 1, up: .init(), reach: 0.8, lift: 0.01, strength: 1, grazing: 0, samples: 1, seed: 0, frame: 0)
 
-    public func pass(_ surface: ViewportSurfaces, over picture: (any MTLTexture)? = nil, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
+    public func pass(_ surface: ViewportSurfaces, over picture: (any MTLTexture)? = nil, camera: Camera, into target: any MTLTexture) throws(RenderingError) -> Pass {
         let direction = try viewportDirection(sun)
         try RenderingError.require(1...UInt32(viewport_shadow_most_samples) ~= samples, .capacity(Int(samples), limit: Int(viewport_shadow_most_samples)))
         try RenderingError.require(1...UInt32(metal_shadow_most_steps) ~= contact.steps, .capacity(Int(contact.steps), limit: Int(metal_shadow_most_steps)))
@@ -57,7 +57,7 @@ extension viewport_reflection: CameraRecord {
         alignment: 0.75, distance_fade: 0.75)
 
     public func pass(
-        _ surface: ViewportSurfaces, on plane: ViewportPlane? = nil, depth: any MTLTexture, color: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture
+        _ surface: ViewportSurfaces, on plane: ViewportPlane? = nil, depth: any MTLTexture, color: any MTLTexture, camera: Camera, into target: any MTLTexture
     ) throws(RenderingError) -> Pass {
         let record = try seen(from: camera, in: target).with { mirror in
             mirror.plane = plane?.uniforms ?? mirror.plane
@@ -83,7 +83,7 @@ public struct AccumulatedView: Sendable {
     }
 
     public func accumulating(
-        _ picture: any MTLTexture, depth: any MTLTexture, normals: (any MTLTexture)? = nil, motion: (any MTLTexture)? = nil, field: motion_field? = nil, camera: ViewportCamera,
+        _ picture: any MTLTexture, depth: any MTLTexture, normals: (any MTLTexture)? = nil, motion: (any MTLTexture)? = nil, field: motion_field? = nil, camera: Camera,
         onto previous: Self? = nil, settings: metal_accumulation = .resting
     ) throws(RenderingError) -> Pass {
         try color.requireExtent(of: [picture, depth] + [normals].compactMap(\.self))
@@ -116,12 +116,12 @@ extension metal_accumulation {
 
 extension TemporalUpscaler {
     public func passes(
-        color: any MTLTexture, depth: any MTLTexture, camera: ViewportCamera, after previous: (camera: ViewportCamera, time: Double)?, at time: Double, jitter: SIMD2<Float> = .zero,
+        color: any MTLTexture, depth: any MTLTexture, camera: Camera, after previous: (camera: Camera, time: Double)?, at time: Double, jitter: SIMD2<Float> = .zero,
         into target: any MTLTexture, in graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
         let motion = try graph.effectTexture(like: color, format: .rg16Float, label: "Viewport.Motion")
         let current = try camera.view(width: color.width, height: color.height, jitter: jitter)
-        let velocity = Frame_motion(current: current, previous: try previous?.camera.view(of: color).camera ?? current.camera, objects: 0)
+        let velocity = Frame_motion(current: current, previous: try previous?.camera.measured(from: camera.origin).view(of: color).camera ?? current.camera, objects: 0)
         let frame = Frame(color: color, depth: depth, motion: motion, into: target, at: time, previousTime: previous?.time, jitter: jitter, depthReversed: camera.order == .reversed)
         return try velocity.passes(from: depth, into: motion) + [.upscale(frame, using: self)]
     }
@@ -129,7 +129,7 @@ extension TemporalUpscaler {
 
 // --- [DEPTH_PYRAMID] -------------------------------------------------------------------
 
-extension ViewportCamera {
+extension Camera {
     private enum DepthPyramid {}
 
     public func depthPyramid(of positions: any MTLTexture, session: ComputeEffectSession, in graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {

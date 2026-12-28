@@ -73,7 +73,8 @@
             "haze": 0.2,
             "haze_spread": 0.35,
             "etch": 0.05
-        }
+        },
+        "hot_dipped": { "waves": [{ "amplitude": 1e-5, "wavelength": 0.025, "stretch": 1.0 }], "tool": { "share": 1.0 }, "roughness": 0.2, "mottle_size": 0.02, "etch": 1.0, "seed": 41 }
     },
     "material_finish": {
         "mirror": { "source": "BSSA, Specifying finishes for stainless steel flat products: 2P bright polished, Ra below 0.1 um", "passes": [{ "name": "buff", "base": "buff", "waves": ["sheet", "buffed"], "seed": 110 }] },

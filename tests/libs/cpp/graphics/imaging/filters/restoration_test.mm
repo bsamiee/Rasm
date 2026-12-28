@@ -10,7 +10,7 @@
 #include "metal/image.hpp"
 
 extern "C" {
-#include "graphics/imaging/filters/cleaning.h"
+#include "graphics/imaging/filters/restoration.h"
 }
 
 namespace imaging {
@@ -35,14 +35,20 @@ TEST_CASE("Quieting photon noise keeps the mean light of a flat picture", "[gpu]
         const auto deviations = image.solid({1.0F, 1.0F, 1.0F, 1.0F}, 2, 1);
         const auto settings = image.uniform(Noise_reduction{.noise = noise, .measured = 0, .luminance = 2, .chroma = 2});
         const test::metal::Dispatch stabilize{
-            .entry = "noise_stabilized", .grid = image.extent, .buffers = {{.buffer = settings}}, .textures = {{.texture = stable}, {.index = 1, .texture = source}, {.index = 2, .texture = source}}
+            .entry = "imaging_noise_stabilized",
+            .grid = image.extent,
+            .buffers = {{.buffer = settings}},
+            .textures = {{.texture = stable}, {.index = 1, .texture = source}, {.index = 2, .texture = source}}
         };
         const test::metal::Dispatch filter{
-            .entry = "noise_filtered", .grid = image.extent, .buffers = {{.buffer = settings}}, .textures = {{.texture = quiet}, {.index = 1, .texture = stable}, {.index = 2, .texture = deviations}}
+            .entry = "imaging_noise_filtered",
+            .grid = image.extent,
+            .buffers = {{.buffer = settings}},
+            .textures = {{.texture = quiet}, {.index = 1, .texture = stable}, {.index = 2, .texture = deviations}}
         };
-        const auto actual =
-            image.pass({.entry = "noise_restored", .buffers = {{.buffer = settings}}, .textures = {{.index = 1, .texture = quiet}, {.index = 2, .texture = source}, {.index = 3, .texture = source}}},
-                {stabilize, filter});
+        const auto actual = image.pass(
+            {.entry = "imaging_noise_restored", .buffers = {{.buffer = settings}}, .textures = {{.index = 1, .texture = quiet}, {.index = 2, .texture = source}, {.index = 3, .texture = source}}},
+            {stabilize, filter});
         const auto mean = [](const auto& pixels) {
             return std::ranges::fold_left(pixels, 0.0, [](double sum, const auto& pixel) { return sum + static_cast<double>(pixel[1]); }) / static_cast<double>(std::ranges::size(pixels));
         };

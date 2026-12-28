@@ -12,6 +12,8 @@ public protocol ShaderRecord: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+package func identical<Value: BitwiseCopyable>(_ left: Value, _ right: Value) -> Bool { withUnsafeBytes(of: left) { lhs in withUnsafeBytes(of: right) { rhs in unsafe lhs.elementsEqual(rhs) } } }
+
 extension ShaderRecord {
     public func validate(into _: any MTLTexture) throws(RenderingError) {}
 

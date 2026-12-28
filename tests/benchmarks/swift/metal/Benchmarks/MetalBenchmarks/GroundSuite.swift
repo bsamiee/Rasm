@@ -26,6 +26,11 @@ internal func registerGround() {
             let density = try scalarR16Texture(device: output.device, width: 256, height: 256, frame: 1)
             let depth = try makeTexture(device: output.device, width: resolution.width, height: resolution.height, pixelFormat: .depth32Float, usage: .renderTarget, storageMode: .private)
             let camera = try defaultViewportCamera(width: resolution.width, height: resolution.height)
+            let clipFromScene =
+                switch camera.clipFromScene {
+                case let clipFromScene?: clipFromScene
+                case nil: throw RenderingError.unmet(.parameters)
+                }
             let attachments = MTL4RenderPassDescriptor.color(output, load: .clear)
             attachments.depthAttachment.texture = depth
             attachments.depthAttachment.loadAction = .clear
@@ -41,7 +46,7 @@ internal func registerGround() {
                 gusts: .init(wavelength: 1.6, advection: SIMD2(1.2, 0.4), evolution: 0.2), seed: 5, terrainAlignment: 0.55)
             return Workload(into: output) { step, graph throws(RenderingError) in
                 try graph.encode(clear)
-                try graph.encode(cover.passes(terrain: terrain, density: density, clipFromWorld: camera.clipFromWorld, camera: SIMD3(0, 1.5, 2), time: Double(step) / 60, into: output, depth: depth))
+                try graph.encode(cover.passes(terrain: terrain, density: density, clipFromWorld: clipFromScene, camera: SIMD3(0, 1.5, 2), time: Double(step) / 60, into: output, depth: depth))
             } answer: { _, picture in
                 let color = picture.mean()
                 return [picture.drawn(on: 1e-3...1), Claim("green over red in the blades", color.y / color.x, in: 1.2...3.5)]

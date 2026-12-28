@@ -2,7 +2,7 @@
     "material_embedded_fibers": {
         "chopped_straw": {
             "source": "studies/evidence/masonry/cement.md, Kahgel tested with straw 5 to 20 mm long and about 1 mm wide, about 10 seen per square centimeter, an order of size. Colors are estimates",
-            "strands": { "length": 0.012, "length_spread": 0.8, "width": 0.001, "width_spread": 0.5, "depth": 0.00015, "depth_spread": 0.6, "curvature_spread": 8.0, "orientation_spread": 3.1416, "density": 0.9, "density_spread": 0.6, "taper": 0.08, "seed": 21 },
+            "strands": { "length": 0.012, "length_spread": 0.8, "width": 0.001, "width_spread": 0.5, "depth": 0.00015, "depth_spread": 0.6, "curvature_spread": 8.0, "orientation_spread": 3.1416, "density": 0.9, "density_spread": 0.6, "taper": 0.08, "stiffness": 1.0, "seed": 21 },
             "color": [0.6, 0.45, 0.2],
             "aged": [0.42, 0.36, 0.27],
             "aging": 0.35,

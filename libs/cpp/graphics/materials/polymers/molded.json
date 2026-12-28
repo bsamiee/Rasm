@@ -26,7 +26,7 @@
         "polypropylene_welded": { "body": "polypropylene", "molding": "opposed_gates" },
         "polypropylene_haircell": { "body": "polypropylene", "grain": "haircell", "erosion": "vdi_18" },
         "polypropylene_chalked": { "body": "polypropylene_green", "etching": "sand", "molding": { "base": "crate", "ejectors": { "radius": 0.0 } }, "light": "garden", "scuffs": [{ "name": "nicks", "base": "nicks" }] },
-        "vinyl_leather_grain": { "body": "vinyl", "grain": { "creases": "pebble" }, "erosion": "vdi_18" },
+        "vinyl_leather_grain": { "body": "vinyl", "grain": { "grain": "pebble" }, "erosion": "vdi_18" },
         "acrylic_clear": { "body": "acrylic" },
         "acrylic_frosted": { "body": "acrylic", "erosion": "vdi_24" },
         "acrylic_crazed": {

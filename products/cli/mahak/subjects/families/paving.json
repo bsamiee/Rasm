@@ -19,7 +19,7 @@
                 "stage": "material_rubble",
                 "base": "sandstone",
                 "units": { "size": [0.42, 0.36], "joint": [0.038, 0.038], "divisions": 3, "tolerance": { "base": "salvaged", "tilt": [0.09, 0.09], "thickness": 0.016 } },
-                "stone": { "bed": { "body": { "color": [0.45, 0.29, 0.155] } } },
+                "stone": { "fines": { "body": { "color": [0.45, 0.29, 0.155] } } },
                 "pointing": { "base": "lime", "mortar": { "body": { "color": [0.24, 0.14, 0.066] } }, "joint": { "recess": 0.027 } }
             }
         ]

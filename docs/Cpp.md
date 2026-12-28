@@ -400,6 +400,7 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` under `project(<member>-tes
 
 - Nx reads the body of the function a manifest calls and none of its arguments, so the name of the function decides `test` or `test-host`
 - Link a library that needs Metal or Rhino through the function of that host. `add_suite` leaves its cases in `test`, on systems lacking the host
+- Give portable and hosted cases of one package a folder and a project each, with no manifest above them (`materials/limits`, `materials/baking`)
 
 ### [06.1]-[CASES]
 

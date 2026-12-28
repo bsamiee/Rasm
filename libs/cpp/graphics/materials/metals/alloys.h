@@ -1,9 +1,9 @@
 #pragma once
 
 #include "finishes.h"
+#include "grain_structure.h"
 #include "graphics/materials/loss.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/crystals.h"
 #include "graphics/materials/weathering/growth.h"
 #include "graphics/materials/weathering/handling.h"
 #include "graphics/materials/weathering/soiling.h"
@@ -11,15 +11,6 @@
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-typedef struct ROLE(finish, 0.05F) material_grains {
-    material_crystal_habit crystal MEANING("Size, spread and outline of a grain");
-    float slope PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Steepest slope a bared grain weathers or etches to, telling grains apart by the light they catch") USUAL(0.02F, 0.2F);
-    float twinning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the grains crossed by annealing twins");
-    float twin PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Mean width of a twin over that of its grain") USUAL(0.1F, 0.5F);
-    uint32_t seed MEANING("Draw of the ingot");
-    STAGE
-} material_grains;
 
 typedef struct ROLE(wear, 0.2F) material_tarnish {
     material_deposit matter MEANING("Oxide or sulfide of the film, whose index colors it by interference while it is thin and whose own color shows as it hides");
@@ -38,7 +29,7 @@ typedef struct ROLE(wear, 0.2F) material_tarnish {
 
 typedef struct ROLE(substance, 0.2F) material_alloy {
     metal_conductor metal MEANING("Measured index and extinction by wavelength");
-    material_grains grains MEANING("Crystals of the ingot, seen where the finish bares them");
+    material_grain_structure grains MEANING("Crystals of the ingot, seen where the finish bares them");
     material_tarnish tarnish MEANING("Film the alloy grows indoors");
 #ifdef __METAL_VERSION__
     auto substrate(const struct Surface_state held) const -> struct Surface_state;
@@ -59,35 +50,6 @@ typedef struct ROLE(substance, 0.2F) material_metal {
 #include "graphics/shading/light/optics.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-inline auto material_grains::operator()(const Surface_state held) const -> Surface_state {
-    const material_crystals ingot{.confluent = 1U, .seed = seed};
-    const Surface_location at = held.stock;
-    const auto exposed = [&](const Crystallite grain) -> Dual<2> {
-        const float4 draw = unit_draws(grain.key);
-        const float3 tilt(slope * metal::sqrt(draw.y) * bearing(math_tau * draw.z), 0.0F);
-        const auto plane = [&](const float3 normal) { return Dual<2>(metal::dot(grain.frame * grain.local, normal), at.differential(normal)); };
-        const auto twinned = [&]() -> Dual<2> {
-            const float3 axis(bearing(M_PI_F * draw.x), 0.0F);
-            const float pitch = crystal.size * twin;
-            const Lamella band = grain.lamella(axis * grain.frame, pitch, 0.0F, 0.0F, at);
-            const float across = metal::dot(tilt, axis);
-            const float sign = (band.index & 1) != 0 ? -1.0F : 1.0F;
-            const Dual<2> ridge = (band.place - 0.5F) * (pitch * across * sign * band.resolved);
-            return plane(tilt - across * axis) + ridge + hidden(at.along(axis), across * across, band.resolved);
-        };
-        return draw.w < twinning && twin > 0.0F ? twinned() : plane(tilt);
-    };
-    const auto bared = [&](const Dual<2> before, const Crystallite grain, const Dual<2> share) -> Dual<2> {
-        const Dual<2> facet = grain.reach > 0.0F ? exposed(grain) : at.hidden(0.5F * slope * slope);
-        return mix(before, facet, with<&Dual<2>::variance>(share, share.value * (1.0F - share.value)));
-    };
-    const auto weathered = [&] {
-        return held.raised(grown<2, 1U>(
-            ingot, [&](const uint) { return material_crystal_phase{.habit = crystal, .population = {.share = 1.0F}}; }, at, Crystal_setting{float3(0.0F, 0.0F, 1.0F), 0.0F}, Dual<2>(), bared));
-    };
-    return slope > 0.0F && crystal.size > 0.0F ? weathered() : held;
-}
 
 inline auto material_tarnish::over(const Surface_state held, const float relief) const -> Surface_state {
     const auto filmed = [&] {
@@ -124,8 +86,7 @@ inline auto material_alloy::operator()(const Surface_state held) const -> Surfac
 
 inline auto material_metal::operator()(const Surface_state held) const -> Surface_state {
     const Worked_metal made = finish.worked(alloy.substrate(held));
-    const material_grains bared = with<&material_grains::slope>(alloy.grains, alloy.grains.slope * made.open);
-    const Surface_state grained = bared(made.state);
+    const Surface_state grained = alloy.grains.bared(made.state, made.open);
     const Surface_state marked = marks.strokes.active() ? worn_by(grained, marks) : grained;
     const Surface_state aired = alloy.tarnish.over(marked, marked.height.value - made.state.height.value - made.state.recess.value);
     return prints.share > 0.0F ? prints(aired) : aired;

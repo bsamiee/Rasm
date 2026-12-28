@@ -210,7 +210,7 @@ struct Place {
             const float deviation = metal::sqrt(variance);
             const float standard = level.value / deviation;
             const float side = 1.0F - 2.0F * normal_survival(standard);
-            const float density = M_SQRT1_2_F * M_2_SQRTPI_F * metal::exp(-0.5F * standard * standard);
+            const float density = 2.0F * normal_density(standard);
             const Dual<N> mean = level.mapped(deviation * density + level.value * side, side, density / deviation);
             return Dual<N>{
                 mean.value,
@@ -617,7 +617,7 @@ struct Field {
     }
 
     template <typename Other, typename Mask>
-    auto blended(const Other& other, const Mask& mask) const {
+    auto blended(const Other& other, const Mask& mask, const float carried = 0.0F) const {
         const bool same_field = same_instance(*this, other);
         const bool mask_is_left = same_instance(*this, mask);
         const bool mask_is_right = same_instance(other, mask);
@@ -625,7 +625,7 @@ struct Field {
             const auto joined = [&] {
                 const auto next = other(at);
                 const auto& shared_mask = mask_is_left ? level : next;
-                return mask_is_left || mask_is_right ? mix(level, next, shared_mask) : mix(level, next, mask(at));
+                return mask_is_left || mask_is_right ? mix(level, next, shared_mask) : mix(level, next, mask(at), carried);
             };
             return same_field ? level : joined();
         });
@@ -670,6 +670,16 @@ struct Field {
     template <typename Other>
     friend auto operator*(const Field a, const Other b) {
         return a.then([=](const auto level, const auto at) { return level * valued(b, at); });
+    }
+
+    template <typename Other>
+    friend auto added(const Field a, const Other b, const float correlation) {
+        return a.then([=](const auto level, const auto at) { return added(level, b(at), correlation); });
+    }
+
+    template <typename Other>
+    friend auto multiplied(const Field a, const Other b, const float correlation) {
+        return a.then([=](const auto level, const auto at) { return multiplied(level, b(at), correlation); });
     }
 
     template <typename Other>

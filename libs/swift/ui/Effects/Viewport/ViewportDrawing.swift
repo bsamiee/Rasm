@@ -70,7 +70,7 @@ extension ViewportLineSegment {
 
 extension ViewportGeometryBuffer where Element == ViewportLineSegment {
     public func drafted(
-        with stroke: ViewportLineSegment.Stroke, hidden: ViewportLineSegment.HiddenStroke? = nil, pencil: ViewportLineSegment.Pencil? = nil, camera: ViewportCamera, into target: any MTLTexture,
+        with stroke: ViewportLineSegment.Stroke, hidden: ViewportLineSegment.HiddenStroke? = nil, pencil: ViewportLineSegment.Pencil? = nil, camera: Camera, into target: any MTLTexture,
         load: MTLLoadAction = .load
     ) throws(RenderingError) -> Pass {
         let depth = hidden?.depth
@@ -96,7 +96,7 @@ extension ViewportGeometryBuffer where Element == ViewportLineSegment {
 extension ViewportGeometryBuffer where Element == ViewportMeshVertex {
     public func xray(
         density: Float, rimExponent: Float = 2, minimumDensity: Float = 0, depthBias: Float = 0, focus: (object: UInt32, othersDensity: Float)? = nil, behind depth: any MTLTexture,
-        camera: ViewportCamera, into target: any MTLTexture, load: MTLLoadAction = .load
+        camera: Camera, into target: any MTLTexture, load: MTLLoadAction = .load
     ) throws(RenderingError) -> Pass {
         try validate(over: depth, into: target)
         let descriptor = try MTL4RenderPassDescriptor.behind(depth, into: target, load: load)
@@ -120,7 +120,7 @@ extension ViewportGeometryBuffer where Element == ViewportMeshVertex {
     }
 
     public func layeredTransparency(
-        tint: SIMD4<Float> = .one, depthBias: Float = 0, tailDepthFalloff: Float = 4, tailOpacity: Float = 1, behind depth: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture,
+        tint: SIMD4<Float> = .one, depthBias: Float = 0, tailDepthFalloff: Float = 4, tailOpacity: Float = 1, behind depth: any MTLTexture, camera: Camera, into target: any MTLTexture,
         load: MTLLoadAction = .load
     ) throws(RenderingError) -> Pass {
         try validate(over: depth, into: target)

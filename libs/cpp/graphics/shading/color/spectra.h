@@ -395,6 +395,39 @@ PRESET metal_spectral_quadrature visible_light = {.shortest = 0.4F, .longest = 0
 PRESET metal_spectral_quadrature glowing_light = {.shortest = 0.4F, .longest = 0.76F, .count = 16U, .offset = 0.5F, .averaging = 1.0F};
 PRESET metal_daylight illuminant_d65 = {.temperature = 6504.0F, .luminance = 1.0F};
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline float shading_air_share(const packed_float3 color, const float red, const float green, const float blue) {
+    const float share = color.x * red + color.y * green + color.z * blue;
+    return share > 0.0F ? share : 0.0F;
+}
+
+static inline packed_float4 shading_air_shares(const packed_float3 color) {
+    const packed_float4 shares = {
+        shading_air_share(color, daylit_air.shares[0].x, daylit_air.shares[1].x, daylit_air.shares[2].x),
+        shading_air_share(color, daylit_air.shares[0].y, daylit_air.shares[1].y, daylit_air.shares[2].y),
+        shading_air_share(color, daylit_air.shares[0].z, daylit_air.shares[1].z, daylit_air.shares[2].z),
+        shading_air_share(color, daylit_air.shares[0].w, daylit_air.shares[1].w, daylit_air.shares[2].w)
+    };
+    return shares;
+}
+
+static inline packed_float4 shading_air_emitted(const packed_float3 light) {
+    const packed_float3 color = {light.x / daylit_air.illuminance.x, light.y / daylit_air.illuminance.y, light.z / daylit_air.illuminance.z};
+    const packed_float4 shares = shading_air_shares(color);
+    const packed_float4 emitted = {daylit_air.irradiance.x * shares.x, daylit_air.irradiance.y * shares.y, daylit_air.irradiance.z * shares.z, daylit_air.irradiance.w * shares.w};
+    return emitted;
+}
+
+static inline packed_float3 shading_air_seen(const packed_float4 light) {
+    const packed_float3 seen = {
+        light.x * daylit_air.colors[0].x + light.y * daylit_air.colors[1].x + light.z * daylit_air.colors[2].x + light.w * daylit_air.colors[3].x,
+        light.x * daylit_air.colors[0].y + light.y * daylit_air.colors[1].y + light.z * daylit_air.colors[2].y + light.w * daylit_air.colors[3].y,
+        light.x * daylit_air.colors[0].z + light.y * daylit_air.colors[1].z + light.z * daylit_air.colors[2].z + light.w * daylit_air.colors[3].z
+    };
+    return seen;
+}
+
 #endif
 
 #ifdef __METAL_VERSION__
@@ -608,17 +641,9 @@ static inline auto seen_bundle(const Spectral_sample sample, const metal_working
 
 // --- [LIGHT_THROUGH_AIR]
 
-static inline auto air_seen(const float4 light) -> float3 {
-    return light.x * float3(daylit_air.colors[0]) + light.y * float3(daylit_air.colors[1]) + light.z * float3(daylit_air.colors[2]) + light.w * float3(daylit_air.colors[3]);
-}
+static inline auto air_seen(const float4 light) -> float3 { return float3(shading_air_seen(packed_float4(light))); }
 
 static inline auto air_passed(const float4 share) -> float3 { return metal::saturate(air_seen(float4(daylit_air.irradiance) * share) / float3(daylit_air.illuminance)); }
-
-static inline auto air_shares(const float3 color) -> float4 {
-    return metal::max(color.r * float4(daylit_air.shares[0]) + color.g * float4(daylit_air.shares[1]) + color.b * float4(daylit_air.shares[2]), 0.0F);
-}
-
-static inline auto air_emitted(const float3 light) -> float4 { return float4(daylit_air.irradiance) * air_shares(light / float3(daylit_air.illuminance)); }
 
 // --- [EMITTERS]
 

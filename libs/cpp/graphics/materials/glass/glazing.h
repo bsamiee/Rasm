@@ -21,9 +21,8 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_glass_color {
-    packed_float3 absorption PARAMETER(parameter_unit_per_meter, 0.0F, 1000000.0F, "Light the glass absorbs per channel, linear Rec.709") USUAL(0.0F, 2000.0F);
-    float scattering PARAMETER(parameter_unit_per_meter, 0.0F, 1000000.0F, "Light it turns aside, 0 for a clear color") USUAL(0.0F, 5000.0F);
-    float share PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Pieces cut from it, over the sum of all shares");
+    material_constituent medium MEANING("Glass the pieces are cut from");
+    float share PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Pieces of that glass, over the sum of all shares");
 } material_glass_color;
 
 ROWS(material_glass_color);
@@ -87,10 +86,7 @@ typedef struct ROLE(substance, 1.0F) material_glazing {
     const Steps<field_rows_limit> colors(palette.count);
     const auto weight = [&](const uint index) { return palette.first[index].share; };
     const float total = fold(colors, 0.0F, [&](const uint index, const float held) { return held + weight(index); });
-    const auto cut = [&] {
-        const material_glass_color color = palette.first[weighted_index(colors, draw.x, total, weight)];
-        return melt.attenuating(float3(color.absorption), float3(color.scattering), melt.asymmetry);
-    };
+    const auto cut = [&] { return palette.first[weighted_index(colors, draw.x, total, weight)].medium; };
     const material_constituent chosen = (total > 0.0F ? cut() : melt).solved();
     const float strength = metal::exp(tint_spread * normal_quantile(draw.y)) * (bleed > 0.0F ? 1.0F - 0.5F * metal::exp(metal::min(unit.edge.value, 0.0F) / bleed) : 1.0F);
     return chosen.attenuating(float3(chosen.absorption) * strength, float3(chosen.scattering), chosen.asymmetry);

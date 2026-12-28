@@ -1,13 +1,4 @@
 {
-    "material_grains": {
-        "annealed": { "crystal": { "size": 5e-5, "spread": 0.35, "nucleation": 0.3, "width": 1.0, "thickness": 1.0, "raggedness": 0.15 }, "slope": 0.1, "twinning": 0.6, "twin": 0.4, "seed": 1 },
-        "coarse_annealed": { "base": "annealed", "crystal": { "size": 0.0012, "spread": 0.45 }, "seed": 6 },
-        "wrought": { "crystal": { "size": 8e-5, "spread": 0.35, "nucleation": 0.3, "width": 1.0, "thickness": 1.0, "raggedness": 0.15 }, "slope": 0.1, "seed": 2, "twin": 0.4 },
-        "cast": { "crystal": { "size": 0.0012, "spread": 0.45, "nucleation": 0.3, "width": 1.0, "thickness": 1.0, "raggedness": 0.3 }, "slope": 0.1, "seed": 3, "twin": 0.4 },
-        "dendritic": { "base": "cast", "crystal": { "arms": 4.0, "lag": 1.1, "branching": 0.12 }, "seed": 7 },
-        "plated": { "crystal": { "size": 1e-6, "spread": 0.3, "width": 1.0, "thickness": 1.0 }, "slope": 0.02, "seed": 4, "twin": 0.4 },
-        "coarse": { "crystal": { "size": 0.008, "spread": 0.45, "nucleation": 0.3, "width": 1.0, "thickness": 1.0, "raggedness": 0.2 }, "slope": 0.05, "seed": 5, "twin": 0.4 }
-    },
     "material_tarnish": {
         "fresh": { "matter": "cuprite", "thickness": 1.2e-9, "spread": 0.24, "size": 0.12, "rubbed": 0.0008, "seed": 1 },
         "handled": { "dulling": 0.2, "matter": "cuprite", "age": 2.0, "thickness": 2.2e-8, "spread": 0.5, "size": 0.09, "rubbed": 0.0002, "seed": 2 },

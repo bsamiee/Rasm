@@ -1,7 +1,7 @@
 #pragma once
 
 #include "compounds.h"
-#include "graphics/materials/organic/hide.h"
+#include "graphics/materials/organic/creases.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"

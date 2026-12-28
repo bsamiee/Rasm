@@ -25,6 +25,7 @@ namespace {
 
 constexpr NSUInteger tone_side = 256;
 constexpr auto tone_levels = 6UZ;
+constexpr std::size_t finest_level = local_tone_direct_level;
 constexpr Local_tone_pass neutral{
     .tone = {.light = {.rgb = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}}, .pivot = -2.473931F, .contrast = {1, 1}, .reach = 2, .detail = {1, 1}, .edge = 1, .darkest = -9, .brightest = 6},
     .references = 16,
@@ -34,27 +35,29 @@ constexpr Local_tone_pass neutral{
 
 auto toned(const Image& image, id<MTLTexture> source, const Local_tone_pass& pass) -> std::vector<std::array<float, 4>> {
     const auto settings = image.uniform(pass);
-    const auto size = [](std::size_t level) static { return MTLSizeMake(tone_side >> (level + 1), tone_side >> (level + 1), 1); };
-    const auto fields = std::views::indices(tone_levels) | std::views::transform([&](std::size_t level) {
+    const auto size = [](std::size_t level) static { return MTLSizeMake(tone_side >> level, tone_side >> level, 1); };
+    const auto levels = std::views::iota(finest_level, tone_levels + 1) | std::ranges::to<std::vector>();
+    const auto fields = levels | std::views::transform([&](std::size_t level) {
         return checked(image.gpu.texture(size(level), MTLPixelFormatRGBA16Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, {}, {.slices = (pass.references / 4) + 1}));
     }) | std::ranges::to<std::vector>();
-    auto passes = std::vector<Step>{
-        test::metal::Dispatch{.entry = "imaging_tone_levels", .grid = size(0), .buffers = {{.buffer = settings}}, .textures = {{.texture = fields[0]}, {.index = 1, .texture = source}}}
-    };
-    passes.append_range(std::views::iota(1UZ, tone_levels) | std::views::transform([&](std::size_t level) {
-        const auto grid = size(level);
+    const auto halvings = image.uniform(std::uint32_t{local_tone_direct_level});
+    auto passes = std::vector<Step>{test::metal::Dispatch{
+        .entry = "imaging_tone_averages",
+        .grid = size(finest_level),
+        .buffers = {{.buffer = settings}, {.index = 1, .buffer = halvings}},
+        .textures = {{.texture = fields[0]}, {.index = 2, .texture = source}}
+    }};
+    passes.append_range(std::views::iota(1UZ, fields.size()) | std::views::transform([&](std::size_t at) {
+        const auto grid = size(levels[at]);
         return test::metal::Dispatch{
-            .entry = "imaging_tone_reduced",
-            .grid = MTLSizeMake(grid.width, grid.height, (pass.references / 4) + 1),
-            .textures = {{.texture = fields[level]}, {.index = 1, .texture = fields[level - 1]}}
+            .entry = "imaging_tone_reduced", .grid = MTLSizeMake(grid.width, grid.height, (pass.references / 4) + 1), .textures = {{.texture = fields[at]}, {.index = 1, .texture = fields[at - 1]}}
         };
     }));
     auto textures = std::vector<test::metal::Texture_binding>{{.index = 1, .texture = source}};
-    textures.append_range(std::views::enumerate(fields) | std::views::transform([](const auto& field) static {
-        return test::metal::Texture_binding{.index = 5 + static_cast<NSUInteger>(std::get<0>(field)), .texture = std::get<1>(field)};
-    }));
+    textures.append_range(std::views::zip_transform(
+        [](std::size_t level, id<MTLTexture> field) static { return test::metal::Texture_binding{.index = 5 + static_cast<NSUInteger>(level), .texture = field}; }, levels, fields));
     return image.pass(
-        {.entry = "imaging_local_tone", .buffers = {{.buffer = settings}, {.index = 2, .buffer = checked(image.gpu.upload(std::array<float, tone_levels>{}))}}, .textures = textures}, passes);
+        {.entry = "imaging_tone_by_area", .buffers = {{.buffer = settings}, {.index = 1, .buffer = checked(image.gpu.upload(std::array<float, tone_levels>{}))}}, .textures = textures}, passes);
 }
 
 auto step_edge(const Image& image, float shadow, float light) -> id<MTLTexture> {

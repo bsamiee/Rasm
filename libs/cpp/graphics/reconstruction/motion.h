@@ -20,7 +20,7 @@ typedef struct Object_motion {
 
 typedef struct Frame_motion {
     metal_depth_view current;
-    metal_camera_parameters previous;
+    metal_camera_parameters previous MEANING("Camera of the frame before. Its lens may state another size, as after a resize");
     uint32_t objects MEANING("Objects bound. An identifier past them moves with the camera alone");
 } Frame_motion;
 

@@ -16,6 +16,7 @@
         "formed": [
             { "stage": "material_profile", "base": "trapezoidal", "pitch": 0.25, "fasteners": { "radius": 0.01 } },
             { "stage": "material_alloy", "base": "zinc", "grains": { "slope": 0.0 } },
+            { "stage": "material_metal_finish", "base": "hot_dipped" },
             { "stage": "material_grain_structure", "base": "regular_spangle" }
         ],
         "weathered": [

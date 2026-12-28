@@ -60,11 +60,11 @@
             "units": { "cell": "hexagon", "size": [0.09, 0.09], "angle": 0.0 },
             "came": "lead",
             "palette": [
-                { "absorption": [5312.1, 2596.6, 203.9], "share": 0.2 },
-                { "absorption": [477.0, 32.4, 15.3], "share": 0.2 },
-                { "absorption": [200.6, 649.0, 2594.6], "share": 0.25 },
-                { "absorption": [826.9, 294.5, 1854.7], "share": 0.15 },
-                { "absorption": [37.8, 18.9, 31.1], "share": 0.2 }
+                { "medium": "cobalt_glass", "share": 0.2 },
+                { "medium": "turquoise_glass", "share": 0.2 },
+                { "medium": "amber_glass", "share": 0.25 },
+                { "medium": "emerald_glass", "share": 0.15 },
+                { "medium": "old_window_glass", "share": 0.2 }
             ],
             "glass": { "base": "flashed_cobalt", "pane": 1 }
         },

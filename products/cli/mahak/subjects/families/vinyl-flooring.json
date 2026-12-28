@@ -32,7 +32,7 @@
                 "stage": "material_molded",
                 "base": "vinyl_leather_grain",
                 "body": { "color": [0.434, 0.228, 0.078], "roughness": 0.25 },
-                "grain": { "creases": { "steepness": 0.0 } },
+                "grain": { "grain": { "sets": 0 } },
                 "clouds": [{ "color": [0.62, 0.42, 0.2], "hiding": 0.45, "roughness": 0.3, "cover": 0.45, "patch": 0.05, "contrast": 0.9 }],
                 "scuffs": [{ "base": "nicks" }, { "base": "hairlines" }]
             }

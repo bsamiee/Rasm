@@ -1,8 +1,11 @@
 {
-    "material_leather_finish": { "wax": { "load": 0.75, "ior": 1.45, "pull": 0.95, "rubbing": 0.35, "burnish": 0.7, "haze": 0.35, "haze_spread": 0.35 }, "fatliquor": { "load": 0.12, "ior": 1.46, "pull": 0.2, "burnish": 0.6 }, "worn": { "load": 0.35, "ior": 1.46, "pull": 0.9, "rubbing": 0.7, "burnish": 0.75 } },
+    "material_currying": { "wax": { "load": 0.75, "ior": 1.45, "pull": 0.95, "burnish": 0.7, "haze": 0.35, "haze_spread": 0.35 }, "fatliquor": { "load": 0.12, "ior": 1.46, "pull": 0.2, "burnish": 0.6 }, "oil": { "load": 0.35, "ior": 1.46, "pull": 0.9, "burnish": 0.75 } },
+    "material_strands": { "corium": { "length": 0.0012, "length_spread": 1.0, "width": 4e-5, "width_spread": 0.6, "depth": 2.5e-5, "depth_spread": 0.6, "curvature_spread": 900.0, "orientation_spread": 3.1416, "density": 1.2, "density_spread": 0.8, "taper": 0.6, "seed": 31 } },
+    "material_scuffing": { "strap": { "share": 0.06, "patch": 0.03, "fraying": 0.25, "bending": 2.0, "crests": 1.0, "thickness": 0.00012, "corium": [0.5, 0.34, 0.2], "fuzz": 0.35, "fibers": "corium", "seed": 5 } },
+    "material_leather_wear": { "handled": { "rubbing": 0.35, "abrasion": 6e-6 }, "strap": { "rubbing": 0.7, "abrasion": 1.5e-5, "scuffs": "strap" }, "rained": { "rings": { "color": [0.36, 0.2, 0.1], "spacing": 0.12, "size": 0.03, "strength": 0.08, "tide": 0.6, "rim": 0.0012, "raggedness": 0.3, "seed": 4 } } },
     "material_perforation": {
         "car_seat": { "rows": { "pitch": [0.0031, 0.0062], "stagger": 0.5 }, "radius": 0.0005, "lip": 0.0002, "thickness": 0.0011, "backing": 1.0, "lining": [0.02, 0.02, 0.021], "lining_roughness": 0.9 },
-        "glove": { "rows": { "pitch": [0.0044, 0.0022], "division": 1.0, "stagger": 0.5 }, "radius": 0.000425, "lip": 0.00009, "thickness": 0.0008 }
+        "glove": { "rows": { "pitch": [0.0044, 0.0022], "division": 1.0, "stagger": 0.5 }, "radius": 0.000425, "lip": 9e-5, "thickness": 0.0008 }
     },
     "material_dye": { "cognac": { "color": [0.2, 0.055, 0.014], "depth": 0.9, "absorption": 0.6, "mottling": 0.3, "reach": 0.03, "seed": 2 }, "logwood": { "color": [0.013, 0.013, 0.014], "depth": 2.2, "absorption": 0.3, "mottling": 0.05, "reach": 0.05, "seed": 2 } },
     "material_film": {
@@ -10,17 +13,25 @@
         "patent": { "thickness": 0.00012, "leveling": 0.006, "cling": 0.5, "unevenness": 0.05, "reach": 0.05, "roughness": 0.05, "ior": 1.5 }
     },
     "material_leather": {
-        "aniline": { "hide": "calf", "dye": "cognac", "dressing": "fatliquor" },
-        "pigmented": { "hide": { "base": "cow", "drum": { "depth": 0.0 } }, "dye": "logwood", "finish": { "film": "pigment", "seed": 1 } },
-        "waxed": { "hide": "calf", "dye": "walnut", "dressing": "wax" },
+        "aniline": { "hide": "calf", "dye": "cognac", "currying": "fatliquor" },
+        "vegetable_tanned": { "hide": "bull_shoulder", "currying": "fatliquor", "wear": "rained" },
+        "waxed": { "hide": "calf", "dye": "walnut", "currying": "wax", "wear": { "rubbing": 0.35 } },
+        "cordovan": { "hide": "shell_cordovan", "dye": { "color": [0.06, 0.012, 0.008], "depth": 1.4, "absorption": 0.2, "mottling": 0.12, "reach": 0.04, "seed": 7 }, "currying": { "base": "wax", "load": 0.55, "pull": 0.35, "burnish": 0.85 } },
+        "glazed_goat": { "hide": "goat", "dye": { "color": [0.18, 0.015, 0.012], "depth": 1.2, "absorption": 0.4, "mottling": 0.1, "reach": 0.03, "seed": 8 }, "currying": { "base": "fatliquor", "burnish": 0.85 } },
+        "pigskin": { "hide": "pig", "dye": "cognac", "currying": "fatliquor" },
+        "ostrich": { "hide": "ostrich", "dye": "cognac", "currying": "fatliquor" },
+        "suede": { "hide": "suede", "dye": "walnut" },
+        "nubuck": { "hide": "nubuck", "dye": "cognac" },
+        "pigmented": { "hide": { "base": "cow", "drum": { "depth": 0.0 }, "milling": 0.0 }, "dye": "logwood", "finish": { "film": "pigment", "seed": 1 } },
+        "patent": { "hide": "calf", "dye": "logwood", "finish": { "film": "patent", "seed": 2 } },
+        "saffiano": { "hide": "calf", "embossing": "saffiano", "dye": "logwood", "finish": { "film": "pigment", "seed": 3 } },
+        "mock_crocodile": { "hide": "calf", "embossing": "crocodile", "dye": "cognac", "finish": { "film": "patent", "seed": 6 } },
+        "tooled": { "hide": "bull_shoulder", "embossing": "blind_tooled", "currying": "fatliquor" },
         "crushed_lamb": { "base": "waxed", "hide": "crushed_lamb" },
         "driving_glove": { "base": "aniline", "hide": "goat", "perforation": "glove" },
-        "distressed": { "hide": "calf", "dye": "cognac", "dressing": "worn" },
-        "patent": { "hide": "calf", "dye": "logwood", "finish": { "film": "patent", "seed": 2 } },
-        "saffiano": { "hide": "calf", "emboss": "saffiano", "dye": "logwood", "finish": { "film": "pigment", "seed": 3 } },
-        "mock_crocodile": { "hide": "calf", "emboss": "crocodile", "dye": "cognac", "finish": { "film": "patent", "seed": 6 } },
-        "perforated": { "hide": "calf", "emboss": "haircell", "dye": "logwood", "finish": { "film": "pigment", "seed": 4 }, "perforation": "car_seat" },
-        "quilted": { "hide": "lamb", "dye": "logwood", "dressing": "fatliquor", "quilting": "diamond" },
+        "perforated": { "hide": "calf", "embossing": "haircell", "dye": "logwood", "finish": { "film": "pigment", "seed": 4 }, "perforation": "car_seat" },
+        "quilted": { "hide": "lamb", "dye": "logwood", "currying": "fatliquor", "quilting": "diamond" },
+        "distressed": { "hide": "calf", "dye": "cognac", "currying": "oil", "wear": "strap" },
         "cracked": {
             "hide": "calf",
             "dye": "cognac",
@@ -39,7 +50,7 @@
                     "ior": 1.5
                 },
                 "cracks": {
-                    "network": { "walls": "grain", "across": 0.02, "along": 0.035, "turn": 0.5, "spread": 0.7, "bend": 0.3, "share": 0.9, "aperture": 0.00035, "aperture_spread": 0.6, "scaling": 0.8, "bias": 0.4, "zone": 0.05, "zoning": 1.2, "divisions": 8, "division": 0.85, "seed": 21 },
+                    "network": { "walls": "grain", "across": 0.02, "along": 0.035, "turn": 0.5, "spread": 0.7, "bend": 0.3, "share": 0.9, "aperture": 0.00035, "aperture_spread": 0.6, "scaling": 0.8, "bias": 0.4, "zone": 0.05, "zoning": 1.2, "division": 0.85, "seed": 21, "finest": 0.0017 },
                     "motion": { "curl": 6e-5, "curl_reach": 0.0008 }
                 },
                 "loss": { "fronts": { "preference": { "reach": 0.002, "clustering": 1.4, "cluster": 0.05 }, "sites": { "spacing": 0.02, "delay": 5.0, "speed": 0.0015, "speed_spread": 1.5, "raggedness": 0.5 }, "grain": 0.01, "seed": 22 }, "dose": 1.2, "breakage": 0.8, "scatter": 0.0015 },

@@ -37,7 +37,7 @@
             "fissures": { "share": 0.0 },
             "pinholes": { "share": 0.0 },
             "wool": {
-                "strands": { "length": 0.09, "length_spread": 1.0, "width": 0.001, "width_spread": 0.2, "depth": 0.0009, "depth_spread": 0.8, "curvature": 12.0, "curvature_spread": 60.0, "orientation_spread": 3.1416, "density": 2.6, "density_spread": 0.4, "taper": 0.02, "seed": 23 },
+                "strands": { "length": 0.09, "length_spread": 1.0, "width": 0.001, "width_spread": 0.2, "depth": 0.0009, "depth_spread": 0.8, "curvature": 12.0, "curvature_spread": 60.0, "orientation_spread": 3.1416, "density": 2.6, "density_spread": 0.4, "taper": 0.02, "stiffness": 1.0, "seed": 23 },
                 "color": [0.55, 0.47, 0.34],
                 "aged": [0.5, 0.42, 0.3],
                 "aging": 0.3,
