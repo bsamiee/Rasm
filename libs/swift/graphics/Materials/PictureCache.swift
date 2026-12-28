@@ -121,20 +121,14 @@ final class PictureCache: Sendable {
 
     private func admit(_ descriptor: MTLTextureDescriptor, holding name: String) throws(RenderingError) {
         let (side, extent) = (max(descriptor.width, descriptor.height), queue.device.maximumTexture2DExtent)
-        switch side <= extent {
-        case true: ()
-        case false:
-            throw .refused(
-                RenderingError.Refusal(.outside(1...Double(extent)), stating: "\(name) is \(descriptor.width) by \(descriptor.height) pixels, and this GPU takes \(extent) a side"))
-        }
-        let (bytes, room) = (queue.device.heapTextureSizeAndAlign(descriptor: descriptor).size, PixelBudget.memory.bytes)
-        switch bytes <= room {
-        case true: ()
-        case false:
-            throw .refused(
-                RenderingError.Refusal(
-                    .outside(0...Double(room)),
-                    stating: "\(name) takes \(bytes.formatted(.byteCount(style: .memory))) on the GPU, and a picture gets up to \(room.formatted(.byteCount(style: .memory))) here"))
+        let (bytes, room) = (side <= extent ? queue.device.heapTextureSizeAndAlign(descriptor: descriptor).size : 0, PixelBudget.memory.bytes)
+        switch (side <= extent, bytes <= room) {
+        case (true, true): ()
+        case (false, _):
+            throw .refused(RenderingError.Refusal(.outside(1...Double(extent)), stating: "\(name) is \(descriptor.width) by \(descriptor.height) pixels, and this GPU takes \(extent) a side"))
+        case (true, false):
+            let (taken, held) = (bytes.formatted(.byteCount(style: .memory)), room.formatted(.byteCount(style: .memory)))
+            throw .refused(RenderingError.Refusal(.outside(0...Double(room)), stating: "\(name) takes \(taken) on the GPU, and a picture gets up to \(held) here"))
         }
     }
 
@@ -147,22 +141,19 @@ final class PictureCache: Sendable {
     }
 
     private func reduce(_ texture: any MTLTexture) async throws(RenderingError) {
-        let commands =
-            switch queue.makeCommandBuffer() {
-            case let commands?: commands
-            case nil: throw RenderingError.unavailable(.commandBuffer(0))
-            }
-        switch commands.makeBlitCommandEncoder() {
-        case let encoder?:
+        let commands = queue.makeCommandBuffer()
+        switch (commands, commands?.makeBlitCommandEncoder()) {
+        case (nil, _): throw .unavailable(.commandBuffer(0))
+        case (.some, nil): throw .unavailable(.computeEncoder)
+        case (let commands?, let encoder?):
             encoder.generateMipmaps(for: texture)
             encoder.endEncoding()
-        case nil: throw RenderingError.unavailable(.computeEncoder)
-        }
-        commands.commit()
-        await commands.completed()
-        switch commands.error {
-        case let failure?: throw .renderFailed(failure as NSError)
-        case nil: ()
+            commands.commit()
+            await commands.completed()
+            switch commands.error {
+            case let failure?: throw .renderFailed(failure as NSError)
+            case nil: ()
+            }
         }
     }
 
