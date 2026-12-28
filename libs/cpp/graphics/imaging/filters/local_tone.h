@@ -5,9 +5,8 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
-#include "graphics/shading/textures.h"
 #else
 #include "graphics/scheduling/plan.h"
 
@@ -126,29 +125,7 @@ static_assert(sizeof(Tone_by_area) == 160U && alignof(Tone_by_area) == 8U);
 #else
 namespace toning {
 
-// --- [REFERENCES]
-
-struct Place {
-    uint low;
-    float share;
-};
-
-static inline auto reference_count(const Local_tone_pass pass) -> uint { return metal::clamp(pass.references, 2U, uint(local_tone_references)); }
-
-static inline auto base_slices(const Local_tone_pass pass) -> uint { return reference_count(pass) / 4U + 1U; }
-
-template <typename T>
-static inline auto references_at(const T index, const Local_tone_pass pass) -> T {
-    return pass.tone.darkest + index * ((pass.tone.brightest - pass.tone.darkest) / float(reference_count(pass) - 1U));
-}
-
-static inline auto reference_place(const float level, const Local_tone_pass pass) -> Place {
-    const Local_tone tone = pass.tone;
-    const uint last = reference_count(pass) - 1U;
-    const float place = float(last) * metal::saturate((level - tone.darkest) / (tone.brightest - tone.darkest));
-    const uint low = metal::min(uint(place), last - 1U);
-    return {low, place - float(low)};
-}
+// --- [LEVELS]
 
 static inline auto level_of(const float4 color, const Local_tone tone) -> float { return metal::clamp(tone.light.stops(color) - tone.pivot, tone.darkest, tone.brightest); }
 
@@ -184,26 +161,6 @@ template <typename Tap>
     });
     const float base = sum.x / sum.y;
     return float4(color.rgb * metal::exp2(tone_change(level + base, tone) + record.gain * kept_detail(-base, level, 0U, tone)), color.a);
-}
-
-// --- [HAZE]
-
-static inline auto least_transmission(const float3 rgb, const float3 air) -> float {
-    const float3 relative = rgb / metal::max(air, FLT_MIN);
-    return metal::min(metal::abs(1.0F - metal::min3(relative.r, relative.g, relative.b)), 1.0F);
-}
-
-static inline auto dehazed(const float4 source, const float transmission, const float3 air, const Haze haze) -> float4 {
-    const auto recovered = [&] {
-        const float3 veil = association(source.a) * air;
-        const float3 offset = source.rgb - veil;
-        const float3 relative = metal::abs(offset) / metal::max(veil, FLT_MIN);
-        const float distance = metal::max3(relative.r, relative.g, relative.b);
-        const float passed = metal::saturate(metal::max(transmission, haze.minimum_transmission) * metal::max(safe_div(haze.air_tolerance, distance, 1.0F), 1.0F));
-        const float3 clear = metal::fma(offset, float3(metal::powr(passed, -haze.strength) - 1.0F), source.rgb);
-        return float4(metal::max(clear, metal::min(0.0F, source.rgb)), source.a);
-    };
-    return source.a > 0.0F && transmission < 1.0F ? recovered() : source;
 }
 
 }
