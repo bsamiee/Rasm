@@ -22,6 +22,7 @@
 #include "graphics/shading/vectors.h"
 #include "paints.h"
 #include "paths.h"
+#include "paths.hpp"
 
 namespace {
 
@@ -33,6 +34,7 @@ using graphics::scheduling::within;
 using graphics::vector::Block;
 using graphics::vector::Box;
 using graphics::vector::Plane;
+using graphics::vector::seed_of;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -245,7 +247,7 @@ public:
             const auto own = std::span{rows.contours}.subspan(before, after - before);
             const auto first = own.empty() ? 0U : own.front().first_curve;
             const auto count = own.empty() ? 0U : own.back().first_curve + own.back().curve_count - first;
-            return Path_rows{.first_curve = first, .curve_count = count, .bounds = Box::around(std::span{rows.curves}.subspan(first, count)), .seed = stated.seed};
+            return Path_rows{.first_curve = first, .curve_count = count, .bounds = Box::around(std::span{rows.curves}.subspan(first, count)), .seed = seed_of(stated, std::span{rows.curves}.subspan(first, count))};
         });
         std::vector<std::uint32_t> mixing(rows.nodes.size() + 1U);
         std::ranges::transform(rows.nodes, std::next(mixing.begin()), [](const vector_node& node) static {
@@ -301,7 +303,7 @@ private:
         const auto& node = rows_.get().nodes[row];
         switch (node.kind) {
         case vector_node_kind_shape:
-            return shaped(node, space, around);
+            return shaped(row, space, around);
         case vector_node_kind_group:
             return grouped(row, rows_.get().groups[node.item], space, around);
         case vector_node_kind_instances: {
@@ -315,7 +317,8 @@ private:
         return {};
     }
 
-    auto shaped(const vector_node& node, const Plane& space, const Surroundings& around) -> std::expected<void, scheduling_refusal> {
+    auto shaped(std::size_t row, const Plane& space, const Surroundings& around) -> std::expected<void, scheduling_refusal> {
+        const auto& node = rows_.get().nodes[row];
         const auto& shape = rows_.get().shapes[node.item];
         const auto& path = paths_[shape.path];
         const bool lengths = shape.stroke != vector_none && rows_.get().strokes[shape.stroke].space == vector_width_space_pixels && vector_stroke_measured(rows_.get().strokes[shape.stroke]);
@@ -333,6 +336,7 @@ private:
             .level = around.level,
             .overprint = shape.overprint,
             .id = node.id,
+            .node = static_cast<std::uint32_t>(row),
             .seed = path.seed,
             .fill_rule = shape.fill_rule,
             .paint_space = shape.paint_space,
@@ -643,6 +647,7 @@ auto looks_of(const Block& block) -> std::vector<Look> {
         item.stroke = 0U;
         item.paint = 0U;
         item.level = 0U;
+        item.node = 0U;
         return look_of(item, outline, pen, paint, level);
     };
 

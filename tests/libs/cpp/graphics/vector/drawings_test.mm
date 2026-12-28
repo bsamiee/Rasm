@@ -958,6 +958,17 @@ TEST_CASE("Bristles stay as drawn when a path is added below", "[gpu][vector]") 
     CHECK_THAT(painted() | std::views::join, RangeEquals(alone | std::views::join, exact));
 }
 
+TEST_CASE("Two strokes of one pen that state no seed end in bristles of their own", "[gpu][vector]") {
+    Drawing drawing{48U, 32U};
+    const auto pen = drawing.stroke({.width = 12, .end = {.cap = vector_cap_brushed}, .bristle_width = 0.75F, .bristle_length = 12});
+    std::ranges::for_each(std::array{8.0, 24.0}, [&](double down) {
+        drawing.draw(drawing.path(Outline::line(std::array{simd_double2{8, down}, simd_double2{28, down}})), drawing.solid()).stroke = pen;
+        drawing.nodes.back().id = 1U;
+    });
+    const auto pixels = rendered(drawing);
+    CHECK_FALSE(std::ranges::equal(pixels | std::views::take(16 * 48) | std::views::join, pixels | std::views::drop(16 * 48) | std::views::join));
+}
+
 // --- [RESULTS]
 
 TEST_CASE("One draw fills color, coverage whatever the opacity, and the names of nodes", "[gpu][vector]") {
@@ -1070,6 +1081,16 @@ TEST_CASE("A query names the nodes at each point from the top down, within their
           == std::vector<Hit>{{4, 0, 0, 0}, {2, 0, 0, 0}, {2, 0, 0, 0}, {1, 0, 0, 0}});
 }
 
+TEST_CASE("A query takes points where a pointer lies on the page, whatever places the drawing there", "[gpu][vector]") {
+    Drawing drawing{32U, 32U};
+    drawing.draw(drawing.path(Outline::rectangle(0, 0, 64, 64)), drawing.solid());
+    drawing.draw(drawing.path(Outline::rectangle(10, 10, 4, 4)), drawing.solid());
+    drawing.view.transform = {.c0 = {.x = 4, .y = 0, .z = 0}, .c1 = {.x = 0, .y = 4, .z = 0}, .c2 = {.x = 60, .y = 60, .z = 1}};
+    std::ranges::copy(std::array{90U, 90U}, std::begin(drawing.view.origin));
+    CHECK((hits_of(drawing, std::array<packed_float2, 2>{simd_float2{102, 108}, simd_float2{98, 108}}, 1U, 4) | std::views::transform(Hit::of) | std::ranges::to<std::vector>())
+          == std::vector<Hit>{{2, -2, -1, 0}, {2, 2, -1, 0}});
+}
+
 TEST_CASE("A query finds a node past the edge of a window, and the copy of a cell a point lies on", "[gpu][vector]") {
     Drawing wide{2'100U, 16U};
     wide.draw(wide.path(Outline::rectangle(2'050, 4, 10, 8)), wide.solid());
@@ -1078,6 +1099,7 @@ TEST_CASE("A query finds a node past the edge of a window, and the copy of a cel
     repeated.copies({.column = {16, 0}, .row = {0, 16}}, [&] { repeated.draw(repeated.path(Outline::rectangle(2, 2, 8, 8)), repeated.solid()); });
     const auto hit = hits_of(repeated, std::array<packed_float2, 1>{simd_float2{37, 21}}, 1U, 0).front();
     CHECK(hit.id == 2U);
+    CHECK(hit.node == 1U);
     CHECK(hit.copy == 0U);
     CHECK(hit.cell[0] == 2);
     CHECK(hit.cell[1] == 1);
