@@ -3,7 +3,12 @@
 name: Release
 description: Version changed projects, attach release archives and publish to their channels
 
-on: workflow_dispatch
+on:
+    workflow_dispatch:
+        inputs:
+            native:
+                description: Build the shared libraries of these folders and release nothing, as {"cmake", "llvm", "linux", "windows"}
+                type: string
 
 concurrency:
     group: ${{ github.workflow }}
@@ -25,7 +30,7 @@ jobs:
 
     version:
         name: Version
-        if: ${{ github.ref == 'refs/heads/main' }}
+        if: ${{ github.ref == 'refs/heads/main' && inputs.native == '' }}
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)['aarch64-darwin'].runner }}
         timeout-minutes: 60
         permissions:
@@ -33,6 +38,7 @@ jobs:
         outputs:
             commit: ${{ steps.released.outputs.commit }}
             deliveries: ${{ steps.released.outputs.deliveries }}
+            native: ${{ steps.released.outputs.native }}
         steps:
             - id: checkout
               name: Check out main with its history
@@ -64,12 +70,14 @@ jobs:
                   [[ "${commit}" != "${BEFORE}" ]] || exit 0
                   printf 'commit=%s\n' "${commit}" >> "${GITHUB_OUTPUT}"
                   tags="$(git tag --points-at HEAD --list '*@*')"
+                  graph="${RUNNER_TEMP}/graph.json"
                   released="${RUNNER_TEMP}/released.json"
-                  nx graph --print | jq --arg tags "${tags}" --slurpfile nx .config/nx.json '
+                  nx graph --print > "${graph}"
+                  jq --arg tags "${tags}" --slurpfile nx .config/nx.json '
                       [.graph.nodes[].data] as $projects
                       | [$tags | split("\n")[] | capture("^(?<tag>(?<name>.+)@.+)$")
                           | [$nx[0].release.groups[.name].projects[]? | ltrimstr("tag:")] as $shared
-                          | . + {shared: ($shared != []), projects: (.name as $name | $projects | map(select(if $shared == [] then .name == $name else any(.tags[]?; IN($shared[])) end)))}]' > "${released}"
+                          | . + {shared: ($shared != []), projects: (.name as $name | $projects | map(select(if $shared == [] then .name == $name else any(.tags[]?; IN($shared[])) end)))}]' "${graph}" > "${released}"
                   jq -r '.[] | select(.shared) | [.tag, .name, .projects[].root] | @tsv' "${released}" |
                       while IFS=$'\t' read -ra row; do
                           previous="$(git tag --merged "${BEFORE}" --list "${row[1]}@*" --sort=-v:refname | sed -n 1p)"
@@ -84,14 +92,111 @@ jobs:
                       | map((if all(.targets.attach.metadata.systems or portable) then "linux" else "darwin" end) as $any
                           | .[] | {system: ((.targets.attach.metadata.systems // [$any])[] | {darwin: "aarch64-darwin", linux: "x86_64-linux"}[.] // select(contains("-"))), channel: (channel // "archives"), name})
                       | group_by(.system, .channel) | map({system: .[0].system, channel: .[0].channel, projects: (map(.name) | join(","))})
-                      | "deliveries=\(tojson)"' "${released}" >> "${GITHUB_OUTPUT}"
+                      | "deliveries=\(tojson)"' "${released}" | tee "${RUNNER_TEMP}/deliveries" >> "${GITHUB_OUTPUT}"
+                  compilers="$(nix eval --json .#legacyPackages.aarch64-darwin.windows-toolchain.compilers)"
+                  jq -r --argjson compilers "${compilers}" --rawfile deliveries "${RUNNER_TEMP}/deliveries" '
+                      .graph.nodes as $nodes
+                      | def libraries($system): [.[].packs[] | $nodes[.].data | select(.targets.build.metadata | .configurations.release.platforms // .platforms // [] | index($system)).root] | unique;
+                      $deliveries | ltrimstr("deliveries=") | fromjson
+                      | map(.system as $on | .projects | split(",")[] | $nodes[.].data | select(.targets.attach.metadata.systems == null) | {on: $on, packs: (.release.version.versionActionsOptions.packs // [])})
+                      | {linux: (map(select(.on == "aarch64-darwin")) | libraries("linux")), windows: libraries("win32")}
+                      | select(any(. != []))
+                      | "native=\($compilers + . | tojson)"' "${graph}" >> "${GITHUB_OUTPUT}"
+
+    # --- [LIBRARIES]
+
+    linux:
+        name: Build native libraries for ${{ matrix.system }}
+        needs: version
+        if: ${{ !cancelled() && fromJSON(inputs.native || needs.version.outputs.native || '{}').linux[0] }}
+        strategy:
+            fail-fast: false
+            matrix:
+                system: [aarch64-linux, x86_64-linux]
+        runs-on: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].runner }}
+        timeout-minutes: 90
+        permissions:
+            contents: read
+        env:
+            FOLDERS: ${{ join(fromJSON(inputs.native || needs.version.outputs.native).linux, ' ') }}
+        steps:
+            - &commit
+              name: Check out the release commit
+              uses: actions/checkout@v7.0.1
+              with:
+                  persist-credentials: false
+                  ref: ${{ needs.version.outputs.commit || github.sha }}
+            - *nix
+            - name: Install native dependencies
+              run: dev-setup vcpkg
+            - &libraries
+              name: Build the shared libraries of the folders
+              run: |-
+                  api=.cache/.build/cmake/release/.cmake/api/v1
+                  mkdir -p "${api}/query"
+                  touch "${api}/query/codemodel-v2"
+                  cmake --preset release -DBUILD_TESTING=OFF
+                  names="$(jq --binary --null-input --raw-output --arg folders "${FOLDERS}" '[inputs | select(.type == "SHARED_LIBRARY" and (.paths.source | IN($folders | splits(" ")))).name] | join(" ")' "${api}"/reply/target-*.json)"
+                  read -ra targets <<< "${names}"
+                  [[ -z "${names}" ]] || cmake --build --preset release --target "${targets[@]}"
+                  runtime="${RUNNER_OS,,}-${RUNNER_ARCH,,}"
+                  mkdir -p .artifacts/cmake/release
+                  mv .artifacts/cmake/release ".artifacts/cmake/${runtime/#windows/win}"
+            - &artifact
+              name: Keep the libraries for the packages that hold them
+              uses: actions/upload-artifact@v7.0.2
+              with:
+                  name: native-${{ runner.os }}-${{ runner.arch }}
+                  path: |-
+                      .artifacts/cmake/*/**/*.digest
+                      .artifacts/cmake/*/**/*.dll
+                      .artifacts/cmake/*/**/*.so
+                  if-no-files-found: warn
+    windows:
+        name: Build native libraries for ${{ matrix.system }}
+        needs: version
+        if: ${{ !cancelled() && fromJSON(inputs.native || needs.version.outputs.native || '{}').windows[0] }}
+        strategy:
+            fail-fast: false
+            matrix:
+                system: [aarch64-windows, x86_64-windows]
+        runs-on: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].runner }}
+        timeout-minutes: 90
+        permissions:
+            contents: read
+        defaults:
+            run:
+                shell: bash
+        env:
+            CMAKE: ${{ fromJSON(inputs.native || needs.version.outputs.native).cmake }}
+            FOLDERS: ${{ join(fromJSON(inputs.native || needs.version.outputs.native).windows, ' ') }}
+            LLVM: ${{ fromJSON(inputs.native || needs.version.outputs.native).llvm }}
+            SYSTEM: ${{ matrix.system }}
+            VCPKG_FORCE_SYSTEM_BINARIES: '1'
+        steps:
+            - *commit
+            - name: Install the compiler, CMake and vcpkg the workspace builds with
+              run: |-
+                  folder="clang+llvm-${LLVM}-${SYSTEM%-*}-pc-windows-msvc"
+                  curl --fail --location --silent --show-error "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM}/${folder/+/%2B}.tar.zst" --output "${RUNNER_TEMP}/llvm.tar.zst"
+                  (cd "${RUNNER_TEMP}" && zstd --decompress --stdout llvm.tar.zst | tar --extract)
+                  pipx install "cmake~=${CMAKE}.0"
+                  baseline="$(jq --binary --raw-output '."builtin-baseline"' vcpkg.json)"
+                  commands="$(pipx environment --value PIPX_BIN_DIR)"
+                  git -C "${VCPKG_INSTALLATION_ROOT}" fetch origin "${baseline}"
+                  git -C "${VCPKG_INSTALLATION_ROOT}" checkout --detach FETCH_HEAD
+                  "${VCPKG_INSTALLATION_ROOT}/bootstrap-vcpkg.sh" -disableMetrics
+                  printf '%s\n' "${RUNNER_TEMP}/${folder}/bin" "${commands}" >> "${GITHUB_PATH}"
+                  printf 'VCPKG_ROOT=%s\n' "${VCPKG_INSTALLATION_ROOT}" >> "${GITHUB_ENV}"
+            - *libraries
+            - *artifact
 
     # --- [DELIVER]
 
     deliver:
         name: Deliver ${{ matrix.channel }} on ${{ matrix.system }}
-        needs: version
-        if: ${{ needs.version.outputs.deliveries != '' && needs.version.outputs.deliveries != '[]' }}
+        needs: [version, linux, windows]
+        if: ${{ !cancelled() && needs.version.outputs.deliveries != '' && needs.version.outputs.deliveries != '[]' }}
         strategy:
             fail-fast: false
             matrix:
@@ -117,6 +222,13 @@ jobs:
                   filter: blob:none
                   persist-credentials: false
                   ref: ${{ needs.version.outputs.commit }}
+            - name: Get the libraries other systems built
+              if: ${{ needs.version.outputs.native != '' }}
+              uses: actions/download-artifact@v8.0.2
+              with:
+                  merge-multiple: true
+                  path: .artifacts/cmake
+                  pattern: native-*
             - *nix
             - *install
             - id: delivery

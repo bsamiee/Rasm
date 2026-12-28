@@ -618,6 +618,10 @@
           "cmake"
           "llvm"
         ];
+        compilers = {
+          cmake = lib.versions.majorMinor pkgs.local.cmake.version;
+          llvm = lib.getVersion llvmPackages.llvm;
+        };
         folders = pkgs.linkFarm "windows-toolchain-folders" {
           inherit (config.devEnvs.dotnet.variables)
             NUGET_FALLBACK_PACKAGES
