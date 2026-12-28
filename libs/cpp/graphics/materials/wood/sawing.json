@@ -36,7 +36,7 @@
     "material_edge_section": { "floor": { "width": 0.0012, "depth": 0.0005, "fullness": 1.4 } },
     "material_joint": { "floor": { "recess": 0.0012, "fullness": 2.0, "feather": 2.0 }, "cladding": { "recess": 0.012, "fullness": 2.0, "feather": 4.0 } },
     "material_units": {
-        "plank_floor": { "bond": { "base": "third", "divisions": { "stretchers": { "advance": [0.383, 0, 0], "scatter": [0.1, 0, 0] } } }, "tolerance": "floor", "edge": "floor", "size": [1.7996, 0.1896], "joint": [0.0004, 0.0004], "depth": 0.003, "turns": 2, "seed": 41 },
+        "plank_floor": { "bond": { "base": "raking", "divisions": { "stretchers": { "advance": [0.383, 0, 0], "scatter": [0.1, 0, 0] } } }, "tolerance": "floor", "edge": "floor", "size": [1.7996, 0.1896], "joint": [0.0004, 0.0004], "depth": 0.003, "turns": 2, "seed": 41 },
         "herringbone": { "bond": "parquet_herringbone", "tolerance": "floor", "edge": "floor", "size": [0.4496, 0.0896], "joint": [0.0004, 0.0004], "depth": 0.003, "angle": 0.7854, "turns": 2, "seed": 42 },
         "basket": { "bond": "double_basket", "tolerance": "floor", "edge": "floor", "size": [0.1396, 0.0696], "joint": [0.0004, 0.0004], "depth": 0.003, "turns": 2, "seed": 43 },
         "blocks": { "bond": "running", "tolerance": "floor", "edge": "floor", "size": [0.1196, 0.0796], "joint": [0.0004, 0.0004], "depth": 0.003, "turns": 4, "seed": 44 },
@@ -55,7 +55,7 @@
             "size": [1.0, 0.057],
             "joint": [0.0002, 0.0002],
             "depth": 0.002,
-            "bond": { "base": "third", "divisions": { "stretchers": { "advance": [0.383, 0, 0], "scatter": [0.45, 0, 0] } } },
+            "bond": { "base": "raking", "divisions": { "stretchers": { "advance": [0.383, 0, 0], "scatter": [0.45, 0, 0] } } },
             "seed": 46
         },
         "chevron": { "bond": "chevron", "tolerance": "floor", "edge": "floor", "size": [0.42, 0.127], "joint": [0.0004, 0.0004], "depth": 0.003, "angle": 1.5708, "turns": 2, "seed": 47 },
@@ -76,7 +76,7 @@
         },
         "slats": { "source": "Slats of 42 by 20 mm set 12 mm apart. An example", "base": "fence", "size": [1.8, 0.042], "joint": [0.004, 0.012], "breadth": 0.02, "angle": 0.0, "seed": 62 },
         "laths": { "source": "Laths of 32 by 8 mm, 100 mm of air between two. An example", "base": "fence", "size": [1.8, 0.032], "joint": [0.002, 0.1], "depth": 0.03, "breadth": 0.008, "seed": 63 },
-        "panel": { "base": "plank_floor", "tolerance": { "reach": 1.0, "span": 10.0 }, "edge": "square", "size": [2.4, 0.12], "joint": [0.0, 0.0], "depth": 0.0002, "bond": { "base": "third", "divisions": { "stretchers": { "advance": [0.383, 0, 0] } } }, "turns": 1, "seed": 52 },
+        "panel": { "base": "plank_floor", "tolerance": { "reach": 1.0, "span": 10.0 }, "edge": "square", "size": [2.4, 0.12], "joint": [0.0, 0.0], "depth": 0.0002, "bond": { "base": "raking", "divisions": { "stretchers": { "advance": [0.383, 0, 0] } } }, "turns": 1, "seed": 52 },
         "cladding_matched": { "base": "cladding", "turns": 1, "seed": 53 },
         "slabs": { "base": "panel", "size": [2.6, 0.62], "joint": [0.006, 0.006], "seed": 54 },
         "logs": { "base": "culms", "size": [4.8, 0.22], "tolerance": { "size": [0.0, 0.01] }, "angle": 0.0, "seed": 59 },
