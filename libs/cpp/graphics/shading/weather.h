@@ -13,6 +13,7 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 CONSTANT float shading_weather_surface_layer = 100.0F;
+CONSTANT float shading_weather_air_heat_capacity = 1004.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -127,6 +128,23 @@ static inline packed_float3 shading_weather_wind_between(
 
 #ifndef __METAL_VERSION__
 #pragma clang unsafe_buffer_usage begin
+
+MEANING("Air at a height above sea level, between the two levels around it. Past the ends that of the nearest") static inline shading_weather_level shading_weather_level_at(
+    const shading_weather_level* _Nonnull const levels, const uint32_t count, const float height) {
+    uint32_t next = 0U;
+    while (next < count && levels[next].height <= height) {
+        next++;
+    }
+    const shading_weather_level above = levels[next < count ? next : count - 1U];
+    const shading_weather_level below = levels[next > 0U ? next - 1U : 0U];
+    const float span = above.height - below.height;
+    const float share = span > 0.0F ? (height - below.height) / span : 0.0F;
+    const packed_float3 wind = {below.wind.x + share * (above.wind.x - below.wind.x), below.wind.y + share * (above.wind.y - below.wind.y), below.wind.z + share * (above.wind.z - below.wind.z)};
+    const shading_weather_level met = {
+        below.height + share * span, below.temperature + share * (above.temperature - below.temperature), below.dew_point + share * (above.dew_point - below.dew_point), wind
+    };
+    return met;
+}
 
 static inline packed_float3 shading_weather_wind_aloft(const shading_weather_wind wind, const shading_weather_level* _Nonnull const levels, const uint32_t count, const float height) {
     uint32_t next = 1U;

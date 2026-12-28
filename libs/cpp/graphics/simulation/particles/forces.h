@@ -551,7 +551,7 @@ inline auto simulation_particle_collision::operator()(const Particle_flight held
             const float3 place = sides.place(contact);
             const float3 slope = volume_slope(sides.spacing, [&](const int3 beside) { return flow.open(place + float3(beside)); });
             const float3 normal = safe_normalize(metal::any(slope != 0.0F) ? slope : start - position);
-            const float3 wall = metal::is_null_texture(around.walls) ? float3(0.0F) : Flow{sides, around.walls, flow.faces, float3(0.0F)}(place);
+            const float3 wall = metal::is_null_texture(around.walls) ? float3(0.0F) : Flow{sides, around.walls, flow.faces, &simulation_air_still}(place);
             const float3 left = rebounded(float3(held.particle.velocity), wall, normal);
             const float lift = held.particle.radius + metal::max(0.5F - before, 0.0F) * sides.narrowest();
             return held.going(contact + lift * normal + (1.0F - met / float(parts)) * held.interval * left, left);

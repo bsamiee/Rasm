@@ -3,8 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <functional>
-#include <iterator>
+#include <cstdint>
 #include <limits>
 #include <ranges>
 #include <span>
@@ -20,11 +19,10 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto dry_air_heat = 1004.0F;
 constexpr auto dry_air_constant = 287.05F;
 constexpr auto vapor_constant = 461.5F;
 constexpr auto condensation_heat = 2.501e6F;
-constexpr auto dry_cooling = shading_standard_gravity / dry_air_heat;
+constexpr auto dry_cooling = shading_standard_gravity / shading_weather_air_heat_capacity;
 constexpr auto rise_for_spread = 125.0F;
 constexpr auto step = 50.0F;
 constexpr auto ceiling_height = 20000.0F;
@@ -51,19 +49,9 @@ struct Sounding {
     auto elevation() const -> float { return levels.front().height; }
 
     auto at(float above_ground) const -> shading_weather_level {
-        const auto height = above_ground + elevation();
-        const auto above = std::ranges::upper_bound(levels, height, std::less{}, &shading_weather_level::height);
-        const auto& high = above == levels.end() ? levels.back() : *above;
-        const auto& low = above == levels.begin() ? levels.front() : *std::prev(above);
-        const auto span = high.height - low.height;
-        const auto share = span > 0.0F ? (height - low.height) / span : 0.0F;
-        const auto mixed = [share](float from, float to) { return std::lerp(from, to, share); };
-        return {
-            .height = above_ground,
-            .temperature = mixed(low.temperature, high.temperature),
-            .dew_point = mixed(low.dew_point, high.dew_point),
-            .wind = {.x = mixed(low.wind.x, high.wind.x), .y = mixed(low.wind.y, high.wind.y), .z = mixed(low.wind.z, high.wind.z)}
-        };
+        auto met = shading_weather_level_at(levels.data(), static_cast<std::uint32_t>(levels.size()), above_ground + elevation());
+        met.height = above_ground;
+        return met;
     }
 
     auto spread(float height) const -> float {
@@ -120,7 +108,7 @@ auto moist_cooling(float temperature, float height) -> float {
     const auto vapor = shading_climate_vapor_pressure(temperature);
     const auto mixed = molar_ratio * vapor / (shading_climate_pressure(height) - vapor);
     const auto released = condensation_heat * mixed / (dry_air_constant * temperature);
-    return shading_standard_gravity * (1.0F + released) / (dry_air_heat + condensation_heat * released * molar_ratio / temperature);
+    return shading_standard_gravity * (1.0F + released) / (shading_weather_air_heat_capacity + condensation_heat * released * molar_ratio / temperature);
 }
 
 auto risen(const Sounding& air, float base) -> Ascent {
@@ -179,7 +167,7 @@ auto formed(effect_cloud_deck deck, const Sounding& air, effect_cloud_derived_fl
     const auto beside = air.at(level);
     const auto density = shading_climate_pressure(level + air.elevation()) / (dry_air_constant * beside.temperature);
     const auto lacking = (shading_climate_vapor_pressure(beside.temperature) - shading_climate_vapor_pressure(beside.dew_point)) / (vapor_constant * beside.temperature);
-    const auto gained = density * dry_air_heat * (dry_cooling - moist_cooling(beside.temperature, level + air.elevation())) / condensation_heat;
+    const auto gained = density * shading_weather_air_heat_capacity * (dry_cooling - moist_cooling(beside.temperature, level + air.elevation())) / condensation_heat;
     const auto freezing = air.falls_to(first_ice);
     const auto falling = 1.0F / shading_weather_rain_drift(deck.matter.rain);
     deck.lean = choose(effect_cloud_derived_flags_lean, deck.body == effect_cloud_body_updrafts ? sheared(air, deck.base_height, top, rise.speed, steepest_lean) : deck.lean, deck.lean);

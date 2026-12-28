@@ -56,6 +56,7 @@ typedef struct simulation_fluid_frame {
     simulation_domain domain;
     simulation_fluid_numbers numbers;
     simulation_air air;
+    simulation_air_column outside;
     float time MEANING("Time fields are read at");
     float interval;
     float rebased MEANING("Kelvin the stored heat gains, where the air changed since the step before of the same frame");
@@ -68,7 +69,7 @@ typedef struct simulation_fluid_frame {
 } simulation_fluid_frame;
 
 static_assert(sizeof(simulation_fluid_feed) == 172U && sizeof(simulation_fluid_part) == 8U && sizeof(simulation_balance) == 16U && alignof(simulation_balance) == 4U);
-static_assert(sizeof(simulation_fluid_frame) == 216U && alignof(simulation_fluid_frame) == 4U && __builtin_offsetof(simulation_fluid_frame, time) == 180U);
+static_assert(sizeof(simulation_fluid_frame) == 760U && alignof(simulation_fluid_frame) == 4U && __builtin_offsetof(simulation_fluid_frame, time) == 724U);
 
 #ifndef __METAL_VERSION__
 }
@@ -91,7 +92,9 @@ struct Heaviness {
     auto yielding(const float surplus) const -> float { return even ? 1.0F : 1.0F / (1.0F + surplus); }
 };
 
-static inline auto gas_of(const simulation_fluid_frame step) -> Gas { return {step.air, simulation_fuel_lightness(step.numbers.fuel)}; }
+static inline auto gas_of(constant simulation_fluid_frame& step) -> Gas { return {step.air, simulation_fuel_lightness(step.numbers.fuel)}; }
+
+static inline auto resting(constant simulation_fluid_frame& step, const float3 point) -> Matter { return Matter::of(float4(aloft(step.outside, point).w, 0.0F, 0.0F, 0.0F)); }
 
 struct Fed {
     simulation_fluid_feed feed;
@@ -100,18 +103,20 @@ struct Fed {
 };
 
 struct Moment {
-    simulation_fluid_frame record;
     Flow flow;
+    simulation_air air;
+    bool even;
 
     template <typename Texture>
     [[gnu::always_inline]] static auto of(constant simulation_fluid_frame& step, const Texture cells, const metal::texture3d<float> velocity, const metal::texture3d<float> faces) -> Moment {
-        return {step, {grid_over(step.domain, cells), velocity, faces, float3(step.numbers.fluid.wind)}};
+        return {{grid_over(step.domain, cells), velocity, faces, &step.outside}, step.air, step.even != 0U};
     }
 
-    auto heaviness(const metal::texture3d<float, metal::access::read> loads) const -> Heaviness { return {flow.grid, loads, record.even != 0U}; }
+    auto heaviness(const metal::texture3d<float, metal::access::read> loads) const -> Heaviness { return {flow.grid, loads, even}; }
 
-    auto lift(const simulation_fluid_parameters fluid, const Heaviness& heaviness, const float surplus) const -> float3 {
-        return fluid.buoyancy * surplus * heaviness.yielding(surplus) * float3(fluid.gravity);
+    auto lift(const simulation_fluid_parameters fluid, const Heaviness& heaviness, const float surplus, const float3 place) const -> float3 {
+        const float beside = 1.0F / simulation_matter_volume(air, flow.outside(place).w, 0.0F) - 1.0F;
+        return fluid.buoyancy * (surplus - beside) * heaviness.yielding(surplus) * float3(fluid.gravity);
     }
 };
 
@@ -144,6 +149,16 @@ template <typename State, typename Give>
         const Fed fed = feed_at(row, grid, point, at, followed);
         return fed.within > 0.0F ? give(fed, held) : held;
     });
+}
+
+#endif
+
+#ifndef __METAL_VERSION__
+
+namespace graphics::simulation {
+
+auto column_of(const simulation_fluid_scene& scene, const simulation_domain& domain) -> simulation_air_column;
+
 }
 
 #endif

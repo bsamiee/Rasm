@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Patterns;
+using Rasm.Imaging.Shading;
 using UnitsNet;
 
 namespace Rasm.Metal.Simulation;
@@ -172,6 +173,12 @@ public sealed record FluidScene {
     [Description("Travel of the medium outside open sides, in meters a second. The velocity of a weather's wind at the height of a chimney gives the wind of that weather")]
     public Vector3 Wind { get; init; }
 
+    [Description("Air whose warmth and wind change with height, up against gravity. They rise. The flow starts in it, it comes in at open sides, and its wind adds to that outside. A temperature of the flow is then the one matter has once brought down to the ground. None for air alike at every height")]
+    public Seq<AirLevel> Levels { get; init; }
+
+    [Description("Height of the lowest point of the box over the first of those levels")]
+    public UnitsNet.Length Elevation { get; init; }
+
     [Description("How quickly the flow settles to the wind")]
     public Followed<Frequency> Drag { get; init; }
 
@@ -217,6 +224,7 @@ public sealed record FluidScene {
             .Map(fields => {
                 simulation_fluid_source[] given = [.. Sources.Zip(sources, (source, stated) => stated.Record with { shape = source.Shape.Record(fields) })];
                 simulation_body[] standing = [.. Bodies.Map(body => body.Record(fields))];
+                shading_weather_level[] around = [.. Levels.Map(static level => level.Parameters())];
                 return new BoundScene((_, pins) => (nint)pins.Of<simulation_fluid_scene>(new[] {
                     new simulation_fluid_scene {
                         fluid = new simulation_fluid_parameters {
@@ -229,7 +237,7 @@ public sealed record FluidScene {
                         },
                         tracked = Tracked.Fold(0u, static (kept, quantity) => kept | (1u << (int)quantity)), passing = BoundFields.Passing(fields.Shown),
                         sources = new() { first = pins.Of<simulation_fluid_source>(given), count = (uint)given.Length }, bodies = new() { first = pins.Of<simulation_body>(standing), count = (uint)standing.Length },
-                        follows = fields.Stated(pins),
+                        follows = fields.Stated(pins), levels = new() { first = pins.Of<shading_weather_level>(around), count = (uint)around.Length }, elevation = (float)Elevation.Meters,
                     },
                 }));
             });

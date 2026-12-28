@@ -76,6 +76,11 @@ MEANING("Velocity a source gives at a point: held back along its rim, and carryi
 
 [[kernel]] void simulation_fill(metal::texture3d<float, metal::access::write> output [[texture(0)]], constant packed_float4& value [[buffer(0)]]) { output.write(float4(value), grid_index()); }
 
+[[kernel]] void simulation_matter_rest(metal::texture3d<float, metal::access::write> output [[texture(0)]], constant simulation_fluid_frame& step [[buffer(0)]]) {
+    const uint3 index = grid_index();
+    output.write(resting(step, grid_over(step.domain, output).center(int3(index))).lanes(), index);
+}
+
 // --- [FORCES]
 
 [[kernel]] void simulation_motion(metal::texture3d<float, metal::access::write> motion [[texture(0)]],
@@ -124,8 +129,8 @@ MEANING("Velocity a source gives at a point: held back along its rim, and carryi
     const auto toward = [&](const float rate, const float3 wanted) { return -expm1(-rate * step.interval) / step.interval * (wanted - current); };
     const auto smoothed = [&] { return grid.diffusing(fluid.viscosity, step.interval) * laplacian(grid, [&](const int3 beside) { return moment.flow(place + float3(beside)); }); };
     const float3 slowed = fluid.viscosity > 0.0F ? smoothed() : float3(0.0F);
-    const float4 own(slowed + confined(moment, fluid.confinement, vorticity, place) + toward(fluid.drag, float3(step.numbers.fluid.wind)), load.y / step.interval);
-    const float4 driven = fold_feeds(step, rows, grid, point, flow_followed != 0U, own, [&](const Fed fed, const float4 summed) {
+    const float4 own(slowed + confined(moment, fluid.confinement, vorticity, place) + toward(fluid.drag, moment.flow.outside(place).xyz), load.y / step.interval);
+    const float4 driven = fold_feeds(step, rows, grid, point, flow_followed != 0U, own, [&](const Fed& fed, const float4 summed) {
         const simulation_fluid_source source = fed.feed.source;
         const float active = fed.feed.active;
         const float3 pushing = -expm1(-source.push * active) * (streaming(source, grid, point, step.time) - current) + active * moved * float3(source.force);
@@ -172,7 +177,7 @@ MEANING("Velocity a source gives at a point: held back along its rim, and carryi
     const float sharpness = step.numbers.fluid.sharpness;
     const Flow flow = moment.flow;
     const Heaviness heaviness = moment.heaviness(loads);
-    const Flow carried{flow.grid, predicted, faces, flow.wind};
+    const Flow carried{flow.grid, predicted, faces, flow.column};
     const auto advanced = [&](const uint axis) {
         const float3 half_step = 0.5F * float3(axis_unit(axis));
         const float3 place = float3(index) + 0.5F - half_step;
@@ -187,7 +192,7 @@ MEANING("Velocity a source gives at a point: held back along its rim, and carryi
         };
         const float settled = sharpness > 0.0F ? corrected() : forward;
         const simulation_fluid_parameters fluid = numbers_at(step, rows, flow.grid, flow.grid.point(place), flow_followed != 0U).fluid;
-        const float lifted = moment.lift(fluid, heaviness, heaviness.surplus(int3(index), axis))[axis];
+        const float lifted = moment.lift(fluid, heaviness, heaviness.surplus(int3(index), axis), place)[axis];
         const float driven = metal::fma(step.interval, acceleration.sample(grid_linear, across)[axis] + lifted, settled);
         const float resistance = metal::is_null_texture(walls) ? 0.0F : walls.sample(grid_linear, across).w;
         const auto screened = [&] {
@@ -280,7 +285,7 @@ MEANING("Velocity a source gives at a point: held back along its rim, and carryi
     const Moment moment = Moment::of(step, velocity, metal::texture3d<float>(), metal::texture3d<float>());
     const Grid grid = moment.flow.grid;
     const float surplus = loads.read(index).r;
-    const float3 gained = metal::abs(acceleration.read(index).xyz) + metal::abs(moment.lift(step.numbers.fluid, moment.heaviness(loads), surplus));
+    const float3 gained = metal::abs(acceleration.read(index).xyz) + metal::abs(moment.lift(step.numbers.fluid, moment.heaviness(loads), surplus, float3(index) + 0.5F));
     const float3 crossed = metal::select(float3(0.0F), (metal::abs(velocity.read(index).xyz) + step.interval * gained) / grid.spacing, grid.cells > 1);
     const float broken = block_mean<simulation_most_refinement>(Blocks::between(matter, velocity), index, [&](const uint3 at) { return float(!present(matter.read(at))); });
     const bool bounded = present(crossed) && present(pressure.read(index).r) && broken == 0.0F;

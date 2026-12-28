@@ -272,10 +272,11 @@ struct Standing {
     const Matter before = stood.matter;
     const simulation_fluid_numbers numbers = numbers_at(step, rows, fine, point, matter_followed != 0U);
     const simulation_matter_rates fading = numbers.fluid.fading;
-    const Matter faded = Matter::of(before.lanes() * metal::exp(-interval * float4(fading.temperature, fading.fuel, fading.smoke, fading.products)));
+    const Matter rest = resting(step, point);
+    const Matter faded = Matter::of(rest.lanes() + (before.lanes() - rest.lanes()) * metal::exp(-interval * float4(fading.temperature, fading.fuel, fading.smoke, fading.products)));
     const float4 worn = metal::exp(-interval * fading.smoke) * stood.stain;
     const Stained left{faded, float4(metal::mix(worn.rgb, float3(faded.smoke), -expm1(-interval * fading.color)), worn.a)};
-    const Stained given = fold_feeds(step, rows, fine, point, matter_followed != 0U, left, [&](const Fed fed, const Stained held) {
+    const Stained given = fold_feeds(step, rows, fine, point, matter_followed != 0U, left, [&](const Fed& fed, const Stained held) {
         const auto density = [&] { return safe_div(part_steps * fed.within, float(wide_sum(parts[fed.feed.slot - 1U].within)) * fine.spacing.x * fine.spacing.y * fine.spacing.z); };
         return supplied(fed, fed.feed.slot != 0U ? density() : 0.0F, held, gas);
     });
@@ -291,7 +292,7 @@ struct Standing {
     const float smoke = fire.matter.smoke * thinned;
     const float4 stained = thinned * (safe_div(fire.matter.smoke - fire.grown, warmed.smoke) * given.stain + float4(float3(fire.grown), 0.0F));
     const bool open = standing.open(faces, cell);
-    const Stained changed = open ? Stained{with<&Matter::smoke>(fire.matter, smoke), stained + float4(float3(0.0F), smoke * interval)} : Stained{Matter{}, float4(0.0F)};
+    const Stained changed = open ? Stained{with<&Matter::smoke>(fire.matter, smoke), stained + float4(float3(0.0F), smoke * interval)} : Stained{rest, float4(0.0F)};
     Records{output, output_color, output_age}.write(changed, index, 0U, step.turn);
     burning.write(open ? float4(swelling, fire.spent, 0.0F, 0.0F) : float4(0.0F), index);
 }
@@ -353,7 +354,8 @@ struct Standing {
             const bool sharp = advection > 0.0F && step.numbers.fluid.sharpness > 0.0F && share < 1.0F;
             return (sharp ? sharpened() : held).scaled(advection).joined(held.scaled(spread)).scaled(1.0F / metal::max(1.0F, share));
         };
-        return advection + spread > 0.0F && fine.holds(donor) ? outgoing() : Load{float4(0.0F), float4(0.0F), advection + spread};
+        const auto entering = [&] { return Load::of(gas, resting(step, fine.center(donor)), float4(0.0F)).scaled(advection + spread); };
+        return !(advection + spread > 0.0F) ? Load{float4(0.0F), float4(0.0F), 0.0F} : fine.holds(donor) ? outgoing() : entering();
     };
     const auto passed = [&](const int3 at, const uint axis) {
         const Exchange met = transport.boundary(at, axis);
@@ -363,6 +365,6 @@ struct Standing {
     const Load load = fold(Steps<3U>(), Load::of(gas, own, stains.read(index)).scaled(filled(index, step.part)), [&](const uint axis, const Load held) {
         return held.joined(passed(cell, axis)).joined(passed(cell + axis_unit(axis), axis).scaled(-1.0F));
     });
-    const Stained arrived = transport.opened(cell) ? load.unpacked(own, filled(index, step.part + 1U)) : Stained{Matter{}, float4(0.0F)};
+    const Stained arrived = transport.opened(cell) ? load.unpacked(own, filled(index, step.part + 1U)) : Stained{resting(step, fine.center(cell)), float4(0.0F)};
     Records{output, output_color, output_age}.write(arrived, index, 1U, step.turn * step.parts + step.part);
 }

@@ -129,7 +129,7 @@ inline auto forced(const uint type, const Row_words row, const Particle_flight& 
     const Grid grid = metal::is_null_texture(faces) ? sides : grid_over(frame.domain, faces);
     return {
         {frame.company, beside.starts, beside.placed, beside.particles},
-        {grid, velocity, faces, float3(0.0F)},
+        {grid, velocity, faces, &simulation_air_still},
         walls,
         float3(frame.domain.size),
         frame.medium,
@@ -529,7 +529,7 @@ inline auto glowing(const float temperature) -> float3 {
 
         const metal::float4x4 eye = transform(sight.view.camera.view_to_world);
         const float3 here = float3(particle.position) - (metal::min(particle.age, particle.life) - until) * speed;
-        const auto seen = [&](const shading_camera_view view, const float3 place) { return camera_pixel(view, float4(place, 1.0F)); };
+        const auto seen = [&](const shading_camera_view& view, const float3 place) { return camera_pixel(view, float4(place, 1.0F)); };
         const auto moved = [&](const Projected now, const Projected then) { return present(then.point) && then.depth > 0.0F ? now.point - then.point : float2(0.0F); };
         const Projected closed = seen(sight.view, here);
         const Projected opened = seen(sight.opened, here - exposed * speed);

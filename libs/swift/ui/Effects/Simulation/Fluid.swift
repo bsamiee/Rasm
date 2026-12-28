@@ -5,7 +5,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import ParametersLayout
 public import Rendering
-internal import ShadingLayout
+public import ShadingLayout
 public import SimulationLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -34,6 +34,8 @@ public import SimulationLayout
     public var fluid: simulation_fluid_parameters = .air
     public var fuel: simulation_fuel = simulation_fuel()
     public var air: simulation_air = .air
+    public var levels: [shading_weather_level] = []
+    public var elevation: Float = 0
     public var gravity: SIMD3<Float> = SIMD3(0, 9.81, 0)
     public var members: [FieldMember<simulation_fluid_numbers>] = []
     public var airMembers: [FieldMember<simulation_air>] = []
@@ -72,6 +74,7 @@ public import SimulationLayout
         (left.sources, left.bodies, left.numbers, left.around, left.tracked) == (right.sources, right.bodies, right.numbers, right.around, right.tracked)
             && (left.space, left.refinement, left.steps, left.parts, left.cycles, left.isEven) == (right.space, right.refinement, right.steps, right.parts, right.cycles, right.isEven)
             && (left.clock, left.id, left.look, left.view) == (right.clock, right.id, right.look, right.view)
+            && (left.levels, left.elevation) == (right.levels, right.elevation)
             && left.lamps == right.lamps
     }
 
@@ -208,7 +211,9 @@ private struct FluidDesign: RecordOverRows {
                 sources: simulation_fluid_source_rows(first: arena.list(fed.rows).map { first in unsafe UnsafePointer(first) }, count: UInt32(fed.rows.count), offset: 0),
                 bodies: simulation_body_rows(first: arena.list(standing.rows).map { first in unsafe UnsafePointer(first) }, count: UInt32(standing.rows.count), offset: 0),
                 follows: simulation_fields(
-                    fields: nodes.fields.first, field_count: nodes.fields.count, controls: arena.list(controls).map { first in unsafe UnsafePointer(first) }, control_count: controls.count))
+                    fields: nodes.fields.first, field_count: nodes.fields.count, controls: arena.list(controls).map { first in unsafe UnsafePointer(first) }, control_count: controls.count),
+                levels: shading_weather_level_rows(first: arena.list(fluid.levels).map { first in unsafe UnsafePointer(first) }, count: UInt32(fluid.levels.count), offset: 0),
+                elevation: fluid.elevation)
             return withExtendedLifetime(arena) {
                 withUnsafePointer(to: scene) { scene in
                     let step = unsafe simulation_fluid_step(

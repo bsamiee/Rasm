@@ -14,7 +14,11 @@ namespace Rasm.Metal;
 [Description("Air at one height, as a weather balloon or a forecast gives it")]
 public sealed record AirLevel(
     [property: Description("Height above sea level")] UnitsNet.Length Height, UnitsNet.Temperature Temperature,
-    [property: Description("Temperature at which that air would be saturated")] UnitsNet.Temperature DewPoint, [property: Description("Meters a second in the world")] Vector3 Wind);
+    [property: Description("Temperature at which that air would be saturated")] UnitsNet.Temperature DewPoint, [property: Description("Meters a second in the world")] Vector3 Wind) {
+    [Description("The level as a plan reads it, in a world with y up")]
+    public shading_weather_level Parameters()
+        => new() { height = (float)Height.Meters, temperature = (float)Temperature.Kelvins, dew_point = (float)DewPoint.Kelvins, wind = Atmospheres.Upright(Wind) };
+}
 
 [Flags]
 public enum CloudDerived {
@@ -35,9 +39,7 @@ public static class Soundings {
         public unsafe CloudDeck Formed(Seq<AirLevel> levels, CloudDerived derived = CloudDerived.All) {
             using PinnedMemory pins = new();
             effect_cloud_deck stated = deck.Parameters(working: Gamut.StandardRgb, pins: pins, volume_lane: 0u, volume_scale: 0f, volume_z_up: 0u, paint_look_colors: default, paint_look_glow: default);
-            shading_weather_level[] rows = [.. levels.Map(static level => new shading_weather_level {
-                height = (float)level.Height.Meters, temperature = (float)level.Temperature.Kelvins, dew_point = (float)level.DewPoint.Kelvins, wind = Atmospheres.Upright(level.Wind),
-            })];
+            shading_weather_level[] rows = [.. levels.Map(static level => level.Parameters())];
             effect_cloud_deck formed = ((delegate* unmanaged<effect_cloud_deck*, shading_weather_level*, nuint, effect_cloud_derived_flags, effect_cloud_deck>)
                 BundledNativeLibrary.Export(nameof(Planners.effect_cloud_formed)))(&stated, pins.Of<shading_weather_level>(rows), (nuint)rows.Length, (effect_cloud_derived_flags)derived);
             Vector2 bend = formed.streaks.bend;

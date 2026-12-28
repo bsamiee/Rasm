@@ -13,12 +13,13 @@
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/motion.h"
+#include "graphics/shading/weather.h"
 #include "graphics/simulation/world.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { simulation_most_sources = 1024, simulation_most_refinement = 8, simulation_most_steps = 256, simulation_most_parts = 255 };
+enum { simulation_most_sources = 1024, simulation_most_refinement = 8, simulation_most_steps = 256, simulation_most_parts = 255, simulation_air_steps = 32 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -68,9 +69,17 @@ typedef struct simulation_fluid_numbers {
     simulation_fuel fuel;
 } simulation_fluid_numbers;
 
+typedef struct simulation_air_column {
+    packed_float4 steps
+        MEANING("Velocity of the air outside along the axes of the scene, then how many kelvin it holds above the air at rest once brought down to the ground, at even steps up the box")
+        [simulation_air_steps + 1];
+    packed_float4 climb MEANING("Steps a meter along each axis climbs, then the step at the origin of the scene");
+} simulation_air_column;
+
 static_assert(sizeof(simulation_mouth) == 16U && sizeof(simulation_fluid_source) == 164U && alignof(simulation_fluid_source) == 4U);
 static_assert(__builtin_offsetof(simulation_fluid_source, rates) == 84U && __builtin_offsetof(simulation_fluid_source, push) == 120U && __builtin_offsetof(simulation_fluid_source, active) == 140U);
 static_assert(sizeof(simulation_fluid_parameters) == 68U && alignof(simulation_fluid_parameters) == 4U && __builtin_offsetof(simulation_fluid_parameters, viscosity) == 52U);
+static_assert(sizeof(simulation_air_column) == 544U && alignof(simulation_air_column) == 4U && __builtin_offsetof(simulation_air_column, climb) == 528U);
 
 #ifndef __METAL_VERSION__
 
@@ -113,6 +122,7 @@ typedef struct SUBJECT(motion) simulation_resolution {
                                      "matter alike");
 } simulation_resolution;
 
+ROWS(shading_weather_level);
 ROWS(simulation_fluid_source);
 
 typedef struct SUBJECT(motion) simulation_fluid_scene {
@@ -127,6 +137,11 @@ typedef struct SUBJECT(motion) simulation_fluid_scene {
     simulation_fields follows MEANING("What the scene follows. A number of a source, a body, the fluid or its fuel can follow a picture, a stroke, a noise or a result of another solver from place to "
                                       "place and in time. Those of "
                                       "the air, the wind, the diffusivity, the sharpness and the weight of the fuel hold for the whole box, and follow time alone");
+    shading_weather_level_rows levels
+        MEANING("Air whose warmth and wind change with height, as a balloon or a forecast gives it, up against gravity. The flow starts in it, it comes in at open sides, and matter rises only while "
+                "lighter than what stands at its height. Its wind adds to that of the fluid. Every temperature of the flow is then the one matter has once brought down to the ground, as a gas cools "
+                "by 9.8 K for each kilometer it rises on Earth. No rows leave the air alike at every height");
+    float elevation PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Height of the lowest point of the box over the first of those levels") USUAL(0.0F, 1000.0F);
 } simulation_fluid_scene;
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_fluid_role : uint32_t {
@@ -171,16 +186,29 @@ static_assert(sizeof(simulation_fluid_step) == 104U && __builtin_offsetof(simula
 
 #else
 
+constexpr constant simulation_air_column simulation_air_still{};
+
+static inline auto aloft(const constant simulation_air_column& column, const float3 point) -> float4 {
+    const float4 climb(column.climb);
+    const float step = metal::clamp(metal::dot(climb.xyz, point) + climb.w, 0.0F, float(simulation_air_steps));
+    const uint below = metal::min(uint(step), uint(simulation_air_steps) - 1U);
+    return metal::mix(float4(column.steps[below]), float4(column.steps[below + 1U]), step - float(below));
+}
+
 struct Flow {
     Grid grid;
     metal::texture3d<float> velocity;
     metal::texture3d<float> faces;
-    float3 wind;
+    const constant simulation_air_column* column;
+
+    auto outside(const float3 place) const -> float4 { return aloft(*column, grid.point(place)); }
 
     auto component(const float3 place, const uint axis) const -> float {
         const float3 offset = place + 0.5F * float3(axis_unit(axis));
         const float before_wall = grid.joined[axis] || grid.open_above[axis] ? 1.0F : metal::saturate(float(grid.cells[axis]) - place[axis]);
-        return metal::mix(wind[axis], before_wall * velocity.sample(grid_linear, grid.coordinate(offset))[axis], grid.enclosed(place));
+        const float held = before_wall * velocity.sample(grid_linear, grid.coordinate(offset))[axis];
+        const float within = grid.enclosed(place);
+        return within < 1.0F ? metal::mix(outside(place)[axis], held, within) : held;
     }
 
     auto operator()(const float3 place) const -> float3 {

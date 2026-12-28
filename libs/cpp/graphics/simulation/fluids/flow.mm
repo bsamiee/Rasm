@@ -45,7 +45,7 @@ constexpr auto even_share = 0.01F;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto drives(const simulation_fluid_scene& scene, float frame, auto content) -> std::vector<Fluid::Drive> {
+auto drives(const simulation_fluid_scene& scene, const simulation_air_column& outside, float frame, auto content) -> std::vector<Fluid::Drive> {
     const auto& fluid = scene.fluid;
     const auto& air = scene.air;
     const packed_float2 always{0.0F, std::numeric_limits<float>::infinity()};
@@ -72,7 +72,10 @@ auto drives(const simulation_fluid_scene& scene, float frame, auto content) -> s
     const auto moved = [&](const simulation_body& body) {
         return weighed(always, length(body.velocity) + length(body.spin) * length(body.shape.extent), 0.0F, body.warming > 0.0F ? body.temperature - air.temperature : 0.0F, 0.0F);
     };
-    std::vector made{Fluid::Drive{.active = always, .speed = length(fluid.wind), .uneven = 0.0F}};
+    const auto blowing = [&](packed_float4 step) {
+        return Fluid::Drive{.active = always, .speed = length({step.x, step.y, step.z}), .uneven = std::abs(1.0F / simulation_matter_volume(air, step.w, 0.0F) - 1.0F)};
+    };
+    auto made = outside.steps | std::views::transform(blowing) | std::ranges::to<std::vector>();
     made.append_range(borrowed(scene.sources.first, scene.sources.count) | std::views::transform(fed));
     made.append_range(borrowed(scene.bodies.first, scene.bodies.count) | std::views::transform(moved));
     return made;
@@ -107,10 +110,14 @@ auto Fluid::scene(const simulation_fluid_scene& given, double frame) const -> st
         .and_then([&] { return lists->followed(given.follows); })
         .and_then([&](const simulation_fields& follows) {
             Scene made{
-                .stated = given, .lists = lists, .drives = drives(given, static_cast<float>(frame), content), .needs = {.named = named(lists->textures(), "follows"), .passing = given.passing != 0U}
+                .stated = given,
+                .lists = lists,
+                .drives = drives(given, column_of(given, domain_), static_cast<float>(frame), content),
+                .needs = {.named = named(lists->textures(), "follows"), .passing = given.passing != 0U}
             };
             made.stated.sources = lists->list(given.sources);
             made.stated.bodies = lists->list(given.bodies);
+            made.stated.levels = lists->list(given.levels);
             made.stated.follows = follows;
             const auto begun = std::ranges::fold_left(borrowed(given.sources.first, given.sources.count), frame, [&](double held, const simulation_fluid_source& source) {
                 const auto start = static_cast<double>(source.active.x) + frame;

@@ -18,6 +18,7 @@
 #include "combustion.h"
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
+#include "data/parameters/vectors.h"
 #include "graphics/imaging/potentials/multigrid.hxx"
 #include "graphics/scheduling/outcome.hxx"
 #include "graphics/scheduling/plan.h"
@@ -25,6 +26,7 @@
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
+#include "graphics/shading/weather.h"
 #include "graphics/simulation/bodies.hxx"
 #include "graphics/simulation/domain.hxx"
 #include "graphics/simulation/fields.h"
@@ -41,6 +43,7 @@ using imaging::Multigrid;
 using scheduling::buffer;
 using scheduling::constant;
 using scheduling::each_row;
+using scheduling::entry_within_limits;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::includes;
@@ -215,7 +218,7 @@ auto supplied(const simulation_fluid_scene& scene) -> std::expected<void, schedu
         return inside(0U, 1U, offsetof(simulation_fluid_scene, tracked)) || inside(sources_list, scene.sources.count, sizeof(simulation_fluid_source))
                || inside(bodies_list, scene.bodies.count, sizeof(simulation_body));
     };
-    return every(within_limits(scene, scene.fluid, scene.air),
+    return every(within_limits(scene, scene.fluid, scene.air, scene.elevation),
         burns(scene) ? lit() : std::expected<void, scheduling_refusal>{},
         within("scene.sources", scene.sources.count, 0U, +simulation_most_sources),
         within("scene.bodies", scene.bodies.count, 0U, +simulation_most_bodies))
@@ -225,6 +228,13 @@ auto supplied(const simulation_fluid_scene& scene) -> std::expected<void, schedu
                     within("scene.sources.mouth.rim", source.mouth.rim, 0.0, greatest_finite, row),
                     within("scene.sources.mouth.unsteadiness", source.mouth.unsteadiness, 0.0, 1.0, row),
                     within("scene.sources.mouth.eddy", source.mouth.eddy, 0.0, greatest_finite, row));
+            });
+        })
+        .and_then([&] {
+            const auto levels = borrowed(scene.levels.first, scene.levels.count);
+            return each_row(levels, [&](const shading_weather_level& level, std::uint32_t row) {
+                return every(entry_within_limits<&simulation_fluid_scene::levels>(level, row),
+                    within("scene.levels.height", level.height, row > 1U ? double{levels[row - 2U].height} : -greatest_finite, greatest_finite, row));
             });
         })
         .and_then([&] {
@@ -553,10 +563,14 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
         const auto frames = step.interval > 0.0 ? std::fmod(std::round(step.time / step.interval), 0x1p32) : 0.0;
         const auto first_turn = static_cast<std::uint32_t>(frames) * step.steps;
         const auto stated = [&](const Whole& whole, double time, double interval) {
+            auto moment = scene;
+            moment.fluid = whole.numbers.fluid;
+            moment.air = whole.air;
             return simulation_fluid_frame{
                 .domain = step.domain,
                 .numbers = whole.numbers,
                 .air = whole.air,
+                .outside = column_of(moment, step.domain),
                 .time = static_cast<float>(time),
                 .interval = static_cast<float>(interval),
                 .even = step.even,
@@ -588,7 +602,6 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
         const std::array filled{
             Filled{.target = next.velocity, .cells = coarse, .wanted = starts},
             Filled{.target = next.pressure, .cells = coarse, .wanted = starts},
-            Filled{.target = next.matter, .cells = fine, .wanted = starts},
             Filled{.target = next.air, .cells = single, .wanted = true, .value = end.air.temperature},
             Filled{.target = next.color, .cells = fine, .wanted = empty},
             Filled{.target = next.age, .cells = fine, .wanted = empty},
@@ -600,6 +613,8 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
         // --- [STEPS]
 
         const auto length = step.interval / step.steps;
+        const auto& begun = empty ? end : course.steps.front().whole;
+        run(plan, "simulation_matter_rest", fine, {starts ? next.matter : Resource::none}, {.records = {Record{stated(begun, step.time, length)}}});
         const auto last = std::ranges::fold_left(std::views::enumerate(course.steps), Driven{}, [&](const Driven&, const auto& entry) {
             const auto& [index, given] = entry;
             const auto at = static_cast<std::uint32_t>(index);
@@ -626,6 +641,36 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
     });
 }
 
+}
+
+// --- [AIR]
+
+auto column_of(const simulation_fluid_scene& scene, const simulation_domain& domain) -> simulation_air_column {
+    constexpr auto lanes = [](packed_float3 held) static { return simd_make_float3(held.x, held.y, held.z); };
+    constexpr auto steps = static_cast<float>(simulation_air_steps);
+    const auto levels = borrowed(scene.levels.first, scene.levels.count);
+    const auto wind = lanes(scene.fluid.wind);
+    const auto pull = lanes(scene.fluid.gravity);
+    const auto strength = simd_length(pull);
+    const auto up = strength > 0.0F ? -pull / strength : simd_make_float3(0.0F, 1.0F, 0.0F);
+    const auto level_way = simd_make_float3(1.0F, 0.0F, 0.0F) - up.x * up;
+    const auto aside = simd_length(level_way) > 0.0F ? level_way / simd_length(level_way) : simd_make_float3(0.0F, -1.0F, 0.0F);
+    const auto away = simd_cross(aside, up);
+    const auto size = lanes(domain.size);
+    const auto lowest = simd_dot(up, lanes(domain.origin)) + simd_dot(simd_min(up, simd_make_float3(0.0F, 0.0F, 0.0F)), size);
+    const auto rate = steps / simd_dot(simd_abs(up), size);
+    const auto cooling = scene.air.expansion > 0.0F ? 0.0F : strength / shading_weather_air_heat_capacity;
+    const auto met = [&](std::size_t step) {
+        const auto& ground = levels.front();
+        const auto level = shading_weather_level_at(levels.data(), scene.levels.count, ground.height + scene.elevation + static_cast<float>(step) / rate);
+        const auto blown = wind + level.wind.x * aside + level.wind.y * up + level.wind.z * away;
+        return packed_float4{blown.x, blown.y, blown.z, level.temperature + cooling * (level.height - ground.height) - scene.air.temperature};
+    };
+    simulation_air_column column{};
+    std::ranges::fill(column.steps, packed_float4{wind.x, wind.y, wind.z, 0.0F});
+    std::ranges::transform(std::views::indices(levels.empty() ? 0UZ : std::size(column.steps)), std::begin(column.steps), met);
+    column.climb = levels.empty() ? packed_float4{} : packed_float4{rate * up.x, rate * up.y, rate * up.z, -rate * lowest};
+    return column;
 }
 
 // --- [FIELDS]
