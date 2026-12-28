@@ -150,6 +150,12 @@ auto Fluid::stated(const simulation_fluid_scene& scene, double time, double inte
     };
 }
 
+auto Fluid::stated(const State& state) const -> simulation_fluid_step {
+    auto step = stated(state.scene, state.time, state.interval);
+    step.steps = state.steps;
+    return step;
+}
+
 auto Fluid::divided(const Scene& scene, const State& before, const Moment& moment) const -> simulation_fluid_step {
     const auto speed = std::fmax(before.measured(simulation_measure_crossed), driven(scene.drives, moment, &Drive::speed) / narrowest(domain_, cells_));
     const auto uneven = std::fmax(before.measured(simulation_measure_uneven), driven(scene.drives, moment, &Drive::uneven));
@@ -187,16 +193,9 @@ auto Fluid::played(const scheduling::Queue& queue, const State& before, const St
         std::array<scheduling::Bound, simulation_blend_role_later_faces + 1U> resources{};
     };
 
-    const auto volume = [&](const State& state, simulation_quantity quantity) {
-        auto step = stated(state.scene, state.time, state.interval);
-        step.steps = state.steps;
-        field_picture record{};
-        simulation_fluid_field_place(&step, quantity, &record);
-        return record;
-    };
-    const float rebased = volume(before, simulation_quantity_temperature).offset - volume(after, simulation_quantity_temperature).offset;
-    const float scale = volume(after, simulation_quantity_pressure).scale;
-    const float pressure = scale > 0.0F ? volume(before, simulation_quantity_pressure).scale / scale : 0.0F;
+    const auto from = conditions_of(stated(before));
+    const auto to = conditions_of(stated(after));
+    const float scale = pressure_scale(to);
     const auto wanted = [&](std::uint32_t role) {
         return role != simulation_fluid_role_air && role != simulation_fluid_role_picture && role != simulation_fluid_role_walls && after.made.at(role) != nil;
     };
@@ -210,8 +209,8 @@ auto Fluid::played(const scheduling::Queue& queue, const State& before, const St
                 .interval = static_cast<float>(interval),
                 .share = static_cast<float>(share),
                 .rate = static_cast<float>(rate),
-                .rebased = rebased,
-                .pressure = pressure
+                .rebased = from.temperature - to.temperature,
+                .pressure = scale > 0.0F ? pressure_scale(from) / scale : 0.0F
             }
         };
         const auto earlier = before.made.at(role);
@@ -244,8 +243,7 @@ auto Fluid::played(const scheduling::Queue& queue, const State& before, const St
 
 auto Fluid::field(const State& state, simulation_quantity quantity, double time) const -> std::expected<field_picture, Failure> {
     return valid({{.holds = quantity < +simulation_quantity_count, .reason = "is one simulation_quantity lists", .control = "quantity"}}).and_then([&] {
-        auto step = stated(state.scene, state.time, state.interval);
-        step.steps = state.steps;
+        const auto step = stated(state);
         field_picture volume{};
         const auto role = simulation_fluid_field_place(&step, quantity, &volume);
         volume.time = static_cast<float>(time);

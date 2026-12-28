@@ -4,6 +4,7 @@
 #include "data/parameters/vectors.h"
 #include "flow.h"
 #include "matter.h"
+#include "recording.h"
 #ifdef __METAL_VERSION__
 #include "combustion.h"
 #include "graphics/shading/fields/field.h"
@@ -28,7 +29,6 @@
 #include "graphics/simulation/domain.hxx"
 #include "graphics/simulation/fields.hxx"
 #include "graphics/simulation/world.hxx"
-#include "recording.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -157,6 +157,13 @@ template <typename State, typename Give>
 
 namespace graphics::simulation {
 
+auto conditions_of(const simulation_fluid_step& step) noexcept -> simulation_recording;
+
+inline auto pressure_scale(const simulation_recording& record) -> float {
+    const auto seconds = static_cast<float>(record.step);
+    return seconds > 0.0F ? record.density / seconds : 0.0F;
+}
+
 auto column_of(const simulation_fluid_scene& scene, const simulation_domain& domain) -> simulation_air_column;
 
 }
@@ -208,7 +215,7 @@ public:
 
     auto scene(const simulation_fluid_scene& stated, double frame) const -> std::expected<Scene, scheduling::Failure>;
     auto field(const State& state, simulation_quantity quantity, double time) const -> std::expected<field_picture, scheduling::Failure>;
-    auto recording(const State& state, double seconds) const -> simulation_recording;
+    auto stated(const State& state [[clang::lifetimebound]]) const -> simulation_fluid_step;
     auto played(const scheduling::Queue& queue, const State& before, const State& after, double interval, double share, double rate) const -> std::expected<State, scheduling::Failure>;
     auto motion(const State& state) const -> std::expected<shading_motion_field, scheduling::Failure>;
 

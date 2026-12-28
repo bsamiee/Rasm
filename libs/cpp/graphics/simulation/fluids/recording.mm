@@ -235,30 +235,12 @@ auto opened(const Queue& queue, const char* path) -> std::expected<Snapshot, Fai
 
 // --- [INTERFACE] -----------------------------------------------------------------------
 
-auto graphics::simulation::Fluid::recording(const State& state, double seconds) const -> simulation_recording {
-    auto step = stated(state.scene, state.time, state.interval);
-    step.steps = state.steps;
-    const auto value = [&](simulation_quantity quantity) {
-        field_picture volume{};
-        simulation_fluid_field_place(&step, quantity, &volume);
-        return volume;
-    };
-    const auto length = step.interval / std::max(step.steps, 1U);
-    return {
-        .domain = domain_,
-        .seconds = seconds,
-        .temperature = value(simulation_quantity_temperature).offset,
-        .density = length > 0 ? value(simulation_quantity_pressure).scale * static_cast<float>(length) : state.scene.air.density,
-        .step = length,
-        .heat = value(simulation_quantity_heat).scale
-    };
-}
-
 auto simulation_fluid_keep(const simulation_fluid* fluid, const simulation_frame* frame, const char* path, void** error) noexcept -> scheduling_status {
     return reported(error, [&] {
         const auto& flow = fluid->held;
         return flow.state(*frame).and_then([&](const Fluid::State& state) {
-            Snapshot snapshot{.record = flow.track->solver().recording(state, frame->held->time())};
+            Snapshot snapshot{.record = graphics::simulation::conditions_of(flow.track->solver().stated(state))};
+            snapshot.record.seconds = frame->held->time();
             std::ranges::for_each(layers, [&](const Layer& layer) { snapshot.textures[layer.role] = state.made.at(layer.role); });
             return keep(flow.world->queue(), path, snapshot);
         });

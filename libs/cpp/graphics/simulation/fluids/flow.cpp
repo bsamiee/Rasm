@@ -782,18 +782,29 @@ auto column_of(const simulation_fluid_scene& scene, const simulation_domain& dom
 
 // --- [FIELDS]
 
+auto conditions_of(const simulation_fluid_step& step) noexcept -> simulation_recording {
+    const auto whole = ended(step);
+    return {
+        .domain = step.domain,
+        .seconds = step.time + step.interval,
+        .temperature = whole.air.temperature,
+        .density = whole.air.density,
+        .step = step.interval / std::max(step.steps, 1U),
+        .heat = whole.numbers.fuel.heat
+    };
+}
+
 extern "C" auto simulation_fluid_field_place(const simulation_fluid_step* step, simulation_quantity quantity, field_picture* volume) noexcept -> simulation_fluid_role {
-    const auto whole = ended(*step);
-    const auto length = static_cast<float>(step->interval / std::max(step->steps, 1U));
+    const auto record = conditions_of(*step);
     const std::array<Quantity, simulation_quantity_count> rows{{
         {.role = simulation_fluid_role_velocity, .unit = parameter_unit_meter_per_second, .lanes = 3U, .staggered = 1U},
-        {.role = simulation_fluid_role_pressure, .unit = parameter_unit_pascal, .scale = length > 0.0F ? whole.air.density / length : 0.0F},
-        {.role = simulation_fluid_role_matter, .unit = parameter_unit_kelvin, .offset = whole.air.temperature},
+        {.role = simulation_fluid_role_pressure, .unit = parameter_unit_pascal, .scale = pressure_scale(record)},
+        {.role = simulation_fluid_role_matter, .unit = parameter_unit_kelvin, .offset = record.temperature},
         {.role = simulation_fluid_role_matter, .first = 1U},
         {.role = simulation_fluid_role_matter, .unit = parameter_unit_kilogram_per_cubic_meter, .first = 2U},
         {.role = simulation_fluid_role_matter, .first = 3U},
         {.role = simulation_fluid_role_burning, .unit = parameter_unit_kilogram_per_cubic_meter_second, .first = 1U},
-        {.role = simulation_fluid_role_burning, .unit = parameter_unit_watt_per_cubic_meter, .scale = whole.numbers.fuel.heat, .first = 1U},
+        {.role = simulation_fluid_role_burning, .unit = parameter_unit_watt_per_cubic_meter, .scale = record.heat, .first = 1U},
         {.role = simulation_fluid_role_color, .lanes = 3U, .weight = 4U},
         {.role = simulation_fluid_role_age, .unit = parameter_unit_second, .weight = 2U},
         {.role = simulation_fluid_role_faces, .first = 3U},
@@ -806,7 +817,7 @@ extern "C" auto simulation_fluid_field_place(const simulation_fluid_step* step, 
         {.role = simulation_fluid_role_mixture, .unit = parameter_unit_meter, .first = 1U},
     }};
     const auto& stated = rows[quantity];
-    *volume = field_of(step->domain, std::to_array(step->cells), stated, step->time + step->interval);
+    *volume = field_of(record.domain, std::to_array(step->cells), stated, record.seconds);
     return static_cast<simulation_fluid_role>(stated.role);
 }
 
