@@ -11,10 +11,10 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.addons.drawing.canvas import Canvas, GPU_OBJECTS
+from rasm.addons.drawing.canvas import Canvas
 from rasm.addons.drawing.framebuffer import depth_tested, pixel_projection, read_pixels
 from rasm.addons.drawing.offscreen import Offscreen, OffscreenPool
-from rasm.addons.drawing.shaders import releasing, Shader
+from rasm.addons.drawing.shaders import Shader
 from rasm.addons.drawing.textures import ensure_gpu
 from rasm.addons.lifecycle.resources import Resource
 from rasm.datablocks.errors import BlenderReason
@@ -72,7 +72,7 @@ class LuminanceHistogram(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 class LuminanceReducer:
     """Counts textures into histograms of one length, keeping its buffers between calls."""
 
-    __slots__ = ("_bins", "_storage", "_surfaces")
+    __slots__ = ("_bins", "_shader", "_storage", "_surfaces")
 
     sampled_side: ClassVar[int] = 256
 
@@ -81,6 +81,7 @@ class LuminanceReducer:
         self._bins = max(1, bins)
         self._storage: gpu.types.GPUStorageBuf | None = None
         self._surfaces = OffscreenPool(capacity=1)
+        self._shader = cache(_histogram_shader)
 
     def reduce(
         self, texture: gpu.types.GPUTexture, *, weights: tuple[float, float, float] = (0.2126, 0.7152, 0.0722), log_range: tuple[float, float] = (-10.0, 6.0), selection: PixelSelection | None = None
@@ -108,7 +109,7 @@ class LuminanceReducer:
         rows, columns = (slice(0, 0), slice(0, 0)) if selection is None else selection(height, width)
         (top, bottom, row_step), (left, right, column_step) = _pixel_range(rows, height), _pixel_range(columns, width)
         try:
-            shader = _histogram_shader()
+            shader = self._shader()
             if self._storage is None:
                 self._storage = gpu.types.GPUStorageBuf(gpu.types.Buffer("UBYTE", 2 * bins * numpy.dtype(numpy.uint32).itemsize))
             storage = self._storage
@@ -149,6 +150,7 @@ class LuminanceReducer:
     def close(self) -> None:
         """Frees the buffers while the GPU context still stands."""
         self._storage = None
+        self._shader.cache_clear()
         self._surfaces.close()
 
 
@@ -163,7 +165,6 @@ def _pixel_range(window: PixelSlice, size: int, /) -> tuple[int, int, int]:
     return min(first, last), max(first, last) + 1, min(abs(pixels.step), size)
 
 
-@cache
 def _histogram_shader() -> gpu.types.GPUShader:
     info = gpu.types.GPUShaderCreateInfo()
     info.local_group_size(_GROUP_SIDE, _GROUP_SIDE, 1)
@@ -203,7 +204,7 @@ void main() {
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-LUMINANCE_REDUCERS: Final = Resource[LuminanceReducer](made=lambda _addon: closing(LuminanceReducer()), file_scoped=True, prerequisites=(GPU_OBJECTS, releasing(_histogram_shader.cache_clear)))
+LUMINANCE_REDUCERS: Final = Resource[LuminanceReducer](made=lambda _addon: closing(LuminanceReducer()), file_scoped=True)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

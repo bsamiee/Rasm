@@ -23,7 +23,7 @@ from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.image_editor import draw_masks, image_editors
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.theme import Color, Metrics
+from rasm.addons.theme import Color
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.rasters.color.processors import converted
@@ -154,23 +154,23 @@ class SoftProof(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return (
             *(Subscription(settings, None, redirected) for settings in (DESTINATION, *self.follows)),
-            Overlay(area=image_editors(PICTURE), read=partial(self.read, addon), draw=draw_proof, triggers=(self.proofs.changed(addon), (DESTINATION, "gamut")), draw_type="POST_VIEW"),
+            Overlay(area=image_editors(PICTURE), read=self.read, draw=draw_proof, triggers=(self.proofs.changed(addon), (DESTINATION, "gamut")), draw_type="POST_VIEW"),
         )
 
     def ready(self, addon: Addon, context: bpy.types.Context, /) -> Option[Outcome[Proof]]:
         """Returns the proof of the context's editor, or why there is none, once either is known."""
         return self.frames.place(addon, context).bind(partial(self.proofs.shown, addon))
 
-    def read(self, addon: Addon, _metrics: Metrics) -> Outcome[Option[tuple[gpu.types.GPUTexture, tuple[tuple[gpu.types.GPUTexture, Color], ...]]]]:
+    def read(self, addon: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[gpu.types.GPUTexture, tuple[tuple[gpu.types.GPUTexture, Color], ...]]]]:
         """Returns the textures of the shown editor's proof once it is ready."""
 
         def drawn(held: Destination, proof: Proof) -> Outcome[Option[tuple[gpu.types.GPUTexture, tuple[tuple[gpu.types.GPUTexture, Color], ...]]]]:
             masks: Outcome[tuple[tuple[gpu.types.GPUTexture, Color], ...]] = proof.changed.texture.map(lambda texture: ((texture, self.warning),)) if held.gamut else Ok(())
             return combined(proof.picture.texture, masks).outcome.map(Some)
 
-        match bpy.context.scene, self.ready(addon, bpy.context):
-            case bpy.types.Scene() as scene, Some(Ok(proof)):
-                return DESTINATION.read(addon, scene).bind(lambda held: drawn(held, proof))
+        match self.ready(addon, context):
+            case Some(Ok(proof)):
+                return DESTINATION.read(addon, context).bind(lambda held: drawn(held, proof))
             case _:
                 return Ok(NOTHING)
 

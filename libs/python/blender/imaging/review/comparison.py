@@ -28,7 +28,6 @@ from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.areas import AreaRef, EditorArea
 from rasm.addons.screens.image_editor import image_editors, image_rect, image_shown
-from rasm.addons.screens.quads import HANDLE_SCALE
 from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.addons.theme import display_color, hdr_active, Metrics
 from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
@@ -220,14 +219,14 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     case _:
                         return NOTHING
 
-            def read(metrics: Metrics) -> Outcome[Option[tuple[ComparisonSettings, tuple[gpu.types.GPUTexture, tuple[str, str]]]]]:
-                match shown(bpy.context):
+            def read(addon: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[ComparisonSettings, tuple[gpu.types.GPUTexture, tuple[str, str]]]]]:
+                match shown(context):
                     case Some(settings):
-                        return self.read(addon, metrics).map(lambda found: found.map(lambda image: (settings, image)))
+                        return self.read(addon, Metrics.read(context)).map(lambda found: found.map(lambda image: (settings, image)))
                     case _:
                         return Ok(NOTHING)
 
-            handle = Gizmo.point(TargetHandler(get=_Split.offset, set=_Split.moved), size=HANDLE_SCALE, origin=_Split.origin)
+            handle = Gizmo.point(TargetHandler(get=_Split.offset, set=_Split.moved), origin=_Split.origin)
             return (
                 self.showing,
                 self.mirroring,

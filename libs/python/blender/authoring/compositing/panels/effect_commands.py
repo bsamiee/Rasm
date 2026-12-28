@@ -269,7 +269,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return rebuilt.bind(lambda changed: held.refresh().map(lambda wrote: changed or wrote))
 
             def stacked(held: PlacedStack) -> Outcome[bool]:
-                return held.tree.bind(lambda tree: held.rebuild() if stale(tree) else Ok(False)).bind(lambda changed: held.refresh().map(lambda wrote: changed or wrote))
+                return held.group.bind(lambda tree: held.rebuild() if stale(tree) else Ok(False)).bind(lambda changed: held.refresh().map(lambda wrote: changed or wrote))
 
             return effects.repair().bind(
                 lambda repaired: accumulated((*map(placed, effects.entries()), *map(stacked, SceneStacks(effects).entries()))).bind(

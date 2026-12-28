@@ -83,11 +83,11 @@ class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
 
         return self.frames.read(addon, source).bind(counted)
 
-    def chart(self, addon: Addon) -> Outcome[Option[Plot]]:
+    def chart(self, addon: Addon, context: bpy.types.Context) -> Outcome[Option[Plot]]:
         """Returns the chart of the picture the drawing editor shows, once it is ready."""
-        place = self.frames.place(addon, bpy.context)
+        place = self.frames.place(addon, context)
         found = place.bind(partial(self.charts.shown, addon)).bind(lambda made: made.to_option())
-        return context_member(bpy.context, bpy.types.Screen).bind(partial(self.enabled, addon)).map(lambda on: found if on else NOTHING)
+        return context_member(context, bpy.types.Screen).bind(partial(self.enabled, addon)).map(lambda on: found if on else NOTHING)
 
     @property
     def prerequisites(self) -> Declarations:
@@ -96,7 +96,7 @@ class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
 
     def declarations(self, addon: Addon) -> Declarations:
         """Returns the drawing of the chart."""
-        return (Overlay(area=image_editors(self.shown), read=lambda _metrics: self.chart(addon), draw=Plot.drawn, triggers=(self.charts.changed(addon),)),)
+        return (Overlay(area=image_editors(self.shown), read=self.chart, draw=Plot.drawn, triggers=(self.charts.changed(addon),)),)
 
 
 # --- [VALUES] ---------------------------------------------------------------------------

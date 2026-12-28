@@ -33,7 +33,7 @@ from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.areas import AreaQuery, AreaRef, EditorArea
 from rasm.addons.screens.quads import PickPoint, QuadEdit, QuadHandles, rectangle_picker
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.theme import display_color, Metrics, Spacing
+from rasm.addons.theme import display_color, Spacing
 from rasm.addons.tools import Tool, Toolbar
 from rasm.compositing.color.baking import ColorChain, ColorState, ColorSteps
 from rasm.compositing.effects.catalog import EffectCatalog
@@ -351,7 +351,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
                     ),
                     Subscription(bpy.types.ColorManagedDisplaySettings, ("display_device",), on_settings_change),
                     Subscription(bpy.types.View3DShading, ("type", "use_compositor"), on_settings_change),
-                    Overlay(area=VIEWPORTS, read=partial(self.shown, addon, schedule), draw=draw_exposure, triggers=(CHANGED[addon], self.inverses.changed(addon))),
+                    Overlay(area=VIEWPORTS, read=partial(self.shown, schedule), draw=draw_exposure, triggers=(CHANGED[addon], self.inverses.changed(addon))),
                     QuadHandles(key="meter_region", read=read_region, bounds=Rect(0.0, 0.0, 1.0, 1.0)),
                 )
             )
@@ -568,7 +568,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
 
     # --- [READOUT]
 
-    def shown(self, addon: Addon, schedule: Callable[[Observation], None], _metrics: Metrics) -> Outcome[Option[tuple[Option[float], Option[Rect]]]]:
+    def shown(self, schedule: Callable[[Observation], None], addon: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[Option[float], Option[Rect]]]]:
         """Asks for a measurement when the drawn viewport changed and returns the reading and region on display."""
 
         def read(viewport: Viewport, metering: Metering) -> Option[tuple[Option[float], Option[Rect]]]:
@@ -579,7 +579,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
                 scheduled(addon, schedule, wanted)
             return Some((option.of_optional(held.readings.get(wanted.scene)).map(lambda reading: reading.stops), metering.bounds))
 
-        found = EditorArea.current(bpy.context).to_option().bind(Viewport.of)
+        found = EditorArea.current(context).to_option().bind(Viewport.of)
         return found.map(lambda viewport: self.attachment.read(addon, viewport.scene).map(partial(read, viewport))).default_value(Ok(NOTHING))
 
     def readout(self, addon: Addon, context: bpy.types.Context) -> tuple[str, ...]:

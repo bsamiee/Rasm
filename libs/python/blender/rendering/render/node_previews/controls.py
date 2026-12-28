@@ -29,7 +29,7 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declarations
-from rasm.addons.theme import display_color, Metrics, Spacing
+from rasm.addons.theme import display_color, Spacing
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.rna.conditions import Condition, Equals, Present
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -220,7 +220,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return Ok(None) if scene.session_uid in private_scenes() else edited()
 
         thumbnails = NodeThumbnails(addon=addon)
-        overlay = Overlay(area=NODE_EDITORS, read=thumbnails.read, draw=thumbnails.drawn, draw_type="POST_VIEW", triggers=(self.signal,))
+        overlay = Overlay(area=NODE_EDITORS, read=NodeThumbnails.read, draw=thumbnails.drawn, draw_type="POST_VIEW", triggers=(self.signal,))
         keymap = Keymap("Node Editor", ((Chord(type="P", ctrl=1, alt=1), self.toggle), (Chord(type="Z", ctrl=1, alt=1), self.enlarge), (Chord(type="R", ctrl=1, alt=1), self.refresh)))
         return (
             self.preview,
@@ -251,12 +251,13 @@ class NodeThumbnails(msgspec.Struct, frozen=True, kw_only=True):
 
     addon: Addon
 
-    def read(self, _metrics: Metrics, /) -> Outcome[Option[tuple[NodePreviews, tuple[Cell, ...]]]]:
+    @staticmethod
+    def read(addon: Addon, context: bpy.types.Context, /) -> Outcome[Option[tuple[NodePreviews, tuple[Cell, ...]]]]:
         """Reads the preview settings and the editor's cells while previews show."""
-        match bpy.context.space_data, bpy.context.scene:
+        match context.space_data, context.scene:
             case bpy.types.SpaceNodeEditor() as space, bpy.types.Scene() as scene:
-                cells = THUMBNAILS[self.addon].cells
-                return NODE_PREVIEWS.read(self.addon).bind(
+                cells = THUMBNAILS[addon].cells
+                return NODE_PREVIEWS.read(addon).bind(
                     lambda settings: Editor.of(space, scene).map(lambda editor: editor.map(lambda found: (settings, cells.get(found, ())))) if settings.enabled else Ok(NOTHING)
                 )
             case _:

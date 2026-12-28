@@ -24,7 +24,7 @@ from rasm.addons.operators.results import OperatorResult
 from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.image_editor import image_editors, image_rect, image_shown
-from rasm.addons.theme import display_color, Metrics
+from rasm.addons.theme import display_color
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -37,7 +37,6 @@ if TYPE_CHECKING:
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-HANDLE_SCALE: Final = 0.2
 _IN_WINDOW: Final = Equals(descriptor=Descriptor(root=bpy.types.Context, owner="region", prop=rna_definition(bpy.types.Region).properties["type"]), accepted=("WINDOW",))
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -71,7 +70,7 @@ class QuadHandles(msgspec.Struct, frozen=True, kw_only=True):
     transform: frozenset[Literal["TRANSLATE", "ROTATE", "SCALE", "SCALE_UNIFORM"]] = frozenset({"TRANSLATE", "SCALE"})
     corners: bool = False
     bounds: Rect | None = None
-    shown: Condition = msgspec.field(default_factory=lambda: image_shown("RENDER_RESULT"))
+    condition: Condition = msgspec.field(default_factory=lambda: image_shown("RENDER_RESULT"))
     triggers: tuple[RedrawTrigger, ...] = ()
 
     def declarations(self, _addon: Addon) -> Declarations:
@@ -82,22 +81,22 @@ class QuadHandles(msgspec.Struct, frozen=True, kw_only=True):
             target=TargetHandler(get=_cage, set=self._transformed),
             properties={"transform": self.transform, "draw_options": frozenset()},
         )
-        group = partial(GizmoGroup[tuple[QuadEdit, Rect]], key=self.key, space="IMAGE_EDITOR", read=self._held, condition=self.shown)
+        group = partial(GizmoGroup[tuple[QuadEdit, Rect]], key=self.key, space="IMAGE_EDITOR", read=self._held, condition=self.condition)
         if not self.corners:
             return (group(gizmos=(cage,)),)
-        points = tuple(Gizmo.point(TargetHandler(get=partial(_corner, index), set=partial(self._moved, index)), size=HANDLE_SCALE, origin=_origin, style="CROSS_2D") for index in range(4))
+        points = tuple(Gizmo.point(TargetHandler(get=partial(_corner, index), set=partial(self._moved, index)), origin=_origin, style="CROSS_2D") for index in range(4))
 
         @lru_cache(maxsize=64)
         def outline(corners: Corners) -> Geometry:
             return Geometry.of("LINE_STRIP", (*corners, corners[0]))
 
-        def read(_metrics: Metrics) -> Outcome[Option[Geometry]]:
-            return self.read(bpy.context).map(lambda found: found.map(lambda edit: outline(edit.corners)))
+        def read(_addon: Addon, context: bpy.types.Context) -> Outcome[Option[Geometry]]:
+            return self.read(context).map(lambda found: found.map(lambda edit: outline(edit.corners)))
 
         def draw(geometry: Geometry, canvas: Canvas) -> None:
             canvas.draw(geometry, color=display_color(canvas.metrics.theme.user_interface.gizmo_primary))
 
-        return (group(gizmos=(*points, cage)), Overlay(area=image_editors(self.shown), read=read, draw=draw, draw_type="POST_VIEW", triggers=self.triggers))
+        return (group(gizmos=(*points, cage)), Overlay(area=image_editors(self.condition), read=read, draw=draw, draw_type="POST_VIEW", triggers=self.triggers))
 
     def _held(self, _addon: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[QuadEdit, Rect]]]:
         frame = context_member(context, bpy.types.Region).to_option().map(image_rect).filter(lambda rect: rect.width > 0.0 and rect.height > 0.0)
@@ -204,4 +203,4 @@ def _cage_matrix(pixels: NDArray[numpy.float64]) -> Matrix:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["HANDLE_SCALE", "Corners", "PickPoint", "QuadEdit", "QuadHandles", "rectangle_picker"]
+__all__ = ["Corners", "PickPoint", "QuadEdit", "QuadHandles", "rectangle_picker"]

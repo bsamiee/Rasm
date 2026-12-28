@@ -32,7 +32,7 @@ from rasm.addons.rectangles import HitMap, Rect
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.areas import AreaQuery, AreaRef, EditorArea
 from rasm.addons.screens.image_editor import image_rect
-from rasm.addons.theme import CLEAR, display_color, Metrics
+from rasm.addons.theme import CLEAR, display_color
 from rasm.datablocks.errors import BlenderReason
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
@@ -410,9 +410,9 @@ class SliceView[K: Hashable](SliceLayout, frozen=True, kw_only=True, dict=True):
 
             return accumulated(map(reload, tuple(self.sessions[addon].values()))).map(lambda _: None)
 
-        def reading(_metrics: Metrics) -> Outcome[Option[tuple[SliceComparison[K], tuple[gpu.types.GPUTexture, ...]]]]:
-            match self._active(addon, bpy.context):
-                case Some(session) if session.at.region.to_optional() == bpy.context.region:
+        def reading(addon: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[SliceComparison[K], tuple[gpu.types.GPUTexture, ...]]]]:
+            match self._active(addon, context):
+                case Some(session) if session.at.region.to_optional() == context.region:
                     return session.plates().map(lambda plates: Some((session, plates)))
                 case _:
                     return Ok(NOTHING)

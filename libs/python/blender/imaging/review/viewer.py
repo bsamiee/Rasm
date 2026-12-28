@@ -286,10 +286,10 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case _:
                 return Ok(NOTHING)
 
-    def difference(self, addon: Addon, metrics: Metrics) -> Outcome[Option[tuple[tuple[gpu.types.GPUTexture, Color], ...]]]:
+    def difference(self, addon: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[tuple[gpu.types.GPUTexture, Color], ...]]]:
         """Returns the tint of what changed in the theme's error text color, once it is measured."""
-        tint = display_color(metrics.preferences.themes[0].info.info_error_text)
-        match self.frames.place(addon, bpy.context).bind(partial(self.changes.shown, addon)):
+        tint = display_color(Metrics.read(context).theme.info.info_error_text)
+        match self.frames.place(addon, context).bind(partial(self.changes.shown, addon)):
             case Some(Ok(plane)):
                 return plane.texture.map(lambda texture: Some(((texture, tint),)))
             case _:
@@ -461,7 +461,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             Subscription(self.compare.settings, ("mode",), refreshed),
             Subscription(self.browsing, None, refreshed),
             *((Subscription(bpy.types.Window, ("scene",), HISTORY[addon].follow),) if self.follow_scene else ()),
-            Overlay(area=image_editors(self.compare.shown), read=partial(self.difference, addon), draw=draw_masks, draw_type="POST_VIEW", triggers=(self.changes.changed(addon),)),
+            Overlay(area=image_editors(self.compare.shown), read=self.difference, draw=draw_masks, draw_type="POST_VIEW", triggers=(self.changes.changed(addon),)),
         )
 
 

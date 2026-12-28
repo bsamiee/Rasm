@@ -15,7 +15,6 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.addons.drawing.overlays import HandlerTrigger
 from rasm.addons.gizmos import Gizmo, GizmoGroup
 from rasm.addons.icons import Icon
 from rasm.addons.layout.buttons import Button
@@ -27,7 +26,7 @@ from rasm.addons.operators.operator import Call, Invoke, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.image_editor import image_aspect, image_rect
-from rasm.addons.screens.quads import Corners, HANDLE_SCALE, QuadEdit, QuadHandles
+from rasm.addons.screens.quads import Corners, QuadEdit, QuadHandles
 from rasm.addons.settings.attachments import Attached
 from rasm.addons.settings.definitions import property_definitions
 from rasm.datablocks.ids.references import IdReference
@@ -353,7 +352,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 matrix=partial(self.edge, addon, corners),
                 target=(OperatorCall(self.flipping, {"mirror": mirror.name}),),
                 icon=icon,
-                properties={"scale_basis": HANDLE_SCALE, "draw_options": frozenset({"OUTLINE", "BACKDROP"})},
+                properties={"scale_basis": 0.2, "draw_options": frozenset({"OUTLINE", "BACKDROP"})},
                 colors=lambda ui: (ui.wcol_tool.inner, ui.wcol_tool.inner_sel),
             )
             for mirror, icon, corners in self.mirrors
@@ -367,8 +366,8 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 read=partial(self.quad_edit, addon),
                 transform=frozenset({"TRANSLATE", "ROTATE", "SCALE"}),
                 corners=True,
-                shown=imaged,
-                triggers=(HandlerTrigger(ids=(bpy.types.Scene, bpy.types.Image)),),
+                condition=imaged,
+                triggers=(bpy.types.Scene, bpy.types.Image),
             ),
             GizmoGroup(key="chart", space="IMAGE_EDITOR", read=lambda _addon, context: Ok(Some(context)), gizmos=flips, condition=imaged),
         )

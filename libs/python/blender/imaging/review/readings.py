@@ -184,8 +184,8 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     # --- [READS]
 
     @staticmethod
-    def _while[S](addon: Addon, read: Callable[[ScopeSettings], Outcome[Option[S]]], /) -> Outcome[Option[S]]:
-        return SETTINGS.read(addon, bpy.context).bind(read)
+    def _while[S](read: Callable[[Addon, ScopeSettings], Outcome[Option[S]]], /) -> Callable[[Addon, bpy.types.Context], Outcome[Option[S]]]:
+        return lambda addon, context: SETTINGS.read(addon, context).bind(lambda held: read(addon, held))
 
     def tints(self, addon: Addon, held: ScopeSettings) -> Outcome[Option[tuple[tuple[gpu.types.GPUTexture, Color], ...]]]:
         """Returns the clipping and contour masks a screen has on, each with its color."""
@@ -236,11 +236,9 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return SETTINGS.bound(addon).map(
             lambda attached: (
                 *self.scopes,
-                Overlay(area=image_editors(PICTURE), read=lambda _metrics: self._while(addon, partial(self.tints, addon)), draw=draw_masks, triggers=triggers, draw_type="POST_VIEW"),
-                Overlay[LoupeState](
-                    area=IMAGE_AREA, read=lambda _metrics: self._while(addon, partial(self.magnified, addon)), draw=LoupeState.drawn, triggers=triggers, cursor="IMAGE_EDITOR", respect_overlays=False
-                ),
-                Overlay[tuple[Frame, bool]](area=IMAGE_AREA, read=lambda _metrics: self._while(addon, partial(self.values, addon)), draw=draw_values, triggers=triggers, cursor="IMAGE_EDITOR"),
+                Overlay(area=image_editors(PICTURE), read=self._while(self.tints), draw=draw_masks, triggers=triggers, draw_type="POST_VIEW"),
+                Overlay[LoupeState](area=IMAGE_AREA, read=self._while(self.magnified), draw=LoupeState.drawn, triggers=triggers, cursor="IMAGE_EDITOR", respect_overlays=False),
+                Overlay[tuple[Frame, bool]](area=IMAGE_AREA, read=self._while(self.values), draw=draw_values, triggers=triggers, cursor="IMAGE_EDITOR"),
                 Subscription(attached.form, (*(name for name, _, _ in KINDS), "contours", "loupe"), switched),
                 cycle_loupe,
                 Keymap(

@@ -10,6 +10,7 @@ from typing import Final, override, Protocol, runtime_checkable, TypeIs
 
 import bpy
 from expression import Error, Ok
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
@@ -18,6 +19,7 @@ from rasm.addons.lifecycle.callbacks import Handler, Subscription, Timer
 from rasm.addons.lifecycle.logs import Log
 from rasm.addons.registration.classes import entered, Groups, Interface
 from rasm.addons.registration.imports import merged_imports
+from rasm.addons.registration.lifetimes import RELEASED
 from rasm.datablocks.errors import BlenderReason, report
 from rasm.datablocks.ids.ownership import OwnedIds
 from rasm.datablocks.rna.structs import context_member
@@ -154,6 +156,7 @@ class Registration:
 
     def _installed(self, stack: ExitStack, addon: Addon, /) -> Outcome[None]:
         stack.callback(lambda: context_member(bpy.context, bpy.types.WindowManager).map(lambda manager: manager.keyconfigs.update(keep_properties=True)))
+        stack.callback(seq.iter(lambda release: release()), RELEASED)
         settings = stack.enter_context(ExitStack())
         stages = {stage: stack.enter_context(ExitStack()) for stage in _Stage}
         waiting: dict[_Stage, dict[_Entry, None]] = {stage: {} for stage in _Stage}

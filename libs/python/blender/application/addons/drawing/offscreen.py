@@ -29,7 +29,10 @@ from rasm.records.faults import Outcome, typed
 
 
 class ViewportOptions(TypedDict, total=False):
-    """What a 3D View renders. Left out, the camera, scene and view layer are the ones it shows, with its background, without overlays, in linear light."""
+    """What a 3D View renders. Left out, the camera, scene and view layer are the ones it shows, with its background, without overlays, in linear light.
+
+    A view layer brings its scene, and a scene no window shows its first view layer.
+    """
 
     view: Matrix
     projection: Matrix
@@ -138,7 +141,9 @@ class OffscreenPool:
 
 def render_viewport(target: gpu.types.GPUOffScreen, area: EditorArea, /, **options: Unpack[ViewportOptions]) -> Outcome[None]:
     """Renders a 3D View into a target its caller holds."""
-    render, stated = target.draw_view3d, (options.get("view"), options.get("projection"))
+    render, stated, window, layer = target.draw_view3d, (options.get("view"), options.get("projection")), area.window, options.get("view_layer")
+    owner = None if layer is None else layer.id_data
+    scene = options.get("scene") or (owner if isinstance(owner, bpy.types.Scene) else window.scene)
 
     def seen(editor: bpy.types.SpaceView3D, region: bpy.types.Region) -> Outcome[tuple[Matrix, Matrix]]:
         match stated:
@@ -160,8 +165,8 @@ def render_viewport(target: gpu.types.GPUOffScreen, area: EditorArea, /, **optio
             return bpy_call(
                 render,
                 render,
-                options.get("scene", area.window.scene),
-                options.get("view_layer", area.window.view_layer),
+                scene,
+                layer or (window.view_layer if window.scene == scene else scene.view_layers[0]),
                 editor,
                 region,
                 *matrices,
