@@ -395,8 +395,8 @@ let layouts: [Target] = [
         exclude: [
             "analysis", "camera/bloom.metal", "camera/defocus.metal", "camera/flares.cpp", "camera/flares.metal", "camera/glare.cpp", "camera/glare.metal", "camera/lens.metal",
             "camera/motion_blur.cpp", "camera/motion_blur.metal", "camera/point_spread.cpp", "camera/point_spread.metal", "camera/sensors.cpp", "camera/sensors.metal", "camera/vignetting.metal",
-            "color", "depth", "film", "masks", "painting", "patterns", "print", "procedural", "relief", "video", "warping/coordinate_maps.metal", "warping/pixel_sort.cpp", "warping/pixel_sort.metal", "warping/resampling.metal", "warping/strokes.metal", "filters/affine_grid.metal", "filters/antialiasing.metal",
-            "filters/blur.metal", "filters/convolution.metal", "filters/debanding.metal", "filters/deconvolution.metal", "filters/distance_transform.metal", "filters/downsampling.metal",
+            "color", "depth", "film", "masks", "painting", "patterns", "print", "procedural", "relief", "video", "warping/coordinate_maps.metal", "warping/pixel_sort.cpp", "warping/pixel_sort.metal", "warping/resampling.metal", "warping/strokes.metal", "filters/antialiasing.metal",
+            "filters/bilateral_grid.metal", "filters/blur.metal", "filters/convolution.metal", "filters/debanding.metal", "filters/deconvolution.metal", "filters/distance_transform.metal", "filters/downsampling.metal",
             "filters/edges.metal", "filters/guided.metal", "filters/local_tone.metal", "filters/morphology.metal", "filters/neural_network.metal", "filters/outlines.metal", "filters/repair.metal",
             "filters/restoration.metal", "filters/sharpening.metal", "presentation.metal", "relighting.cpp", "relighting.metal"
         ], sources: ["pixel_format.m", "camera/defocus.cpp", "filters/blur.cpp", "warping/meshes.cpp", "warping/resampling.cpp", "warping/strokes.cpp"], publicHeadersPath: ".", cSettings: cSettings + [.unsafeFlags([nativeInclude])],

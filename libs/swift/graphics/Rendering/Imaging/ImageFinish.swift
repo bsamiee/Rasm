@@ -161,6 +161,6 @@ extension Jpeg_parameters: ImageKernel {
             let output = generation == generations - 1 ? last : pictures[generation % 2]
             return try ImageGPU.pass(self, into: output, matching: [generation == 0 ? first : pictures[(generation - 1) % 2]], grid: .threadgroups(tiles, threadsPerThreadgroup: tile))
         }
-        return reduced + coding + (isResampled ? [ImageGPU.kernel("cubic_upsample", into: target, reading: [last])] : [])
+        return reduced + coding + (isResampled ? [ImageGPU.kernel("imaging_cubic_upsample", into: target, reading: [last])] : [])
     }
 }

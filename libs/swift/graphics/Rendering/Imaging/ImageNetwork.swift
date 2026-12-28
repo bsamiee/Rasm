@@ -91,10 +91,10 @@ public struct ImageNetwork: Sendable {
             let weights = try target.device.buffer(copying: layer.weights.span)
             return [
                 Pass(
-                    "neural_weights", bindings: Pass.bindings(buffers: [.buffer(weights), .buffer(stored), .value(record.network)]), library: .rendering,
+                    "imaging_neural_weights", bindings: Pass.bindings(buffers: [.buffer(weights), .buffer(stored), .value(record.network)]), library: .rendering,
                     grid: .threads(MTLSize(width: layer.weights.count, height: 1, depth: 1))),
                 Pass(
-                    "neural_pass",
+                    "imaging_neural_pass",
                     bindings: [
                         .texture(0): filled(written), .texture(slots): filled(Array(guides.prefix(layer.guides)) + previous), .buffer(0): .value(record), .buffer(1): .buffer(stored),
                         .threadgroupMemory(0): .threadgroupMemory(Int(neural_scratch_bytes(record)))
@@ -114,8 +114,8 @@ public struct ImageNetwork: Sendable {
         let lattice = try target.device.texture(layout)
         let views = (0..<slices).compactMap { lattice.makeTextureView(pixelFormat: .rgba16Float, textureType: .type2D, levels: 0..<1, slices: $0..<($0 + 1)) }
         let parameters = Affine_grid(
-            luminance: .init(x: grade.luminance.x, y: grade.luminance.y, z: grade.luminance.z), range: .init(x: grade.range.lowerBound, y: grade.range.upperBound),
+            light: .init(grade.luminance), range: .init(x: grade.range.lowerBound, y: grade.range.upperBound),
             stops: .init(x: grade.stops.lowerBound, y: grade.stops.upperBound), strength: grade.strength)
-        return try passes(from: [thumbnail], into: views) + [ImageGPU.kernel("affine_grid", into: target, reading: [source, lattice], buffers: [.value(parameters)])]
+        return try passes(from: [thumbnail], into: views) + [ImageGPU.kernel("imaging_bilateral_grid", into: target, reading: [source, lattice], buffers: [.value(parameters)])]
     }
 }

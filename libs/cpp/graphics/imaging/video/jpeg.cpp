@@ -47,7 +47,7 @@ auto resized(Plan& plan, const Saved& from, const scheduling_resource& output) -
     std::vector<Step> steps{};
     steps.append_range(std::views::repeat(Step{.function = "cell_means", .width = narrow, .height = from.height}, narrow < from.width ? 1 : 0));
     steps.append_range(std::views::repeat(Step{.function = "cell_means", .width = narrow, .height = low}, low < from.height ? 1 : 0));
-    steps.append_range(std::views::repeat(Step{.function = "cubic_upsample", .width = width, .height = height}, narrow < width || low < height ? 1 : 0));
+    steps.append_range(std::views::repeat(Step{.function = "imaging_cubic_upsample", .width = width, .height = height}, narrow < width || low < height ? 1 : 0));
     return std::ranges::fold_left(std::views::enumerate(steps), from.picture, [&](Resource held, const auto& row) {
         const auto& [index, step] = row;
         const bool ends = static_cast<std::size_t>(index) + 1U == steps.size();

@@ -32,12 +32,12 @@ inline auto evaluated(const metal_neural_network network, device half* const wei
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void neural_weights(
+[[kernel]] void imaging_neural_weights(
     const device float* source [[buffer(0)]], device half* stored [[buffer(1)]], constant metal_neural_network& network [[buffer(2)]], const uint index [[thread_position_in_grid]]) {
     shading::Neural_weights{network, stored}.store(source, index);
 }
 
-[[kernel, required_threads_per_threadgroup(neural_group_width, neural_group_height, 1)]] void neural_pass(metal::array<metal::texture2d<float, metal::access::write>, neural_pictures> targets
+[[kernel, required_threads_per_threadgroup(neural_group_width, neural_group_height, 1)]] void imaging_neural_pass(metal::array<metal::texture2d<float, metal::access::write>, neural_pictures> targets
     [[texture(0)]],
     metal::array<metal::texture2d<float, metal::access::sample>, neural_pictures> pictures [[texture(neural_pictures)]],
     constant Neural_pass& settings [[buffer(0)]],

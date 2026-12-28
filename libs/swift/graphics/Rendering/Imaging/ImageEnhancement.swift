@@ -6,7 +6,7 @@ public import ShadingLayout
 // --- [EDGES] ---------------------------------------------------------------------------
 
 extension Antialias: ImageKernel {
-    public static let function = "antialias"
+    public static let function = "imaging_antialias"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(threshold.isFinite && threshold >= 0 && search <= UInt32(edge_search_limit), .parameters) }
 
@@ -15,7 +15,7 @@ extension Antialias: ImageKernel {
         try ImageGPU.match([source], target, sampling: [protection].compactMap(\.self))
         let signal = try ImageGPU.surface(source, format: .rg16Float)
         return [
-            ImageGPU.kernel("antialias_signal", into: signal, reading: [source], buffers: [.value(self)]),
+            ImageGPU.kernel("imaging_antialias_signal", into: signal, reading: [source], buffers: [.value(self)]),
             ImageGPU.kernel(Self.function, into: target, reading: [source, signal, protection], buffers: [.value(self)])
         ]
     }
@@ -47,10 +47,10 @@ extension Coherent_lines: ImageKernel {
 
 // --- [TONES] ---------------------------------------------------------------------------
 
-extension Deband: SingleImageKernel {
-    public static let function = "deband"
+extension imaging_debanding: SingleImageKernel {
+    public static let function = "imaging_deband"
 
-    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require([radius, threshold, dither].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters) }
+    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require([deband.radius, deband.threshold, deband.dither, deband.step].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters) }
 }
 
 extension Gain_encode: ImageKernel {
