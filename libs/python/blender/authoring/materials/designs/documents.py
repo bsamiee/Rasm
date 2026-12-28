@@ -40,7 +40,7 @@ from rasm.editors.layout.buttons import operator_button
 from rasm.editors.layout.rows import RowDraw
 from rasm.materials.baking.positions import SurfaceSpace
 from rasm.materials.baking.surfaces import Atlas, MappedMaterial
-from rasm.materials.shading.slots import ACTIVE_OBJECT, assign_material
+from rasm.materials.slots import ACTIVE_OBJECT, assign_material
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Case, label
 from rasm.textures.materials.library import Design, MaterialBake, MaterialLibrary, TILE_TEXELS

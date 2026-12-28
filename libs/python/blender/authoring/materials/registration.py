@@ -6,10 +6,10 @@ import msgspec
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
-from rasm.materials.shading.commands import import_texture_set
-from rasm.materials.shading.designs import DesignRows
-from rasm.materials.shading.presets import ShadingSetup
+from rasm.materials.designs.documents import DesignRows
+from rasm.materials.overrides import ShadingSetup
 from rasm.materials.surfaces.color import color_matrix
+from rasm.materials.texture_maps.imports import import_texture_set
 from rasm.materials.texture_maps.sampling import FIELDS
 
 # --- [TYPES] ----------------------------------------------------------------------------
