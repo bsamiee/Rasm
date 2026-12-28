@@ -142,6 +142,7 @@ public sealed class ThrownFailureInLiftRule() : CompilationStartAnalyzer(Descrip
         INamedTypeSymbol? fallible = host.Type("T:LanguageExt.Traits.Fallible`2");
         if (fallible is null) return [];
 
+        INamedTypeSymbol? fact = host.Type("T:Xunit.FactAttribute");
         ImmutableArray<ISymbol> successCases = host.Members("T:LanguageExt.Fin`1.Succ", "T:LanguageExt.Either`2.Right", "T:LanguageExt.Validation`2.Success");
         ImmutableArray<ISymbol> failureCases = host.Members("T:LanguageExt.Fin`1.Fail", "T:LanguageExt.Either`2.Left", "T:LanguageExt.Validation`2.Fail");
         ConcurrentDictionary<INamedTypeSymbol, bool> fallibles = new(SymbolEqualityComparer.Default);
@@ -187,6 +188,8 @@ public sealed class ThrownFailureInLiftRule() : CompilationStartAnalyzer(Descrip
                 operation is IInvocationOperation call && Receiver(call) is { Type: INamedTypeSymbol { TypeArguments: [.., var element] } carrier } receiver
                 && SymbolEqualityComparer.Default.Equals(call.Type, element) && HasFailureChannel(carrier) && ThrowsFailure(call)
                 && ResultType(call, carrier, analysis.CancellationToken) is { } result
+                && !(fact is not null && Iterate(analysis.ContainingSymbol, static symbol => symbol.ContainingSymbol).TakeWhile(static symbol => symbol is IMethodSymbol)
+                    .Any(method => method.GetAttributes().Any(attribute => InheritsFrom(attribute.AttributeClass, fact))))
                 && !IsGuarded(call, receiver, host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken))
                     ? [Diagnostic.Create(Descriptors.ThrownFailureInLift, call.Syntax.GetLocation(), call.Syntax, result.ToDisplayString(s_displayFormat), receiver.Syntax)]
                     : []),
