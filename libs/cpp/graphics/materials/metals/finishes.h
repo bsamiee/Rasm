@@ -77,8 +77,7 @@ struct Finished_face {
     Dual<2> taken MEANING("Meters the tools took off, dents left out, as they push metal down and take none") = 0.0F;
     float intact MEANING("Share of the film left") = 1.0F;
     float untouched MEANING("Share of the face no tool reached") = 1.0F;
-    float facets MEANING("Dents that can flash, per square meter") = 0.0F;
-    float facet_roughness = 0.0F;
+    shading::Flakes flakes MEANING("Dents that can flash"){};
 
     static auto of(const Surface_state held, const float grain) -> Finished_face {
         return {
@@ -89,8 +88,7 @@ struct Finished_face {
             .conductor = held.conductor,
             .clean = held.surface.conductor_weight,
             .grain = grain,
-            .facets = held.glint_density,
-            .facet_roughness = held.glint_roughness
+            .flakes = held.flakes
         };
     }
 
@@ -100,8 +98,8 @@ struct Finished_face {
         const Dual<2> moved = (form + relief.height + held.recess + lowered).without_unresolved_variance();
         const float hidden = metal::max(form.variance + relief.height.variance - held.recess.variance, 0.0F);
         return relief.left(held)
-            .with<&Surface_state::surface, &Surface_state::conductor, &Surface_state::oxide, &Surface_state::taken, &Surface_state::glint_density, &Surface_state::glint_roughness>(
-                shown, conductor, held.oxide - removed, held.taken + taken.value - lowered.value, facets, facet_roughness)
+            .with<&Surface_state::surface, &Surface_state::conductor, &Surface_state::oxide, &Surface_state::taken, &Surface_state::flakes>(
+                shown, conductor, held.oxide - removed, held.taken + taken.value - lowered.value, flakes)
             .raised(with<&Dual<2>::variance, &Dual<2>::slope_covariance>(moved, hidden, form.slope_covariance));
     }
 };
@@ -186,8 +184,7 @@ struct Worked_metal {
         .taken = met.taken + (met.relief.height - contact.relief.height).without_unresolved_variance(),
         .intact = met.intact * intact,
         .untouched = met.untouched * (1.0F - area),
-        .facets = metal::mix(met.facets, blows.facets, area),
-        .facet_roughness = metal::mix(met.facet_roughness, smooth, area)
+        .flakes = met.flakes.mixed(shading::Flakes::of(blows.facets, smooth), area)
     };
 }
 

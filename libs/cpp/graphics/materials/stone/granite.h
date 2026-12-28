@@ -86,7 +86,7 @@ struct Crystal_section {
     Dual<2> buried;
     Dual<2> cleavage;
     float2 hardness MEANING("Mohs over 10, and its square");
-    float2 glints = 0.0F;
+    shading::Flakes flakes = {};
     uint phase;
     uint key;
     Dual<2> edge = -FLT_MAX;
@@ -166,8 +166,8 @@ static inline auto sample_crystal_section(const material_granite_phase phase, co
         const float area = phase.growth.habit.size * phase.growth.habit.size;
         const float density = distinct ? 0.0F : safe_div(returned, area);
         const float reflected = distinct ? 1.0F : metal::sqrt(returned);
-        return returned > 0.0F ? with<&Crystal_section::surface, &Crystal_section::buried, &Crystal_section::glints>(
-                                     plain, phase_mixed(rock, inner, returned), planes.plane * (mirrored * reflected), density * float2(1.0F, mineral.luster_roughness * mineral.luster_roughness))
+        return returned > 0.0F ? with<&Crystal_section::surface, &Crystal_section::buried, &Crystal_section::flakes>(
+                                     plain, phase_mixed(rock, inner, returned), planes.plane * (mirrored * reflected), shading::Flakes::of(density, mineral.luster_roughness))
                                : plain;
     };
     return mineral.glance > 0.0F ? lustrous() : plain;
@@ -193,11 +193,11 @@ inline auto material_granite::operator()(const Surface_state held) const -> Surf
             [&](const Crystal_section before, const Crystallite crystal, const Dual<2> share) {
                 const Crystal_section next = sample_crystal_section(phases[crystal.phase], crystal, at, sawn.surface);
                 const Crystal_section most = share.value > 0.5F ? next : before;
-                return share.value < 1.0F ? with<&Crystal_section::surface, &Crystal_section::buried, &Crystal_section::hardness, &Crystal_section::glints>(most,
+                return share.value < 1.0F ? with<&Crystal_section::surface, &Crystal_section::buried, &Crystal_section::hardness, &Crystal_section::flakes>(most,
                                                 phase_mixed(before.surface, next.surface, share.value),
                                                 mix(before.buried, next.buried, share),
                                                 metal::mix(before.hardness, next.hardness, share.value),
-                                                metal::mix(before.glints, next.glints, share.value))
+                                                before.flakes.mixed(next.flakes, share.value))
                                           : next;
             });
     };
@@ -213,8 +213,6 @@ inline auto material_granite::operator()(const Surface_state held) const -> Surf
         const float2 body = fold(Steps<material_crystal_phases>(), float2(0.0F), [&](const uint index, const float2 sum) {
             return sum + phases[index].growth.population.share * float2(phases[index].mineral.body.hardness, 1.0F);
         });
-        const float density = sawn.glint_density + rock.glints.x * shown.value;
-        const float spread = sawn.glint_density * sawn.glint_roughness * sawn.glint_roughness + rock.glints.y * shown.value;
         return sawn
             .with<&Surface_state::surface,
                 &Surface_state::constituent,
@@ -224,8 +222,7 @@ inline auto material_granite::operator()(const Surface_state held) const -> Surf
                 &Surface_state::constituent_cleavage,
                 &Surface_state::constituent_edge,
                 &Surface_state::constituent_breadth,
-                &Surface_state::glint_density,
-                &Surface_state::glint_roughness>(surface,
+                &Surface_state::flakes>(surface,
                 vein ? uint(material_crystal_phases) : rock.phase,
                 vein ? sawn.element : sawn.element ^ rock.key,
                 above.hardness + (shown + above.unstated) * resistance,
@@ -233,8 +230,7 @@ inline auto material_granite::operator()(const Surface_state held) const -> Surf
                 vein ? Dual<2>() : rock.cleavage,
                 vein ? above.edge : rock.edge,
                 vein ? above.breadth : rock.breadth,
-                density,
-                metal::sqrt(safe_div(spread, density)))
+                sawn.flakes.added(rock.flakes.thinned(shown.value)))
             .raised(above.rise + shown * rock.buried);
     };
     return place.above.open() ? beneath() : place.above.laid(sawn, uint(material_crystal_phases));

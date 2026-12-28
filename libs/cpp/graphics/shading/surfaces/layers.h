@@ -2,6 +2,7 @@
 
 #ifdef __METAL_VERSION__
 #include "diffuse.h"
+#include "flakes.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/light/surroundings.h"
@@ -348,9 +349,14 @@ struct Base_lobes {
         return metal::mix(strayed.transmitted, upward, above) + (metal::any(body > 0.0F) ? body * entered() : float3(0.0F));
     }
 
+    auto sparkling(const Microfacets facets, const float3 joined, const float radius) const -> float {
+        const float3 half_vector = safe_normalize(joined);
+        return metal::any(glints.flakes.density > 0.0F) ? glints(facets.distribution(half_vector), half_vector, radius) : 1.0F;
+    }
+
     auto turned(const Microfacets facets, const float3 seen, const float3 light, const float radius) const -> Scattered {
         const Scattered reflected = facets.mirrored(seen, light, radius, [&](const float cosine) { return substance.reflectance(cosine); });
-        const float flashing = glints(facets, safe_normalize(seen + light), radius);
+        const float flashing = sparkling(facets, seen + light, radius);
         return {flashing * reflected.value, reflected.density, flashing * reflected.mirrored};
     }
 
@@ -403,7 +409,7 @@ struct Base_lobes {
         };
         const auto mirror = [&](const float3 seen) {
             return gathered(substance.facets, float3(-seen.xy, seen.z), [&](const Microfacets lobe) {
-                const auto flashing = [&, lobe](const float3 light, const float radius) { return glints(lobe, safe_normalize(seen + light * frame), radius); };
+                const auto flashing = [&, lobe](const float3 light, const float radius) { return sparkling(lobe, seen + light * frame, radius); };
                 return responding<4U>(outgoing.mirrored, flashing, [&, lobe](const Incidence at) { return turned(lobe, seen, at.inside * frame, at.radius).value; });
             });
         };

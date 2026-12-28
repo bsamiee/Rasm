@@ -76,7 +76,8 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto wanted_rows = (material_stored_rows(material_property_pores) - 1U) | material_stored_rows(material_property_glint_density, material_property_slope_covariance, material_property_sky);
+constexpr auto wanted_rows = (material_stored_rows(material_property_pores) - 1U)
+                             | material_stored_rows(material_property_glint_density, material_property_coarse_glint_density, material_property_slope_covariance, material_property_sky);
 constexpr auto coat_row = material_row(material_property_coat_height);
 constexpr auto usual_texels = 1024U;
 constexpr auto most_usual_cells = 1024U;

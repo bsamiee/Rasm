@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+#include "flakes.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/surroundings.h"
 #include "graphics/shading/primitives.h"

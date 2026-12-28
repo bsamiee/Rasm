@@ -587,9 +587,6 @@ inline auto material_banded_stone::operator()(const Surface_state held) const ->
         const Dual<2> shown = at.above.exposed;
         const bool vein = at.above.transmittance < 0.5F;
         const Surface_state laid = at.above.over(rock.body, 1.0F, rock.relief, 1.0F, rock.edge, rock.breadth).laid(sawn, vein ? uint(material_rock_minerals) : rock.constituent);
-        const float flakes = rock.flakes * shown.value;
-        const float density = laid.glint_density + flakes;
-        const float spread = laid.glint_density * laid.glint_roughness * laid.glint_roughness + flakes * rock.body.roughness * rock.body.roughness;
         return laid.with<&Surface_state::pores,
             &Surface_state::pore_depth,
             &Surface_state::local_visibility,
@@ -597,16 +594,14 @@ inline auto material_banded_stone::operator()(const Surface_state held) const ->
             &Surface_state::hardness,
             &Surface_state::body_hardness,
             &Surface_state::constituent_cleavage,
-            &Surface_state::glint_density,
-            &Surface_state::glint_roughness>(rock.pores * shown,
+            &Surface_state::flakes>(rock.pores * shown,
             rock.pore_depth,
             sawn.local_visibility * (1.0F - rock.obscured * shown.value),
             vein ? sawn.element : rock.element,
             with<&Dual<2>::variance>(laid.hardness, laid.hardness.variance + rock.hardness.y * shown.value),
             rock.hardness.x,
             vein ? Dual<2>() : rock.cleavage,
-            density,
-            metal::sqrt(safe_div(spread, density)));
+            laid.flakes.added(shading::Flakes::of(rock.flakes * shown.value, rock.body.roughness)));
     };
     return at.above.open() ? beneath() : at.above.laid(sawn, uint(material_rock_minerals));
 }

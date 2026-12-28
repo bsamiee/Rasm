@@ -135,8 +135,8 @@ struct Deposit {
     auto laid(const Surface_state held, const material_deposit matter, const Dual<2> area) const -> Surface_state {
         const Dual<2> hidden = area * saturated_share(depth * matter.scattering);
         return held.raised(depth * area)
-            .with<&Surface_state::deposit, &Surface_state::pores, &Surface_state::glint_density>(
-                held.deposit + (1.0F - held.deposit) * hidden.value, mix(held.pores, matter.porosity, hidden), held.glint_density * (1.0F - hidden.value));
+            .with<&Surface_state::deposit, &Surface_state::pores, &Surface_state::flakes>(
+                held.deposit + (1.0F - held.deposit) * hidden.value, mix(held.pores, matter.porosity, hidden), held.flakes.thinned(1.0F - hidden.value));
     }
 };
 

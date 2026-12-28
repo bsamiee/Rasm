@@ -137,6 +137,12 @@ static inline auto surface_lanes(const uint property) -> uint {
     const Dual<2> deposit = varied(material_property_deposit, &Surface_state::deposit, &Surface_spread::deposit);
     const Dual<2> wear = varied(material_property_wear, &Surface_state::wear, &Surface_spread::wear);
     const Dual<2> heat = varied(material_property_heat, &Surface_state::heat, &Surface_spread::heat);
+    const auto given = [&](const uint fine, const uint coarse, const float2 own, const float2 other) { return float2(field(fine, own.x, other.x).value, field(coarse, own.y, other.y).value); };
+    const shading::Flakes flakes{
+        given(material_property_glint_density, material_property_coarse_glint_density, held.flakes.density, second.flakes.density),
+        given(material_property_glint_roughness, material_property_coarse_glint_roughness, held.flakes.roughness, second.flakes.roughness),
+        field(material_property_coarse_glint_share, held.flakes.coarse, second.flakes.coarse).value
+    };
     return held.with<&Surface_state::surface,
         &Surface_state::conductor,
         &Surface_state::height,
@@ -162,8 +168,7 @@ static inline auto surface_lanes(const uint property) -> uint {
         &Surface_state::element,
         &Surface_state::constituent,
         &Surface_state::lot,
-        &Surface_state::glint_density,
-        &Surface_state::glint_roughness>(named < uint(material_property_height) ? faced() : held.surface,
+        &Surface_state::flakes>(named < uint(material_property_height) ? faced() : held.surface,
         named == uint(material_property_conductor) ? banded() : held.conductor,
         height,
         relief ? filmed() : field(material_property_coat_height, held.coat, second.coat + (counted ? Dual<2>() : lift)),
@@ -188,8 +193,7 @@ static inline auto surface_lanes(const uint property) -> uint {
         taken(material_property_element, held.element, second.element),
         taken(material_property_constituent, held.constituent, second.constituent),
         taken(material_property_lot, held.lot, second.lot),
-        field(material_property_glint_density, held.glint_density, second.glint_density).value,
-        field(material_property_glint_roughness, held.glint_roughness, second.glint_roughness).value);
+        flakes);
 }
 
 [[gnu::always_inline]] static inline auto contributed(const material_contribution_rows gives, const Surface_state held, const Surface_state second, const Dual<2> share, const Dual<2> lift = 0.0F)
@@ -223,8 +227,6 @@ static inline auto surface_lanes(const uint property) -> uint {
         const auto held = [&](const thread Surface_state& side) { return Dual<2>(side.*number, float2(0.0F), metal::float2x2(0.0F), side.spread.*variance); };
         return mix(held(first), held(second), by).variance;
     };
-    const float density = mean(first.glint_density, second.glint_density);
-    const float width = safe_div(mean(first.glint_density * first.glint_roughness * first.glint_roughness, second.glint_density * second.glint_roughness * second.glint_roughness), density);
     const auto& a = first.surroundings;
     const auto& b = second.surroundings;
     const auto blended_field = [&](const Differential x, const Differential y, const Dual<2>& by) { return Differential(mix(x.field(), y.field(), by)); };
@@ -273,8 +275,7 @@ static inline auto surface_lanes(const uint property) -> uint {
         &Surface_state::taken,
         &Surface_state::leveled,
         &Surface_state::local_visibility,
-        &Surface_state::glint_density,
-        &Surface_state::glint_roughness>(phase_mixed(first.surface, second.surface, share.value),
+        &Surface_state::flakes>(phase_mixed(first.surface, second.surface, share.value),
         around,
         mix(first.height, second.height, share),
         mix(first.coat, second.coat, share, carried),
@@ -302,8 +303,7 @@ static inline auto surface_lanes(const uint property) -> uint {
         mean(first.taken, second.taken),
         blended_field(first.leveled, second.leveled, share),
         mean(first.local_visibility, second.local_visibility),
-        density,
-        metal::sqrt(width));
+        first.flakes.mixed(second.flakes, share.value));
 }
 
 [[gnu::always_inline]] static inline auto covered(const Surface_state first, const Surface_state second, const Dual<2> area, const float carried = 0.0F) -> Surface_state {

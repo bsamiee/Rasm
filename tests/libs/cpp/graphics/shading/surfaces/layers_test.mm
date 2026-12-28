@@ -453,10 +453,11 @@ TEST_CASE_METHOD(shading::Probes, "An opaque painted sheet keeps its lacquer and
     CHECK_THAT(double(seen[1]), WithinRel(double(seen[0]), 1e-3));
 }
 
-TEST_CASE_METHOD(shading::Probes, "Flakes smaller than a pixel keep their number and their flicker at any distance, slant and turn", "[gpu][shading][glints]") {
+TEST_CASE_METHOD(shading::Probes, "Flakes smaller than a pixel keep their number and their flicker at any distance, slant and turn, coarse ones laid among fine ones too", "[gpu][shading][glints]") {
     constexpr std::uint32_t repeats = 65'536;
     constexpr double pixel = 1e-3;
-    constexpr double expected = 4;
+    constexpr double fine = 4;
+    constexpr double coarse = 1;
     constexpr double surface_roughness = 0.5;
     constexpr double flake_roughness = 0.2;
     const double alpha = surface_roughness * surface_roughness;
@@ -466,16 +467,18 @@ TEST_CASE_METHOD(shading::Probes, "Flakes smaller than a pixel keep their number
         const double sine = size * pixel * std::sin(turn);
         return packed_float4{static_cast<float>(stretch * cosine), static_cast<float>(stretch * sine), static_cast<float>(-sine / stretch), static_cast<float>(cosine / stretch)};
     };
-    const std::array footprints{footprint(1, 1, 0), footprint(1, 1.2, 0.4), footprint(1, 2, 0.7), footprint(1, 3, 2.5)};
-    const packed_float3 flakes{.x = static_cast<float>(expected / (facing * pixel * pixel)), .y = static_cast<float>(flake_roughness), .z = static_cast<float>(surface_roughness)};
-    const auto drawn = probe<float>("glint_probe", footprints.size() * repeats, footprints, std::array{flakes}, std::array{repeats});
+    const auto crowd = [&](double seen) { return static_cast<float>(seen / (facing * pixel * pixel)); };
+    const std::array footprints{footprint(1, 1, 0), footprint(1, 1.2, 0.4), footprint(1, 2, 0.7), footprint(1, 3, 2.5), footprint(1, 1, 0)};
+    constexpr std::array shares{0.0F, 0.0F, 0.0F, 0.0F, 0.25F};
+    const packed_float4 crowds{crowd(fine), crowd(coarse), static_cast<float>(flake_roughness), static_cast<float>(surface_roughness)};
+    const auto drawn = probe<float>("glint_probe", footprints.size() * repeats, footprints, shares, std::array{crowds}, std::array{repeats});
     std::ranges::for_each(std::views::indices(footprints.size()), [&](std::size_t item) {
         CAPTURE(item);
         const auto row = std::span{drawn}.subspan(item * repeats, repeats);
         const double mean = std::ranges::fold_left(row, 0.0, std::plus{}) / repeats;
         const double variance = std::ranges::fold_left(row, 0.0, [mean](double held, float next) { return held + ((next - mean) * (next - mean)); }) / repeats;
         CHECK_THAT(mean, WithinAbs(1, 0.02));
-        CHECK_THAT(variance * expected, WithinAbs(1, 0.05));
+        CHECK_THAT(variance, WithinRel(((1 - double{shares[item]}) / fine) + (double{shares[item]} / coarse), 0.05));
     });
 }
 

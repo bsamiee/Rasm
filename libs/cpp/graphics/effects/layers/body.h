@@ -258,7 +258,7 @@ template <typename Content>
     };
     const auto material = pictured();
     const Slope_moments moments = slope_moments(form.front);
-    const auto surface = Lit_surface::facing(material, {.base = moments, .coat = moments}, plane, toward, Glints{point, metal::float2x2(pixel), body.glints.x, body.glints.y});
+    const auto surface = Lit_surface::facing(material, {.base = moments, .coat = moments}, plane, toward, Glints{point, metal::float2x2(pixel), Flakes::of(body.glints.x, body.glints.y)});
     const auto response = surface.viewed_from(toward, 1.0F);
     const float3 passed = response.lobes.outgoing.passed;
     const float3 diffused = response.lobes.outgoing.downward;

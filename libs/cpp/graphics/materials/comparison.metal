@@ -75,8 +75,13 @@ auto share_steps(const thread metal_surface_properties& a, const thread metal_su
 }
 
 auto glint_steps(const thread material_texel& a, const thread material_texel& b) -> float {
-    const bool flashing = metal::min(a.glint_density, b.glint_density) > 0.0F;
-    return relative(a.glint_density, b.glint_density) + float(flashing) * relative(a.glint_roughness, b.glint_roughness);
+    const auto first = flakes_of(a);
+    const auto second = flakes_of(b);
+    const auto kind = [&](const uint index) {
+        const bool flashing = metal::min(first.density[index], second.density[index]) > 0.0F;
+        return relative(first.density[index], second.density[index]) + float(flashing) * relative(first.roughness[index], second.roughness[index]);
+    };
+    return kind(0U) + metal::max(first.coarse, second.coarse) * kind(1U) + metal::abs(first.coarse - second.coarse);
 }
 
 auto steps_between(const thread material_texel& a, const thread material_texel& b, const material_threshold least, const float width) -> float {

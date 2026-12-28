@@ -217,7 +217,7 @@ inline auto material_molding::sink() const -> float {
     const auto welded = [&](const Surface_state so) {
         const float lost = weld_loss * weld.value;
         const auto turned = with<&metal_surface_properties::conductor>(so.surface, float4(so.surface.conductor.rgb, so.surface.conductor.a * (1.0F - lost)));
-        return so.with<&Surface_state::surface, &Surface_state::glint_density>(dulled(turned, 0.25F * weld_loss, weld.value), so.glint_density * (1.0F - lost)).raised(weld * -weld_depth);
+        return so.with<&Surface_state::surface, &Surface_state::flakes>(dulled(turned, 0.25F * weld_loss, weld.value), so.flakes.thinned(1.0F - lost)).raised(weld * -weld_depth);
     };
     const auto silvered = [&](const Surface_state so) {
         const Strand_contact streaks = splay.contact(round_guide(at, float2(gates[0].position)));
