@@ -67,8 +67,8 @@ auto streamed(const benchmark::State& state) -> Work {
         .given =
             {{.role = imaging_codec_role_picture, .content = shaded},
                 {.role = imaging_codec_role_drag,
-                    .content = [](std::uint32_t x, std::uint32_t y) static { return Texel::of(2.0F * std::sin(static_cast<float>(x) / 40.0F), std::cos(static_cast<float>(y) / 40.0F), 1.0F); },
-                    .size = Extent{.width = width / 4U, .height = height / 4U}}},
+                    .size = Extent{.width = width / 4U, .height = height / 4U},
+                    .content = [](std::uint32_t x, std::uint32_t y) static { return Texel::of(2.0F * std::sin(static_cast<float>(x) / 40.0F), std::cos(static_cast<float>(y) / 40.0F), 1.0F); }}},
         .wanted = imaging_codec_role_shown,
         .expected = redrawn(width),
         .followed = true
