@@ -313,25 +313,34 @@ internal static class RasterFiles {
     private static Fin<Seq<DocumentLayer>> Stacked<TPixel>(ILookup<int, PsdLayerImage> layers, int parent, PixelExtent canvas, PixelContent content) where TPixel : unmanaged, IPixelType<TPixel>
         => toSeq(layers[parent]).Traverse(layer => Documents.Blend(layer.Info.Name, BinaryPrimitives.ReadUInt32BigEndian(Encoding.Latin1.GetBytes(layer.Info.BlendModeKey)))
             .Bind(mode => layer.Info.Kind is PsdLayerKind.Layer ? Painted<TPixel>(layer, mode, canvas, content)
-                : Stacked<TPixel>(layers, layer.Index, canvas, content).Map(DocumentLayer (children) =>
-                    new DocumentLayer.Folder(layer.Info.Name, mode, layer.Info.Opacity, layer.Info.IsVisible, layer.Info.Kind is PsdLayerKind.OpenGroup, children) { Clipped = layer.Info.IsClipped }))).As()
+                : Gathered<TPixel>(layers, layer, mode, canvas, content))).As()
             .Map(static made => made.Strict());
+
+    private static Fin<DocumentLayer> Gathered<TPixel>(ILookup<int, PsdLayerImage> layers, PsdLayerImage layer, Option<BlendingMode> blend, PixelExtent canvas, PixelContent content)
+        where TPixel : unmanaged, IPixelType<TPixel>
+        => from children in Stacked<TPixel>(layers, layer.Index, canvas, content)
+           from mask in Masked(layer, canvas)
+           select (DocumentLayer)new DocumentLayer.Folder(layer.Info.Name, blend, layer.Info.Opacity, layer.Info.IsVisible, layer.Info.Kind is PsdLayerKind.OpenGroup, children) {
+               Fill = layer.Info.FillOpacity, Mask = mask, Clipped = layer.Info.IsClipped,
+           };
 
     private static Fin<DocumentLayer> Painted<TPixel>(PsdLayerImage layer, Option<BlendingMode> blend, PixelExtent canvas, PixelContent content) where TPixel : unmanaged, IPixelType<TPixel>
         => from mode in blend.ToFin(Fault.Of(ImagingReason.Unsupported, layer.Info.BlendModeKey))
            from pixels in Kept(Optional(layer.Pixels as Raster<TPixel>), new(layer.X, layer.Y), canvas, content, static pixel => pixel.ToScaled())
-           from mask in Optional(layer.Mask).Filter(static held => !held.IsDisabled).Traverse(held => Masked(held, canvas)).As()
-           select (DocumentLayer)new DocumentLayer.Raster(layer.Info.Name, pixels, mode, layer.Info.Opacity * layer.Info.FillOpacity, layer.Info.IsVisible) { Mask = mask, Clipped = layer.Info.IsClipped };
+           from mask in Masked(layer, canvas)
+           select (DocumentLayer)new DocumentLayer.Raster(layer.Info.Name, pixels, mode, layer.Info.Opacity, layer.Info.IsVisible) {
+               Fill = layer.Info.FillOpacity, Mask = mask, Clipped = layer.Info.IsClipped,
+           };
 
-    [Description("A mask as far as it was painted, and over the whole canvas where the layer shows past that too")]
-    private static Fin<PixelReader> Masked(PsdMask mask, PixelExtent canvas) {
-        (float density, Rectangle area) = (mask.Density, new(mask.Bounds.X, mask.Bounds.Y, mask.Bounds.Width, mask.Bounds.Height));
-        float outside = Covered(mask.DefaultColor / (float)byte.MaxValue);
-        using Raster<GrayF32> coverage = mask.Pixels.As<GrayF32>();
-        return Kept(Some(coverage), area.Location, canvas, new PixelContent.Values(), pixel => new Vector4(Vector3.Zero, Covered(pixel.L))).Map(painted => outside is 0f ? painted
-            : PixelReader.Whole(canvas, new Rectangle(0, 0, canvas.Width, canvas.Height), painted.Content, painted.Read(painted.Window).Map(frame => Documents.Shown(frame, area, canvas, outside))));
+    private static Fin<Option<PixelReader>> Masked(PsdLayerImage layer, PixelExtent canvas) {
+        return Optional(layer.Mask).Filter(static mask => !mask.IsDisabled).Traverse(Read).As();
 
-        float Covered(float held) => 1f - density * (1f - held);
+        Fin<PixelReader> Read(PsdMask mask) {
+            Rectangle area = new(mask.Bounds.X, mask.Bounds.Y, mask.Bounds.Width, mask.Bounds.Height);
+            using Raster<GrayF32> coverage = mask.Pixels.As<GrayF32>();
+            return Kept(Some(coverage), area.Location, canvas, new PixelContent.Values(), static pixel => new Vector4(Vector3.Zero, pixel.L))
+                .Map(painted => Documents.Masking(painted, area, mask.DefaultColor / (float)byte.MaxValue, mask.Density));
+        }
     }
 
     [Description("Pixels of a raster that outlive it, on a canvas and turned into numbers at their first read. A layer without any is one clear pixel")]
