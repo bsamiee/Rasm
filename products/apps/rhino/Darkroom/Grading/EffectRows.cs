@@ -51,19 +51,19 @@ internal static class EffectRows {
         Lengths = [(LengthProperty.Inset, Gap.Inset), (LengthProperty.Radius, new StyleLength(4f))],
     })]);
 
-    internal static Seq<GuideRole> MissingGuides(Workspace workspace, Seq<GuideRole> required)
+    internal static Seq<PlaneRole> MissingGuides(Workspace workspace, Seq<PlaneRole> required)
         => workspace.Picture.Frame.Map(frame => toSeq(required.AsEnumerable().Except(frame.Source.Roles)).Strict()).IfNone([]);
 
-    internal static Seq<GuideRole> MissingGuides(Workspace workspace, Effect effect)
+    internal static Seq<PlaneRole> MissingGuides(Workspace workspace, Effect effect)
         => MissingGuides(workspace, (effect with { On = true, Mix = effect.Mix is 0f ? 1f : effect.Mix }).Needs.Guides);
 
-    internal static Option<string> MissingNote(Seq<GuideRole> guides, CultureInfo culture)
+    internal static Option<string> MissingNote(Seq<PlaneRole> guides, CultureInfo culture)
         => Some(guides).Filter(static needed => !needed.IsEmpty).Map(needed => Wording.Write(culture, "Picture.NeedsChannels", ("channels",
             Wording.FormatList(needed.Map(role => GuideName(role, culture)), culture))));
 
-    internal static string GuideName(GuideRole role, CultureInfo culture)
-        => Wording.Write(culture, role.Map(depth: "Files.Layer.Distance", normal: "Compare.Normal", albedo: "Files.Layer.Albedo",
-            objectId: "Files.Layer.Objects", materialId: "Files.Layer.Materials"));
+    internal static string GuideName(PlaneRole role, CultureInfo culture)
+        => RenderGuide.For(role).Map(guide => Wording.Write(culture, guide.Map(depth: "Files.Layer.Distance", normal: "Compare.Normal", albedo: "Files.Layer.Albedo",
+            objectId: "Files.Layer.Objects", materialId: "Files.Layer.Materials"))).IfNone(role.ToString);
 
     internal static Option<ItemPicture> Patch(Workspace workspace, EffectChain stack, EffectScale scale, UnitPoint spot)
         => workspace.Picture.Frame.Map<ItemPicture>(frame => new ItemPicture.Live((frame, workspace.Picture.Revision, stack, scale, spot),
@@ -131,7 +131,7 @@ internal static class EffectRows {
             Selected = Some<Field<Workspace>>(new Field<Workspace, Seq<Key>>(opened)),
             Face = (workspace, effect) => {
                 bool open = workspace.View.Open.Exists(id => id == effect.Id);
-                Seq<GuideRole> missing = MissingGuides(workspace, effect);
+                Seq<PlaneRole> missing = MissingGuides(workspace, effect);
                 string power = Wording.Write(culture, effect.On ? "Picture.ToggleOff" : "Picture.ToggleOn", ("effect", effect.Kind.Name));
                 string disclosure = Wording.Write(culture, open ? "Picture.Shut" : "Picture.Open");
                 IO<Unit> ToggleSettings(Effect held)

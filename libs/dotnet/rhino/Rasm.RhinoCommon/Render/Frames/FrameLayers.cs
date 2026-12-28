@@ -113,7 +113,7 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
                let asked = channels.Match(
                    Some: static given => given.Choose(static channel => channel is RenderChannel.Standard row ? Some(row) : None),
                    None: () => RenderChannel.Standards.Filter(row => Auxiliary(row) && frame.Holds(row))
-                       .Filter(row => frame.Requested.Exists(id => id == row.Id) || row.Wireframe || GuideRole.Items.Any(role => role.Channel == row)))
+                       .Filter(row => frame.Requested.Exists(id => id == row.Id) || row.Wireframe || RenderGuide.Items.Any(role => role.Channel == row)))
                let read = (Position ? asked.Add(depth) : asked).Distinct().Strict()
                let missing = read.Filter(row => !frame.Holds(row))
                from available in Fault.Unless(missing.IsEmpty, RhinoReason.Missing, missing)
@@ -133,15 +133,15 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
         RenderChannel.Standard standard, PixelFrame frame, float meters,
         Seq<(ushort Id, Option<string> Name, Vector3 Color)> owners, Option<Camera> view, Option<Camera> registration) {
         RenderWindow.StandardChannels channel = standard.Channel;
-        Option<GuideRole> role = toSeq(GuideRole.Items).Find(guide => guide.Channel == standard);
-        Picture plane = role.Fold(Picture.Of(frame.Rebased()), (input, guide) => guide.Measured(input, frame.Size, Some(meters)));
-        ExrLayer<Picture> layer = role.Map(guide => Naming.Guide(guide, plane, view))
+        Option<RenderGuide> role = toSeq(RenderGuide.Items).Find(guide => guide.Channel == standard);
+        Picture plane = role.Fold(Picture.Of(frame.Rebased()), (input, guide) => guide.Plane.Measured(input, frame.Size, Some(meters)));
+        ExrLayer<Picture> layer = role.Map(guide => Naming.Guide(guide.Plane, plane, view))
             .IfNone(() => new ExrLayer<Picture>(channel.ToString(), plane, standard.Wireframe ? ExrChannels.Rgba : ExrChannels.V));
         Seq<FramePlane<Picture>> named = new FramePlane<Picture>(FramePlaneKind.Sample, layer).Cons(channel is RenderWindow.StandardChannels.DistanceFromCamera
             ? Seq(new FramePlane<Picture>(FramePlaneKind.InverseDepth, Naming.InverseDepth(plane)))
                 + registration.Map(camera => new FramePlane<Picture>(FramePlaneKind.Position, Naming.Position(plane, camera))).ToSeq()
             : []);
-        return role.Traverse(guide => Naming.Mattes(guide, plane, owners)).As().Map(mattes => (named, mattes.IfNone([])));
+        return role.Traverse(guide => Naming.Mattes(guide.Plane, plane, owners)).As().Map(mattes => (named, mattes.IfNone([])));
     }
 
     // --- [IDENTITIES]

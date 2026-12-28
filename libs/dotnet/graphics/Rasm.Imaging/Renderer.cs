@@ -18,7 +18,7 @@ public interface IRenderer {
 
 public sealed record FramePixels(PixelExtent Extent) {
     public Option<PixelFrame> Frame { get; init; }
-    public HashMap<GuideRole, PixelFrame> Guides { get; init; }
+    public HashMap<PlaneRole, PixelFrame> Guides { get; init; }
 
     public static implicit operator FramePixels(PixelExtent extent) => new(extent);
 

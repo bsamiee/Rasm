@@ -13,7 +13,6 @@ using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Skies;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
@@ -154,7 +153,7 @@ internal static class LightPoint {
                 Secondary = white,
                 Tooltip = white.Map(_ => balance),
             });
-        Option<Widget> haze = frame.Channels.Exists(static channel => channel == GuideRole.Depth.Channel) ? Some<Widget>(Arrow(workspace, Haze, plane,
+        Option<Widget> haze = frame.Channels.Exists(static channel => channel == RenderGuide.Depth.Channel) ? Some<Widget>(Arrow(workspace, Haze, plane,
             HazeDirection(frame.Camera, plane.Origin, sample.Bind(static read => read.Distance)), pixels, ArrowLength - 10d, 190d,
             (from read in sample
              from distance in read.Distance

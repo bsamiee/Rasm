@@ -16,9 +16,9 @@ public sealed record EffectNeeds {
 
     public static EffectNeeds None { get; } = new();
 
-    public Seq<GuideRole> Guides { get; init; }
-    public Seq<GuideRole> OptionalGuides { get; init; }
-    public Seq<GuideRole> RequestedGuides => (Guides + OptionalGuides).Distinct();
+    public Seq<PlaneRole> Guides { get; init; }
+    public Seq<PlaneRole> OptionalGuides { get; init; }
+    public Seq<PlaneRole> RequestedGuides => (Guides + OptionalGuides).Distinct();
     public Seq<Guid> Lights { get; init; }
     public Seq<Guid> Owners { get; init; }
     public Seq<string> Images { get; init; }

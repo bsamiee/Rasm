@@ -71,11 +71,11 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     public IO<EffectContext> Context(PixelExtent extent) => IO.lift(Planned).Bind(chain => Scene(extent, extent, chain.Needs.RequestedGuides, None, chain.Needs, None, loaded: false));
 
     internal IO<EffectGraph> Graph(
-        PixelExtent source, PixelExtent size, Seq<GuideRole> held, IO<PixelFrame> subject, EffectNeeds? additional = null,
+        PixelExtent source, PixelExtent size, Seq<PlaneRole> held, IO<PixelFrame> subject, EffectNeeds? additional = null,
         Option<Rectangle> window = default, Option<Picture> input = default)
         => IO.lift(Planned).Bind(chain => Graph(chain, source, size, held, subject, Optional(additional), window, input));
 
-    private IO<EffectGraph> Graph(EffectChain chain, PixelExtent source, PixelExtent size, Seq<GuideRole> held, IO<PixelFrame> subject,
+    private IO<EffectGraph> Graph(EffectChain chain, PixelExtent source, PixelExtent size, Seq<PlaneRole> held, IO<PixelFrame> subject,
         Option<EffectNeeds> additional = default, Option<Rectangle> window = default, Option<Picture> input = default, bool loaded = false) {
         EffectNeeds needs = additional.Fold(chain.Needs, static (needs, more) => needs + more);
         return Scene(size, source, held, needs.Subject ? Some(subject) : None, needs, window, loaded).Bind(context =>
@@ -83,7 +83,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     }
 
     private IO<EffectContext> Scene(
-        PixelExtent size, PixelExtent source, Seq<GuideRole> held, Option<IO<PixelFrame>> subject, EffectNeeds needs, Option<Rectangle> window, bool loaded)
+        PixelExtent size, PixelExtent source, Seq<PlaneRole> held, Option<IO<PixelFrame>> subject, EffectNeeds needs, Option<Rectangle> window, bool loaded)
         => from view in Camera.Map(static chosen => IO.pure(Some(chosen))).IfNone(() => Document.Traverse(static doc => RenderView.Rendering.Read(doc)).As())
            from camera in Windowed(view, source, size, window)
            from previous in Windowed(PreviousCamera, source, size, window)
@@ -158,8 +158,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     internal static Picture Scaled(Picture pass, PixelExtent source, PixelExtent size, Sampling sampling)
         => source.Equals(size) ? pass : new Picture.Filtered(pass, new ImageFilter.Scale(size, sampling));
 
-    internal static Sampling Sampled(GuideRole role)
-        => role.Map(depth: Sampling.Nearest, normal: Sampling.Linear, albedo: Sampling.Linear, objectId: Sampling.Nearest, materialId: Sampling.Nearest);
+    internal static Sampling Sampled(PlaneRole role) => role.IsColor || role == PlaneRole.Normal ? Sampling.Linear : Sampling.Nearest;
 
     // --- [PASSES]
 
@@ -178,16 +177,16 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
         IO<Option<Submission>> Pictured(EffectChain chain)
             => from valid in IO.lift(RenderRegion.Within(frame.Extent, frame.Region))
                from extent in IO.lift(PixelExtent.Validated(frame.Extent.Width, frame.Extent.Height))
-               let held = chain.Needs.RequestedGuides.Filter(role => channels.Guides.ContainsKey(role.Channel.Id)).Strict()
-               from graph in run.Graph(chain, extent, extent, held, ForegroundMask.Read(channels.Read))
+               let held = chain.Guides.Filter(guide => channels.Guides.ContainsKey(guide.Channel.Id)).Strict()
+               from graph in run.Graph(chain, extent, extent, held.Map(static guide => guide.Plane), ForegroundMask.Read(channels.Read))
                from submission in graph.Steps.IsEmpty ? IO.pure(Option<Submission>.None) : Submitted(graph, held)
                select submission;
 
-        IO<Option<Submission>> Submitted(EffectGraph graph, Seq<GuideRole> held)
+        IO<Option<Submission>> Submitted(EffectGraph graph, Seq<RenderGuide> held)
             => from renderer in Renderer.Match(Some: IO.pure, None: () => MetalRenderer.For(channels.Write.Device))
                from left in IO.lift(frame.Position.Left(graph))
                from submission in renderer.Submit(left,
-                   new FrameTextures(channels.Read, channels.Write, held.ToFrozenDictionary(static role => role, role => (FrameTexture)channels.Guides[role.Channel.Id])) {
+                   new FrameTextures(channels.Read, channels.Write, held.ToFrozenDictionary(static guide => guide.Plane, guide => (FrameTexture)channels.Guides[guide.Channel.Id])) {
                        Region = Conversions.Present(frame.Region.Size != frame.Extent, frame.Region),
                        Pace = frame.Rendering ? GpuPace.Shared : GpuPace.Frame, Settled = true,
                    },
@@ -205,7 +204,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
         => OperatingSystem.IsMacOS() && frame is GradedFrame kept ? kept.Prepared(this, size) :
            from chain in IO.lift(Planned)
            from original in IO.lift(() => frame.Source)
-           from source in FrameSource.Capture(original, Working, Some((chain.Needs.RequestedGuides + SourceDenoise.Filter(_ => Cleans).Map(static denoise => denoise.Guides.Roles).IfNone([])).Distinct()))
+           from source in FrameSource.Capture(original, Working, Some((chain.Needs.RequestedGuides + SourceDenoise.Filter(_ => Cleans).Map(static denoise => denoise.Guides.Roles).IfNone([])).Distinct().Choose(RenderGuide.For)))
            let extent = source.Light.Size
            let target = size.Map(extent.Fitted).IfNone(extent)
            let run = this with { Working = source.Working, OwnerIds = original is FrameSource or FrameArchive ? Some(source.RenderIds) : OwnerIds, Camera = Camera || frame.View }
@@ -225,8 +224,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     private IO<Option<PixelFrame>> Cleaned(FrameSource source, Denoise denoise) {
         PixelExtent extent = source.Light.Size;
         EffectContext context = new(extent, source.Working, Display) {
-            Guides = toHashMap(source.Guides.Filter(guide => denoise.Guides.Roles.Exists(role => role == guide.Role))
-                .Map(guide => (guide.Role, guide.Role.Measured(new Picture.Guide(guide.Role), extent, None)))),
+            Guides = toHashMap(denoise.Guides.Roles.Filter(source.Planes.ContainsKey).Map(role => (role, role.Measured(new Picture.Guide(role), extent, None)))),
         };
         return from result in IO.lift(denoise.Pass(new Picture.Frame(), context))
                from renderer in Renderer.Match(Some: IO.pure, None: static () => MetalRenderer.Default)
@@ -276,12 +274,12 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
         => from chain in IO.lift(Planned)
            from frame in IO.lift(() => given.Source)
            from channels in frame.Channels
-           let held = chain.Needs.RequestedGuides.Filter(role => channels.Holds(role.Channel)).Strict()
+           let held = chain.Guides.Filter(guide => channels.Holds(guide.Channel)).Strict()
            let run = this with {
                Working = frame.Working.IfNone(Working),
                OwnerIds = frame switch { FrameArchive archive => Some(RenderOwnerId.Unique(archive.Owners)), FrameSource source => Some(source.RenderIds), _ => OwnerIds },
            }
-           from whole in run.Graph(chain, extent, extent, held, Unbounded<PixelFrame>(chain.Effects.Filter(static effect => effect.Needs.Subject)))
+           from whole in run.Graph(chain, extent, extent, held.Map(static guide => guide.Plane), Unbounded<PixelFrame>(chain.Effects.Filter(static effect => effect.Needs.Subject)))
            from clean in IO.lift(Fault.Unless(SourceDenoise.IsNone || !Cleans, RhinoReason.Unsupported, (extent, SourceDenoise)))
            from reach in whole.Reach.Match(Some: IO.pure, None: () => Unbounded<EffectReach>(whole.Unbounded))
            from cells in IO.lift(Cells(renderer.Largest, reach))
@@ -315,7 +313,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
         });
     }
 
-    private IO<Seq<PixelFrame>> Part(MetalRenderer renderer, EffectChain chain, IRenderedFrame frame, PixelExtent extent, Seq<GuideRole> held, EffectReach reach,
+    private IO<Seq<PixelFrame>> Part(MetalRenderer renderer, EffectChain chain, IRenderedFrame frame, PixelExtent extent, Seq<RenderGuide> held, EffectReach reach,
         Func<Rectangle, Seq<Rectangle>> cells, System.Drawing.Point origin, Rectangle part, PixelExtent output,
         Func<EffectGraph, Fin<Seq<(Picture Pass, ColorEncoding Encoding)>>> choose) {
         return from size in IO.lift(PixelExtent.Validated(part.Width, part.Height))
@@ -332,8 +330,8 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                from size in IO.lift(PixelExtent.Validated(drawn.Width, drawn.Height))
                from shown in IO.lift(PixelExtent.Validated(cell.Width, cell.Height))
                from light in frame.Plane(RenderChannel.Rgba, FramePlanes.Light(Working), drawn)
-               from guides in held.MapM(role => frame.Plane(role.Channel, new PixelContent.Values(), drawn).Map(plane => (role, plane.Rebased())))
-               from graph in Graph(chain, extent, size, held, Unbounded<PixelFrame>([]), window: Some(drawn), loaded: true)
+               from guides in held.MapM(guide => frame.Plane(guide.Channel, new PixelContent.Values(), drawn).Map(plane => (guide.Plane, plane.Rebased())))
+               from graph in Graph(chain, extent, size, held.Map(static guide => guide.Plane), Unbounded<PixelFrame>([]), window: Some(drawn), loaded: true)
                from pictures in IO.lift(choose(graph))
                from frames in pictures.MapM(picture => Drawn(renderer, Cut(picture.Pass, cell with { X = cell.X - drawn.X, Y = cell.Y - drawn.Y }), picture.Encoding,
                    new FramePixels(size) { Frame = light.Rebased(), Guides = toHashMap(guides) }, shown))

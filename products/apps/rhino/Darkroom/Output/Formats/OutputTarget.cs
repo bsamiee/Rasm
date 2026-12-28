@@ -35,7 +35,7 @@ internal closed record OutputTarget {
         .Map<RenderChannel>(static matte => new RenderChannel.Standard(matte.Channel))
         .Add(new RenderChannel.Standard(RenderWindow.StandardChannels.DistanceFromCamera));
 
-    private static readonly Seq<RenderChannel> s_auxiliary = toSeq(GuideRole.Items).Map<RenderChannel>(static role => role.Channel)
+    private static readonly Seq<RenderChannel> s_auxiliary = toSeq(RenderGuide.Items).Map<RenderChannel>(static role => role.Channel)
         + RenderChannel.Standards.Filter(static channel => channel.Wireframe).Map<RenderChannel>(static channel => channel);
 
     // --- [FORMATS]
@@ -450,7 +450,7 @@ internal closed record OutputTarget {
     private static Option<RenderChannel> Supplies(LayerKey key) => key switch {
         LayerKey.Channel channel => Some(channel.Source),
         LayerKey.Matte matte => Some<RenderChannel>(new RenderChannel.Standard(matte.Kind.Channel)),
-        LayerKey.Position or LayerKey.InverseDepth => Some<RenderChannel>(GuideRole.Depth.Channel),
+        LayerKey.Position or LayerKey.InverseDepth => Some<RenderChannel>(RenderGuide.Depth.Channel),
         LayerKey.Beauty or LayerKey.Raw or LayerKey.Effect or LayerKey.Stage => None,
     };
 

@@ -51,8 +51,8 @@ public sealed record EffectChain {
                 Unread.Map((entry, index) => (Entry: entry, Before: entry.At - index))
                     .TakeWhile(held => held.Before < end.Count).Map(static held => held.Entry).Strict()));
 
-    public EffectChain Supplied(Seq<GuideRole> guides) {
-        FrozenSet<GuideRole> held = guides.ToFrozenSet();
+    public EffectChain Supplied(Seq<PlaneRole> guides) {
+        FrozenSet<PlaneRole> held = guides.ToFrozenSet();
         return new(Effects.Map(effect => effect.Needs.Guides.ForAll(held.Contains) ? effect : effect with { On = false }), Unread);
     }
 

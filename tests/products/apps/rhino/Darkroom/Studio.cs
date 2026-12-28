@@ -8,7 +8,6 @@ using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using NodaTime;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
@@ -64,7 +63,7 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
                     Overscan = 0.125,
                 };
             })
-            from included in ChannelRequest.Include(doc, toSeq(GuideRole.Items).Map(static RenderChannel (role) => role.Channel))
+            from included in ChannelRequest.Include(doc, toSeq(RenderGuide.Items).Map(static RenderChannel (role) => role.Channel))
             from stamp in DocumentStamp.Of(doc)
             from source in new CameraSource.Port(new ViewportTarget.Active()).Read(doc)
             from picture in scene.Run(doc, session =>

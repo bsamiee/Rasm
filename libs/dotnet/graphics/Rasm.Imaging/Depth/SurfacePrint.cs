@@ -55,7 +55,7 @@ public closed record SurfacePrint : IEffect<SurfacePrint>, IDomains<SurfacePrint
     [Description("Minimum projected aspect when choosing the mark scale")]
     public Option<Fraction> MinimumProjectionAspect { get; init; }
 
-    public EffectNeeds Needs => new() { Guides = [GuideRole.Depth], OptionalGuides = [GuideRole.Normal] };
+    public EffectNeeds Needs => new() { Guides = [PlaneRole.Depth], OptionalGuides = [PlaneRole.Normal] };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.Surface.Map(surface => Some(context.Layer(
@@ -64,7 +64,7 @@ public closed record SurfacePrint : IEffect<SurfacePrint>, IDomains<SurfacePrint
                     Sharpness = ProjectionSharpness,
                     Aspect = MinimumProjectionAspect.Map(static aspect => (float)aspect).IfNone(0.2f),
                 }) {
-                NormalMap = context.Guide(GuideRole.Normal),
+                NormalMap = context.Guide(PlaneRole.Normal),
                 Tone = Some((context.Decoded(input), context.Working.Luminance, new LevelRange(1f, 0f))),
                 Gamma = ToneGamma,
                 Ground = context.Working.Linear(Paper),

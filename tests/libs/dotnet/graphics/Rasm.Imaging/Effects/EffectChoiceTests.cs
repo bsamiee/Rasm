@@ -97,7 +97,7 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
         Coverage area = new(new CoverageSource.Subject(), CoverageSource.Distance.Default);
         EffectContext context = EffectSamples.Context() with { Subject = Some(input) };
 
-        Assert.Equal(GuideRole.Depth, Expect.FailedReason(area.Plane(input, context), ImagingReason.Missing).Subject);
+        Assert.Equal(PlaneRole.Depth, Expect.FailedReason(area.Plane(input, context), ImagingReason.Missing).Subject);
     }
 
     // --- [LATTICES]

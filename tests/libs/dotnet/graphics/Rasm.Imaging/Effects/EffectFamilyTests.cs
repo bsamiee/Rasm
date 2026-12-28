@@ -122,7 +122,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
 
         Assert.Equal(light, Assert.Single(needs.Lights));
         Assert.Equal(owner, Assert.Single(needs.Owners));
-        Assert.Equal(GuideRole.ObjectId, Assert.Single(needs.Guides));
+        Assert.Equal(PlaneRole.ObjectId, Assert.Single(needs.Guides));
         Assert.True(needs.Subject);
     }
 

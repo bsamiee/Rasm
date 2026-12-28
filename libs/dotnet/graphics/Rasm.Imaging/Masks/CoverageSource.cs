@@ -123,11 +123,11 @@ public closed record CoverageSource {
             Clouds clouds => clouds.Noise.Animated ? clouds.Clock.Needs : EffectNeeds.None,
             Scattered { Elements: var elements, Clock: var clock } => elements.Timed(clock),
             Image { Path: var path } => new() { Images = path.ToSeq() },
-            Distance or Elevation => new() { Guides = [GuideRole.Depth] },
-            Sky => new() { OptionalGuides = [GuideRole.Depth] },
-            Facing => new() { Guides = [GuideRole.Normal] },
-            Objects { Ids: var ids } => new() { Guides = [GuideRole.ObjectId], Owners = ids },
-            Materials { Ids: var ids } => new() { Guides = [GuideRole.MaterialId], Owners = ids },
+            Distance or Elevation => new() { Guides = [PlaneRole.Depth] },
+            Sky => new() { OptionalGuides = [PlaneRole.Depth] },
+            Facing => new() { Guides = [PlaneRole.Normal] },
+            Objects { Ids: var ids } => new() { Guides = [PlaneRole.ObjectId], Owners = ids },
+            Materials { Ids: var ids } => new() { Guides = [PlaneRole.MaterialId], Owners = ids },
             Subject => new() { Subject = true },
         };
 
@@ -165,15 +165,15 @@ public closed record CoverageSource {
                 Some(KeyedColor((fromSource ? context.SourceColor : None).IfNone((input, context.Encoding)), range)),
             Peaks { Size: var size, Stops: var stops, Within: var within } =>
                 Some<Picture>(Peaked(input, size.Pixels(context.Canvas) / (4d * double.Sqrt(2d)), stops, within, context)),
-            Sky { Beyond: var beyond } => context.Guide(GuideRole.Depth)
+            Sky { Beyond: var beyond } => context.Guide(PlaneRole.Depth)
                 .Match<Fin<Picture>>(
                     Some: depth => context.Field(new ProceduralField.GeometryKey(depth, (float)beyond.Meters / 2f, (float)beyond.Meters)),
                     None: () => KeyedSky(input, context))
                 .Map(static plane => Some(plane)),
-            Distance { Near: var near, Far: var far } => context.Required(GuideRole.Depth)
+            Distance { Near: var near, Far: var far } => context.Required(PlaneRole.Depth)
                 .Map(depth => Some(context.Field(new ProceduralField.GeometryKey(depth, (float)near.Meters, (float)far.Meters)))),
             Elevation { Low: var low, High: var high } =>
-                from depth in context.Required(GuideRole.Depth)
+                from depth in context.Required(PlaneRole.Depth)
                 from camera in context.View
                 select Some(context.Field(new ProceduralField.GeometryKey(
                     new Picture.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity)),
@@ -182,11 +182,11 @@ public closed record CoverageSource {
                 from valid in Fault.Unless(
                     float.IsFinite(toward.X) && float.IsFinite(toward.Y) && float.IsFinite(toward.Z) && toward.LengthSquared() > 0f,
                     ImagingReason.Range, toward)
-                from normal in context.Required(GuideRole.Normal)
+                from normal in context.Required(PlaneRole.Normal)
                 let edge = float.Cos((float)within.Radians)
                 select Some(context.Field(new ProceduralField.GeometryKey(normal, edge, float.Lerp(edge, 1f, 0.5f), Axis: Some(Vector3.Normalize(toward))))),
-            Objects { Ids: var ids } => Owned(GuideRole.ObjectId, ids, context),
-            Materials { Ids: var ids } => Owned(GuideRole.MaterialId, ids, context),
+            Objects { Ids: var ids } => Owned(PlaneRole.ObjectId, ids, context),
+            Materials { Ids: var ids } => Owned(PlaneRole.MaterialId, ids, context),
             Subject => context.Subject.ToFin(Fault.Of(ImagingReason.Missing, nameof(context.Subject))).Map(static plane => Some(plane)),
         };
 
@@ -239,7 +239,7 @@ public closed record CoverageSource {
             new Picture.Measured(light, new Measurement.Luminance(FrameStatistic.Maximum, context.Working)), stops, within, context.Working));
     }
 
-    private static Fin<Option<Picture>> Owned(GuideRole role, Seq<Guid> ids, EffectContext context)
+    private static Fin<Option<Picture>> Owned(PlaneRole role, Seq<Guid> ids, EffectContext context)
         => from guide in context.Required(role)
            from matte in PositionalOperation.Matte.Of(guide, toMap(ids.Choose(context.Owners.Find).Distinct().Map(static index => (index, Vector3.One))))
            select Some(matte.Opaque);

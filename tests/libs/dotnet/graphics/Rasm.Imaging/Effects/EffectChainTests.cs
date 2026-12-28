@@ -318,8 +318,8 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         Assert.Equal(blur.Id, Assert.Single(scene.Effects.Filter(static effect => effect.Runs)).Id);
         Assert.Equal(new[] { objectId, material }.Order(), scene.Needs.Owners.Order());
         Assert.Equal(2, scene.Needs.Guides.Count);
-        Assert.Contains(GuideRole.ObjectId, scene.Needs.Guides);
-        Assert.Contains(GuideRole.MaterialId, scene.Needs.Guides);
+        Assert.Contains(PlaneRole.ObjectId, scene.Needs.Guides);
+        Assert.Contains(PlaneRole.MaterialId, scene.Needs.Guides);
     }
 
     [Fact]

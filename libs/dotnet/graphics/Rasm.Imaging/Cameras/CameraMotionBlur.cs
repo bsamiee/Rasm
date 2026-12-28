@@ -46,7 +46,7 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
 
     private bool Moving => (Shutter.Exposure != NodaTime.Duration.Zero || Readout != Vector2.Zero) && Taps is not 1 && (float)MaximumRadius > 0f;
 
-    public EffectNeeds Needs => Moving ? new() { Guides = [GuideRole.Depth] } : EffectNeeds.None;
+    public EffectNeeds Needs => Moving ? new() { Guides = [PlaneRole.Depth] } : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => !Moving
@@ -59,7 +59,7 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
               from valid in Fault.Unless(float.IsFinite(previous.ViewToWorld.GetDeterminant()), ImagingReason.Range, this)
               from effect in camera == previous
                   ? Option<EffectResult>.None
-                  : context.Required(GuideRole.Depth).Map(depth => Some(context.Replacement(
+                  : context.Required(PlaneRole.Depth).Map(depth => Some(context.Replacement(
                       new Reprojection.Blur(input, context.Field(new Reprojection.Velocity(depth, camera, previous)), Shutter, Interval, MaximumRadius, Taps, Tile) {
                           Depth = depth, Discontinuity = (float)Discontinuity.Meters, Readout = Readout,
                       })))

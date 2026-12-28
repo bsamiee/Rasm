@@ -25,7 +25,7 @@ public readonly union FrameTexture(IMTLTexture, TextureLease) {
         => this is TextureLease lease ? lease.Retain().ToFin(Fault.Of(MetalReason.Missing, lease.Shape)).Map(resources.Keep) : unit;
 }
 
-public sealed record FrameTextures(FrameTexture Read, FrameTexture Write, FrozenDictionary<GuideRole, FrameTexture> Guides) {
+public sealed record FrameTextures(FrameTexture Read, FrameTexture Write, FrozenDictionary<PlaneRole, FrameTexture> Guides) {
     public Option<Rectangle> Region { get; init; }
 
     [Description("A frame goes ahead of other work. State another pace for a render nobody is watching, such as one that goes to a file")]

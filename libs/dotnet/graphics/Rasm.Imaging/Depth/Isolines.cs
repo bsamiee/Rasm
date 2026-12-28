@@ -49,7 +49,7 @@ public sealed record Isolines(
     public ColorRamp Ramp { get; init; } = Ramps.Grayscale;
     public Unicolour Ink { get; init; } = Css.Black;
 
-    public EffectNeeds Needs => Source == IsolineSource.Elevation ? new() { Guides = [GuideRole.Depth] } : EffectNeeds.None;
+    public EffectNeeds Needs => Source == IsolineSource.Elevation ? new() { Guides = [PlaneRole.Depth] } : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from field in Source.Switch((Picture: input, Context: context),

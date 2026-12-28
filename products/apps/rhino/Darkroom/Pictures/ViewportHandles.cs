@@ -160,7 +160,7 @@ internal static class ViewportHandles {
             RenderPicture.Shown(cache, state, frame, kind)) {
             Projection = screen.IfNone(() => walking
                 ? s_projections.GetValue(frame, static held => new PictureProjection.Worn(
-                    IO.lift(() => held.GuideTexture(GuideRole.Depth).Map(static depth => new CameraFrame(depth.Detached(), depth))), 0.35f, 128, 96, 0.08f))
+                    IO.lift(() => held.GuideTexture(PlaneRole.Depth).Map(static depth => new CameraFrame(depth.Detached(), depth))), 0.35f, 128, 96, 0.08f))
                 : new PictureProjection.Matched()),
             Opacity = view.CornerHeld ? 0.9f : 1f,
         };

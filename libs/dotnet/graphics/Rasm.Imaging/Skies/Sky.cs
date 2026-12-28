@@ -117,7 +117,7 @@ public sealed record Sky : IEffect<Sky>, IDomains<Sky> {
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    public EffectNeeds Needs => new EffectNeeds { Guides = [GuideRole.Depth] } + (Clouds.Exists(static cover => cover.Wind != Vector2.Zero) ? Clock.Needs : EffectNeeds.None);
+    public EffectNeeds Needs => new EffectNeeds { Guides = [PlaneRole.Depth] } + (Clouds.Exists(static cover => cover.Wind != Vector2.Zero) ? Clock.Needs : EffectNeeds.None);
 
     private Fin<Unit> Valid
         => Fault.Unless(
@@ -142,7 +142,7 @@ public sealed record Sky : IEffect<Sky>, IDomains<Sky> {
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from valid in Valid
            from camera in context.View
-           from depth in context.Required(GuideRole.Depth)
+           from depth in context.Required(PlaneRole.Depth)
            let upright = camera with { ViewToWorld = camera.ViewToWorld * s_upright }
            let air = Air(float.Max(camera.ViewToWorld.Translation.Z, 0f))
            let cover = Clouds.Map(clouds => Layer(clouds, Clock.At(context).Time.TotalSeconds, camera.ViewToWorld.Translation))

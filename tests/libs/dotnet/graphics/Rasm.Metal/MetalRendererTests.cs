@@ -24,8 +24,8 @@ public sealed class MetalRendererTests(TestHost host) {
     private static Vector4[] Samples(PixelExtent extent, float scale)
         => PixelSamples.Create(extent.Width, extent.Height, sample => new Vector4(scale * (1 << (sample.Index % 5)), sample.X * 0.25f, sample.Y * 0.5f, 0.25f));
 
-    internal static FrozenDictionary<GuideRole, FrameTexture> Guided(FrameTexture albedo)
-        => new Dictionary<GuideRole, FrameTexture> { [GuideRole.Albedo] = albedo }.ToFrozenDictionary();
+    internal static FrozenDictionary<PlaneRole, FrameTexture> Guided(FrameTexture albedo)
+        => new Dictionary<PlaneRole, FrameTexture> { [PlaneRole.Albedo] = albedo }.ToFrozenDictionary();
 
     internal static TextureLease Known(IMTLTexture texture, Vector4 texel)
         => PixelFrame.Row([texel], new PixelContent.Colors(AlphaConvention.Associated)).Bind(frame => TextureLease.Lent(texture, Some(frame.Digest))).ThrowIfFail();
@@ -167,7 +167,7 @@ public sealed class MetalRendererTests(TestHost host) {
         using TextureLease first = Known(guide, firstGuide);
         using TextureLease next = Known(guide, nextGuide);
         FrameTextures textures = new(frame, output, Guided(first));
-        Picture blend = BlendingMode.Normal.Composite(new Picture.Frame(), new Picture.Guide(GuideRole.Albedo), 0.5f, []);
+        Picture blend = BlendingMode.Normal.Composite(new Picture.Frame(), new Picture.Guide(PlaneRole.Albedo), 0.5f, []);
         Picture pass = new Picture.Retained(blend).Exposed(2f);
         _ = TestHost.Drawn(pass, textures).Run();
         Assert.Equal(new Vector4(2.5f, 1f, 0.5f, 1f), Assert.Single(TextureSamples.Read(output)));
@@ -399,7 +399,7 @@ public sealed class RendererOwnershipTests(TestHost host) {
         using IMTLTexture output = TextureSamples.Texture(host.Device, s_extent, [Vector4.Zero]);
         using TextureLease statedFrame = await TestHost.Renderer.Identified(input).RunAsync(token);
         using TextureLease statedGuide = await TestHost.Renderer.Identified(guide).RunAsync(token);
-        Picture pass = new Picture.Retained(BlendingMode.Normal.Composite(new Picture.Frame(), new Picture.Guide(GuideRole.Albedo), 0.5f, []));
+        Picture pass = new Picture.Retained(BlendingMode.Normal.Composite(new Picture.Frame(), new Picture.Guide(PlaneRole.Albedo), 0.5f, []));
 
         Vector4 first = await BlendedAsync(statedFrame, statedGuide);
         _ = TexturePool.Written(input, PixelFrame.Row([repainted], colors).ThrowIfFail()).ThrowIfFail();

@@ -140,7 +140,7 @@ internal static class GradePanel {
             Option<DifferenceReach> reach = workspace.Picture.Reaches.Find(effect.Id);
             Key film = EffectRows.FilmKey(effect);
             bool near = form.State.Hovered.Exists(key => key.Within(film));
-            Seq<GuideRole> missing = EffectRows.MissingGuides(workspace, effect);
+            Seq<PlaneRole> missing = EffectRows.MissingGuides(workspace, effect);
             bool available = workspace.Picture.Frame.IsSome && missing.IsEmpty;
             bool comparable = available && !workspace.Walking;
             bool emphasized = near || effect.Kind.Scale == EffectScale.Fine;

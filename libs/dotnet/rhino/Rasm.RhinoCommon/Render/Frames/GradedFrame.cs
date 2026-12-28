@@ -46,22 +46,22 @@ public readonly union FramePicture(EffectChain, RenderChannel, GradedFrame);
 [SupportedOSPlatform("macos")]
 public sealed class GradedFrame : IDisposable, IRenderedFrame {
     private sealed class Exposure(EnvIO scope, MetalRenderer renderer, FrameSource source, double far, long generation, TextureLease rgba,
-        Seq<(GuideRole Role, PixelFrame Frame, TextureLease Texture)> textures) : IDisposable {
+        Seq<(PlaneRole Role, PixelFrame Frame, TextureLease Texture)> textures) : IDisposable {
         private readonly TextureLease _rgba = rgba;
-        private readonly FrozenDictionary<GuideRole, FrameTexture> _planes = textures.ToFrozenDictionary(static row => row.Role, static row => (FrameTexture)row.Texture);
+        private readonly FrozenDictionary<PlaneRole, FrameTexture> _planes = textures.ToFrozenDictionary(static row => row.Role, static row => (FrameTexture)row.Texture);
 
         internal Scoped<EnvIO> Resources { get; } = new(scope);
         internal long Generation { get; } = generation;
         internal FrameSource Source { get; } = source;
-        internal HashMap<GuideRole, (TextureLease Texture, Lazy<(float Least, float Most)> Range)> Guides { get; }
-            = toHashMap(textures.Map(row => (row.Role, (row.Texture, new Lazy<(float, float)>(() => RangeOf(row.Frame, row.Role == GuideRole.Depth, far))))));
+        internal HashMap<PlaneRole, (TextureLease Texture, Lazy<(float Least, float Most)> Range)> Guides { get; }
+            = toHashMap(textures.Map(row => (row.Role, (row.Texture, new Lazy<(float, float)>(() => RangeOf(row.Frame, row.Role == PlaneRole.Depth, far))))));
 
         internal FrameTextures Into(TextureLease target) => new(_rgba, target, _planes);
 
         internal bool Matches(FrameSource next) => Source.Window == next.Window && Source.Digest == next.Digest && next.Guides.Count == Guides.Count
-            && next.Guides.ForAll(row => Holds(row.Role, row.Frame)) && Source.Owners == next.Owners;
+            && next.Guides.ForAll(row => Holds(row.Role.Plane, row.Frame)) && Source.Owners == next.Owners;
 
-        private bool Holds(GuideRole role, PixelFrame frame) => Guides.Find(role).Exists(held => held.Texture.Digest == Some(frame.Digest));
+        private bool Holds(PlaneRole role, PixelFrame frame) => Guides.Find(role).Exists(held => held.Texture.Digest == Some(frame.Digest));
 
         internal static IO<Exposure> Open(MetalRenderer renderer, FrameSource source, double far, Option<Exposure> prior = default) {
             IO<TextureLease> Leased(PixelFrame frame, Option<TextureLease> held)
@@ -69,8 +69,8 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
             return Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope => (
                 from rgba in Leased(source.Light, prior.Filter(held => source.Digest == held.Source.Digest).Map(static held => held._rgba))
-                from textures in source.Guides.MapM(row => Leased(row.Frame, prior.Filter(held => held.Holds(row.Role, row.Frame)).Map(held => held.Guides[row.Role].Texture))
-                    .Map(texture => (row.Role, row.Frame, texture)))
+                from textures in source.Guides.MapM(row => Leased(row.Frame, prior.Filter(held => held.Holds(row.Role.Plane, row.Frame)).Map(held => held.Guides[row.Role.Plane].Texture))
+                    .Map(texture => (row.Role.Plane, row.Frame, texture)))
                 select new Exposure(scope, renderer, source, far, prior.Map(static held => held.Generation + 1).IfNone(0L), rgba, textures)).Scoped(Some(scope)));
         }
 
@@ -85,7 +85,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     private static readonly Unicolour s_matte = new(ColourSpace.Rgb, 1d, 1d, 1d);
     private const int RetainedProxySizes = 3;
 
-    public static Seq<RenderChannel> CaptureChannels { get; } = FrameSource.ChannelsFor(toSeq(GuideRole.Items)).Strict();
+    public static Seq<RenderChannel> CaptureChannels { get; } = FrameSource.ChannelsFor(toSeq(RenderGuide.Items)).Strict();
     public static int BytesPerPixel { get; } = CaptureChannels.Sum(static channel => channel.PixelBytes);
 
     private readonly StackRun _run;
@@ -121,15 +121,15 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     public Seq<RenderChannel> Channels => Source.Channels;
     public Seq<RenderOwnerId> CapturedOwnerIds => Source.CapturedOwnerIds;
 
-    public bool CanIdentify(GuideRole role) => Source.Identifiable.Contains(role.Channel.Channel);
+    public bool CanIdentify(PlaneRole role) => RenderGuide.For(role).Exists(guide => Source.Identifiable.Contains(guide.Channel.Channel));
 
-    public Option<TextureLease> GuideTexture(GuideRole role) {
+    public Option<TextureLease> GuideTexture(PlaneRole role) {
         lock (_gate)
             return Current.Guides.Find(role).Bind(static guide => guide.Texture.Retain());
     }
 
     public Option<(UnitsNet.Length Near, UnitsNet.Length Far)> DepthRange
-        => from guide in Current.Guides.Find(GuideRole.Depth)
+        => from guide in Current.Guides.Find(PlaneRole.Depth)
            let range = guide.Range.Value
            where range is { Least: > 0f and < float.PositiveInfinity, Most: > 0f and < float.PositiveInfinity }
            let metres = LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters)
@@ -240,8 +240,8 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                     MaskOperation.Multiply,
                     MaskKey.Luminance(_run.Working, new LevelRange(Metering.MiddleGray * float.Exp2(stops), float.PositiveInfinity)),
                     Some(StackRun.Scaled(new Picture.Frame(), Extent, extent, Sampling.Lanczos)), Inverted: false),
-                FrameKey.Distance { Within: var within } => frame.Source.Roles.Find(static role => role == GuideRole.Depth)
-                    .ToFin(Fault.Of(RhinoReason.Missing, GuideRole.Depth)).Map(role => new Mask(
+                FrameKey.Distance { Within: var within } => frame.Source.Roles.Find(static role => role == PlaneRole.Depth)
+                    .ToFin(Fault.Of(RhinoReason.Missing, PlaneRole.Depth)).Map(role => new Mask(
                     MaskOperation.Multiply,
                     MaskKey.Luminance(_run.Working, new LevelRange(0f, (float)within.Meters)),
                     Some(StackRun.Scaled(role.Measured(new Picture.Guide(role), Extent, Some((float)LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters))),
@@ -377,7 +377,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                 prior.Extent, size, Sampling.Lanczos)),
             RenderChannel channel => IO.lift(Plane(frame, channel)).Map(source => StackRun.Scaled(
                 output.Fold(source.Pass, (pass, target) => pass.Converted(
-                    channel == RenderChannel.Rgba || channel == GuideRole.Albedo.Channel ? new ColorEncoding(Working, new Transfer.Linear()) : ColorEncoding.Srgb, target)),
+                    channel == RenderChannel.Rgba || channel == RenderGuide.Albedo.Channel ? new ColorEncoding(Working, new Transfer.Linear()) : ColorEncoding.Srgb, target)),
                 Extent, size, source.Sampling)),
         };
 
@@ -392,14 +392,14 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     private Fin<(Picture Pass, Sampling Sampling)> Plane(Exposure frame, RenderChannel channel)
         => channel == RenderChannel.Rgba
             ? (new Picture.Frame(), Sampling.Lanczos)
-            : frame.Source.Roles.Find(role => role.Channel == channel).ToFin(Fault.Of(RhinoReason.Missing, channel))
-                .Map(role => (Visualized(role, frame.Guides[role].Range), StackRun.Sampled(role)));
+            : toSeq(RenderGuide.Items).Find(guide => guide.Channel == channel && frame.Guides.ContainsKey(guide.Plane)).ToFin(Fault.Of(RhinoReason.Missing, channel))
+                .Map(guide => (Visualized(guide, frame.Guides[guide.Plane].Range), StackRun.Sampled(guide.Plane)));
 
-    private Picture Visualized(GuideRole role, Lazy<(float Least, float Most)> ends) {
-        Picture source = new Picture.Guide(role);
-        return role.Switch((Source: source, Range: ends, Extent),
+    private Picture Visualized(RenderGuide guide, Lazy<(float Least, float Most)> ends) {
+        Picture source = new Picture.Guide(guide.Plane);
+        return guide.Switch((Source: source, Range: ends, Extent),
             depth: Scalars,
-            normal: static plane => new Picture.Point(GuideRole.Normal.Measured(plane.Source, plane.Extent, None), new ColorTransform.Range(Some((-1f, 0f)), Some((1f, 1f)))),
+            normal: static plane => new Picture.Point(PlaneRole.Normal.Measured(plane.Source, plane.Extent, None), new ColorTransform.Range(Some((-1f, 0f)), Some((1f, 1f)))),
             albedo: static plane => plane.Source,
             objectId: Scalars,
             materialId: Scalars);

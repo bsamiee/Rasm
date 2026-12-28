@@ -96,13 +96,13 @@ public sealed record DepthRelight : IEffect<DepthRelight>, IDomains<DepthRelight
 
     public EffectNeeds Needs
         => new() {
-            Guides = [GuideRole.Depth],
-            OptionalGuides = [GuideRole.Normal, GuideRole.Albedo],
+            Guides = [PlaneRole.Depth],
+            OptionalGuides = [PlaneRole.Normal, PlaneRole.Albedo],
             Lights = Light.Cons(AdditionalLights).Choose(static light => light is RelightSource.Document document ? Some(document.Light) : None).Distinct(),
         };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from depth in context.Required(GuideRole.Depth)
+        => from depth in context.Required(PlaneRole.Depth)
            from camera in context.View
            let discontinuity = (float)Discontinuity.Meters
            let bias = (float)ShadowBias.Meters
@@ -110,5 +110,5 @@ public sealed record DepthRelight : IEffect<DepthRelight>, IDomains<DepthRelight
                && Roughness is >= 0f and <= 1f && PriorIllumination is > 0f and < float.PositiveInfinity, ImagingReason.Range, this)
            from lamps in Light.Cons(AdditionalLights).Traverse(light => light.Lamp(context, camera)).As()
            select Some(context.Replacement(new Reprojection.Relight(
-               input, depth, context.Guide(GuideRole.Normal), context.Guide(GuideRole.Albedo), camera, lamps, discontinuity, bias, Roughness, PriorIllumination)));
+               input, depth, context.Guide(PlaneRole.Normal), context.Guide(PlaneRole.Albedo), camera, lamps, discontinuity, bias, Roughness, PriorIllumination)));
 }

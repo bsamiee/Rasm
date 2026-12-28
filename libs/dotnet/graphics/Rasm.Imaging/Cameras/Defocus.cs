@@ -60,14 +60,14 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
 
     public bool Idle => (float)Radius.Value is 0f || Aperture.Obstruction is 1d;
 
-    public EffectNeeds Needs => this is Depth ? new EffectNeeds { Guides = [GuideRole.Depth] } + Radius.Needs : Radius.Needs;
+    public EffectNeeds Needs => this is Depth ? new EffectNeeds { Guides = [PlaneRole.Depth] } + Radius.Needs : Radius.Needs;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         BokehShape shape = new(Aperture, Fringe, CatEye, (float)Swirl.Radians, Highlights);
         return from radius in context.Varied(input, Radius)
                from blurred in this switch {
                    Uniform => Bokeh.Uniform(input, context.Extent, shape, radius, WrapMode.Clamp).Map(static pass => Some(pass)),
-                   Depth depth => from guide in context.Required(GuideRole.Depth)
+                   Depth depth => from guide in context.Required(PlaneRole.Depth)
                                   from camera in context.View
                                   from gathered in Bokeh.Depth(input, guide, shape, camera, radius, depth.FocusDistance, depth.Lens, depth.FocusNormal)
                                   select gathered,

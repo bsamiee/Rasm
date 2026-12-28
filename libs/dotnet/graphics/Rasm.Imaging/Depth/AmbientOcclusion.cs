@@ -30,7 +30,7 @@ public sealed record AmbientOcclusion([property: Range(0f, 4f)] float Strength =
 
     bool IEffect<AmbientOcclusion>.Idle => Strength is 0f;
 
-    public EffectNeeds Needs => new EffectNeeds { Guides = [GuideRole.Depth], OptionalGuides = [GuideRole.Normal] } + Clock.Reseeding;
+    public EffectNeeds Needs => new EffectNeeds { Guides = [PlaneRole.Depth], OptionalGuides = [PlaneRole.Normal] } + Clock.Reseeding;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from valid in Fault.Unless(float.IsFinite((float)Radius.Meters) && Radius > UnitsNet.Length.Zero
@@ -39,5 +39,5 @@ public sealed record AmbientOcclusion([property: Range(0f, 4f)] float Strength =
                && Strength is >= 0f and <= 4f && Slices is >= 1 and <= 16 && Steps is >= 1 and <= 32
                && NormalPower is >= 0f and <= 64f && FilterStride is >= 1 and <= 8, ImagingReason.Range, this)
            from surface in context.Surface
-           select Some(context.Replacement(new Shading.Occlusion(surface.Camera, surface.Positions, context.Guide(GuideRole.Normal), input, this, Clock.At(context).Period)));
+           select Some(context.Replacement(new Shading.Occlusion(surface.Camera, surface.Positions, context.Guide(PlaneRole.Normal), input, this, Clock.At(context).Period)));
 }

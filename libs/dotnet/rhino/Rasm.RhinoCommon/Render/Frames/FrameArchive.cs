@@ -26,14 +26,14 @@ public sealed class FrameArchive : IRenderedFrame {
     private readonly ExrSource _layers;
     private readonly PixelExtent _extent;
 
-    private FrameArchive(ExrSource layers, PixelExtent extent, Gamut working, CameraView camera, Rectangle window, Seq<GuideRole> guides,
+    private FrameArchive(ExrSource layers, PixelExtent extent, Gamut working, CameraView camera, Rectangle window, Seq<RenderGuide> guides,
         HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> owners)
         => (_layers, _extent, Working, Camera, Window, Guides, Owners) = (layers, extent, working, camera, window, guides, owners);
 
     public Gamut Working { get; }
     public CameraView Camera { get; }
     public Rectangle Window { get; }
-    public Seq<GuideRole> Guides { get; }
+    public Seq<RenderGuide> Guides { get; }
     public Option<DocumentStamp> Stamp { get; private init; }
     public Option<NodaTime.Duration> Time { get; private init; }
     public Option<CameraView> PreviousCamera { get; private init; }
@@ -50,7 +50,7 @@ public sealed class FrameArchive : IRenderedFrame {
     public static IO<T> Open<T>(FilePath layers, Func<FrameArchive, IO<T>> read, Option<CameraView> camera = default, Option<RhinoDoc> document = default)
         => from metadata in FrameMetadata.Read(layers, camera)
            from view in IO.lift(metadata.Camera.ToFin(Fault.Of(RhinoReason.Missing, (layers, nameof(CameraView)))))
-           from guides in IO.lift(metadata.Guides.ToFin(Fault.Of(RhinoReason.Missing, (layers, nameof(GuideRole)))))
+           from guides in IO.lift(metadata.Guides.ToFin(Fault.Of(RhinoReason.Missing, (layers, nameof(RenderGuide)))))
            from window in IO.lift(metadata.Region.ToFin(Fault.Of(RhinoReason.Missing, (layers, nameof(RenderSession.DataWindow)))))
            from stamp in IO.lift(metadata.Stamp)
            from previous in IO.lift(metadata.PreviousCamera)
@@ -87,7 +87,7 @@ public sealed class FrameArchive : IRenderedFrame {
            from size in frame.Size
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            from held in frame.Channels
-           let guides = toSeq(GuideRole.Items).Filter(role => held.Holds(role.Channel)).Strict()
+           let guides = toSeq(RenderGuide.Items).Filter(role => held.Holds(role.Channel)).Strict()
            from owners in frame switch {
                FrameSource source => IO.pure(source.CapturedOwnerIds),
                FrameArchive archive => IO.pure(RenderOwnerId.Of(archive.Owners)),
@@ -98,10 +98,10 @@ public sealed class FrameArchive : IRenderedFrame {
            from saved in files.IterM(file =>
                from target in IO.lift(file.LongSide.Match(Some: side => Fitted(extent, side), None: () => extent))
                from picture in IO.lift(light.Reduced(target))
-               from layers in IO.lift(planes.Traverse(row => row.Plane.Reduced(target, averaged: row.Role == GuideRole.Normal || row.Role.IsColor)
-                   .Map(plane => new ExrLayer<PixelStream>(row.Role.Channel.Channel.ToString(), plane, ChannelNaming.Layout(row.Role)))).As())
+               from layers in IO.lift(planes.Traverse(row => row.Plane.Reduced(target, averaged: StackRun.Sampled(row.Role.Plane) == Sampling.Linear)
+                   .Map(plane => new ExrLayer<PixelStream>(row.Role.Channel.Channel.ToString(), plane, ChannelNaming.Layout(row.Role.Plane)))).As())
                from fields in IO.lift(Seq(
-                   Encoded(nameof(CameraView), Some(view.Camera with { Pixels = new Size(target.Width, target.Height) })), Encoded(nameof(GuideRole), Some(guides)),
+                   Encoded(nameof(CameraView), Some(view.Camera with { Pixels = new Size(target.Width, target.Height) })), Encoded(nameof(RenderGuide), Some(guides)),
                    Encoded(nameof(RenderSession.DataWindow), Some(Placed(view.Window.IfNone(new Rectangle(System.Drawing.Point.Empty, size)), extent, target))),
                    Encoded(nameof(FrameSource.CapturedOwnerIds), Some(owners.Strict())), Encoded(nameof(DocumentStamp), stamp),
                    Encoded(nameof(StackRun.PreviousCamera), view.PreviousCamera), Encoded(nameof(StackRun.Time), view.Time))

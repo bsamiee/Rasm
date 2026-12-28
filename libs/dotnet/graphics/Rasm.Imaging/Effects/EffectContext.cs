@@ -38,7 +38,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public HashMap<Guid, ushort> Owners { get; init; }
     public Option<Picture> Subject { get; init; }
     public Option<NodaTime.Duration> Time { get; init; }
-    public HashMap<GuideRole, Picture> Guides { get; init; }
+    public HashMap<PlaneRole, Picture> Guides { get; init; }
     public Option<(Picture Pass, ColorEncoding Encoding)> SourceColor { get; init; }
     public HashMap<string, PixelFrame> Images { get; init; }
     public HashMap<string, ColorTransform> Luts { get; init; }
@@ -72,14 +72,14 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     // --- [READS]
 
-    public Option<Picture> Guide(GuideRole role) => Guides.Find(role);
+    public Option<Picture> Guide(PlaneRole role) => Guides.Find(role);
 
-    internal Fin<Picture> Required(GuideRole role) => Guide(role).ToFin(Fault.Of(ImagingReason.Missing, role));
+    internal Fin<Picture> Required(PlaneRole role) => Guide(role).ToFin(Fault.Of(ImagingReason.Missing, role));
 
     internal Fin<Camera> View => Camera.ToFin(Fault.Of(ImagingReason.Missing, nameof(Camera)));
 
     internal Fin<(Camera Camera, Picture Positions)> Surface
-        => (View, Required(GuideRole.Depth)).Apply(static (Camera Camera, Picture Positions) (camera, depth) =>
+        => (View, Required(PlaneRole.Depth)).Apply(static (Camera Camera, Picture Positions) (camera, depth) =>
             (camera, new Picture.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity)))).As();
 
     public Fin<PixelFrame> Image(string path) => Images.Find(path).ToFin(Fault.Of(ImagingReason.Missing, path));

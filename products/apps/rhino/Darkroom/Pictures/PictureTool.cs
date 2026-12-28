@@ -37,20 +37,20 @@ internal closed record PictureKind {
 
 [SmartEnum]
 internal sealed partial class PartBy {
-    public static readonly PartBy Material = new("Part.Material", GuideRole.MaterialId, static source => source is CoverageSource.Materials);
-    public static readonly PartBy Object = new("Part.Object", GuideRole.ObjectId, static source => source is CoverageSource.Objects);
+    public static readonly PartBy Material = new("Part.Material", PlaneRole.MaterialId, static source => source is CoverageSource.Materials);
+    public static readonly PartBy Object = new("Part.Object", PlaneRole.ObjectId, static source => source is CoverageSource.Objects);
     public static readonly PartBy Light = new("Pill.Light", None, static source => source is CoverageSource.Light { Channel: var channel } && channel == EdgeChannel.Luma);
-    public static readonly PartBy Distance = new("Pill.Distance", GuideRole.Depth, static source => source is CoverageSource.Distance);
+    public static readonly PartBy Distance = new("Pill.Distance", PlaneRole.Depth, static source => source is CoverageSource.Distance);
     public static readonly PartBy Hue = new("Part.Hue", None, static source => source is CoverageSource.Color);
     public static readonly PartBy Gradient = new("Part.Gradient", None, static source => source is CoverageSource.Ramp);
 
     public string Caption { get; }
-    internal Option<GuideRole> Guide { get; }
+    internal Option<PlaneRole> Guide { get; }
 
     [UseDelegateFromConstructor]
     public partial bool Matches(CoverageSource source);
 
-    public bool Available(GradedFrame frame) => Guide.ForAll(role => role == GuideRole.Depth ? frame.DepthRange.IsSome : frame.CanIdentify(role));
+    public bool Available(GradedFrame frame) => Guide.ForAll(role => role == PlaneRole.Depth ? frame.DepthRange.IsSome : frame.CanIdentify(role));
 }
 
 [SmartEnum]

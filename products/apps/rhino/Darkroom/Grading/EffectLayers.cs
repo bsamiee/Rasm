@@ -7,7 +7,6 @@ using Rasm.Editing.Values;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Film;
-using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.Skia;
@@ -26,7 +25,7 @@ namespace Darkroom.Grading;
 internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : View.Component {
     private closed record Layer {
         internal sealed record Film(Effect Effect) : Layer;
-        internal sealed record Channel(GuideRole Guide) : Layer;
+        internal sealed record Channel(RenderGuide Guide) : Layer;
         internal sealed record Render : Layer;
 
         internal Key Identity => this switch {
@@ -44,7 +43,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
         string name = Room.LookHeading(culture);
         EffectChain stack = Room.Stack;
         Seq<Effect> effects = EffectRows.Visible(stack).Strict();
-        Seq<GuideRole> guides = Room.Picture.Frame.Map(frame => toSeq(GuideRole.Items)
+        Seq<RenderGuide> guides = Room.Picture.Frame.Map(frame => toSeq(RenderGuide.Items)
             .Filter(role => frame.Channels.Exists(channel => channel == role.Channel))).IfNone([]);
         Key key = new Key.Named(nameof(EffectLayers));
         Seq<Layer> layers = [.. effects.Map<Layer>(static effect => new Layer.Film(effect)), new Layer.Render(),
@@ -87,7 +86,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
             bool near = snapshot.Hovered.Exists(hover => hover.Within(id));
             return layer switch {
                 Layer.Film { Effect: var effect } => EffectProof(effect),
-                Layer.Channel { Guide: var guide } => Plate(layer, EffectRows.GuideName(guide, culture), None, Room.Picture.Frame.Map<ItemPicture>(frame =>
+                Layer.Channel { Guide: var guide } => Plate(layer, EffectRows.GuideName(guide.Plane, culture), None, Room.Picture.Frame.Map<ItemPicture>(frame =>
                     new ItemPicture.Live((frame, Room.Picture.Revision, guide), size => RenderPicture.Channel(frame, guide.Channel, size))),
                     visible, enabled: true, near, channelHeld == Some((RenderChannel)guide.Channel), Some(InspectChannel(guide.Channel))) with {
                     Section = Wording.Write(culture, "Layers.CapturedChannels"),

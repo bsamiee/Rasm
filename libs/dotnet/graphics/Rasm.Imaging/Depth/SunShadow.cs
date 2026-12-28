@@ -44,7 +44,7 @@ public sealed record SunShadow([property: Range(0f, 1f)] float Strength = 0.65f)
 
     bool IEffect<SunShadow>.Idle => Strength is 0f;
 
-    public EffectNeeds Needs => new EffectNeeds { Guides = [GuideRole.Depth], OptionalGuides = [GuideRole.Normal] } + Clock.Reseeding;
+    public EffectNeeds Needs => new EffectNeeds { Guides = [PlaneRole.Depth], OptionalGuides = [PlaneRole.Normal] } + Clock.Reseeding;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => (Direction || context.Lights.Bind(static lights => lights.Sun.Map(static sun => sun.AsVector3())))
@@ -58,5 +58,5 @@ public sealed record SunShadow([property: Range(0f, 1f)] float Strength = 0.65f)
                && Softness is { Near: >= 0f and <= 1f, Far: >= 0f and <= 1f } && Fade is >= 0f and <= 1f && Grazing is >= 0f and <= 1f
                && Strength is >= 0f and <= 1f && Steps is >= 1 and <= 128 && Samples is >= 1 and <= 16, ImagingReason.Range, this)
            from surface in context.Surface
-           select context.Replacement(new Shading.Shadow(surface.Camera, surface.Positions, context.Guide(GuideRole.Normal), input, direction, this, Clock.At(context).Period));
+           select context.Replacement(new Shading.Shadow(surface.Camera, surface.Positions, context.Guide(PlaneRole.Normal), input, direction, this, Clock.At(context).Period));
 }

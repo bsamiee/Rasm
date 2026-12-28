@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Numerics;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
-using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Render.Frames;
 using Rhino.Render;
 
@@ -16,7 +15,7 @@ internal sealed partial class LayerReader {
         Layers("rgba", "z", "Pworld", Matrix4x4.Create(Vector4.UnitX, -Vector4.UnitZ, Vector4.UnitY, Vector4.UnitW), Matrix4x4.CreateScale(1f, 1f, -1f));
 
     public static readonly LayerReader Blender = new("blender",
-        Layers("Combined", nameof(GuideRole.Depth), "Position", Matrix4x4.Identity, Matrix4x4.Identity), view: false);
+        Layers("Combined", nameof(RenderGuide.Depth), "Position", Matrix4x4.Identity, Matrix4x4.Identity), view: false);
     public static readonly LayerReader NukeWorld = new("nuke-world", s_nuke, view: false);
     public static readonly LayerReader NukeView = new("nuke-view", s_nuke, view: true);
 
@@ -24,8 +23,8 @@ internal sealed partial class LayerReader {
     public bool View { get; }
 
     private static ChannelNaming Layers(string beauty, string depth, string position, Matrix4x4 fromZUp, Matrix4x4 viewAxes)
-        => new(beauty, role => role.Map(depth: depth, normal: nameof(GuideRole.Normal), albedo: "DiffCol", objectId: "IndexOB", materialId: "IndexMA"),
-            position, nameof(FramePlaneKind.InverseDepth), fromZUp, viewAxes) { MatteLayer = static role => role.Channel.Channel.ToString() };
+        => new(beauty, role => RenderGuide.For(role).Map(guide => guide.Map(depth: depth, normal: nameof(RenderGuide.Normal), albedo: "DiffCol", objectId: "IndexOB", materialId: "IndexMA")).IfNone(role.ToString),
+            position, nameof(FramePlaneKind.InverseDepth), fromZUp, viewAxes) { MatteLayer = static role => RenderGuide.For(role).Map(static guide => guide.Channel.Channel.ToString()).IfNone(role.ToString) };
 }
 
 [SmartEnum<string>]

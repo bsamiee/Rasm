@@ -279,7 +279,7 @@ public sealed record ParticleField(
 
     private static double MeanDiameter(Speed rainfall) => double.Pow(rainfall.MillimetersPerHour.ToDouble(), 0.21d) / 4.1d;
 
-    public EffectNeeds Needs => Visible ? Elements.Needs + (Clock.Needs with { Guides = Nearest.IsSome ? [GuideRole.Depth] : [] }) : EffectNeeds.None;
+    public EffectNeeds Needs => Visible ? Elements.Needs + (Clock.Needs with { Guides = Nearest.IsSome ? [PlaneRole.Depth] : [] }) : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => !Visible ? Option<EffectResult>.None :
@@ -304,7 +304,7 @@ public sealed record ParticleField(
                     })
                 let sway = Turbulence.Share + Gusts * velocity.Length() * (float)Shutter.TotalSeconds
                 from eddies in Fault.Unless(sway is >= 0f and < float.PositiveInfinity && (sway is 0f || Eddy > 0f), ImagingReason.Range, (sway, Eddy))
-                from occlusion in Nearest.Traverse(near => context.Required(GuideRole.Depth).Map(depth => (Depth: depth, Nearest: (float)near.Meters))).As()
+                from occlusion in Nearest.Traverse(near => context.Required(PlaneRole.Depth).Map(depth => (Depth: depth, Nearest: (float)near.Meters))).As()
                 from inks in (context.Ramp(Colors), context.Ramp(Coating)).Apply(static (colors, coating) => (Colors: colors, Coating: coating)).As()
                 let rain = Rainfall.Map(rate => {
                     double mean = MeanDiameter(rate);

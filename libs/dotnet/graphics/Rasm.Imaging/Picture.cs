@@ -23,8 +23,8 @@ public closed class Picture {
 
     public sealed class Retained(Picture input) : InputPass(input);
 
-    public sealed class Guide(GuideRole role) : Picture {
-        public GuideRole Role { get; } = role;
+    public sealed class Guide(PlaneRole role) : Picture {
+        public PlaneRole Role { get; } = role;
     }
 
     public sealed class Image(ImageSource source) : Picture {

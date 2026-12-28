@@ -196,7 +196,7 @@ public sealed class LightTests {
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) {
             Camera = Some(camera),
             Subject = Some(density),
-            Guides = HashMap((GuideRole.Depth, depth)),
+            Guides = HashMap((PlaneRole.Depth, depth)),
         };
         Fog.Depth fog = new() {
             Start = UnitsNet.Length.FromMeters(2),

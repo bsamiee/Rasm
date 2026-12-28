@@ -159,7 +159,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         (RhinoDoc doc, _) = await studio.PhotographAsync(shot);
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         OutputTarget.Exr full = new(OutputDepth.Float32) { Reader = Some(LayerReader.Blender) };
-        OutputTarget.Exr flat = full with { Omitted = [new LayerKey.Channel(GuideRole.Depth.Channel)] };
+        OutputTarget.Exr flat = full with { Omitted = [new LayerKey.Channel(RenderGuide.Depth.Channel)] };
         OutputCapture capture = new([full, flat], new OutputFolder.Absolute(FolderPath.From(folder.FullName).ThrowIfFail()),
             new Stem.Literal(NamePart.Create("Atrium")), Overwrite: false);
 
@@ -170,10 +170,10 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         Seq<string> reduced = await RhinoHost.RunAsync(ImageFile.Layers(files[1].To()));
 
         Assert.NotEmpty(reduced);
-        Assert.Single(all, static name => string.Equals(name, nameof(GuideRole.Depth), StringComparison.Ordinal));
-        Assert.Equal(all.Where(static name => !string.Equals(name, nameof(GuideRole.Depth), StringComparison.Ordinal)).Order(StringComparer.Ordinal),
+        Assert.Single(all, static name => string.Equals(name, nameof(RenderGuide.Depth), StringComparison.Ordinal));
+        Assert.Equal(all.Where(static name => !string.Equals(name, nameof(RenderGuide.Depth), StringComparison.Ordinal)).Order(StringComparer.Ordinal),
             reduced.Order(StringComparer.Ordinal), StringComparer.Ordinal);
-        PixelFrame depth = await RhinoHost.RunAsync(ImageFile.Read(files[0].To(), Some(nameof(GuideRole.Depth))));
+        PixelFrame depth = await RhinoHost.RunAsync(ImageFile.Read(files[0].To(), Some(nameof(RenderGuide.Depth))));
         Assert.Contains(Enumerable.Range(0, depth.Size.Width * depth.Size.Height), i => depth.Block[i * 4] is > 0f and < float.PositiveInfinity);
     }
 

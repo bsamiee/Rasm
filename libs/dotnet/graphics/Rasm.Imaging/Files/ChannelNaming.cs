@@ -8,16 +8,19 @@ namespace Rasm.Imaging.Files;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed class ChannelNaming(string beautyLayer, Func<GuideRole, string> guideName, string positionLayer, string inverseDepthLayer, Matrix4x4 fromZUp, Matrix4x4 viewAxes) {
-    public Func<GuideRole, string> MatteLayer { get; init; } = static role => role.ToString();
+public sealed class ChannelNaming(string beautyLayer, Func<PlaneRole, string> guideName, string positionLayer, string inverseDepthLayer, Matrix4x4 fromZUp, Matrix4x4 viewAxes) {
+    public Func<PlaneRole, string> MatteLayer { get; init; } = static role => role.ToString();
 
     public ExrLayer<TPixels> Beauty<TPixels>(TPixels beauty, bool alpha) where TPixels : notnull => new(beautyLayer, beauty, alpha ? ExrChannels.Rgba : ExrChannels.Rgb);
 
-    public static ExrChannels Layout(GuideRole role)
-        => role.Map(depth: ExrChannels.Z, normal: ExrChannels.Xyz, albedo: ExrChannels.Rgb, objectId: ExrChannels.V, materialId: ExrChannels.V);
+    public static ExrChannels Layout(PlaneRole role)
+        => role.IsColor ? ExrChannels.Rgb
+            : role == PlaneRole.Depth || role == PlaneRole.InverseDepth ? ExrChannels.Z
+            : role == PlaneRole.Normal || role == PlaneRole.Position ? ExrChannels.Xyz
+            : ExrChannels.V;
 
-    public ExrLayer<Picture> Guide(GuideRole role, Picture plane, Option<Camera> view = default)
-        => new(guideName(role), role == GuideRole.Normal
+    public ExrLayer<Picture> Guide(PlaneRole role, Picture plane, Option<Camera> view = default)
+        => new(guideName(role), role == PlaneRole.Normal
             ? new Picture.Point(plane, new ColorTransform.Affine(view.Map(camera => Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(camera.Orientation)) * viewAxes).IfNone(fromZUp)))
             : plane, Layout(role));
 
@@ -27,7 +30,7 @@ public sealed class ChannelNaming(string beautyLayer, Func<GuideRole, string> gu
     public ExrLayer<Picture> InverseDepth(Picture distance)
         => new(inverseDepthLayer, new Picture.Positional(distance, new PositionalOperation.Reciprocal()), ExrChannels.Z);
 
-    public Fin<Seq<ExrLayer<Picture>>> Mattes(GuideRole role, Picture plane, Seq<(ushort Id, Option<string> Name, Vector3 Color)> identities) {
+    public Fin<Seq<ExrLayer<Picture>>> Mattes(PlaneRole role, Picture plane, Seq<(ushort Id, Option<string> Name, Vector3 Color)> identities) {
         return identities.IsEmpty ? Seq<ExrLayer<Picture>>() : Named(MatteLayer(role));
 
         Fin<Seq<ExrLayer<Picture>>> Named(string layer)

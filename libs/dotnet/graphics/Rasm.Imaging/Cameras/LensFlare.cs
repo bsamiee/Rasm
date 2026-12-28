@@ -36,7 +36,7 @@ public closed record FlareSource {
             Light { Id: var id } => new() { Guides = Occluders, Lights = [id] },
         };
 
-    private Seq<GuideRole> Occluders => Occlusion ? [GuideRole.Depth] : [];
+    private Seq<PlaneRole> Occluders => Occlusion ? [PlaneRole.Depth] : [];
 
     public Fin<Option<(LightAnchor Anchor, Option<Picture> Depth)>> Located(EffectContext context)
         => this switch {
@@ -47,7 +47,7 @@ public closed record FlareSource {
 
     private Fin<(LightAnchor Anchor, Option<Picture> Depth)> Projected(Vector4 target, EffectContext context)
         => from anchor in context.View.Map(LightAnchor (camera) => new LightAnchor.Projected(camera, target))
-           from depth in Occlusion ? context.Required(GuideRole.Depth).Map(static plane => Some(plane)) : Option<Picture>.None
+           from depth in Occlusion ? context.Required(PlaneRole.Depth).Map(static plane => Some(plane)) : Option<Picture>.None
            select (anchor, depth);
 }
 
