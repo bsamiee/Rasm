@@ -40,11 +40,11 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_metal_finish::lost(const Surface_state held) const -> Surface_loss {
-    const auto cut = [&] {
+    const auto cut = [&]() -> Surface_loss {
         const Worked_relief met = Worked_relief::found(held);
-        const Dual<2> left = tool.over(Tool_contact(met).grained(held), tool.path(held, held.stock, seed), held.stock).relief.height;
-        const Dual<2> gone = max(met.height - left, 0.0F);
-        return Dual<2>(gone.value, gone.slope, gone.curvature, metal::fdim(left.variance, met.height.variance));
+        const Worked_face made = tool.over(Tool_contact(met).grained(held), tool.path(held, held.stock, seed), held.stock);
+        const Dual<2> gone = max(met.height - made.relief.height, 0.0F);
+        return {Dual<2>(gone.value, gone.slope, gone.curvature, metal::fdim(made.relief.height.variance, met.height.variance)), made.area};
     };
     return tool.share > 0.0F ? cut() : Dual<2>();
 }

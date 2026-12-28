@@ -363,7 +363,7 @@ inline auto material_mail::rows(const Dual<2> down) const -> Dual<2> {
             const float run = metal::clamp(u.value, -straight, straight);
             const Dual<2> reached = metal::abs(u.value) < straight ? Dual<2>() : u - run;
             const Dual<2> passed = metal::abs(u.value) < straight ? u : Dual<2>(run);
-            const Dual<2> offset = length(reached, down) - own.radius;
+            const Dual<2> offset = ::length(reached, down) - own.radius;
             const float whole = own.around();
             const Dual<2> round = turn(reached, down) * (math_tau * own.radius) + (straight - passed) * side - pose.seat * whole;
             const Dual<2> beside = (round - whole * metal::rint(safe_div(round.value, whole))) * pose.hand;
@@ -373,7 +373,7 @@ inline auto material_mail::rows(const Dual<2> down) const -> Dual<2> {
             const auto lapped = [&] {
                 const float blunt = metal::min(0.9F * join.broad(own.wire.width), half_lap);
                 const Dual<2> beyond = max(beside - (half_lap - blunt), 0.0F);
-                const Dual<2> tongue = mix(length(beyond, offset), beyond + abs(offset), Dual<2>(join.point)) - blunt;
+                const Dual<2> tongue = mix(::length(beyond, offset), beyond + abs(offset), Dual<2>(join.point)) - blunt;
                 return shape_coverage(tongue) * smoothstep(-half_lap, -0.4F * half_lap, beside) * (join.step * own.wire.thickness);
             };
             const auto cut = [&] {
@@ -382,7 +382,7 @@ inline auto material_mail::rows(const Dual<2> down) const -> Dual<2> {
                 return outline_coverage(beside + offset * slanted, join.gap) * (-deep * own.wire.thickness);
             };
             const Dual<2> ended = (half_lap * join.step > 0.0F ? lapped() : Dual<2>()) + (join.gap > 0.0F ? cut() : Dual<2>());
-            const Dual<2> from = join.rivet > 0.0F ? length(beside - join.widest(own.wire.width), offset) : Dual<2>(INFINITY);
+            const Dual<2> from = join.rivet > 0.0F ? ::length(beside - join.widest(own.wire.width), offset) : Dual<2>(INFINITY);
             const Dual<2> worked = join.rivet > 0.0F ? ended + join.head(from, join.rivet).height : ended;
             constexpr float shallowest = 0.35F;
             const Dual<2> height = pose.center.z + rise + worked * (hit.facing * hit.facing / metal::max(hit.normal.z, shallowest));
