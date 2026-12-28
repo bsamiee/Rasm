@@ -79,7 +79,6 @@ typedef struct ROLE(wear, 0.1F) material_condensation {
 #ifdef __METAL_VERSION__
 
 #include "fronts.h"
-#include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"
@@ -94,21 +93,15 @@ typedef struct ROLE(wear, 0.1F) material_condensation {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto clouded(const material_constituent body, const float depth) -> float {
-    const float3 absorption = 2.0F * float3(body.absorption);
-    const float3 scattering = shading::two_stream_scattering * (1.0F - body.asymmetry) * float3(body.scattering);
-    const float3 seen = safe_div(kubelka_munk_reflectance(absorption * depth, scattering * depth, float3(0.0F)), kubelka_munk_reflectance(absorption, scattering));
-    return metal::dot(seen, float3(1.0F / 3.0F));
+static inline auto clouded(const material_constituent solved, const float depth) -> float {
+    return metal::dot(safe_div(solved.matter().sheet(depth).reflected, float3(solved.color)), float3(1.0F / 3.0F));
 }
 
 static inline auto submerged(const metal_surface_properties bed, const material_constituent liquid, const float roughness, const float depth) -> metal_surface_properties {
     const material_constituent body = liquid.solved();
-    const float3 absorption = 2.0F * float3(body.absorption);
-    const float3 scattering = shading::two_stream_scattering * (1.0F - body.asymmetry) * float3(body.scattering);
-    const float3 deep = kubelka_munk_reflectance(absorption, scattering);
     const float index = refractive_index(body.ior, body.dispersion)({float4(photopic_wavelength), 0.0F}).x;
     const auto beheld = [&](const metal_surface_properties below, const float3 passed) { return overlaid(below, passed, index, roughness, depth); };
-    return phase_mixed(beheld(bed, metal::exp(-absorption * depth)), beheld(dielectric_surface(deep, 1.0F), float3(1.0F)), clouded(body, depth));
+    return phase_mixed(beheld(bed, body.transmitted(2.0F * depth).rgb), beheld(dielectric_surface(float3(body.color), 1.0F), float3(1.0F)), clouded(body, depth));
 }
 
 inline auto material_foam::operator()(const Surface_state wet, const Dual<2> depth) const -> Surface_state {
