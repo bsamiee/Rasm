@@ -199,8 +199,8 @@ def enumeration: ([described, (if .flags then "Flags" else null end)] | attribut
 
 # --- [FILLING]
 
-def supplied_type: if .type | test("^(packed|simd)_") then "System.Numerics.Vector\(.lanes)"
-    elif .type | IN("metal_packed_float3x2", "metal_packed_float4x4") then "System.Numerics.Matrix\(.type | ltrimstr("metal_packed_float"))" elif .scalar != null and .kind != "choice" then ({float32: "float", float16: "System.Half"} + integers)[.scalar] else $types[.enumeration // ""] // .type end;
+def supplied_type: if .type | test("^(packed|simd)_[a-z]+[234]$") then "System.Numerics.Vector\(.lanes)"
+    elif .type | IN("metal_packed_float3x2", "metal_packed_float4x4") then "System.Numerics.Matrix\(.type[-3:])" elif .scalar != null and .kind != "choice" then ({float32: "float", float16: "System.Half"} + integers)[.scalar] else $types[.enumeration // ""] // .type end;
 
 def argued: if . == "source" then "given_source" else . end;
 
