@@ -118,7 +118,7 @@ class StripEffects(EffectSequence[bpy.types.Strip], frozen=True, dict=True):
     def _operated(self, operator: OperatorFunction, name: str, /, *, index: int | None = None) -> Outcome[object]:
         """Runs an operator on a modifier, which Blender looks for on the active strip of the sequencer's scene."""
         editor = present(self.scene, "sequence_editor", self.scene.sequence_editor)
-        with ExitStack() as scope, bpy.context.temp_override(scene=self.scene, sequencer_scene=self.scene):
+        with bpy.context.temp_override(scene=self.scene, sequencer_scene=self.scene), ExitStack() as scope:
             return editor.bind(lambda held: write(held, {"active_strip": self.holder}, scope=scope)).bind(lambda _: call_operator(operator, {"modifier": name, "index": index}))
 
 
