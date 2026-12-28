@@ -1,4 +1,3 @@
-using Arches.Placement;
 using Arches.Viewport;
 using Arches.Viewport.Controls;
 using Arches.Viewport.Drawing;
@@ -26,7 +25,7 @@ using Rhino.Commands;
 using Rhino.DocObjects;
 using Rhino.Input.Custom;
 
-namespace Arches.Commands;
+namespace Arches.Placement;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

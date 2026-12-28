@@ -30,7 +30,7 @@ using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Input.Custom;
 
-namespace Arches.Commands;
+namespace Arches;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
