@@ -3,7 +3,6 @@ using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.UI;
@@ -212,7 +211,7 @@ internal sealed record ViewportComparison(Guid Owner, Guid Target, Guid Viewport
 
     internal static IO<Unit> Watch(RhinoDoc doc, StateSource<WorkspaceView> view)
         => (DisplayModes.Changed.Choose(static mode => Some((Viewport: Option<Guid>.None, Mode: mode)))
-            + ApplicationEvents.DisplayModeSettingsChanged.Choose(static mode => Some((Viewport: Option<Guid>.None, Mode: mode)))
+            + ViewEvent.Events.Of<ViewEvent.DisplayModeWritten>().Choose(static change => Some((Viewport: Option<Guid>.None, change.Mode)))
             + Viewports.ModeSwitched.In(doc).Choose(static change => Optional(change.Viewport)
                 .Map(viewport => (Viewport: Some(viewport.Id), Mode: change.ChangedDisplayModeId))))
             .PerTurn().Within(changes => view.Read.Bind(views => views.Head.Bind(static state => state.ViewportComparison)

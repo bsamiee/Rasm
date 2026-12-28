@@ -94,7 +94,7 @@ public sealed record ModeRule(Guid Mode, Func<RhinoObject, bool> Applies) {
         => (DocumentEvents.ObjectAdded + DocumentEvents.ObjectUndeleted)
                 .Choose(static args => Optional(args.TheObject).Bind(found => Conversions.Serial(found.Document)
                     .Map(serial => (Document: serial, Object: Some(found.Id)))))
-            + DocumentEvents.ObjectReplaced.Choose(static args => Some((Document: args.DocumentSerialNumber, Object: Some(args.Added.Id))))
+            + DocumentEvents.ObjectReplaced.Choose(static args => Some((Document: args.DocumentSerial, Object: Some(args.Added.Id))))
             + DocumentEvents.AttributesChanged
                 .Choose(static args => Optional(args.Document)
                     .Filter(static doc => doc is { UndoActive: false, RedoActive: false })
