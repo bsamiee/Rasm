@@ -60,6 +60,7 @@ struct Points {
     std::vector<material_sampled_object> objects{};
     float spacing{};
     std::uint64_t contents{};
+    id<MTLTexture> _Nullable depths{};
 
     auto extent() const -> MTLSize { return MTLSizeMake(textures.front().width, textures.front().height, 1U); }
 
@@ -67,7 +68,7 @@ struct Points {
         return std::ranges::equal(std::as_bytes(std::span{objects}), std::as_bytes(std::span{other.objects})) && std::is_eq(spacing <=> other.spacing) && contents == other.contents;
     }
 
-    auto operator==(const Points& other) const -> bool { return textures == other.textures && alike(other); }
+    auto operator==(const Points& other) const -> bool { return textures == other.textures && depths == other.depths && alike(other); }
 };
 
 struct Request {
@@ -114,7 +115,7 @@ struct Found_values {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto points_of(const material_points& stated, Host_object owner) -> Points {
+auto points_of(const material_points& stated, Host_object owner, id<MTLTexture> _Nullable depths = nil) -> Points {
     auto objects = data::outcomes::borrowed(stated.objects, stated.object_count) | std::ranges::to<std::vector>();
     const bool named = !objects.empty() && stated.slots != nullptr;
     objects.resize(named ? objects.size() : 1U, material_sampled_object{.slot = 0U, .object = owner.object, .instance = owner.instance, .face = owner.face});
@@ -123,7 +124,8 @@ auto points_of(const material_points& stated, Host_object owner) -> Points {
         .textures = {borrowed(stated.places), borrowed(stated.steps), named ? borrowed(stated.slots) : nil},
         .objects = std::move(objects),
         .spacing = stated.spacing > 0.0F ? stated.spacing : 1.0F,
-        .contents = stated.contents
+        .contents = stated.contents,
+        .depths = depths
     };
 }
 
@@ -161,9 +163,9 @@ auto validate_sampling(const Program& program, const material_domain& domain, co
     over.width = std::min(domain.width, shown);
     over.height = std::min(domain.height, shown);
     const auto closes = [](shading_texture_wrap wrap) static { return wrap == shading_texture_wrap_clamp || wrap == shading_texture_wrap_periodic; };
-    return validate_program(program, over).and_then([&] { return validate_domain(library, over, around); }).and_then([&] {
+    return validate_program(program, over).and_then([&] { return validate_domain(library, over, around, true); }).and_then([&] {
         return scheduling::valid(
-            {{.holds = domain.positions == nullptr && domain.charts == nullptr && domain.slots == nullptr, .reason = "each call of a sampler states its points, so the domain is a plane"},
+            {{.holds = domain.positions == nullptr && domain.charts == nullptr && domain.slots == nullptr, .reason = "each call of a sampler supplies its points and slots"},
                 {.holds = closes(domain.across) && closes(domain.down), .reason = "the domain of a sampler repeats or ends at its edges"},
                 {.holds = Page_levels{domain}.closes(), .reason = "the domain of a sampler is longer than its relief can be prepared at this pitch"},
                 {.holds = around.passes.outline == nullptr, .reason = "a sampler takes no outline"}});
@@ -177,7 +179,9 @@ auto validate_sampling(const Program& program, const material_domain& domain, co
 class Sampler : public Formation {
 public:
     Sampler(const Sampled_surface& surface, double bytes, scheduling_pace paced)
-        : Formation{std::make_shared<Recorder>(surface.program->library->queue, paced), surface.program, {.bounds = surface.domain, .owner = surface.owner}, surface.environment},
+        : Formation{
+              std::make_shared<Recorder>(surface.program->library->queue, paced), surface.program, {.bounds = surface.domain, .owner = surface.owner, .spatial = surface.spatial}, surface.environment
+          },
           relief_{*recorder, surface.domain},
           budget_{bytes} {
         stages.parts = closing_parts;
@@ -258,6 +262,7 @@ private:
         recorder->clear();
         request_ = {};
         seen_.stated.textures = {};
+        seen_.stated.depths = nil;
     }
 
     Relief_pages relief_;
@@ -322,7 +327,7 @@ auto Sampler::describe() -> void {
         const auto exposure = surveys.sites[node + 1U].input;
         const bool looks = exposure && surveys.crosses(surveys.held[*exposure]);
         const auto definition = library().catalog->record(nodes[node].stage);
-        const bool follows = definition && holds_guide(*definition);
+        const bool follows = !domain.spatial && definition && holds_guide(*definition);
         shown_.append_range(std::array{looks ? std::optional{prepared(node, pitch_of(*exposure))} : std::nullopt, follows ? std::optional{guided(node)} : std::nullopt} | std::views::join);
     });
     std::ranges::for_each(std::views::enumerate(surveys.held), [&](const auto& entry) {
@@ -630,7 +635,7 @@ auto Sampler::surround(std::uint32_t entry) -> void {
 }
 
 auto Sampler::laid(id<MTLBuffer> listed, const Batch& batch, std::optional<std::size_t> raised) -> Tile {
-    const auto& [textures, objects, spacing, contents] = seen_.stated;
+    const auto& [textures, objects, spacing, contents, depths] = seen_.stated;
     const material_sampling_batch settings{.first = batch.run.first, .count = batch.run.count, .objects = static_cast<std::uint32_t>(objects.size()), .spacing = spacing};
     Point_list points{.arguments = relief_.arguments(raised ? 0.0F : relief_.levels.table.bias), .closing = batch.run.closing};
     points.arguments.push_back({.slot = material_points_buffer, .value = Range{.buffer = stages.scratch_buffer("points", sizeof(material_point) * stages.tile_texels())}});
@@ -639,6 +644,7 @@ auto Sampler::laid(id<MTLBuffer> listed, const Batch& batch, std::optional<std::
         raised ? std::vector<id<MTLTexture> _Nullable>{} : std::vector<id<MTLTexture> _Nullable>(std::from_range, textures),
         {{1U, listed}, {3U, objects_}},
         domain.region(batch.tile, stages.side));
+    listing.textures.insert(listing.textures.end(), raised ? 0U : 1U, depths);
     listing.arguments.push_back({.slot = 0U, .value = bytes(settings)});
     listing.arguments.append_range(points.arguments);
     recorder->enqueue(listing);
@@ -721,8 +727,9 @@ auto edit_sampler(material_sampler& sampler, const Sampled_surface& surface, boo
     return sampler.edit(surface.program, surface.owner, surrounded ? std::optional{surface.environment} : std::nullopt);
 }
 
-auto form_rows(material_sampler& sampler, const material_points& points, id<MTLTexture> rows, std::uint64_t row_mask, Progress progress) -> std::expected<void, Failure> {
-    return sampler.write(points, {}, {.points = points_of(points, sampler.domain.owner), .output = {.rows = rows, .row_mask = row_mask}}, progress).transform([](const auto&) static {});
+auto form_rows(material_sampler& sampler, const material_points& points, id<MTLTexture> _Nullable depths, id<MTLTexture> rows, std::uint64_t row_mask, Progress progress)
+    -> std::expected<void, Failure> {
+    return sampler.write(points, {}, {.points = points_of(points, sampler.domain.owner, depths), .output = {.rows = rows, .row_mask = row_mask}}, progress).transform([](const auto&) static {});
 }
 
 // --- [INTERFACE]
@@ -826,7 +833,9 @@ extern "C" auto material_program_sample(
                 });
             });
         };
-        const auto opened = [&] { return open_sampler({.program = program->state, .domain = domain, .environment = Environment{material_environment{}}}, 0U, scheduling_pace_shared); };
+        const auto opened = [&] {
+            return open_sampler({.program = program->state, .domain = domain, .environment = Environment{material_environment{}}, .spatial = true}, 0U, scheduling_pace_shared);
+        };
         return count == 0U                                        ? std::expected<void, Failure>{}
                : !(footprint > 0.0F) || !std::isfinite(footprint) ? failure(Cause::invalid, "a sample states the finite width it covers in meters")
                                                                   : storing.outcome.and_then([&] { return validate_sampling(*program->state, domain, {}); }).and_then(opened).and_then(sampled);

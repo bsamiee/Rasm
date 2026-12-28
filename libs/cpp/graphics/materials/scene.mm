@@ -130,7 +130,7 @@ constexpr auto least_cut = 8UZ;
 constexpr auto plane_count = offsetof(material_picture, follows) / sizeof(void*);
 constexpr auto first_guide = offsetof(material_picture, normals) / sizeof(void*);
 constexpr auto depth_plane = offsetof(material_picture, depths) / sizeof(void*);
-constexpr auto seen_planes = 3UZ;
+constexpr auto seen_planes = 4UZ;
 constexpr auto traced_side = 8UZ;
 constexpr auto rays_at_surface = 3U;
 constexpr auto most_samples = 65536U;
@@ -225,7 +225,7 @@ struct Surface_rows {
     packed_float2 heights{};
     float margin{};
 
-    auto forms() const -> bool { return source && rows != nil; }
+    auto forms() const -> bool { return source && (source->spatial || rows != nil); }
 
     auto is_raised() const -> bool { return ranges != nil; }
 
@@ -617,7 +617,8 @@ auto surface_key(const material_shape& shape, const material_surface& surface, s
             return held.outline || held.normals() != nil || held.supplied(material_property_height) != nil;
         };
         const auto around = environment.transform([&](const material_environment& stated) { return surrounded(shape, stated, slot); }).value_or(0U);
-        const auto domain = digest_of(extent, surface.corner, surface.texels, repeats(shape, extent), environment.transform(raises).value_or(false) ? around : 0U).value();
+        const auto domain =
+            digest_of(extent, surface.corner, surface.texels, shape.form != material_form_plane, repeats(shape, extent), environment.transform(raises).value_or(false) ? around : 0U).value();
         const auto instance = data::outcomes::borrowed(surface.instance).transform(particular).value_or(0U);
         return Surface_key{.whole = digest_of(surface.program->state.get(), domain, around, instance).value(), .domain = domain, .around = around};
     };
@@ -761,9 +762,14 @@ auto form_surface(const Library& library,
             return delivered(library.queue->memory(), *bake, domain, progress).and_then(finished).transform([&](Surface_rows rows) {
                 rows.program = program.state;
                 rows.inputs = bake->inputs();
-                rows.source = bake->environment.outline
-                                  ? std::nullopt
-                                  : std::optional{Sampled_surface{.program = bake->stages.program, .owner = bake->domain.owner, .domain = finest_of(domain), .environment = bake->environment}};
+                rows.source = bake->environment.outline ? std::nullopt
+                                                        : std::optional{Sampled_surface{
+                                                              .program = bake->stages.program,
+                                                              .owner = bake->domain.owner,
+                                                              .domain = finest_of(domain),
+                                                              .environment = bake->environment,
+                                                              .spatial = shape.form != material_form_plane && bake->stages.evaluations.guided()
+                                                          }};
                 std::ranges::for_each(data::outcomes::borrowed(surface.instance), [&](const material_instance& instance) {
                     rows.inputs.append_range(data::outcomes::borrowed(instance.textures, instance.texture_count) | std::views::filter([](const void* image) static {
                         return image != nullptr;
@@ -2073,7 +2079,8 @@ auto sampler_for(material_scene& scene, std::span<const std::shared_ptr<const Su
     auto& held = scene.samplers;
     const auto known = std::ranges::find(held, surface, &Held_sampler::surface);
     const auto fits = [&](const Held_sampler& row) {
-        return !std::ranges::contains(standing, row.surface) && row.surface->key.domain == surface->key.domain && std::is_eq(row.surface->extent.x <=> surface->extent.x);
+        return !std::ranges::contains(standing, row.surface) && row.surface->key.domain == surface->key.domain && row.surface->source->spatial == surface->source->spatial
+               && std::is_eq(row.surface->extent.x <=> surface->extent.x);
     };
     const auto own = std::ranges::find_if(held, [&](const Held_sampler& row) { return fits(row) && row.surface->source->owner == surface->source->owner; });
     const auto idle = own != held.end() ? own : std::ranges::find_if(held, fits);
@@ -2096,29 +2103,32 @@ auto form_picture(material_scene& scene, const Drawing& drawing, const material_
     const auto& shapes = *drawing.shapes;
     const auto standing = surfaces_of(shapes);
     const auto distinct = standing | std::views::filter(&Surface_rows::forms) | std::ranges::to<std::set>();
-    const auto mask = std::ranges::fold_left(distinct | std::views::transform([](const auto& surface) static { return surface->row_mask; }), std::uint64_t{}, std::bit_or{});
-    auto digest = digest_of(shot.view, drawing.size);
+    const bool spatial = std::ranges::any_of(distinct, [](const auto& surface) static { return surface->source->spatial; });
+    const auto mask = spatial ? wanted_rows : std::ranges::fold_left(distinct | std::views::transform([](const auto& surface) static { return surface->row_mask; }), std::uint64_t{}, std::bit_or{});
+    auto digest = digest_of(shot.view, drawing.size, spatial);
     std::ranges::for_each(shapes.placed, [&](const Placed_shape& shape) {
         digest.add(digest_of(shape.key.shape, shape.instance.frame).value());
-        std::ranges::for_each(shape.surfaces | std::views::filter(&Surface_rows::is_raised), [&](const auto& surface) { digest.add(surface->key.whole); });
+        std::ranges::for_each(
+            shape.surfaces, [&](const auto& surface) { digest.add(surface->forms()).add(surface->source && surface->source->spatial).add(surface->is_raised() ? surface->key.whole : 0U); });
     });
     const auto contents = digest.value() | 1U;
     Storing storing{.memory = scene.library->queue->memory()};
     const auto image = [&](MTLPixelFormat format, std::size_t slices = 0U) { return storing.image({.format = format, .extent = drawing.size, .slices = slices}); };
     const auto formed = [&] {
         const id<MTLTexture> places = image(MTLPixelFormatRGBA32Float);
-        const id<MTLTexture> steps = image(MTLPixelFormatRGBA16Float);
+        const id<MTLTexture> steps = image(spatial ? MTLPixelFormatRGBA32Float : MTLPixelFormatRGBA16Float);
+        const id<MTLTexture> _Nullable depths = spatial ? image(MTLPixelFormatRGBA32Float) : nil;
         const id<MTLTexture> parts = image(MTLPixelFormatR32Uint);
         const id<MTLTexture> rows = image(MTLPixelFormatRGBA32Float, static_cast<std::size_t>(std::popcount(mask)));
         const id<MTLBuffer> corners = storing.copy(standing | std::views::transform([](const auto& surface) static {
-            return surface->forms() ? packed_float3{surface->source->domain.placement.origin.x, surface->source->domain.placement.origin.y, 1.0F} : packed_float3{};
+            return surface->forms() ? packed_float3{surface->source->domain.placement.origin.x, surface->source->domain.placement.origin.y, surface->source->spatial ? -1.0F : 1.0F} : packed_float3{};
         }) | std::ranges::to<std::vector>());
         const auto seen = [&] {
             const material_path_view view{
                 .environment = drawing.lighting->environment, .view = sized(shot.view, drawing.size), .centered = 1U, .seed = shot.sampling.seed, .exterior_ior = shot.sampling.exterior_ior
             };
             std::vector<id<MTLTexture> _Nullable> planes(plane_count);
-            planes.append_range(std::array{places, steps, parts});
+            planes.append_range(std::array<id<MTLTexture> _Nullable, seen_planes>{places, steps, parts, depths});
             return scene.library->queue->submit([&](Schedule& schedule) { return shade(drawing, schedule, view, shapes.plane ? nil : drawing.shaded_openings, planes, corners); });
         };
         const auto sampled = [&](const std::shared_ptr<const Surface_rows>& surface) {
@@ -2137,7 +2147,7 @@ auto form_picture(material_scene& scene, const Drawing& drawing, const material_
                 .contents = contents,
             };
             return sampler_for(scene, standing, surface, distinct.size()).and_then([&](material_sampler& sampler) {
-                return graphics::materials::form_rows(sampler, points, rows, mask, drawing.progress);
+                return graphics::materials::form_rows(sampler, points, surface->source->spatial ? depths : nil, rows, mask, drawing.progress);
             });
         };
         const std::unique_lock forming{scene.forming};

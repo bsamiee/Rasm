@@ -107,7 +107,7 @@ Page_levels::Page_levels(const material_domain& domain) {
     const auto levels = std::ranges::fold_left(std::views::indices(std::uint32_t{material_page_levels}), std::vector<material_level>{}, [&](std::vector<material_level> held, std::uint32_t level) {
         const auto before = held.empty() ? 0U : held.back().before + held.back().pages.x * held.back().pages.y;
         const bool whole = !held.empty() && held.back().pages.x == 1U && held.back().pages.y == 1U;
-        held.insert(held.end(), whole ? 0U : 1U, level_of(domain, level, before));
+        held.insert(held.end(), whole ? 0U : 1U, texel > 0.0F ? level_of(domain, level, before) : material_level{.pages = {.x = 1U, .y = 1U}});
         return held;
     });
     const auto& last = levels.back();

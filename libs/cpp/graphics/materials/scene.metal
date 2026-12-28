@@ -1577,8 +1577,9 @@ template <bool Traces>
     metal::texture2d<float, metal::access::write> places [[texture(11)]],
     metal::texture2d<float, metal::access::write> steps [[texture(12)]],
     metal::texture2d<uint, metal::access::write> parts [[texture(13)]],
-    metal::texture2d_array<float, metal::access::read> formed_rows [[texture(14)]],
-    metal::texture2d<uint, metal::access::read> formed_parts [[texture(15)]],
+    metal::texture2d<float, metal::access::write> depths [[texture(14)]],
+    metal::texture2d_array<float, metal::access::read> formed_rows [[texture(15)]],
+    metal::texture2d<uint, metal::access::read> formed_parts [[texture(16)]],
     const metal::raytracing::instance_acceleration_structure shapes [[buffer(0)]],
     const device material_tables& tables [[buffer(1)]],
     constant material_path_view& view [[buffer(2)]],
@@ -1603,9 +1604,24 @@ template <bool Traces>
         const float3 corner = hit.missed() ? float3(0.0F) : float3(corners[hit.part]);
         const metal::float2x2 footprint = pixel_footprint(view.view, sample_position(pixel), patch);
         const float4 step(footprint[0], footprint[1]);
-        const bool seen = corner.z > 0.0F && !hit.strand && present(step) && metal::determinant(footprint) != 0.0F;
-        places.write(float4(corner.xy + patch.place, 0.0F, float(seen)), pixel);
-        steps.write(step, pixel);
+        const bool seen = corner.z != 0.0F && !hit.strand && present(step) && metal::determinant(footprint) != 0.0F;
+        const auto body = [&] {
+            const metal::float3x3 frame = transform(tables.instances[hit.instance].frame.axes);
+            const float3 scale(metal::length(frame[0]), metal::length(frame[1]), metal::length(frame[2]));
+            const auto local = [&](const float3 way) { return safe_div(way * frame, scale); };
+            const metal::float2x3 tangent(patch.plane.across, patch.plane.down);
+            const float3 dx = local(tangent * footprint[0]);
+            const float3 dy = local(tangent * footprint[1]);
+            const float outward = metal::copysign(1.0F, metal::dot(metal::cross(dx, dy), local(patch.plane.outward)));
+            places.write(float4(float3(corner.xy, 0.0F) + scale * patch.local, 1.0F), pixel);
+            steps.write(float4(dx.xy, dy.xy), pixel);
+            depths.write(float4(dx.z, dy.z, outward, 0.0F), pixel);
+        };
+        const auto plane = [&] {
+            places.write(float4(corner.xy + patch.place, 0.0F, float(seen)), pixel);
+            steps.write(step, pixel);
+        };
+        (seen && corner.z < 0.0F) ? body() : plane();
         parts.write(seen ? hit.part : ~0U, pixel);
     };
     const auto surfaced = [&] {

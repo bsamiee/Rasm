@@ -25,7 +25,9 @@ enum : uint32_t { material_object_absent = 0xFFFFFFFFU };
 
 typedef struct material_point {
     packed_float3 at MEANING("Place on the domain in meters, from its first corner");
-    packed_float3 steps MEANING("Width of the step to the right, then the step down, in meters on the domain");
+    packed_float3 dx MEANING("Step to the right in meters on the body");
+    packed_float3 dy MEANING("Step down in meters on the body");
+    float outward MEANING("Sign of the normal pointing out of the body");
     uint32_t target MEANING("Texel the result goes to, across in the low 16 bits");
     uint32_t entry MEANING("Entry of its object among those of the call");
     uint32_t object;
@@ -87,7 +89,7 @@ typedef struct material_pages {
     material_level level[material_page_levels];
 } material_pages;
 
-static_assert(sizeof(material_point) == 48U && sizeof(material_sampled_object) == 16U && sizeof(material_sampling_batch) == 16U);
+static_assert(sizeof(material_point) == 64U && sizeof(material_sampled_object) == 16U && sizeof(material_sampling_batch) == 16U);
 static_assert(sizeof(material_page) == 32U && sizeof(material_listed) == 24U && sizeof(material_level) == 24U);
 static_assert(sizeof(material_pages) == 552U && __builtin_offsetof(material_pages, level) == 72U);
 
@@ -110,7 +112,7 @@ struct Page_place {
 
 static inline auto repeated(constant material_pages& table, const float2 at) -> float2 {
     const float2 size(table.size);
-    return metal::select(at, at - size * metal::floor(at / size), bool2(table.across == shading_texture_wrap_periodic, table.down == shading_texture_wrap_periodic));
+    return table.texel <= 0.0F ? at : metal::select(at, at - size * metal::floor(at / size), bool2(table.across == shading_texture_wrap_periodic, table.down == shading_texture_wrap_periodic));
 }
 
 struct Prepared_pages {
@@ -214,12 +216,9 @@ static inline auto footprint_along(const metal::float2x2 steps, const float fine
 }
 
 static inline auto listed_point(const Surface_location& at, const uint target, const uint entry, const material_sampled_object own, const float coverage) -> material_point {
-    return {packed_float3(at.point), packed_float3(float3(at.dx.x, at.dy.xy)), target, entry, own.object, own.instance, own.face, coverage};
+    return {packed_float3(at.point), packed_float3(at.dx), packed_float3(at.dy), at.outward, target, entry, own.object, own.instance, own.face, coverage};
 }
 
-static inline auto place_of(const material_point point) -> Surface_location {
-    const float3 steps(point.steps);
-    return {float3(point.at), float3(steps.x, 0.0F, 0.0F), float3(steps.yz, 0.0F)};
-}
+static inline auto place_of(const material_point point) -> Surface_location { return {float3(point.at), float3(point.dx), float3(point.dy), point.outward}; }
 
 #endif

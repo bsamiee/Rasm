@@ -148,7 +148,7 @@ auto validate_program(const Program& program, const material_domain& domain) -> 
                 .reason = "a stage measures the relief around a point, so the domain states its meters per texel and fits the textures of this device"}});
 }
 
-auto validate_domain(const Library& library, const material_domain& domain, const material_environment& environment) -> std::expected<void, Failure> {
+auto validate_domain(const Library& library, const material_domain& domain, const material_environment& environment, bool sampled) -> std::expected<void, Failure> {
     const auto& passes = environment.passes;
     const auto* const outline = passes.outline;
     const auto supplies = data::outcomes::borrowed(environment.supplies, environment.supply_count);
@@ -170,7 +170,7 @@ auto validate_domain(const Library& library, const material_domain& domain, cons
     return scheduling::valid(
         {{.holds = domain.width > 0U && domain.height > 0U && std::max(domain.width, domain.height) <= (pictured ? most : std::uint32_t{1U << std::numeric_limits<float>::digits}),
              .reason = "the domain is empty or longer than this device can address"},
-            {.holds = std::isfinite(domain.placement.texel) && (domain.placement.texel > 0.0F || (domain.positions != nullptr && !relief && domain.placement.texel >= 0.0F)),
+            {.holds = std::isfinite(domain.placement.texel) && (domain.placement.texel > 0.0F || ((sampled || domain.positions != nullptr) && !relief && domain.placement.texel >= 0.0F)),
                 .reason = "the domain states no finite meters per texel"},
             {.holds = std::ranges::all_of(coordinates, [](float value) static { return std::isfinite(value); }) && domain.overlap >= 0.0F && domain.feather >= 0.0F && passes.finest >= 0.0F,
                 .reason = "the placement and relief scales must be finite, with nonnegative distances"},

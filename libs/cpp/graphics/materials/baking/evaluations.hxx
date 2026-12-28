@@ -48,6 +48,8 @@ struct Evaluations {
 
     auto prepared() const -> bool { return prepared_; }
 
+    auto guided() const -> bool { return !guides_.empty(); }
+
     MEANING("Measures the shares fields are ranked by, then lowers every chain and draws every guide") auto prepare() -> void;
 
     auto forget() -> void;

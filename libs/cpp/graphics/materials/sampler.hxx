@@ -25,6 +25,7 @@ struct Sampled_surface {
     Host_object owner{};
     material_domain domain{};
     Environment environment;
+    bool spatial{domain.placement.texel <= 0.0F};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -34,7 +35,8 @@ auto open_sampler(const Sampled_surface& surface, std::uint64_t memory, scheduli
 
 auto edit_sampler(material_sampler& sampler, const Sampled_surface& surface, bool surrounded) -> std::expected<void, scheduling::Failure>;
 
-auto form_rows(material_sampler& sampler, const material_points& points, id<MTLTexture> rows, std::uint64_t row_mask, Progress progress) -> std::expected<void, scheduling::Failure>;
+auto form_rows(material_sampler& sampler, const material_points& points, id<MTLTexture> _Nullable depths, id<MTLTexture> rows, std::uint64_t row_mask, Progress progress)
+    -> std::expected<void, scheduling::Failure>;
 
 }
 

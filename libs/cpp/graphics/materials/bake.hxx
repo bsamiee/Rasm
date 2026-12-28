@@ -151,7 +151,7 @@ auto holds_guide(const Definition& definition) -> bool;
 
 auto validate_program(const Program& program, const material_domain& domain) -> std::expected<void, scheduling::Failure>;
 
-auto validate_domain(const Library& library, const material_domain& domain, const material_environment& environment) -> std::expected<void, scheduling::Failure>;
+auto validate_domain(const Library& library, const material_domain& domain, const material_environment& environment, bool sampled = false) -> std::expected<void, scheduling::Failure>;
 
 }
 

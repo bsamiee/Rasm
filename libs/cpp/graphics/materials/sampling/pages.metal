@@ -54,7 +54,7 @@ struct Seen_point {
             const float3 local = rotated(back_of(table), place.xyz - float3(table.origin));
             const float2 within = repeated(table, local.xy);
             const uint object = metal::is_null_texture(slots) ? 0U : named();
-            const uint2 closes = uint2(within < float2(table.closing));
+            const uint2 closes = uint2(within < float2(table.closing) && float2(table.closing) > 0.0F);
             return {float3(within, local.z), object, object != material_object_absent ? object + (closes.x | (closes.y << 1U)) * batch.objects : 0U};
         };
         return present(place) && place.w > 0.0F ? shown() : Seen_point{float3(0.0F), uint(material_object_absent), 0U};
@@ -112,7 +112,7 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
     constant material_pages& table [[buffer(material_pages_buffer)]]) {
     const uint2 pixel = grid_position();
     const Seen_point point = Seen_point::of(places, slots, batch, objects, table, pixel);
-    const uint key = point.seen() ? page_key(table, point.entry, point.spread(steps, table, pixel, batch.spacing)) : 0U;
+    const uint key = point.seen() && table.texel > 0.0F ? page_key(table, point.entry, point.spread(steps, table, pixel, batch.spacing)) : 0U;
     const bool shared = metal::simd_min(key) == metal::simd_max(key);
     histogram_vote(counts, point.run, uint(point.seen()));
     key != 0U && (!shared || metal::simd_is_first()) ? note_key(keys, key) : void();
@@ -137,6 +137,7 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
 [[kernel]] void material_points_listed(const metal::texture2d<float, metal::access::read> places [[texture(0)]],
     const metal::texture2d<float, metal::access::read> steps [[texture(1)]],
     const metal::texture2d<uint, metal::access::read> slots [[texture(2)]],
+    const metal::texture2d<float, metal::access::read> depths [[texture(3)]],
     constant material_sampling_batch& batch [[buffer(0)]],
     const device uint* targets [[buffer(1)]],
     constant material_region& region [[buffer(2)]],
@@ -147,7 +148,14 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
     const uint target = targets[batch.first + index];
     const uint2 pixel = unpacked_texel(target);
     const Seen_point point = Seen_point::of(places, slots, batch, objects, table, pixel);
-    points[index] = listed_point(point.spread(steps, table, pixel, batch.spacing), target, point.entry, objects[point.entry], metal::saturate(places.read(pixel).w));
+    const float4 place = places.read(pixel);
+    const auto body = [&] {
+        const float4 step = steps.read(pixel);
+        const float4 depth = depths.read(pixel);
+        return Surface_location{place.xyz - float3(table.origin), float3(step.xy, depth.x), float3(step.zw, depth.y), depth.z};
+    };
+    const auto at = metal::is_null_texture(depths) ? point.spread(steps, table, pixel, batch.spacing) : body();
+    points[index] = listed_point(at, target, point.entry, objects[point.entry], metal::saturate(place.w));
 }
 
 // --- [MEAN]

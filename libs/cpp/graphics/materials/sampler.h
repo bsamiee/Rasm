@@ -52,8 +52,8 @@ typedef struct material_sampled_stage {
         material_status, \
         (material_program * program, \
             const material_instance* _Nullable instance MEANING("Pictures, fields and numbers of these surfaces alone, null for those of the program"), \
-            const material_domain* domain MEANING("Part of the material's plane the surface can show, as a wall 30 m long or one repeat, with the finest pitch worth preparing. It takes no " \
-                                                  "positions, and a repeat is closed along the cut a bake makes"), \
+            const material_domain* domain MEANING("A positive pitch prepares a plane with the same guides and cuts as a bake. A zero pitch takes points in space alone, without relief maps or " \
+                                                  "a plane for ranking fields. Each call supplies the positions"), \
             const material_environment* _Nullable environment MEANING("As in a bake. It takes no outline"), \
             uint64_t memory MEANING("Bytes it may hold beside the program and the planes, 0 for 256 MiB. Less memory prepares coarser relief"), \
             scheduling_pace pace, \

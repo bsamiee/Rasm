@@ -110,6 +110,7 @@ struct Host_object {
 struct Domain {
     material_domain bounds{};
     Host_object owner{};
+    bool spatial{bounds.positions != nullptr};
     imaging_relief_domain relief{.texel_size = bounds.placement.texel, .across = bounds.across, .down = bounds.down};
     Texels extent{.x = bounds.width, .y = bounds.height};
     id<MTLBuffer> _Nullable continuations{};
