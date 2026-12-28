@@ -73,6 +73,8 @@ extension VectorNode {
 
 public final class VectorDrawing: Sendable {
     public let changed: vector_change
+    public let inks: UInt32
+    public let process: vector_process
     let block: [SIMD4<UInt32>]
     let images: [any MTLTexture]
     let counts: Mutex<[UInt32]>
@@ -81,12 +83,14 @@ public final class VectorDrawing: Sendable {
 
     public var nodeCount: Int { nodes.count }
 
-    public init(_ nodes: [VectorNode], encoding: shading_color_encoding = shading_color_encoding(), after previous: VectorDrawing? = nil) throws(RenderingError) {
-        let rows = nodes.reduce(into: VectorRows()) { rows, node in rows.append(node) }
+    public init(_ nodes: [VectorNode], encoding: shading_color_encoding = shading_color_encoding(), inks: UInt32 = 0, process: vector_process = .none, after previous: VectorDrawing? = nil) throws(RenderingError) {
+        self.inks = inks
+        self.process = process
+        let rows = nodes.reduce(into: VectorRows(inks: inks)) { rows, node in rows.append(node) }
         self.nodes = rows.nodes
         images = Array(rows.images.uniqued(on: ObjectIdentifier.init))
         counts = Mutex(previous?.counts.withLock { counts in counts } ?? [])
-        (block, changed) = try rows.written(in: encoding, after: previous?.block ?? [])
+        (block, changed) = try rows.written(in: encoding, process: process, after: previous?.block ?? [])
     }
 
     func buffer(on device: any MTLDevice) throws(RenderingError) -> any MTLBuffer {
@@ -130,6 +134,14 @@ struct VectorRows {
     private(set) var images: [any MTLTexture] = []
     private var known: [VectorPath: UInt32] = [:]
 
+    private let inks: UInt32
+    private let extraRows: Int
+
+    init(inks: UInt32 = 0) {
+        self.inks = inks
+        extraRows = max(Int(min(inks, UInt32(vector_drawing.inkLimit))) - 1, 0) / 3
+    }
+
     private static func push<Row>(_ row: Row, onto rows: inout [Row]) -> UInt32 {
         rows.append(row)
         return UInt32(rows.count - 1)
@@ -149,8 +161,15 @@ struct VectorRows {
     }
 
     private mutating func append(_ shape: VectorShape) -> UInt32 {
-        images += [shape.paint.image].compactMap(\.self)
-        let paint = Self.push(shape.paint.record(into: &tables), onto: &paints)
+        let later = shape.paint.laterInks.prefix(extraRows)
+        images += chain(CollectionOfOne(shape.paint), later).compactMap(\.image)
+        let first = shape.paint.record(into: &tables)
+        let paint = Self.push(first, onto: &paints)
+        let supplied = later.map { row in row.record(into: &tables) }
+        var blank = supplied.last ?? first
+        blank.tint = SIMD4(0, 0, 0, blank.tint.w)
+        paints += supplied
+        paints += repeatElement(blank, count: extraRows - supplied.count)
         let stroke = shape.stroke.map { stroke in append(stroke) } ?? vector_shape.absent
         let path = append(shape.path)
         return Self.push(
@@ -205,7 +224,7 @@ struct VectorRows {
 
     // --- [BLOCK]
 
-    func written(in encoding: shading_color_encoding, after previous: [SIMD4<UInt32>]) throws(RenderingError) -> (block: [SIMD4<UInt32>], changed: vector_change) {
+    func written(in encoding: shading_color_encoding, process: vector_process, after previous: [SIMD4<UInt32>]) throws(RenderingError) -> (block: [SIMD4<UInt32>], changed: vector_change) {
         let arena = RecordArena()
         defer { withExtendedLifetime(arena) {} }
         let outlines = unsafe vector_paths(
@@ -216,7 +235,7 @@ struct VectorRows {
             instances: arena.list(instances), instances_count: instances.count, placements: arena.list(placements), placement_count: placements.count, strokes: arena.list(strokes),
             stroke_count: strokes.count, dashes: arena.list(dashes), dash_count: dashes.count, widths: arena.list(widths), width_count: widths.count, paints: arena.list(paints),
             paint_count: paints.count, stops: arena.list(tables.stops), stop_count: tables.stops.count, mesh_points: arena.list(tables.meshPoints), mesh_point_count: tables.meshPoints.count,
-            levels: arena.list(levels), level_count: levels.count, images: nil, image_count: 0, encoding: encoding)
+            levels: arena.list(levels), level_count: levels.count, images: nil, image_count: 0, encoding: encoding, inks: inks, process: process)
         var changed = vector_change()
         var refusal = unsafe scheduling_refusal()
         func write(into room: UnsafeMutableRawBufferPointer?) -> Int {

@@ -835,7 +835,8 @@ struct Clip_cover {
         const vector_level_flags flags = level != vector_none ? levels[level].flags : static_cast<vector_level_flags>(vector_level_flags_opaque | vector_level_flags_linear);
         const auto solid = [&] {
             const device vector_paint& paint = block.paints()[item.paint];
-            return paint.kind == vector_paint_kind_solid && paint.tint[3] == 1.0F && placed[shape].tint[3] == 1.0F && item.blend_mode == shading_blend_mode_normal;
+            return (block.header().inks == 0U || item.overprint == 0U) && paint.kind == vector_paint_kind_solid && paint.tint[3] == 1.0F && placed[shape].tint[3] == 1.0F
+                   && item.blend_mode == shading_blend_mode_normal;
         };
         const bool hides = here.covered && clip.whole && (flags & vector_level_flags_opaque) != 0 && solid();
         const uint slot = hides ? 0U : before.count;

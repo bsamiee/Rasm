@@ -191,5 +191,5 @@ extension Pass {
         }
     }
 
-    public static func vector(_ scene: VectorScene, into target: any MTLTexture, blending: Bool = false) -> Self { vector(scene, into: [.color: target], blending: blending) }
+    public static func vector(_ scene: VectorScene, into target: any MTLTexture, blending: Bool = false) -> Self { vector(scene, into: [(scene.drawing.inks == 0 ? .color : .inks): target], blending: blending) }
 }

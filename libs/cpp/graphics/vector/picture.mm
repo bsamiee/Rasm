@@ -245,7 +245,7 @@ auto advanced(const Queue& queue, std::span<Preparing> preparing) -> std::expect
 auto compiled(const Queue& queue, std::span<const vector_preparation> stated) -> std::expected<void, Failure> {
     return each(stated, [&](const vector_preparation& given) {
         auto& picture = *given.picture;
-        const auto wanted = given.wanted != 0U ? std::uint64_t{given.wanted} : role_bit(vector_picture_role_color);
+        const auto wanted = given.wanted != 0U ? std::uint64_t{given.wanted} : role_bit(block_of(picture.drawing).header().inks == 0U ? vector_picture_role_color : vector_picture_role_inks);
         const auto lowered = [&] {
             auto resources = picture.prepared->resources;
             const auto [width, height] = picture.prepared->page();

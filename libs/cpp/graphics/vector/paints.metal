@@ -8,6 +8,20 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
+[[kernel]] void vector_films(metal::texture2d<float, metal::access::read> first [[texture(0)]],
+    metal::texture2d<float, metal::access::read> next [[texture(1)]],
+    metal::texture2d<float, metal::access::write> films [[texture(2)]],
+    constant vector_window& window [[buffer(0)]],
+    constant uint& inks [[buffer(1)]]) {
+    const uint2 pixel = grid_position();
+    const uint2 at = pixel + uint2(window.place[0], window.place[1]);
+    const float4 a = first.read(pixel);
+    const float4 b = next.read(pixel);
+    const float4 tint = window.first_ink == 0U ? float4(a.a - a.rgb, b.a - b.r) : float4(a.a - a.gb, b.a - b.rg);
+    const float4 result = metal::select(float4(0.0F), metal::saturate(tint), window.first_ink + uint4(0U, 1U, 2U, 3U) < inks);
+    metal::all(at < uint2(films.get_width(), films.get_height())) ? films.write(result, at) : void();
+}
+
 [[kernel]] void vector_ramps(const device uchar* const drawing [[buffer(0)]], device vector_ramp_stop* const mixed_stops [[buffer(1)]], device vector_mesh_point* const mixed_points [[buffer(2)]]) {
     const uint2 at = grid_position();
     const Drawing_block block{drawing};

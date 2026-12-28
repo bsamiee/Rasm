@@ -27,6 +27,7 @@ public struct VectorPaint: Sendable {
     public var tint: SIMD4<Float>
     public var style: Style
     public var frame: packed_float3x2
+    public var laterInks: [VectorPaint]
 
     public var image: (any MTLTexture)? {
         switch style {
@@ -35,13 +36,14 @@ public struct VectorPaint: Sendable {
         }
     }
 
-    public init(_ style: Style, tint: SIMD4<Float> = .one, frame: packed_float3x2 = .unplaced) {
+    public init(_ style: Style, tint: SIMD4<Float> = .one, frame: packed_float3x2 = .unplaced, laterInks: [VectorPaint] = []) {
         self.tint = tint
         self.style = style
         self.frame = frame
+        self.laterInks = laterInks
     }
 
-    public init(_ tint: SIMD4<Float> = .one, image: (any MTLTexture)? = nil) { self.init(image.map { .image($0) } ?? .solid, tint: tint) }
+    public init(_ tint: SIMD4<Float> = .one, image: (any MTLTexture)? = nil, laterInks: [VectorPaint] = []) { self.init(image.map { .image($0) } ?? .solid, tint: tint, laterInks: laterInks) }
 
     public static func linear(_ gradient: Gradient, from start: SIMD2<Float>, to end: SIMD2<Float>, tint: SIMD4<Float> = .one) -> Self {
         let along = end - start

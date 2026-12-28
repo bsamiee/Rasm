@@ -23,13 +23,13 @@ typedef struct vector_preparation {
     const vector_view* views MEANING("Views to draw together, each at its place in the results");
     size_t view_count;
     uint64_t scratch MEANING("Bytes the tiles with the most nodes may take while they composite, in batches where they need more. 0 for 64 megabytes");
-    uint32_t wanted MEANING("Results whose pipelines are compiled now, one bit each in the order of vector_results. 0 for color");
+    uint32_t wanted MEANING("Results whose pipelines are compiled now, one bit each in the order of vector_results. 0 for color on a page of light or the first four films on a page of inks");
     uint32_t reserved;
 } vector_preparation;
 
 typedef struct vector_results {
     METAL_OBJECT(MTLTexture) _Nullable color MEANING("Premultiplied light in the encoding of the drawing");
-    METAL_OBJECT(MTLTexture) _Nullable inks MEANING("Films of the first four inks");
+    METAL_OBJECT(MTLTexture) _Nullable inks MEANING("Tints of the first four inks, bare paper and unused channels at 0");
     METAL_OBJECT(MTLTexture) _Nullable later_inks MEANING("Films of the next four");
     METAL_OBJECT(MTLTexture) _Nullable coverage MEANING("Share of each pixel the nodes cover, whatever their opacity");
     METAL_OBJECT(MTLTexture) _Nullable distance MEANING("Pixels to the nearest edge, negative inside, then the unit direction out of the shape, then coverage");

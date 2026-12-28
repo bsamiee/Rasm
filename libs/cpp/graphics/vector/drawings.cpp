@@ -116,6 +116,10 @@ struct Drawing_rows {
     std::span<const float> coordinates;
     std::size_t verb_count;
     shading_color_encoding encoding;
+    std::uint32_t inks;
+    vector_process process;
+
+    auto paint_rows() const -> std::uint32_t { return std::max(1U, vector_steps(inks, 3U)); }
 
     explicit Drawing_rows(const vector_drawing& drawing)
         : outlines{outlined(drawing.paths)},
@@ -134,7 +138,9 @@ struct Drawing_rows {
           levels{borrowed(drawing.levels, drawing.level_count)},
           coordinates{borrowed(static_cast<const float*>(__builtin_assume_aligned(drawing.paths.points, alignof(float))), 2U * drawing.paths.point_count)},
           verb_count{drawing.paths.verb_count},
-          encoding{drawing.encoding} {}
+          encoding{drawing.inks == 0U ? drawing.encoding : shading_color_encoding{}},
+          inks{drawing.inks},
+          process{drawing.process} {}
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -206,12 +212,35 @@ auto checked(const vector_node& node, const Drawing_rows& rows) -> std::expected
     });
 }
 
+auto same_plate_geometry(const vector_paint& first, const vector_paint& next, const Drawing_rows& rows) -> bool {
+    const auto alike = [](const auto& a, const auto& b) static { return std::ranges::equal(std::as_bytes(std::span{&a, 1UZ}), std::as_bytes(std::span{&b, 1UZ})); };
+    const auto aligned = [&](const auto& points) {
+        const auto shape = [](auto point) static {
+            point.color = {0.0F, 0.0F, 0.0F, point.color.w};
+            return point;
+        };
+        return std::ranges::equal(run_of(points, first.first, first.count), run_of(points, next.first, next.count), alike, shape, shape);
+    };
+    return first.kind == next.kind && first.count == next.count && first.tint.w == next.tint.w && alike(first.frame, next.frame) && first.across == next.across && first.down == next.down
+           && first.columns == next.columns && first.smoothness == next.smoothness && first.sweep == next.sweep && first.focal_radius == next.focal_radius && first.focal_point.x == next.focal_point.x
+           && first.focal_point.y == next.focal_point.y && (!vector_paint_has_ramp(first.kind) || aligned(rows.stops)) && (first.kind != vector_paint_kind_mesh || aligned(rows.mesh_points));
+}
+
 auto checked(const Drawing_rows& rows) -> std::expected<void, scheduling_refusal> {
     const auto shape_checked = [&](const vector_shape& shape) {
-        return every(below("shapes.path", shape.path, rows.paths.size()), below_or_none("shapes.stroke", shape.stroke, rows.strokes.size()), below("shapes.paint", shape.paint, rows.paints.size()));
+        return every(below("shapes.path", shape.path, rows.paths.size()),
+            below_or_none("shapes.stroke", shape.stroke, rows.strokes.size()),
+            run_within("shapes.paint", shape.paint, rows.paint_rows(), rows.paints.size()))
+            .and_then([&] {
+                const auto paints = run_of(rows.paints, shape.paint, rows.paint_rows());
+                const bool aligned = std::ranges::all_of(paints.subspan(1U), [&](const vector_paint& paint) { return same_plate_geometry(paints.front(), paint, rows); });
+                return within("shapes.paint", aligned ? 1U : 0U, 1U, 1U);
+            });
     };
     const auto group_checked = [&](const vector_group& group) {
-        return every(below_or_none("groups.clip", group.clip, rows.paths.size()), run_within("groups.level_count", group.first_level, group.level_count, rows.levels.size()));
+        return every(within("groups.mask_source", group.mask_source, vector_mask_source_opacity, rows.inks == 0U || group.mask_count == 0U ? vector_mask_source_luminance : vector_mask_source_opacity),
+            below_or_none("groups.clip", group.clip, rows.paths.size()),
+            run_within("groups.level_count", group.first_level, group.level_count, rows.levels.size()));
     };
     const auto copies_checked = [&](const vector_instances& copies) { return run_within("instances.placement_count", copies.first_placement, copies.placement_count, rows.placements.size()); };
     const auto stroke_checked = [&](const vector_stroke& stroke) {
@@ -223,11 +252,13 @@ auto checked(const Drawing_rows& rows) -> std::expected<void, scheduling_refusal
     return within("paths.verbs", rows.paths.empty() || !curves.empty() || rows.verb_count == 0U ? 0.0 : 1.0, 0.0, 0.0)
         .and_then([&] { return finite("paths.points", rows.coordinates, 2U); })
         .and_then([&] { return within("paths.points", curves.size(), 0U, std::uint32_t{vector_curve_limit}); })
+        .and_then([&] { return within("inks", rows.inks, rows.process, vector_ink_limit); })
+        .and_then([&] { return within("process", rows.process, rows.process <= vector_process_black ? vector_process_none : vector_process_cmy, vector_process_cmyk); })
+        .and_then([&] { return each(rows.paints, [&](const vector_paint& paint) { return checked(paint, rows); }, at_row); })
         .and_then([&] { return each(rows.shapes, shape_checked, at_row); })
         .and_then([&] { return each(rows.groups, group_checked, at_row); })
         .and_then([&] { return each(rows.instances, copies_checked, at_row); })
         .and_then([&] { return each(rows.strokes, stroke_checked, at_row); })
-        .and_then([&] { return each(rows.paints, [&](const vector_paint& paint) { return checked(paint, rows); }, at_row); })
         .and_then([&] { return each(rows.nodes, [&](const vector_node& node) { return checked(node, rows); }, at_row); });
 }
 
@@ -333,6 +364,7 @@ public:
             const bool mesh = paint.kind == vector_paint_kind_mesh;
             const bool ramp = vector_paint_has_ramp(paint.kind);
             const auto mixed = mesh ? content(run_of(rows_.mesh_points, paint.first, paint.count)) : ramp ? content(run_of(rows_.stops, paint.first, paint.count)) : std::uint64_t{};
+            paint.mixing = rows_.inks == 0U ? paint.mixing : shading_color_mixing_linear;
             paint.source = std::exchange(paint.first, 0U);
             paints_.push_back(paint);
             paints_.back().first = mesh ? mixed_points_ : ramp ? mixed_stops_ : 0U;
@@ -347,7 +379,7 @@ public:
 
     auto run() -> std::expected<void, scheduling_refusal> {
         open_batch({.transform = Projective{}.plane(), .cells = {1U, 1U}});
-        return visit(0U, rows_.nodes.size(), {.look = look_of(rows_.encoding)}).transform([this] {
+        return visit(0U, rows_.nodes.size(), {.look = look_of(rows_.encoding, std::uint64_t{rows_.inks}, std::uint64_t{rows_.process})}).transform([this] {
             close_batch();
             first_items_.back() = static_cast<std::uint32_t>(items_.size());
         });
@@ -386,8 +418,10 @@ public:
             .mixed_stops = mixed_stops_,
             .mixed_points = mixed_points_,
             .encoding = rows_.encoding,
-            .depth = std::ranges::fold_left(levels_ | std::views::transform(&vector_level::depth), 0U, std::ranges::max),
+            .depth = static_cast<std::uint16_t>(std::ranges::fold_left(levels_ | std::views::transform(&vector_level::depth), 0U, std::ranges::max)),
+            .inks = static_cast<std::uint16_t>(rows_.inks),
             .length = static_cast<std::uint32_t>(writer.used() / vector_block_alignment),
+            .process = rows_.process,
         };
         std::ranges::for_each(changed_.first(writer.fits() ? changed_.size() : 0UZ), [this](vector_change& into) {
             const auto [box, margin] = differing(before_, looks_);
@@ -452,7 +486,8 @@ private:
             .paint_space = shape.paint_space,
             .blend_mode = node.blend_mode,
         };
-        const auto look = look_of(item, path.look, pen ? pens_[shape.stroke] : std::uint64_t{}, inks_[shape.paint], around.look);
+        const auto inks = run_of(std::span<const std::uint64_t>{inks_}, shape.paint, rows_.paint_rows());
+        const auto look = look_of(item, path.look, pen ? pens_[shape.stroke] : std::uint64_t{}, inks.size() == 1U ? inks.front() : content(inks), around.look);
         looks_.push_back(Look::of(look, area.shown(around.clip)));
         measured_.append_range(std::views::repeat(number, lengths ? 1 : 0));
         uneven_.append_range(std::views::repeat(number, lengths && !around.space.even() ? 1 : 0));

@@ -47,14 +47,6 @@ struct Held_level {
 
     auto own() const -> float4 { return float4(color) - (1.0F - opacity) * float4(initial); }
 
-    auto under(const bool knockout, const shading_blend_mode mode, const float4 source, const float source_shape) const -> Held_level {
-        const float4 behind(knockout ? initial : color);
-        const float4 mixed(blended_emission(signal_blending(mode), behind, packed_layer(source)), source.a);
-        const float bare = source_shape - source.a;
-        const float4 next = (1.0F - source_shape) * float4(color) + bare * behind + mixed;
-        return {packed_float4(next), initial, (1.0F - source_shape + (knockout ? 0.0F : bare)) * opacity + source.a, metal::fma(1.0F - source_shape, shape, source_shape), mask};
-    }
-
     auto masked(const float value) const -> Held_level { return {color, initial, opacity, shape, value}; }
 };
 
@@ -132,6 +124,28 @@ struct Pixel_compositor {
 
     // --- [PAINT]
 
+    auto under(const Held_level below, const bool knockout, const shading_blend_mode mode, const float4 source, const float share, const uint overprint = 0U) const -> Held_level {
+        const float4 behind(knockout ? below.initial : below.color);
+        const float3 mixed = blended_emission(signal_blending(mode), behind, packed_layer(source));
+        const auto separated = [&] {
+            const uint3 index = region.outlines.window.first_ink + uint3(0U, 1U, 2U);
+            const uint process = uint(region.drawing.header().process);
+            const bool toned = mode == shading_blend_mode_hue || mode == shading_blend_mode_saturation || mode == shading_blend_mode_color;
+            const bool coupled = toned || mode == shading_blend_mode_luminosity || mode == shading_blend_mode_darker_color || mode == shading_blend_mode_lighter_color;
+            const bool changes_paper = mode == shading_blend_mode_difference || mode == shading_blend_mode_exclusion || mode == shading_blend_mode_subtract;
+            const bool3 spot = index >= process;
+            const bool3 black = bool3(process != uint(vector_process_cmy)) && (index + 1U == process);
+            const bool3 keep = (((uint3(overprint) >> index) & 1U) != 0U && source.rgb == source.a) || (black && bool3(toned));
+            const float3 unmarked = source.a * behind.rgb + (1.0F - behind.a) * source.rgb;
+            const bool3 normal = (spot && bool3(coupled || changes_paper)) || (black && bool3(coupled));
+            return metal::select(metal::select(mixed, source.rgb, normal), unmarked, keep);
+        };
+        const float4 emission(region.drawing.header().inks == 0U ? mixed : separated(), source.a);
+        const float bare = share - source.a;
+        const float4 next = (1.0F - share) * float4(below.color) + bare * behind + emission;
+        return {packed_float4(next), below.initial, (1.0F - share + (knockout ? 0.0F : bare)) * below.opacity + source.a, metal::fma(1.0F - share, below.shape, share), below.mask};
+    }
+
     [[gnu::noinline]] auto ink(const device vector_placed& shape, const device vector_item& item) const -> float4 {
         constant vector_window& window = region.outlines.window;
         const metal::float3x3 view = transform(window.matrix);
@@ -152,8 +166,10 @@ struct Pixel_compositor {
         const metal::float3x3 matrix = framed();
         const metal::float3x3 inverse = metal::transpose(metal::float3x3(metal::cross(matrix[1], matrix[2]), metal::cross(matrix[2], matrix[0]), metal::cross(matrix[0], matrix[1])));
         const uint2 page = pixel + uint2(window.origin[0], window.origin[1]);
-        const float4 color = paints.color(region.drawing.paints()[item.paint], window.encoding, window.dither, shading::sample_position(pixel), page, inverse);
-        return color * premultiply(float4(shape.tint));
+        const bool light = region.drawing.header().inks == 0U;
+        const float4 color = paints.color(region.drawing.paints()[item.paint + window.first_ink / 3U], window.encoding, window.dither, shading::sample_position(pixel), page, inverse, !light);
+        const float4 tinted = color * premultiply(float4(shape.tint));
+        return light ? tinted : float4(tinted.a - tinted.rgb, tinted.a);
     }
 
     auto dissolved(const shading_blend_mode mode, const float4 color, const uint seed) const -> float4 {
@@ -173,7 +189,7 @@ struct Pixel_compositor {
                 const float share = level.opacity * top.mask;
                 const float shape = (level.flags & vector_level_flags_shaped) != 0 ? top.shape * share : top.shape;
                 const auto mode = static_cast<shading_blend_mode>(level.blend_mode);
-                return below.under(flagged(level.parent, vector_level_flags_knockout), mode, dissolved(mode, share * top.own(), level.id), shape);
+                return under(below, flagged(level.parent, vector_level_flags_knockout), mode, dissolved(mode, share * top.own(), level.id), shape);
             };
             held[at.depth - 1U] =
                 (level.flags & vector_level_flags_mask) != 0 ? below.masked(mask_value(level, region.drawing.values(), region.outlines.window.encoding, float4(top.color))) : composited();
@@ -212,7 +228,7 @@ struct Pixel_compositor {
         const float share = share_inside(reference.tile, item.fill_rule, at.reference + 1U >= region.list.linear, at.region);
         const auto laid = [&] {
             const Held_level below = held[at.depth];
-            held[at.depth] = below.under(flagged(at.open, vector_level_flags_knockout), mode, share * dissolved(mode, ink(shape, item), item.id), share);
+            held[at.depth] = under(below, flagged(at.open, vector_level_flags_knockout), mode, share * dissolved(mode, ink(shape, item), item.id), share, item.overprint);
             at.top = share < 0.5F || flagged(at.open, vector_level_flags_unseen) ? at.top : uint(item.id);
         };
         share > 0.0F && !at.region.divided ? laid() : void();

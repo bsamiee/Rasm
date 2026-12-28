@@ -502,7 +502,8 @@ struct Paint_rows {
     const device packed_float4* boxes;
 
     MEANING("Premultiplied color of a paint over a pixel, whose place on the page picks its dither") auto color(
-        const device vector_paint& description, const shading_color_encoding encoding, const float dither, const float2 pixel, const uint2 page, const metal::float3x3 scene) const -> float4 {
+        const device vector_paint& description, const shading_color_encoding encoding, const float dither, const float2 pixel, const uint2 page, const metal::float3x3 scene, const bool inks = false)
+        const -> float4 {
         const vector_paint paint = description;
         const float4 tint = premultiply(float4(paint.tint));
         const Coordinates place{scene, transform(paint.frame)};
@@ -511,7 +512,8 @@ struct Paint_rows {
             const float4 color = blend.left(mixed) * tint;
             const auto dithered = [&] {
                 const float2 draws = sample_sequence(page, 0U, 0U)(0U).square;
-                return float4(metal::clamp(color.rgb + (dither * (draws.x + draws.y - 1.0F) * color.a), metal::min(color.rgb, 0.0F), metal::max(color.rgb, color.a)), color.a);
+                const float3 result = metal::clamp(color.rgb + (dither * (draws.x + draws.y - 1.0F) * color.a), metal::min(color.rgb, 0.0F), metal::max(color.rgb, color.a));
+                return float4(inks ? metal::select(color.rgb, result, (color.rgb > 0.0F) && (color.rgb < color.a)) : result, color.a);
             };
             return dither > 0.0F ? dithered() : color;
         };

@@ -155,9 +155,10 @@ struct vector_block {
     uint32_t mixed_stops;
     uint32_t mixed_points;
     shading_color_encoding encoding;
-    uint32_t depth MEANING("Most held levels inside each other");
+    uint16_t depth MEANING("Most held levels inside each other");
+    uint16_t inks;
     uint32_t length MEANING("Bytes of the whole block, in steps of vector_block_alignment");
-    uint32_t reserved;
+    vector_process process;
 };
 
 // --- [OUTLINES]
@@ -239,6 +240,7 @@ struct vector_window {
     float flatness;
     float dither;
     shading_color_encoding encoding;
+    uint32_t first_ink;
     vector_room room;
 };
 
@@ -364,7 +366,7 @@ enum vector_result_constant : uint32_t { vector_result_constant_color, vector_re
 static_assert(sizeof(vector_span) == 20U && sizeof(vector_piece) == 20U && sizeof(vector_arc) == 28U && sizeof(vector_run) == 28U);
 static_assert(sizeof(vector_item) == 100U && alignof(vector_item) == 4U);
 static_assert(sizeof(vector_level) == 64U && sizeof(vector_batch) == 128U && sizeof(vector_block) == 176U);
-static_assert(sizeof(vector_room) == 48U && sizeof(vector_totals) == 128U && sizeof(vector_window) == 176U && sizeof(vector_distance_part) == 20U);
+static_assert(sizeof(vector_room) == 48U && sizeof(vector_totals) == 128U && sizeof(vector_window) == 180U && sizeof(vector_distance_part) == 20U);
 static_assert(sizeof(vector_tile_range) == 16U && alignof(vector_tile_range) == 8U);
 static_assert(sizeof(vector_placed) == 104U && alignof(vector_placed) == 8U && __builtin_offsetof(vector_placed, tiles) == 72U);
 static_assert(sizeof(vector_strip) == 20U && sizeof(vector_tile) == 16U && sizeof(vector_segment) == 32U && sizeof(vector_edge) == 44U && sizeof(vector_crowded_tile) == 12U);

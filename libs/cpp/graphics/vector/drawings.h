@@ -44,7 +44,7 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_paint_space : ui
 typedef struct vector_shape {
     uint32_t path;
     uint32_t stroke MEANING("Stroke drawn along the path, vector_none to fill it");
-    uint32_t paint;
+    uint32_t paint MEANING("First paint row. On an ink page each consecutive row supplies three more tints with the same geometry and opacity");
     uint32_t overprint MEANING("Inks left as they are where the paint does not mark them, one bit each");
     vector_fill_rule fill_rule;
     vector_paint_space paint_space MEANING("Space the frame of the paint starts from");
@@ -92,6 +92,15 @@ typedef struct vector_instances {
     packed_float2 row MEANING("From one row of repeats to the next");
     float row_shift PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a column by which every second row moves, 0.5 for a brick or a half drop");
 } vector_instances;
+
+enum : uint32_t { vector_ink_limit MEMBER(vector_drawing, ink_limit) = 8U };
+
+typedef enum __attribute__((enum_extensibility(closed))) vector_process : uint32_t {
+    vector_process_none = 0U,
+    vector_process_black = 1U,
+    vector_process_cmy = 3U,
+    vector_process_cmyk = 4U
+} vector_process;
 
 // --- [QUERIES]
 
@@ -154,7 +163,9 @@ typedef struct vector_drawing {
     size_t level_count;
     METAL_OBJECT(MTLTexture) const _Nonnull* _Nullable images MEANING("Every texture a paint names, in any order");
     size_t image_count;
-    shading_color_encoding encoding MEANING("Color space of every color and of the page");
+    shading_color_encoding encoding MEANING("Color space of a page of light");
+    uint32_t inks MEANING("0 for light, otherwise up to eight inks. Every three tints take the RGB channels of one paint row, with 0 for bare paper");
+    vector_process process MEANING("Process inks come first, followed by spot inks");
 } vector_drawing;
 
 typedef struct vector_change {
@@ -167,7 +178,7 @@ typedef struct vector_change {
 
 typedef struct vector_view {
     packed_float3x3 transform MEANING("Drawing to pixels of the page, perspective included, with the origin at the top left");
-    packed_float4 background MEANING("Straight color under the drawing");
+    packed_float4 background MEANING("Straight color under the drawing, or the opacity of bare paper on a page of inks");
     uint32_t origin MEANING("First pixel of the page to draw")[2];
     uint32_t extent MEANING("Pixels to draw, of any size")[2];
     uint32_t place MEANING("Pixel of the results where the first one goes")[2];
