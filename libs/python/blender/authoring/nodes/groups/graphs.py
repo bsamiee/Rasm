@@ -1,6 +1,6 @@
 """Nodes, links and zones of one tree as declarations, and the graph expressions come to."""
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Hashable, Iterable, Iterator, Mapping
 from functools import cache, cached_property, reduce
 from graphlib import TopologicalSorter
@@ -20,7 +20,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.simplification import CHANNELS, fitted, input_shape, Inputs, shorter
 from rasm.nodes.expressions.values import broadcast, Expr, Input
-from rasm.nodes.interfaces.items import MenuItem, MenuItems
+from rasm.nodes.interfaces.items import ItemCollection, MenuItem, MenuItems
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.socket_types import StructureType
 from rasm.nodes.interfaces.sockets import Socket
@@ -29,7 +29,7 @@ from rasm.nodes.trees.editing import BUILT_TREES, group_tree, node_class
 from rasm.records.faults import accumulated, combined, Fault, keyed, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash, ContentHash
-from rasm.records.iterables import reachable
+from rasm.records.iterables import grouped, reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -100,7 +100,7 @@ class Graph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def menu(expr: Expr) -> tuple[Expr, tuple[MenuItem, ...]] | None:
             """What a Menu Switch without a key chooses by, and between what."""
             match expr:
-                case Expr(kind=bpy.types.GeometryNodeMenuSwitch, key=None, content=MenuItems(items=items), inputs=(("Menu", Expr() as read), *cases)) if len(cases) == len(items):
+                case Expr(kind=bpy.types.GeometryNodeMenuSwitch, key=None, content=MenuItems(items=items), inputs=(("Menu", Expr() as read), *cases)) if items and len(cases) == len(items):
                     return read, items
                 case _:
                     return None
@@ -108,20 +108,25 @@ class Graph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def source(read: Expr) -> tuple[object, str | int]:
             return read.key or read.occurrence, read.socket
 
-        def gated(expr: Expr, chooser: Expr) -> Input:
-            """The same choice by the outputs of the one switch the menu reaches."""
-            if expr.socket != "Output":
-                return chooser.at(expr.socket, bpy.types.NodeSocketBool)
-            _, first, *others = (value for _, value in expr.inputs)
-            gates = (chooser.at(place, bpy.types.NodeSocketBool) for place in range(2, len(others) + 2))
-            return reduce(lambda held, case: switch(case[0], held, case[1], socket_type=expr.socket_type), zip(gates, others, strict=True), broadcast(first, expr.socket_type))
+        def chooser(readers: tuple[tuple[Expr, tuple[MenuItem, ...]], ...]) -> Expr:
+            """One menu in order of first appearance, even where two switches list its items in different orders."""
+            items = {item.address: item for _, cases in readers for item in cases}
+            return menu_switch(readers[0][0], dict.fromkeys(items.values(), False), socket_type=bpy.types.NodeSocketBool)
+
+        def gated(expr: Expr, shared: Expr, items: tuple[MenuItem, ...]) -> Input:
+            """Reads the shared choice by item, keeping the branches where their inputs live, including inside a zone."""
+            if expr.socket not in {"Output", 0}:
+                address = ItemCollection.MENU.address(items[expr.socket - 1]) if isinstance(expr.socket, int) else expr.socket
+                return shared.at(address, bpy.types.NodeSocketBool)
+            branches = ((shared.at(ItemCollection.MENU.address(item), bpy.types.NodeSocketBool), value) for item, (_, value) in zip(items, expr.inputs[1:], strict=True))
+            complete = isinstance(shared.content, MenuItems) and len(items) == len(shared.content.items)
+            initial = broadcast(next(branches)[1], expr.socket_type) if complete else menu_switch(None, dict[MenuItem, Input](), socket_type=expr.socket_type)
+            return reduce(lambda held, case: switch(case[0], held, case[1], socket_type=expr.socket_type), branches, initial)
 
         @cache
         def settled(expr: Expr) -> Input:
-            read = menu(expr)
-            chooser = None if read is None else choosers.get(source(read[0]))
-            if chooser is not None and expr.occurrence is not chooser:
-                found = gated(expr, chooser)
+            if (read := menu(expr)) is not None and (shared := choosers.get(source(read[0]))) is not None and expr.occurrence is not shared:
+                found = gated(expr, shared, read[1])
                 return settled(found) if isinstance(found, Expr) else found
             match shorter(expr, operands, shader=shader) if expr.key is None else None:
                 case Expr(socket_type=shape) as found if shape is expr.socket_type:
@@ -153,9 +158,8 @@ class Graph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return views, tuple(TopologicalSorter({expr.occurrence: tuple(source.occurrence for source in sources(expr)) for expr in views}).static_order())
 
         views, upstream_first = arranged(roots, stated)
-        read_menus = tuple(found for expr in upstream_first if (found := menu(expr)) is not None)
-        shared = Counter(source(read) for read, _ in read_menus)
-        choosers = {source(read): menu_switch(read, dict.fromkeys(items, False), socket_type=bpy.types.NodeSocketBool) for read, items in read_menus if shared[source(read)] > 1}
+        read_menus = grouped((source(found[0]), found) for expr in upstream_first if (found := menu(expr)) is not None)
+        choosers = {key: chooser(readers) for key, readers in read_menus.items() if len(readers) > 1}
         simplest = {expr: operands(expr) for expr in upstream_first}
         held = (root for view in views for root in (*view.kept, *(() if view.key is None else (view,))))
         _, order = arranged((*roots, *held), lambda expr: simplest[expr] if expr in simplest else operands(expr))
