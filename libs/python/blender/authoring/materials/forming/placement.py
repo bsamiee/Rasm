@@ -30,6 +30,7 @@ from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.groups.functions import GroupFunction, node_group
 from rasm.nodes.groups.graphs import End
 from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.interfaces.socket_types import base_socket
 from rasm.nodes.interfaces.sockets import Fixed
 from rasm.nodes.trees.editing import emptied, group_tree, new_node, set_group_tree, tree_of
 from rasm.nodes.trees.insertion import insert_group
@@ -360,8 +361,8 @@ def vary_by_object(control: bpy.types.NodeSocket, /, values: Mapping[bpy.types.O
     Returns:
         The node that reads the property.
     """
-    kinds = {"number": bpy.types.NodeSocketFloat | bpy.types.NodeSocketInt, "vector": bpy.types.NodeSocketVector, "color": bpy.types.NodeSocketColor}
-    key, node = next((key for key, kind in kinds.items() if isinstance(control, kind)), None), control.node
+    kinds = {bpy.types.NodeSocketFloat: "number", bpy.types.NodeSocketInt: "number", bpy.types.NodeSocketVector: "vector", bpy.types.NodeSocketColor: "color"}
+    key, node = kinds.get(base_socket(type(control))), control.node
     if key is None or node is None or not isinstance(tree := node.id_data, bpy.types.NodeTree):
         return Error(Fault.of(Reason.OUTSIDE, node, control, member="numbers, vectors and colors"))
     titled = node.label or group_tree(node).map(lambda held: held.name).default_value(node.name)
