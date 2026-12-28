@@ -393,7 +393,7 @@ file sealed class ObjectSnapshotStore(Seq<ObjectSnapshot> initial) {
 
         IO<DocumentHold> Watch(uint serial)
             => Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), watcher =>
-                DocumentEvents.ObjectReplacing.WithHeadless(HeadlessSources.All).In(doc)
+                DocumentEvents.ObjectReplacing.In(doc)
                     .Subscribe(Capture).Scoped(Some(watcher)).Map(_ => Held(serial, watcher)));
     }
 

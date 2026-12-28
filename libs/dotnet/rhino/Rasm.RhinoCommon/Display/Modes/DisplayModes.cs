@@ -272,7 +272,7 @@ public static class DisplayModes {
 
     public static HostEvent<Guid> Changed { get; } = HostEvent.Of(s_raised).Choose(identity)
         + HostEvent.Of<DisplayModeChangedEventArgs>(
-            static handler => DisplayPipeline.DisplayModeChanged += handler, static handler => DisplayPipeline.DisplayModeChanged -= handler, mainThread: true)
+            static handler => DisplayPipeline.DisplayModeChanged += handler, static handler => DisplayPipeline.DisplayModeChanged -= handler)
             .Choose(static args => Conversions.Present(!Viewports.Switched(args), args.ChangedDisplayModeId));
 
     internal static Unit Raise(Seq<Guid> ids) => ids.Iter(static id => ignore(s_raised.Swap(_ => Some(id))));

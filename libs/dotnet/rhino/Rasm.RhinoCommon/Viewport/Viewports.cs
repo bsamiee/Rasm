@@ -35,7 +35,7 @@ public static class Viewports {
     // --- [SIGNALS]
 
     public static DocumentEvent<DrawEventArgs> ProjectionChanged { get; } =
-        HostEvent.Of<DrawEventArgs>(static h => DisplayPipeline.ViewportProjectionChanged += h, static h => DisplayPipeline.ViewportProjectionChanged -= h, mainThread: true)
+        HostEvent.Of<DrawEventArgs>(static h => DisplayPipeline.ViewportProjectionChanged += h, static h => DisplayPipeline.ViewportProjectionChanged -= h)
             .Choose(static args => Optional(args.Viewport).Map(viewport => (Args: args, Viewport: viewport.Id, Counter: viewport.ChangeCounter)))
             .Distinct(static row => (Document: Conversions.Serial(row.Args.RhinoDoc), row.Viewport), static row => row.Counter)
             .Choose(static row => Some(row.Args))
@@ -64,7 +64,7 @@ public static class Viewports {
             .Documented(static args => Conversions.Serial(args.View?.Document));
 
     public static DocumentEvent<DisplayModeChangedEventArgs> ModeSwitched { get; } =
-        HostEvent.Of<DisplayModeChangedEventArgs>(static h => DisplayPipeline.DisplayModeChanged += h, static h => DisplayPipeline.DisplayModeChanged -= h, mainThread: true)
+        HostEvent.Of<DisplayModeChangedEventArgs>(static h => DisplayPipeline.DisplayModeChanged += h, static h => DisplayPipeline.DisplayModeChanged -= h)
             .Choose(static args => Conversions.Present(Switched(args), args)).Documented(static args => Conversions.Serial(args.RhinoDoc));
 
     public static bool Switched(DisplayModeChangedEventArgs args)

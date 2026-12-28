@@ -58,14 +58,14 @@ public sealed record SynchronizedFrame<T>(ArchiveFrame<T> RhinoFrame, DocumentVa
         => Follow(
             rhino,
             grasshopper,
-            DocumentEvents.Opened.WithHeadless().In(rhino).Signal()
+            DocumentEvents.Opened.In(rhino).Signal()
                 + DocumentEvents.PropertiesChanged.In(rhino).Signal()
                 + DocumentEvents.UndoRedone.In(rhino).Signal());
 
     public IO<Unit> Follow(RhinoDoc rhino, Document grasshopper, HostEvent<Unit> rhinoChanged)
         => IO.lift(static () => Ref(Option<Owned<Unit>>.None)).Bind(slot => Scopes.Replace(slot,
             from changes in Scopes.Acquired(IO.lift(() => new Updates(this, rhino, grasshopper)), static updates => updates.Close)
-            let closing = DocumentEvents.Closing.WithHeadless().In(rhino).Signal() + HostEvent.Of<DocumentStateEventArgs>(
+            let closing = DocumentEvents.Closing.In(rhino).Signal() + HostEvent.Of<DocumentStateEventArgs>(
                 handler => grasshopper.StateChanged += handler, handler => grasshopper.StateChanged -= handler)
                 .Choose(static args => Conversions.Present(args.NewState is DocumentState.Closing or DocumentState.Closed, unit))
             from detached in closing.Within(_ => changes.Close >> Scopes.Clear(slot))

@@ -55,10 +55,9 @@ public sealed record ViewConduit {
 
     public IO<Unit> Enable(Redraw redraw)
         => Exclusive && !InCaptures ? IO.fail<Unit>(Fault.Of(RhinoReason.Invalid, Binding))
-            : Scopes.Owned(IO.env.Bind(scope => new Registration(this, redraw, scope).Open()))
-            .Bind(active => Binding.Traverse(target => DocumentEvents.Closing.WithHeadless(HeadlessSources.All).In(target.Document)
-                .Within(_ => active.Release).Scoped(Some(active.Scope))
-                .Ensuring(result => result.IsFail ? active.Release : unitIO)).As().Map(unit)).OnMainThread;
+            : Binding.Match(Some: target => target.Document.Follow(Registered(redraw)), None: () => Scopes.Owned(Registered(redraw))).Map(unit).OnMainThread;
+
+    private IO<Unit> Registered(Redraw redraw) => IO.env.Bind(scope => new Registration(this, redraw, scope).Open());
 
     private sealed class Registration(ViewConduit owner, Redraw redraw, EnvIO scope) {
         private readonly Ref<Option<Owned<Ports>>> _ports = Ref(Option<Owned<Ports>>.None);
@@ -139,10 +138,10 @@ public sealed record ViewConduit {
 
     private static HostEvent<Unit> Changes(RhinoDoc doc)
         => Viewports.Changed(doc).Signal()
-            + (DocumentEvents.ObjectAdded.WithHeadless().In(doc) + DocumentEvents.ObjectDeleted.WithHeadless().In(doc)
-                + DocumentEvents.ObjectUndeleted.WithHeadless().In(doc) + DocumentEvents.ObjectPurged.WithHeadless().In(doc))
+            + (DocumentEvents.ObjectAdded.In(doc) + DocumentEvents.ObjectDeleted.In(doc)
+                + DocumentEvents.ObjectUndeleted.In(doc) + DocumentEvents.ObjectPurged.In(doc))
                 .Choose(static args => Conversions.Present(args.TheObject is DetailViewObject, unit))
-            + DocumentEvents.ObjectReplaced.WithHeadless().In(doc)
+            + DocumentEvents.ObjectReplaced.In(doc)
                 .Choose(args => Conversions.Present(doc.Objects.FindId(args.Added.Id) is DetailViewObject
                     || RhinoObject.FromRuntimeSerialNumber(args.Deleted.RuntimeSerialNumber) is DetailViewObject, unit));
 

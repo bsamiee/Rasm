@@ -65,7 +65,7 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
                 };
             })
             from included in ChannelRequest.Include(doc, toSeq(GuideRole.Items).Map(static RenderChannel (role) => role.Channel))
-            from stamp in DocumentEvents.Stamp(doc)
+            from stamp in DocumentStamp.Of(doc)
             from source in new CameraSource.Port(new ViewportTarget.Active()).Read(doc)
             from picture in scene.Run(doc, session =>
                 (from view in session.Camera

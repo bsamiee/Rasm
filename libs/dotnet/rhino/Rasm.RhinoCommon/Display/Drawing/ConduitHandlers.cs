@@ -29,11 +29,11 @@ internal sealed class ConduitHandlers(ViewConduit owner, Func<Guid, uint, Active
                .Map(static read => act((CalculateBoundingBoxEventArgs args) => Conversions.Present(read()).Iter(args.IncludeBoundingBox))).Strict()
            from started in when(!owner.InitFrameBuffer.IsEmpty, Started()).As()
            from pretransparent in Joined(Draws(transparent), nameof(ViewConduit.PreDrawTransparentObjects)).Traverse(draw =>
-               HostEvent.Of<DrawEventArgs>(static h => DisplayPipeline.PreDrawTransparentObjects += h, static h => DisplayPipeline.PreDrawTransparentObjects -= h, mainThread: true)
+               HostEvent.Of<DrawEventArgs>(static h => DisplayPipeline.PreDrawTransparentObjects += h, static h => DisplayPipeline.PreDrawTransparentObjects -= h)
                    .Choose(args => Conversions.Present(Shows(args), args)).Subscribe(draw)).As()
            from drawn in Joined(owner.PostDrawObject, nameof(ViewConduit.PostDrawObject)).Traverse(draw =>
                IO.lift(owner.Scope.Compile).Bind(matches =>
-                   HostEvent.Of<DrawObjectEventArgs>(static h => DisplayPipeline.PostDrawObject += h, static h => DisplayPipeline.PostDrawObject -= h, mainThread: true)
+                   HostEvent.Of<DrawObjectEventArgs>(static h => DisplayPipeline.PostDrawObject += h, static h => DisplayPipeline.PostDrawObject -= h)
                        .Choose(args => Conversions.Present(Shows(args) && args.RhinoObject is { } obj && matches(obj), args)).Subscribe(draw))).As()
            select Conduits(new Channels(
                Joined(owner.CalculateBoundingBox + bounds, nameof(ViewConduit.CalculateBoundingBox)),
@@ -86,7 +86,7 @@ internal sealed class ConduitHandlers(ViewConduit owner, Func<Guid, uint, Active
         return owner.InCaptures && Native.Available
             ? Native.Register(nameof(ViewConduit.InitFrameBuffer), start, static (session, context, handle) =>
                 HostNative.rhino_frame_start_add(session, new() { @on = &Begin, released = &Native.Released, context = context }, handle)).Map(unit)
-            : HostEvent.Of<InitFrameBufferEventArgs>(static h => DisplayPipeline.InitFrameBuffer += h, static h => DisplayPipeline.InitFrameBuffer -= h, mainThread: true)
+            : HostEvent.Of<InitFrameBufferEventArgs>(static h => DisplayPipeline.InitFrameBuffer += h, static h => DisplayPipeline.InitFrameBuffer -= h)
                 .Subscribe(args => {
                     DisplayPipeline pipeline = Native.Pipeline(ManagedPipeline(args));
                     if ((!owner.InCaptures && pipeline.IsCapturing) || pipeline.Viewport is not { } viewport) return;

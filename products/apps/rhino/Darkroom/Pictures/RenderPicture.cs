@@ -110,7 +110,7 @@ internal static class RenderPicture {
 
     private static IO<CameraFrame> Captured(Workspace workspace, ViewportCapture request, PixelExtent extent,
         Option<(Guid Owner, DisplayModeDefinition Style)> draft = default, Option<ComparisonPage> page = default, Option<StyleRevision> appearance = default)
-        => from scene in workspace.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentEvents.Stamp(workspace.Document))
+        => from scene in workspace.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentStamp.Of(workspace.Document))
            let capture = request with { Camera = request.Camera with { Pixels = new Size(extent.Width, extent.Height) } }
            from texture in PictureCache.Of(workspace.Document).GetOrCapture(new ViewportStyleKey(capture, scene, page, appearance), () =>
                from renderer in MetalRenderer.Default
@@ -275,7 +275,7 @@ internal static class RenderPicture {
     }
 
     private static IO<TextureLease> Model(PictureCache cache, Workspace workspace, Guid source, PictureKind.ModelCapture model, PixelExtent extent)
-        => workspace.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentEvents.Stamp(workspace.Document))
+        => workspace.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentStamp.Of(workspace.Document))
             .Bind(stamp => cache.GetOrRender(new PictureKey(source, workspace.Picture.Revision, model, s_whole, extent) { Scene = stamp }, () =>
                 from sized in IO.lift(model.Camera.Sized(new Size(extent.Width, extent.Height)))
                 from renderer in MetalRenderer.Default

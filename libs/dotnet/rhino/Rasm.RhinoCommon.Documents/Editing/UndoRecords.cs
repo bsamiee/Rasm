@@ -72,7 +72,7 @@ file sealed class UndoPayloadRegistry {
             (DocumentEvents.UndoRedone.Subscribe(args => {
                 if (args.IsPurgeRecord) PurgeRecord(args.DocumentSerialNumber, args.UndoSerialNumber);
             })
-                >> DocumentEvents.Closing.WithHeadless(HeadlessSources.All).Subscribe(args => PurgeDocument(args.DocumentSerialNumber)))
+                >> DocumentEvents.Closing.WithHeadless().Subscribe(args => PurgeDocument(args.DocumentSerialNumber)))
             .Scoped(Some(created)),
             nameof(UndoRecords.Register));
         if (subscribed.IsFail) Retire(created)?.Dispose();

@@ -106,7 +106,7 @@ file sealed class SnapshotClientRegistry {
 
                         if (created is null) return;
                         Fin<Unit> subscribed = Session.Run(
-                            DocumentEvents.Closing.WithHeadless(HeadlessSources.All)
+                            DocumentEvents.Closing.WithHeadless()
                                 .Subscribe(static args => {
                                     HashMap<Guid, (SnapShotsClient Client, Action<uint> Evict)> clients;
                                     lock (s_shared._gate) clients = s_shared._state.Clients;

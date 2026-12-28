@@ -35,7 +35,7 @@ internal static class RenderPreview {
            from added in unless(queue.Entries.Exists(held => held.Id == entry.Id), RenderQueue.Of(doc).Write(new Commit<RenderQueue>(
                Wording.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label)), current => current.Added(entry)))).As()
            from started in Preview(
-               from stamp in DocumentEvents.Stamp(doc)
+               from stamp in DocumentStamp.Of(doc)
                from saved in job.At(selected.Moment, selected.Previous).Render(doc, view =>
                    KeptFrames.Capture(view, entry.Id, selected.Moment.Number.IfNone(SequenceNumber.MinValue), settings.KeptSide, grade, Some(stamp)))
                from shown in ShowPrint(doc, saved, Some(grade))
@@ -65,7 +65,7 @@ internal static class RenderPreview {
                from selected in tile.PreviewMoment(doc, source.Moment.To(), None)
                let moment = new JobFrame(Some(source.Moment), prior.Time) { Settings = selected.Moment.Settings }
                from accepted in Accept(doc, job.At(moment), settings)
-               from stamp in DocumentEvents.Stamp(doc)
+               from stamp in DocumentStamp.Of(doc)
                from merged in job.At(moment).Render(doc, view =>
                    GradeEffect.Definition.Run(Some(doc), EffectChain.Empty)
                        .Bind(run => use(GradedFrame.Open(run with { Working = prior.Working }, view)))

@@ -51,7 +51,7 @@ internal static class KeptFrames {
         => IO.lift(SequenceNumber.From(moment)).Bind(number => Save(entry, number, frame, side, stamp)).Map(unit);
 
     internal static IO<KeptGeneration> Capture(RenderedView view, Guid entry, SequenceNumber moment, int side, EffectChain grade, Option<DocumentStamp> stamp = default, Option<Guid> attempt = default)
-        => (from captured in stamp.Map(IO.pure).IfNone(() => DocumentEvents.Stamp(view.Document))
+        => (from captured in stamp.Map(IO.pure).IfNone(() => DocumentStamp.Of(view.Document))
             from run in GradeEffect.Definition.Run(Some(view.Document), grade)
             from frame in use(GradedFrame.Open(run, view, Some(captured)))
             from kept in Save(entry, moment, frame, side, Some(captured), attempt)
