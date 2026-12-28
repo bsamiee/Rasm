@@ -10,6 +10,7 @@ using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Rendering;
+using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using Rasm.Typography;
 using SkiaSharp;
