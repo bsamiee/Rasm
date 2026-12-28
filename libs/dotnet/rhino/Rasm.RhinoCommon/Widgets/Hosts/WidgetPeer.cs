@@ -441,7 +441,7 @@ internal sealed unsafe class WidgetPeer<TState>(
                 from ran in
                 (from onto in receivers
                  from port in viewport
-                 select Viewports.With(doc, new ViewportTarget.Id(port), row =>
+                 select Viewports.With(doc, port, row =>
                      (from screen in Viewports.Screen(row.Viewport)
                       from client in screen.Project(point)
                       let at = Viewports.ToParent(screen.Port, client)

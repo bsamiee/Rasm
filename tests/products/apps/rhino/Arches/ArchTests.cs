@@ -4,7 +4,6 @@ using Arches.Viewport.Controls;
 using CsCheck;
 using Rasm.Masonry;
 using Rasm.RhinoCommon.Input;
-using Rasm.RhinoCommon.Viewport;
 using Xunit;
 
 namespace Arches.Tests;
@@ -83,7 +82,7 @@ public sealed class ArchTests {
                 Stones = true,
                 Plane = ArchPlane.CPlane,
                 Metres = conversion,
-                Site = new PlacementSite.Springing(new ArchGround(pick, new ViewFrame(new ViewportTarget.Active(), Plane.WorldYZ) { Direction = -Vector3d.XAxis }, None)),
+                Site = new PlacementSite.Springing(new ArchGround(pick, new ViewFrame(Guid.Empty, Plane.WorldYZ) { Direction = -Vector3d.XAxis }, None)),
             };
             Arch placed = ArchParameters.BothFeet.Written(placing.Begun.ThrowIfFail(), metres).ThrowIfFail().Arch;
             double half = metres / (2d * conversion);
@@ -96,7 +95,7 @@ public sealed class ArchTests {
     [Fact]
     public void FacingTakesThePickedPlaneEvenInTopViewAndPointsTheStonesAwayFromTheEye() {
         Plane face = new(Point3d.Origin, -Vector3d.YAxis, Vector3d.ZAxis);
-        ViewFrame view = new(new ViewportTarget.Active(), Plane.WorldXY) { Direction = new Vector3d(-1d, 0d, -4d) };
+        ViewFrame view = new(Guid.Empty, Plane.WorldXY) { Direction = new Vector3d(-1d, 0d, -4d) };
         PlacementSession placing = PlacementSession.First(ArchType.Semicircular) with {
             Site = new PlacementSite.Springing(new ArchGround(Point3d.Origin, view, Some((face.Origin, face)))),
             Stones = true,

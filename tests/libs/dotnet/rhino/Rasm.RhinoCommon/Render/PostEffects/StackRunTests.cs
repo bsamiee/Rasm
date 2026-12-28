@@ -86,7 +86,7 @@ public sealed class StackRunTests(Fixtures fixtures) {
         PixelFrame light = Light(static at => new Vector4(at.X / 320f, at.Y / 200f, at is { X: > 150 and < 156, Y: > 90 and < 96 } ? 40f : 0.2f, 1f));
 
         _ = await RhinoHost.RunAsync(RhinoHost.Native(
-            from camera in new CameraSource.Port(new ViewportTarget.Active()).Read(doc)
+            from camera in new CameraSource.Port(ViewportTarget.Active).Read(doc)
             from source in IO.lift(FrameSource.Of(light))
             let run = new StackRun(Some(doc), Chain(effect)) { Camera = Some(camera) }
             from whole in run.Rendered(source)
@@ -109,7 +109,7 @@ public sealed class StackRunTests(Fixtures fixtures) {
 
         _ = await RhinoHost.RunAsync(RhinoHost.Native((
             from renderer in use(use(MetalRenderer.Default).Bind(held => held.With(_ => Fin.Succ<IDenoiser>(new CopyingDenoiser(asked)))))
-            from camera in new CameraSource.Port(new ViewportTarget.Active()).Read(doc)
+            from camera in new CameraSource.Port(ViewportTarget.Active).Read(doc)
             from source in IO.lift(FrameSource.Of(light))
             let run = noisy with { Renderer = Some(renderer), Camera = Some(camera) }
             from drawable in run.Drawable(s_large)
@@ -150,7 +150,7 @@ public sealed class StackRunTests(Fixtures fixtures) {
         FrameSequence shot = new(24d, toHashMap(frames.Map(static (saved, frame) => (frame, Seq(saved.Small, saved.Print)))));
 
         (PixelFrame shown, IO<PixelFrame> missing) = await RhinoHost.RunAsync(RhinoHost.Native(
-            from camera in new CameraSource.Port(new ViewportTarget.Active()).Read(doc)
+            from camera in new CameraSource.Port(ViewportTarget.Active).Read(doc)
             from sources in IO.lift(frames.Traverse(static saved => FrameSource.Of(saved.Light)).As())
             from kept in frames.Zip(sources).Map(static (row, frame) => (Saved: row.First, Source: row.Second, Frame: frame)).IterM(row => FrameArchive.Keep(
                 new RenderedView(row.Source, doc, camera) { Time = Some(NodaTime.Duration.FromSeconds(row.Frame / 24d)) }, Gamut.StandardRgb, TimeProvider.System,

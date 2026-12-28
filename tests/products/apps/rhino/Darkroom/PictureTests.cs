@@ -50,7 +50,7 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
         SessionView session = new(new Stage(SKRect.Create(size.Width, size.Height), 1f), PanelState.Docked, PanelInterface.Picture, Hidden: false);
 
         Seq<Seq<SKColor>> samples = await RhinoHost.RunAsync((
-            from camera in new CameraSource.Port(new ViewportTarget.Active()).Read(doc)
+            from camera in new CameraSource.Port(ViewportTarget.Active).Read(doc)
             from tolerances in Tolerances.Read(doc)
             from frames in Seq(new Vector4(0.25f, 0f, 0f, 1f), new Vector4(0f, 0.25f, 0f, 1f)).MapM(color => IO.lift(FrameSource.Of(Painted(color)))
                 .Bind(source => use(GradedFrame.Open(new StackRun(Some(doc), EffectChain.Empty), new RenderedView(source, doc, camera)))))

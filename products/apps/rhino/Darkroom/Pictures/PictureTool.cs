@@ -16,7 +16,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.Viewport;
 using Rhino;
 using Rhino.UI;
 using Wacton.Unicolour;
@@ -105,7 +104,7 @@ internal closed record PictureTool {
                 Sided(new CompareSide.Plain()),
                 .. workspace.Picture.RegisteredPrevious.Map(_ => Sided(new CompareSide.Prior())).ToSeq(),
                 .. workspace.Picture.Viewer.Map(viewer => Row.Run<Workspace>(Wording.Write(culture, "Pill.Model"), held =>
-                    ViewportComparison.CurrentOf(held.Document, new ViewportTarget.Id(viewer.Viewport)).Bind(current => Workspace.Write(held.Document, view =>
+                    ViewportComparison.CurrentOf(held.Document, viewer.Viewport).Bind(current => Workspace.Write(held.Document, view =>
                         Adjusted(held with { View = view }, active => active with { Against = new CompareSide.Model(current.Mode.Id, viewer.Viewport) }).View)))
                     .Chosen(Against is CompareSide.Model)).ToSeq(),
                 Overlays.Folded(nameof(CompareSide.Look), Named<CompareSide.Look>("Strip.Looks"), workspace.Looks.Stacks.Map(look => Sided(new CompareSide.Look(look.Id)))),

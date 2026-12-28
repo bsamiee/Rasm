@@ -26,7 +26,7 @@ public sealed record ViewportScene(uint Document, Guid Viewport, DocumentStamp M
 
     [Description("Fails once the viewport shows something else. The mark follows the model from before the scene was read, and spares reading all of it again")]
     public IO<Unit> Unchanged(RhinoDoc doc, DocumentMark mark)
-        => mark.Stamp.Bind(model => Shown(doc, new ViewportTarget.Id(Viewport), model))
+        => mark.Stamp.Bind(model => Shown(doc, Viewport, model))
             .Bind(shown => IO.lift(Fault.Unless(shown == this, RhinoReason.Mismatched, (Document, Viewport))));
 
     internal static IO<ViewportScene> Shown(RhinoDoc doc, ViewportTarget target, DocumentStamp model)
@@ -68,7 +68,7 @@ public sealed record ViewportCapture(ViewportTarget Target, CameraView Camera, G
             from mark in DocumentMark.Since(doc)
             from scene in mark.Stamp.Bind(model => ViewportScene.Shown(doc, Target, model))
             from agreed in IO.lift(Fault.Unless(Scene.ForAll(held => held == scene), RhinoReason.Mismatched, Target))
-            let target = new ViewportTarget.Id(scene.Viewport)
+            let target = scene.Viewport
             from renders in DisplayModes.With(Mode, static mode => IO.lift(() => DisplayModes.HostsRenderer(mode)))
             let pause = Conversions.Present(renders, IO.yieldFor(s_pause.ToTimeSpan())
                 >> mark.Stamp.Bind(model => IO.lift(Fault.Unless(model == scene.Model, RhinoReason.Mismatched, (scene.Document, scene.Viewport)))))

@@ -17,7 +17,7 @@ public sealed class SurfaceStrokeTests {
         => RhinoHost.RunAsync(RhinoHost.Headless(static doc => DocumentUnits.Read(doc).Bind(units => IO.lift(() => {
             using Brep wall = new Box(Plane.WorldXY, new Interval(0, 4), new Interval(0, 2), new Interval(0, 3)).ToBrep();
             using ObjRef reference = new(doc, doc.Objects.AddBrep(wall));
-            PointMove To(Point3d at) => new(at, None, new ViewFrame(new ViewportTarget.Active(), Plane.WorldXY), HeldKey.LeftButton, None) {
+            PointMove To(Point3d at) => new(at, None, new ViewFrame(Guid.Empty, Plane.WorldXY), HeldKey.LeftButton, None) {
                 Face = FaceHit.Of(reference, at, doc.ModelAbsoluteTolerance),
             };
 

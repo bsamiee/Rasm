@@ -11,7 +11,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
-using Rasm.RhinoCommon.Viewport;
 using Rhino.DocObjects;
 
 namespace Arches.Placement;
@@ -34,7 +33,7 @@ internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d
     public static ArchGround Resolved(Point3d point, ViewFrame view, Option<FaceHit> face)
         => new(point, view, face.Filter(Surface).Map(static hit => (hit.At, hit.Plane.IfNone(hit.Frame))));
 
-    public static ViewFrame Coordinates => new(new ViewportTarget.Active(), Plane.WorldXY) { Direction = -Vector3d.ZAxis };
+    public static ViewFrame Coordinates => new(Guid.Empty, Plane.WorldXY) { Direction = -Vector3d.ZAxis };
 
     private Vector3d Right => Vector3d.CrossProduct(View.Direction, Vector3d.ZAxis);
 

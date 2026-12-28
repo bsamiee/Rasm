@@ -24,7 +24,7 @@ public closed record PickRegion {
 }
 
 public sealed record PickRequest(PickRegion Region) {
-    public ViewportTarget Viewport { get; init; } = new ViewportTarget.Active();
+    public ViewportTarget Viewport { get; init; } = ViewportTarget.Active;
     public Option<PickMode> PickMode { get; init; }
     public GeometryAttributeFilter Attributes { get; init; }
     public Option<bool> PickGroupsEnabled { get; init; }

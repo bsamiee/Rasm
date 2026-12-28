@@ -3,7 +3,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Renderers;
-using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rhino;
 using Rhino.Display;
@@ -85,7 +84,7 @@ public sealed class RenderEngineTests(Fixtures fixtures) {
             from view in RhinoHost.View(doc, nameof(RenderEngineTests), DefinedViewportProjection.Perspective, size)
             from info in use(() => new ViewInfo(view.ActiveViewport))
             from window in use(() => Assert.IsType<RenderWindow>(RenderWindow.Create(size)))
-            from camera in new CameraSource.Port(new ViewportTarget.Id(view.ActiveViewportID)).Read(doc)
+            from camera in new CameraSource.Port(view.ActiveViewportID).Read(doc)
             from sized in IO.lift(camera.Sized(size))
             from stopped in RenderLoop.Started(new RenderOpening(engine, doc, new RenderTarget.Window(new RenderStart.Full(), Preview: false), window, info, sized) {
                 Shown = static _ => unitIO,
@@ -117,7 +116,7 @@ public sealed class RenderEngineTests(Fixtures fixtures) {
             from copied in Calls.Accepted(() => capture.StartRenderer(size.Width, size.Height, doc, info, camera, forCapture: true, captured))
             from ended in IO.lift(capture.ShutdownRenderer)
             from stopped in IO.lift(() => Assert.False(capture.IsRendererStarted()))
-            from held in ViewportRender.In(doc, new ViewportTarget.Id(port.Id))
+            from held in ViewportRender.In(doc, port.Id)
             select held));
 
         Assert.Equal(Probe.Definition.Viewport.Map(static mode => mode.Id), found.Map(static render => render.Mode));

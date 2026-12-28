@@ -46,8 +46,8 @@ public closed record RenderView {
 
     public ViewportTarget Target
         => this switch {
-            Specific { Viewport: var name } => new ViewportTarget.Named(name),
-            Active or Named or Snapshot => new ViewportTarget.Active(),
+            Specific { Viewport: var name } => name,
+            Active or Named or Snapshot => ViewportTarget.Active,
         };
 
     public IO<Size> ViewportSize(RhinoDoc doc)

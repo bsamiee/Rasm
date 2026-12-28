@@ -87,7 +87,7 @@ public sealed class PictureLightingTests(Fixtures fixtures) {
             from sky in use(() => RenderEnvironment.NewBasicEnvironment(simulated, doc))
             from added in Calls.Accepted(() => doc.RenderEnvironments.Add(sky))
             from lit in RenderSettingsSource.Edit(doc, Sunlit(s_afternoon))
-            from shown in DisplayModes.Of(doc, new ViewportTarget.Active()).Write(DisplayModeDescription.RenderedId)
+            from shown in DisplayModes.Of(doc, ViewportTarget.Active).Write(DisplayModeDescription.RenderedId)
             from model in PictureLighting.Of(doc)
             let day = toSeq(Range(0, 24)).Map(hour => new RenderJob {
                 Settings = [Sunlit(s_afternoon.Date.AtMidnight().PlusHours(hour)), .. hour is 6 or 17 ? Seq(RenderEnvironments.Throughout(sky.Id)) : []],

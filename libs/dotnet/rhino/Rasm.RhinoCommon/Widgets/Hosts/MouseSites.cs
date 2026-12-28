@@ -6,6 +6,14 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal readonly record struct ViewportIdentity(uint Document, uint View, Guid Id) {
+    internal static Option<ViewportIdentity> Of(RhinoView? view, Guid id)
+        => view is { Document: { IsClosing: false } owner } && id != Guid.Empty
+            ? Some(new ViewportIdentity(owner.RuntimeSerialNumber, view.RuntimeSerialNumber, id)) : None;
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class MouseSites {
@@ -23,7 +31,7 @@ internal static class MouseSites {
         Seq<ViewportRef> rows = Viewports.Members(Seq(layout), details: true);
         try {
             return rows.Bind(Matching).Take(2).Strict() is [var match]
-                ? match.Row.Identity.Bind(site => run(site, match.Row.Viewport, match.Client)) : None;
+                ? ViewportIdentity.Of(match.Row.View, match.Row.Id).Bind(site => run(site, match.Row.Viewport, match.Client)) : None;
         } finally {
             _ = rows.Iter(static row => row.Dispose());
         }

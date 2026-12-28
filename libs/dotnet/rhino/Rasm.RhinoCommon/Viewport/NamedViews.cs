@@ -70,7 +70,7 @@ public sealed record NamedViewState(string Name) : NamedState(Table, Name) {
     [Description("Changes the view before it is stored")]
     public Func<ViewInfo, IO<Unit>> Stage { get; init; } = static _ => unitIO;
 
-    public ViewportSet Viewports { get; init; } = new ViewportTarget.Active();
+    public ViewportSet Viewports { get; init; } = ViewportTarget.Active;
 
     public RestorePacing Pacing { get; init; } = new RestorePacing.Immediate();
 
@@ -106,7 +106,7 @@ public static class NamedViews {
 
     [Description("Finds the named view a viewport shows")]
     public static IO<Option<NamedViewState>> Current(RhinoDoc doc, Guid viewport)
-        => Viewports.With(doc, new ViewportTarget.Id(viewport), row =>
+        => Viewports.With(doc, viewport, row =>
             from shown in CameraSource.Read(doc, row)
             let space = Viewports.SpaceIn(Some(row.Viewport))
             from tolerances in Tolerances.Read(doc, space)
@@ -252,7 +252,7 @@ public static class NamedViews {
                    })
                    select (Mode: mode, Clipping: clipping);
         }).Bind(settings => when(settings.Mode, Moded(row.Viewport, stored.DisplayModeId)).As()
-            >> when(settings.Clipping, ViewportClipping.SetSectionBehavior(row.Viewport, stored.SectionBehavior)).As());
+            >> when(settings.Clipping, Viewports.SetSectionBehavior(row.Viewport, stored.SectionBehavior)).As());
 
     internal static IO<Unit> Applied(RhinoDoc doc, int index, ViewInfo stored, RhinoViewport viewport, RestorePacing pacing)
         => IO.lift(() => pacing.Restore(doc.NamedViews, index, stored, viewport))
@@ -263,7 +263,7 @@ public static class NamedViews {
             row => use(() => new RhinoViewport(row.Viewport)).Map(copy => (
                 Copy: copy,
                 Size: Conversions.Present(row.Detail.IsNone, row.Viewport.Size),
-                Clipping: ViewportClipping.Linked(doc, row))),
+                Clipping: Viewports.Clipping(doc, row))),
             (row, state) => Restored(doc, row, state.Copy, state.Size, state.Clipping));
 
     private static unsafe IO<Unit> Restored(RhinoDoc doc, ViewportRef row, RhinoViewport copy, Option<Size> size, HashSet<Guid> planes)
@@ -271,7 +271,7 @@ public static class NamedViews {
             size.Traverse(held => unless(row.Viewport.Size == held, IO.lift(() => Viewports.Resize(row.View, held))).As()).As().Map(unit),
             IO.lift(() => Native.Available
                 ? CameraPose.Applied(row, new rhino_viewport_edit { state = (CRhinoViewport*)Interop.NativeNonConstPointer(copy) }, copy) : RestoreManaged(row.Viewport, copy)),
-            ViewportClipping.Restore(doc, row, planes))).Map(unit);
+            Viewports.Clip(doc, Seq(row), (_, _) => planes).Map(unit))).Map(unit);
 
     private static Fin<Unit> RestoreManaged(RhinoViewport viewport, RhinoViewport copy) {
         using ViewInfo view = new(copy);

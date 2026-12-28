@@ -342,7 +342,7 @@ internal static class ViewportHandles {
             WidgetPart locate = new(new Primitive.Label(Wording.Write(LocalText.Culture, "Check.Locate"), new ScalarPoint(44d, 20d, 0d))) {
                 Frame = frame, Role = WidgetRole.Tile,
                 Input = new PartInput.Press(new StateEdit((_, _) => new CameraFit.Extents(box)
-                    .Apply(doc, new ViewportTarget.Active(), new Redraw.AllViews()).Map(static _ => unit))),
+                    .Apply(doc, ViewportTarget.Active, new Redraw.AllViews()).Map(static _ => unit))),
             };
             return new Widget([
                 new WidgetPart(new Primitive.Object(id)) { Role = WidgetRole.Modified, Style = color, Tooltip = label },

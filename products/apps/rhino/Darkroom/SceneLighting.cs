@@ -138,7 +138,7 @@ internal static class SceneLighting {
         => from subjects in Prompt.Of(Word("PickSubjects"), new ObjectRequest(SurfaceTarget.Shapes) { End = new SelectionEnd.OnEnter() },
                static refs => IO.lift(() => refs.Map(static held => held.ObjectId).Distinct().Strict())).Ask(doc)
            from lit in IO.lift(subjects.Head.Map(first => IterableNE.create(first, subjects.Tail.AsEnumerable())).ToFin(Fault.Of(RhinoReason.Missing, nameof(RigTarget.Subjects))))
-           from viewport in Viewports.With(doc, new ViewportTarget.Active(), static view => IO.lift(() => view.Viewport.Id))
+           from viewport in Viewports.With(doc, ViewportTarget.Active, static view => IO.lift(() => view.Viewport.Id))
            from name in IO.lift(KeyName.Validated(nameof(LightRig)))
            from changes in Committed(doc, "Rig",
                new LightRig(name, new RigTarget.Subjects(lit), new RigBasis.View(viewport), Level: 1d, UnitsNet.Angle.Zero, UnitsNet.Angle.Zero, lights).Reconcile(doc))
@@ -279,7 +279,7 @@ internal static class SceneLighting {
         Note("Empty", static workspace => workspace.SceneLights.IsEmpty),
         Note("ModelOnly", static workspace => !InModel(workspace.Document)),
         Row.Run<Workspace>(Word("RenderedPreview"), static workspace =>
-            DisplayModes.Of(workspace.Document, new ViewportTarget.Active()).Write(DisplayModeDescription.RenderedId)) with {
+            DisplayModes.Of(workspace.Document, ViewportTarget.Active).Write(DisplayModeDescription.RenderedId)) with {
             Shown = static workspace => {
                 using DisplayModeDescription? mode = workspace.Document.Views.ActiveView?.ActiveViewport.DisplayMode;
                 return CanEdit(workspace) && Focused(workspace).IsSome && (mode is null || (mode.Id != DisplayModeDescription.RaytracedId

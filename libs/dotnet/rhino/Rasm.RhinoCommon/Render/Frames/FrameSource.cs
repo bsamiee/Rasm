@@ -65,7 +65,7 @@ public sealed record FrameSample(Unicolour Color, float Stops, Option<UnitsNet.L
 
     public IO<FrameSample> Resolved(Option<RhinoDoc> document, CameraView camera, UnitPoint point)
         => document.Filter(_ => SharedObjectId || SharedMaterialId).Match(
-            Some: doc => Viewports.With(doc, new ViewportTarget.Active(), row =>
+            Some: doc => Viewports.With(doc, ViewportTarget.Active, row =>
                 from tolerances in Tolerances.Read(doc, Some(Viewports.SpaceIn(Some(row.Viewport))))
                 from info in use(() => new ViewportInfo(row.Viewport))
                 from pose in IO.lift(CameraPose.Of(info))

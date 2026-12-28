@@ -35,7 +35,7 @@ internal sealed record ViewportStyleChoice(Guid Id, string Name, Option<VisualSt
     internal bool IsTechnical { get; init; }
 }
 
-internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, Guid ViewportId, ViewportStyleChoice Current, Seq<ViewportStyleChoice> Styles) {
+internal sealed record ViewportComparison(Guid Owner, Guid Target, Guid ViewportId, ViewportStyleChoice Current, Seq<ViewportStyleChoice> Styles) {
     internal Option<Guid> Session { get; private init; }
     private HashMap<Guid, long> Changes { get; init; }
     public int Page { get; init; }
@@ -181,7 +181,7 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
 
     internal static IO<ViewportComparison> Read(RhinoDoc doc, Option<Guid> session = default)
         => (from owner in IO.lift(static () => Conversions.Identified(typeof(DarkroomPlugIn).Assembly))
-            from active in CurrentOf(doc, new ViewportTarget.Active())
+            from active in CurrentOf(doc, ViewportTarget.Active)
             from catalog in Listed(owner, session.IsSome)
             from variations in StyleVariation.Read(owner)
             from registered in DisplayModes.Ensured(owner)
@@ -190,10 +190,9 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
             }
             select comparison with { Current = comparison.Known(active.Mode) }).OnMainThread;
 
-    internal static IO<(ViewportTarget.Id Target, Guid ViewportId, ViewportStyleChoice Mode)> CurrentOf(RhinoDoc doc, ViewportTarget target)
+    internal static IO<(Guid Target, Guid ViewportId, ViewportStyleChoice Mode)> CurrentOf(RhinoDoc doc, ViewportTarget target)
         => Viewports.With(doc, target, row => use(Calls.Of(() => row.Viewport.DisplayMode))
-            .Map(mode => (Target: target as ViewportTarget.Id ?? new ViewportTarget.Id(row.View is RhinoPageView { ActiveDetailId: var detail }
-                    && detail != Guid.Empty ? detail : row.Viewport.Id),
+            .Map(mode => (Target: target is Guid named ? named : row.View is RhinoPageView { ActiveDetailId: var detail } && detail != Guid.Empty ? detail : row.Viewport.Id,
                 ViewportId: row.Viewport.Id,
                 Mode: new ViewportStyleChoice(mode.Id, mode.LocalName, None)))
             .Bracket()).OnMainThread;

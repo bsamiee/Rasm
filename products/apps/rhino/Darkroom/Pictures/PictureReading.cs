@@ -187,7 +187,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
 
     private static StateReading<PictureReading> Reading(RhinoDoc doc, StateSource<WorkspaceView> view, PictureCache cache) {
         StateSource<EffectChain> stacks = EffectList.Source<GradeEffect, EffectChain>(doc);
-        StateReading<Option<(Guid Viewport, CameraView Camera)>> live = CameraSource.Live(doc, new ViewportTarget.Active());
+        StateReading<Option<(Guid Viewport, CameraView Camera)>> live = CameraSource.Live(doc, ViewportTarget.Active);
         Ref<Option<Owned<Exposure>>> slot = Ref(Option<Owned<Exposure>>.None);
         Ref<Option<Owned<(KeptGeneration Kept, Option<GradedFrame> Frame)>>> comparison =
             Ref(Option<Owned<(KeptGeneration, Option<GradedFrame>)>>.None);

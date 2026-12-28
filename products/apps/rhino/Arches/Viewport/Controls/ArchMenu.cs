@@ -16,7 +16,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
-using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Callouts;
 using Rasm.RhinoCommon.Widgets.Drawing;
@@ -308,7 +307,7 @@ internal static class ArchMenu {
         Option<string> split = Requires("Every selected arch needs a stone ring");
         StripTile Move(string name, string help, bool copy) => Action(new Key.Named(name), name, help, None,
             new StateEdit((on, at, viewport) => close.Ran(on, at) >> MainLoop.Post((viewport || current.Menu.Bind(static held => held.Viewport)).Traverse(port =>
-                ArchEditing.Transformed(state.Document, state.Targets.Map(static target => target.Owner).Strict(), current.Arch.Span.Frame, new ViewportTarget.Id(port), name, copy,
+                ArchEditing.Transformed(state.Document, state.Targets.Map(static target => target.Owner).Strict(), current.Arch.Span.Frame, port, name, copy,
                     (transform, shown) => ArchMotion.Transforming(state, transform, shown).In(port))).Map(static _ => unit).As())),
             _ => GuideDrawing.Plan(current.Arch));
         Seq<StripTile> document = !placed ? [] : [

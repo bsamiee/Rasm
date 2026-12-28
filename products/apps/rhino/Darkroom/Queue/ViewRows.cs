@@ -196,7 +196,7 @@ internal static class ViewRows {
            select added;
 
     private static Seq<(string Name, Option<string> Note, IO<Unit> Run)> Additions(Workspace workspace, Option<AnimationSequence> native) => [
-        (Wording.Write(LocalText.Culture, "Camera.SaveCurrent"), None, SavedCamera(workspace, new ViewportTarget.Active(), None)),
+        (Wording.Write(LocalText.Culture, "Camera.SaveCurrent"), None, SavedCamera(workspace, ViewportTarget.Active, None)),
         (Wording.Write(LocalText.Culture, "AddView.PlaceCamera"), None, CameraNavigation.Start(workspace.Document, "AddView.PlaceCamera",
                 from stopped in CameraNavigation.Stop(workspace.Document)
                 from placed in CameraMotion.Picking(workspace.Document,
@@ -232,7 +232,7 @@ internal static class ViewRows {
         PointRequest aimed = (from opening in camera from eye in start select request.Previewed(move =>
             opening.Aimed(eye, move.At).ToOption().Map(CameraGuides.Frustum).IfNone(Widget.Empty))).IfNone(request);
         return Prompt.Of(Wording.Write(LocalText.Culture, prompt), aimed, pick => Viewports.With(doc,
-            pick.View.Map(static view => view.Viewport).IfNone(static () => new ViewportTarget.Active()), row =>
+            pick.View.Map<ViewportTarget>(static view => view.Viewport).IfNone(static () => ViewportTarget.Active), row =>
             IO.lift(() => Fault.Unless(Viewports.SpaceIn(row.Viewport) == Space.Model && pick.Point.IsValid
                    && start.ForAll(origin => origin.DistanceTo(pick.Point) > doc.ModelAbsoluteTolerance), RhinoReason.Invalid, pick.Point)
                 .Map(_ => (row.Target, pick.Point))))).Ask(doc);
@@ -291,7 +291,7 @@ internal static class ViewRows {
     internal static IO<Unit> Land(RhinoDoc doc, CameraView camera, Option<Guid> viewport = default)
         => (from shown in FinishingPanel.Interface.Show(doc)
             from look in shown.Session.Observed
-            from port in Viewports.With(doc, viewport.Map<ViewportTarget>(static id => new ViewportTarget.Id(id)).IfNone(static () => new ViewportTarget.Active()),
+            from port in Viewports.With(doc, viewport.Map<ViewportTarget>(static id => id).IfNone(static () => ViewportTarget.Active),
                 static row => IO.pure((row.Target, Redraw: new Redraw.View(row.View))))
             let target = port.Target
             let timing = PanelInterface.Move
