@@ -29,7 +29,7 @@ internal sealed class ModelSights(RhinoDoc document) {
 
     private const int Earlier = 2;
 
-    private readonly Atom<Seq<Look>> _looks = Atom(Seq<Look>());
+    private readonly Atom<Seq<(Look Look, bool Own)>> _looks = Atom(Seq<(Look Look, bool Own)>());
 
     [Description("Those of the model now. Its document holds them until it changes or closes")]
     internal static IO<ModelSights> Of(RhinoDoc doc)
@@ -59,18 +59,20 @@ internal sealed class ModelSights(RhinoDoc document) {
             | @catch(error => !RhinoResults.NotCancelled(error) && !cancellation.IsCancellationRequested, _ => Seen(asked.Filter(look.Shows).Strict()))
             | @catch(static error => error.Only(RhinoReason.Unavailable), _ => SightedScene.Read(document, look.Sights));
 
-    private Seq<(Look Look, bool Own)> Shared(Seq<SceneSight> asked, EnvIO caller) {
-        Seq<Look> held = _looks.Value.Filter(look => asked.Exists(look.Shows)).Strict();
-        Seq<SceneSight> missing = asked.Filter(sight => !held.Exists(look => look.Shows(sight))).Strict();
-        Seq<Look> made = missing.IsEmpty ? [] : [Made(missing, caller)];
-        ignore(_looks.Swap(rows => (made + held + rows.Filter(row => !held.Exists(kept => ReferenceEquals(kept, row))).Take(Earlier)).Strict()));
-        return (made.Map(static look => (Look: look, Own: true)) + held.Map(static look => (Look: look, Own: false))).Strict();
-    }
+    private Seq<(Look Look, bool Own)> Shared(Seq<SceneSight> asked, EnvIO caller)
+        => _looks.Swap(rows => {
+            Seq<Look> prior = rows.Map(static row => row.Look);
+            Seq<Look> held = prior.Filter(look => asked.Exists(look.Shows)).Strict();
+            Seq<SceneSight> missing = asked.Filter(sight => !held.Exists(look => look.Shows(sight))).Strict();
+            Seq<Look> earlier = prior.Filter(look => !asked.Exists(look.Shows)).Take(Earlier);
+            Seq<(Look Look, bool Own)> kept = (held + earlier).Map(static look => (Look: look, Own: false)).Strict();
+            return missing.IsEmpty ? kept : (Look: Made(missing, caller), Own: true).Cons(kept);
+        }).Filter(row => asked.Exists(row.Look.Shows)).Strict();
 
     private Look Made(Seq<SceneSight> sights, EnvIO caller) {
         Look? made = null;
         made = new(sights, new AsyncLazy<HashMap<SceneSight, (Camera Camera, Picture Depth)>>(() => SightedScene.Read(document, sights).Ensuring(outcome => when(outcome.IsFail,
-            _looks.SwapIO(rows => rows.Filter(row => !ReferenceEquals(row, made)).Strict()).Map(unit)).As()).RunAsync(caller).AsTask(), joinableTaskFactory: null));
+            _looks.SwapIO(rows => rows.Filter(row => !ReferenceEquals(row.Look, made)).Strict()).Map(unit)).As()).RunAsync(caller).AsTask(), joinableTaskFactory: null));
         return made;
     }
 }
@@ -81,16 +83,13 @@ file sealed record SightedScene(Seq<(GeometryBase Shape, bool Glass)> Shapes, Bo
 
     [Description("Depths in meters from each place, with the camera that drew them. None for a model without surfaces")]
     internal static IO<HashMap<SceneSight, (Camera Camera, Picture Depth)>> Read(RhinoDoc doc, Seq<SceneSight> sights)
-        => (from scene in Of(doc)
+        => (from scene in (from placed in Instances.Placed(SceneMember.Placed(doc).Filter(static item => item.Attributes.Space is ActiveSpace.ModelSpace).Strict(),
+                    static piece => piece.Shows() && (piece.Object is InstanceObject || (piece.Object.ObjectType & SurfaceTarget.Shapes) is not ObjectType.None) ? BlockEntry.Open : BlockEntry.None)
+                           from shapes in placed.MapM(static piece => Scopes.Acquired(Calls.Copied(piece.Object.Geometry, shape => _ = piece.Placement.IsIdentity || shape.Transform(piece.Placement)))
+                               .Map(shape => (Shape: shape, Glass: IsGlass(piece))))
+                           select new SightedScene(shapes, shapes.Fold(BoundingBox.Empty, static (held, row) => BoundingBox.Union(held, row.Shape.GetBoundingBox(accurate: false))), doc.ModelUnits)).OnMainThread
             from seen in (scene.Extent.IsValid ? sights : []).MapM(sight => scene.Drawn(sight).Map(seen => (sight, seen)))
             select toHashMap(seen)).Bracket();
-
-    private static IO<SightedScene> Of(RhinoDoc doc)
-        => (from placed in Instances.Placed(SceneMember.Placed(doc).Filter(static item => item.Attributes.Space is ActiveSpace.ModelSpace).Strict(),
-                static piece => piece.Shows() && (piece.Object is InstanceObject || (piece.Object.ObjectType & SurfaceTarget.Shapes) is not ObjectType.None) ? BlockEntry.Open : BlockEntry.None)
-            from shapes in placed.MapM(static piece => Scopes.Acquired(Calls.Copied(piece.Object.Geometry, shape => _ = piece.Placement.IsIdentity || shape.Transform(piece.Placement)))
-                .Map(shape => (Shape: shape, Glass: IsGlass(piece))))
-            select new SightedScene(shapes, shapes.Fold(BoundingBox.Empty, static (held, row) => BoundingBox.Union(held, row.Shape.GetBoundingBox(accurate: false))), doc.ModelUnits)).OnMainThread;
 
     [Description("Whether light goes through all of a piece. Leaves cut out of a card by a picture stay in its way")]
     private static bool IsGlass(PlacedObject piece)
@@ -105,7 +104,7 @@ file sealed record SightedScene(Seq<(GeometryBase Shape, bool Glass)> Shapes, Bo
         Seq<GeometryBase> shapes = Shapes.Filter(row => !(sight.Clear && row.Glass)).Map(static row => row.Shape).Strict();
         return sight.From switch {
             { W: 0f, X: var x, Y: var y, Z: var z } => Seen(shapes, Along(new Vector3d(x, y, z))),
-            { X: var x, Y: var y, Z: var z } => From(LengthUnit.Scale(LengthUnit.Meters, Unit) * new Point3d(x, y, z)),
+            { X: var x, Y: var y, Z: var z } => From(LengthUnit.Scale(in LengthUnit.Meters, Unit) * new Point3d(x, y, z)),
         };
 
         IO<(Camera Camera, Picture Depth)> From(Point3d eye) => Outside(eye).Match(Some: view => Seen(shapes, view), None: () => Around(shapes, eye));
