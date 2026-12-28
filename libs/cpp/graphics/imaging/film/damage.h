@@ -146,9 +146,14 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_film_gate_const
 
 typedef struct SUBJECT(motion) imaging_film_gate {
     imaging_film_marking marking;
-    float opening PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Size of the opening against the picture. Past 1 the line between frames shows") USUAL(0.9F, 1.1F);
+    packed_float2 opening PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Width and height of the opening against the picture. Past 1 the line between frames shows")
+        LANES("width", "height") USUAL(0.9F, 1.1F);
+    packed_float2 center PARAMETER(parameter_unit_micrometer, -1.0e+5F, 1.0e+5F, "Place of the cut from the middle of the frame, independent of the film's motion") LANES("right", "down");
     float corner PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+4F, "Radius of the corners of the opening");
-    float edge PARAMETER(parameter_unit_micrometer, 0.0F, 1000.0F, "Blur of the edge of the opening");
+    float clearance PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+4F, "Distance from the mask to the film. The lens spreads its shadow by this distance divided by the f-number");
+    packed_float2 burrs PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+4F, "Deviation of the cut and spacing of its burrs, fixed to the metal") LANES("height", "spacing");
+    float bevel PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+4F, "Width of the sloping face around the opening that catches the lamp");
+    float reflection PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the lamp reflected by the bevel");
     packed_float2 shift PARAMETER(parameter_unit_micrometer, -1.0e+5F, 1.0e+5F, "Place of the picture across and along the film, as it is framed. Film that crept on lies below 0 along it")
         LANES("across", "along");
     packed_float2 weave PARAMETER(parameter_unit_micrometer, 0.0F, 1000.0F, "Deviation of that place across and along the film") USUAL(0.0F, 30.0F) LANES("across", "along");
@@ -164,7 +169,7 @@ typedef struct SUBJECT(motion) imaging_film_gate {
 
 static_assert(sizeof(imaging_film_seepage) == 56U && sizeof(imaging_film_marks) == 200U && alignof(imaging_film_marks) == 4U && sizeof(imaging_film_contact) == 32U);
 static_assert(sizeof(imaging_film_event) == 16U && sizeof(imaging_film_point) == 16U && sizeof(imaging_film_marking) == 88U && sizeof(imaging_film_slip) == 12U);
-static_assert(sizeof(imaging_film_damage) == 160U && alignof(imaging_film_damage) == 4U && sizeof(imaging_film_gate) == 156U && alignof(imaging_film_gate) == 4U);
+static_assert(sizeof(imaging_film_damage) == 160U && alignof(imaging_film_damage) == 4U && sizeof(imaging_film_gate) == 184U && alignof(imaging_film_gate) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -915,7 +920,7 @@ static inline auto damaged_picture(const float4 color, const float2 at, const im
 // --- [GATE]
 
 template <typename Picture, typename Marks, typename Strip>
-[[gnu::always_inline]] static inline auto projected(const Picture picture, const float2 at, const imaging_film_gate gate, const thread Marks& marks, const float share, const Strip strip) -> float4 {
+[[gnu::always_inline]] static inline auto projected(const Picture picture, const float2 at, const thread imaging_film_gate& gate, const thread Marks& marks, const float share, const Strip strip) -> float4 {
     constexpr uint most = 64U;
     constexpr uint least = 8U;
     const imaging_film_frame frame = gate.marking.frame;
@@ -937,10 +942,21 @@ template <typename Picture, typename Marks, typename Strip>
     };
     const float4 passed = strip(light, straight.texel(film), blur);
     const float4 change = share * marks(point, Film_layers::of(float3(0.0F), float3(1.0F)));
-    const float2 half_opening = 0.5F * gate.opening * float2(frame.gauge.picture);
-    const float opened = shape_coverage(rounded_box(half_opening, metal::min(gate.corner, metal::min(half_opening.x, half_opening.y)))(point.x, point.y).distance, metal::max(gate.edge, frame.pixel));
+    const float2 half_opening = 0.5F * float2(gate.opening) * float2(frame.gauge.picture);
+    const float2 local = point - float2(gate.center);
+    const float corner = metal::min(gate.corner, metal::min(half_opening.x, half_opening.y));
+    const auto burr = [&] {
+        const float pitch = gate.burrs.y;
+        return gate.burrs.x * gradient_noise(frame.draws(imaging_film_gate_stream))(local / pitch, frame.pixel / pitch).value;
+    };
+    const float cut = gate.burrs.y > 0.0F && gate.burrs.x > 0.0F ? burr() : 0.0F;
+    const float distance = rounded_box(half_opening, corner)(local.x, local.y).distance + cut;
+    const float band = metal::length(float2(gate.clearance * gate.marking.defocus, frame.pixel));
+    const float opened = shape_coverage(distance, band);
+    const float polished = shape_coverage(distance - gate.bevel, band) - opened;
     const imaging_film_frame lamp = with<&imaging_film_frame::index>(frame, metal::addsat(frame.index, gate.stood));
-    const float lit = metal::mix(1.0F, opened * metal::exp2(gate.flicker * lamp.drift(0U, gate.flutter)), share);
-    return float4(passed.rgb * metal::exp10(-change.rgb - change.a) * lit, passed.a);
+    const float3 lighted = passed.rgb * opened + passed.a * polished * gate.reflection;
+    const float3 projected_light = lighted * metal::exp2(gate.flicker * lamp.drift(0U, gate.flutter));
+    return float4(metal::mix(passed.rgb, projected_light, share) * metal::exp10(-change.rgb - change.a), passed.a);
 }
 #endif

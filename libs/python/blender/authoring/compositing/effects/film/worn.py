@@ -94,6 +94,7 @@ class FilmGate(DescribedEnum):
     CAMERA = auto(), "Whole picture, held by pins"
     SUPER8_CAMERA = auto(), "Whole picture, stepped by a cartridge without pins"
     SCANNER = auto(), "Whole picture that hardly moves"
+    FILED = auto(), "Filed opening with a bevel that catches the lamp"
     SIXTEEN_MILLIMETER_PRINT = auto(), "Whole picture, new in place at each frame, as measured on a print of 1928"
     HAND_CRANKED = auto(), "Whole picture that jumps along the film, as measured on a strip of 1906"
 
@@ -103,6 +104,7 @@ class FilmLeak(DescribedEnum):
 
     NONE = auto(), "No light leaked in"
     CAMERA_BACK = auto(), "Through gaps in the back of the camera, for the whole shot"
+    SLIT = auto(), "A narrow bar of light behind the gate"
     EDGE_FOG = auto(), "Along the edge of the roll before it ran, back at each turn"
     ROLL_END = auto(), "Over the end of a roll that lay open"
 
@@ -155,7 +157,10 @@ class GatePassage(msgspec.Struct, frozen=True, kw_only=True):
     use: PanelToggle = True
     look: Annotated[FilmGate, Fixed, msgspec.Meta(description="Machine the film runs through")] = FilmGate.PROJECTOR
     movement: Annotated[float, msgspec.Meta(ge=0.0, le=10.0, description="Weave, jump and breathing of the film against those of the machine", extra={"usual": (0.0, 4.0)})] = 1.0
-    opening: Annotated[float, msgspec.Meta(ge=0.0, le=2.0, description="Size of the opening against that of the machine. Wider ones show the line between frames", extra={"usual": (0.9, 1.1)})] = 1.0
+    opening: Annotated[tuple[float, float], msgspec.Meta(description="Width and height against those of the machine. A larger opening shows the line between frames")] = (1.0, 1.0)
+    center: Annotated[tuple[float, float], msgspec.Meta(description="Place of the cut in micrometers right and down from the center of the frame")] = (0.0, 0.0)
+    clearance: Annotated[Share, msgspec.Meta(description="Gap between mask and film against that of the machine. Zero casts a sharp shadow")] = 1.0
+    filing: Annotated[Share, msgspec.Meta(description="Burrs and bevel against the cut of the machine. Zero leaves an even edge")] = 1.0
     flicker: Annotated[float, msgspec.Meta(ge=0.0, le=8.0, description="Deviation of the lamp in stops", extra={"usual": (0.0, 0.3)})] = 0.0
     hair: Annotated[bool, msgspec.Meta(description="Hang a hair in a corner of the gate, where it trembles")] = False
     dust: Annotated[Share, msgspec.Meta(description="Specks caught in the gate. 1 for a gate in fair use", extra={"usual": (0.0, 5.0)})] = 0.0
@@ -240,7 +245,15 @@ class WornFilm(DrawnEffect, frozen=True, kw_only=True):
 
         gate, held = self.gate, looks("imaging_film_gate", self.gate.look.name.lower())
         lamp = {"flicker": gate.flicker, "flutter": 12.0} if gate.flicker > 0.0 else {}
-        passing = {"base": gate.look.name.lower(), **_scaled(held, gate.movement, "weave", "jump", "breathing"), **_scaled(held, gate.opening, "opening"), **lamp}
+        passing = {
+            "base": gate.look.name.lower(),
+            "center": gate.center,
+            "opening": tuple(length * factor for length, factor in zip(held["opening"], gate.opening, strict=True)),
+            **_scaled(held, gate.movement, "weave", "jump", "breathing"),
+            **_scaled(held, gate.clearance, "clearance"),
+            **_scaled(held, gate.filing, "burrs", "bevel"),
+            **lamp,
+        }
         caught = (*scattered("gate_dust", gate.dust), *(placed("gate_hair") if gate.hair else ()))
         leak = self.leak.name.lower()
         leaks = () if self.leak is FilmLeak.NONE else ({"base": leak, "span": {"first": begun(self.leak_frame)}, **_scaled(looks("imaging_light_leak", leak), self.leak_light, "exposure")},)

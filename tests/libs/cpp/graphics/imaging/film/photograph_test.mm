@@ -60,7 +60,7 @@ TEST_CASE("Grain is as strong wherever the gate holds the film, and a negative g
         auto photograph = slide_on(film_gauge_super16);
         photograph.whole = {.x = across, .y = 1080U};
         photograph.camera.grain = {1.0F, 1.0F, 1.0F};
-        imaging_film_gate gate{.opening = 2.0F};
+        imaging_film_gate gate{.opening = {2.0F, 2.0F}};
         photograph.showing.gate = &gate;
         const auto still = stage.picture(imaging_film_plan, photograph, imaging_film_role_projected, {{.role = imaging_film_role_scene, .object = scene}});
         const auto half_pixel = 0.5F * photograph.gauge.picture.x / static_cast<float>(across);
@@ -74,6 +74,25 @@ TEST_CASE("Grain is as strong wherever the gate holds the film, and a negative g
     }
 }
 
+TEST_CASE("A gate crops each axis about its own center and casts a wider shadow farther from the film", "[gpu][film]") {
+    @autoreleasepool {
+        constexpr std::uint32_t side = 32U;
+        const Operation_stage stage{side, side};
+        const auto scene = gray(stage);
+        auto photograph = slide_on({.picture = {3200.0F, 3200.0F}, .pitch = 4000.0F, .rate = 24.0F});
+        imaging_film_gate gate{.marking = {.defocus = 0.5F}, .opening = {0.5F, 0.75F}, .center = {400.0F, 0.0F}};
+        photograph.showing.gate = &gate;
+        const auto shown = [&] { return stage.picture(imaging_film_plan, photograph, imaging_film_role_projected, {{.role = imaging_film_role_scene, .object = scene}}); };
+        const auto sharp = shown();
+        gate.clearance = 800.0F;
+        const auto soft = shown();
+        constexpr auto outside = side * (side / 2U) + 11U;
+        CHECK(sharp[outside][1] < soft[outside][1]);
+        CHECK(soft[outside + 1U][1] < sharp[outside + 1U][1]);
+        CHECK(sharp[side * 5U + 16U][1] > sharp[side * 3U + 16U][1]);
+    }
+}
+
 TEST_CASE("A scratch runs on over the line between two frames of a strip that slipped", "[gpu][film]") {
     @autoreleasepool {
         constexpr std::size_t width = 64U;
@@ -81,7 +100,7 @@ TEST_CASE("A scratch runs on over the line between two frames of a strip that sl
         const Operation_stage stage{width, 48U};
         const imaging_film_marks scratch{.shape = imaging_film_mark_stroke, .span = {.first = -2, .count = 10U}, .width = 1000.0F, .depth = 1.0e+4F};
         const imaging_film_damage damage{.marking = {.amount = 1.0F}};
-        const imaging_film_gate gate{.opening = 2.0F, .slip = {.frame = 0, .distance = 0.5F}};
+        const imaging_film_gate gate{.opening = {2.0F, 2.0F}, .slip = {.frame = 0, .distance = 0.5F}};
         auto photograph = slide_on({.picture = {6400.0F, 4800.0F}, .pitch = 6400.0F, .travel = 0.0F, .rate = 24.0F});
         photograph.camera.damage = &damage;
         photograph.camera.wear = {.marks = &scratch, .mark_count = 1U};

@@ -1,20 +1,30 @@
 {
     "imaging_film_gate": {
-        "camera": { "source": "Estimated", "marking": { "amount": 1.0, "defocus": 0.25 }, "opening": 1.0, "weave": [2.0, 2.0], "pace": 3.0, "jump": 1.5, "focal_length": 35000.0 },
-        "super8_camera": { "base": "camera", "title": "Super 8 camera", "source": "Estimated. A cartridge presses the film with a plate of plastic and no pin holds it, so it steps three times as far as in the camera gate. The edge is the blur at f/4 of a plate assumed 0.05 mm off the film", "edge": 12.5, "jump": 4.5 },
+        "camera": { "source": "Estimated", "marking": { "amount": 1.0, "defocus": 0.25 }, "opening": [1.0, 1.0], "weave": [2.0, 2.0], "pace": 3.0, "jump": 1.5, "focal_length": 35000.0 },
+        "super8_camera": { "base": "camera", "title": "Super 8 camera", "source": "Estimated. A cartridge presses the film with a plate of plastic and no pin holds it, so it steps three times as far as in the camera gate. The edge is the blur at f/4 of a plate assumed 0.05 mm off the film", "clearance": 50.0, "jump": 4.5 },
         "projector": {
             "source": "Estimated. The edge is the blur at f/3.3 of a plate assumed 0.4 mm off the film",
             "marking": { "amount": 1.0, "lamp": [0.6, 0.4], "defocus": 0.3 },
-            "opening": 0.97,
+            "opening": [0.97, 0.97],
             "corner": 400.0,
-            "edge": 120.0,
+            "clearance": 400.0,
             "weave": [6.0, 6.0],
             "pace": 3.0,
             "jump": 4.0,
             "breathing": 20.0,
             "focal_length": 50000.0
         },
-        "scanner": { "source": "Estimated", "marking": { "amount": 1.0, "defocus": 0.12 }, "opening": 1.0, "weave": [1.5, 1.5], "pace": 3.0, "jump": 1.0, "focal_length": 100000.0 },
+        "scanner": { "source": "Estimated", "marking": { "amount": 1.0, "defocus": 0.12 }, "opening": [1.0, 1.0], "weave": [1.5, 1.5], "pace": 3.0, "jump": 1.0, "focal_length": 100000.0 },
+        "filed": {
+            "base": "scanner",
+            "source": "Studio estimate for a square scan 36 mm wide. A 33 by 21 mm opening with 0.6 mm corners stands 0.15 mm above the film. File teeth a quarter millimeter apart leave 30 um burrs on a 90 um bevel returning half the lamp",
+            "opening": [0.9166667, 0.5833333],
+            "corner": 600.0,
+            "clearance": 150.0,
+            "burrs": [30.0, 250.0],
+            "bevel": 90.0,
+            "reflection": 0.5
+        },
         "sixteen_millimeter_print": {
             "base": "camera",
             "title": "Print on 16 mm",

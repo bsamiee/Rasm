@@ -37,8 +37,8 @@ typedef struct SUBJECT(age) effect_worn_film {
 } effect_worn_film;
 
 static_assert(sizeof(effect_film_strip) == 328U && alignof(effect_film_strip) == 4U && __builtin_offsetof(effect_film_strip, grain) == 304U);
-static_assert(sizeof(effect_worn_film) == 840U && alignof(effect_worn_film) == 4U);
-static_assert(__builtin_offsetof(effect_worn_film, print) == 328U && __builtin_offsetof(effect_worn_film, gate) == 660U && __builtin_offsetof(effect_worn_film, corner) == 816U);
+static_assert(sizeof(effect_worn_film) == 868U && alignof(effect_worn_film) == 4U);
+static_assert(__builtin_offsetof(effect_worn_film, print) == 328U && __builtin_offsetof(effect_worn_film, gate) == 660U && __builtin_offsetof(effect_worn_film, corner) == 844U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

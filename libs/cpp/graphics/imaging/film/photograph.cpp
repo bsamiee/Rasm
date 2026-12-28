@@ -263,7 +263,9 @@ auto strip_image(Plan& plan, const Exposed_strip& film, imaging_film_role role, 
 
 auto opened(imaging_film_gate gate) -> imaging_film_gate {
     constexpr auto beyond_every_frame = 1.0e+3F;
-    gate.opening = beyond_every_frame;
+    gate.opening = {beyond_every_frame, beyond_every_frame};
+    gate.center = {};
+    gate.burrs = {};
     gate.flicker = 0.0F;
     return gate;
 }
