@@ -144,6 +144,14 @@ public sealed record Sky : IEffect<Sky> {
            from seen in Seen(context with { Camera = Some(new Camera(s_middle, new Projection.Equirectangular(context.Extent), None)) })
            select context.Field(seen).Converted(s_light, context.Encoding);
 
+    [Description("Air and clouds lie along the ray of each pixel, so a window reads its own pixels and those a smaller drawing of the clouds is laid back from")]
+    public Option<EffectReach> Reach(EffectContext context)
+        => from reads in context.Reads
+           from place in Distance ? Some(new EffectReach(0)) : Coverage.Sky.Reach(context)
+           from seen in Seen(context).ToOption()
+           from reach in reads(Distance ? seen with { Scene = Some<Picture>(new Picture.Frame()), Depth = context.Guide(PlaneRole.Depth) } : seen).ToOption()
+           select reach | place;
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from seen in Seen(context)
            from depth in context.Required(PlaneRole.Depth)

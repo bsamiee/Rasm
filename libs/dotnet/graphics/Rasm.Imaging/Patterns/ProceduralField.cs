@@ -187,6 +187,9 @@ public closed record ProceduralField {
     public sealed record GroundWeather(Skies.GroundWeather Settings, Picture Scene, Camera Camera, [property: Description("Seconds since the storm began")] double Time) : ProceduralField {
         public Option<Picture> Depth { get; init; }
         [Description("Share of the weather each place takes, in red")] public Option<Picture> Cover { get; init; }
+        [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+        [Description("Light of that larger picture at any size. Without it wet ground mirrors this part alone")] public Option<Picture> Whole { get; init; }
+        public Option<Picture> WholeDepth { get; init; }
         [Description("Light around the scene past the edges of the picture")] public Option<(KernelVolume Radiance, metal_environment Environment)> Surroundings { get; init; }
     }
 
