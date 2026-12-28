@@ -11,6 +11,7 @@ Tags:
     - { Name: metal_wrap_mode_code, EnumKind: CFClosedEnum }
     - { Name: metal_sampling_code, EnumKind: CFClosedEnum }
     - { Name: metal_sampling_limit, EnumKind: CFClosedEnum }
+    - { Name: picture_fit, EnumKind: CFClosedEnum }
     - { Name: metal_distribution_code, EnumKind: CFClosedEnum }
     - { Name: metal_cluster_parameters, SwiftConformsTo: Swift.Equatable }
     - { Name: metal_projection_code, EnumKind: CFClosedEnum }
