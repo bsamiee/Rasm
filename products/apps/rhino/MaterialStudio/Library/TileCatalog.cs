@@ -1,12 +1,10 @@
 using Rasm.Editing;
 using Rasm.Imaging.Analysis;
-using Rasm.Imaging.Color;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
 
@@ -46,31 +44,6 @@ internal sealed class MaterialLooks(HashMap<object, Option<Fin<Appearance>>> mea
             => (tile.Look(doc).Map(static look => Fin.Succ(look)) | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.pure(Fin.Fail<Appearance>(error))))
                 .Map(look => (tile.Content, Look: look));
     }
-}
-
-internal sealed record MaterialQuery {
-    public Option<PhotoRegion> Photo { get; init; }
-    public Option<Appearance> Seen { get; init; }
-    public Option<Palette> Colors { get; init; }
-    public AppearanceSearch Likeness { get; init; } = AppearanceSearch.Default;
-
-    internal bool IsVisual => Photo.IsSome || Colors.IsSome;
-
-    internal Option<Appearance> Look(Option<Photo> opened)
-        => Photo.Bind(region => opened.Filter(photo => photo.File == region.File).Match(Some: photo => photo.Look(region).ToOption(), None: () => Seen))
-            .Map(look => Colors.Map(colors => look with { Palette = colors }).IfNone(look)) || (Photo.IsNone ? Colors.Map(Appearance.Of) : None);
-
-    // --- [CHOICES]
-
-    internal MaterialQuery By(Option<FilePath> photo) => this with { Photo = photo.Map(static file => new PhotoRegion(file)), Seen = None };
-
-    internal Fin<MaterialQuery> With(Palette colors) => With(Colors.ToSeq().Bind(static held => held.Colors) + colors.Colors);
-
-    internal Fin<MaterialQuery> With(Seq<PaletteColor> mix)
-        => mix.IsEmpty switch {
-            true => this with { Colors = None },
-            false => Palette.Of(mix.Map(static color => (color.Color, (double)color.Share))).Map(palette => this with { Colors = Some(palette) }),
-        };
 }
 
 internal sealed record FoundTiles(Seq<MaterialTile> Tiles) {
