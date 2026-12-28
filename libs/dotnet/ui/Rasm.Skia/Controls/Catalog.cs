@@ -10,6 +10,7 @@ using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
