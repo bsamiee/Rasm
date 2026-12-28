@@ -154,6 +154,10 @@ PRESET(effect_sky_body, sun) = {.direction = {0.0F, 1.0F, 0.0F}, .angular_radius
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+MEANING("Extinction at 550 nm of a haze that thins from the ground, from its optical depth at 500 nm") static inline float effect_sky_haze_extinction(const effect_sky_matter haze, const float depth) {
+    return depth * __builtin_powf(500.0F / 550.0F, haze.power) / haze.thickness;
+}
+
 static inline float effect_sky_falling_density(const float low, const float run) {
     const float high = low + run;
     const float share = low >= 0.0F ? 1.0F : high > 0.0F ? high / run : 0.0F;

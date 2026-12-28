@@ -41,6 +41,12 @@ typedef struct SUBJECT(age) shading_climate {
     float chloride PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 1500.0F, "Sea salt chloride that settles") USUAL(0.4F, 760.5F);
 } shading_climate;
 
+typedef struct SUBJECT(light) shading_haze {
+    float latitude PARAMETER(parameter_unit_radian, -1.5707964F, 1.5707964F, "Latitude of the place");
+    float longitude PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Longitude east of Greenwich");
+    float depth MEANING("Vertical optical depth of aerosols at 500 nm, January through December")[12];
+} shading_haze;
+
 // --- [YEAR]
 
 typedef struct shading_climate_light {
@@ -71,6 +77,26 @@ typedef struct shading_climate_rain {
 
 static_assert(sizeof(shading_climate) == 100U && alignof(shading_climate) == 4U && __builtin_offsetof(shading_climate, sunshine) == 60U);
 static_assert(sizeof(shading_climate_light) == 32U && sizeof(shading_climate_year) == 96U && sizeof(shading_climate_rain) == 16U);
+
+// --- [PRESETS]
+
+PRESET(shading_haze, london) SOURCE(
+    "AERONET V3 Level 2 optical depth at 500 nm, mean of monthly means of daily values. London-UCL-UAO, Bayfordbury and NPL_Teddington, 2009 to 2025, each station-month counted once") = {
+    .latitude = 0.89897372F, .longitude = -0.00223053F, .depth = {0.07238F, 0.09774F, 0.12231F, 0.15587F, 0.16482F, 0.15717F, 0.18037F, 0.15318F, 0.14339F, 0.10147F, 0.0844F, 0.07174F}
+};
+
+PRESET(shading_haze, rome) SOURCE("AERONET V3 Level 2 optical depth at 500 nm, mean of monthly means of daily values. Rome_Tor_Vergata, 2013 to 2025") = {
+    .latitude = 0.73023791F, .longitude = 0.22073760F, .depth = {0.11304F, 0.12781F, 0.15663F, 0.16156F, 0.14237F, 0.17919F, 0.19214F, 0.20023F, 0.15639F, 0.14729F, 0.11067F, 0.10089F}
+};
+
+PRESET(shading_haze, hamburg) SOURCE("AERONET V3 Level 2 optical depth at 500 nm, mean of monthly means of daily values. Hamburg, 2002 to 2021") = {
+    .latitude = 0.93494379F, .longitude = 0.17406750F, .depth = {0.11728F, 0.17656F, 0.20886F, 0.24832F, 0.20935F, 0.19984F, 0.22441F, 0.2296F, 0.19329F, 0.19695F, 0.1327F, 0.11865F}
+};
+
+PRESET(shading_haze, tehran) SOURCE(
+    "AERONET V3 Level 2 optical depth at 500 nm, mean of monthly means of daily values. Tehran estimated from IASBS at Zanjan, 2009 to 2018, log interpolation of each day at 440 and 675 nm") = {
+    .latitude = 0.62289405F, .longitude = 0.89690725F, .depth = {0.09772F, 0.10926F, 0.15732F, 0.19186F, 0.21715F, 0.24452F, 0.25476F, 0.22801F, 0.18303F, 0.18525F, 0.12346F, 0.08735F}
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

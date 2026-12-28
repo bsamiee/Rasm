@@ -23,7 +23,7 @@ typedef struct effect_sky_place {
     float pressure PARAMETER(parameter_unit_pascal, 0.0F, 110000.0F, "Pressure of the air there, which lifts what stands near the horizon. 0 for none") USUAL(60000.0F, 103000.0F);
     float temperature PARAMETER(parameter_unit_kelvin, 150.0F, 350.0F, "Temperature of that air") USUAL(250.0F, 315.0F);
     float delay PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time the turning Earth has fallen behind even time. 69.2 since 2017, 10600 in the year 0") USUAL(0.0F, 100.0F);
-    uint32_t reserved;
+    float haze PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Optical depth of aerosols at 500 nm. 0 follows the place and month") USUAL(0.0F, 1.0F);
 } effect_sky_place;
 
 typedef struct effect_sky_bodies {

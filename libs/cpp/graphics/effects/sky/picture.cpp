@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <compare>
 #include <cstddef>
@@ -40,6 +41,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/camera.h"
+#include "graphics/shading/climate.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/control.h"
@@ -1055,6 +1057,30 @@ auto daylight(double elevation) -> double {
     return std::pow(10.0, std::ranges::fold_right(span->powers, 0.0, [share = held / 90.0](double next, double sum) { return std::fma(sum, share, next); }));
 }
 
+auto haze_of(const effect_sky_place& place, const effect_sky_matter& haze) -> float {
+    const std::array sites{shading_haze_london, shading_haze_rome, shading_haze_hamburg, shading_haze_tehran};
+    const auto distance = [](const auto& first, const auto& second) static {
+        const auto squared = [](float angle) static {
+            const auto half = std::sin(0.5F * angle);
+            return half * half;
+        };
+        return squared(first.latitude - second.latitude) + std::cos(first.latitude) * std::cos(second.latitude) * squared(first.longitude - second.longitude);
+    };
+    const auto& nearest = *std::ranges::min_element(sites, {}, [&](const shading_haze& site) { return distance(place, site); });
+    auto others = sites | std::views::filter([&](const shading_haze& site) { return &site != &nearest; });
+    const auto away = std::ranges::min(others | std::views::transform([&](const shading_haze& site) { return distance(place, site); }));
+    const auto share = 1.0F - distance(place, nearest) / away;
+    const auto date = std::chrono::floor<std::chrono::days>(std::chrono::sys_time<std::chrono::duration<double>>{std::chrono::duration<double>{place.time}});
+    const std::chrono::year_month_day today{date};
+    const auto month = today.year() / today.month();
+    const auto start = std::chrono::sys_days{month / 1};
+    const auto end = std::chrono::sys_days{(month + std::chrono::months{1}) / 1};
+    const auto fraction = static_cast<float>((date - start).count()) / static_cast<float>((end - start).count()) - 0.5F;
+    const auto index = static_cast<unsigned>(today.month()) - 1U;
+    const auto daily = std::lerp(nearest.depth[index], nearest.depth[(index + (fraction < 0.0F ? 11U : 1U)) % 12U], std::abs(fraction));
+    return std::lerp(haze.extinction, effect_sky_haze_extinction(haze, daily), share * share);
+}
+
 auto scene_over(const effect_sky_place& place, const effect_sky_bodies& seen) -> effect_sky_scene {
     constexpr auto shown = 1.6;
     constexpr auto starlight = 2.0e-3;
@@ -1062,6 +1088,8 @@ auto scene_over(const effect_sky_place& place, const effect_sky_bodies& seen) ->
     effect_sky_scene scene{};
     scene.air = effect_sky_air_earth;
     scene.air.elevation = place.elevation;
+    auto ground = std::span{scene.air.matter}.first(scene.air.count) | std::views::filter([](const effect_sky_matter& matter) static { return matter.datum == effect_sky_datum_ground; });
+    std::ranges::for_each(ground, [&](effect_sky_matter& haze) { haze.extinction = place.haze > 0.0F ? effect_sky_haze_extinction(haze, place.haze) : haze_of(place, haze); });
     scene.bodies[0] = seen.sun;
     scene.bodies[1] = seen.moon;
     scene.count = 2U;

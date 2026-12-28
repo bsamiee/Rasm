@@ -25,6 +25,9 @@ public sealed record SkyPlace(
 
     public UnitsNet.Temperature Temperature { get; init; } = UnitsNet.Temperature.FromKelvins(283d);
 
+    [Description("Vertical optical depth of aerosols at 500 nm. 0 follows the place and month")]
+    public float Haze { get; init; }
+
     [Description("Time the turning Earth has fallen behind even time. 69.2 seconds since 2017")]
     public NodaTime.Duration Delay { get; init; } = NodaTime.Duration.FromSeconds(69.2d);
 
@@ -33,13 +36,16 @@ public sealed record SkyPlace(
         get {
             effect_sky_place place = new() {
                 time = Time.ToUnixTimeTicks() / (double)NodaConstants.TicksPerSecond, latitude = (float)Latitude.Radians, longitude = (float)Longitude.Radians,
-                elevation = (float)Elevation.Meters, north = (float)North.Radians, pressure = (float)Pressure.Pascals, temperature = (float)Temperature.Kelvins, delay = (float)Delay.TotalSeconds,
+                elevation = (float)Elevation.Meters, north = (float)North.Radians, pressure = (float)Pressure.Pascals, temperature = (float)Temperature.Kelvins, delay = (float)Delay.TotalSeconds, haze = Haze,
             };
             effect_sky_night night = default;
             effect_sky_scene seen = NativeMethods.effect_sky_scene_read(&place, &night);
             (Vector3 x, Vector3 y, Vector3 z) = (Atmospheres.Level(night.turn.c0), Atmospheres.Level(night.turn.c1), Atmospheres.Level(night.turn.c2));
             return Sky.Default with {
-                Air = SkyAir.Earth with { Elevation = Elevation },
+                Air = SkyAir.Earth with {
+                    Elevation = Elevation,
+                    Matter = SkyAir.Earth.Matter.Map((matter, index) => matter with { Extinction = ReciprocalLength.FromInverseMeters(seen.air.matter[index].extinction) }).Strict(),
+                },
                 Lights = [Light(seen.bodies[0]), Light(seen.bodies[1])],
                 White = Luminance.FromCandelasPerSquareMeter(1d / seen.exposure),
                 Night = SkyNight.Clear with { Turn = Quaternion.CreateFromRotationMatrix(new Matrix4x4(x.X, x.Y, x.Z, 0f, y.X, y.Y, y.Z, 0f, z.X, z.Y, z.Z, 0f, 0f, 0f, 0f, 1f)) },
