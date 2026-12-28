@@ -168,7 +168,7 @@ static_assert(sizeof(Ink_wash) == 24U && sizeof(Feed_roller) == 16U);
 static_assert(sizeof(Print_press) == 224U && alignof(Print_press) == 4U && __builtin_offsetof(Print_press, mottle) == 92U && __builtin_offsetof(Print_press, wash) == 140U);
 static_assert(sizeof(Print_plate) == sizeof(Print_ink) + sizeof(Print_screen) + sizeof(Print_press) + 52U && alignof(Print_plate) == 4U);
 static_assert(sizeof(Plate_curve) == 12U && sizeof(Plate_marks) == 24U && sizeof(Plate_setter) == 52U && __builtin_offsetof(Plate_setter, marks) == 28U);
-static_assert(sizeof(Print_separation) == 20U && alignof(Print_process) == 4U);
+static_assert(sizeof(Print_separation) == 20U && alignof(Print_separation) == 4U);
 static_assert(sizeof(Print_process) % 16U == 0U && sizeof(Print_process) == 60U + 4U * sizeof(metal_seed_parameters) + sizeof(Paper_stock));
 static_assert(sizeof(Halftone) == 32U + sizeof(Print_process) && alignof(Halftone) == 8U && sizeof(Halftone) % 16U == 0U && __builtin_offsetof(Halftone, process) == 32U);
 
