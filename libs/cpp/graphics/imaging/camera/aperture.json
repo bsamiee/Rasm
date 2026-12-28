@@ -1,19 +1,20 @@
 {
     "metal_iris_parameters": {
+        "seven_blades": { "title": "Seven even blades", "source": "Estimated", "blades": 7, "roundness": 0.35, "squeeze": 1 },
+        "round": { "title": "Round", "source": "No blades", "blades": 6, "roundness": 1, "squeeze": 1 },
         "needles": {
             "title": "Ten straight blades",
             "source": "Long thin spikes, as in the photographs of 10 straight blades at https://phillipreeve.net/blog/best-lenses-for-sunstars/. Skew and play set from the gaps and the light of those spikes",
             "blades": 10,
-            "circumradius": 1.0339049,
             "skew": 0.03,
             "play": 0.06,
             "seed": 3,
             "squeeze": 1
         },
-        "fans": { "title": "Six slightly curved blades", "source": "Six broad fans, estimated by eye from https://phillipreeve.net/blog/best-lenses-for-sunstars/", "blades": 6, "roundness": 0.3, "circumradius": 1.0690046, "skew": 0.02, "play": 0.04, "seed": 5, "squeeze": 1 },
-        "rays": { "title": "Nine rounded blades", "source": "Eighteen soft rays, estimated by eye from https://phillipreeve.net/blog/best-lenses-for-sunstars/", "blades": 9, "roundness": 0.7, "circumradius": 1.0126551, "skew": 0.02, "play": 0.04, "seed": 7, "squeeze": 1 },
-        "glow": { "title": "Fifteen rounded blades", "source": "A glow with a hint of rays, estimated by eye from https://phillipreeve.net/blog/best-lenses-for-sunstars/", "blades": 15, "roundness": 0.85, "circumradius": 1.0022271, "skew": 0.02, "play": 0.04, "seed": 9, "squeeze": 1 },
-        "hollow": { "title": "Eleven blades that curve inward", "source": "Twenty-two short soft spikes, estimated by eye from https://phillipreeve.net/blog/best-lenses-for-sunstars/", "blades": 11, "roundness": -0.5, "circumradius": 1.0424329, "skew": 0.02, "play": 0.04, "seed": 11, "squeeze": 1 }
+        "fans": { "title": "Six slightly curved blades", "source": "Six broad fans, estimated by eye from https://phillipreeve.net/blog/best-lenses-for-sunstars/", "blades": 6, "roundness": 0.3, "skew": 0.02, "play": 0.04, "seed": 5, "squeeze": 1 },
+        "rays": { "title": "Nine rounded blades", "source": "Eighteen soft rays, estimated by eye from https://phillipreeve.net/blog/best-lenses-for-sunstars/", "blades": 9, "roundness": 0.7, "skew": 0.02, "play": 0.04, "seed": 7, "squeeze": 1 },
+        "glow": { "title": "Fifteen rounded blades", "source": "A glow with a hint of rays, estimated by eye from https://phillipreeve.net/blog/best-lenses-for-sunstars/", "blades": 15, "roundness": 0.85, "skew": 0.02, "play": 0.04, "seed": 9, "squeeze": 1 },
+        "hollow": { "title": "Eleven blades that curve inward", "source": "Twenty-two short soft spikes, estimated by eye from https://phillipreeve.net/blog/best-lenses-for-sunstars/", "blades": 11, "roundness": -0.5, "skew": 0.02, "play": 0.04, "seed": 11, "squeeze": 1 }
     },
     "imaging_iris_closing": {
         "fixed_blades": {

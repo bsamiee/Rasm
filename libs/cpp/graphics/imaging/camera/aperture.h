@@ -13,7 +13,7 @@ typedef struct metal_iris_parameters {
     float roundness PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Bend of each edge, 1 for a round opening, 0 for straight blades and below 0 for blades that curve inward");
     float obstruction PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius a mirror hides in the middle");
     float squeeze PARAMETER(parameter_unit_one, 0.125F, 8.0F, "Height of the opening over its width");
-    float circumradius MEANING("Distance from the middle to a corner, where 1 is the radius of a blur");
+    float circumradius SUPPLIED("Distance from the middle to a corner, as blades and roundness give it. 1 is the radius of a blur");
     float skew PARAMETER(parameter_unit_radian, 0.0F, 0.2F, "Most an edge is turned from its even place, which turns its spikes and parts those of two opposite edges") USUAL(0.0F, 0.03F);
     float play PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Most an edge stands in or out as a share of the opening, which makes one spike brighter than the next") USUAL(0.0F, 0.08F);
     uint32_t seed MEANING("Which edges stray and how far. It stays with the lens, so every lamp shows the same uneven star");
