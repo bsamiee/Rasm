@@ -38,9 +38,10 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
     [Description("Draws this library's materials, for everyone who shares it")]
     public SceneRenderer Scenes { get; }
 
-    private MetalMaterials(NativeResource native, Option<MetalRenderer> renderer, ShaderSources sources) : base(Interface, new NativeResource(native.DangerousGetHandle(), static _ => { }, native), sources) {
-        ignore(renderer.IsNone ? fun(native.Dispose)() : unit);
-        (_renderer, Device, Scenes) = (renderer, renderer.Map(static held => held.Device), new SceneRenderer(this));
+    private MetalMaterials(NativeResource native, Option<MetalRenderer> renderer, ShaderSources sources) : base(Interface, native, sources) {
+        _renderer = renderer;
+        Device = renderer.Map(static held => held.Device);
+        Scenes = new SceneRenderer(this);
     }
 
     protected override void Dispose(bool disposing) {
@@ -65,12 +66,16 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
         return Located((from shaders in use(static () => NativeCall.Shaders(typeof(MetalMaterials).Assembly))
                         from pins in use(static () => new PinnedMemory())
                         from sources in ShaderSources.Read(pins, shaderLibraries, ShaderSources.Of(shaders.PositionPointer, checked((int)shaders.Length), pins, MaterialListing.Source))
-                        from library in (from renderer in device.Match(Some: held => use(MetalRenderer.For(held)).Map(Some), None: static () => IO.pure(Option<MetalRenderer>.None))
-                                         from native in Apart(_ => renderer.Match(
-                                             Some: held => held.Opened((Shaders: sources.Digest, Pipelines: kept), queue => Compiled(pins, sources, queue, held.Textures.NativeRoom)),
-                                             None: () => Compiled(pins, sources, queue: null, default)))
-                                         select new MetalMaterials(native, renderer, sources)).BracketFail()
+                        from library in Library(pins, sources)
                         select library).Bracket());
+
+        IO<MetalMaterials> Library(PinnedMemory pins, ShaderSources sources)
+            => (from renderer in device.Match(Some: held => use(MetalRenderer.For(held)).Map(Some), None: static () => IO.pure(Option<MetalRenderer>.None))
+                from native in use(Apart(_ => renderer.Match(
+                    Some: held => held.Opened((Shaders: sources.Digest, Pipelines: kept), queue => Compiled(pins, sources, queue, held.Textures.NativeRoom))
+                        .Map(static cached => new NativeResource(cached.DangerousGetHandle(), static _ => { }, cached)),
+                    None: () => Compiled(pins, sources, queue: null, default))))
+                select new MetalMaterials(native, renderer, sources)).BracketFail();
 
         Fin<NativeResource> Compiled(PinnedMemory pins, ShaderSources sources, IMTL4CommandQueue? queue, (nint Function, nint Context) room) {
             scheduling_opening opening = new() {
