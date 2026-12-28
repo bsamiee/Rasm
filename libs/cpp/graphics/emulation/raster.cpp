@@ -4,10 +4,17 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <iterator>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <numeric>
 #include <ranges>
+#include <span>
 #include <type_traits>
-#include <utility>
+#include <vector>
+
+#include "image.hpp"
 
 namespace graphics::emulation {
 
@@ -96,14 +103,14 @@ auto Raster_shape::bytes() const -> std::size_t {
 // --- [PIXELS]
 
 Raster::Raster(const Raster_shape& shape)
-    : pixels_{shape.bytes()}, image_{.levels = shape.levels, .lanes = shape.lanes, .scalar = shape.scalar} {
-    levels_.reserve(shape.levels);
-    std::ranges::transform(std::views::indices(shape.levels), std::back_inserter(levels_), [&, offset = 0UZ](std::uint32_t at) mutable {
-        auto size = shape.level(at);
-        size.first = pixels_.view().subspan(std::exchange(offset, offset + size.slice * size.depth), size.slice * size.depth).data();
+    : pixels_{shape.bytes()}, levels_(shape.levels), image_{.level = levels_.data(), .levels = shape.levels, .lanes = shape.lanes, .scalar = shape.scalar} {
+    std::ranges::transform(std::views::indices(shape.levels), levels_.begin(), [&](std::uint32_t at) { return shape.level(at); });
+    std::vector<std::size_t> offsets(levels_.size());
+    std::transform_exclusive_scan(levels_.begin(), levels_.end(), offsets.begin(), 0UZ, std::plus{}, [](const Image_level& size) static { return size.slice * size.depth; });
+    std::ranges::transform(levels_, offsets, levels_.begin(), [this](Image_level size, std::size_t offset) {
+        size.first = pixels_.view().subspan(offset, size.slice * size.depth).data();
         return size;
     });
-    image_.level = levels_.data();
 }
 
 auto smaller_levels(const Image& picture, bool volume) -> std::unique_ptr<const Raster> {
