@@ -7,6 +7,7 @@ using Grasshopper2.Doc;
 using Grasshopper2.Extensions;
 using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Special;
+using Grasshopper2.Parameters.Standard;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Files;
 using Rasm.Grasshopper.Parameters;
@@ -170,7 +171,12 @@ public static class DocumentSolutions {
            from placed in IO.lift(() =>
                from added in Fault.Unless(document.Objects.Add(component), RhinoReason.Declined, typeof(TMarker))
                from fitted in Fault.Unless(inputs.Count <= component.Parameters.InputCount, RhinoReason.OutOfRange, (typeof(TMarker), inputs.Count))
-               select toSeq(inputs.Index()).Iter(row => component.Parameters.Input(row.Index).PersistentDataWeak = row.Item)).OnMainThread
+               from plugged in toSeq(inputs.Index()).Filter(static row => row.Item.PathCount > 0).Traverse(row => {
+                   GenericParameter source = new() { PersistentDataWeak = row.Item };
+                   return Fault.Unless(document.Objects.Add(source) && Connections.Connect(source, component.Parameters.Input(row.Index)),
+                       RhinoReason.Declined, (typeof(TMarker), row.Index));
+               }).As()
+               select unit).OnMainThread
            from report in Solve(document, SolutionMode.Headless, model, frame: null)
            select new SolvedComponent(component, report);
 
