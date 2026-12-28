@@ -115,14 +115,12 @@ internal sealed class GradeEffect : StackEffect<GradeEffect>, IDefined<StackDefi
     };
 
     internal static IO<Unit> Snapshots
-        => IO.lift(static () => Session.PlugIn.Map(static plugIn => new SnapshotDefinition<DocumentGrade, Unit>(
-                new Guid(0x6affd2cd, 0x7fc8, 0x41fb, 0x8c, 0x42, 0x79, 0x67, 0x63, 0x65, 0x60, 0xb3), plugIn.Name, SnapShotsClient.RenderingCategory) {
-            Document = new SnapshotRecord<RhinoDoc, DocumentGrade>(
-                    TypeCode: 0x5244_5353u,
-                    Codec: DictionaryCodec.Of(nameof(EffectChain), 7, StoreCodec.Json<DocumentGrade>(EffectCatalog.Standard.Info.Options)),
-                    Read: static doc => DocumentGrade.Read(doc),
-                    Write: static (doc, snapshot) => snapshot.Write(doc)),
-        }))
+        => IO.lift(static () => Session.PlugIn.Map(static plugIn => new SnapshotDefinition(
+                new Guid(0x6affd2cd, 0x7fc8, 0x41fb, 0x8c, 0x42, 0x79, 0x67, 0x63, 0x65, 0x60, 0xb3), plugIn.Name, SnapShotsClient.RenderingCategory)
+            .OfDocument(new SnapshotRecord<RhinoDoc, DocumentGrade>(
+                DictionaryCodec.Of(nameof(EffectChain), 7, StoreCodec.Json<DocumentGrade>(EffectCatalog.Standard.Info.Options)),
+                static doc => DocumentGrade.Read(doc),
+                static (doc, snapshot) => snapshot.Write(doc)) { TypeCode = 0x5244_5353u })))
             .Bind(static snapshots => snapshots.Register);
 
     internal static IO<Unit> Requested

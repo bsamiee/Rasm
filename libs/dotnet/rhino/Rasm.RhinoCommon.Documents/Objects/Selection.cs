@@ -50,6 +50,11 @@ public sealed record Selection(
         return new(ids.Distinct().Map(id => (id, effective)).Strict(), [], []);
     }
 
+    public static IO<Selection> Of(RhinoDoc doc, ObjectTarget target)
+        => target.In(doc).Map(static rows => OfObjects(rows.Filter(static row => row is not GripObject).Map(static row => row.Id)) with {
+            Grips = toSeq(rows.OfType<GripObject>()).Choose(static grip => GripReference.Of(grip)).Strict(),
+        });
+
     public static Selection OfPlaced(Seq<PlacedObject> pieces, ObjectSelection? state = null) {
         ObjectSelection effective = state ?? ObjectSelection.Persistent;
         return Of(

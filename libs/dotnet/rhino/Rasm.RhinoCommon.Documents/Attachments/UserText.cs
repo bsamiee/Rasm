@@ -9,7 +9,6 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
-using Rasm.RhinoCommon.Documents.States;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Documents;
 using Rasm.Storage.Serialization;
@@ -42,7 +41,7 @@ public sealed partial class KeyName {
         => value.Length > 0 && !value.Contains(Separator, StringComparison.Ordinal) && !value.Contains('\0', StringComparison.Ordinal);
 }
 
-public sealed record SnapshotText(SnapshotTable Table, StateName Name);
+public sealed record SnapshotText(SnapshotTable Table, string Name);
 
 public readonly union TextOwner(
     RhinoDoc, File3dm, RhinoObject, ObjectAttributes, GeometryBase, RhinoViewport, Layer, Group, PageViewGroup, DimensionStyle, HatchPattern, Linetype, Material,
@@ -322,9 +321,12 @@ public static class UserText {
             InstanceDefinitionGeometry held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
             File3dmNamedSnapshot held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
             SnapshotText held => Fault.Unless(held.Table.Contains(held.Name), RhinoReason.Missing, held.Name).Bind(_ => Bag(
-                key => held.Table.GetUserString(held.Name, key), () => held.Table.GetUserStrings(held.Name), changes => Snapshots.Edit(held.Table.Document, held.Name,
-                    new SnapshotEdit { Texts = toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(changes) }))),
+                key => held.Table.GetUserString(held.Name, key), () => held.Table.GetUserStrings(held.Name),
+                changes => Commits.Write(held.Table.Document, changes.IterM(edit => EditTransaction.Recorded(
+                    IO.lift(() => Conversions.Present(held.Table.GetUserString(held.Name, edit.Key))), Texted(held, edit.Key, edit.Value), (prior, _) => Texted(held, edit.Key, prior)))))),
         };
+
+        static IO<Unit> Texted(SnapshotText held, string key, Option<string> text) => Calls.Accepted(() => held.Table.SetUserString(held.Name, key, text.ValueUnsafe()));
 
         Fin<Entries> Bag(Func<string, string?> get, Func<NameValueCollection> read, Func<Seq<(string Key, Option<string> Value)>, IO<Unit>> write)
             => Fault.Unless(section.IsNone, RhinoReason.Unsupported, (Owner: owner, Section: section))

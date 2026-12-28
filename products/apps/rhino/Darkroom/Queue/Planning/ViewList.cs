@@ -28,7 +28,7 @@ namespace Darkroom.Queue.Planning;
 
 internal sealed record ViewList(Seq<QueuedRender> Entries, OutputCapture Output) {
     private static readonly DictionaryCodec<ViewList> s_codec = DictionaryCodec.Json<ViewList>("RenderQueue", 1);
-    private static readonly Seq<NamedTable> s_named = [NamedViews.Table, Snapshots.Table];
+    private static readonly ReadModel<Seq<NamedState>> s_named = NamedTable.Catalog(NamedViewState.Table, SnapshotState.Table);
 
     [JsonIgnore] internal Seq<(Option<Guid> Id, RenderView View)> Sources { get; init; }
     [JsonIgnore] public Seq<RenderView> Offered => Sources.Map(static source => source.View);
@@ -44,7 +44,7 @@ internal sealed record ViewList(Seq<QueuedRender> Entries, OutputCapture Output)
 
     internal static HostEvent<uint> Marks { get; } = RenderingEvent.Events.Of<RenderingEvent>().Marks()
         + DocumentEvents.UndoRedone.Choose(static change => Conversions.Present(change.Stepped, change.DocumentSerialNumber))
-        + NamedStates.Catalog(s_named).Marks
+        + s_named.Marks
         + (HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Rename += handler, static handler => RhinoView.Rename -= handler)
             + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Create += handler, static handler => RhinoView.Create -= handler)
             + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Destroy += handler, static handler => RhinoView.Destroy -= handler))
@@ -76,13 +76,13 @@ internal sealed record ViewList(Seq<QueuedRender> Entries, OutputCapture Output)
         => from source in RenderSettingsSource.Read(doc, static settings =>
                RenderSettingsSource.Dictionary(new RenderSettingsSource.Detached(settings)).Load(s_codec)
                    .Map(held => (Queue: held.IfNone(Empty), Size: RenderSize.Of(settings)))).OnMainThread
-           from named in NamedStates.Read(doc, s_named)
+           from named in s_named.Read(doc)
            from queue in IO.lift(() => {
                ViewList stored = source.Queue;
                Seq<(Option<Guid> Id, RenderView View)> sources = Conversions.Rows(doc.Views.GetViewList(ViewTypeFilter.Model))
                    .Map(static view => (Id: Conversions.Present(view.ActiveViewport.Id), View: (RenderView)new RenderView.Specific(view.ActiveViewport.Name)))
-                   .Strict() + named.Map(static entry => (entry.Id, View: entry.Table == NamedViews.Table
-                       ? (RenderView)new RenderView.Named(entry.Name) : new RenderView.Snapshot(entry.Name)));
+                   .Strict() + named.Map(static state => (state.Id, View: state is SnapshotState
+                       ? (RenderView)new RenderView.Snapshot(state.Name) : new RenderView.Named(state.Name)));
                return stored with {
                    Entries = stored.Entries.Map(entry => sources.Find(source => entry.SourceId.Match(Some: id => source.Id == Some(id),
                            None: () => source.View == entry.View))

@@ -1,7 +1,7 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rhino;
@@ -20,11 +20,10 @@ public sealed class NamedViewsTests(Fixtures fixtures) {
     private static readonly Size s_tall = new(320, 480);
 
     private static IO<(RhinoView View, NamedViewState State)> Saved(RhinoDoc doc)
-        => from name in IO.lift(StateName.Validated(nameof(NamedViewsTests)))
-           from stored in RhinoHost.View(doc, "Wide", DefinedViewportProjection.Perspective, s_wide)
-               .Bind(wide => NamedStates.Apply(doc, [new NamedViewState(name) { Source = new ViewportTarget.Serial(wide.RuntimeSerialNumber) }])).Bracket()
+        => from stored in RhinoHost.View(doc, "Wide", DefinedViewportProjection.Perspective, s_wide)
+               .Bind(wide => new NamedViewState(nameof(NamedViewsTests)) { Source = new ViewportTarget.Serial(wide.RuntimeSerialNumber) }.Save(doc)).Bracket()
            from tall in RhinoHost.View(doc, "Tall", DefinedViewportProjection.Perspective, s_tall)
-           select (tall, new NamedViewState(name) {
+           select (tall, new NamedViewState(nameof(NamedViewsTests)) {
                Viewports = new ViewportTarget.Serial(tall.RuntimeSerialNumber),
                Pacing = new RestorePacing.Immediate(MatchAspect: true),
            });
@@ -34,7 +33,7 @@ public sealed class NamedViewsTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         (Size size, double aspect) = await RhinoHost.RunAsync(RhinoHost.Native(
             from saved in Saved(doc)
-            from restored in NamedStates.Apply(doc, [NamedChange.Restore(saved.State)])
+            from restored in saved.State.Restore(doc)
             select (saved.View.MainViewport.Size, saved.View.MainViewport.FrustumAspect)));
         Assert.Equal(new Size(320, 160), size);
         Assert.Equal(2d, aspect, RhinoMath.SqrtEpsilon);
@@ -49,9 +48,9 @@ public sealed class NamedViewsTests(Fixtures fixtures) {
             from before in new CameraSource.Port(source).Read(doc)
             let location = before.Pose.Frame.Origin + before.Window.Near * before.Pose.Frame.XAxis
             from placed in IO.lift(before.Pose.Aimed(location, before.Pose.Target, Vector3d.ZAxis))
-            from name in IO.lift(StateName.Validated("Placed camera"))
-            from saved in NamedStates.Apply(doc, [new NamedViewState(name) { Source = source, Camera = before with { Pose = placed } }])
-            from stored in new CameraSource.Named(name).Read(doc)
+            let state = new NamedViewState("Placed camera") { Source = source, Camera = before with { Pose = placed } }
+            from saved in state.Save(doc)
+            from stored in new CameraSource.Named(state.Name).Read(doc)
             from after in new CameraSource.Port(source).Read(doc)
             select (before.Pose, after.Pose, placed, stored.Pose)));
         Assert.Equal(result.Before, result.After);
@@ -65,11 +64,11 @@ public sealed class NamedViewsTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Size restored = await RhinoHost.RunAsync(RhinoHost.Native(
             from saved in Saved(doc)
-            let rejected = new NamedViewState(StateName.Validated("Rejected").ThrowIfFail()) {
+            let rejected = new NamedViewState("Rejected") {
                 Source = new ViewportTarget.Serial(saved.View.RuntimeSerialNumber),
                 Stage = _ => IO.fail<Unit>(Fault.Of(RhinoReason.Declined, saved.View.MainViewport.Size)),
             }
-            from attempt in IO.liftVAsync(env => NamedStates.Apply(doc, [NamedChange.Restore(saved.State), rejected]).RunSafeAsync(env))
+            from attempt in IO.liftVAsync(env => Commits.Write(doc, saved.State.Restore(doc) >> rejected.Save(doc)).RunSafeAsync(env))
             from failed in IO.lift(() => Assert.Equal(new Size(320, 160), Expect.FailedReason(attempt, RhinoReason.Declined).Subject))
             select saved.View.MainViewport.Size));
         Assert.Equal(s_tall, restored);
@@ -83,7 +82,7 @@ public sealed class NamedViewsTests(Fixtures fixtures) {
             from saved in Saved(doc)
             from setting in IO.lift(static () => ViewSettings.DefinedViewSetCPlane)
             from placed in IO.lift(() => saved.View.MainViewport.SetConstructionPlane(tilted))
-            from restored in NamedStates.Apply(doc, [NamedChange.Restore(saved.State with { ConstructionPlane = HostSetting.Disabled })])
+            from restored in (saved.State with { ConstructionPlane = HostSetting.Disabled }).Restore(doc)
             from kept in IO.lift(() => (Plane: saved.View.MainViewport.ConstructionPlane(), Setting: ViewSettings.DefinedViewSetCPlane))
             select (kept.Plane, setting, kept.Setting)));
         Assert.InRange(keptPlane.Origin.DistanceTo(tilted.Origin), 0d, RhinoMath.SqrtEpsilon);
