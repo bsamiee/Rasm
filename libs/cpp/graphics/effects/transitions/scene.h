@@ -196,7 +196,9 @@ typedef struct SUBJECT(relief) effect_transition_stock {
     float ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Refractive index of the surface. 1 reflects nothing");
     float clarity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light a cracked pane lets through, bent by its thickness");
     float bevel PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the chipped rim along each crack") USUAL(0.0F, 0.01F);
-    uint32_t reserved[3];
+    float raggedness PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Excursion of a torn edge or a chipped rim");
+    float fiber PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Scale of a torn fiber or chip, down to one pixel");
+    uint32_t reserved;
 } effect_transition_stock;
 
 typedef struct SUBJECT(light) effect_transition_light {
@@ -263,6 +265,7 @@ typedef struct SUBJECT(form) effect_transition_panels {
     float count PARAMETER(parameter_unit_one, 1.0F, effect_transition_limit_folds, "Folds of a screen, or leaves of a door, which has 1 or 2");
     float swing PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Turn of a door leaf about its outer edge, at least a quarter turn to leave the frame. 0 folds a screen");
     float recede PARAMETER(parameter_unit_meter, 0.0F, 400.0F, "Distance the second picture starts behind the panels") USUAL(0.0F, 2.0F);
+    uint32_t folded PARAMETER(parameter_unit_one, 0U, 1U, "Fold the half toward the heading over its mate about the middle crease");
     COSTS(4U, 192U)
 } effect_transition_panels;
 
@@ -287,6 +290,7 @@ typedef struct SUBJECT(motion) effect_transition_melt {
     float run PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width of a run. 0 for one pixel") USUAL(0.01F, 1.0F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Extra speed of the fastest run");
     float stretch PARAMETER(parameter_unit_one, 0.0F, 0.9F, "How far the lower part runs ahead of the upper");
+    uint32_t torn PARAMETER(parameter_unit_one, 0U, 1U, "Each run falls as a strip of paper, with matching torn edges");
     COSTS(4U, 4U)
 } effect_transition_melt;
 
@@ -364,10 +368,10 @@ static_assert(sizeof(effect_transition_stock) == 64U && alignof(effect_transitio
 static_assert(sizeof(effect_transition_light) == 48U && alignof(effect_transition_light) == 16U);
 static_assert(sizeof(effect_transition_scene) == 944U && alignof(effect_transition_scene) == 16U);
 static_assert(sizeof(effect_transition_prisms) == 48U && alignof(effect_transition_prisms) == 16U);
-static_assert(sizeof(effect_transition_panels) == 16U && alignof(effect_transition_panels) == 4U);
+static_assert(sizeof(effect_transition_panels) == 20U && alignof(effect_transition_panels) == 4U);
 static_assert(sizeof(effect_transition_page) == 16U && alignof(effect_transition_page) == 8U);
 static_assert(sizeof(effect_transition_curtain) == 24U && alignof(effect_transition_curtain) == 4U);
-static_assert(sizeof(effect_transition_melt) == 12U && alignof(effect_transition_melt) == 4U);
+static_assert(sizeof(effect_transition_melt) == 16U && alignof(effect_transition_melt) == 4U);
 static_assert(sizeof(effect_transition_genie) == 40U && alignof(effect_transition_genie) == 4U);
 static_assert(sizeof(effect_transition_container) == 64U && alignof(effect_transition_container) == 16U);
 static_assert(sizeof(effect_transition_shatter) == 132U && alignof(effect_transition_shatter) == 4U);

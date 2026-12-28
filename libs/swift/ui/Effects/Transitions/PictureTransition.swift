@@ -324,6 +324,7 @@ nonisolated extension Transition where Self == PictureTransition<effect_transiti
 
 nonisolated extension Transition where Self == PictureTransition<effect_transition_panels> {
     public static var doors: Self { Self(preset: .doors) }
+    public static var halfFold: Self { Self(preset: .halfFold) }
     public static var foldingScreen: Self { Self(preset: .foldingScreen) }
 }
 
@@ -337,7 +338,10 @@ nonisolated extension Transition where Self == PictureTransition<effect_transiti
     public static var stageCurtain: Self { Self(preset: .stageCurtain) }
 }
 
-nonisolated extension Transition where Self == PictureTransition<effect_transition_melt> { public static var meltingPaint: Self { Self(preset: .meltingPaint) } }
+nonisolated extension Transition where Self == PictureTransition<effect_transition_melt> {
+    public static var meltingPaint: Self { Self(preset: .meltingPaint) }
+    public static var tornStrips: Self { Self(preset: .tornStrips) }
+}
 
 nonisolated extension Transition where Self == PictureTransition<effect_transition_container> { public static var drawnContainer: Self { Self(preset: .drawnContainer) } }
 

@@ -387,13 +387,20 @@ template <typename Pictures>
     const Lamp lamp = Lamp::leaving(scene, at.progress);
     const float2 heading = bearing(settings.angle);
     const float2 whole = extent_along(heading, at.half_size());
-    const bool swinging = settings.swing > 0.0F;
-    const float leaves = metal::clamp(metal::floor(settings.count), 1.0F, swinging ? 2.0F : float(effect_transition_limit_folds));
+    const bool folded = settings.folded != 0U;
+    const bool swinging = !folded && settings.swing > 0.0F;
+    const float leaves = folded ? 2.0F : metal::clamp(metal::floor(settings.count), 1.0F, swinging ? 2.0F : float(effect_transition_limit_folds));
     const float width = 2.0F * whole.x / leaves;
     const Prism_form form = Prism_form::of(heading, float2(0.5F * width, whole.y), M_PI_F, metal::max(scene.stock.thickness, at.step().y));
     const float thickened = 2.0F * form.apothem * at.progress;
     const float2 bend = bearing(at.progress * metal::max(settings.swing, 0.5F * M_PI_F));
-    const float deepest = swinging ? 0.0F : width * bend.y;
+    const float deepest = swinging || folded ? 0.0F : width * bend.y;
+    const auto creased = [&](const uint index) -> Prism {
+        const float2 facing = bearing(-M_PI_F * at.progress * float(index));
+        const float2 home = heading * (width * (float(index) - 0.5F));
+        const float3 center = form.along(facing) * (width * (float(index) - 0.5F)) - form.apothem * form.upright(facing);
+        return {&form, center, facing, home};
+    };
     const auto leaf = [&](const uint index) -> Prism {
         const float place = float(index) + 0.5F;
         const float side = swinging ? (index == 0U && leaves > 1.0F ? -1.0F : 1.0F) : 1.0F - 2.0F * float(index & 1U);
@@ -402,13 +409,14 @@ template <typename Pictures>
         return {&form, float3(heading * middle, 0.5F * width * bend.y * (swinging ? 1.0F : -1.0F)) - form.apothem * form.upright(facing), facing, heading * (place * width - whole.x)};
     };
     const auto walk = [&](const auto initial, const auto step) {
-        return fold(Steps<effect_transition_limit_folds>(leaves), initial, [&](const uint index, const auto held) { return step(leaf(index), held); });
+        return fold(Steps<effect_transition_limit_folds>(leaves), initial, [&](const uint index, const auto held) { return step(folded ? creased(index) : leaf(index), held); });
     };
     const auto occluded = [&](const float3 point, const float3 normal) { return shaded(walk, lamp, point + normal * at.step().y, at.step().y); };
-    const Eye_ray sight = Eye_ray::through(scene, at, swinging ? width : 0.0F);
-    const Traced<Prism> found = nearest<Prism>(walk, sight.falling(1.0F + width));
+    const float height = folded ? 2.0F * form.swing : swinging ? width : 0.0F;
+    const Eye_ray sight = Eye_ray::through(scene, at, height);
+    const Traced<Prism> found = nearest<Prism>(walk, sight.falling(1.0F + height));
     const auto shown = [&] {
-        const float valley = swinging ? 0.0F : metal::saturate(-found.point.z / width);
+        const float valley = swinging || folded ? 0.0F : metal::saturate(-found.point.z / width);
         const Sheet_view seen = found.solid.seen(found.hit, sight.toward(), 1.0F - occluded(found.point, found.hit.normal), 1.0F - scene.light.shadow * valley);
         const auto source = [&](const Eye_ray eye) { return found.solid.source(eye.met(found.hit.normal, found.point), 0U); };
         return printed(at, sight, source, [&](const float2 uv, const metal::float2x2 steps) { return sheet_layer(scene, at, uv, steps, seen, pictures); });

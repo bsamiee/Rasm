@@ -426,12 +426,45 @@ template <typename Pictures>
         const metal::float2x2 steps(float2(1.0F, -lean / thinning) * at.pixel.x / at.extent, float2(0.0F, at.pixel.y / (thinning * at.extent.y)));
         return sheet_layer(scene, at, float2(point.x, under / thinning) / whole - steps * at.jitter, steps, {.normal = normal}, pictures);
     };
-    const Sheet_layer sheet = below >= 0.0F ? film() : Sheet_layer{};
+    const auto strips = [&] {
+        const float count = metal::ceil(whole.x * runs);
+        const float width = whole.x / count;
+        const float pixel = at.step().y;
+        const float fiber = metal::max(scene.stock.fiber, pixel);
+        const float stray = metal::min(scene.stock.raggedness, 0.5F * width);
+        const auto edge = [&](const int number, const float y) {
+            const float along = float(number) * width;
+            const uint key = branch(scene.frame.seed, uint(number));
+            const auto rough = [&] {
+                const float detail = metal::max(metal::log2(width / fiber), 0.0F);
+                const float offset = fbm(float2(y / width, 0.5F), {.detail = detail, .roughness = 0.5F, .lacunarity = 2.0F}, key, pixel / width);
+                return metal::clamp(offset, -1.0F, 1.0F) * stray;
+            };
+            return number <= 0 ? 0.0F : float(number) >= count ? whole.x : along + rough();
+        };
+        const auto torn = [&](const uint index, const Sheet_layer held) {
+            const int number = int(metal::floor(point.x / width)) + int(index) - 1;
+            const float distance = total * (1.0F + settings.unevenness * unit_draws(uint(number), scene.frame.seed).x);
+            const float scale = 1.0F + distance * settings.stretch / whole.y;
+            const float y = (point.y - distance * (1.0F - settings.stretch)) / scale;
+            const float right = edge(number + 1, y) - point.x;
+            const float gap = metal::min(point.x - edge(number, y), right);
+            const auto strip = [&] {
+                const float white = metal::saturate(1.0F - gap / fiber) * scene.stock.edge.a * metal::saturate(distance / fiber);
+                const Sheet_view view{.coat = float4(scene.stock.edge.rgb * white, white)};
+                const metal::float2x2 steps(at.steps()[0], at.steps()[1] / scale);
+                return held.over(sheet_layer(scene, at, float2(point.x, y) / whole - steps * at.jitter, steps, view, pictures));
+            };
+            return gap >= 0.0F && y >= 0.0F && y <= whole.y && right > 0.0F ? strip() : held;
+        };
+        return fold(Steps<3U>(), Sheet_layer{}, torn);
+    };
+    const Sheet_layer sheet = settings.torn != 0U ? strips() : below >= 0.0F ? film() : Sheet_layer{};
     return sheet.before([&] {
         const Lamp lamp = Lamp::leaving(scene, at.progress);
         const float contact = safe_div(thickness * thickness, below * below + thickness * thickness);
         const float cast = lamp.shaded(lamp.slide(thickness).y + below, lamp.travel(thickness), at.step().y);
-        return bared(scene, at, pictures.second(at.uv + sheet.beyond), sheet.left * metal::max(0.5F * lamp.depth * light.ambient * contact, cast));
+        return bared(scene, at, pictures.second(at.uv + sheet.beyond), settings.torn != 0U ? 0.0F : sheet.left * metal::max(0.5F * lamp.depth * light.ambient * contact, cast));
     });
 }
 
