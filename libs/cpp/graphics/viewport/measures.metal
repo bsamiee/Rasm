@@ -9,11 +9,12 @@
     const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
     const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
     const metal::texture2d<float, metal::access::read> scene [[texture(3)]],
+    const metal::texture2d<float, metal::access::read> depths [[texture(4)]],
     const constant viewport_measure& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const viewport_measure measure = settings;
     const viewport::View view = viewport::View::from(measure.camera);
-    const viewport::Surfaces surfaces{positions, normals, {}};
+    const viewport::Surfaces surfaces{positions, normals, {}, depths, measure.camera.depth};
     const viewport::Surface surface = surfaces.at(pixel, view);
     const float3 axis(measure.axis);
     const float3 normal = measure.faceted != 0U ? viewport::face_normal(surface.across, surface.down, surface.normal) : surface.normal;
@@ -46,10 +47,11 @@
 [[kernel]] void viewport_lit(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
     const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
+    const metal::texture2d<float, metal::access::read> depths [[texture(3)]],
     const constant viewport_light& settings [[buffer(0)]],
     constant metal_light* const lamps [[buffer(1)]]) {
     const uint2 pixel = grid_position();
-    const viewport::Surface surface = viewport::Surfaces{positions, normals, {}}.at(pixel, viewport::View::from(settings.camera));
+    const viewport::Surface surface = viewport::Surfaces{positions, normals, {}, depths, settings.camera.depth}.at(pixel, viewport::View::from(settings.camera));
     const float3 ground(settings.ground);
     const auto read = [&] {
         const auto light = [&](const float3 normal, const float aspect) { return settings.ambient + viewport::received(lamps, settings.lamps, surface.position, normal, ground, aspect); };

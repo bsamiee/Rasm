@@ -92,8 +92,8 @@ internal static class EffectKernels {
         => field switch {
             Shading.Occlusion occlusion => Occluded(occlusion, extent),
             Shading.Shadow shadow =>
-                Dispatch(new Render_shadow {
-                    view = shadow.Camera.Metric(),
+                new Work.Kernel(Parameters.Of(new viewport_shadow {
+                    camera = shadow.Camera.Metric(),
                     contact = new metal_contact_parameters {
                         bias = (float)shadow.Settings.Bias.Meters,
                         thickness = (float)shadow.Settings.Thickness.Meters,
@@ -106,21 +106,19 @@ internal static class EffectKernels {
                     sun_cosine = float.Cos((float)shadow.Settings.Radius.Radians),
                     up = Vector3.Normalize(shadow.Settings.Up),
                     reach = (float)shadow.Settings.Reach.Meters,
+                    lift = (float)shadow.Settings.Bias.Meters,
                     strength = shadow.Settings.Strength,
                     samples = (uint)shadow.Settings.Samples,
                     seed = unchecked((uint)shadow.Settings.Seed),
                     frame = shadow.Period,
                     grazing = shadow.Settings.Grazing,
-                    has_normals = shadow.NormalMap.IsSome.Flag,
-                },
-                [shadow.PositionMap, shadow.NormalMap.IfNone(shadow.PositionMap), shadow.Input], taps: (long)shadow.Settings.Steps * shadow.Settings.Samples),
+                }).Called("viewport_shadowed", (long)shadow.Settings.Steps * shadow.Settings.Samples), [shadow.PositionMap, shadow.Input, .. shadow.NormalMap.ToSeq()]),
         };
 
     private static Work.Kernel Occluded(Shading.Occlusion pass, PixelExtent extent) {
         AmbientOcclusion settings = pass.Settings;
-        PixelPass normals = pass.NormalMap.IfNone(pass.PositionMap);
-        PixelPass measured = new PixelPass.Kernel(new PixelKernel<Render_occlusion>(new Render_occlusion {
-            view = pass.Camera.Metric(),
+        PixelPass measured = new PixelPass.Kernel(new PixelKernel<viewport_occlusion>(new viewport_occlusion {
+            camera = pass.Camera.Metric(),
             occlusion = new metal_occlusion_parameters {
                 radius = (float)settings.Radius.Meters,
                 thickness = (float)settings.Thickness.Meters,
@@ -130,14 +128,16 @@ internal static class EffectKernels {
                 seed = unchecked((uint)settings.Seed),
                 frame = pass.Period,
             },
-            has_normals = pass.NormalMap.IsSome.Flag,
-        }) { Taps = 2L * settings.Steps * settings.Slices }, [pass.PositionMap, normals], extent);
+        }) { Entry = "viewport_occluded", Taps = 2L * settings.Steps * settings.Slices }, [pass.PositionMap, .. pass.NormalMap.ToSeq()], extent);
 
-        return Dispatch(new metal_occlusion_filter {
-            smoothing = (float)settings.Smoothing.Meters,
-            normal_power = settings.NormalPower,
-            stride = (uint)settings.FilterStride,
-        }, [measured, pass.PositionMap, pass.Input], taps: 13L);
+        return new Work.Kernel(Parameters.Of(new viewport_occlusion_filter {
+            camera = pass.Camera.Metric(),
+            filter = new metal_occlusion_filter {
+                smoothing = (float)settings.Smoothing.Meters,
+                normal_power = settings.NormalPower,
+                stride = (uint)settings.FilterStride,
+            },
+        }).Called("viewport_occlusion_filtered", 13L), [measured, pass.PositionMap, pass.Input]);
     }
 
     // --- [FINISHING]

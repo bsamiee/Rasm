@@ -352,7 +352,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
         Suite(
             ["EffectsLayout", "ImagingLayout", "Interface", "Rendering", "SchedulingLayout", "ShadingLayout", "SimulationLayout", "Tagged"],
-            metal: ["EffectsLayout", "ImagingLayout", "Rendering", "ShadingLayout", "SimulationLayout"])
+            metal: ["EffectsLayout", "ImagingLayout", "Rendering", "ShadingLayout", "SimulationLayout", "ViewportLayout"])
     ),
     (
         library(
@@ -368,8 +368,8 @@ let exported: [(target: Target, suite: Suite?)] = [
     ),
     (
         library(
-            "Viewport", "libs/swift/ui/Viewport", ["Concurrency", "Effects", "Interface", "Materials", "MaterialsLayout", "Rendering", "ShadingLayout", "ViewportLayout", "Algorithms", "MemberwiseInit"],
-            swift: resourceSwiftSettings), []
+            "Viewport", "libs/swift/ui/Viewport", ["Concurrency", "Effects", "Interface", "Materials", "MaterialsLayout", "Pointer", "Rendering", "ShadingLayout", "ViewportLayout", "Algorithms", "MemberwiseInit",
+                "OrderedCollections"], swift: resourceSwiftSettings), Suite([], metal: ["Rendering"])
     )
 ]
 
@@ -388,7 +388,7 @@ let layouts: [Target] = [
     .systemLibrary(name: "SimulationLayout", path: "libs/cpp/graphics/simulation"),
     .target(
         name: "VectorLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/vector",
-        exclude: ["contours.metal", "distance.metal", "fill.metal", "media.json", "media.metal", "outlines.metal", "paints.metal", "picture.mm", "tiling.metal"], sources: ["paths.cpp", "windows.cpp"], publicHeadersPath: ".",
+        exclude: ["contours.metal", "fill.metal", "media.json", "media.metal", "nearest.metal", "outlines.metal", "paints.metal", "picture.mm", "tiling.metal"], sources: ["nearest.cpp", "paths.cpp", "windows.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .systemLibrary(name: "ViewportLayout", path: "libs/cpp/graphics/viewport")
 ]

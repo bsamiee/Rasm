@@ -50,12 +50,13 @@ template <typename Place, typename Bent>
     const metal::texture2d<float, metal::access::read> object [[texture(4)]],
     const metal::texture2d<float, metal::access::read> measure [[texture(5)]],
     const metal::texture2d<uint, metal::access::read> identities [[texture(6)]],
+    const metal::texture2d<float, metal::access::read> depths [[texture(7)]],
     const constant viewport_tone_table& settings [[buffer(0)]],
     constant packed_float4* const colors [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const viewport_tone_table tones = settings;
     const viewport::View view = viewport::View::from(tones.camera);
-    const viewport::Surface surface = viewport::Surfaces{positions, normals, identities}.at(pixel, view);
+    const viewport::Surface surface = viewport::Surfaces{positions, normals, identities, depths, tones.camera.depth}.at(pixel, view);
     const float3 light(tones.light);
     const auto leaning = [&] {
         const float3 right = safe_normalize(view.right - surface.eye * metal::dot(view.right, surface.eye));
@@ -109,14 +110,8 @@ template <typename Place, typename Bent>
     const viewport::View view = viewport::View::from(relief.camera);
     const int2 last = int2(texture_extent(color)) - 1;
     const float4 base = color.read(pixel);
-    const auto place = [&](const int2 offset) {
-        const uint2 at = uint2(metal::clamp(int2(pixel) + offset, int2(0), last));
-        const auto rebuilt = [&] {
-            const float meters = relief.camera.depth(depths.read(at).r);
-            return metal::isfinite(meters) ? float4(viewport::world_point(view, shading::sample_position(at), meters), 1.0F) : float4(0.0F);
-        };
-        return metal::is_null_texture(positions) ? rebuilt() : positions.read(at);
-    };
+    const auto stored = viewport::Surfaces{positions, normals, {}, depths, relief.camera.depth}.placed(view);
+    const auto place = [&](const int2 offset) { return stored(metal::clamp(int2(pixel) + offset, int2(0), last)); };
     const float4 center = place(int2(0));
     const auto shade = [&] {
         const float3 eye = -view.ray(shading::sample_position(pixel)).direction;

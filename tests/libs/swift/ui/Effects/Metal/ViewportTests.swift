@@ -1,9 +1,9 @@
-internal import EffectsLayout
 internal import Fixtures
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import TestSupport
 internal import Testing
+internal import ViewportLayout
 internal import simd
 
 @testable internal import Effects
@@ -20,9 +20,9 @@ internal import simd
         let surface = ViewportSurfaces(worldPosition: positions, worldNormal: normals)
         func shadow(fadingOver depths: SIMD2<Float>) async throws -> Float {
             let target = try device.output(.rgba32, width, height)
-            let record = shader_contact_shadow.standard.with { shadow in
-                shadow.light = SIMD3(-1, 0, -0.2)
-                shadow.length = 0.5
+            let record = viewport_shadow.contact.with { shadow in
+                shadow.sun = packed_float3(SIMD3(-1, 0, -0.2))
+                shadow.reach = 0.5
                 shadow.contact.thickness = 0.2
                 shadow.contact.steps = 16
                 shadow.contact.soft = depths
