@@ -295,7 +295,7 @@ struct Streamline {
 // --- [EDGES]
 
 template <typename Place>
-static inline auto inside(const Place site, const float2 at) -> float {
+[[gnu::always_inline]] static inline auto inside(const Place site, const float2 at) -> float {
     const float2 shown = metal::saturate(0.5F + metal::min(at - site.bounds.xy, site.bounds.xy + site.bounds.zw - at) / site.pixel);
     return shown.x * shown.y;
 }
@@ -393,11 +393,11 @@ static inline auto spread_of(const metal::float2x2 deviations) -> float3 {
 // --- [OPENINGS]
 
 template <typename Place>
-static inline auto drawn_at(const Place site) -> float2 {
+[[gnu::always_inline]] static inline auto drawn_at(const Place site) -> float2 {
     return sample_sequence(as_type<uint2>(int2(metal::floor(site.position / site.pixel))), 0U, 0U)(0U).square;
 }
 
-static inline auto even_opening(const metal::float2x2 inverse, const float softness) {
+[[gnu::always_inline]] static inline auto even_opening(const metal::float2x2 inverse, const float softness) {
     return [=](const float4 x, const float4 y, const float2 cell) {
         const float4 across = inverse[0].x * x + inverse[1].x * y;
         const float4 down = inverse[0].y * x + inverse[1].y * y;
@@ -412,7 +412,7 @@ static inline auto even_opening(const metal::float2x2 inverse, const float softn
 }
 
 template <typename Opening>
-static inline auto lens_shape(const metal::float2x2 inverse, const float radius, const Opening opening) {
+[[gnu::always_inline]] static inline auto lens_shape(const metal::float2x2 inverse, const float radius, const Opening opening) {
     return [=](const float4 x, const float4 y, const float2 cell) {
         const float texels = radius / metal::max(cell.x, cell.y);
         const metal::float4x4 passed = [&](const auto... corner) { return metal::float4x4(opening(-texels * (inverse * float2(x[corner], y[corner])), float4(texels))...); }(0, 1, 2, 3);
@@ -422,7 +422,7 @@ static inline auto lens_shape(const metal::float2x2 inverse, const float radius,
 }
 
 template <typename Shape>
-static inline auto picture_shape(const metal::float2x2 inverse, const Shape shape) {
+[[gnu::always_inline]] static inline auto picture_shape(const metal::float2x2 inverse, const Shape shape) {
     return [=](const float4 x, const float4 y, const float2 cell) {
         const float2 place = inverse * float2(0.25F * metal::dot(x, float4(1.0F)), 0.25F * metal::dot(y, float4(1.0F)));
         const float footprint = metal::max(metal::length(inverse[0]) * cell.x, metal::length(inverse[1]) * cell.y);
@@ -475,7 +475,7 @@ template <typename Place, typename Levels, typename Shape>
 // --- [PATHS]
 
 template <typename Place, typename Moved>
-static inline auto flow_of(const imaging_path_blur record, const Place site, const Moved moved) {
+[[gnu::always_inline]] static inline auto flow_of(const imaging_path_blur record, const Place site, const Moved moved) {
     return [=, bounds = site.bounds](const float2 at) {
         const auto followed = [&] {
             const float2 motion = moved(at, record.shutter.seconds);
