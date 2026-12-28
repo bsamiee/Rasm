@@ -49,7 +49,7 @@ extension Pass {
                 }
             }
 
-            fileprivate var version: UInt64? {
+            var version: UInt64? {
                 switch self {
                 case .texture(_, let version), .buffer(_, _, let version, _), .bytes(_, let version, _): version
                 }
