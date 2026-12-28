@@ -20,13 +20,13 @@ public sealed record PlacedPort(PortKey Key, Port Port, Vector2 At, Vector2 Outw
 }
 
 [Description("Box and ports of a node or a frame. A frame has ports while it is collapsed, those of its nodes that wires outside can reach")]
-public sealed record Placed<T>(T Value, SKRect Box, Seq<PlacedPort> Ports) where T : notnull;
+public sealed record PlacedBox<T>(T Value, SKRect Box, Seq<PlacedPort> Ports) where T : notnull;
 
 [Description("A graph with a place for every node and a way for every wire, all in units of the plane")]
 public sealed class PlacedGraph {
-    private readonly HashMap<Key, Placed<GraphNode>> _nodes;
+    private readonly HashMap<Key, PlacedBox<GraphNode>> _nodes;
     private readonly HashMap<PortKey, PlacedPort> _ports;
-    private readonly HashMap<Key, Placed<NodeFrame>> _frames;
+    private readonly HashMap<Key, PlacedBox<NodeFrame>> _frames;
     private readonly SpatialIndex<Key> _nodeIndex;
     private readonly SpatialIndex<PortKey> _portIndex;
     private readonly SpatialIndex<Key> _wireIndex;
@@ -38,9 +38,9 @@ public sealed class PlacedGraph {
     public HashMap<Key, Vector2> Positions { get; }
 
     [Description("Nodes in sight, in the order of the graph")]
-    public Seq<Placed<GraphNode>> Nodes { get; }
+    public Seq<PlacedBox<GraphNode>> Nodes { get; }
 
-    public Seq<Placed<NodeFrame>> Frames { get; }
+    public Seq<PlacedBox<NodeFrame>> Frames { get; }
 
     [Description("Ways of the wires in sight, or why one could not be drawn")]
     public HashMap<Key, Fin<WireRoute>> Wires { get; }
@@ -69,8 +69,8 @@ public sealed class PlacedGraph {
         bool Within(Wire wire, Key frame) => hiding.Find(wire.From.Node) == Some(frame) && hiding.Find(wire.To.Node) == Some(frame);
 
         Nodes = toSeq(graph.Nodes.Filter(node => !hiding.ContainsKey(node.Key)).AsEnumerable().DistinctBy(static node => node.Key))
-            .Map(node => new Placed<GraphNode>(node, boxes[node.Key], Perimeter(boxes[node.Key], node.Key, graph.Collapsed.Contains(node.Key) ? 1 : node.Rows(layout.Flow), node.Slots))).Strict();
-        Frames = frames.Map(frame => new Placed<NodeFrame>(frame.Frame, frame.Box, !frame.Collapsed ? [] : Perimeter(frame.Box, frame.Frame.Key, 1,
+            .Map(node => new PlacedBox<GraphNode>(node, boxes[node.Key], Perimeter(boxes[node.Key], node.Key, graph.Collapsed.Contains(node.Key) ? 1 : node.Rows(layout.Flow), node.Slots))).Strict();
+        Frames = frames.Map(frame => new PlacedBox<NodeFrame>(frame.Frame, frame.Box, !frame.Collapsed ? [] : Perimeter(frame.Box, frame.Frame.Key, 1,
             frame.Frame.Nodes.Filter(node => hiding.Find(node) == Some(frame.Frame.Key)).Choose(graph.FindNode).Bind(static node => node.Slots)
                 .Filter(slot => graph.ConnectedTo(slot.Key) is var attached && (attached.IsEmpty || attached.Exists(wire => !Within(wire, frame.Frame.Key))))))).Strict();
         Seq<PlacedPort> ports = (Nodes.Bind(static node => node.Ports) + Frames.Bind(static frame => frame.Ports)).Strict();
@@ -81,7 +81,7 @@ public sealed class PlacedGraph {
         _router = new(ports, obstacles, layout);
         Wires = _router.Route(wires, token: token);
         _nodes = toHashMap(Nodes.Map(static node => (node.Value.Key, node)));
-        _frames = Frames.Fold(HashMap<Key, Placed<NodeFrame>>(), static (map, frame) => map.TryAdd(frame.Value.Key, frame));
+        _frames = Frames.Fold(HashMap<Key, PlacedBox<NodeFrame>>(), static (map, frame) => map.TryAdd(frame.Value.Key, frame));
         _ports = ports.Fold(HashMap<PortKey, PlacedPort>(), static (map, port) => map.TryAdd(port.Key, port));
         _nodeIndex = SpatialIndex.Of(Nodes.Map(static node => (node.Box, node.Value.Key)));
         _portIndex = SpatialIndex.Of(ports.Map(static port => (SKRect.Create(port.At, SKSize.Empty), port.Key)));
@@ -119,11 +119,11 @@ public sealed class PlacedGraph {
     // --- [READS]
 
     [Description("A node in sight. One inside a collapsed frame is not")]
-    public Option<Placed<GraphNode>> FindNode(Key key) => _nodes.Find(key);
+    public Option<PlacedBox<GraphNode>> FindNode(Key key) => _nodes.Find(key);
 
     public Option<PlacedPort> FindPort(PortKey key) => _ports.Find(key);
 
-    public Option<Placed<NodeFrame>> FindFrame(Key key) => _frames.Find(key);
+    public Option<PlacedBox<NodeFrame>> FindFrame(Key key) => _frames.Find(key);
 
     public Seq<Key> NodesIn(SKRect region) => _nodeIndex.Query(region);
 
@@ -157,14 +157,14 @@ public sealed class PlacedGraph {
 
     [Description("Places for nodes with one edge, or their middles, on a line")]
     public HashMap<Key, Vector2> Aligned(Seq<Key> nodes, PhysicalAxis axis, Fraction at) {
-        Seq<Placed<GraphNode>> targets = nodes.Choose(_nodes.Find).Strict();
+        Seq<PlacedBox<GraphNode>> targets = nodes.Choose(_nodes.Find).Strict();
         return GraphBounds.Enclosing(targets.Map(static target => target.Box)).Map(common => toHashMap(targets.Map(target => (target.Value.Key,
             axis.With(target.Box.Location, axis.Of(common.Location) + (float)at * (axis.Of(common.Size) - axis.Of(target.Box.Size))))))).IfNone([]);
     }
 
     [Description("Places for nodes with equal gaps between the first and the last")]
     public HashMap<Key, Vector2> Distributed(Seq<Key> nodes, PhysicalAxis axis) {
-        Seq<Placed<GraphNode>> targets = toSeq(nodes.Choose(_nodes.Find).OrderBy(target => axis.Of(target.Box.Location))).Strict();
+        Seq<PlacedBox<GraphNode>> targets = toSeq(nodes.Choose(_nodes.Find).OrderBy(target => axis.Of(target.Box.Location))).Strict();
         float start = targets.Head.Map(first => axis.Of(first.Box.Location)).IfNone(0f);
         float gap = (targets.Last.Map(last => axis.End(last.Box)).IfNone(0f) - start - targets.Sum(target => axis.Of(target.Box.Size))) / int.Max(1, targets.Count - 1);
         return toHashMap(targets.Zip(targets.Scan(start, (cursor, target) => cursor + axis.Of(target.Box.Size) + gap),
