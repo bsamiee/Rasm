@@ -204,14 +204,9 @@ struct Shape_join {
     auto contour() const -> Shape_contour {
         const float2 mean = safe_div(1.0F, weight) * slope;
         const float aligned = metal::min(safe_div(metal::length(slope), steepness), 1.0F);
-        const float parted = 1.0F - aligned * aligned;
-        const float level = weight > 0.0F ? distance - reach / 6.0F * metal::log2(weight) * metal::min(2.0F * parted, 1.0F) : distance;
-        const auto measured = [&]() -> Shape_contour {
-            const float outside = metal::abs(level);
-            const float away = safe_div(2.0F * outside, aligned + metal::sqrt(aligned * aligned + 2.0F * rate() * parted * outside), outside);
-            return {metal::copysign(away, level), safe_div(1.0F, aligned) * mean, width, gap};
-        };
-        return reach > 0.0F && steepness > 0.0F ? measured() : Shape_contour{level, mean, width, gap};
+        const float level = weight > 0.0F ? distance - reach / 6.0F * metal::log2(weight) * metal::min(2.0F - 2.0F * aligned * aligned, 1.0F) : distance;
+        const float away = metal::min(level > 0.0F ? safe_div(level, aligned, distance) : 2.0F * level / (1.0F + aligned), distance);
+        return reach > 0.0F && steepness > 0.0F ? Shape_contour{away, safe_div(1.0F, aligned) * mean, width, gap} : Shape_contour{level, mean, width, gap};
     }
 
     [[gnu::always_inline]] auto mixed() const -> Carried {
@@ -326,13 +321,8 @@ template <int N>
 }
 
 template <typename Number>
-static inline auto onion(const Number level, const float thickness) -> Number {
-    return abs(level) - 0.5F * thickness;
-}
-
-template <typename Number>
 static inline auto shape_outlined(const Shape_sample<Number> shape, const float line) -> Shape_sample<Number> {
-    return Shape_sample<Number>{onion(shape.distance, line), line, metal::max((primal(shape.distance) > 0.0F ? shape.gap : shape.width) - line, 0.0F)};
+    return Shape_sample<Number>{abs(shape.distance) - 0.5F * line, line, metal::max((primal(shape.distance) > 0.0F ? shape.gap : shape.width) - line, 0.0F)};
 }
 
 // --- [SHAPES]

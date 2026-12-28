@@ -17,16 +17,6 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) metal_spot_function_code : uint32_t {
-    metal_spot_function_code_round,
-    metal_spot_function_code_ellipse,
-    metal_spot_function_code_diamond,
-    metal_spot_function_code_square,
-    metal_spot_function_code_line,
-    metal_spot_function_code_wavy_line,
-    metal_spot_function_code_cross
-} metal_spot_function_code;
-
 typedef struct periodic_pulse {
     float rise PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a period over which it rises");
     float hold PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a period it stays at its height, whose middle lies at a whole turn");
@@ -392,51 +382,5 @@ static inline auto soft_disc_coverage(const float radius, const float2 offset, c
     };
     const float soft = resolved > 0.0F ? 1.0F - metal::smoothstep(radius - width, radius, distance) : 0.0F;
     return resolved < 1.0F ? metal::mix(hard(), soft, resolved) : soft;
-}
-
-// --- [SPOTS]
-
-static inline auto spot_threshold(const metal_spot_function_code spot, const float2 at) -> float {
-    constexpr float flattened = 1.6F * M_1_PI_F;
-    constexpr float swing = 0.5F;
-    const float2 offset = 2.0F * metal::fract(at) - 1.0F;
-    const float2 magnitude = metal::abs(offset);
-    const auto disc = [&](const float aspect) { return disc_coverage(metal::length(offset * float2(1.0F, aspect)), aspect); };
-    const auto wavy = [&] {
-        const float wave = offset.y - swing * metal::sinpi(offset.x);
-        return metal::abs(wave - 2.0F * metal::rint(0.5F * wave));
-    };
-    const float largest = metal::max(magnitude.x, magnitude.y);
-    const float outside = 1.0F - metal::min(magnitude.x, magnitude.y);
-    switch (spot) {
-    case metal_spot_function_code_round:
-        return disc(1.0F);
-    case metal_spot_function_code_ellipse:
-        return disc(flattened);
-    case metal_spot_function_code_diamond:
-        return trapezoid_cdf(magnitude.x + magnitude.y, float2(1.0F));
-    case metal_spot_function_code_square:
-        return largest * largest;
-    case metal_spot_function_code_line:
-        return magnitude.y;
-    case metal_spot_function_code_wavy_line:
-        return wavy();
-    case metal_spot_function_code_cross:
-        return 1.0F - outside * outside;
-    }
-}
-
-static inline auto spot_coverage(const metal_spot_function_code spot, const float2 point, const float level, const metal_packed_float3x2 screen, const float onset = 0.0F) -> float {
-    constexpr float nyquist = 0.5F;
-    const float tone = onset < 1.0F ? metal::saturate((level - onset) / (1.0F - onset)) : float(level >= onset);
-    const auto frame = transform(screen);
-    const float resolved = 1.0F - metal::smoothstep(0.5F * nyquist, nyquist, metal::max(metal::length(frame[0]), metal::length(frame[1])));
-    const auto screened = [&] {
-        const float2 at = frame * float3(point, 1.0F);
-        const auto contrast = [&](const float2 step) { return metal::abs(spot_threshold(spot, at + 0.5F * step) - spot_threshold(spot, at - 0.5F * step)); };
-        const float2 widths(contrast(frame[0]), contrast(frame[1]));
-        return metal::mix(tone, trapezoid_cdf(tone - spot_threshold(spot, at) + 0.5F * (widths.x + widths.y), widths), resolved);
-    };
-    return tone > 0.0F && tone < 1.0F && resolved > 0.0F ? screened() : tone;
 }
 #endif
