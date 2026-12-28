@@ -10,20 +10,20 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
-from rasm.blender_host.scenes import emission_plane, use_cycles
-from rasm.blender_host.plugin import Extension
-from rasm.blender_host.compositing import EffectPlacement, PreviewSampler
-from rasm.datablocks.operators import call_operator
 from rasm.image_data.color.views import viewed
 
 from rasm.addons.lifecycle.identity import Identity
+from rasm.blender_host.compositing import EffectPlacement, PreviewSampler
 from rasm.blender_host.pixels import assert_pixels_close
+from rasm.blender_host.plugin import Extension
+from rasm.blender_host.scenes import emission_plane, use_cycles
 from rasm.compositing.effects.entries import Enabled
 from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.operations.blending import blended
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.operators import call_operator
 from rasm.editors.drawing.overlays import RedrawSignal
 from rasm.editors.screens.areas import AreaQuery
 from rasm.editors.theme import Metrics
@@ -84,9 +84,7 @@ def test_looks_film_views_produce_monotonic_bounded_ocio_transforms_with_stock_c
     assert float(mid_silver.mean()) < float(mid_default.mean())
 
 
-def test_film_stock_operator_and_exposure_proof_follow_the_active_effect(
-    extension: Extension, identity: Identity, place_effect: EffectPlacement, camera_scene: bpy.types.Scene
-) -> None:
+def test_film_stock_operator_and_exposure_proof_follow_the_active_effect(extension: Extension, identity: Identity, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:
     """Film selection reaches the active stack and a proof strip brackets the active exposure inside its domain."""
     inputs = extension.module(entered.__module__)
     comparison = extension.module("review.image_editor").comparison
@@ -218,9 +216,7 @@ def test_chart_calibration_recovers_known_color_matrix_and_restores_primaries_th
     assert_pixels_close(corrected[..., :3], reference.reshape(4, 6, 3).astype(numpy.float32), rtol=0.0, atol=2e-3, label="calibration-primaries")
 
 
-def test_auto_exposure_meters_exact_stops_and_follows_agreeing_viewport_readings(
-    extension: Extension, identity: Identity, place_effect: EffectPlacement, camera_scene: bpy.types.Scene
-) -> None:
+def test_auto_exposure_meters_exact_stops_and_follows_agreeing_viewport_readings(extension: Extension, identity: Identity, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:
     """Metering writes absolute stops. Agreed viewport readings beyond the dead band step gain at the configured speed."""
     metering = extension.module("review.metering")
 
