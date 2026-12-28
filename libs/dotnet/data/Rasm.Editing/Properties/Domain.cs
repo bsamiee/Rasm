@@ -200,7 +200,7 @@ public closed record Domain<T> where T : notnull {
             .Map(extent => Error.New(refusal.Code, $"{refusal.Message}. {extent}", refusal)).IfNone(() => Refused(refusal, format)));
 
     internal Error Refused(Error refusal, QuantityFormat format)
-        => refusal.Filter<Fault<EditingReason>>().Bind(static fault => fault.Reason.ToSeq()).Head.Map(reason =>
+        => refusal.Reasons<EditingReason>().Head.Map(reason =>
             Error.New(refusal.Code, (reason == EditingReason.Range ? Measure.Bind(scale => scale.Extent(format)) : None).Match(
                 Some: extent => Messages.Of(typeof(Messages).Assembly).Write(format.Culture, "Refusal.Outside", ("extent", extent)),
                 None: () => Messages.Of(typeof(Messages).Assembly).Write(format.Culture, $"Refusal.{reason.Name}")), refusal)).IfNone(refusal);
