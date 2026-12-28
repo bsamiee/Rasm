@@ -396,10 +396,15 @@ let layouts: [Target] = [
     .target(
         name: "EffectsLayout", dependencies: ["ChartsLayout", "ImagingLayout", "ReconstructionLayout", "SchedulingLayout", "ShadingLayout", "ViewportLayout"], path: "libs/cpp/graphics/effects",
         exclude: [
-            "charts.metal", "environment", "ground", "imaging", "particles", "volumes", "water", "layers/backgrounds.metal", "layers/body.metal", "layers/finishes.metal", "layers/groups.metal", "layers/indirect_light.metal", "layers/interface.metal",
+            "charts.metal", "environment", "imaging", "particles", "volumes", "ground/cover.json", "ground/cover.metal", "ground/weather.json", "ground/weather.metal", "layers/backgrounds.metal", "layers/body.metal", "layers/finishes.metal", "layers/groups.metal", "layers/indirect_light.metal", "layers/interface.metal",
             "sky/air.metal", "sky/aurora.metal", "sky/clouds.json", "sky/clouds.metal", "sky/fog.metal", "sky/halos.metal", "sky/lightning.metal", "sky/picture.metal",
-            "sky/stars.metal", "transitions/shatter.metal", "transitions/transitions.metal"
-        ], sources: ["layers/drawing.cpp", "layers/indirect_light.cpp", "sky/aurora.cpp", "sky/lightning.cpp", "transitions/scene.cpp"], publicHeadersPath: ".",
+            "sky/stars.metal", "transitions/shatter.metal", "transitions/transitions.metal", "water/drops.json", "water/drops.metal", "water/precipitation.json", "water/precipitation.metal",
+            "water/surface.metal"
+        ],
+        sources: [
+            "ground/cover.cpp", "ground/weather.cpp", "layers/drawing.cpp", "layers/indirect_light.cpp", "sky/aurora.cpp", "sky/lightning.cpp", "transitions/scene.cpp", "water/drops.cpp",
+            "water/precipitation.cpp", "water/surface.cpp"
+        ], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "ImagingLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/imaging",
