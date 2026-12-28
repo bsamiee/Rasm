@@ -109,7 +109,7 @@ inline auto material_cement::set(const material_matrix matrix, const float gaine
     const material_mix poured{
         .matrix = cement.set(closed, skin.value * (risen - face.drawn.value - cement.dryness), batches.count > 0U ? drawn() : float3(1.0F)),
         .aggregate = aggregate,
-        .exposure = with<&material_exposure::debonding>(exposure, exposure.debonding * face.state.unit.broken.value)
+        .exposure = with<&material_exposure::debonding>(exposure, face.state.unit.sawn == 0U ? exposure.debonding * face.state.unit.broken.value : 0.0F)
     };
     const Surface_state wall = form.marked(poured.cast(face.state), held, skin) >> with<&material_lifts::tone, &material_lifts::bleed>(lifts, 0.0F, 0.0F);
 
