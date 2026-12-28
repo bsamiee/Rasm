@@ -1316,7 +1316,7 @@ auto sun_in(std::span<const material_sky_cell> cells, std::span<const material_s
         const auto sky = std::ranges::fold_left(
             cells | std::views::filter(open), simd_float2(0.0F), [](simd_float2 sum, const material_sky_cell& at) static { return simd_float2{sum + simd_float2{at.level, at.share}}; });
         const auto air = 1.0F / (toward.z + 0.50572F * std::pow(height * 180.0F / std::numbers::pi_v<float> + 6.07995F, -1.6364F));
-        const auto beam = 127.5F * simd_float3{0.961F * std::exp(-0.177F * air), std::exp(-0.21F * air), 1.21F * std::exp(-0.353F * air)};
+        const auto beam = 127.5F * simd_float3{1.093F * std::exp(-0.174F * air), 0.994F * std::exp(-0.219F * air), 0.958F * std::exp(-0.336F * air)};
         return simd_float3{beam * (sky.x / std::max(sky.y, std::numeric_limits<float>::min()) / (0.8F + 15.5F * std::sqrt(toward.z)))};
     };
     const auto found = [&] {
