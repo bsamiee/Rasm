@@ -1,6 +1,5 @@
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Print;
-using Rasm.Testing;
 using Wacton.Unicolour.Datasets;
 using Xunit;
 
@@ -17,7 +16,7 @@ public sealed class PrintProcessTests {
 
     [Fact]
     public void TheInkThatPrintsNeutralsKeepsThatWorkInAnyOrder() {
-        PrintProcess reversed = s_offset.Ordered(toSeq(s_offset.Plates.Reverse()));
+        PrintProcess reversed = s_offset.Ordered(s_offset.Plates.Rev());
 
         Assert.Equal((0u, 3u), (s_offset.Separation.key, reversed.Separation.key));
         Assert.Equal("Offset Black", reversed.Plates[3].Name);

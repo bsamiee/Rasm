@@ -12,7 +12,7 @@ namespace Rasm.Imaging.Print;
 [Description("Fixed marks a print head sets one by one")]
 public sealed record Rasterizing(Print_raster Marks, Plate_diffusion Diffusion);
 
-public enum PrintStage { Separations, Plates, Impressions, Surface, Proof, Paper }
+public enum PrintStage { Separations, Plates, Impressions, Surface, Proof }
 
 public sealed record ExposedPlate(PrintPlate Plate, Picture Tones, Picture Dots);
 
@@ -43,6 +43,8 @@ public sealed record PrintedSheet(Picture Picture, PrintProcess Process, Paper_s
     public Picture At(PrintStage stage) => new Picture.Generated(Extent, new Printing.Stage(this, stage));
 
     public Picture Proof => At(PrintStage.Proof);
+
+    public Picture Form => new Picture.Generated(Extent, new Printing.SheetRelief(this));
 
     public (Picture Reflectance, Picture Relief, Picture Transmission) Surface => (Plane(PrintStage.Surface, 0), Plane(PrintStage.Surface, 1), Plane(PrintStage.Surface, 2));
 

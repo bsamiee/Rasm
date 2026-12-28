@@ -37,7 +37,7 @@ internal static class Impressions {
                 (Process: Parameters.Of(table.Process), Inks: inks, Plates: (long)table.Process.count), new TensorImage(extent, Channels((int)table.Process.count)), Separated)),
             Printing.LampTable lamp => new Work.Kernel(Parameters.Of(lamp.Illumination).Called("print_lamp_table", 256L)),
             Printing.Dots dots => new Work.Kernel(Parameters.NoArguments.Called("plate_bitmap"), [dots.Plates]),
-            Printing.Stage { Wanted: PrintStage.Paper, Sheet: var sheet } => Work.Draw(
+            Printing.SheetRelief { Sheet: var sheet } => Work.Draw(
                 (Process: Parameters.Of(Record(sheet.Process, sheet.TexelSize, sheet.Center)), Paper: Words(sheet.Paper), Folds: Folds(sheet.Paper)), new TensorImage(extent),
                 static (scope, state, destination) => scope.DispatchSlots(state.Process.Called("sheet_relief", 16L + state.Folds), destination, [Option<MPSImage>.None], state.Paper)),
             Printing.Stage stage => Staged(stage.Sheet, stage.Wanted, extent),
@@ -179,7 +179,6 @@ internal static class Impressions {
                                from scanned in scope.Dispatch(Parameters.Of(scan).Called(PixelKernel.DefaultEntry<Scanned_sheet>(), 64L), destination, [page])
                                select scanned).Bracket(),
                 None: () => Lit(destination)),
-            PrintStage.Paper => IO.fail<Unit>(Fault.Of(MetalReason.Unsupported, state.Wanted)),
         };
 
         IO<MPSImage> Layer(Func<MPSImage, IO<Unit>> made)

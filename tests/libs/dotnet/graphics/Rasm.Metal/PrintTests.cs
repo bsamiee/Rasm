@@ -3,6 +3,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
+using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Metal.Tests;

@@ -14,6 +14,8 @@ public closed record Printing : ProceduralField {
 
     public sealed record SeparationTable(Print_process Process) : Printing;
 
+    public sealed record SheetRelief(PrintedSheet Sheet) : Printing;
+
     public sealed record LampTable(Print_illuminant Illumination) : Printing;
 
     public sealed record Stage(PrintedSheet Sheet, PrintStage Wanted) : Printing;
