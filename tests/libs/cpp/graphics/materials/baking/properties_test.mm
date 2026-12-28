@@ -570,6 +570,7 @@ TEST_CASE("no command holds the screen, whatever the material, its size or its w
 TEST_CASE("a listing that differs from its shader library opens none", "[refusals][materials]") {
     const auto path = test::metal::companion_library();
     const id<MTLDevice> device = checked(test::metal::default_device());
+    const id<MTL4CommandQueue> queue = checked(test::metal::present([device newMTL4CommandQueue], test::metal::Compute_failure::queue, "Cannot create MTL4CommandQueue"));
     NSData* const beside = [NSData dataWithContentsOfFile:test::metal::ns_string(std::filesystem::path{path}.replace_extension("json").native())];
     REQUIRE(beside != nil);
     const auto opens = [&](std::string_view reason, material_status status, const auto& change) {
@@ -579,7 +580,7 @@ TEST_CASE("a listing that differs from its shader library opens none", "[refusal
         NSData* const stated = [NSJSONSerialization dataWithJSONObject:listing options:0U error:nil];
         const material_shaders shaders{.path = path.c_str(), .listing = static_cast<const char*>(stated.bytes), .listing_size = stated.length};
         material_library* made = nullptr;
-        const auto given = answer([&](const material_error** error) { return material_library_open(materials_interface_digest, (__bridge void*)device, &shaders, 1U, nullptr, &made, error); });
+        const auto given = answer([&](const material_error** error) { return material_library_open(materials_interface_digest, (__bridge void*)queue, &shaders, 1U, nullptr, &made, error); });
         const bool opened = made != nullptr;
         material_library_destroy(made);
         CAPTURE(reason, given.message);

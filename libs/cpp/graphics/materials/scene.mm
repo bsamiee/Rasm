@@ -57,7 +57,6 @@ using graphics::scheduling::filled;
 using graphics::scheduling::Framework;
 using graphics::scheduling::Kernel;
 using graphics::scheduling::Pass;
-using graphics::scheduling::Pipeline;
 using graphics::scheduling::Range;
 using graphics::scheduling::required;
 using graphics::scheduling::Schedule;
@@ -300,8 +299,8 @@ auto lamps_of(const material_lighting& lighting, const material_bounds& bounds, 
 // --- [PASSES]
 
 auto openings_of(const Library& library, const Rays& rays, const Kernel& kernel) -> std::expected<id<MTLBuffer>, Failure> {
-    return library.machine->pipelines().find(kernel).and_then([&](const Pipeline& pipeline) {
-        const auto entry = [&](NSString* name) { return [pipeline.state() functionHandleWithName:name].gpuResourceID; };
+    return library.queue->pipeline(kernel).and_then([&](id<MTLComputePipelineState> pipeline) {
+        const auto entry = [&](NSString* name) { return [pipeline functionHandleWithName:name].gpuResourceID; };
         const bool shadows = kernel.reachable.size() > 1U;
         const auto path = entry(@"material_path_opening");
         const auto cutout = shadows ? entry(@"material_shadow_cutout") : path;
@@ -642,15 +641,16 @@ auto render(material_scene& scene,
         held = held.size() == shots.size() ? std::move(held) : std::vector<material_scene::Drawn_shot>{};
         std::vector<material_scene::Drawn_shot> done{};
         done.reserve(shots.size());
-        Schedule schedule{*library.machine, library.queue, pace.command > 0.0F || takes(material_method_traced) ? pace : scheduling_pace_frame};
-        const auto step = [&](const auto& entry) {
+        const auto step = [&](Schedule& schedule, const auto& entry) {
             const auto& [index, shot] = entry;
             const auto at = static_cast<std::size_t>(index);
             return draw_shot(drawing, schedule, shot, static_cast<std::uint32_t>(at), size, planes, at < held.size() ? std::optional{std::move(held[at])} : std::nullopt)
                 .transform([&](material_scene::Drawn_shot shown) { done.push_back(std::move(shown)); });
         };
-        const auto finished = independent(planes, drawing.reached) ? schedule.finish([&] { return each(std::views::enumerate(shots), step); })
-                                                                   : failure(Cause::invalid, "the planes of the picture overlap one another or an input of the scene");
+        const auto finished = independent(planes, drawing.reached)
+                                  ? library.queue->submit([&](Schedule& schedule) { return each(std::views::enumerate(shots), [&](const auto& entry) { return step(schedule, entry); }); },
+                                        {.pace = pace.command > 0.0F || takes(material_method_traced) ? pace : scheduling_pace_frame})
+                                  : failure(Cause::invalid, "the planes of the picture overlap one another or an input of the scene");
         return finished.transform([&] { stream->shots = std::move(done); });
     };
     const auto open = [&](Lamps lamps) {

@@ -50,7 +50,7 @@ auto graphics::materials::compile_program(const Library& library, Built made, id
                    : std::expected<void, Failure>{};
     };
     const auto prepare = [&] {
-        return library.machine->pipelines().prepare(
+        return library.queue->prepare(
             made.nodes | std::views::transform([](const Node& node) static { return stage_kernel(node.stage, !node.made.controls.empty()); }) | std::ranges::to<std::vector>());
     };
     return each(std::views::concat(made.nodes, made.fields), supported).and_then(prepare).transform([&] {
@@ -72,7 +72,7 @@ auto material_interface_resolve(uint64_t expected_digest) noexcept -> const mate
 // --- [LIBRARY]
 
 auto material_library_open(uint64_t interface_digest,
-    void* _Nullable device,
+    void* _Nullable queue,
     const material_shaders* shaders,
     size_t count,
     const char* _Nullable archives,
@@ -80,14 +80,15 @@ auto material_library_open(uint64_t interface_digest,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
     return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
         const auto* const kept = archives;
-        return interface_digest != material_interface_digest() ? failure(Cause::unsupported, "the caller was built against another version of the material headers")
-                                                               : graphics::materials::opened((__bridge id<MTLDevice>)device, viewed(shaders, count), kept != nullptr ? kept : "", interface_digest)
-                                                                     .transform([&](std::unique_ptr<material_library> made) { *library = made.release(); });
+        return interface_digest != material_interface_digest()
+                   ? failure(Cause::unsupported, "the caller was built against another version of the material headers")
+                   : graphics::materials::opened((__bridge id<MTL4CommandQueue>)queue, viewed(shaders, count), kept != nullptr ? kept : "", interface_digest)
+                         .transform([&](std::unique_ptr<material_library> made) { *library = made.release(); });
     }));
 }
 
 auto material_library_usage_read(const material_library* library) noexcept -> material_usage {
-    const auto [longest, seconds, peak] = library->state != nullptr ? library->state->machine->usage() : decltype(library->state->machine->usage()){};
+    const auto [longest, seconds, peak] = library->state != nullptr ? library->state->queue->usage() : scheduling_usage{};
     return {.longest = longest, .seconds = seconds, .peak = peak};
 }
 

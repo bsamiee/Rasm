@@ -129,49 +129,51 @@ auto graphics::materials::make_lighting(const Library& library, const material_l
         lighting.rig.masks = lighting.stated_masks.data();
         lighting.rig.emitters = lighting.emitters.data();
         const metal_environment measured{.radiance = lighting.environment.radiance, .filtered = lighting.environment.filtered, .gain = {.x = 1.0F, .y = 1.0F, .z = 1.0F}};
-        Schedule schedule{*library.machine, library.queue};
-        std::map<std::uint64_t, id<MTLTexture>> levels{};
-        const auto held = [&](id<MTLTexture> image) -> std::expected<id<MTLTexture>, Failure> {
-            const auto key = handle(image);
-            const auto found = levels.find(key);
-            return found != levels.end() ? std::expected<id<MTLTexture>, Failure>{found->second} : leveled(library, schedule, image).transform([&](id<MTLTexture> ready) {
-                lighting.retained.append_range(std::array{image, ready});
-                return levels.emplace(key, ready).first->second;
-            });
-        };
-        const auto surrounded = [&](id<MTLTexture> _Nullable panorama) {
-            const Pass seen{
-                .kernel = {.name = "material_environment_map"}, .grid = square(rig.side), .textures = {levels_of(radiance, 0U), panorama}, .arguments = {{.slot = 0U, .value = bytes(rig.backdrop)}}
-            };
-            const auto softened = [&](std::size_t level) {
-                const std::array place{static_cast<std::uint32_t>(level), static_cast<std::uint32_t>(filtered_levels)};
-                return Pass{
-                    .kernel = {.name = "material_environment_filter"},
-                    .grid = square(rig.filtered_side >> level),
-                    .textures = {levels_of(filtered, level)},
-                    .arguments = {{.slot = 0U, .value = bytes(measured)}, {.slot = 1U, .value = bytes(place)}},
-                    .reached = {radiance}
-                };
-            };
-            return schedule.run(seen).and_then([&] { return schedule.run(halved(radiance)); }).and_then([&] {
-                return each(std::views::indices(filtered_levels) | std::views::transform(softened), [&](const Pass& pass) { return schedule.run(pass); });
-            });
-        };
-        const auto linked = [&](metal_filtered_texture& map) {
-            return each(filled(supplied(map)), [&](id<MTLTexture> image) {
-                return held(image).transform([&](id<MTLTexture> ready) {
-                    map = {handle(ready)};
-                    lighting.reached.push_back(ready);
+        const auto shade = [&](Schedule& schedule) {
+            std::map<std::uint64_t, id<MTLTexture>> levels{};
+            const auto held = [&](id<MTLTexture> image) -> std::expected<id<MTLTexture>, Failure> {
+                const auto key = handle(image);
+                const auto found = levels.find(key);
+                return found != levels.end() ? std::expected<id<MTLTexture>, Failure>{found->second} : leveled(library, schedule, image).transform([&](id<MTLTexture> ready) {
+                    lighting.retained.append_range(std::array{image, ready});
+                    return levels.emplace(key, ready).first->second;
                 });
-            });
+            };
+            const auto surrounded = [&](id<MTLTexture> _Nullable panorama) {
+                const Pass seen{
+                    .kernel = {.name = "material_environment_map"}, .grid = square(rig.side), .textures = {levels_of(radiance, 0U), panorama}, .arguments = {{.slot = 0U, .value = bytes(rig.backdrop)}}
+                };
+                const auto softened = [&](std::size_t level) {
+                    const std::array place{static_cast<std::uint32_t>(level), static_cast<std::uint32_t>(filtered_levels)};
+                    return Pass{
+                        .kernel = {.name = "material_environment_filter"},
+                        .grid = square(rig.filtered_side >> level),
+                        .textures = {levels_of(filtered, level)},
+                        .arguments = {{.slot = 0U, .value = bytes(measured)}, {.slot = 1U, .value = bytes(place)}},
+                        .reached = {radiance}
+                    };
+                };
+                return schedule.run(seen).and_then([&] { return schedule.run(halved(radiance)); }).and_then([&] {
+                    return each(std::views::indices(filtered_levels) | std::views::transform(softened), [&](const Pass& pass) { return schedule.run(pass); });
+                });
+            };
+            const auto linked = [&](metal_filtered_texture& map) {
+                return each(filled(supplied(map)), [&](id<MTLTexture> image) {
+                    return held(image).transform([&](id<MTLTexture> ready) {
+                        map = {handle(ready)};
+                        lighting.reached.push_back(ready);
+                    });
+                });
+            };
+            const auto mapped = [&](metal_light& light) { return each(maps, [&](auto slot) { return linked(light.*slot); }); };
+            const auto masked = [&](light_mask& mask) { return linked(mask.picture); };
+            const auto panoramic = [&] -> std::expected<void, Failure> {
+                const auto panorama = borrowed(rig.panorama);
+                return panorama == nil ? surrounded(nil) : held(panorama).and_then(surrounded);
+            };
+            return each(lighting.lights, mapped).and_then([&] { return each(lighting.masks, masked); }).and_then(panoramic);
         };
-        const auto mapped = [&](metal_light& light) { return each(maps, [&](auto slot) { return linked(light.*slot); }); };
-        const auto masked = [&](light_mask& mask) { return linked(mask.picture); };
-        const auto panoramic = [&] -> std::expected<void, Failure> {
-            const auto panorama = borrowed(rig.panorama);
-            return panorama == nil ? surrounded(nil) : held(panorama).and_then(surrounded);
-        };
-        return schedule.finish([&] { return each(lighting.lights, mapped).and_then([&] { return each(lighting.masks, masked); }).and_then(panoramic); }).transform([&] { return std::move(lighting); });
+        return library.queue->submit(shade).transform([&] { return std::move(lighting); });
     };
     return accepted(library, rig, lights).and_then([&] { return map(rig.side, static_cast<std::size_t>(std::bit_width(rig.side))); }).and_then([&](id<MTLTexture> radiance) {
         return map(rig.filtered_side, filtered_levels).and_then([&](id<MTLTexture> filtered) { return lit(radiance, filtered); });

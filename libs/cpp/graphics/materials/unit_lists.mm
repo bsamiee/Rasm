@@ -18,6 +18,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "layouts/unit_list.h"
@@ -60,9 +61,7 @@ struct Bound_layout {
     }
 
     auto run(std::span<const Pass> passes) const -> std::expected<void, Failure> {
-        const auto& held = library.get();
-        Schedule schedule{*held.machine, held.queue};
-        return schedule.finish([&] { return schedule.run(passes); });
+        return library.get().queue->submit([&](Schedule& schedule) { return schedule.run(passes); });
     }
 };
 
@@ -142,7 +141,7 @@ auto prepared(const material_design& design, std::optional<const material_instan
     -> std::expected<std::pair<std::reference_wrapper<const Library>, Layout_record>, Failure> {
     const auto* const library = static_cast<const Library*>(design.host.get());
     const auto given = instance ? viewed(instance->given, instance->given_count) : std::span<const material_node>{};
-    const auto published = [&](std::string_view kernel) { return library->machine->pipelines().library(std::string{kernel}) != nil; };
+    const auto published = [&](std::string_view kernel) { return library->queue->library(std::string{kernel}) != nil; };
     return library == nullptr ? failure(Cause::unsupported, "the library was opened without a device")
            : request.state != material_unit_state_set_out
                ? failure(Cause::unsupported, "units are listed as set out. Their fired shape is the stage's own and is not listed yet")

@@ -468,8 +468,7 @@ auto build_forms(const Library& library, std::vector<Pending_form>& pending) -> 
         });
     };
     const auto built = [&](id<MTLBuffer> scratch) {
-        Schedule schedule{*library.machine, library.queue};
-        const auto structured = [&](const Pending_form& held) {
+        const auto structured = [&](Schedule& schedule, const Pending_form& held) {
             const auto range = MTL4BufferRange{scratch.gpuAddress, scratch.length};
             const auto encode = [=, structure = held.form.structure, descriptor = held.descriptor, source = held.source](id<MTL4ComputeCommandEncoder> encoder) {
                 source ? [encoder refitAccelerationStructure:source->structure descriptor:descriptor destination:structure scratchBuffer:range]
@@ -479,9 +478,9 @@ auto build_forms(const Library& library, std::vector<Pending_form>& pending) -> 
             touched.append_range(filled(held.source ? held.source->structure : nil) | std::views::transform([](id<MTLAccelerationStructure> source) static { return Access{.resource = source}; }));
             return schedule.run(Command{.touched = std::move(touched), .encode = encode});
         };
-        return schedule.finish([&] {
+        return library.queue->submit([&](Schedule& schedule) {
             return each(pending | std::views::transform(&Pending_form::passes) | std::views::join, [&](const Pass& pass) { return schedule.run(pass); }).and_then([&] {
-                return each(pending, structured);
+                return each(pending, [&](const Pending_form& held) { return structured(schedule, held); });
             });
         });
     };
@@ -571,12 +570,11 @@ auto make_rays(const Library& library, std::span<const material_shape> stated, s
             const auto length = [device accelerationStructureSizesWithDescriptor:descriptor].buildScratchBufferSize;
             return structure_of(device, descriptor).and_then([&](id<MTLAccelerationStructure> structure) {
                 return buffer(device, length).and_then([&](id<MTLBuffer> scratch) {
-                    Schedule schedule{*library.machine, library.queue};
                     const auto encode = [=](id<MTL4ComputeCommandEncoder> encoder) {
                         [encoder buildAccelerationStructure:structure descriptor:descriptor scratchBuffer:MTL4BufferRange{scratch.gpuAddress, scratch.length}];
                     };
                     auto touched = accessed(rays.reached, {{.resource = structure, .written = true}, {.resource = scratch, .written = true}, {.resource = table}});
-                    return schedule.finish([&] { return schedule.run(Command{.touched = std::move(touched), .encode = encode}); }).transform([&] {
+                    return library.queue->submit([&](Schedule& schedule) { return schedule.run(Command{.touched = std::move(touched), .encode = encode}); }).transform([&] {
                         rays.instances = structure;
                         rays.reached.push_back(structure);
                     });

@@ -39,13 +39,14 @@ auto shaders_of(id<MTLDevice> device, const material_shaders& source) -> std::ex
     return required<id<MTLLibrary>>(made, error, located != nullptr ? located : "a shader library held in memory", Cause::missing);
 }
 
-auto matched(const scheduling::Pipelines& pipelines, id<MTLLibrary> holder, const Listed& listed) -> std::expected<void, Failure> {
+auto matched(std::span<const id<MTLLibrary>> before, id<MTLLibrary> holder, const Listed& listed) -> std::expected<void, Failure> {
     NSString* const layout = [@"layout_" stringByAppendingString:@(listed.digest.c_str())];
     const auto stage = [&](const Definition* held) -> std::expected<void, Failure> {
-        const id<MTLLibrary> earlier = pipelines.library(held->name);
-        return ![holder.functionNames containsObject:@(held->name.c_str())]       ? failure(Cause::missing, held->name + " is listed and absent from its shader library")
-               : earlier != nil && ![earlier.functionNames containsObject:layout] ? failure(Cause::invalid, held->name + " already denotes a function in another shader library")
-                                                                                  : std::expected<void, Failure>{};
+        NSString* const name = @(held->name.c_str());
+        const auto earlier = std::ranges::find_if(before, [name](id<MTLLibrary> other) { return [other.functionNames containsObject:name]; });
+        return ![holder.functionNames containsObject:name]                                    ? failure(Cause::missing, held->name + " is listed and absent from its shader library")
+               : earlier != before.end() && ![(*earlier).functionNames containsObject:layout] ? failure(Cause::invalid, held->name + " already denotes a function in another shader library")
+                                                                                              : std::expected<void, Failure>{};
     };
     const auto formed = listed.stages | std::views::filter([](const Definition* held) static { return held->role != material_role_field; });
     return !listed.stages.empty() && ![holder.functionNames containsObject:layout] ? failure(Cause::unsupported, listed.stages.front()->name + ": the listing and shader library use different layouts")
@@ -64,7 +65,8 @@ auto on_device(const material_library& library) -> std::expected<std::reference_
     return library.state != nullptr ? std::expected<std::reference_wrapper<const Library>, Failure>{*library.state} : failure(Cause::unsupported, "the library was opened without a device");
 }
 
-auto opened(id<MTLDevice> _Nullable device, std::span<const material_shaders> sources, const std::string& archives, std::uint64_t digest) -> std::expected<std::unique_ptr<material_library>, Failure> {
+auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_shaders> sources, const std::string& archives, std::uint64_t digest)
+    -> std::expected<std::unique_ptr<material_library>, Failure> {
     const auto catalog = std::make_shared<Catalog>();
     const auto listed = [&](const material_shaders& source) { return catalog->read(listing_of(source)); };
     const auto described = [&] { return catalog->describe(); };
@@ -74,26 +76,24 @@ auto opened(id<MTLDevice> _Nullable device, std::span<const material_shaders> so
         });
     };
     const auto native = [&] {
-        return scheduling::Pipelines::open(device, archives, digest).and_then(scheduling::Machine::open).and_then([&](std::unique_ptr<scheduling::Machine> machine) {
-            auto& pipelines = machine->pipelines();
-            const auto add = [&](const material_shaders& source) {
-                return shaders_of(device, source).and_then([&](id<MTLLibrary> holder) {
-                    return listed(source).and_then([&](const Listed& held) { return matched(pipelines, holder, held); }).and_then([&] { return pipelines.add(holder); });
-                });
-            };
-            const auto queued = [&] { return required([device newMTL4CommandQueue], nil, "the device opened no command queue"); };
-            return each(sources, add).and_then(described).and_then(queued).transform([&](id<MTL4CommandQueue> queue) {
-                return std::make_unique<material_library>(catalog, std::make_shared<const Library>(catalog, std::move(machine), queue));
+        std::vector<id<MTLLibrary>> holders{};
+        const auto add = [&](const material_shaders& source) {
+            return shaders_of(queue.device, source).and_then([&](id<MTLLibrary> holder) {
+                return listed(source).and_then([&](const Listed& held) { return matched(holders, holder, held); }).transform([&] { holders.push_back(holder); });
             });
+        };
+        const auto open = [&] { return scheduling::Queue::open(queue, {.libraries = holders, .archives = archives, .layout = digest}); };
+        return each(sources, add).and_then(described).and_then(open).transform([&](std::shared_ptr<scheduling::Queue> held) {
+            return std::make_unique<material_library>(catalog, std::make_shared<const Library>(catalog, std::move(held)));
         });
     };
-    return device != nil ? native() : portable();
+    return queue != nil ? native() : portable();
 }
 
 auto Library::stride(const std::string& kernel, NSUInteger slot) const -> std::size_t {
     NSString* const name = @(kernel.c_str());
     NSArray<id<MTLBinding>>* const none = @[];
-    const id<MTLLibrary> holder = machine->pipelines().library(kernel);
+    const id<MTLLibrary> holder = queue->library(kernel);
     NSArray<id<MTLBinding>>* const bindings = holder != nil ? [holder reflectionForFunctionWithName:name].bindings : none;
     const auto at = [bindings indexOfObjectPassingTest:^BOOL(id<MTLBinding> held, NSUInteger, BOOL*) {
         return held.type == MTLBindingTypeBuffer && held.index == slot;

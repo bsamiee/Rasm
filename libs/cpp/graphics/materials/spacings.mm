@@ -14,6 +14,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "library.hpp"
@@ -65,16 +66,12 @@ auto prepared(const Library& library, const Node& node, const Pattern_record& re
 
 auto measured(const Program& program) -> std::expected<Spacing_rows, Failure> {
     const auto& library = *program.library;
-    auto& pipelines = library.machine->pipelines();
-    auto records = pattern_records(program.surfaces, *library.catalog, [&](std::string_view kernel) { return pipelines.library(std::string{kernel}) != nil; });
+    auto records = pattern_records(program.surfaces, *library.catalog, [&](std::string_view kernel) { return library.queue->library(std::string{kernel}) != nil; });
     std::vector<Variant_buffers> variants{};
     const auto prepare = [&](const Pattern_record& record) {
         return prepared(library, program.surfaces.nodes[record.node], record).transform([&](Variant_buffers made) { variants.push_back(std::move(made)); });
     };
-    const auto run = [&] {
-        Schedule schedule{*library.machine, library.queue};
-        return schedule.finish([&] { return each(variants, [&](const Variant_buffers& made) { return schedule.run(std::span{made.passes}); }); });
-    };
+    const auto run = [&] { return library.queue->submit([&](Schedule& schedule) { return each(variants, [&](const Variant_buffers& made) { return schedule.run(std::span{made.passes}); }); }); };
     const auto read = [&] {
         const auto steps = variants | std::views::transform([](const Variant_buffers& made) static {
             return scheduling::viewed(static_cast<const Pattern_steps*>(made.steps.contents), made.passes.size() * material_stated_steps_limit);

@@ -201,8 +201,7 @@ typedef struct material_cost {
         material_status, \
         (material_bake * bake, \
             const material_window* window, \
-            void* _Nullable commands MEANING( \
-                "Open MTLCommandBuffer that takes the whole window in one serial compute encoder, null to run it. Every stage must have run before and the window fit the pace"), \
+            void* _Nullable commands MEANING("Open MTLCommandBuffer that takes the whole window, null to run it. Every stage must have run before and the window fit the pace"), \
             uint32_t parts MEANING("Most parts to write before returning, 0 for all"), \
             const uint32_t* _Nullable cancelled MEANING("Another thread sets it to 1 to stop the call after the command in flight"), \
             double* _Nullable share MEANING("Share of the window done, written as it advances"), \
