@@ -353,22 +353,6 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto shortest_steps(const metal::float2x2 cell) -> metal::float2x2 {
-    struct Reduced {
-        metal::float2x2 steps;
-        bool settled;
-    };
-
-    const auto reduced = [](const uint, const Reduced held) {
-        const bool ordered = metal::length_squared(held.steps[0]) <= metal::length_squared(held.steps[1]);
-        const float2 shorter = held.steps[int(!ordered)];
-        const float2 longer = held.steps[int(ordered)];
-        const float times = metal::rint(metal::dot(shorter, longer) / metal::length_squared(shorter));
-        return Reduced{metal::float2x2(shorter, longer - times * shorter), times == 0.0F};
-    };
-    return fold(Steps<16U>(), Reduced{cell, false}, reduced, [](const Reduced held) { return !held.settled; }).steps;
-}
-
 [[gnu::always_inline]] static inline auto repeating(const shading_symmetry symmetry, const metal::float2x2 steps, const Pattern_period period = {}, const float angle = 0.0F) -> Repeating_pattern {
     const metal::float2x2 frame = rotation(angle);
     const metal::float2x2 upright = metal::transpose(frame);

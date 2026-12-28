@@ -270,6 +270,22 @@ static inline auto tile_axes(const metal::float2x3 sides) -> metal::float3x3 {
 
 static inline auto inverted(const metal::float2x2 held) -> metal::float2x2 { return metal::float2x2(float2(held[1].y, -held[0].y), float2(-held[1].x, held[0].x)) * (1.0F / metal::determinant(held)); }
 
+MEANING("Two shortest steps between the places two steps reach, one of them 0 where there is but one") static inline auto shortest_steps(const metal::float2x2 cell) -> metal::float2x2 {
+    struct Reduced {
+        metal::float2x2 steps;
+        bool settled;
+    };
+
+    const auto reduced = [](const uint, const Reduced held) {
+        const bool ordered = metal::length_squared(held.steps[0]) <= metal::length_squared(held.steps[1]);
+        const float2 shorter = held.steps[int(!ordered)];
+        const float2 longer = held.steps[int(ordered)];
+        const float times = metal::rint(safe_div(metal::dot(shorter, longer), metal::length_squared(shorter)));
+        return Reduced{metal::float2x2(shorter, longer - times * shorter), times == 0.0F};
+    };
+    return fold(Steps<16U>(), Reduced{cell, false}, reduced, [](const Reduced held) { return !held.settled; }).steps;
+}
+
 struct Lattice_tiling {
     metal::float2x2 laid MEANING("Takes a place counted in cells to one where whole cells lie from edge to edge of the tile");
     int2 period MEANING("Cells after which the first axis and the second come round, 0 for never");
@@ -283,12 +299,7 @@ MEANING("Whole cells that lie nearest the two sides of a tile, each counted in c
     };
 
     const auto fitted = [&] {
-        const auto rounded = [](const uint, const metal::float2x2 held) {
-            const float2 squared(metal::length_squared(held[0]), metal::length_squared(held[1]));
-            const float turns = metal::rint(safe_div(metal::dot(held[0], held[1]), metal::min(squared.x, squared.y)));
-            return squared.x > squared.y ? metal::float2x2(held[0] - turns * held[1], held[1]) : metal::float2x2(held[0], held[1] - turns * held[0]);
-        };
-        const metal::float2x2 tile = fold(Steps<6U>(), sides, rounded);
+        const metal::float2x2 tile = shortest_steps(sides);
         const auto counted = [](const float cells) { return metal::copysign(pattern_repeat_count(metal::abs(cells)), cells); };
         const auto whole = [&](const float2 side) {
             const float2 near = metal::rint(side);
