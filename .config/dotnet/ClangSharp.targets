@@ -214,7 +214,7 @@
             <Output TaskParameter="Lines" PropertyName="_BindingResources" />
         </ReadLinesFromFile>
         <Exec Command="ClangSharpPInvokeGenerator @$(_BindingClass).inputs --resource-directory=&quot;$(_BindingResources)&quot;" WorkingDirectory="$(_BindingOutputDir)" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*(Error|Warning)\b|: (fatal )?error: |^\s*Info: Excluded .* by (config option|conflicting definition)$|^\s+at ClangSharp\." />
-        <Exec Command="sed -E -e &quot;s/NativeAnnotation\(/$(_BindingDescription)(/g&quot; -f &quot;$(MSBuildThisFileDirectory)ClangSharp.Rewrites.sed&quot; source &gt; rows &amp;&amp; mv rows source" WorkingDirectory="$(_BindingScratchDir)" />
+        <Exec Command="sed -E -e &quot;s/NativeAnnotation\(/$(_BindingDescription)(/g&quot; -f &quot;$(MSBuildThisFileDirectory)ClangSharp.Rewrites.sed&quot; source &gt; rows &amp;&amp; sed -E -e &quot;/^\[GeneratedCode/{&quot; -e N -e N -e N -e &quot;s/^.*\n((public|internal) partial struct [A-Za-z0-9_]+\n\{\n\})$/\1/&quot; -e } rows &gt; source &amp;&amp; rm rows" WorkingDirectory="$(_BindingScratchDir)" />
         <ReadLinesFromFile File="$(_BindingScratchDir)headers">
             <Output TaskParameter="Lines" ItemName="_BindingDeclarationFile" />
         </ReadLinesFromFile>
