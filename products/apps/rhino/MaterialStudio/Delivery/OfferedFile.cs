@@ -3,7 +3,6 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
-using Rasm.Materials.Metal;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Forms;
@@ -12,22 +11,6 @@ using Rasm.Skia.Styling;
 namespace MaterialStudio.Delivery;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-internal sealed record FileLoss(string Property, bool Approximated) {
-    public Option<string> Reader { get; init; }
-    public Option<string> Reason { get; init; }
-
-    internal Key Key => new Key.Named(Property).Under(new Key.Named(Reader.IfNone("")));
-
-    internal string Told {
-        get {
-            string held = Reader.Match(
-                Some: reader => Approximated ? $"Approximated for {reader}" : $"Left out for {reader}",
-                None: () => Approximated ? "Approximated" : "Left out");
-            return Reason.Map(reason => $"{held}: {reason}").IfNone(held);
-        }
-    }
-}
 
 internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<MaterialFormat> Format, bool OnObject) {
     private const int Texels = 256;
@@ -58,14 +41,20 @@ internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<Ma
                                      select kept,
         };
 
-    internal Fin<Seq<FileLoss>> Lost(MaterialMaps maps)
-        => Format.Traverse(format => format.Fidelity(maps)).As().Map(rows =>
-            toSeq(((OnObject || Format.IsNone ? MaterialLoss.Of(maps) : []).Map(static loss => new FileLoss(MaterialForm.Titled(loss.Property.Name), loss.Reduced))
-                + rows.IfNone([]).Filter(static row => row.Rule.Fidelity is not Fidelity.Kept).Map(row =>
-                    new FileLoss(MaterialForm.Titled(row.Property.Channel.Name), row.Rule.Fidelity is Fidelity.Approximated) {
-                        Reader = Some(row.Reader).Filter(reader => !string.Equals(reader, Name, StringComparison.Ordinal)), Reason = row.Rule.Reason,
-                    }))
-                .DistinctBy(static loss => loss.Key)).Strict());
+    internal Fin<Seq<PropertyFidelity>> Lost(MaterialMaps maps)
+        => (OnObject || Format.IsNone ? MaterialSampling.Losses.Of(maps) : Fin.Succ(Seq<PropertyFidelity>()), Format.Traverse(format => format.Fidelity(maps)).As()).Apply(static (host, file) =>
+            (host + file.IfNone([]).Filter(row => !host.Exists(held => held.Property == row.Property && held.Rule.Fidelity is Fidelity.Dropped)))
+                .Filter(static row => row.IsSeen && row.Rule.Fidelity is not Fidelity.Kept).Strict()).As();
+
+    private string Told(PropertyFidelity loss) {
+        string held = (loss.Rule.Fidelity is Fidelity.Dropped, string.Equals(loss.Reader, Name, StringComparison.Ordinal)) switch {
+            (true, true) => "Left out",
+            (true, false) => $"Left out for {loss.Reader}",
+            (false, true) => "Approximated",
+            (false, false) => $"Approximated for {loss.Reader}",
+        };
+        return loss.Rule.Reason.Map(reason => $"{held}: {reason}").IfNone(held);
+    }
 
     // --- [ROWS]
 
@@ -79,19 +68,21 @@ internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<Ma
             Viewed = Some<Func<StudioState, HashSet<Key>, IO<Unit>>>((state, _) => Weigh(state, offered(state))),
         };
 
-    private Item<OfferedFile> Shown(Option<Fin<Seq<FileLoss>>> losses)
+    private Item<OfferedFile> Shown(Option<Fin<Seq<PropertyFidelity>>> losses)
         => losses.Match(
             Some: lost => lost.Match(
                 Succ: rows => new Item<OfferedFile>(Name) {
                     Note = Some(Summary(rows)),
-                    Body = rows.IsEmpty ? [] : [new Group<OfferedFile>(rows.Map<Row<OfferedFile>>(static loss =>
-                        Row.Show<OfferedFile>(loss.Property, _ => new View.Text(loss.Told) { Role = TypeRole.Note }) with { Key = loss.Key })) { Name = "What it leaves behind" }],
+                    Body = rows.IsEmpty ? [] : [new Group<OfferedFile>(rows.Map<Row<OfferedFile>>(loss =>
+                        Row.Show<OfferedFile>(loss.Property.Channel.Title, _ => new View.Text(Told(loss)) { Role = TypeRole.Note }) with {
+                            Key = new Key.Named(loss.Property.Channel.Name).Under(new Key.Named(loss.Reader)),
+                        })) { Name = "What it leaves behind" }],
                 },
                 Fail: error => new Item<OfferedFile>(Name) { Note = error.Message }),
             None: () => new Item<OfferedFile>(Name) { Progress = new Progress.Running(None) });
 
-    internal static string Summary(Seq<FileLoss> losses) {
-        (Seq<FileLoss> near, Seq<FileLoss> gone) = losses.Partition(static loss => loss.Approximated);
+    internal static string Summary(Seq<PropertyFidelity> losses) {
+        (Seq<PropertyFidelity> near, Seq<PropertyFidelity> gone) = losses.Partition(static loss => loss.Rule.Fidelity is Fidelity.Approximated);
         return (Named(gone), Named(near)) switch {
             ("", "") => "Keeps every property of this material",
             (var left, "") => $"Leaves out {left}",
@@ -99,6 +90,6 @@ internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<Ma
             (var left, var close) => $"Leaves out {left}, approximates {close}",
         };
 
-        static string Named(Seq<FileLoss> rows) => string.Join(", ", rows.Map(static loss => loss.Property.ToLowerInvariant()).Distinct());
+        static string Named(Seq<PropertyFidelity> rows) => string.Join(", ", rows.Map(static loss => loss.Property.Channel.Title.ToLowerInvariant()).Distinct());
     }
 }

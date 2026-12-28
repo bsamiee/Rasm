@@ -23,7 +23,7 @@ internal sealed record DeliverySettings {
     public DrawingScale Printed { get; init; } = DrawingScale.Full;
     public int Density { get; init; } = 300;
     public int Oldest { get; init; } = 30;
-    internal HashMap<Key, Fin<Seq<FileLoss>>> Losses { get; init; }
+    internal HashMap<Key, Fin<Seq<PropertyFidelity>>> Losses { get; init; }
 
     internal static ScaleSeries Series(DocumentUnits units)
         => units.Length.IsKnownUnitSystem(out UnitSystem system) && system is UnitSystem.Inches or UnitSystem.Feet ? ScaleSeries.Architectural : ScaleSeries.Iso5455;
