@@ -29,7 +29,7 @@
             "repose": 1.0,
             "up": [0.0, 0.0, 1.0],
             "synonyms": ["powder", "new snow"],
-            "source": "studies/evidence/masonry/ground.md [05]: new snow of 110 kg/m3 settling with the 0.3 power of its days (Martinec 1977). Radii 0.033 mm fresh, 0.062 broken, 0.16 rounded, 0.93 after melt and freeze"
+            "source": "studies/evidence/masonry/ground.md [05]: new snow of 110 kg/m3 settling with the 0.3 power of its days (Martinec 1977). Radii 0.033 mm fresh, 0.062 broken, 0.16 rounded, 0.93 after melt and freeze. The 0.4 after two months is an estimate between them"
         },
         "settled": { "base": "fresh", "age": 0.03, "swell": { "amplitude": 0.00433 }, "snow": { "mottle": 0.05, "patch": 0.6 }, "source": "studies/evidence/masonry/ground.md [05]: the same snow after 11 days, a quarter of it ice" },
         "drifted": {
@@ -48,25 +48,25 @@
             "base": "fresh",
             "age": 0.02,
             "fall": 0.09,
-            "snow": { "pitch": 0.008, "relief": 0.0008, "moisture": 0.35, "mottle": 0.25, "patch": 0.16, "body": { "roughness": 0.55 } },
+            "snow": { "pitch": 0.008, "relief": 0.0008, "moisture": 0.06, "mottle": 0.25, "patch": 0.16, "body": { "roughness": 0.55 } },
             "swell": { "amplitude": 0.00578, "wavelength": 0.4 },
             "radius": 0.00065,
-            "dirt": [1.5, 3.0, 7.0],
+            "dirt": [1.5, 1.5, 1.6],
             "synonyms": ["wet snow", "slushy snow"],
-            "source": "studies/evidence/masonry/ground.md [05]: melt and freeze grains from 0.65 mm. Wet snow holds 3 to 6% of water by volume before it drains"
+            "source": "studies/evidence/masonry/ground.md [05]: melt and freeze grains from 0.65 mm. Wet snow holds 3 to 6% of water by volume before it drains, 4.6 here. Its dirt gives deep snow the color of the third sample of melting snow, 0.665 0.668 0.664, by Kubelka and Munk"
         },
         "slush": {
             "base": "melting",
             "fall": 0.02,
-            "snow": { "pitch": 0.012, "relief": 0.0015, "moisture": 1.0, "mottle": 0.3, "patch": 0.08, "body": { "roughness": 0.2 } },
+            "snow": { "pitch": 0.012, "relief": 0.0015, "moisture": 0.51, "mottle": 0.3, "patch": 0.08, "body": { "roughness": 0.2 } },
             "swell": { "amplitude": 0.003, "wavelength": 0.25 },
-            "density": 0.845,
-            "radius": 0.00093,
+            "density": 0.35,
+            "radius": 0.000375,
             "leveling": 0.95,
             "repose": 0.3,
-            "dirt": [10.5, 10.0, 11.5],
+            "dirt": [1.3, 1.0, 1.9],
             "synonyms": ["salted snow", "snow broth"],
-            "source": "studies/evidence/masonry/ground.md [05]: slush of 775 kg/m3, 650 to 900. Its dirt lets 20 mm over asphalt give back the middle sample, 0.506 0.513 0.489, by Kubelka and Munk. Its depth and relief are choices"
+            "source": "studies/evidence/masonry/ground.md [05]: slush of 650 to 900 kg/m3, here from a deep layer to 20 mm over a dark road, whose ground adds water. Snow classification 2009, table 1.5: soaked snow holds more than 15% of water and 20 to 40% of air by volume, 33 and 32 where it lies deep, in grains of 0.5 to 1 mm. How much of it is ice is worked out from these. Its dirt lets 20 mm over an old black road give back the middle sample, 0.506 0.513 0.489, by Kubelka and Munk. Its depth and relief are choices"
         },
         "firn": {
             "base": "fresh",
@@ -103,11 +103,11 @@
             "base": "melting",
             "fall": 0.2,
             "age": 0.1,
-            "snow": { "pitch": 0.03, "relief": 0.004, "moisture": 0.2, "mottle": 0.6, "spots": { "color": [0.12, 0.1, 0.08], "dark": [0.03, 0.028, 0.026], "opacity": 0.9, "marks": { "base": "specks", "share": 0.1054, "size": 0.006, "depth": -0.15, "raggedness": 0.3, "halvings": 3, "seed": 15 }, "roughness": 0.9 } },
+            "snow": { "pitch": 0.03, "relief": 0.004, "moisture": 0.09, "mottle": 0.6, "spots": { "color": [0.12, 0.1, 0.08], "dark": [0.03, 0.028, 0.026], "opacity": 0.9, "marks": { "base": "specks", "share": 0.1054, "size": 0.006, "depth": -0.15, "raggedness": 0.3, "halvings": 3, "seed": 15 }, "roughness": 0.9 } },
             "density": 0.5,
             "dirt": [30.0, 42.0, 60.0],
             "synonyms": ["dirty snow", "roadside snow", "plowed bank"],
-            "source": "studies/evidence/masonry/ground.md [05]: snow packed by vehicles 370 to 560 kg/m3. Its dirt is a choice"
+            "source": "studies/evidence/masonry/ground.md [05]: snow packed by vehicles 370 to 560 kg/m3, wet with 4.5% of water by volume. Its dirt is a choice"
         }
     },
     "material_thaw": {
@@ -167,7 +167,7 @@
             "stages": [
                 { "stage": "material_bed", "base": "compacted_gravel" },
                 { "stage": "material_litter", "base": "wet_leaves" },
-                { "stage": "material_snow", "base": "fresh", "fall": 0.1, "age": 0.003, "snow": { "moisture": 0.35 } },
+                { "stage": "material_snow", "base": "fresh", "fall": 0.066, "age": 0.003, "snow": { "moisture": 0.06 } },
                 { "stage": "material_tracks", "base": "walkers", "lanes": { "spacing": 1.6, "share": 1.0 }, "disorder": 0.0, "crossings": 1 },
                 { "stage": "material_thaw", "base": "mild_night" }
             ]
@@ -234,25 +234,25 @@
             "synonyms": ["snow on trodden snow", "old and new snow", "half filled footprints in snow"],
             "source": "studies/evidence/masonry/ground.md [05]: snow five weeks old under a melt and freeze crust, with a day of new snow over the prints in it. The depths are choices",
             "stages": [
-                { "stage": "material_snow", "base": "fresh", "name": "first_fall", "fall": 0.12, "age": 0.1, "snow": { "moisture": 0.35 } },
+                { "stage": "material_snow", "base": "fresh", "name": "first_fall", "fall": 0.12, "age": 0.1, "snow": { "moisture": 0.06 } },
                 { "stage": "material_snow", "base": "crust" },
                 { "stage": "material_tracks", "base": "walkers", "breaking": { "base": "crushed", "depth": 0.004 } },
-                { "stage": "material_snow", "base": "fresh", "name": "second_fall", "fall": 0.05, "age": 0.003, "snow": { "moisture": 0.35, "seed": 4 } }
+                { "stage": "material_snow", "base": "fresh", "name": "second_fall", "fall": 0.05, "age": 0.003, "snow": { "moisture": 0.06, "seed": 4 } }
             ]
         },
         "half_thawed_snow": {
             "width": 2.5,
             "synonyms": ["patchy snow", "thawing snow", "last snow"],
-            "source": "studies/evidence/masonry/ground.md [05]: two mild days at 3 degrees and 2.74 mm of water a degree over two falls. Which day it is, and that a cart and people passed before, are choices",
-            "stages": [{ "chain": "layered_snow" }, { "stage": "material_tracks", "base": "cart", "lanes": { "spacing": 8.0 }, "passes": 1.0 }, { "stage": "material_litter", "base": "winter_grit" }, { "stage": "material_thaw", "base": "mild_night", "melt": 0.0164 }]
+            "source": "studies/evidence/masonry/ground.md [05]: three mild days at 3 degrees and 2.74 mm of water a degree over two falls. Which day it is, and that a cart and people passed before, are choices",
+            "stages": [{ "chain": "layered_snow" }, { "stage": "material_tracks", "base": "cart", "lanes": { "spacing": 8.0 }, "passes": 1.0 }, { "stage": "material_litter", "base": "winter_grit" }, { "stage": "material_thaw", "base": "mild_night", "melt": 0.0247 }]
         },
         "driven_slush": {
             "width": 4.0,
             "synonyms": ["slush in wheel tracks", "slushy road"],
-            "source": "studies/evidence/masonry/ground.md [05]: slush of 775 kg/m3. Wheels press it aside down to the road, and what they leave there melts first. The melt is a choice",
+            "source": "studies/evidence/masonry/ground.md [05]: soaked slush of 650 to 900 kg/m3. Wheels press it aside down to the road, and what they leave there melts first. The melt is a choice",
             "stages": [
                 { "stage": "material_snow", "base": "slush" },
-                { "stage": "material_tracks", "base": "car" },
+                { "stage": "material_tracks", "base": "car", "wetness": 1.0 },
                 { "stage": "material_thaw", "base": "mild_night", "melt": 0.0015, "ripening": 0.0 }
             ]
         },
@@ -330,7 +330,7 @@
             "source": "Two falls by studies/evidence/masonry/ground.md [05]. A dog crossed the first on a crust, leaves blew over it, a broom 1.2 m wide took leaves and snow and pushed a third of the snow aside, it snowed again, a mild day thawed it and a clear night froze the water. The order and the amounts are choices. Hand the chain another path, in meters from its middle line",
             "fields": { "path": { "stage": "field_combination", "operation": "apart", "first": { "stage": "field_ramp", "past": "repeated", "start": [0.0, 0.0, 0.0], "end": [2.5, 0.0, 0.0] }, "other": 0.9, "share": 1.0 } },
             "stages": [
-                { "stage": "material_snow", "base": "fresh", "name": "first_fall", "fall": 0.12, "age": 0.05, "snow": { "moisture": 0.35 } },
+                { "stage": "material_snow", "base": "fresh", "name": "first_fall", "fall": 0.12, "age": 0.05, "snow": { "moisture": 0.06 } },
                 { "stage": "material_snow", "base": "crust" },
                 { "stage": "material_tracks", "base": "dog", "lanes": { "spacing": 1.2, "share": 1.0 }, "breaking": { "base": "crushed", "depth": 0.004 } },
                 {
@@ -366,7 +366,7 @@
                     }
                 },
                 { "stage": "material_wiping", "name": "sweeping", "path": "path", "width": 1.2, "margin": 0.04, "left": 0.03, "streak": 0.02, "streaking": 0.8, "heaped": 0.3, "seed": 5 },
-                { "stage": "material_snow", "base": "fresh", "name": "second_fall", "fall": 0.04, "age": 0.003, "snow": { "moisture": 0.35, "seed": 4 } },
+                { "stage": "material_snow", "base": "fresh", "name": "second_fall", "fall": 0.04, "age": 0.003, "snow": { "moisture": 0.06, "seed": 4 } },
                 { "stage": "material_thaw", "base": "mild_night" },
                 { "chain": "frozen_meltwater" }
             ]
@@ -418,7 +418,7 @@
                         "field": "since_thaw",
                         "knots": [
                             [-0.015, 0.0],
-                            [0.015, 0.03]
+                            [0.015, 0.045]
                         ]
                     },
                     "share": 1.0
@@ -499,7 +499,7 @@
                             "field": "since_thaw",
                             "knots": [
                                 [-0.005, 0.0],
-                                [0.015, 0.35]
+                                [0.015, 0.06]
                             ]
                         }
                     }
@@ -560,7 +560,7 @@
                             "field": "since_thaw",
                             "knots": [
                                 [-0.005, 0.0],
-                                [0.015, 0.35]
+                                [0.015, 0.06]
                             ]
                         },
                         "seed": 4
@@ -614,7 +614,7 @@
                                 "share": {
                                     "field": "since_second_fall",
                                     "knots": [
-                                        [0.015, 0.0084],
+                                        [0.015, 0.0068],
                                         [0.055, 0.0]
                                     ]
                                 }
@@ -631,8 +631,8 @@
                         "field": "since_thaw",
                         "knots": [
                             [0.0, 0.0],
-                            [0.03, 0.016],
-                            [0.065, 0.039]
+                            [0.03, 0.0243],
+                            [0.065, 0.0592]
                         ],
                         "blend": "linear"
                     }
