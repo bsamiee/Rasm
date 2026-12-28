@@ -12,8 +12,8 @@
         "dimples": { "shapes": { "rows": { "spacing": [0.0025, 0.0022], "stagger": 0.5, "seed": 1 }, "extent": [0.001, 0.001], "corner": 0.0005, "sides": 4, "bars": 1 }, "section": "pit", "gauge": 0.00035, "traffic": 1.0 },
         "studs": { "shapes": { "rows": { "spacing": [0.097, 0.056], "stray": 0.00052, "stagger": 0.5, "seed": 2 }, "extent": [0.044, 0.044], "corner": 0.022, "sides": 4, "bars": 1 }, "section": "lug", "gauge": 0.0022, "worn": 0.0002, "traffic": 1.2, "failing": 0.05, "slump": 0.9 },
         "bubbles": {
-            "source": "Bubbles of 10 by 4 mm, suppliers read as a summary. Pitch of 1.16 breadths in a hexagonal array, one scan",
-            "shapes": { "rows": { "spacing": [0.0116, 0.01005], "stagger": 0.5, "seed": 3 }, "extent": [0.01, 0.01], "corner": 0.005, "sides": 4, "bars": 1 },
+            "source": "Bubbles of 10 by 4 mm, suppliers read as a summary. Land of 2 mm between them in a hexagonal array, estimated",
+            "shapes": { "rows": { "spacing": [0.012, 0.0103923], "stagger": 0.5, "seed": 3 }, "extent": [0.01, 0.01], "corner": 0.005, "sides": 4, "bars": 1 },
             "section": "dome",
             "gauge": 0.004,
             "traffic": 1.0,
