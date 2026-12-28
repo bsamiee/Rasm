@@ -14,6 +14,7 @@ namespace graphics::materials {
 
 struct Unit_count {
     std::vector<material_unit_tally> tallies;
+    std::vector<material_unit_order> orders;
     packed_float2 narrowest;
 };
 
