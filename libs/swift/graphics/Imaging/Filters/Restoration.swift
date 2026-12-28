@@ -73,7 +73,7 @@ extension Fringe_removal {
 }
 
 extension Flicker_removal {
-    public init(amount: Float = 1, limit: Float = 1) { self.init(amount: amount, limit: limit, origin: .init(), whole: .init()) }
+    public init(amount: Float, limit: Float = 1) { self.init(amount: amount, limit: limit, origin: .init(), whole: .init()) }
 
     public func plan(of picture: any MTLTexture, levels: any MTLTexture, steady: any MTLTexture, into restored: any MTLTexture) -> Pass.Plan {
         let reading: [imaging_flicker_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .levels: .texture(levels), .steady: .texture(steady)]

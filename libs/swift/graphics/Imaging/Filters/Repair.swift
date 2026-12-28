@@ -19,7 +19,7 @@ extension Patch_search {
 }
 
 extension Repair_grain {
-    public init(amount: Float = 1, sizes: UInt32 = 5, smoothShare: Float = 0.1, clipping: Float = 0.95) {
+    public init(amount: Float, sizes: UInt32 = 5, smoothShare: Float = 0.1, clipping: Float = 0.95) {
         self.init(amount: amount, sizes: sizes, measurement: .init(share: smoothShare, clipping: clipping))
     }
 }

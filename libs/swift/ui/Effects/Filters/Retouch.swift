@@ -42,7 +42,7 @@ internal import ShadingLayout
 
 extension Retouch {
     public static let dust = Self(.defects(), repair: .init(donors: [], matching: .init(within: 22)))
-    public static let film = Self(.defects(betweenFrames: true), donors: [.frame(-1), .frame(1)], repair: .init(donors: [], grain: .init()))
+    public static let film = Self(.defects(betweenFrames: true), donors: [.frame(-1), .frame(1)], repair: .init(donors: [], grain: .init(amount: 1)))
 
     public var drivers: EffectDriver {
         let masks = [source, marking].compactMap(\.self).map { mask in Varying(1, follows: mask).drivers }
@@ -227,8 +227,9 @@ extension imaging_defects {
 
 extension Picture_repair {
     fileprivate func taking(_ donors: [Repair_donor], matching isMatching: Bool = true) -> Self {
-        Self(
-            donors: donors, matching: isMatching && searches > 0 ? search : nil, widest: widest, rounds: rounds, stage: repair.stage, black: repair.black, sampling: repair.sampling,
-            grain: isMatching ? grain : .init(amount: 0), origin: origin)
+        with { taken in
+            (taken.repair.donors, taken.repair.donor) = (UInt32(clamping: donors.count), (donors.first ?? .init(), donors.dropFirst().first ?? .init()))
+            (taken.searches, taken.grain.amount) = isMatching ? (searches, grain.amount) : (0, 0)
+        }
     }
 }
