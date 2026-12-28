@@ -24,11 +24,6 @@
 
 enum { material_fold_octaves = 12, material_rhythm_doublings = 16 };
 
-#ifdef __METAL_VERSION__
-constexpr constant float2 laguerre_nodes = 2.0F + float2(-M_SQRT2_F, M_SQRT2_F);
-constexpr constant float2 laguerre_weights = 0.25F * float2(2.0F + M_SQRT2_F, 2.0F - M_SQRT2_F);
-#endif
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_fold {

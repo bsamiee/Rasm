@@ -6,8 +6,7 @@
 #include "graphics/materials/structure/layering.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "slabs.h"
-#include "veins.h"
+#include "rock.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -57,8 +56,8 @@ typedef struct material_granite_phase {
 
 typedef struct ROLE(substance, 0.3F) material_granite {
     material_slabs slabs;
-    material_flow motions MEANING("Motions of the rock after it grew, oldest first")[material_rock_motions];
-    material_vein veins MEANING("Aplite, quartz and healed joints that cross the grown rock, oldest first")[material_vein_generations];
+    material_flow_rows motions MEANING("Motions of the rock after it grew, oldest first");
+    material_vein_rows veins MEANING("Aplite, quartz and healed joints that cross the grown rock, oldest first");
     material_granite_phase phases MEANING("Minerals in the order they grew")[material_crystal_phases];
     material_crystals growth;
     material_layering layering;
@@ -207,10 +206,10 @@ inline auto material_granite::operator()(const Surface_state held) const -> Surf
     };
     const auto beneath = [&] {
         const Crystal_section rock = grown_at(place.stock);
-        const Overlay above = place.above;
+        const Constituent_stack above = place.above;
         const Dual<2> shown = above.exposed;
-        const float veiled = 1.0F - above.transmittance;
-        const auto walls = metal::any(above.kept < 1.0F) ? recolored(rock.surface, rock.surface.base.rgb * above.kept) : rock.surface;
+        const float veiled = 1.0F - above.shown();
+        const auto walls = metal::any(above.stain < 1.0F) ? recolored(rock.surface, rock.surface.base.rgb * above.stain) : rock.surface;
         const auto surface = veiled > 0.0F ? phase_mixed(walls, above.constituent().surface(sawn.surface), veiled) : walls;
         const bool vein = veiled > 0.5F;
         const Dual<2> resistance(rock.hardness.x, 0.0F, metal::float2x2(0.0F), metal::fdim(rock.hardness.y, rock.hardness.x * rock.hardness.x));
