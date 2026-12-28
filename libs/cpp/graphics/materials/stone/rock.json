@@ -528,7 +528,7 @@
                     "base": "veins",
                     "spacing": 0.17,
                     "fractures": {
-                        "network": { "attitude": { "strike": 0.34 }, "walls": { "amplitude": 0.015, "wavelength": 0.31, "hurst": 0.63 }, "turn": 0.38, "bend": 0.15, "branches": 2, "branch_length": 0.27, "branch_angle": 0.34, "taper": 1.2, "mismatch": 0.009, "seed": 63 },
+                        "network": { "attitude": { "strike": 0.34 }, "walls": { "amplitude": 0.015, "wavelength": 0.31, "hurst": 0.63 }, "turn": 0.38, "bend": 0.15, "branches": 2, "branch_length": 0.27, "branch_angle": 0.34, "taper": 0.79, "segment": 0.28, "step": 0.012, "arrest": 0.48, "mismatch": 0.009, "seed": 63 },
                         "filling": { "batter": 0.18, "beading": 0.52 }
                     },
                     "length": 1.35,
@@ -540,7 +540,7 @@
                     "length": 0.5,
                     "spacing": 0.052,
                     "width": 0.00085,
-                    "fractures": { "network": { "attitude": { "strike": -1.15 }, "walls": { "amplitude": 0.011, "wavelength": 0.24, "hurst": 0.65 }, "turn": 0.62, "bend": 0.14, "taper": 0.9, "branches": 1, "branch_angle": 0.32, "branch_length": 0.38, "seed": 64 }, "filling": { "opacity": 0.66 } }
+                    "fractures": { "network": { "attitude": { "strike": -1.15 }, "walls": { "amplitude": 0.011, "wavelength": 0.24, "hurst": 0.65 }, "turn": 0.62, "bend": 0.14, "taper": 0.9, "branches": 1, "branch_angle": 0.32, "branch_length": 0.38, "arrest": 0.89, "segment": 0.17, "step": 0.009, "seed": 64 }, "filling": { "opacity": 0.66 } }
                 }
             ],
             "layering": { "attitude": { "strike": 0.4 } },
@@ -1391,7 +1391,7 @@
                     "name": "healed",
                     "base": "veins",
                     "spacing": 0.6,
-                    "fractures": { "network": { "attitude": { "strike": 1.2 }, "turn": 0.5, "segment": 0.2, "seed": 15 }, "motion": { "slip": 2.0 }, "filling": { "base": "sealed", "body": "clouded_calcite", "margin": { "base": "limonite", "roughness": 0.14 }, "margin_width": 0.00026 } }
+                    "fractures": { "network": { "attitude": { "strike": 1.2 }, "walls": { "amplitude": 0.011, "wavelength": 0.18, "hurst": 0.63 }, "turn": 0.5, "bend": 0.14, "step": 0.011, "segment": 0.2, "branches": 2, "branch_angle": 0.41, "branch_length": 0.29, "arrest": 0.81, "taper": 0.87, "mismatch": 0.005, "seed": 15 }, "motion": { "slip": 2.0 }, "filling": { "base": "sealed", "body": "clouded_calcite", "margin": { "base": "limonite", "roughness": 0.14 }, "margin_width": 0.00026 } }
                 }
             ],
             "layering": "cleavage",
