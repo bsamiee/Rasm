@@ -1,28 +1,29 @@
 """The options every command that draws shares: what is drawn, where designs and references are looked up, and which machines draw them."""
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
-from functools import partial
+import functools
 from pathlib import Path
 import shlex
+from threading import Lock
 from typing import Annotated, Final
 
 from cyclopts import Group, Parameter
 from cyclopts.types import NonNegativeInt, PositiveFloat, PositiveInt
-from expression import option
+from expression import Error, Ok
 
-from rasm.mahak.rendering.drawings import Drawing
-from rasm.mahak.rendering.prints import printed
-from rasm.mahak.rendering.shaders import designed, Shaders, shaders
+from rasm.mahak.rendering.shaders import Shaders, shaders
 from rasm.mahak.rendering.workers import Renderer
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.catalog import Catalog, lasting
-from rasm.mahak.subjects.designs import Design
 from rasm.mahak.views.frames import Conditions
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.shots import View
 from rasm.records.faults import completed, Fault, Outcome, Reason
+from rasm.records.files import atomic_write, copy_files
+from rasm.records.hashes import ContentHash
+from rasm.textures.materials.library import MaterialLibrary
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -68,7 +69,7 @@ class Selection:
 @Parameter(name="*")
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Sources:
-    """Folders a word is looked up in when it is no path."""
+    """Where to find references, a material library and the source of a press."""
 
     library: Annotated[
         tuple[Path, ...],
@@ -81,20 +82,78 @@ class Sources:
     ] = ()
     source: Annotated[
         Path | None,
-        Parameter(group=DRAWING, converter=lambda _, tokens: Path(lasting(tokens[0].value)), help="Include root of the native library, which forms presets and designs of materials and prints."),
+        Parameter(group=DRAWING, converter=lambda _, tokens: Path(tokens[0].value).expanduser().resolve(), help="Built material library or include root for prints. Materials use the installed library by default."),
     ] = None
-    revision: Annotated[str, Parameter(group=DRAWING, show_default=False, help="Git revision of the native library to form them by. The files as they stand when omitted.")] = ""
-
-    def catalog(self, cache: Path, /, *, medium: Medium | None = None, width: float | None = None, rate: float | None = None) -> Catalog:
-        """Looks words up in these folders, photographs a camera wrote in its own format developed into a cache."""
-        return Catalog(cache=cache, library=tuple(folder.expanduser() for folder in self.library), presets=self.source is not None, medium=medium, width=width, rate=rate)
+    revision: Annotated[str, Parameter(group=DRAWING, show_default=False, help="Git revision of the include root for prints. The files as they stand when omitted.")] = ""
 
     @contextmanager
-    def snapshot(self) -> Generator[Outcome[Shaders]]:
-        """Lends the native library as it stands now or as its revision has it, or says why there is none."""
+    def catalog(
+        self,
+        cache: Path,
+        /,
+        *,
+        medium: Medium | None = None,
+        width: float | None = None,
+        rate: float | None = None,
+        materials: str = "",
+        remember: Callable[[str], Outcome[object]] = Ok,
+    ) -> Generator[Catalog]:
+        """Opens a library or takes a copy of a press once, when a design first needs it."""
+        source, lock = self.source, Lock()
+        root = source is not None and source.is_dir()
+
+        def once[T](read: Callable[[], T], /) -> Callable[[], T]:
+            held = functools.cache(read)
+
+            def opened() -> T:
+                with lock:
+                    return held()
+
+            return opened
+
+        @once
+        def library() -> Outcome[MaterialLibrary]:
+            folder = cache / "materials"
+            if materials:
+                return MaterialLibrary.open(path=folder / materials / "materials")
+            if self.revision:
+                cause = "A Git revision applies to print source alone. A built library is identified by its content"
+                return Error(Fault.of(Reason.INVALID, "--revision", f"{cause}. Build with `nx build rasm-materials -c release` and give --source the path of the library"))
+
+            def kept(library: MaterialLibrary, /) -> Outcome[MaterialLibrary]:
+                files = library.native.files
+                binary = files[0]
+                base = binary.stem.removeprefix("lib")
+                meshes = "rasm-meshes"
+                beside = (binary.parent, binary.parent.parent / meshes)
+                paths = (*files, binary.with_name(f"{base}.json"))
+                names = {file.name.replace(base, "materials"): file for file in paths}
+                other = (binary.name.replace(base, meshes), f"{meshes}.json")
+                names.update(next(({name: directory / name for name in other} for directory in beside if (directory / other[0]).is_file()), {}))
+
+                def saved(identity: ContentHash, /) -> Outcome[MaterialLibrary]:
+                    revision = identity.hex()
+                    home = folder / revision
+                    stored = Ok(home) if home.is_dir() else atomic_write(home, lambda stage: copy_files((file, stage / name) for name, file in names.items()))
+                    return stored.bind(lambda path: MaterialLibrary.open(path=path / "materials")).bind(lambda opened: remember(revision).map(lambda _: opened))
+
+                return library.native.identity.bind(saved)
+
+            if source is None or root:
+                return MaterialLibrary.open().bind(kept)
+            path = source.with_suffix("") if source.suffix in {".so", ".dylib", ".dll", ".json"} else source
+            base = path.with_name(path.name.removeprefix("lib")) if source.suffix in {".so", ".dylib"} else path
+            return MaterialLibrary.open(path=base).bind(kept)
+
         with ExitStack() as scope:
-            named = option.of_optional(self.source).to_result_with(partial(Fault.of, Reason.UNMET, "a design", member="--source, which forms it"))
-            yield named.bind(lambda source: shaders(scope, source.expanduser(), self.revision))
+
+            @once
+            def press() -> Outcome[Shaders]:
+                if source is None or not root:
+                    return Error(Fault.of(Reason.UNMET, "a print", member="--source, the include root of its press"))
+                return shaders(scope, source, self.revision)
+
+            yield Catalog(cache=cache, library=tuple(folder.expanduser() for folder in self.library), materials=library, press=press, medium=medium, width=width, rate=rate)
 
 
 @Parameter(name="*", group=DRAWING)
@@ -109,11 +168,3 @@ class Machines:
     async def opened(self, cache: Path, /) -> Outcome[Renderer]:
         """Asks the machine what it draws with, drawn views being kept in a cache."""
         return await Renderer.open(tuple(shlex.split(self.worker)), self.workers, cache, self.blender)
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def formed(source: Shaders, design: Design, subject: str, /) -> Outcome[Drawing]:
-    """Resolves a design by the native library, a print or stages laid over each other."""
-    return (printed if design.document.printed else designed)(design, source, subject)

@@ -1,6 +1,8 @@
 """Prints as surfaces ready to draw: each sheet a look of the native print library, with the pictures its plates are made from."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+import copy
+from functools import reduce
 from pathlib import Path
 import re
 import tempfile
@@ -14,11 +16,11 @@ import PyOpenColorIO
 
 from rasm.mahak.rendering.drawings import Drawing
 from rasm.mahak.rendering.shaders import Shaders
-from rasm.mahak.subjects.designs import Design
-from rasm.mahak.subjects.sources import Provenance, Route
+from rasm.mahak.rubric.media import Medium
+from rasm.mahak.subjects.sources import Lookup, Provenance, Route
 from rasm.rasters.color.processors import REC709_SCENE
 from rasm.rasters.files.images import read_file
-from rasm.records.faults import combined, completed, Fault, Outcome, Reason
+from rasm.records.faults import combined, completed, Fault, keyed, named, Outcome, Reason
 from rasm.records.fields import Finite, Name, Positive
 from rasm.records.hashes import content_hash, file_hash
 
@@ -27,6 +29,69 @@ from rasm.records.hashes import content_hash, file_hash
 HOSTS: Final = tuple(map(Path(__file__).with_name, ("print.cpp", "print.metal")))
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+class _Variant(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
+    edits: Mapping[str, object] = {}
+    approved: bool = False
+
+
+class Edition(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
+    """Stages of a print and edits for the sheets an edition varies."""
+
+    formed: tuple[Mapping[str, object], ...] = ()
+    weathered: tuple[Mapping[str, object], ...] = ()
+    variants: Mapping[str, _Variant] = {}
+    source: str = ""
+
+    @property
+    def stages(self) -> tuple[Mapping[str, object], ...]:
+        """Pictures and impressions in order."""
+        return self.formed + self.weathered
+
+    def sheet(self, name: str, /) -> "Outcome[Edition]":
+        """Applies the edits of one impression by stage name or number."""
+
+        def changed(held: object, steps: Sequence[str], value: object, /) -> object:
+            match held, steps:
+                case _, []:
+                    return value
+                case {**members}, [step, *rest]:
+                    return {**members, step: changed(members.get(step, {}), rest, value)}
+                case [*rows], [step, *rest]:
+                    index = next((at for at, row in enumerate(rows) if isinstance(row, Mapping) and row.get("name") == step), step)
+                    nth = range(len(rows))[int(index)]
+                    return [*rows[:nth], changed(rows[nth], rest, value), *rows[nth + 1 :]]
+                case _:
+                    raise ValueError(f"{'.'.join(steps)} goes into a value that holds nothing")
+
+        def applied(variant: _Variant, /) -> "Outcome[Edition]":
+            plain = msgspec.to_builtins(copy.replace(self, variants={}))
+            try:
+                return Ok(msgspec.convert(reduce(lambda held, edit: changed(held, re.findall(r"[^.\[\]]+", edit[0]), edit[1]), variant.edits.items(), plain), Edition))
+            except (LookupError, ValueError, msgspec.ValidationError) as error:
+                return Error(Fault.of(Reason.INVALID, f"variant {name}", error))
+
+        return named("the list of variants", name, self.variants).bind(applied)
+
+
+class Print(msgspec.Struct, frozen=True, kw_only=True):
+    """An edition with the files of its press and the folder of its pictures."""
+
+    document: Edition
+    lookup: Lookup
+    press: Callable[[], Outcome[Shaders]]
+
+    def described(self, _medium: Medium, /) -> str:
+        """States the stages and number of sheets."""
+        stages = " + ".join("/".join(str(stage[key]) for key in ("stage", "base") if key in stage) for stage in self.document.stages)
+        count = len(self.document.variants)
+        return f"design of {stages}{f' on {count} sheets' if count > 1 else ''}"
+
+    def shown(self, subject: str, /) -> Outcome[Mapping[str, Drawing]]:
+        """Forms each sheet of the edition."""
+        pieces = {name: self.document.sheet(name) for name in self.document.variants} or {"": Ok(self.document)}
+        return combined(keyed(pieces.items()), self.press()).bind(lambda held, source: keyed((name, printed(copy.replace(self, document=piece), source, subject)) for name, piece in held.items()))
 
 
 class Picture(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True, tag="picture", tag_field="stage"):
@@ -78,7 +143,7 @@ class Sheet(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def printed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawing]:
+def printed(design: Print, source: Shaders, subject: str, /) -> Outcome[Drawing]:
     """Resolves a design of a print into what a worker forms its sheet from, or what the design leaves out, misspells or names no picture for."""
     try:
         held = sheets(design.document.stages)

@@ -18,8 +18,7 @@ from rasm.cli.folders import Folders
 from rasm.cli.tasks import gathered
 from rasm.mahak.rendering import workers
 from rasm.mahak.rendering.drawings import Drawing
-from rasm.mahak.rendering.settings import formed, Machines, Selection, Sources
-from rasm.mahak.rendering.shaders import Shaders
+from rasm.mahak.rendering.settings import Machines, Selection, Sources
 from rasm.mahak.subjects.sources import Evidence, Subject
 from rasm.mahak.views.frames import Conditions, Frame, requested, Side, STANDARD
 from rasm.mahak.views.lights import Light
@@ -138,7 +137,6 @@ async def draw(
     if not (width or chosen.view):
         yield Error(Fault.of(Reason.UNMET, "draw", member="--width or --view"))
         return
-    catalog = looked.catalog(folders.cache)
 
     def asked(lights: tuple[Conditions, ...], /) -> tuple[Frame, ...]:
         above = lights if chosen.light else STANDARD[:1]
@@ -149,8 +147,8 @@ async def draw(
         )
 
     def ready() -> tuple[Outcome[tuple[Piece, ...]], ...]:
-        with looked.snapshot() as library:
-            return tuple(named.bind(partial(prepared, library)) for named in chain.from_iterable(map(catalog.subjects, subjects)))
+        with looked.catalog(folders.cache) as catalog:
+            return tuple(named.bind(prepared) for named in chain.from_iterable(map(catalog.subjects, subjects)))
 
     lights = await to_thread.run_sync(chosen.lights, folders.cache)
     match combined(lights.map(asked), await drawing.opened(folders.cache)).outcome:
@@ -175,7 +173,7 @@ def framed(across: float, stated: Conditions, /, *, pixels: int, thickness: floa
     return Frame.of(Side.CANDIDATE, copy.replace(stated, setting=setting, width=across, thickness=slab, backdrop=grid), (pixels, pixels))
 
 
-def prepared(library: Outcome[Shaders], subject: Subject, /) -> Outcome[tuple[Piece, ...]]:
+def prepared(subject: Subject, /) -> Outcome[tuple[Piece, ...]]:
     """Forms the surfaces of a subject, one for each sheet of a print, or refuses pictures, which need no drawing."""
 
     def pieces(held: Evidence | Mapping[str, Drawing], /) -> Outcome[tuple[Piece, ...]]:
@@ -185,4 +183,4 @@ def prepared(library: Outcome[Shaders], subject: Subject, /) -> Outcome[tuple[Pi
             case drawings:
                 return Ok(tuple(Piece(subject="-".join(filter(None, (subject.name, name))), drawing=drawing) for name, drawing in drawings.items()))
 
-    return subject.source.shown(subject.name, library.map(lambda source: partial(formed, source))).bind(pieces)
+    return subject.source.shown(subject.name).bind(pieces)

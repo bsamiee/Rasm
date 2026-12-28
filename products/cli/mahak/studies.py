@@ -77,6 +77,7 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
     candidates: tuple[str, ...]
     settings: Settings
     sources: Sources
+    materials: str = ""
 
     @staticmethod
     def file(home: Path, /) -> "RecordFile[Study]":
@@ -92,7 +93,8 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
 
         settings, sources = (self.settings, self.sources) if self.candidates else (laid(self.settings, held.settings), laid(self.sources, held.sources))
         judge = self.settings.judge if isinstance(self.settings.judge, Typed) or not called else held.settings.judge or self.settings.judge
-        return Study(name=held.name, candidates=self.candidates or held.candidates, settings=replace(settings, judge=(*judge,)), sources=sources)
+        materials = "" if self.candidates or self.sources.source and not self.sources.source.is_dir() else held.materials
+        return Study(name=held.name, candidates=self.candidates or held.candidates, settings=replace(settings, judge=(*judge,)), sources=sources, materials=materials)
 
 
 class Plan(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
@@ -146,15 +148,18 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [PLANS]
 
-    async def planned(self) -> tuple[tuple[Step, ...], tuple[Faults, ...]]:
+    async def planned(self, *, plan: bool) -> tuple[tuple[Step, ...], tuple[Faults, ...]]:
         """Plans what is left to do for every comparison that can go on, one whose pictures are not on this machine from the account the study holds of it, and gives the faults of the rest."""
         settings, words = self.study.settings, self.study.candidates
-        catalog = self.study.sources.catalog(self.cache, medium=settings.medium, width=settings.width, rate=settings.rate)
-        read = await gathered(*(to_thread.run_sync(catalog.subjects, word) for word in words))
-        with self.study.sources.snapshot() as library:
+
+        def remember(revision: str, /) -> Outcome[object]:
+            return Ok(None) if plan else Study.file(self.home).write(copy.replace(self.study, materials=revision))
+
+        with self.study.sources.catalog(self.cache, medium=settings.medium, width=settings.width, rate=settings.rate, materials=self.study.materials, remember=remember) as catalog:
+            read = await gathered(*(to_thread.run_sync(catalog.subjects, word) for word in words))
 
             def foreseen(subject: Subject, /) -> Outcome[Step]:
-                return prepared(catalog, subject, library, settings, study=self.study.name, home=self.home, reference=settings.reference).map(self.resumed)
+                return prepared(catalog, subject, settings, study=self.study.name, home=self.home, reference=settings.reference).map(self.resumed)
 
             async def reached(word: str, found: Outcome[Subject], /) -> tuple[str, Outcome[Step]]:
                 step = await found.abind(lambda subject: _apart(subject.name, partial(to_thread.run_sync, foreseen, subject)))
@@ -310,7 +315,7 @@ async def compare(
             to_thread.current_default_thread_limiter().total_tokens = 8
 
     halted = partial(_followed, f"Once that is mended, `mahak --study {call}` goes on with it")
-    steps, refused = await run.planned()
+    steps, refused = await run.planned(plan=plan)
     for faults in refused:
         yield Error(faults if plan else halted(faults))
     sys.stderr.writelines(f"{line}\n" for line in run.opening(steps) if steps)

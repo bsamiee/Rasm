@@ -1,6 +1,6 @@
 """What a word can name: a thing by its origin and what shows it, and the lookup that leads from a word to a place."""
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 import copy
 from difflib import get_close_matches
 from functools import cache
@@ -25,7 +25,6 @@ from rasm.records.structs import FieldEnum
 
 if TYPE_CHECKING:
     from rasm.mahak.rendering.drawings import Drawing
-    from rasm.mahak.subjects.designs import Design
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -101,7 +100,7 @@ class Source(Protocol):
     def described(self, medium: Medium, /) -> str:
         """Says what was read."""
 
-    def shown(self, subject: str, form: "Outcome[Callable[[Design, str], Outcome[Drawing]]]", /) -> "Outcome[Evidence | Mapping[str, Drawing]]":
+    def shown(self, subject: str, /) -> "Outcome[Evidence | Mapping[str, Drawing]]":
         """Gives its pictures, or a surface to draw for each piece by the name of its specimen."""
 
 
@@ -121,7 +120,7 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
         """The file behind each source."""
         return {frame.source: str(path) for frame, path in self.frames}
 
-    def shown(self, _subject: str, _form: object, /) -> "Outcome[Evidence]":
+    def shown(self, _subject: str, /) -> "Outcome[Evidence]":
         """Gives the pictures as they are."""
         return Ok(self)
 
@@ -197,12 +196,11 @@ class Place(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Lookup(msgspec.Struct, frozen=True, kw_only=True):
-    """Where words are looked up: from a `folder`, or by title in a `library`. `width` wins over a supplier, a scanner and a camera, a `rate` plays numbered pictures as a clip, `presets` lets materials joined by `+` name a design, and a row states the `provenance` of its candidate."""
+    """Where words are looked up: from a `folder`, or by title in a `library`. `width` wins over a supplier, a scanner and a camera, a `rate` plays numbered pictures as a clip, and a row states the `provenance` of its candidate."""
 
     cache: Path
     folder: Path = Path()
     library: tuple[Path, ...] = ()
-    presets: bool = False
     medium: Medium | None = None
     width: float | None = None
     rate: float | None = None

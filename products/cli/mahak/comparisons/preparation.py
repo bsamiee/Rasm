@@ -17,13 +17,12 @@ from rasm.cli.tasks import gathered
 from rasm.lighting_design.rigs.skies import PhotographedSky
 from rasm.mahak.comparisons.comparison import Comparison, named
 from rasm.mahak.rendering.drawings import Drawing
-from rasm.mahak.rendering.settings import formed, Selection
-from rasm.mahak.rendering.shaders import Shaders
+from rasm.mahak.rendering.settings import Selection
 from rasm.mahak.rendering.workers import drawing_code, Renderer
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import visited
 from rasm.mahak.subjects.catalog import Catalog, owned
-from rasm.mahak.subjects.designs import Design
+from rasm.mahak.subjects.designs import Material
 from rasm.mahak.subjects.sources import Evidence, Subject
 from rasm.mahak.views.frames import Conditions, Factor, Frame, Side
 from rasm.mahak.views.lights import Light
@@ -116,7 +115,7 @@ def framed_alike(comparison: Comparison, recorded: Mapping[Side, Evidence], /) -
     return visited(((frame.reduced(512.0 / min(frame.size)), comparison.source(frame)) for pair in chosen for frame in pair), lambda _, codes: Ok(codes.mean(-1))).map(cut)
 
 
-def prepared(catalog: Catalog, subject: Subject, library: Outcome[Shaders], selection: Selection, /, *, study: str, home: Path, reference: str | None = None) -> Outcome[Prepared]:
+def prepared(catalog: Catalog, subject: Subject, selection: Selection, /, *, study: str, home: Path, reference: str | None = None) -> Outcome[Prepared]:
     """Reads what a subject and its own reference, or the one named here, hold and plans what is left to draw.
 
     Returns:
@@ -149,9 +148,7 @@ def prepared(catalog: Catalog, subject: Subject, library: Outcome[Shaders], sele
         foreseen = tuple(
             (side, Evidence(frames=tuple((frame, Path()) for window in shown for frame in window.frames), identity=own.name, provenance=own.provenance)) for (side, _), (own, shown) in drawings.items()
         )
-        stages = (stage for item in subjects.values() if isinstance(item.source, Design) for stage in item.source.document.stages)
-        chains, finished = {str(stage["chain"]) for stage in stages if "chain" in stage}, library.map(lambda source: source.finished).default_value({})
-        synonyms = {name.replace("_", " ") for name in chains}.union(*(finished[name].synonyms for name in chains & finished.keys()))
+        synonyms = (name for item in subjects.values() if isinstance(item.source, Material) for name in item.source.synonyms)
         own, described = subjects[Side.CANDIDATE], {side: item.source.described(medium) for side, item in subjects.items()}
 
         def known(captured: Mapping[Side, Evidence], held: Comparison, /) -> Prepared:
@@ -193,10 +190,9 @@ def prepared(catalog: Catalog, subject: Subject, library: Outcome[Shaders], sele
         """Goes on in the medium of both sides, which one can state for the other."""
         match tuple(dict.fromkeys(item.medium for item in (subject, *beside.values()) if item.medium is not None)):
             case (medium,):
-                form = library.map(lambda source: partial(formed, source))
                 own = Ok(subject) if subject.medium is medium else copy.replace(catalog, medium=medium).subject(subject.word)
                 sides = own.map(lambda held: {Side.CANDIDATE: held, **beside})
-                return sides.bind(lambda held: combined(selection.lights(catalog.cache), completed(item.source.shown(item.name, form) for item in held.values())).bind(partial(read, medium, held)))
+                return sides.bind(lambda held: combined(selection.lights(catalog.cache), completed(item.source.shown(item.name) for item in held.values())).bind(partial(read, medium, held)))
             case ():
                 asked = "; ".join(f"`{medium}` for {medium.lead.removeprefix('Judge ').partition(',')[0].rstrip('.')}" for medium in Medium)
                 return Error(Fault.of(Reason.UNMET, subject.name, f"Name what both are graded as: {asked}", member="--medium"))

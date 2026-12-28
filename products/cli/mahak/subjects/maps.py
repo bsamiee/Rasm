@@ -50,7 +50,7 @@ class Maps(msgspec.Struct, frozen=True, kw_only=True):
         named = ", ".join(file.suffix.replace("_", " ") for file in textures.files.values())
         return ", ".join(filter(None, (f"maps of {named}", self.drawing.provenance.settings["width"], unread and f"without {unread}, which names no map")))
 
-    def shown(self, _subject: str, _form: object, /) -> Outcome[Mapping[str, Drawing]]:
+    def shown(self, _subject: str, /) -> Outcome[Mapping[str, Drawing]]:
         """Gives the surface as it is."""
         return Ok({"": self.drawing})
 
