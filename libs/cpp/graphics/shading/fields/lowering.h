@@ -49,12 +49,12 @@ typedef struct field_type {
     uint32_t derived MEANING("1 for a field that varies with the fields it reads and with nothing else");
     const field_member* _Nullable members;
     size_t member_count;
-    uint32_t (*_Nullable constant)(const void* record, packed_float4 clock, packed_float4* value)
-        MEANING("Gives the value of a record that is the same everywhere, and 0 for one that varies. The clock holds the seconds and, in its third lane, the shutter");
-    uint32_t (*_Nullable moving)(const void* record) MEANING("1 where the record changes with the time of the picture");
-    float (*_Nullable reach)(const void* record) MEANING("Farthest from its point it reads the picture under an effect, infinite where nothing bounds it");
-    field_made (*_Nullable made)(const void* record, void* _Nullable bytes)
-        MEANING("Makes the rows a shader reads from what the author wrote, as a tree from a path or bands from a tiling and an angle. Bytes of null ask for the length alone");
+    uint32_t (*_Nullable constant MEANING("Gives the value of a record that is the same everywhere, and 0 for one that varies. The clock holds the seconds and, in its third lane, the shutter"))(
+        const void* record, packed_float4 clock, packed_float4* value);
+    uint32_t (*_Nullable moving MEANING("1 where the record changes with the time of the picture"))(const void* record);
+    float (*_Nullable reach MEANING("Farthest from its point it reads the picture under an effect, infinite where nothing bounds it"))(const void* record);
+    field_made (*_Nullable made MEANING("Makes the rows a shader reads from what the author wrote, as a tree from a path or bands from a tiling and an angle. Bytes of null ask for the length alone"))(
+        const void* record, void* _Nullable bytes);
 } field_type;
 
 // --- [GRAPHS]
