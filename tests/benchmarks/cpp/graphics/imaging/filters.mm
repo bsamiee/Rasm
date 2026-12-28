@@ -1,0 +1,123 @@
+#include <benchmark/state.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <limits>
+#include <memory>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "metal/runner.hpp"
+#include "plans.hpp"
+#include "surfaces.hpp"
+
+extern "C" {
+#include "graphics/imaging/filters/blur.h"
+}
+
+namespace bench::imaging {
+
+namespace {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr std::array layers{Extent{.width = 176U, .height = 88U}, Extent{.width = 3840U, .height = 2160U}, Extent{.width = 7680U, .height = 4320U}};
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+constexpr imaging_blur_frame retina{.pixel = 0.5F, .reads = 256U, .primaries = shading_color_primaries_display_p3, .exact = 0U};
+
+auto painted(std::uint32_t, std::uint32_t) -> Texel { return texel_of(0.5F, 0.25F, 1.0F); }
+
+auto unchanged(std::span<const Texel> texels) -> bool {
+    return std::ranges::all_of(texels, [paint = painted(0U, 0U)](const Texel& texel) {
+        return std::ranges::equal(texel.lanes, paint.lanes, [](_Float16 found, _Float16 wanted) static { return std::abs(float{found} - float{wanted}) <= 0.01F * float{wanted}; });
+    });
+}
+
+auto softened(packed_float2 radius, float softness, bool shared) {
+    return [=](const benchmark::State& state) -> Work {
+        const auto width = extent_of(state).width;
+        std::vector<Given> given{{.role = imaging_blur_role_scene, .texel = painted}};
+        given.insert(given.end(), shared ? 1U : 0U, {.role = imaging_blur_role_share, .texel = [width](std::uint32_t x, std::uint32_t) {
+                                                         return texel_of(static_cast<float>(x) / static_cast<float>(width), 0.0F, 0.0F);
+                                                     }});
+        return {
+            .planner = reinterpret_cast<scheduling_planner>(imaging_blur_plan),
+            .record = std::make_shared<const imaging_blur_work>(imaging_blur_work{
+                .blur =
+                    {.radius = radius,
+                        .angle = 0.5235988F,
+                        .opening = imaging_blur_opening_even,
+                        .softness = softness,
+                        .pupil = {},
+                        .highlights = 0.0F,
+                        .steadiness = 0.0F,
+                        .edge = imaging_blur_edge_clamp},
+                .frame = retina
+            }),
+            .picture = imaging_blur_role_picture,
+            .given = std::move(given),
+            .holds = unchanged
+        };
+    };
+}
+
+auto smeared(bool turning, float dispersion) {
+    return [=](const benchmark::State& state) -> Work {
+        const auto [width, height] = extent_of(state);
+        std::vector<Given> given{{.role = imaging_blur_role_scene, .texel = painted}};
+        given.insert(given.end(), turning ? 1U : 0U, {.role = imaging_blur_role_motion, .texel = [width, height](std::uint32_t x, std::uint32_t y) {
+                                                          const auto across = static_cast<float>(x) - 0.5F * static_cast<float>(width);
+                                                          const auto down = static_cast<float>(y) - 0.5F * static_cast<float>(height);
+                                                          return texel_of(-0.2F * down, 0.2F * across, 0.0F);
+                                                      }});
+        return {
+            .planner = reinterpret_cast<scheduling_planner>(imaging_path_blur_plan),
+            .record = std::make_shared<const imaging_path_blur_work>(imaging_path_blur_work{
+                .blur =
+                    {.travel = {turning ? 0.0F : 75.0F, 0.0F},
+                        .center = {0.5F, 0.5F},
+                        .zoom = 0.0F,
+                        .spin = 0.0F,
+                        .order = 1.0F,
+                        .roundness = 1.0F,
+                        .shutter = {.seconds = turning ? 1.0F : 0.0F, .opening = 0.1F, .closing = 0.1F, .phase = -0.5F, .readout = {0.0F, 0.0F}},
+                        .reach = std::numeric_limits<float>::infinity(),
+                        .softness = 16.0F,
+                        .dispersion = dispersion,
+                        .steadiness = 0.0F,
+                        .edge = imaging_blur_edge_clamp},
+                .motion = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = 1.0F, .moment = 0.0F, .confident = 0U, .fit = picture_fit_stretched},
+                .frame = retina
+            }),
+            .picture = imaging_blur_role_picture,
+            .given = std::move(given),
+            .holds = unchanged
+        };
+    };
+}
+
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+auto register_filters(const std::expected<std::shared_ptr<Bench_context>, std::string>&) -> void {
+    const auto add = [](const std::string& name, std::function<Work(const benchmark::State&)> stated) { sized(register_plan(name, std::move(stated)), layers); };
+    add("imaging/blur/even", softened({24.0F, 24.0F}, 0.42F, false));
+    add("imaging/blur/masked", softened({200.0F, 200.0F}, 0.42F, true));
+    add("imaging/blur/stretched", softened({200.0F, 10.0F}, 0.42F, false));
+    add("imaging/blur/along", softened({200.0F, 0.0F}, 0.42F, false));
+    add("imaging/blur/disc", softened({200.0F, 200.0F}, 16.0F, false));
+    add("imaging/path_blur/straight", smeared(false, 0.0F));
+    add("imaging/path_blur/parted", smeared(false, 1.0F));
+    add("imaging/path_blur/turning", smeared(true, 0.0F));
+}
+
+}
