@@ -1,7 +1,7 @@
-"""Read image data and multilayer channels into shader inputs."""
+"""Read image data into shader inputs."""
 
 from collections.abc import Mapping
-from itertools import batched, chain
+from itertools import chain
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final
@@ -19,8 +19,6 @@ from rasm.image_data.settings import ImageSettings
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.settings import images
 from rasm.nodes.settings.images import FileImage
-from rasm.rasters.files.multilayer import Layer, Multilayer
-from rasm.records.faults import Outcome
 from rasm.records.hashes import content_hash
 from rasm.textures.materials.listing import Plane
 
@@ -70,22 +68,6 @@ def image_fields(
     return image, literal.get(0, image["Red"]), literal.get(1, image["Green"]), literal.get(2, image["Blue"]), literal.get(3, image["Alpha"])
 
 
-def exr_fields(file: Multilayer, bindings: Mapping[str, tuple[Layer, str]], /, *, coordinates: Input | None = None) -> Outcome[dict[str, Input[float]]]:
-    """Samples independent named float channels in one EXR display window, uniform channels as literals."""
-    keys = {key: (layer.part, layer.qualified(channel)) for key, (layer, channel) in bindings.items()}
-    packs = tuple(batched(dict.fromkeys(keys.values()), 4))
-
-    def sampled(planes: tuple[Plane, ...], /) -> dict[str, Input[float]]:
-        fields = {
-            channel: term
-            for pack, plane in zip(packs, planes, strict=True)
-            for channel, term in zip(pack, image_fields(ImagePlane(f"{file.path.stem} {', '.join(name for _, name in pack)}", (plane,)), coordinates=coordinates)[1:])
-        }
-        return {key: fields[channel] for key, channel in keys.items()}
-
-    return file.planes(packs, window=file.display).map(sampled)
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["exr_fields"]
+__all__ = ()

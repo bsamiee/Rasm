@@ -91,7 +91,7 @@ class Textured(msgspec.Struct, frozen=True, kw_only=True):
             **{term: value / strongest[term] if term in strongest else value for term, value in read.items()},
         }
         raised = None if relief is None or self.displacement_scale is None else math("SUBTRACT", relief, self.midlevel) * (self.displacement_scale * meters_per_unit)
-        return SurfaceFields(**stated, uv_map=self.uv_map, height=raised, mesh_height=raised)
+        return msgspec.structs.replace(SurfaceFields(uv_map=self.uv_map, height=raised, mesh_height=raised), **stated)
 
     def outputs(self, *, sources: Mapping[TextureFile, ImageSource] = MappingProxyType({})) -> dict[str, Input]:
         """Builds the `surface` and what gives the mesh its `displacement`, as `install_surface` takes them, `sources` showing an image in place of a file."""

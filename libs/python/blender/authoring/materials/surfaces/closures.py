@@ -14,7 +14,7 @@ from numpy.typing import NDArray
 
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import Value
-from rasm.materials.surfaces.inputs import arithmetic, lanes, ports, product, unit_factor, value_or
+from rasm.materials.surfaces.inputs import arithmetic, lanes, ports, product, unit_factor
 from rasm.materials.surfaces.normals import geometry_normal, tangent_normal
 from rasm.nodes.expressions.values import broadcast, combine_color, Expr, Input, vector_math, vector_rotate
 from rasm.nodes.interfaces.sockets import NodeInput
@@ -296,9 +296,8 @@ def conductor_colors(ior: Input, extinction: Input, /) -> tuple[Input, Input]:
     if isinstance(ior, tuple) and isinstance(extinction, tuple):
         red, edge = (numpy.clip(color, 0.0, 1.0).tolist() for color in projected(numpy.array(ior[:3], numpy.float64), numpy.array(extinction[:3], numpy.float64)))
         return (*red, 1.0), (*edge, 1.0)
-    wired = projected(*(vector_math("MAXIMUM", index, 0.0) for index in (ior, extinction)))
-    facing, edge = (combine_color(*map(unit_factor, lanes(color))) for color in wired)
-    return facing, edge
+    facing, tint = projected(vector_math("MAXIMUM", ior, 0.0), vector_math("MAXIMUM", extinction, 0.0))
+    return combine_color(*(unit_factor(lane) for lane in lanes(facing))), combine_color(*(unit_factor(lane) for lane in lanes(tint)))
 
 
 @cache
@@ -347,16 +346,19 @@ def closure_lanes(closure: Expr, uv_map: str, /) -> dict[str, tuple[Input[float]
     @cache
     def apart(term: Input, count: int, /) -> tuple[Input[float], ...]:
         match term:
-            case Expr(socket_type=bpy.types.NodeSocketColor | bpy.types.NodeSocketVector):
+            case Expr(socket_type=bpy.types.NodeSocketColor | bpy.types.NodeSocketVector) | tuple():
                 return lanes(term)[:count]
-            case tuple():
-                return tuple(map(float, term[:count]))
+            case Expr() | int() | float():
+                return (term,) * count
             case _:
-                return (term if isinstance(term, Expr) else float(term),) * count
+                raise TypeError(term)
+
+    def number(name: str, usual: float = 0.0, /) -> Input[float]:
+        return usual if terms.get(name) is None else apart(terms[name], 1)[0]
 
     def stretched(lobe: str, tangent: Input, turns: Input[float], /) -> tuple[Input[float], ...]:
         """Turns the stretch of a highlight into a vector at twice its angle from U. Without a tangent it runs around the object's own Z."""
-        amount = value_or(terms.get(f"{lobe}_roughness_anisotropy"), 0.0)
+        amount = number(f"{lobe}_roughness_anisotropy")
         if amount == 0.0:
             return 0.0, 0.0
         axis = Expr.of(bpy.types.ShaderNodeTangent, socket_type=bpy.types.NodeSocketVector, members={"direction_type": "RADIAL", "axis": "Z"}) if tangent is None else tangent
@@ -367,14 +369,14 @@ def closure_lanes(closure: Expr, uv_map: str, /) -> dict[str, tuple[Input[float]
     stated = {name: apart(terms[name], len(usual)) for name, usual in TERMS.items() if terms.get(name) is not None}
     if not stated.keys() - LIGHT:
         return stated
-    radius, spread = terms.get("subsurface_radius"), terms.get("subsurface_radius_scale")
+    spread = terms.get("subsurface_radius_scale")
     return {
         **stated,
         **{name: tuple(vector_math("DOT_PRODUCT", normal, axis) for axis in (u, v, outward)) for name in ("geometry_normal", "geometry_coat_normal") if (normal := terms.get(name)) is not None},
-        "stretch": stretched("specular", terms.get("geometry_tangent"), value_or(terms.get("tangent_turns"), 0.0)),
+        "stretch": stretched("specular", terms.get("geometry_tangent"), number("tangent_turns")),
         "coat_stretch": stretched("coat", terms.get("geometry_coat_tangent"), 0.0),
-        **({"subsurface_reach": tuple(product(lane, radius) for lane in apart(spread, 3))} if radius is not None and spread is not None else {}),
-        "dispersion": (arithmetic("DIVIDE", terms.get("transmission_dispersion_scale", 0.0), terms.get("transmission_dispersion_abbe_number", 20.0)),),
+        **({} if spread is None else {"subsurface_reach": tuple(product(lane, number("subsurface_radius", 1.0)) for lane in apart(spread, 3))}),
+        "dispersion": (arithmetic("DIVIDE", number("transmission_dispersion_scale"), number("transmission_dispersion_abbe_number", 20.0)),),
     }
 
 

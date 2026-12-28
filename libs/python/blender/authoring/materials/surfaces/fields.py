@@ -286,7 +286,7 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         mesh = value_or(mesh_height, _layered(_mixed, factors, tuple(value_or(field.mesh_height, field.outermost) for field in fields)))
         shaders, signals = zip(*(_shaded(field, kind, units, mesh, filter_width) for field in fields), strict=True)
         placed = {"surface": _layered(mix_shader, factors, shaders), "displacement": None if mesh == 0.0 else displacement(mesh, scale=units, space="WORLD"), "mesh_height": mesh}
-        return placed | (signals[0] if len(signals) == 1 else _joined(placed["surface"], factors, signals, next((field.uv_map for field in fields if field.uv_map), ""), meters_per_unit)) | placed
+        return placed | (signals[0] if len(signals) == 1 else _joined(placed["surface"], factors, fields, signals, meters_per_unit)) | placed
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -577,7 +577,7 @@ def _stated(path: Path, /) -> str:
 # --- [LAYERS]
 
 
-def _mixed(factor: Input[float], first: Input, second: Input, /) -> Input:
+def _mixed(factor: Input, first: Input, second: Input, /) -> Input:
     """Blends terms, equal ones, an end of the range and literals needing no node."""
     return simplified(mix(factor, first, second))
 
@@ -587,19 +587,22 @@ def _layered[T](blend: Callable[[Input[float], T, T], T], factors: tuple[Input[f
     return reduce(lambda lower, layer: blend(layer[0], lower, layer[1]), zip(factors[1:], terms[1:], strict=True), terms[0])
 
 
-def _joined(shader: Expr, factors: tuple[Input[float], ...], layers: tuple[dict[str, Input], ...], uv_map: str, meters_per_unit: Input[float], /) -> dict[str, Input]:
+def _joined(
+    shader: Expr, factors: tuple[Input[float], ...], fields: tuple[SurfaceFields, ...], layers: tuple[dict[str, Input], ...], meters_per_unit: Input[float], /
+) -> dict[str, Input]:
     """States layers that share a point as one surface, by the rules that join the closures of a texel in a bake. Anything no closure holds is averaged by area, and a coat over half a point keeps its thickness."""
+    uv_map = next((field.uv_map for field in fields if field.uv_map), "")
 
     @cache
     def settled(term: Expr, /) -> Input:
         """What a term comes to once everything behind it that decides nothing is left out."""
         return simplified(msgspec.structs.replace(term, inputs=tuple((address, settled(held) if isinstance(held, Expr) else held) for address, held in term.inputs)))
 
-    def known(weight: Input, /) -> float:
+    def known(weight: Input[float], /) -> float:
         held = settled(weight) if isinstance(weight, Expr) else weight
         return float(held) if isinstance(held, int | float) else 1.0
 
-    graph = Mixture[Input, Input](
+    graph = Mixture[Input[float], Input[float]](
         functions=array_api, lanes=lambda value: lanes(value) if _is_color(value) else (value,), constant=cache(lambda held: held[0] if len(held) == 1 else combine_xyz(*held)), mean=known
     )
     mixed = graph.joined(tuple(Part(area, {name: graph.constant(held) for name, held in closure_lanes(closure, uv_map).items()}) for closure, area in closures(shader).items()))
@@ -634,10 +637,12 @@ def _joined(shader: Expr, factors: tuple[Input[float], ...], layers: tuple[dict[
         "subsurface_radius_scale": arithmetic("DIVIDE", reach, farthest),
     }
     shown = reduce(lambda held, factor: (*(product(share, arithmetic("SUBTRACT", 1.0, factor)) for share in held), factor), factors[1:], factors[:1])
-    coats = tuple(product(share, layer.get("coat_weight", 0.0)) for share, layer in zip(shown, layers, strict=True))
+    coats = tuple(product(share, value_or(field.coat_weight, 0.0)) for share, field in zip(shown, fields, strict=True))
+    if any(field.coat_thickness is not None for field in fields):
+        surface["coat_thickness"] = graph.averaged(coats, tuple(value_or(field.coat_thickness, 0.0) for field in fields), 0.0)
     beyond = dict.fromkeys(name for layer in layers for name in layer if name not in surface and name not in {"conductor_ior", "conductor_extinction", "conductor_share"})
     rest = {name: tuple(layer.get(name, float(name == COVERAGE)) for layer in layers) for name in beyond}
-    averages = {name: graph.averaged(coats, terms, 0.0) if name == "coat_thickness" else _layered(_mixed, factors, terms) for name, terms in rest.items()}
+    averages = {name: _layered(_mixed, factors, terms) for name, terms in rest.items()}
     return {name: settled(term) if isinstance(term, Expr) else term for name, term in (surface | averages).items()}
 
 

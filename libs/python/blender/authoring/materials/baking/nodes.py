@@ -327,10 +327,14 @@ def _lit(scope: ExitStack, uv_map: str, flat: bpy.types.ShaderNodeTree, /) -> Ou
         color = inlet(light, "Color")
         unwrap(write(color, {"default_value": (0.0, 0.0, 0.0, 1.0)}))
         unwrap(new_link(flat, outlet(light), inlet(leaving, 0)))
-        fields = unwrap(field_tree(scope, shown, tuple(socket for socket, _ in wires.values())).bind(partial(new_group_node, flat))) if shown else None
-        for name, (_, wire) in wires.items() if fields is not None else ():
-            unwrap(new_link(flat, wire, inlet(fields, name)))
-        passes = () if fields is None else tuple(outlet(fields, index) for index in range(len(shown)))
+
+        def fed() -> tuple[bpy.types.NodeSocket, ...]:
+            fields = unwrap(field_tree(scope, shown, tuple(socket for socket, _ in wires.values())).bind(partial(new_group_node, flat)))
+            for name, (_, wire) in wires.items():
+                unwrap(new_link(flat, wire, inlet(fields, name)))
+            return tuple(outlet(fields, index) for index in range(len(shown)))
+
+        passes = fed() if shown else ()
 
         def worn(material: bpy.types.Material, /) -> Outcome[_Worn]:
             tree = unwrap(tree_of(material))
