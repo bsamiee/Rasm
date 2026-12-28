@@ -30,19 +30,16 @@ public sealed record GradientFill(
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from sized in Fault.Unless(Width > 0f && Height > 0f, ImagingReason.Range, (Width, Height))
-           from colors in FieldAnswer.Of(Kind is GradientKind.Angular ? Colors.Reversed() : Colors)
-           let field = Kind switch {
-               GradientKind.Linear => Placement.Way(context.Canvas, Vector2.UnitX * -(float)Width, Vector2.UnitX * Width),
-               GradientKind.Radial when Width == Height => Placement.Way(context.Canvas, Vector2.Zero, Vector2.UnitX * Width, field_ramp_shape.radial),
-               GradientKind.Radial => Across(context).Combined(field_operation.length, Up(context), field_lane.y, field_lane.y),
-               GradientKind.Angular => Placement.Way(context.Canvas, Vector2.Zero, -Vector2.UnitX, field_ramp_shape.conic),
-               GradientKind.Box => Across(context).Combined(field_operation.apart, 0f, field_lane.y).Combined(field_operation.greatest, Up(context).Combined(field_operation.apart, 0f, field_lane.y)),
-           }
-           select Some<EffectResult>(new EffectResult.Layer(context.Painted(field.Through(colors, field_lane.y))));
-
-    private Field Across(EffectContext context) => Placement.Way(context.Canvas, Vector2.Zero, Vector2.UnitX * Width);
-
-    private Field Up(EffectContext context) => Placement.Way(context.Canvas, Vector2.Zero, Vector2.UnitY * Height);
+           let across = Placement.Way(context.Canvas, Vector2.Zero, Vector2.UnitX * Width).Y
+           let up = Placement.Way(context.Canvas, Vector2.Zero, Vector2.UnitY * Height).Y
+           from colors in (Kind switch {
+               GradientKind.Linear => Placement.Way(context.Canvas, Vector2.UnitX * -(float)Width, Vector2.UnitX * Width).Y,
+               GradientKind.Radial when Width == Height => Placement.Radius(context.Canvas, Vector2.Zero, Vector2.UnitX * Width).Y,
+               GradientKind.Radial => Field.Hypot(across, up),
+               GradientKind.Angular => Placement.Turn(context.Canvas, Vector2.Zero, -Vector2.UnitX),
+               GradientKind.Box => Field.Max(Field.Abs(across), Field.Abs(up)),
+           }).Through(Kind is GradientKind.Angular ? Colors.Reversed() : Colors)
+           select Some<EffectResult>(new EffectResult.Layer(context.Painted(colors)));
 }
 
 public sealed record CornerGradient(Unicolour TopLeft, Unicolour TopRight, Unicolour BottomRight, Unicolour BottomLeft) : IEffect<CornerGradient> {
@@ -56,11 +53,9 @@ public sealed record CornerGradient(Unicolour TopLeft, Unicolour TopRight, Unico
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         Field across = Field.Of(new field_ramp { basis = field_basis.frame, end = Vector3.UnitX });
         Field down = Field.Of(new field_ramp { basis = field_basis.frame, end = Vector3.UnitY });
-        return Some<EffectResult>(new EffectResult.Layer(context.Painted(
-            across.Through(Between(TopLeft, TopRight)).Combined(field_operation.over, across.Through(Between(BottomLeft, BottomRight)), within: down.Through(FieldAnswer.Curved(Eased))))));
+        return Some<EffectResult>(new EffectResult.Layer(context.Painted(Field.Lerp(Between(TopLeft, TopRight), Between(BottomLeft, BottomRight), down.Through(Eased)))));
 
-        FieldAnswer Between(Unicolour from, Unicolour to)
-            => new(FieldAnswer.Curved(Eased).Knots.Map(knot => knot with { value = Vector4.Lerp(FieldAnswer.Light(from), FieldAnswer.Light(to), knot.value.X) }).Strict());
+        Field Between(Unicolour left, Unicolour right) => across.Through(Eased) * (Field.Light(right) - Field.Light(left)) + Field.Light(left);
 
         float Eased(float share) => float.Lerp(share, share * share * share * (10f + share * (6f * share - 15f)), (float)Ease);
     }

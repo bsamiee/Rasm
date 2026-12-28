@@ -24,9 +24,8 @@ public sealed record VaryingNumber(float Value, float Least = 0f, Option<Picture
 
     internal bool Whole => Value is 1f && !IsVarying;
 
-    [Description("What it follows, between the share it keeps where the picture is 0 and the whole of it where the picture is 1. None where it is the same everywhere")]
-    public Option<(Field Field, FieldAnswer Answer)> Followed
-        => Coverage.Filter(_ => IsVarying).Map(picture => (Field.Of(Some(picture)), FieldAnswer.Straight((0f, Value * Least), (1f, Value))));
+    [Description("It at each place, between the share it keeps where the picture is 0 and the whole of it where the picture is 1. None where it is the same everywhere")]
+    public Option<Field> Followed => Coverage.Filter(_ => IsVarying).Map(picture => Field.Of(Some(picture)).X.Through((0f, Value * Least), (1f, Value)));
 
     [Description("Share of that magnitude at each place, from 0 to 1. None where it is the same everywhere")]
     internal Option<Picture> Shares
@@ -45,14 +44,9 @@ public closed record ProceduralField {
         public float Persistence { get; init; } = 1.9f;
     }
 
+    [Description("Matter a noise forms, with its colors worked out and the place of a sun behind it in its own lengths")]
     public sealed record DensityLayer(
-        NoiseSource Source, NoiseSource Bend, float Warp, double Time, Matrix3x2 Frame, HashSeed Seed, RampTable Colors, Option<RampTable> Glow, ColorEncoding Encoding,
-        Option<VortexField> Vortex, Option<FieldEnvelope> Envelope, Option<float> Extinction, float Contrast, Vector2 Lighting, float Shadow,
-        float Lit, float Risen, float Level, float Bank) : ProceduralField {
-        [Description("Lengths the matter is carried to the right for each it stands higher")] public float Lean { get; init; }
-        [Description("Place of a sun behind it and the distance of the eye before it, in lengths of the matter, with the light added around that sun and how closely it gathers there")]
-        public Option<(Vector3 Sun, float Light, float Gathering)> Backlight { get; init; }
-    }
+        NoiseTexture Settings, double Time, Matrix3x2 Frame, HashSeed Seed, RampTable Colors, Option<RampTable> Glow, ColorEncoding Encoding, Option<Vector2> Sun) : ProceduralField;
 
     // --- [GUIDES]
 

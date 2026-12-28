@@ -277,9 +277,22 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     internal Picture Drawn(Field numbers, double seconds = 0d, Option<PixelExtent> extent = default)
         => new Picture.Pattern(extent.IfNone(Extent), numbers) { Whole = Some(Whole), Seconds = seconds, Stated = new PixelContent.Values() };
 
-    [Description("Colors of a field over this picture")]
-    internal Picture Painted(Field colors, double seconds = 0d)
-        => new Picture.Pattern(Extent, colors) { Whole = Some(Whole), Seconds = seconds }.Converted(ColorEncoding.LinearSrgb, Encoding);
+    [Description("Colors of a field over this picture, softened over a width in pixels. The softer they are, the smaller they are drawn before they are laid back")]
+    internal Picture Painted(Field colors, double seconds = 0d, double softness = 0d) {
+        const int Longest = (int)ShadingTypes.grid_longest_side;
+        (PixelExtent canvas, UnitRect part) = Whole;
+        return new Picture.Pattern(Extent, softness > 1d ? Softened() : colors) { Whole = Some((canvas, part)), Seconds = seconds }.Converted(ColorEncoding.LinearSrgb, Encoding);
+
+        Field Softened() {
+            double step = double.Max(1d, softness / 16d);
+            Vector2 whole = canvas.Point(Vector2.One);
+            Vector2 margin = new Vector2((float)(1.3d * softness + 2d)) / whole;
+            UnitRect around = new(UnitPoint.Clamped(part.Low.Vector - margin), UnitPoint.Clamped(part.High.Vector + margin));
+            Vector2 size = Vector2.Clamp((around.High.Vector - around.Low.Vector) * whole / (float)step, Vector2.One, new Vector2(Longest));
+            Picture drawn = new Picture.Pattern(PixelExtent.Validated((int)float.Ceiling(size.X), (int)float.Ceiling(size.Y)).ThrowIfFail(), colors) { Whole = Some((canvas, around)), Seconds = seconds };
+            return Patterns.Field.Of(new Picture.Filtered(drawn, new ImageFilter.Gaussian(double.Sqrt((softness * softness - step * step) / 12d) / step, WrapMode.Clamp)), Sampling.Cubic, area: around);
+        }
+    }
 
     [Description("A step done on this picture made so many times smaller each way, under the fine detail the picture had. The step is handed what makes any picture as small")]
     internal Fin<Picture> Smaller(Picture input, int times, Func<Func<Picture, Picture>, Picture> step)

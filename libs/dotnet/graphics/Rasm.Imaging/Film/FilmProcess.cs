@@ -9,7 +9,6 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 
 namespace Rasm.Imaging.Film;
 
@@ -53,7 +52,7 @@ public sealed record FilmDodge([property: Description("Where the light changes")
     [Description("Stops of red, green and blue printer light at each place, then of contrast")]
     internal Fin<Field> Stops(Picture input, EffectContext context) {
         Field whole = new Vector4(new Vector3(Light) + Filter, Contrast);
-        return Where.Plane(input, context).Map(place => place.Map(plane => Field.Of(Some(plane))[field_lane.x] * whole).IfNone(whole));
+        return Where.Plane(input, context).Map(place => place.Map(plane => Field.Of(Some(plane)).X * whole).IfNone(whole));
     }
 }
 

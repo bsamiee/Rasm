@@ -205,14 +205,14 @@ public closed record CoverageSource {
     internal Fin<Option<Picture>> Plane(Picture input, EffectContext context)
         => this switch {
             Ramp { Along: var along } => Some(context.Drawn(FieldPlacement.Default
-                .Way(context.Canvas, DistanceField.Point(context.Canvas, along.From), DistanceField.Point(context.Canvas, along.To)).Through(FieldAnswer.Straight((0f, 0f), (1f, 1f)), field_lane.y))),
+                .Way(context.Canvas, DistanceField.Point(context.Canvas, along.From), DistanceField.Point(context.Canvas, along.To)).Y.Through((0f, 0f), (1f, 1f)))),
             Shape { Region: var region, Feather: var feather } =>
                 from field in region.Field(context.Canvas)
                 from inside in new DistanceField.Inverted(field).Drawn(FieldPlacement.Default, context.Canvas)
-                select Some(context.Drawn(inside.Through(FieldAnswer.Straight((0f, 0f), (float.Max(feather, 1f / context.Canvas.ShortSide), 1f))))),
+                select Some(context.Drawn(inside.Through((0f, 0f), (float.Max(feather, 1f / context.Canvas.ShortSide), 1f)))),
             Clouds clouds =>
                 PixelExtent.Validated((context.Extent.Width + 3) / 4, (context.Extent.Height + 3) / 4).Map(extent => Some(context.Drawn(
-                    clouds.Noise.Share(context.Seeded(clouds.Seed), FieldPlacement.Default.Laid(context.Canvas)), clouds.Clock.At(context).Held.TotalSeconds, extent))),
+                    clouds.Noise.Share(context.Seeded(clouds.Seed), FieldPlacement.Default, context.Canvas), clouds.Clock.At(context).Held.TotalSeconds, extent))),
             Scattered { Elements: var elements, Softness: var softness, Clock: var clock } =>
                 from placed in context.Scattered(input, elements, clock.At(context).Held)
                 from white in RampTable.From([Vector4.One])

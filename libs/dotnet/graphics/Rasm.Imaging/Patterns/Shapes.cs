@@ -21,17 +21,23 @@ public sealed record FieldPlacement(UnitPoint Center, Angle Rotation) {
     public Matrix3x2 Frame(PixelExtent extent) => DistanceField.Frame(extent, extent.Point(Center.Vector), Rotation);
 
     [Description("The same place for a field, right and down from the middle of the whole picture in shares of its short side")]
-    public field_placement Laid(PixelExtent extent)
+    internal field_placement Laid(PixelExtent extent)
         => new() {
             basis = field_basis.side, origin = new Vector3(DistanceField.Point(extent, Center) * new Vector2(1f, -1f), 0f), turn = new Vector3(-(float)Rotation.Radians, 0f, 0f),
         };
 
-    [Description("Way between two places of it, in short sides right and up, running on past both")]
-    public Field Way(PixelExtent extent, Vector2 from, Vector2 to, field_ramp_shape shape = field_ramp_shape.linear) {
+    [Description("Way between two places of it, in short sides right and up, running on past both. X is its length and Y its share")]
+    public Field Way(PixelExtent extent, Vector2 start, Vector2 end) => Ramp(field_ramp_shape.linear, extent, start, end);
+
+    [Description("Distance from one place of it to any side. X is its length and Y its share of the way to another place")]
+    public Field Radius(PixelExtent extent, Vector2 start, Vector2 end) => Ramp(field_ramp_shape.radial, extent, start, end);
+
+    [Description("Turn about a place of it, from 0 on the way to another round to 1")]
+    public Field Turn(PixelExtent extent, Vector2 start, Vector2 end) => Ramp(field_ramp_shape.conic, extent, start, end);
+
+    private Field Ramp(field_ramp_shape shape, PixelExtent extent, Vector2 start, Vector2 end) {
         Matrix3x2 laid = Matrix3x2.CreateRotation((float)Rotation.Radians) * Matrix3x2.CreateTranslation(DistanceField.Point(extent, Center)) * Matrix3x2.CreateScale(1f, -1f);
-        return Field.Of(new field_ramp {
-            shape = shape, basis = field_basis.side, start = new Vector3(Vector2.Transform(from, laid), 0f), end = new Vector3(Vector2.Transform(to, laid), 0f),
-        });
+        return Field.Of(new field_ramp { shape = shape, basis = field_basis.side, start = new Vector3(Vector2.Transform(start, laid), 0f), end = new Vector3(Vector2.Transform(end, laid), 0f) });
     }
 
     public Matrix3x2 Shares(PixelExtent extent)
@@ -85,15 +91,15 @@ public closed record DistanceField {
 
     // --- [FIELDS]
 
-    [Description("This shape at a place of a whole picture: its distance in short sides, below 0 inside, what its figures carry, its width and the share of a pixel it covers")]
-    public Fin<RecordField<field_shape>> Drawn(FieldPlacement placement, PixelExtent extent)
+    [Description("This shape at a place of a whole picture. X is its distance in short sides, below 0 inside, Y what its figures carry, Z its width and W the share of a pixel it covers")]
+    public Fin<Field> Drawn(FieldPlacement placement, PixelExtent extent)
         => from program in DistanceProgram.Of(this, Matrix3x2.CreateScale(1f, -1f))
            let drawn = Field.Of(new field_shape {
                place = placement.Laid(extent), depth = (uint)program.Depth,
                picture = new field_picture_slot { form = program.Distances.Map(static held => held.Form).IfNone(field_picture_form.single) },
            })
                .Listing(static (ref field_shape held) => ref held.figures, [.. program.Steps.Map(static step => new field_figure { shape = step })])
-           select program.Distances.Fold(drawn, static (shape, distances) => shape.Showing(static (ref field_shape held) => ref held.picture, Some(distances.Picture)));
+           select (Field)program.Distances.Fold(drawn, static (shape, distances) => shape.Showing(static (ref field_shape held) => ref held.picture, Some(distances.Picture)));
 
     // --- [FRAMES]
 
@@ -202,21 +208,21 @@ public sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
     [Description("A shape in the middle of a picture in this style, filled, outlined, feathered and torn")]
     public Fin<Field> Painted(DistanceField shape, PixelExtent extent, HashSeed seed)
         => from drawn in shape.Drawn(FieldPlacement.Default, extent)
-           let fill = Fill.Map(FieldAnswer.Light).IfNone(Vector4.Zero)
-           let distance = Inverted ? 0f - drawn : drawn
-           let torn = Roughness.Share is 0f ? distance : distance + (EdgeNoise.Share(seed, FieldPlacement.Default.Laid(extent)) - 0.5f) * (2f * Roughness.Share)
+           let fill = Fill.Map(Field.Light).IfNone(Vector4.Zero)
+           let distance = Inverted ? drawn * -1f : drawn
+           let torn = Roughness.Share is 0f ? distance : distance + (EdgeNoise.Share(seed, FieldPlacement.Default, extent) - 0.5f) * (2f * Roughness.Share)
            select Roughness.Share is 0f && Feather.Share is 0f && OutlineWidth.Share is 0f
-               ? (Inverted ? 1f - drawn[field_lane.w] : drawn[field_lane.w]) * fill
-               : torn.Through(Edge(fill, FieldAnswer.Light(Outline)));
+               ? (Inverted ? 1f - drawn.W : drawn.W) * fill
+               : torn.Through(Edge(fill, Field.Light(Outline)));
 
     [Description("Colors by the distance from the shape: its fill inside, the outline over that between its two sides, and nothing past both")]
-    private FieldAnswer Edge(Vector4 fill, Vector4 ink) {
+    private Response<Vector4> Edge(Vector4 fill, Vector4 ink) {
         const int Steps = 8;
         float band = float.Max(Feather.Share, 0x1p - 16f);
         (float near, float far) = (OutlineOffset.Share, OutlineOffset.Share + OutlineWidth.Share);
         Seq<float> bends = toSeq(new[] { 0f, near, far }.SelectMany(edge => new[] { edge - band / 2f, edge + band / 2f }).Order()).Strict();
         return new((bends.Zip(bends.Tail).Bind(static span => toSeq(Range(0, Steps)).Map(step => float.Lerp(span.First, span.Second, (float)step / Steps))) + Seq(bends[^1]))
-            .Map(at => new field_knot { at = at, value = Color(at) }).Strict());
+            .Map(at => new Knot<Vector4>(at, Color(at))).Strict()) { Blend = ResponseBlend.Linear };
 
         Vector4 Color(float at) {
             float line = Covered(at - far) - Covered(at - near);

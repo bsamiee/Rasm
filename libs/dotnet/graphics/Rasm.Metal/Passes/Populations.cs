@@ -31,9 +31,9 @@ public static class Populations {
            from fits in DrawnEffect.Fits(nameof(Planners.effect_population_layer_fits),
                bind => Record(layer with { Crowding = Crowded(layer.Points, layer.Crowding) }, program, bind), layer.Window.Map(static held => held.Extent).IfNone(extent))
            let elements = Followed(
-               new FieldGraph { Time = (float)layer.Points.Elements.Time }, layer.Points.Elements, FieldControl.Place(static (ref metal_population_parameters held) => ref held.elements))
+               new FieldGraph { Time = (float)layer.Points.Elements.Time }, layer.Points.Elements, FieldRecord.Offset(static (ref metal_population_parameters held) => ref held.elements))
            let followed = layer.Points.Clusters.Fold(elements, static (graph, clusters) =>
-               Followed(graph, clusters.Places, FieldControl.Place(static (ref metal_population_parameters held) => ref held.clusters)))
+               Followed(graph, clusters.Places, FieldRecord.Offset(static (ref metal_population_parameters held) => ref held.clusters)))
            from drawn in DrawnEffect.Of(ShaderFunction.EffectPopulationLayer, ShaderFunction.EffectPopulationLayerVaried, bind => Record(layer, program, plane => bind(plane)), followed,
                DrawnEffect.Inks([.. layer.Colors.Samples, layer.Ink]), layer.Window.Map(held => (extent, held.Extent, held.Origin)), outline.Map(KernelRecord.Walked).IfNone([]))
            select (Work)new Work.Kernel(drawn, [new Picture.Filtered(KernelRecord.Clear, new ImageFilter.Scale(extent, Resampling.Linear))]);

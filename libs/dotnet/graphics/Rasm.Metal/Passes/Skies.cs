@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.ClangSharp;
+using Rasm.Editing.Values;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
@@ -151,9 +152,9 @@ internal static class Atmospheres {
             },
         ]).ToArray();
         Option<Field> bank = fog.Density.Coverage.Filter(_ => fog.Density.IsVarying)
-            .Map(picture => Field.Of(Some(picture), basis: field_basis.frame, scale: extinction * (1f - fog.Density.Least), offset: extinction * fog.Density.Least));
+            .Map(picture => Field.Of(Some(picture), scale: extinction * (1f - fog.Density.Least), offset: extinction * fog.Density.Least, area: UnitRect.Unit).X);
         Option<Field> thickness = fog.Variation is 0f ? bank
-            : (Field.Of(fog.Source.Field(fog.Width, fog.Seed)) * fog.Variation + 1f).Combined(field_operation.greatest, 0f) * bank.IfNone(() => extinction);
+            : Field.Max(Field.Of(fog.Source.Field(fog.Width, fog.Seed)) * fog.Variation + 1f, 0f) * bank.IfNone(() => extinction);
         return new FieldGraph {
             Time = (float)fog.Time, Controls = thickness.Map(static field => FieldControl.Of(static (ref effect_sky_fog held) => ref held.extinction, field)).ToSeq(),
         }.Lowered(record);
@@ -231,28 +232,23 @@ internal static class Starfields {
         Starfield sky = field.Settings;
         PointScatter stars = field.Stars.Elements;
         FieldGraph places = field.Stars.Clusters.Fold(
-            Populations.Followed(new FieldGraph { Time = (float)stars.Time }, stars, FieldControl.Place(static (ref effect_star_field held) => ref held.stars)),
-            static (graph, clusters) => Populations.Followed(graph, clusters.Places, FieldControl.Place(static (ref effect_star_field held) => ref held.clusters)));
-        Field gas = Laid(sky.Nebula, 3u);
+            Populations.Followed(new FieldGraph { Time = (float)stars.Time }, stars, FieldRecord.Offset(static (ref effect_star_field held) => ref held.stars)),
+            static (graph, clusters) => Populations.Followed(graph, clusters.Places, FieldRecord.Offset(static (ref effect_star_field held) => ref held.clusters)));
+        Field gas = sky.Nebula.Drawn(stars.Seed.Use(3u), sky.Placement, extent);
         return places with {
             Controls = places.Controls
-                + (Gas(sky) is 0f ? [] : Seq(FieldControl.Of(static (ref effect_star_field held) => ref held.gas_color, gas, lane: field_lane.y),
+                + (Gas(sky) is 0f ? [] : Seq(FieldControl.Of(static (ref effect_star_field held) => ref held.gas_color, gas.Y),
                     Clouded(gas, new Vector2(1f - sky.NebulaDensity, 1f), sky.NebulaAlignment, sky.NebulaPower, field.NebulaMask, Gas(sky), static (ref effect_star_field held) => ref held.gas)))
                 + (sky.Dust is 0f ? [] : Seq(Clouded(
-                    Laid(sky.DustNoise.IfNone(sky.Nebula), 4u), sky.DustBand, sky.DustAlignment, 1f, field.DustMask, sky.Dust, static (ref effect_star_field held) => ref held.dust))),
+                    sky.DustNoise.IfNone(sky.Nebula).Drawn(stars.Seed.Use(4u), sky.Placement, extent), sky.DustBand, sky.DustAlignment, 1f, field.DustMask, sky.Dust, static (ref effect_star_field held) => ref held.dust))),
         };
 
-        Field Laid(NoiseSource source, uint use) {
-            field_noise noise = source.Field(1f, stars.Seed.Use(use));
-            return Field.Of(noise with { place = sky.Placement.Laid(extent), drift = noise.drift * new Vector3(s_down, 1f) });
-        }
-
         FieldControl Clouded(Field noise, Vector2 band, float alignment, float power, Option<Picture> mask, float strength, FieldMember<effect_star_field, float> number) {
-            Field level = noise.Combined(field_operation.above, (band.X + band.Y) / 2f, field_lane.y, softness: band.Y - band.X);
+            Field level = Field.Above(noise.Y, (band.X + band.Y) / 2f, band.Y - band.X);
             float least = 1f - alignment * (1f - stars.Density.Least);
             Field gathered = stars.Density.Coverage.Filter(_ => stars.Density.IsVarying && alignment > 0f)
-                .Map(body => level * Field.Of(Some(body), scale: 1f - least, offset: least).Combined(field_operation.power, power)).IfNone(level);
-            return FieldControl.Of(number, mask.Map(plane => gathered * plane).IfNone(gathered), FieldAnswer.Straight((0f, 0f), (1f, strength)));
+                .Map(body => level * Field.Pow(Field.Of(Some(body), scale: 1f - least, offset: least).X, power)).IfNone(level);
+            return FieldControl.Of(number, mask.Map(plane => gathered * plane).IfNone(gathered).Through((0f, 0f), (1f, strength)));
         }
     }
 }

@@ -107,7 +107,7 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
                    _ => DistanceField.Shape.Box(new Vector2(float.PositiveInfinity, extent)),
                }
                from distance in region.Drawn(placement, context.Canvas)
-               let blurred = context.Drawn(distance.Through(FieldAnswer.Curved(share => float.Pow(share, power), feather)))
+               let blurred = context.Drawn(distance.Through(share => float.Pow(share, power), feather))
                select lens.Blurring(radius, share => share.Match(
                    Some: held => blurred.Times(new Picture.Filtered(held, new ImageFilter.Scale(context.Extent, Resampling.Linear))), None: () => blurred));
     }
