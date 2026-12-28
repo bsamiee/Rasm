@@ -6,6 +6,15 @@
 
 constant uint reaction_model [[function_constant(simulation_reaction_constant_model)]];
 
+struct Reaction_ground {
+    half4 links;
+    half4 local;
+
+    auto open() const -> bool { return local.w > 0.5H; }
+};
+
+static_assert(sizeof(Reaction_ground) == 16U);
+
 namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -20,15 +29,6 @@ constexpr constant float start_share = 0.3F;
 static_assert(padded == tile_side + 2U * rings);
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-struct Reaction_ground {
-    half4 links;
-    half4 local;
-
-    auto open() const -> bool { return local.w > 0.5H; }
-};
-
-static_assert(sizeof(Reaction_ground) == 16U);
 
 struct Tile {
     const threadgroup Reaction_ground* ground;
