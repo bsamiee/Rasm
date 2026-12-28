@@ -97,10 +97,10 @@ public static partial class SvgFile {
     private static Option<string> Named(SvgElement? element)
         => Optional(element).Filter(static held => held is not SvgDocument).Bind(static held =>
             toSeq(held.CustomAttributes).Find(static row => row.Key.EndsWith(":label", StringComparison.Ordinal)).Map(static row => row.Value)
-                || Optional(held.ID).Map(static id => Escaped.Replace(id, static match => char.ConvertFromUtf32(int.Parse(match.Groups[1].ValueSpan, NumberStyles.HexNumber, CultureInfo.InvariantCulture))).Replace('_', ' ')))
+                || Optional(held.ID).Map(static id => Escaped.Replace(id, static match => char.ConvertFromUtf32(int.Parse(match.Groups["code"].ValueSpan, NumberStyles.HexNumber, CultureInfo.InvariantCulture))).Replace('_', ' ')))
             .Map(static name => name.Trim()).Filter(static name => name.Length > 0) || Optional(element?.Parent).Bind(Named);
 
-    [GeneratedRegex("_x([0-9A-Fa-f]{2,5})_", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("_x(?<code>[0-9A-Fa-f]{2,5})_", RegexOptions.CultureInvariant)]
     private static partial Regex Escaped { get; }
 
     // --- [LAYERS]
