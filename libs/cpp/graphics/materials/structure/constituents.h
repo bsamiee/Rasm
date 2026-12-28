@@ -60,7 +60,6 @@ typedef struct SUBJECT(color) material_constituent {
     }
 
     auto matching(const shading::Sheet light, const float thickness, const float3 path) const -> material_constituent;
-    auto extinction() const -> float3;
     auto transmitted(const float distance) const -> float4;
     auto filling(const metal_surface_properties host, const float thickness) const -> metal_surface_properties;
     auto surface(const metal_surface_properties host = dielectric_surface()) const -> metal_surface_properties;
@@ -268,11 +267,6 @@ inline auto material_constituent::attenuating(const float3 absorbed, const float
         &material_constituent::absorption,
         &material_constituent::scattering,
         &material_constituent::asymmetry>(*this, float3(0.0F), 0.0F, float3(0.0F), absorbed, scattered, forward);
-}
-
-inline auto material_constituent::extinction() const -> float3 {
-    const material_constituent body = solved();
-    return float3(body.absorption) + float3(body.scattering);
 }
 
 inline auto material_constituent::transmitted(const float distance) const -> float4 {

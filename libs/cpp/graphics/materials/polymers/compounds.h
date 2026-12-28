@@ -56,12 +56,8 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
     const Surface_state plain = held.with<&Surface_state::surface, &Surface_state::conductor, &Surface_state::hardness>(face, Band_spectrum(), body.resistance(held.hardness));
     const auto flaked = [&] {
         const Surface_state laden = flakes.over(plain, held.stock, 1.0F);
-        return laden.with<&Surface_state::surface>(with<&metal_surface_properties::haze,
-            &metal_surface_properties::coat,
-            &metal_surface_properties::coat_ior,
-            &metal_surface_properties::coat_roughness,
-            &metal_surface_properties::coat_anisotropy,
-            &metal_surface_properties::coat_darkening>(laden.surface, metal_surface_properties_dielectric.haze, float4(1.0F), body.index(), body.roughness, float2(0.0F), 1.0F));
+        return laden.with<&Surface_state::surface>(
+            with<&metal_surface_properties::haze>(overlaid(laden.surface, float3(1.0F), body.index(), body.roughness, 0.0F), metal_surface_properties_dielectric.haze));
     };
     return flakes.cover > 0.0F ? flaked() : plain;
 }
