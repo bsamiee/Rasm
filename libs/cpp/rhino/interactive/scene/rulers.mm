@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "formats.hpp"
+#include "graphics/shading/parameter.h"
 #include "model.hpp"
 #include "passes.hpp"
 #include "primitive_builds.hpp"

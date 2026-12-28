@@ -2,6 +2,7 @@
 
 #include "grain.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/parameter.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

@@ -3,6 +3,7 @@
 #include "body.h"
 #include "graphics/effects/effect.h"
 #include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "groups.h"
 

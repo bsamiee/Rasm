@@ -116,6 +116,13 @@ typedef enum parameter_unit : uint32_t {
     parameter_unit_pixel UCUM("{pixel}") MEANING("Pixels of the picture written")
 } parameter_unit;
 
+typedef struct metal_step_header {
+    uint32_t stride;
+    uint32_t reserved[3];
+} metal_step_header;
+
+static_assert(sizeof(metal_step_header) == 16U && alignof(metal_step_header) == 4U);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline uint32_t parameter_scalar_size(const parameter_scalar scalar) {
@@ -127,13 +134,6 @@ static inline uint32_t parameter_scalar_size(const parameter_scalar scalar) {
 #undef PARAMETER_SIZE
     }
 }
-
-typedef struct metal_step_header {
-    uint32_t stride;
-    uint32_t reserved[3];
-} metal_step_header;
-
-static_assert(sizeof(metal_step_header) == 16U && alignof(metal_step_header) == 4U);
 
 #ifdef __METAL_VERSION__
 
