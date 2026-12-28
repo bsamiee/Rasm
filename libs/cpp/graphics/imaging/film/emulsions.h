@@ -161,6 +161,7 @@ MEANING("Deviation in um of the cloud one crystal leaves") static inline float f
 // --- [REACH]
 
 #ifndef __METAL_VERSION__
+#ifdef __cplusplus
 
 static inline float film_wider(const float first, const float second) { return first > second ? first : second; }
 
@@ -186,6 +187,8 @@ static inline Film_reach film_stage_reach(const Film_stage* _Nonnull const stage
     };
     return reach;
 }
+
+#endif
 
 #else
 
