@@ -288,7 +288,7 @@ internal static class ArchMenu {
                 cut ? "Remove this opening and keep other cuts" : "Cut a wall with this arch", None,
                 Run(WallOpening.For(state.Document, current.Owner, restore: cut)), _ => GuideDrawing.Plan(current.Arch)),
             Action(new Key.Named(ArchEditing.Stones.EnglishName), keep ? "Copy stones" : "Make stones",
-                keep ? "Make numbered stone solids and keep the arches that cut the wall" : "Make each stone a solid, numbered from the left foot", split,
+                keep ? "Copy numbered stones and keep the arches that cut the wall. Equal stones share a block." : "Number stones from the left foot. Turn Blocks off for individual solids.", split,
                 Run(keep ? (Macro.Of(ArchEditing.Stones, MacroStep.Of(ArchEditing.DeleteInput, value: false), MacroStep.Enter) with { Scripted = true })
                     .Run(state.Document, fromMenu: true) : Menu(ArchEditing.Stones)),
                 _ => Monoid.combine(state.Targets.Map(static held => s_numbers.GetValue(held.Arch, Numbered)))),
