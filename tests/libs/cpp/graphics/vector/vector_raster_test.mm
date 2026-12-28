@@ -861,6 +861,7 @@ TEST_CASE("A plan asked for a result it cannot make is refused, beside one it ma
     constexpr auto color = 1ULL << vector_picture_role_color;
     CHECK(asked(color) > 0U);
     CHECK(asked(color | 1ULL << vector_picture_role_inks) == 0U);
+    CHECK(asked(color | 1ULL << vector_picture_role_distance) == 0U);
 }
 
 TEST_CASE("Groups nested deeper than a drawing holds are refused", "[vector]") {
@@ -1069,6 +1070,31 @@ TEST_CASE("A hundred thousand filled and stroked shapes draw", "[gpu][vector]") 
         return static_cast<double>(pixels[first][3] + pixels[first + 1U][3] + pixels[first + drawing.viewport.x][3] + pixels[first + drawing.viewport.x + 1U][3]) / 4;
     });
     CHECK_THAT(cells, Catch::Matchers::RangeEquals(std::vector(across * down, 0.5625), test::Tolerance{.absolute = 0.005}));
+}
+
+TEST_CASE("Distance ends at the outline of all nodes together, within their clip and across the edge of a window", "[gpu][vector]") {
+    constexpr std::uint32_t side = 48;
+    constexpr double reach = 24;
+    const auto shift = GENERATE(0U, 2'000U);
+    CAPTURE(shift);
+    Drawing drawing{.viewport = {shift + side, side}, .background = {}};
+    drawing.scene.c2.x = static_cast<float>(shift);
+    const auto ink = drawing.solid(1, 1, 1, 0.5F);
+    drawing.group({.clip = drawing.outline(rectangle(8, 6, 32, 34))}, [&] {
+        drawing.draw(drawing.outline(rectangle(2, 10, 14, 20)), ink);
+        drawing.draw(drawing.outline(rectangle(16, 10, 36, 20)), ink);
+        drawing.draw(drawing.outline(rectangle(12, 14, 8, 8)), ink);
+    });
+    auto view = drawing.view();
+    view.spread = static_cast<float>(reach);
+    const auto distances = drawn(drawing, {view}, vector_picture_role_distance, drawing.viewport) | std::views::transform([](const auto& pixel) static { return static_cast<double>(pixel[0]); });
+    const auto expected = std::views::indices(drawing.viewport.x * side) | std::views::transform([&](std::uint32_t pixel) {
+        const auto row = pixel / drawing.viewport.x;
+        const simd_double2 at{pixel % drawing.viewport.x - double{shift} + 0.5, row + 0.5};
+        const simd_double2 beyond = simd_max(simd_double2{8, 10} - at, at - simd_double2{40, 30});
+        return std::clamp(simd_length(simd_max(beyond, simd_double2{0, 0})) + std::min(simd_reduce_max(beyond), 0.0), -reach, reach);
+    }) | std::ranges::to<std::vector>();
+    CHECK_THAT(distances, Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = 2e-3}));
 }
 
 TEST_CASE("Coverage is the share the nodes cover, whatever their opacity", "[gpu][vector]") {

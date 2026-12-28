@@ -143,7 +143,8 @@ typedef struct vector_view {
     uint32_t node_count MEANING("Nodes to draw, with what is inside them. 0 for all from the first");
     uint32_t regions PARAMETER(parameter_unit_one, 2U, 512U, "Regions a pixel is divided into at most, where several edges cross it") USUAL(2U, 16U);
     float flatness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Pixels an outline may leave its curve by. 0 takes the finest step") USUAL(0x1p-11F, 0x1p-4F);
-    float spread MEANING("Pixels from an edge at which distance ends");
+    float spread PARAMETER(parameter_unit_pixel, 0.0F, 32768.0F, "Pixels from an edge at which distance ends, which finds edges as far beside the view. A distance needs more than 0")
+        USUAL(0.0F, 256.0F);
     float dither PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Amplitude of the noise in a gradient. One step of the format of the result hides its steps");
 } vector_view;
 
@@ -177,7 +178,9 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_picture_role : u
     vector_picture_role_lists,
     vector_picture_role_references,
     vector_picture_role_segments,
+    vector_picture_role_edges,
     vector_picture_role_areas,
+    vector_picture_role_trees,
     vector_picture_role_ramps
 } vector_picture_role;
 
@@ -187,10 +190,10 @@ static_assert(sizeof(vector_view) == 100U && alignof(vector_view) == 4U);
 
 [[gnu::nothrow]] MEANING("Prepares a drawing as one block of bytes and returns its size. previous is the block of the drawing before, and changed then receives the bounds in the drawing of all "
                          "that differs, empty where nothing does") size_t
-    vector_drawing_write(const vector_drawing* drawing, const void* _Nullable previous, packed_float4* _Nullable changed, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+vector_drawing_write(const vector_drawing* drawing, const void* _Nullable previous, packed_float4* _Nullable changed, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING("States the passes that draw the views") size_t
-    vector_picture_plan(const vector_viewing* viewing, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("States the passes that draw the views") size_t vector_picture_plan(
+    const vector_viewing* viewing, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

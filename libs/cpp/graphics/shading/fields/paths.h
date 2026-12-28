@@ -514,6 +514,8 @@ field_tree_write(const field_waypoint* _Nullable waypoints, uint32_t count, floa
 
 [[gnu::nothrow]] MEANING("Bytes of the tree over the outline of a shape") size_t field_outline_tree_size(uint32_t leaf_count);
 
+[[gnu::nothrow]] MEANING("Start of the tree over the outline of a shape, whose nodes and leaves follow it") field_tree field_outline_tree_layout(uint32_t leaf_count, float seam);
+
 [[gnu::nothrow]] MEANING("Writes the tree over the pieces of an outline, in any order with the inside on their left, none of them lying on another of its own shape. Two leaves hold the halves of "
                          "each piece and stay neighbors in the "
                          "tree") void

@@ -8,6 +8,7 @@
 #include "graphics/shading/numerics/bezier.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/sequences.h"
 #include "nearest.h"
 
 namespace {
@@ -104,7 +105,6 @@ struct Piece_runs {
 
 struct Edge_distance {
     Path_tree edges;
-    Traced_outlines traced;
 
     auto area(const float2 pixel) const -> float {
         constexpr float reach = 2.0F;
@@ -136,22 +136,50 @@ struct Edge_distance {
         return metal::saturate(metal::abs(entered));
     }
 
-    auto operator()(const uint2 pixel) const -> float4 {
+    template <typename Inside>
+    auto operator()(const float2 pixel, const float reach, const Inside inside) const -> float4 {
         constexpr float touching = 0.75F;
-        const float reach = traced.request.reach;
-        const float2 origin(traced.request.frame.rows[2]);
-        const float2 center = shading::sample_position(pixel) + origin;
-        const float3 point(center, 0.0F);
+        const float3 point(pixel + 0.5F, 0.0F);
         const field_nearest found = edges.answer(point, edges.nearest(point, Path_search{reach, 0.0F, float3(0.0F)}, Path_place::beyond(reach)));
         const auto beyond = [&] {
-            const bool inside = traced.inside(0U, center, center).x;
-            return float4(inside ? -reach : reach, 0.0F, 0.0F, float(inside));
+            const bool covered = inside(point.xy);
+            return float4(covered ? -reach : reach, 0.0F, 0.0F, float(covered));
         };
         const auto beside = [&] {
             const float distance = found.distance;
-            return float4(distance, float3(found.direction).xy, metal::abs(distance) < touching ? area(float2(pixel) + origin) : float(distance < 0.0F));
+            return float4(distance, float3(found.direction).xy, metal::abs(distance) < touching ? area(pixel) : float(distance < 0.0F));
         };
         return found.source != field_none ? beside() : beyond();
+    }
+};
+
+struct Tree_writer {
+    device field_tree* tree;
+    constant field_tree& layout;
+
+    auto nodes() const -> device field_tree_node* { return reinterpret_cast<device field_tree_node*>(tree + 1); }
+
+    auto leaves() const -> device field_tree_leaf* { return reinterpret_cast<device field_tree_leaf*>(nodes() + layout.node_count); }
+
+    auto size(const uint level) const -> uint { return (level + 1U < layout.level_count ? layout.first_node[level + 1U] : layout.node_count) - layout.first_node[level]; }
+
+    auto child(const uint level, const uint at) const -> metal::float2x3 {
+        const auto leaf = [&] {
+            const device field_tree_leaf& held = leaves()[at];
+            const float3 start(held.start);
+            const float3 control(held.control);
+            const float3 end(held.end);
+            return metal::float2x3(metal::min3(start, control, end), metal::max3(start, control, end));
+        };
+        const auto node = [&] {
+            const device field_tree_node& held = nodes()[layout.first_node[level - 1U] + at];
+            const auto least = [](const float4 lanes) { return metal::min(metal::min(lanes.x, lanes.y), metal::min(lanes.z, lanes.w)); };
+            const auto most = [](const float4 lanes) { return metal::max(metal::max(lanes.x, lanes.y), metal::max(lanes.z, lanes.w)); };
+            return metal::float2x3(
+                float3(least(float4(held.low[0])), least(float4(held.low[1])), least(float4(held.low[2]))), float3(most(float4(held.high[0])), most(float4(held.high[1])), most(float4(held.high[2]))));
+        };
+        const uint count = level > 0U ? size(level - 1U) : layout.leaf_count;
+        return at >= count ? metal::float2x3(float3(INFINITY), float3(-INFINITY)) : level > 0U ? node() : leaf();
     }
 };
 
@@ -183,6 +211,68 @@ struct Channel_distances {
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+// --- [PICTURES]
+
+[[kernel]] void vector_tree_keys(
+    const device vector_arc* const edges [[buffer(0)]], device uint2* const pairs [[buffer(1)]], device vector_arc* const gathered [[buffer(2)]], constant vector_distance_part& part [[buffer(3)]]) {
+    constexpr float cells = 0x1p16F;
+    const uint index = grid_index().x;
+    const uint row = part.first + index;
+    const float2 corner(part.corner);
+    const vector_arc edge = edges[index];
+    const float2 start = float2(edge.start) + corner;
+    const float2 end = float2(edge.end) + corner;
+    const uint2 cell = uint2(metal::clamp(0.5F * (start + end) / part.extent * cells, 0.0F, cells - 1.0F));
+    pairs[row] = uint2(morton_code(cell), row);
+    gathered[row] = {packed_float2(start), packed_float2(float2(edge.control) + corner), packed_float2(end), edge.placed};
+}
+
+[[kernel]] void vector_tree_leaves(
+    const device uint2* const pairs [[buffer(0)]], const device vector_arc* const gathered [[buffer(1)]], device field_tree* const tree [[buffer(2)]], constant field_tree& layout [[buffer(3)]]) {
+    const uint index = grid_index().x;
+    const auto placed = [&] {
+        const vector_arc edge = gathered[pairs[index].y];
+        const auto place = [](const packed_float2 at) { return packed_float3(float3(float2(at), 0.0F)); };
+        Tree_writer{tree, layout}.leaves()[index] = {place(edge.start), 0.0F, place(edge.control), 0.0F, place(edge.end), 0U, packed_float2(0.0F), packed_float2(0.0F, 1.0F), field_none};
+    };
+    index == 0U ? void(*tree = layout) : void();
+    index < layout.leaf_count ? placed() : void();
+}
+
+[[kernel]] void vector_tree_nodes(device field_tree* const tree [[buffer(0)]], constant field_tree& layout [[buffer(1)]], constant uint& level [[buffer(2)]]) {
+    const uint index = grid_index().x;
+    const Tree_writer writer{tree, layout};
+    const auto held = collected<field_tree_children>([&](const uint lane) { return writer.child(level, field_tree_children * index + lane); });
+    const auto side = [&](const uint end, const uint axis) { return packed_float4(held[0U][end][axis], held[1U][end][axis], held[2U][end][axis], held[3U][end][axis]); };
+    writer.nodes()[layout.first_node[level] + index] = {{side(0U, 0U), side(0U, 1U), side(0U, 2U)}, {side(1U, 0U), side(1U, 1U), side(1U, 2U)}, packed_float4(0.0F)};
+}
+
+[[kernel]] void vector_distances(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    const device uchar* const drawing [[buffer(0)]],
+    const device vector_level* const levels [[buffer(1)]],
+    const device vector_placed* const placed [[buffer(2)]],
+    const device vector_strip* const strips [[buffer(3)]],
+    const device vector_tile* const tiles [[buffer(4)]],
+    const device vector_segment* const segments [[buffer(5)]],
+    const device vector_tile_list* const lists [[buffer(6)]],
+    const device vector_reference* const references [[buffer(7)]],
+    const device field_tree* const tree [[buffer(8)]],
+    constant vector_window& window [[buffer(9)]],
+    constant vector_distance_part& part [[buffer(10)]]) {
+    const uint2 drawn = grid_position();
+    const uint2 pixel = uint2(window.first[0], window.first[1]) + drawn;
+    const uint2 at = uint2(window.place[0], window.place[1]) + drawn;
+    const auto inside = [&](const float2) {
+        const uint2 tile = pixel / vector_tile_side;
+        const float2 center = shading::sample_position(pixel);
+        return Tile_region{levels, placed, strips, references, {drawing}, {window, tiles, segments, nullptr}, lists[tile.y * window_grid(window).x + tile.x], tile}.covered(center, center).x;
+    };
+    const auto measured = [&] { output.write(Edge_distance{Path_tree{tree}}(float2(pixel) + float2(part.corner), part.reach, inside), at); };
+    metal::all(at < uint2(output.get_width(), output.get_height())) ? measured() : void();
+}
+
+// --- [OUTLINES]
 
 [[kernel]] void vector_outline_edges(const device field_tree* const traced [[buffer(0)]],
     device field_tree* const edges [[buffer(1)]],
@@ -258,7 +348,9 @@ struct Channel_distances {
     const device uint* const rules [[buffer(2)]],
     constant vector_nearest_request& request [[buffer(3)]]) {
     const uint2 pixel = grid_position();
-    output.write(Edge_distance{Path_tree{edges}, Traced_outlines{Path_tree{traced}, rules, request}}(pixel), pixel);
+    const Traced_outlines outlines{Path_tree{traced}, rules, request};
+    const auto inside = [&](const float2 center) { return outlines.inside(0U, center, center).x; };
+    output.write(Edge_distance{Path_tree{edges}}(float2(pixel) + float2(request.frame.rows[2]), request.reach, inside), pixel);
 }
 
 [[kernel]] void vector_nearest_points(const device field_tree* const traced [[buffer(0)]],

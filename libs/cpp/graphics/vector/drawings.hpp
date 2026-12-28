@@ -155,20 +155,21 @@ struct vector_room {
     uint32_t crowded;
     uint32_t row_shapes;
     uint32_t references;
+    uint32_t segments;
+    uint32_t edges MEANING("Runs of outlines the nodes lie on one side of alone, where a view measures distances");
 };
 
 struct vector_totals {
     vector_room room MEANING("Rows the counting passes had room for");
     vector_room found MEANING("Rows they needed");
     uint32_t listed;
-    uint32_t segments;
     uint32_t most MEANING("Segments of the fullest tile, vector_none where a count passes 32 bits");
     uint32_t dense MEANING("Crowded tiles whose coverage one pass finds");
     uint32_t partitioned MEANING("Crowded tiles whose winding is put together over several passes");
     uint32_t areas MEANING("Words of coverage for each pixel of a tile, over all crowded tiles");
     uint32_t deep MEANING("Tiles that take more steps or held levels than one dispatch has");
     uint32_t steps MEANING("Most steps of one pixel for one region");
-    uint32_t reserved[2];
+    uint32_t reserved[3];
 };
 
 struct vector_window {
@@ -176,7 +177,9 @@ struct vector_window {
     packed_float4 background MEANING("Premultiplied");
     uint32_t origin MEANING("Pixel of the page at the corner of the window, which noise counts from")[2];
     uint32_t extent[2];
-    uint32_t place MEANING("Pixel of the results at that corner")[2];
+    uint32_t first MEANING("Pixel of the window where the view begins. What lies beside the view only ends distances")[2];
+    uint32_t drawn MEANING("Pixels of the view in the window")[2];
+    uint32_t place MEANING("Pixel of the results where the first of them goes")[2];
     uint32_t root MEANING("Level the nodes drawn lie in, vector_none for the page itself");
     uint32_t batch_count;
     uint32_t instance_count;
@@ -187,7 +190,13 @@ struct vector_window {
     float dither;
     shading_color_encoding encoding;
     vector_room room;
-    uint32_t segments;
+};
+
+struct vector_distance_part {
+    packed_float2 corner MEANING("Corner of the window in the pixels of the tree, which holds the edges of a whole view");
+    float extent MEANING("Pixels along the longer side of all the tree covers");
+    float reach;
+    uint32_t first MEANING("First edge of the window among those of the tree");
 };
 
 // --- [PLACED_SHAPES]
@@ -280,7 +289,7 @@ enum vector_result_constant : uint32_t { vector_result_constant_color, vector_re
 
 static_assert(sizeof(vector_item) == 92U && alignof(vector_item) == 4U);
 static_assert(sizeof(vector_level) == 52U && sizeof(vector_batch) == 124U && sizeof(vector_block) == 160U);
-static_assert(sizeof(vector_room) == 36U && sizeof(vector_totals) == 112U && sizeof(vector_window) == 152U);
+static_assert(sizeof(vector_room) == 44U && sizeof(vector_totals) == 128U && sizeof(vector_window) == 172U && sizeof(vector_distance_part) == 20U);
 static_assert(sizeof(vector_tile_range) == 16U && alignof(vector_tile_range) == 8U);
 static_assert(sizeof(vector_placed) == 104U && alignof(vector_placed) == 8U && __builtin_offsetof(vector_placed, tiles) == 72U);
 static_assert(sizeof(vector_strip) == 20U && sizeof(vector_tile) == 16U && sizeof(vector_segment) == 32U && sizeof(vector_crowded_tile) == 12U);
@@ -348,6 +357,10 @@ static inline auto winding_filled(const int winding, const vector_fill_rule rule
 static inline auto area_words(const uint segments) -> uint { return uint(segments > vector_tile_segments) * (segments > vector_dense_window ? vector_area_words : 1U); }
 
 static inline auto window_grid(constant vector_window& window) -> uint2 { return uint2(vector_steps(window.extent[0], vector_tile_side), vector_steps(window.extent[1], vector_tile_side)); }
+
+static inline auto window_drawn(constant vector_window& window, const uint2 pixel) -> bool {
+    return metal::all(pixel - uint2(window.first[0], window.first[1]) < uint2(window.drawn[0], window.drawn[1]));
+}
 
 static inline auto strips_across(const vector_tile_range tiles) -> uint {
     return tiles.extent.x > 0U ? (tiles.first.x + tiles.extent.x - 1U) / vector_strip_tiles - tiles.first.x / vector_strip_tiles + 1U : 0U;

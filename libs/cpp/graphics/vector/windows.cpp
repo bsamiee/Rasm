@@ -7,6 +7,7 @@
 #include <expected>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <numeric>
 #include <ranges>
 #include <span>
@@ -18,6 +19,7 @@
 #include "graphics/scheduling/ordering.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/fields/paths.h"
 #include "graphics/shading/vectors.h"
 #include "paints.h"
 #include "paths.h"
@@ -34,6 +36,7 @@ using graphics::scheduling::plane;
 using graphics::scheduling::Reads;
 using graphics::scheduling::Record;
 using graphics::scheduling::Resource;
+using graphics::scheduling::sorted;
 using graphics::scheduling::summed;
 using graphics::scheduling::within;
 using graphics::vector::Box;
@@ -43,6 +46,8 @@ using graphics::vector::Plane;
 
 constexpr auto usual_scratch = std::uint64_t{64} << 20U;
 constexpr auto instance_limit = std::uint64_t{1} << 28U;
+constexpr auto spread_limit = 0x1p15F;
+constexpr auto edge_seam = 0x1p-7F;
 constexpr auto simd_group = std::uint32_t{vector_strip_tiles};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -132,8 +137,33 @@ struct Window {
     std::vector<vector_batch> batches;
     std::vector<vector_measured_instance> measured;
     std::vector<vector_span> spans;
+    vector_distance_part part;
+    std::uint32_t view;
     std::uint32_t curves;
     std::uint32_t tiles;
+
+    auto reaches() const -> bool { return part.reach > 0.0F; }
+};
+
+struct Window_side {
+    std::uint32_t extent;
+    std::uint32_t first;
+    std::uint32_t drawn;
+    std::uint32_t place;
+    std::int64_t origin;
+
+    static auto cut(std::int64_t corner, std::int64_t margin, std::uint32_t extent, std::uint32_t origin, std::uint32_t place) -> Window_side {
+        const auto whole = std::min(std::int64_t{extent} + margin - corner, std::int64_t{vector_window_side});
+        const auto first = std::clamp(-corner, std::int64_t{0}, whole);
+        const auto end = std::clamp(std::int64_t{extent} - corner, first, whole);
+        return {
+            .extent = static_cast<std::uint32_t>(whole),
+            .first = static_cast<std::uint32_t>(first),
+            .drawn = static_cast<std::uint32_t>(end - first),
+            .place = place + static_cast<std::uint32_t>(std::max(corner, std::int64_t{0})),
+            .origin = std::int64_t{origin} + corner,
+        };
+    }
 };
 
 struct Slice {
@@ -272,17 +302,18 @@ auto root_of(const Block& block, const vector_view& view) -> std::uint32_t {
     return whole ? std::uint32_t{vector_none} : around();
 }
 
-auto windowed(const Block& block, const vector_view& view, std::uint32_t row) -> std::expected<std::vector<Window>, scheduling_refusal> {
+auto windowed(const Block& block, const vector_view& view, std::uint32_t row, bool distances) -> std::expected<std::vector<Window>, scheduling_refusal> {
     const auto& header = block.header();
     const auto firsts = block.rows<std::uint32_t>(header.nodes);
     const auto stated = block.rows<vector_batch>(header.batches);
     const auto items = block.rows<vector_item>(header.items);
     const Projective projection{view.transform};
-    const auto made = [&](std::uint32_t left, std::uint32_t top) -> std::expected<Window, scheduling_refusal> {
-        const std::array extent{std::min(view.extent[0] - left, std::uint32_t{vector_window_side}), std::min(view.extent[1] - top, std::uint32_t{vector_window_side})};
-        const Box pixels{0.0, 0.0, static_cast<double>(extent[0]), static_cast<double>(extent[1])};
-        const std::array origin{view.origin[0] + left, view.origin[1] + top};
-        const auto placed = projection.from(static_cast<double>(origin[0]), static_cast<double>(origin[1]));
+    const auto margin = [&] { return static_cast<std::int64_t>(std::ceil(view.spread)); };
+    const auto made = [&](std::int64_t left, std::int64_t top) -> std::expected<Window, scheduling_refusal> {
+        const auto across = Window_side::cut(left, margin(), view.extent[0], view.origin[0], view.place[0]);
+        const auto down = Window_side::cut(top, margin(), view.extent[1], view.origin[1], view.place[1]);
+        const Box pixels{0.0, 0.0, static_cast<double>(across.extent), static_cast<double>(down.extent)};
+        const auto placed = projection.from(static_cast<double>(across.origin), static_cast<double>(down.origin));
         const auto first = firsts[view.first_node];
         const auto end = firsts[view.node_count == 0U ? firsts.size() - 1U : view.first_node + view.node_count];
         Window window{};
@@ -312,9 +343,11 @@ auto windowed(const Block& block, const vector_view& view, std::uint32_t row) ->
             auto& record = window.record;
             record.matrix = placed.packed();
             record.background = {color.x * color.w, color.y * color.w, color.z * color.w, color.w};
-            std::ranges::copy(origin, std::begin(record.origin));
-            std::ranges::copy(extent, std::begin(record.extent));
-            std::ranges::copy(std::array{view.place[0] + left, view.place[1] + top}, std::begin(record.place));
+            std::ranges::copy(std::array{static_cast<std::uint32_t>(across.origin), static_cast<std::uint32_t>(down.origin)}, std::begin(record.origin));
+            std::ranges::copy(std::array{across.extent, down.extent}, std::begin(record.extent));
+            std::ranges::copy(std::array{across.first, down.first}, std::begin(record.first));
+            std::ranges::copy(std::array{across.drawn, down.drawn}, std::begin(record.drawn));
+            std::ranges::copy(std::array{across.place, down.place}, std::begin(record.place));
             record.root = root_of(block, view);
             record.batch_count = static_cast<std::uint32_t>(window.batches.size());
             record.instance_count = static_cast<std::uint32_t>(instances);
@@ -322,19 +355,27 @@ auto windowed(const Block& block, const vector_view& view, std::uint32_t row) ->
             record.flatness = view.flatness;
             record.dither = view.dither;
             record.encoding = header.encoding;
-            window.tiles = vector_steps(extent[0], vector_tile_side) * vector_steps(extent[1], vector_tile_side);
+            window.part = {
+                .corner = {static_cast<float>(left + margin()), static_cast<float>(top + margin())},
+                .extent = static_cast<float>(std::max(view.extent[0], view.extent[1]) + 2 * margin()),
+                .reach = view.spread,
+                .first = 0U,
+            };
+            window.view = row - 1U;
+            window.tiles = vector_steps(across.extent, vector_tile_side) * vector_steps(down.extent, vector_tile_side);
             measure(window, block, placed);
             record.span_count = static_cast<std::uint32_t>(window.measured.size());
             return std::move(window);
         });
     };
-    const auto steps = [](std::uint32_t extent) static {
-        return std::views::indices(vector_steps(extent, vector_window_side)) | std::views::transform([](std::uint32_t at) static { return at * vector_window_side; });
+    const auto steps = [&](std::uint32_t extent) {
+        const auto count = vector_steps(extent + static_cast<std::uint32_t>(2 * margin()), vector_window_side);
+        return std::views::indices(count) | std::views::transform([before = margin()](std::uint32_t at) { return std::int64_t{at} * vector_window_side - before; });
     };
     std::vector<Window> windows{};
     const auto gather = [&] {
-        return std::ranges::fold_left(steps(view.extent[1]), std::expected<void, scheduling_refusal>{}, [&](auto held, std::uint32_t top) {
-            return std::ranges::fold_left(steps(view.extent[0]), std::move(held), [&](auto before, std::uint32_t left) {
+        return std::ranges::fold_left(steps(view.extent[1]), std::expected<void, scheduling_refusal>{}, [&](auto held, std::int64_t top) {
+            return std::ranges::fold_left(steps(view.extent[0]), std::move(held), [&](auto before, std::int64_t left) {
                 return std::move(before).and_then([&] { return made(left, top); }).transform([&](Window window) { windows.push_back(std::move(window)); });
             });
         });
@@ -342,7 +383,8 @@ auto windowed(const Block& block, const vector_view& view, std::uint32_t row) ->
     const auto nodes = static_cast<double>(firsts.size() - 1U);
     return every(within("views.first_node", view.first_node, 0.0, nodes),
         within("views.node_count", static_cast<double>(view.first_node) + view.node_count, 0.0, nodes),
-        within("views.regions", view.regions, 0.0, vector_sample_rows * vector_sample_columns))
+        within("views.regions", view.regions, 0.0, vector_sample_rows * vector_sample_columns),
+        within("views.spread", view.spread, distances ? std::numeric_limits<float>::min() : 0.0F, spread_limit))
         .and_then(gather)
         .transform([&] { return std::move(windows); })
         .transform_error([row](scheduling_refusal refusal) {
@@ -368,6 +410,8 @@ auto guessed(const Window& window, std::size_t windows) -> vector_room {
         .crowded = 1024U,
         .row_shapes = strips,
         .references = 4U * strips,
+        .segments = arcs,
+        .edges = window.reaches() ? arcs : 0U,
     };
     return window.record.instance_count > 0U ? room : vector_room{};
 }
@@ -407,7 +451,9 @@ public:
           arcs_{vector_picture_role_arcs, sized(windows, sizeof(vector_arc), [](const Window& window) static { return window.record.room.arcs; })},
           crowded_{vector_picture_role_crowded, sized(windows, sizeof(vector_crowded_tile), [](const Window& window) static { return window.record.room.crowded; })},
           lists_{vector_picture_role_lists, sized(windows, sizeof(vector_tile_list) + sizeof(std::uint32_t), &Window::tiles)},
-          references_{vector_picture_role_references, sized(windows, sizeof(vector_reference), [](const Window& window) static { return window.record.room.references; })} {}
+          references_{vector_picture_role_references, sized(windows, sizeof(vector_reference), [](const Window& window) static { return window.record.room.references; })},
+          segments_{vector_picture_role_segments, sized(windows, sizeof(vector_segment), [](const Window& window) static { return window.record.room.segments; })},
+          edges_{vector_picture_role_edges, sized(windows, sizeof(vector_arc), [](const Window& window) static { return window.record.room.edges; })} {}
 
     // --- [COUNTING]
 
@@ -422,6 +468,8 @@ public:
         const auto crowded = kept(crowded_);
         const auto lists = kept(lists_);
         const auto references = kept(references_);
+        const auto segments = kept(segments_);
+        const auto edges = kept(edges_);
         std::ranges::for_each(std::views::indices(windows_.size()), [&](std::size_t at) {
             count(windows_[at],
                 {
@@ -434,13 +482,15 @@ public:
                     .crowded = slice(crowded, crowded_, at),
                     .lists = slice(lists, lists_, at),
                     .references = slice(references, references_, at),
+                    .segments = slice(segments, segments_, at),
+                    .edges = slice(edges, edges_, at),
                 });
         });
     }
 
     // --- [RESULTS]
 
-    auto draw(std::span<const vector_totals> totals, const scheduling_request& request) -> void {
+    auto draw(std::span<const vector_totals> totals, std::span<const std::uint64_t> leaves, const scheduling_request& request) -> void {
         const auto read = [this](const Shared_buffer& held) { return held.empty ? made(held) : plan_.get().required(held.role, held.content()); };
         const auto levels = read(levels_);
         const auto placed = read(placed_);
@@ -450,15 +500,22 @@ public:
         const auto crowded = read(crowded_);
         const auto lists = read(lists_);
         const auto references = read(references_);
-        const Shared_buffer segments{
-            vector_picture_role_segments, totals | std::views::transform([](const vector_totals& held) static { return std::uint64_t{held.segments} * sizeof(vector_segment); })
-        };
+        const auto segments = read(segments_);
+        const auto edges = read(edges_);
         const Shared_buffer areas{
             vector_picture_role_areas, totals | std::views::transform([](const vector_totals& held) static { return std::uint64_t{held.areas} * vector_tile_pixels * sizeof(std::uint32_t); })
         };
-        const bool ready = plan_.get().holds(vector_picture_role_segments);
-        const auto segment_rows = made(segments);
+        const Shared_buffer trees{
+            vector_picture_role_trees,
+            std::views::zip_transform(
+                [](const vector_view& view, std::uint64_t held) static { return view.spread > 0.0F ? std::uint64_t{field_outline_tree_size(static_cast<std::uint32_t>(held))} : 0U; },
+                listed(viewing_.views, viewing_.view_count),
+                leaves)
+        };
+        const bool filled = areas.empty || plan_.get().holds(areas.role);
+        const bool grown = trees.empty || plan_.get().holds(trees.role);
         const auto area_rows = made(areas);
+        const auto tree_rows = made(trees);
         const auto ramps = ramp_rows();
         const auto results = results_of(request);
         const auto kept = [&](std::size_t at) {
@@ -472,12 +529,21 @@ public:
                 .crowded = slice(crowded, crowded_, at),
                 .lists = slice(lists, lists_, at),
                 .references = slice(references, references_, at),
+                .segments = slice(segments, segments_, at),
+                .edges = slice(edges, edges_, at),
             };
         };
-        const auto tables = [&](std::size_t at) { return Table_rows{.segments = slice(segment_rows, segments, at), .areas = slice(area_rows, areas, at), .ramps = ramps}; };
-        std::ranges::for_each(std::views::indices(windows_.size()), [&](std::size_t at) { windows_[at].record.segments = totals[at].segments; });
-        std::ranges::for_each(std::views::indices(ready ? 0UZ : windows_.size()), [&](std::size_t at) { fill(windows_[at], totals[at], kept(at), tables(at)); });
-        std::ranges::for_each(std::views::indices(results.empty() ? 0UZ : windows_.size()), [&](std::size_t at) { composite(windows_[at], totals[at], kept(at), tables(at), results, request); });
+        const auto tables = [&](std::size_t at) { return Table_rows{.areas = slice(area_rows, areas, at), .ramps = ramps}; };
+        const auto shows = [this](std::size_t at) { return windows_[at].record.drawn[0] > 0U && windows_[at].record.drawn[1] > 0U; };
+        const auto seen = std::views::indices(windows_.size()) | std::views::filter(shows) | std::ranges::to<std::vector>();
+        std::ranges::for_each(std::views::indices(filled ? 0UZ : windows_.size()), [&](std::size_t at) { fill(windows_[at], totals[at], kept(at), tables(at)); });
+        std::ranges::for_each(std::views::indices(grown ? 0UZ : leaves.size()),
+            [&](std::size_t view) { grow(static_cast<std::uint32_t>(view), static_cast<std::uint32_t>(leaves[view]), totals, kept, slice(tree_rows, trees, view)); });
+        std::ranges::for_each(std::span{seen}.first(results.empty() ? 0UZ : seen.size()), [&](std::size_t at) { composite(windows_[at], totals[at], kept(at), tables(at), results, request); });
+        std::ranges::for_each(std::views::repeat(std::uint32_t{vector_picture_role_distance}, plan_.get().wants(vector_picture_role_distance) ? 1 : 0), [&](std::uint32_t role) {
+            const auto target = plan_.get().result(role, plane(scheduling_format_any, request.width, request.height));
+            std::ranges::for_each(seen, [&](std::size_t at) { distance(windows_[at], kept(at), slice(tree_rows, trees, windows_[at].view), target); });
+        });
     }
 
 private:
@@ -491,10 +557,11 @@ private:
         Slice crowded;
         Slice lists;
         Slice references;
+        Slice segments;
+        Slice edges;
     };
 
     struct Table_rows {
-        Slice segments;
         Slice areas;
         std::array<Slice, 3> ramps;
     };
@@ -573,12 +640,19 @@ private:
         state(over("vector_tile_rows", traced * room.strips), {rows.strips.updated(), rows.tiles.written(), rows.totals.updated()}, {stated});
         state(over("vector_tile_counts", traced * room.arcs), {rows.placed, rows.arcs, rows.strips, rows.tiles.updated(), rows.totals}, {stated});
         state(over("vector_tile_windings", traced * room.strips), {drawing, rows.placed, rows.strips.updated(), rows.tiles.updated(), rows.crowded.written(), rows.totals.updated()}, {stated});
+        state(over("vector_segments", traced * room.arcs), {rows.placed, rows.arcs, rows.strips, rows.tiles.updated(), rows.segments.written(), rows.totals}, {stated});
 
         // --- [LISTS]
 
         state(in_groups("vector_row_lists", grid[1]), {drawing, rows.placed, row_table.written(), row_shapes.written(), rows.totals.updated()}, {stated});
         state(in_groups("vector_tile_lists", vector_steps(grid[0], vector_strip_tiles), grid[1]),
             {drawing, rows.placed, rows.strips, rows.levels, row_table, row_shapes, rows.lists.written(), deep.written(), rows.references.written(), rows.totals.updated()},
+            {stated});
+
+        // --- [EDGES]
+
+        state(over("vector_edges", window.reaches() ? traced * room.arcs : 0U),
+            {drawing, rows.levels, rows.placed, rows.strips, rows.tiles, rows.arcs, rows.segments, rows.lists, rows.references, rows.edges.written(), rows.totals.updated()},
             {stated});
     }
 
@@ -628,7 +702,6 @@ private:
     auto fill(const Window& window, const vector_totals& totals, const Kept_rows& rows, const Table_rows& tables) -> void {
         const Record stated{window.record};
         const Slice drawing{.resource = drawing_, .offset = 0U};
-        state(over("vector_segments", totals.found.arcs), {rows.placed, rows.arcs, rows.strips, rows.tiles.updated(), tables.segments.written()}, {stated});
         const Slice checkpoints{
             .resource =
                 plan_.get().scratch(buffer(std::max(std::uint64_t{totals.partitioned}, std::uint64_t{1}) * vector_tile_pixels * vector_sample_rows * vector_sample_columns * sizeof(std::int32_t))),
@@ -636,12 +709,36 @@ private:
         };
         const auto areas = [&](std::uint32_t tiles, const vector_dense_request& request) {
             state(over("vector_dense_areas", vector_tile_pixels, tiles),
-                {drawing, rows.placed, rows.tiles, tables.segments, rows.crowded, tables.areas.updated(), checkpoints.updated()},
+                {drawing, rows.placed, rows.tiles, rows.segments, rows.crowded, tables.areas.updated(), checkpoints.updated()},
                 {stated, Record{request}});
         };
         areas(totals.dense, {.chunk = 0U, .tail = 0U});
         std::ranges::for_each(std::views::indices(totals.partitioned > 0U ? vector_steps(totals.most, vector_dense_segments) : 0U),
             [&](std::uint32_t chunk) { areas(totals.partitioned, {.chunk = chunk, .tail = window.record.room.crowded}); });
+    }
+
+    auto grow(std::uint32_t view, std::uint32_t leaves, std::span<const vector_totals> totals, const auto& kept, const Slice& tree) -> void {
+        const auto capacity = std::max(leaves, 1U);
+        const Slice pairs{.resource = plan_.get().scratch(buffer(std::uint64_t{capacity} * 2U * sizeof(std::uint32_t), leaves == 0U)), .offset = 0U};
+        const Slice gathered{.resource = plan_.get().scratch(buffer(std::uint64_t{capacity} * sizeof(vector_arc), leaves == 0U)), .offset = 0U};
+        std::ranges::for_each(std::views::indices(windows_.size()) | std::views::filter([&](std::size_t at) { return windows_[at].view == view; }),
+            [&](std::size_t at) { state(over("vector_tree_keys", totals[at].found.edges), {kept(at).edges, pairs.written(), gathered.written()}, {Record{windows_[at].part}}); });
+        const auto ordered = leaves > 1U ? sorted(plan_, pairs.resource, {.capacity = leaves, .first = 0U, .last = 32U, .descending = 0U}) : pairs.resource;
+        const auto layout = field_outline_tree_layout(leaves, edge_seam);
+        const Record stated{layout};
+        state(over("vector_tree_leaves", capacity), {Slice{.resource = ordered, .offset = 0U}, gathered, tree.written()}, {stated});
+        const auto firsts = std::span{layout.first_node}.first(layout.level_count);
+        std::ranges::for_each(std::views::indices(layout.level_count), [&](std::uint32_t level) {
+            const auto end = level + 1U < layout.level_count ? firsts[level + 1U] : layout.node_count;
+            state(over("vector_tree_nodes", end - firsts[level]), {tree.updated()}, {stated, Record{level}});
+        });
+    }
+
+    auto distance(const Window& window, const Kept_rows& rows, const Slice& tree, Resource target) -> void {
+        const Slice drawing{.resource = drawing_, .offset = 0U};
+        auto arguments = bound(std::array{drawing, rows.levels, rows.placed, rows.strips, rows.tiles, rows.segments, rows.lists, rows.references, tree});
+        arguments.push_back({.kind = scheduling_argument_kind_texture, .slot = 0U, .resource = std::to_underlying(target), .access = scheduling_access_updated});
+        plan_.get().add(over("vector_distances", window.record.drawn[0], window.record.drawn[1]), std::move(arguments), {.records = {Record{window.record}, Record{window.part}}});
     }
 
     auto results_of(const scheduling_request& request) -> std::vector<Result> {
@@ -657,9 +754,7 @@ private:
 
     auto composite(const Window& window, const vector_totals& totals, const Kept_rows& rows, const Table_rows& tables, std::span<const Result> results, const scheduling_request& request) -> void {
         const Slice drawing{.resource = drawing_, .offset = 0U};
-        const std::array read{
-            drawing, rows.levels, rows.placed, rows.strips, rows.tiles, tables.segments, tables.areas, rows.lists, rows.references, tables.ramps[0], tables.ramps[1], tables.ramps[2]
-        };
+        const std::array read{drawing, rows.levels, rows.placed, rows.strips, rows.tiles, rows.segments, tables.areas, rows.lists, rows.references, tables.ramps[0], tables.ramps[1], tables.ramps[2]};
         const Record stated{window.record};
         const Record batches{window.batches};
         const auto constants = std::array{vector_result_constant_color, vector_result_constant_coverage, vector_result_constant_identity} | std::views::transform([&](vector_result_constant index) {
@@ -697,7 +792,7 @@ private:
         const std::array continued{deep, progress.updated(), levels.updated()};
         constexpr std::array continued_slots{14U, 15U, 16U};
         const auto written = [&] {
-            plan_.get().add(pass_of("vector_composite", window.record.extent[0], window.record.extent[1]), textures(bound(read)), {.records = {stated, batches}});
+            plan_.get().add(pass_of("vector_composite", window.record.drawn[0], window.record.drawn[1]), textures(bound(read)), {.records = {stated, batches}});
             each_round([&](const vector_deep_request& asked, std::uint32_t tiles) {
                 auto arguments = bound(read);
                 arguments.append_range(bound(continued, continued_slots));
@@ -742,22 +837,36 @@ private:
     Shared_buffer crowded_;
     Shared_buffer lists_;
     Shared_buffer references_;
+    Shared_buffer segments_;
+    Shared_buffer edges_;
 };
+
+auto edges_before(std::span<Window> windows, std::span<const vector_totals> totals, std::size_t views) -> std::vector<std::uint64_t> {
+    std::vector<std::uint64_t> leaves(views);
+    std::ranges::for_each(std::views::indices(totals.size()), [&](std::size_t at) {
+        auto& held = leaves[windows[at].view];
+        windows[at].part.first = static_cast<std::uint32_t>(std::min(held, std::uint64_t{field_tree_leaf_limit}));
+        held += totals[at].found.edges;
+    });
+    return leaves;
+}
 
 auto makeable(const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr auto bit = [](vector_picture_role role) static { return std::uint64_t{1} << role; };
     constexpr auto results = (bit(vector_picture_role_identity) << 1U) - 1U;
-    constexpr auto made = bit(vector_picture_role_color) | bit(vector_picture_role_coverage) | bit(vector_picture_role_identity);
+    constexpr auto made = bit(vector_picture_role_color) | bit(vector_picture_role_coverage) | bit(vector_picture_role_distance) | bit(vector_picture_role_identity);
     return within("request.wanted", request.wanted & results & ~made, 0U, 0U);
 }
 
 auto planned(const vector_viewing& viewing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const Block block{viewing.drawing};
     const auto views = listed(viewing.views, viewing.view_count);
+    const bool distances = (request.wanted >> vector_picture_role_distance & 1U) != 0U;
     std::vector<Window> windows{};
     const auto gather = [&] {
-        return each_row(views,
-            [&](const vector_view& view, std::uint32_t row) { return windowed(block, view, row).transform([&](std::vector<Window> made) { std::ranges::move(made, std::back_inserter(windows)); }); });
+        return each_row(views, [&](const vector_view& view, std::uint32_t row) {
+            return windowed(block, view, row, distances).transform([&](std::vector<Window> made) { std::ranges::move(made, std::back_inserter(windows)); });
+        });
     };
     return makeable(request).and_then(gather).and_then([&]() -> std::expected<Plan, scheduling_refusal> {
         static_assert(sizeof(vector_totals) % vector_block_alignment == 0U);
@@ -767,15 +876,17 @@ auto planned(const vector_viewing& viewing, const scheduling_request& request) -
         std::ranges::for_each(std::views::indices(windows.size()), [&](std::size_t at) {
             windows[at].record.room = found.empty() ? guessed(windows[at], windows.size()) : counted ? found[at].room : widened(found[at]);
         });
-        return within("views", fullest, 0.0, static_cast<double>(vector_none) - 1.0).transform([&] {
+        const auto leaves = edges_before(windows, found, views.size());
+        const auto measured = each_row(leaves, [](std::uint64_t held, std::uint32_t row) static { return within("views", held, 0U, std::uint32_t{field_tree_leaf_limit}, row); });
+        return every(within("views", fullest, 0.0, static_cast<double>(vector_none) - 1.0), measured).transform([&] {
             auto asked = request;
-            constexpr auto kept = ((std::uint64_t{1} << vector_picture_role_segments) - 1U) & ~((std::uint64_t{1} << vector_picture_role_counts) - 1U);
-            constexpr auto tables = std::uint64_t{1} << vector_picture_role_segments | std::uint64_t{1} << vector_picture_role_areas | std::uint64_t{1} << vector_picture_role_ramps;
+            constexpr auto kept = ((std::uint64_t{1} << vector_picture_role_areas) - 1U) & ~((std::uint64_t{1} << vector_picture_role_counts) - 1U);
+            constexpr auto tables = std::uint64_t{1} << vector_picture_role_areas | std::uint64_t{1} << vector_picture_role_trees | std::uint64_t{1} << vector_picture_role_ramps;
             asked.wanted = counted ? request.wanted | (tables & ~request.held) : kept;
             asked.held = (counted ? request.held : request.held & ~(kept | tables)) | std::uint64_t{1} << vector_picture_role_drawing;
             Plan plan{asked, vector_picture_role_color};
             Picture_plan picture{plan, block, viewing, windows};
-            counted ? picture.draw(found, request) : picture.count();
+            counted ? picture.draw(found, leaves, request) : picture.count();
             return plan;
         });
     });
