@@ -23,6 +23,9 @@ public sealed record Grips<T>(Func<T, Seq<Grip>> Read, Func<T, Seq<Grip>, KeyMod
     public Option<Func<T, Key, int, Gear, KeyModifiers, Option<T>>> Incremented { get; init; }
     public Option<Func<T, Key, int, Option<T>>> Endpoint { get; init; }
     public Option<Func<T, Key, double, Option<T>>> Assigned { get; init; }
+
+    public Grips<T> Grasped()
+        => this with { Placed = Some<Func<T, Vector2, Option<Key>, KeyModifiers, Option<(T Value, Key Key)>>>(static (value, _, nearest, _) => nearest.Map(key => (value, key))) };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -50,13 +53,31 @@ public static class Grips {
             select new RampStop(color, position),
         Some<Comparison<RampStop>>(static (left, right) => left.At.CompareTo(right.At)));
 
-    public static Grips<ResponseCurve> Curve { get; } = Listed(
-        static (ResponseCurve curve) => curve.Knots,
-        static knot => knot.Vector,
-        static (_, to) => Some(UnitPoint.Clamped(to)),
-        static (curve, knots) => curve.With(knots).ToOption(),
-        static (curve, at) => Fraction.Validated(at.X).ToOption().Map(input => new UnitPoint(input, curve.At(input))),
-        Some<Comparison<UnitPoint>>(static (left, right) => left.X.CompareTo(right.X)));
+    public static Grips<Response<double>> Curve(Scale along, Scale up)
+        => Listed(
+            static (Response<double> response) => response.Knots,
+            knot => new Vector2(along.Share(knot.At), up.Share(knot.Value)),
+            (_, to) => Some(new Knot<double>(along.Positioned(to.X, Gear.Fine), up.Positioned(to.Y, Gear.Fine))),
+            Reknotted,
+            (response, at) => Knotted(response, along.Positioned(at.X, Gear.Fine)),
+            Some<Comparison<Knot<double>>>(static (left, right) => left.At.CompareTo(right.At)));
+
+    public static Grips<Response<T>> Knots<T>(PhysicalAxis axis, Scale along) where T : notnull
+        => Listed(
+            static (Response<T> response) => response.Knots,
+            knot => axis.With(UnitPoint.Center.Vector, along.Share(knot.At)),
+            (knot, to) => Some(knot with { At = along.Positioned(axis.Of(to), Gear.Fine) }),
+            Reknotted,
+            (response, at) => Knotted(response, along.Positioned(axis.Of(at), Gear.Fine)),
+            Some<Comparison<Knot<T>>>(static (left, right) => left.At.CompareTo(right.At)));
+
+    public static Grips<Shares> Shares(PhysicalAxis along)
+        => new(
+            shares => Numbered(shares.Edges.Tail.Init.Map(edge => along.With(UnitPoint.Center.Vector, (float)edge))),
+            (shares, targets, _) => (targets.Fold(shares, (held, target) => Traded(held, target.Key, edge => along.Of(target.At) - edge).IfNone(held)), [])) {
+            Incremented = Some<Func<Shares, Key, int, Gear, KeyModifiers, Option<Shares>>>((shares, key, steps, gear, _) => Traded(shares, key, _ => steps * Scale.Percent.Step * gear.Factor)),
+            Assigned = Some<Func<Shares, Key, double, Option<Shares>>>((shares, key, target) => Traded(shares, key, edge => target - edge)),
+        };
 
     extension<TItem>(Seq<TItem> items) {
         internal Option<TItem> At(Key key)
@@ -155,6 +176,17 @@ public static class Grips {
     internal static Seq<Grip> Numbered(Seq<Vector2> values) => values.Map(static (at, index) => new Grip(Keyed(index), at));
 
     internal static Key Keyed(int index) => new Key.Ordinal((uint)index);
+
+    // --- [ANSWERS]
+
+    private static Option<Response<T>> Reknotted<T>(Response<T> response, Seq<Knot<T>> knots) where T : notnull
+        => knots.Count < int.Min(2, response.Knots.Count) ? None : Some(response with { Knots = knots });
+
+    private static Option<Knot<T>> Knotted<T>(Response<T> response, double place) where T : notnull => response.At(place).Map(value => new Knot<T>(place, value));
+
+    private static Option<Shares> Traded(Shares shares, Key key, Func<double, double> amount)
+        => key is Key.Ordinal { Index: <= int.MaxValue and var index } && (int)index + 1 < shares.Rows.Count
+            ? shares.Traded((int)index, amount(shares.Edges[(int)index + 1])).ToOption() : None;
 
     // --- [UNIT_VALUES]
 

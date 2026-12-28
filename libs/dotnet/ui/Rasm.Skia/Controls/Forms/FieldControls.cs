@@ -144,6 +144,20 @@ internal sealed record FieldControls {
             };
     }
 
+    private sealed record Driving<T>(FieldControls Controls, Bound<T> Value, Option<ControlKind> Kind, Option<Arrangement> Arrangement,
+        Option<(int Count, Option<T> Value, Func<T, Fin<Option<ItemPicture>>> Picture)> Steps) : IShapeReader<Option<View>> where T : notnull {
+        public Option<View> Read<TInner>() where TInner : notnull
+            => Value is Bound<Driven<TInner>> driven
+                ? Some<View>(new DriverField<TInner>(driven) {
+                    Kind = Kind.Filter(static kind => kind == ControlKind.Pad).IfNone(ControlKind.Bar),
+                    Editor = number => Controls.Build(number, Kind, Arrangement, steps: Steps.Map(step => (step.Count, number.Value, Pictured<TInner>(step.Picture)))),
+                })
+                : None;
+
+        private static Func<TInner, Fin<Option<ItemPicture>>> Pictured<TInner>(Func<T, Fin<Option<ItemPicture>>> picture) where TInner : notnull
+            => sample => new Driven<TInner>(sample) is T whole ? picture(whole) : Fault.Of(EditingReason.Unfit, sample);
+    }
+
     private sealed record Many<T>(FieldControls Controls, Bound<T> Values, Option<ControlKind> Kind, Option<Arrangement> Arrangement)
         : IShapeReader<View> where T : notnull {
         public View Read<TItem>() where TItem : notnull
@@ -186,7 +200,7 @@ internal sealed record FieldControls {
             Some: draw => draw(bound),
             None: () => masked && bound is Bound<string> text
                 ? new TextField(text) { Kind = kind.IfNone(ControlKind.Text) }
-                : Variation(bound, kind, steps).IfNone(() => Chosen(bound, kind, Results || arrangement, face, numeric, nested)));
+                : Variation(bound, kind, steps).IfNone(() => Chosen(bound, kind, Results || arrangement, face, numeric, steps, nested)));
         View patched = drawn switch {
             Slider<T> bar => bar with {
                 Behind = bar.Behind + Samples(bound.Key, steps, bar.Value.Domain, Some, static (_, sample) => sample),
@@ -240,14 +254,17 @@ internal sealed record FieldControls {
     // --- [CHOICE]
 
     private View Chosen<T>(Bound<T> bound, Option<ControlKind> kind, Option<Arrangement> arrangement, Option<Func<T, Item<T>>> face,
-        Option<Numbers<T>> numeric, Option<Func<Option<View>>> nested) where T : notnull
+        Option<Numbers<T>> numeric, Option<(int Count, Option<T> Value, Func<T, Fin<Option<ItemPicture>>> Picture)> steps, Option<Func<Option<View>>> nested) where T : notnull
         => bound switch {
             { Settable: false } => new Readout<T>(bound) { Kind = kind },
+            _ when DrivenValues.InnerShape(typeof(T)) is { IsSome: true } inner => inner.Bind(shape => shape.Read(new Driving<T>(this, bound, kind, arrangement, steps)))
+                .IfNone(() => new Readout<T>(bound)),
             Bound<bool> flag => new Toggle(flag) { Kind = kind.IfNone(ControlKind.ToggleSwitch) },
             { Domain: Domain<T>.Offered } => Offered(new Chosen<T>.One(bound), bound, kind, arrangement, face),
             Bound<Unicolour> color => new ColorPicker(color) { Kind = kind.IfNone(ControlKind.Bar) },
             Bound<ColorRamp> ramp => new GradientEditor(ramp),
             Bound<ResponseCurve> curve => new CurveEditor(curve) { Kind = kind.IfNone(ControlKind.Bar) },
+            Bound<Shares> shares => new ShareEditor(shares),
             _ when numeric.IsSome => kind.IfNone(ControlKind.Bar).SwitchPartially(
                 bound,
                 @default: static (held, kind) => (View)new Slider<T>(held) { Kind = kind },

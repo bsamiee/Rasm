@@ -16,6 +16,8 @@ public sealed record Shares : IInterpolated<Shares> {
 
     public Seq<double> Weights => Rows.Map(static row => row.Weight);
 
+    public Seq<double> Edges => Rows.Scan(0d, static (sum, row) => double.Min(1d, sum + row.Part)).Strict();
+
     private Shares(Seq<Share> rows, double total) => (Rows, _total) = (rows.Strict(), total);
 
     [MethodShape]
