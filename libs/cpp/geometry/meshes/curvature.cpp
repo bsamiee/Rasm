@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "atlas.hpp"
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/shading/primitives.h"
 #include "scene.hpp"
 #include "topology.hpp"
@@ -28,6 +29,8 @@
 namespace geometry::meshes {
 
 namespace {
+
+using data::outcomes::borrowed;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -305,8 +308,6 @@ auto valid(std::span<const float> radii) -> bool {
 
 }
 
-}
-
 extern "C" mesh_status mesh_curvature_measure(const mesh_scene* scene,
     const mesh_site* _Nullable sites,
     size_t count,
@@ -315,34 +316,29 @@ extern "C" mesh_status mesh_curvature_measure(const mesh_scene* scene,
     mesh_space space,
     packed_float2* _Nullable convexities,
     packed_float3* _Nullable directions) noexcept {
-    return geometry::meshes::boundary([&] {
-        const auto rows = geometry::meshes::elements(sites, count);
-        const auto sizes = geometry::meshes::elements(radii, radius_count);
-        const auto values = geometry::meshes::wanted<2>(convexities, count * radius_count);
-        const auto ways = geometry::meshes::wanted(directions, count * radius_count);
+    return boundary([&] {
+        const auto rows = elements(sites, count);
+        const auto sizes = elements(radii, radius_count);
+        const auto values = borrowed(lanes(convexities), count * radius_count);
+        const auto ways = borrowed(directions, count * radius_count);
         const auto measure = [&] {
             const auto& bodies = scene->held->bodies;
-            const bool made = std::ranges::all_of(bodies, [](const geometry::meshes::Placed& body) static { return geometry::meshes::built(geometry::meshes::clusters_of(*body.shape)); });
+            const bool made = std::ranges::all_of(bodies, [](const Placed& body) static { return built(clusters_of(*body.shape)); });
             const auto at_site = [&](std::size_t index) {
                 const auto point = scene->held->at((*rows)[index]);
                 std::ranges::for_each(std::views::indices(radius_count), [&](std::size_t scale) {
                     const auto place = scale * count + index;
-                    const auto found = point.transform([&](const geometry::meshes::Surface_point& at) {
-                        return geometry::meshes::principal(geometry::meshes::clusters_of(*at.body.get().shape), at.triangle, at.weights, (*sizes)[scale]);
-                    });
-                    geometry::meshes::put(values, place, [&] {
-                        const auto held = found.value_or(geometry::meshes::Principal{}).convexity;
+                    const auto found = point.transform([&](const Surface_point& at) { return principal(clusters_of(*at.body.get().shape), at.triangle, at.weights, (*sizes)[scale]); });
+                    put(values, place, [&] {
+                        const auto held = found.value_or(Principal{}).convexity;
                         return std::array{held.x(), held.y()};
                     });
-                    geometry::meshes::put(ways, place, [&] {
-                        return point.transform([&](const geometry::meshes::Surface_point& at) { return geometry::meshes::packed(at.axes(space) * (at.body.get().turn * found->way)); })
-                            .value_or(packed_float3{});
-                    });
+                    put(ways, place, [&] { return point.transform([&](const Surface_point& at) { return packed(at.axes(space) * (at.body.get().turn * found->way)); }).value_or(packed_float3{}); });
                 });
             };
-            return made ? geometry::meshes::each(count, geometry::meshes::sites_per_task, geometry::meshes::Progress{}, at_site) : mesh_status_out_of_memory;
+            return made ? each(count, sites_per_task, Progress{}, at_site) : mesh_status_out_of_memory;
         };
-        return rows && sizes && space <= mesh_space_raster && geometry::meshes::valid(*sizes) ? measure() : mesh_status_invalid;
+        return rows && sizes && space <= mesh_space_raster && valid(*sizes) ? measure() : mesh_status_invalid;
     });
 }
 
@@ -355,27 +351,29 @@ extern "C" mesh_status mesh_atlas_curvature_measure(const mesh_atlas* atlas,
     const uint32_t* _Nullable cancelled,
     double* _Nullable share,
     packed_float2* _Nullable convexities) noexcept {
-    return geometry::meshes::boundary([&] {
-        const auto sizes = geometry::meshes::elements(radii, radius_count);
-        const auto values = geometry::meshes::elements<2>(convexities, std::size_t{window->width} * window->height * radius_count);
+    return boundary([&] {
+        const auto sizes = elements(radii, radius_count);
+        const auto values = elements(lanes(convexities), std::size_t{window->width} * window->height * radius_count);
         const auto measure = [&] {
-            const auto& clusters = geometry::meshes::clusters_of(*atlas->shape);
+            const auto& clusters = clusters_of(*atlas->shape);
             const auto layers = *sizes | std::views::transform([&](float radius) {
-                return geometry::meshes::Accuracy{.error = error, .stride = geometry::meshes::stride_of(0.5F * (detail > 0.0F ? std::min(radius, 2.0F * detail) : radius), atlas->pitch)};
+                return Accuracy{.error = error, .stride = stride_of(0.5F * (detail > 0.0F ? std::min(radius, 2.0F * detail) : radius), atlas->pitch)};
             }) | std::ranges::to<std::vector>();
             const auto bent = [&](std::size_t layer, std::uint32_t triangle, const Eigen::Vector3f& weights) -> Eigen::Vector2f {
-                return (*sizes)[layer] * geometry::meshes::principal(clusters, triangle, weights, (*sizes)[layer]).convexity;
+                return (*sizes)[layer] * principal(clusters, triangle, weights, (*sizes)[layer]).convexity;
             };
-            const auto level = [&](std::size_t layer, const geometry::meshes::Ball& ball) -> std::optional<Eigen::Vector2f> {
-                const bool even = geometry::meshes::flat({.center = ball.center, .facing = ball.facing, .radius = ball.radius + (*sizes)[layer]}, *clusters.root);
+            const auto level = [&](std::size_t layer, const Ball& ball) -> std::optional<Eigen::Vector2f> {
+                const bool even = flat({.center = ball.center, .facing = ball.facing, .radius = ball.radius + (*sizes)[layer]}, *clusters.root);
                 return even ? std::optional<Eigen::Vector2f>{Eigen::Vector2f::Zero()} : std::nullopt;
             };
             const auto write = [&](std::size_t place, const std::optional<Eigen::Vector2f>& found) {
                 const Eigen::Vector2f held = found.value_or(Eigen::Vector2f::Zero()) / (*sizes)[place / (values->size() / radius_count)];
                 (*values)[place] = {held.x(), held.y()};
             };
-            return geometry::meshes::built(clusters) ? geometry::meshes::mapped<2>(*atlas, *window, layers, {.cancelled = cancelled, .share = share}, bent, level, write) : mesh_status_out_of_memory;
+            return built(clusters) ? mapped<2>(*atlas, *window, layers, {.cancelled = cancelled, .share = share}, bent, level, write) : mesh_status_out_of_memory;
         };
-        return sizes && values && geometry::meshes::valid(*sizes) && error > 0.0F && detail >= 0.0F && atlas->contains(*window) ? measure() : mesh_status_invalid;
+        return sizes && values && valid(*sizes) && error > 0.0F && detail >= 0.0F && atlas->contains(*window) ? measure() : mesh_status_invalid;
     });
+}
+
 }
