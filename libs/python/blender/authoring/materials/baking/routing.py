@@ -16,7 +16,7 @@ from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.restoration import temporary
 from rasm.materials.baking.passes import Channel, Closures, Displacement, Normals, ShaderField, Signal
 from rasm.nodes.expressions.placement import group_input
-from rasm.nodes.expressions.terms import rgba, Term, widest
+from rasm.nodes.expressions.terms import Term, widest, xyz
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import NodeGroup, RESULT
 from rasm.nodes.interfaces.declarations import Interface
@@ -201,7 +201,7 @@ def closure_inputs(node: bpy.types.Node, /) -> tuple[dict[str, Term], dict[str, 
 
 
 def show_closures(scope: ExitStack, tree: bpy.types.ShaderNodeTree, source: Closures, /) -> Outcome[None]:
-    """Puts an emission of each closure's values in its place, in the tree and in copies of the groups it holds, until the scope closes."""
+    """Puts an emission of each closure's values in its place, until the scope closes. A vector link brings them, as a color socket stores nothing below 0."""
 
     @cache
     def private(group: bpy.types.ShaderNodeTree, /) -> Outcome[bpy.types.ShaderNodeTree]:
@@ -219,20 +219,23 @@ def show_closures(scope: ExitStack, tree: bpy.types.ShaderNodeTree, source: Clos
         def placed[N: bpy.types.Node](kind: type[N], /) -> Outcome[N]:
             return remove_on_exit(scope, held.nodes.remove, created(held, kind))
 
-        def lit(light: bpy.types.ShaderNodeEmission, /) -> Outcome[None]:
-            if all(isinstance(lane, int | float) for lane in lanes):
-                color = written(light, ("inputs", "Color", "default_value"), (*lanes, 1.0)).map(lambda _: None)
-            else:
-                field = field_tree(scope, ShaderField(value=rgba(*lanes)), tuple(socket for socket, _ in linked.values()))
-                fed = combined(placed(bpy.types.ShaderNodeGroup), field).bind(
-                    lambda node, group: (
-                        group_set(node, group).bind(lambda _: completed(linked_sockets(held, wire, node.inputs[name]) for name, (_, wire) in linked.items())).map(lambda _: node.outputs[0])
-                    )
-                )
-                color = fed.bind(lambda value: linked_sockets(held, value, light.inputs["Color"])).map(lambda _: None)
-            return color.bind(lambda _: completed(linked_sockets(held, light.outputs[0], target) for target in targets)).map(lambda _: None)
+        def constant(node: bpy.types.ShaderNodeCombineXYZ, /) -> Outcome[bpy.types.NodeSocket]:
+            return completed(written(node, ("inputs", index, "default_value"), lane) for index, lane in enumerate(lanes)).map(lambda _: node.outputs[0])
 
-        return placed(bpy.types.ShaderNodeEmission).bind(lit)
+        def fed(node: bpy.types.ShaderNodeGroup, group: bpy.types.ShaderNodeTree, /) -> Outcome[bpy.types.NodeSocket]:
+            wires = group_set(node, group).bind(lambda _: completed(linked_sockets(held, wire, node.inputs[name]) for name, (_, wire) in linked.items()))
+            return wires.map(lambda _: node.outputs[0])
+
+        def lit(light: bpy.types.ShaderNodeEmission, value: bpy.types.NodeSocket, /) -> Outcome[None]:
+            pairs = ((value, light.inputs["Color"]), *((light.outputs[0], target) for target in targets))
+            return completed(linked_sockets(held, *pair) for pair in pairs).map(lambda _: None)
+
+        value = (
+            placed(bpy.types.ShaderNodeCombineXYZ).bind(constant)
+            if all(isinstance(lane, int | float) for lane in lanes)
+            else combined(placed(bpy.types.ShaderNodeGroup), field_tree(scope, ShaderField(value=xyz(*lanes)), tuple(socket for socket, _ in linked.values()))).bind(fed)
+        )
+        return combined(placed(bpy.types.ShaderNodeEmission), value).bind(lit)
 
     def show(held: bpy.types.ShaderNodeTree, /) -> Outcome[None]:
         closures, groups = closure_nodes(held), tuple(node for node in held.nodes if isinstance(node, bpy.types.ShaderNodeGroup) and not node.mute)

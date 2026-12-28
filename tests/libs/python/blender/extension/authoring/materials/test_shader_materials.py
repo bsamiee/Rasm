@@ -372,6 +372,18 @@ def test_a_live_material_bakes_to_what_its_mixed_closures_state(live_receiver: R
     assert {(link.from_socket, link.to_socket) for link in tree.links} == wired
 
 
+def test_a_live_bake_keeps_the_sign_of_a_highlight_along_v(live_receiver: Receiver, listing: Listing) -> None:
+    """Mix constants below 0, which a color socket would store as 0."""
+    receiver, material, uv = live_receiver
+    (worn,) = (node for node in settled(tree_of(material)).nodes if isinstance(node, bpy.types.ShaderNodeGroup))
+    assert worn.node_tree is not None
+    (paint,) = (node for node in worn.node_tree.nodes if isinstance(node, bpy.types.ShaderNodeBsdfPrincipled))
+    paint.inputs["Anisotropic"].default_value, paint.inputs["Anisotropic Rotation"].default_value = 0.5, 0.25
+    domain = settled(BakeSettings(texels=8, uv_map=uv.name).domain(bpy.context, receiver))
+    narrow = (1.0 - 0.75 * 0.9 * 0.5) ** 2
+    numpy.testing.assert_allclose(settled(bake_nodes(bpy.context, domain, listing=listing))["anisotropy"][4, 4], ((narrow - 1.0) / (narrow + 1.0), 0.0), atol=2e-3)
+
+
 def test_a_live_bake_shown_again_bakes_the_same(addon: Addon, live_receiver: Receiver, listing: Listing) -> None:
     """Lose nothing between a live material, its maps and the material made from them."""
     receiver, _, uv = live_receiver
