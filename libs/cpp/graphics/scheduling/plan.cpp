@@ -32,12 +32,7 @@ extern "C" auto scheduling_first_frame(std::uint64_t frame, std::uint64_t held, 
         const auto longest = changed ? std::uint64_t{} : walk.longest;
         const auto reached = needed == 0U ? at : needed > longest ? std::min(walk.first, at - needed) : walk.first;
         const bool alone = decides && needed == 0U;
-        return Walk{
-            .left = at,
-            .first = decides ? reached : walk.first,
-            .longest = decides ? std::max(longest, needed) : walk.longest,
-            .carried = alone ? carried : walk.carried & carried
-        };
+        return Walk{.left = at, .first = decides ? reached : walk.first, .longest = decides ? std::max(longest, needed) : walk.longest, .carried = alone ? carried : walk.carried & carried};
     };
     const auto walked = data::outcomes::iterate(asked({.left = frame + 1U, .first = frame, .longest = 0U, .carried = ~std::uint64_t{}}), [&](const Walk& walk) {
         const bool open = walk.carried != 0U && walk.left > 0U;

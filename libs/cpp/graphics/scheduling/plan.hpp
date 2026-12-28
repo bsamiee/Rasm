@@ -546,8 +546,8 @@ private:
                 resources_.begin(), std::ranges::find_if(resources_, [&](const scheduling_resource& resource) { return resource.source == scheduling_source_next && resource.pair == pair; })));
         };
         const auto swept = [&](std::vector<std::uint32_t> pictures, auto) {
-            std::ranges::for_each(std::views::indices(resources_.size()) | std::views::filter([&](std::size_t index) { return resources_[index].source == scheduling_source_previous; }),
-                [&](std::size_t index) {
+            std::ranges::for_each(
+                std::views::indices(resources_.size()) | std::views::filter([&](std::size_t index) { return resources_[index].source == scheduling_source_previous; }), [&](std::size_t index) {
                     const auto stated = resources_[index].earlier;
                     pictures[index + 1U] = stated == hands_on ? 0U : stated != 0U ? stated : pictures[written(resources_[index].pair) + 1U] + 1U;
                 });
