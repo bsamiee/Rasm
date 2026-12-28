@@ -97,7 +97,10 @@ internal sealed record BoundFields(Seq<Field> Fields, Seq<(KernelResource Shown,
         };
         return Optional(renderer.Device.CreateTexture(shape)).ToFin(Fault.Of(MetalReason.OutOfMemory, frame.Extent)).Bind(texture => {
             Written(texture);
-            return (texture.MipmapLevelCount > 1 ? Reduced(texture) : Fin.Succ(unit)).Map(_ => texture);
+            return texture.MipmapLevelCount > 1 ? Reduced(texture).Map(_ => texture).MapFail(error => {
+                texture.Dispose();
+                return error;
+            }) : texture;
         });
 
         void Written(IMTLTexture texture) {
@@ -112,12 +115,16 @@ internal sealed record BoundFields(Seq<Field> Fields, Seq<(KernelResource Shown,
 
         Fin<Unit> Reduced(IMTLTexture texture)
             => Optional(renderer.Queue.CommandBuffer()).ToFin(Fault.Of(MetalReason.Refused, frame.Extent)).Bind(command => {
-                IMTLBlitCommandEncoder blit = command.BlitCommandEncoder;
-                blit.GenerateMipmapsForTexture(texture);
-                blit.EndEncoding();
-                command.Commit();
-                command.WaitUntilCompleted();
-                return Fault.Unless(command.Status is MTLCommandBufferStatus.Completed, MetalReason.Failed, frame.Extent);
+                using (command)
+                    return Optional(command.BlitCommandEncoder).ToFin(Fault.Of(MetalReason.Refused, frame.Extent)).Bind(blit => {
+                        using (blit) {
+                            blit.GenerateMipmapsForTexture(texture);
+                            blit.EndEncoding();
+                        }
+                        command.Commit();
+                        command.WaitUntilCompleted();
+                        return Fault.Unless(command.Status is MTLCommandBufferStatus.Completed, MetalReason.Failed, frame.Extent);
+                    });
             });
     }
 
