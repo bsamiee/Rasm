@@ -1,11 +1,9 @@
 #include "lists.hpp"
 
+#import <Metal/MTLTexture.h>
+
 #include <algorithm>
-#include <cstdint>
-#include <functional>
-#include <numeric>
-#include <ranges>
-#include <vector>
+#include <bit>
 
 #include "graphics/scheduling/transients.hpp"
 
@@ -13,22 +11,18 @@ namespace graphics::materials {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto linked(id<MTLDevice> device, std::span<const std::span<const std::byte>> blocks, std::span<const List_link> links) -> std::expected<id<MTLBuffer>, scheduling::Failure> {
-    constexpr auto alignment = 16UZ;
-    std::vector<std::size_t> places(blocks.size() + 1U);
-    std::transform_inclusive_scan(
-        blocks.begin(), blocks.end(), places.begin() + 1, std::plus{}, [](std::span<const std::byte> block) static { return scheduling::aligned(block.size(), alignment); }, 0UZ);
-    return scheduling::buffer(device, places.back(), MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
+auto linked(id<MTLDevice> device, const Record_bytes& record, const Record_blocks& blocks) -> std::expected<id<MTLBuffer>, scheduling::Failure> {
+    return scheduling::buffer(device, blocks.size(), MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
 #pragma clang unsafe_buffer_usage begin
-        const std::span contents{static_cast<std::byte*>(made.contents), places.back()};
+        const std::span contents{static_cast<std::byte*>(made.contents), blocks.size()};
 #pragma clang unsafe_buffer_usage end
-        std::ranges::for_each(std::views::zip(blocks, places), [&](const auto& entry) {
-            const auto& [block, place] = entry;
-            std::ranges::copy(block, contents.subspan(place).begin());
-        });
-        std::ranges::for_each(links, [&](const List_link& link) {
-            const std::uint64_t address = made.gpuAddress + places[link.target];
-            std::ranges::copy(std::as_bytes(std::span{&address, 1UZ}), contents.subspan(places[link.block] + link.offset).begin());
+        blocks.write(contents, made.gpuAddress);
+        std::ranges::for_each(record.pictures, [&](const Picture_slot& held) {
+            auto slot = got<field_picture_slot>(record.at(held.at));
+            const id<MTLTexture> texture = (__bridge id<MTLTexture>)slot.texture;
+            slot.texture = texture != nil ? std::bit_cast<void*>(texture.gpuResourceID) : nullptr;
+            slot.path = nullptr;
+            put(contents.subspan(blocks.place(held.at)), slot);
         });
         return made;
     });
