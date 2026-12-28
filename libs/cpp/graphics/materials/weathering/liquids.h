@@ -298,11 +298,7 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
         held.height + beaded,
         held.coat + wet.rise + beaded,
         max(held.moisture.field(), water));
-    const auto spotted = [&] {
-        return damp.replaced(lime.grains(), ring, held.constituent, lime_pores)
-            .raised(ring * crust)
-            .with<&Surface_state::deposit>(metal::max(held.deposit, ring.value));
-    };
+    const auto spotted = [&] { return damp.replaced(lime.grains(), ring, held.constituent, lime_pores).raised(ring * crust).with<&Surface_state::deposit>(metal::max(held.deposit, ring.value)); };
     return ring.value > 0.0F ? spotted() : damp;
 }
 

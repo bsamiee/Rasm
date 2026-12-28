@@ -26,7 +26,10 @@ typedef struct SUBJECT(age) material_deposit {
     float sealing PARAMETER(parameter_unit_year, 0.0F, 5000.0F, "Time in which it closes against the air, place by place, 0 for never");
     float burial PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height of a mound or depth of a pit whose core is closed off, 0 for none") USUAL(0.00005F, 0.001F);
     float separation PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Sharpness of the borders between these colors, an even blend at 0") USUAL(0.5F, 3.0F);
-    float scattering PARAMETER(parameter_unit_per_meter, 0.0F, 1000000.0F, "Light turned back per meter of layer, which sets the thickness that hides what lies beneath: the shadow a kilogram casts times the weight of a cubic meter") USUAL(2000.0F, 500000.0F);
+    float scattering PARAMETER(parameter_unit_per_meter,
+        0.0F,
+        1000000.0F,
+        "Light turned back per meter of layer, which sets the thickness that hides what lies beneath: the shadow a kilogram casts times the weight of a cubic meter") USUAL(2000.0F, 500000.0F);
     float porosity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the layer that is open");
     float ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Refractive index of the solid");
     float fuzz PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the layer that stands up as fibers or loose dust");
@@ -156,7 +159,8 @@ inline auto material_deposit::hemmed(const material_tone margin, const float sha
         *this, fresh.turned(margin, share), aged.turned(margin, share), dried.turned(margin, share), sealed.turned(margin, share));
 }
 
-MEANING("The same matter where a pixel shows but a share of the spread between places, its borders softer by the rest") inline auto material_deposit::parted(const float seen) const -> material_deposit {
+MEANING("The same matter where a pixel shows but a share of the spread between places, its borders softer by the rest") inline auto material_deposit::parted(const float seen) const
+    -> material_deposit {
     return with<&material_deposit::separation>(*this, separation * metal::sqrt(seen / (1.0F + separation * separation * (1.0F - seen))));
 }
 

@@ -1,11 +1,6 @@
 {
     "material_preference": { "damp_masonry": { "seam": 1.5, "pit": 0.5, "moisture": 2.0, "runoff": -2.0, "reach": 0.008, "clustering": 1.5, "cluster": 0.35 } },
-    "material_setting": {
-        "north_wall": { "places": ["north_wall"] },
-        "churchyard": { "places": ["churchyard"] },
-        "damp_room": { "places": ["damp_room"] },
-        "smoky_street": { "places": ["smoky_street"] }
-    },
+    "material_setting": { "north_wall": { "places": ["north_wall"] }, "churchyard": { "places": ["churchyard"] }, "damp_room": { "places": ["damp_room"] }, "smoky_street": { "places": ["smoky_street"] } },
     "material_growing_years": {
         "of_its_place": {
             "age": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "years" } },
@@ -16,10 +11,7 @@
             "light": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "light", "relief": 0.01 } },
             "fallout": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "fallout" }, "lane": "z" }
         },
-        "damp_room": {
-            "age": { "field": { "stage": "material_setting", "base": "damp_room", "quantity": "years", "span": [2024.5, 0.0] } },
-            "damp": { "field": { "stage": "material_setting", "base": "damp_room", "quantity": "air" }, "lane": "z" }
-        }
+        "damp_room": { "age": { "field": { "stage": "material_setting", "base": "damp_room", "quantity": "years", "span": [2024.5, 0.0] } }, "damp": { "field": { "stage": "material_setting", "base": "damp_room", "quantity": "air" }, "lane": "z" } }
     },
     "material_cover": {
         "moss": {
@@ -118,24 +110,10 @@
             "stain": 4e-6
         },
         "condensation_mold": { "base": "mold", "fronts": { "preference": { "seam": 0.0, "pit": 2.2, "shade": 0.5, "reach": 0.15, "clustering": 0.9, "least": 3.0 }, "seed": 20 } },
-        "ringed_mold": {
-            "base": "mold",
-            "fronts": { "sites": { "spacing": 0.05, "delay": 0.3, "speed": 0.095, "speed_spread": 0.55, "raggedness": 0.05, "generations": 2 }, "seed": 14 },
-            "lobes": { "width": 0.0006, "reach": 0.0025, "gap": 0.3, "variety": 0.7 },
-            "building": 0.04,
-            "season": 0.012,
-            "banding": 0.55
-        },
+        "ringed_mold": { "base": "mold", "fronts": { "sites": { "spacing": 0.05, "delay": 0.3, "speed": 0.095, "speed_spread": 0.55, "raggedness": 0.05, "generations": 2 }, "seed": 14 }, "lobes": { "width": 0.0006, "reach": 0.0025, "gap": 0.3, "variety": 0.7 }, "building": 0.04, "season": 0.012, "banding": 0.55 },
         "algae": {
             "matter": { "fresh": { "color": [0.07, 0.12, 0.035], "roughness": 0.6 }, "aged": { "color": [0.02, 0.026, 0.014], "roughness": 0.75 }, "turning": 5.0, "scattering": 30000.0, "porosity": 0.5, "ior": 1.4 },
-            "fronts": {
-                "preference": { "pit": 1.0, "moisture": 2.0, "runoff": 2.0, "reach": 0.004, "clustering": 1.2, "cluster": 0.5 },
-                "sites": { "spacing": 0.08, "delay": 4.0, "speed": 0.01, "speed_spread": 1.5, "raggedness": 0.4, "generations": 4 },
-                "drift": [0.0, 0.05],
-                "grain": 0.05,
-                "wander": 0.002,
-                "seed": 4
-            },
+            "fronts": { "preference": { "pit": 1.0, "moisture": 2.0, "runoff": 2.0, "reach": 0.004, "clustering": 1.2, "cluster": 0.5 }, "sites": { "spacing": 0.08, "delay": 4.0, "speed": 0.01, "speed_spread": 1.5, "raggedness": 0.4, "generations": 4 }, "drift": [0.0, 0.05], "grain": 0.05, "wander": 0.002, "seed": 4 },
             "crust": { "crystal": 0.0005, "crumble": 0.02, "variation": 0.6, "patch": 0.05 },
             "needs": { "wet": 0.5, "store": 0.0001, "light": 0.3, "upkeep": 0.24 },
             "building": 4.0,
@@ -216,25 +194,15 @@
         "efflorescence": { "cover": "efflorescence", "years": { "age": 0.7 } },
         "copper_salts": { "cover": "copper_salts", "years": { "age": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "years" } } } },
         "soot": { "cover": "soot", "years": { "age": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "years" } }, "fallout": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "fallout" }, "lane": "z" } } },
-        "black_crust": { "synonyms": ["gypsum crust", "sulfated marble", "city grime under a cornice"], "cover": "black_crust", "years": { "age": { "field": { "stage": "material_setting", "base": "smoky_street", "quantity": "years" } }, "fallout": { "field": { "stage": "material_setting", "base": "smoky_street", "quantity": "fallout" } } } }
+        "black_crust": {
+            "synonyms": ["gypsum crust", "sulfated marble", "city grime under a cornice"],
+            "cover": "black_crust",
+            "years": { "age": { "field": { "stage": "material_setting", "base": "smoky_street", "quantity": "years" } }, "fallout": { "field": { "stage": "material_setting", "base": "smoky_street", "quantity": "fallout" } } }
+        }
     },
     "material_community": {
-        "coping": {
-            "covers": [
-                { "base": "aspicilia" },
-                { "base": "verrucaria" },
-                { "base": "orange_lichen", "overgrowth": 5.0 }
-            ],
-            "years": "of_its_place"
-        },
-        "slate_lichens": {
-            "covers": [
-                { "base": "map_lichen" },
-                { "base": "lichen" },
-                { "base": "shield_lichen", "overgrowth": 10.0 }
-            ],
-            "years": "of_its_place"
-        },
+        "coping": { "covers": [{ "base": "aspicilia" }, { "base": "verrucaria" }, { "base": "orange_lichen", "overgrowth": 5.0 }], "years": "of_its_place" },
+        "slate_lichens": { "covers": [{ "base": "map_lichen" }, { "base": "lichen" }, { "base": "shield_lichen", "overgrowth": 10.0 }], "years": "of_its_place" },
         "sandstone_coping": {
             "synonyms": ["lichens on a church wall", "old wall top"],
             "covers": [

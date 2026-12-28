@@ -177,8 +177,8 @@ inline auto material_crust::place(const Surface_location at, const uint seed, co
     const float crumbs = metal::min(crystal, crumble) > 0.0F ? 0.5F : 0.0F;
     const float wavelength = patch_wavelength * crystal;
     const auto places = collected<3U>([&](const uint lane) { return place(held.site, fronts.seed, lane); });
-    const auto grains = collected<2U>(
-        [&](const uint lane) { return crumbs > 0.0F ? rough(held.site, wavelength, growth_hurst, branch(branch(fronts.seed, 4U), lane), 0x1p-7F * wavelength) : Dual<2>(); });
+    const auto grains =
+        collected<2U>([&](const uint lane) { return crumbs > 0.0F ? rough(held.site, wavelength, growth_hurst, branch(branch(fronts.seed, 4U), lane), 0x1p-7F * wavelength) : Dual<2>(); });
     const Dual<2> tips = grains[0].without_unresolved_variance();
     const float2 bounds = unit_draws(uint2(0U, UINT_MAX));
     const float drawn = normal_quantile(metal::clamp(metal::mix(0.5F, site.draws.z, resolved), bounds.x, bounds.y));
@@ -300,8 +300,8 @@ inline auto material_growing_years::vigor(const material_needs needs, const Dual
     const Surface_state stained_host = stained(eaten, matter, front.beyond(bleed) * territory.share * stain);
     const Surface_state coated = stained_host.replaced(shade_deposit(held.surface, toned, seen), body.covered, name, stained_host.pores);
     const float opened = body.covered.value <= 0.5F ? INFINITY : left.value < 0.5F ? since.value - fallen_by : seen.hiding(matter) > 0.5F ? since.value : INFINITY;
-    const Surface_state grown =
-        seen.laid(coated, matter, body.covered, stained_host).with<&Surface_state::moisture, &Surface_state::age>(max(held.moisture.field(), soaking * progress * body.covered), metal::min(held.age, opened));
+    const Surface_state grown = seen.laid(coated, matter, body.covered, stained_host)
+                                    .with<&Surface_state::moisture, &Surface_state::age>(max(held.moisture.field(), soaking * progress * body.covered), metal::min(held.age, opened));
     const auto shed = [&] {
         const Dual<2> fallen = max((1.0F - left) * body.covered * remains - held.surroundings.worn, 0.0F);
         return grown.strewn(fallen, matter.dried.grains(), -expm1(fallen * -matter.scattering), matter.porosity);

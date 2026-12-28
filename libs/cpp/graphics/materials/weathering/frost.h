@@ -152,7 +152,8 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
             return phase_mixed(held.surface, ice, stopped);
         };
         const auto crystal = held.surface.thickness * held.surface.transmission.a > 0.0F ? seen_through() : held.surface.thin_wall > 0.0F ? sheeted() : solid();
-        return held.replaced(crystal, front.covered * (1.0F - (1.0F - dusted) * (1.0F - feathered)), held.constituent, matter.porosity).raised((grown.ridge + grown.hidden) * thin * (height * front.covered));
+        return held.replaced(crystal, front.covered * (1.0F - (1.0F - dusted) * (1.0F - feathered)), held.constituent, matter.porosity)
+            .raised((grown.ridge + grown.hidden) * thin * (height * front.covered));
     };
     return metal::min3(hours, growth.sites.spacing, growth.sites.speed) > 0.0F ? crystallized() : held;
 }
@@ -189,7 +190,8 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
     const Dual<2> left = max(taken.without_unresolved_variance() * crumbs - held.surroundings.worn, 0.0F);
     const auto broken = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
         held.surface, metal::mix(held.surface.roughness, metal::max(roughness, held.surface.roughness), bared), metal::mix(held.surface.diffuse_roughness, 1.0F, bared));
-    return held.with<&Surface_state::surface, &Surface_state::hardness, &Surface_state::deposit>(broken, held.hardness * (1.0F - softening * bared), held.deposit * (1.0F - bared)).strewn(left, broken);
+    return held.with<&Surface_state::surface, &Surface_state::hardness, &Surface_state::deposit>(broken, held.hardness * (1.0F - softening * bared), held.deposit * (1.0F - bared))
+        .strewn(left, broken);
 }
 
 #endif
