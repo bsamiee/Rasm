@@ -18,17 +18,6 @@ public sealed record RayHit(int Target, Option<ComponentIndex> Component, Point3
 }
 
 public sealed record RayCast(IterableNE<Ray3d> Rays) {
-    private sealed record Traced(int At, Option<Ray3d> Ray, Seq<RayHit> Hits) {
-        internal Traced Advanced(Ray3d ray, RayHit hit, double offset, int remaining)
-            => this with {
-                Hits = Hits.Add(hit),
-                Ray = hit.Normal.Filter(_ => remaining > 1)
-                    .Map(normal => Transform.Mirror(hit.Point, normal) * ray.Direction)
-                    .Filter(static direction => direction.IsValid && !direction.IsZero)
-                    .Map(direction => new Ray3d(hit.Point + direction * (offset / direction.Length), direction)),
-            };
-    }
-
     private const int MaximumReflections = 1000;
 
     [Range(1, MaximumReflections)]
@@ -63,41 +52,32 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
              let indexed = lowered.Map(static (geometry, index) => (Geometry: geometry, Index: index)).Strict()
              let meshes = indexed.Choose(static row => row.Geometry is Mesh mesh ? Some((row.Index, Mesh: mesh)) : None).Strict()
              let surfaces = indexed.Filter(static row => row.Geometry is not Mesh).Strict()
-             let shootable = surfaces.Map(static row => row.Geometry).Strict()
              from token in cancelToken
-             from paths in meshes.IsEmpty
-                 ? IO.lift(() => rays.TraverseM(ray => token.IsCancellationRequested ? Errors.Cancelled
-                     : Shot(ray, shootable, Reflections).FoldM(Seq<RayHit>(), (hits, shot) => SurfaceHit(shot, surfaces, hits, ray.Position).Map(hits.Add)).As()).As())
-                 : IO.lift(() => TracedPaths(conditions.Tolerances.Absolute, rays, meshes, shootable, surfaces, token))
-             select paths).Bracket());
+             from paths in toSeq(Range(0, Reflections)).FoldM(rays.Map(static ray => (Ray: Some(ray), Hits: Seq<RayHit>())).Strict(), (prior, _) =>
+                 token.Active >> IO.lift(() => Bounced(conditions.Tolerances.Absolute, meshes, surfaces, prior)))
+             select paths.Map(static path => path.Hits).Strict()).Bracket());
 
-    private Seq<RayShootEvent> Shot(Ray3d ray, Seq<GeometryBase> shootable, int reflections) => shootable.IsEmpty ? [] : toSeq(Intersection.RayShoot(shootable, ray, reflections, HonorTrims));
+    private Fin<Seq<(Option<Ray3d> Ray, Seq<RayHit> Hits)>> Bounced(
+        double tolerance, Seq<(int Index, Mesh Mesh)> meshes, Seq<(GeometryBase Geometry, int Index)> surfaces, Seq<(Option<Ray3d> Ray, Seq<RayHit> Hits)> paths) {
+        Seq<Ray3d> live = paths.Choose(static path => path.Ray).Strict();
+        Seq<GeometryBase> shootable = surfaces.Map(static row => row.Geometry).Strict();
+        return live.IsEmpty ? paths : meshes.TraverseM(mesh => Parameters(mesh.Mesh, live, mesh.Index)).As().Bind(parameters => Calls.Each(
+            paths.Zip(paths.Scan(0, static (at, path) => path.Ray.IsSome ? at + 1 : at)), (row, _) => row.First.Ray.Match(
+                Some: ray => Struck(ray, parameters.Map(values => values[row.Second]), row.First.Hits).Map(hit => (
+                    Ray: hit.Bind(found => found.Normal.Map(normal => Transform.Mirror(found.Point, normal) * ray.Direction)
+                        .Filter(static direction => direction.IsValid && !direction.IsZero)
+                        .Map(direction => new Ray3d(found.Point + direction * (tolerance / direction.Length), direction))),
+                    Hits: row.First.Hits + hit.ToSeq())),
+                None: () => Fin.Succ(row.First))));
 
-    private Fin<Seq<Seq<RayHit>>> TracedPaths(double tolerance, Seq<Ray3d> rays, Seq<(int Index, Mesh Mesh)> meshes, Seq<GeometryBase> shootable,
-        Seq<(GeometryBase Geometry, int Index)> surfaces, CancellationToken token)
-        => Monad.recur<Fin, (int Left, Seq<Traced> Paths), Seq<Seq<RayHit>>>(
-            (Reflections, rays.Map(static (ray, at) => new Traced(at, Some(ray), [])).Strict()),
-            state => state.Paths.Choose(static path => path.Ray.Map(ray => (Path: path, Ray: ray))).Strict() switch {
-                { IsEmpty: false } live when state.Left > 0 => Bounced(tolerance, meshes, shootable, surfaces, state.Left, live, token)
-                    .Map(bounced => Next.Loop<(int Left, Seq<Traced> Paths), Seq<Seq<RayHit>>>((state.Left - 1, state.Paths.Filter(static path => path.Ray.IsNone) + bounced))),
-                _ => Next.Done<(int Left, Seq<Traced> Paths), Seq<Seq<RayHit>>>(toSeq(state.Paths.OrderBy(static path => path.At)).Map(static path => path.Hits).Strict()),
-            }).As();
-
-    private Fin<Seq<Traced>> Bounced(double tolerance, Seq<(int Index, Mesh Mesh)> meshes, Seq<GeometryBase> shootable,
-        Seq<(GeometryBase Geometry, int Index)> surfaces, int left, Seq<(Traced Path, Ray3d Ray)> live, CancellationToken token) {
-        Seq<Ray3d> rays = live.Map(static row => row.Ray).Strict();
-        return meshes.TraverseM(mesh => token.IsCancellationRequested ? Errors.Cancelled : Parameters(mesh.Mesh, rays, mesh.Index)).As()
-            .Bind(parameters => Calls.Each(live, (row, at) => {
-                (Traced path, Ray3d ray) = row;
-                Option<(double Parameter, int Row)> nearest = parameters.Map((values, index) => (Parameter: values[at], Row: index))
-                    .Filter(static candidate => candidate.Parameter >= 0d)
-                    .Min<Seq, (double, int)>();
-                Option<Fin<RayHit>> hit = Shot(ray, shootable, 1).Head
-                    .Filter(shot => nearest.ForAll(mesh => ray.Position.DistanceTo(shot.Point) < mesh.Parameter * ray.Direction.Length))
-                    .Map(shot => SurfaceHit(shot, surfaces, path.Hits, ray.Position))
-                    || nearest.Map(candidate => MeshHit(meshes[candidate.Row], ray, path.Hits));
-                return hit.Map(found => found.Map(held => path.Advanced(ray, held, tolerance, left))).IfNone(() => path with { Ray = None });
-            }));
+        Fin<Option<RayHit>> Struck(Ray3d ray, Seq<double> parameters, Seq<RayHit> hits) {
+            Option<(double Parameter, int Row)> nearest = parameters.Map(static (parameter, index) => (Parameter: parameter, Row: index))
+                .Filter(static candidate => candidate.Parameter >= 0d).Min<Seq, (double, int)>();
+            Option<RayShootEvent> shot = (shootable.IsEmpty ? [] : toSeq(Intersection.RayShoot(shootable, ray, 1, HonorTrims))).Head
+                .Filter(found => nearest.ForAll(mesh => ray.Position.DistanceTo(found.Point) < mesh.Parameter * ray.Direction.Length));
+            Option<Fin<RayHit>> hit = shot.Map(found => SurfaceHit(found, surfaces, hits, ray.Position)) || nearest.Map(candidate => MeshHit(meshes[candidate.Row], ray, hits));
+            return hit.Traverse(identity).As();
+        }
     }
 
     private Fin<RayHit> MeshHit((int Index, Mesh Mesh) target, Ray3d ray, Seq<RayHit> hits) {

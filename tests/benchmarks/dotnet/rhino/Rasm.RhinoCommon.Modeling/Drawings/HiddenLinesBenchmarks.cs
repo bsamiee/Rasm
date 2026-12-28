@@ -55,6 +55,6 @@ public class HiddenLinesBenchmarks {
         DigestValidator.Require(nameof(Updated), double.Abs(Visible(whole) - Visible(DigestValidator.Required(_drawn))) <= Bricks * ModelGrid.Model.Absolute);
 
         static double Visible(HiddenLineShapes shapes)
-            => shapes.Values.Zip(shapes.Lines).Filter(static row => row.Second.Visibility is HiddenLineDrawingSegment.Visibility.Visible).Sum(static row => row.First.GetLength());
+            => shapes.Lines.Filter(static line => line.Visibility is HiddenLineDrawingSegment.Visibility.Visible).Sum(static line => line.Curve.GetLength());
     }
 }

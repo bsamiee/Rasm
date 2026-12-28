@@ -1,5 +1,6 @@
 using Rasm.RhinoCommon.Modeling.Drawings;
 using Rasm.RhinoCommon.Modeling.Placement;
+using Rhino;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Drawings;
@@ -47,6 +48,24 @@ public sealed class SectionTests {
         });
     }
 
+    [Fact]
+    public async Task ABrickInsideTwoBlocksIsCutAndDrawnWhereItStands() {
+        using Brep brick = new BoundingBox(0, 0, 0, 4, 2, 1).ToBrep();
+        Section section = new(new FrameArray.Through([new Plane(new Point3d(0, 0, 0.5), Vector3d.ZAxis)])) { Background = [SectionView.Direct] };
+        using SectionShapes drawn = await RhinoHost.RunAsync(RhinoHost.Headless(doc => {
+            using InstanceReferenceGeometry laid = new(Defined(doc, "Brick", brick), Transform.Translation(10, 0, 0));
+            DrawingSubject course = new(new InstanceReferenceGeometry(Defined(doc, "Course", laid), Transform.Translation(0, 5, 0))) { Definitions = doc };
+            return section.Run(ModelGrid.Model, [course, course with { Xform = Transform.Translation(20, 0, -3) }]);
+        }));
+        SectionCut cut = Assert.Single(drawn.Cuts);
+        BoundingBox outline = Assert.Single(Assert.Single(cut.Profiles).Curves).GetBoundingBox(accurate: true);
+        RhinoHost.PointsClose(new Point3d(10, 5, 0.5), outline.Min, ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose(new Point3d(14, 7, 0.5), outline.Max, ModelGrid.Model.Absolute);
+        Assert.Contains(1, Assert.Single(cut.Background).Lines.Lines.Map(static line => line.Subject));
+
+        static Guid Defined(RhinoDoc doc, string name, GeometryBase part) => doc.InstanceDefinitions[doc.InstanceDefinitions.Add(name, "", Point3d.Origin, part)].Id;
+    }
+
     // --- [REVISIONS]
 
     [Fact]
@@ -74,7 +93,7 @@ public sealed class SectionTests {
 
         static Curve[] Lines(SectionCut cut, string name) {
             HiddenLineShapes background = Assert.Single(cut.Background).Lines;
-            return [.. background.Values.Zip(background.Lines).Filter(row => row.Second.Name == name).Map(static row => row.First)];
+            return [.. background.Lines.Filter(line => line.Name == name).Map(static line => line.Curve)];
         }
     }
 }
