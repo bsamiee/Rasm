@@ -149,6 +149,8 @@ Each case names the production change that turns it red and the metric that show
 - `AppearanceSearch` `Rank`: comparisons run serially, or each allocates its workspace (`wall_ns`, `alloc_bytes`)
 - `PixelFrame` `Copy`: rows copy serially (`wall_ns`)
 - `PixelFrame` `Samples`: rows allocate a `Vector4[]` each (`alloc_bytes`)
+- `MaterialMaps` `Joined`: a window widens to four lanes before it is copied, or the joined samples are measured again (`alloc_bytes`, `wall_ns`)
+- `MaterialMaps` `Normals`: each texel is gathered from its planes alone in place of a block at a time (`wall_ns`)
 - `MetalRenderer` `FusedLook`: `Fuse` stops merging point passes or keeps the premultiply pair (`gpu_ns`)
 - `MetalRenderer` `RetainedLook`: scratch textures allocate in place of coming from `TexturePool` (`live_bytes`, `wall_ns`)
 - `MetalRenderer` `InteractiveTailEdit`: `Compiled` ignores the cached `TextureKey` (`gpu_ns`)
