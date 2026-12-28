@@ -4,7 +4,7 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 
-namespace Rasm.Skia.Controls.Forms;
+namespace Rasm.Skia.Panels;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

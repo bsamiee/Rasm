@@ -14,7 +14,7 @@ using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
 
-namespace Rasm.Skia.Controls.Forms;
+namespace Rasm.Skia.Panels;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
