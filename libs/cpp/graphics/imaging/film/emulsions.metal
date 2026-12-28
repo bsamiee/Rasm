@@ -636,7 +636,7 @@ static inline auto convolve_film_line(const metal::texture2d<float, metal::acces
     metal::texture2d<float, metal::access::read> inhibitor [[texture(3)]],
     metal::texture2d<float, metal::access::read> table [[texture(4)]],
     constant imaging_film_frame& frame [[buffer(0)]],
-    constant shading_kernel_origin (&spanned)[2] [[buffer(1)]]) {
+    constant metal::array<shading_kernel_origin, 2>& spanned [[buffer(1)]]) {
     const uint2 at = grid_position();
     const Film_table film{table};
     const auto pixels = [&](const uint index) { return float2(float(spanned[index].x), float(spanned[index].y)); };
