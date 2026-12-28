@@ -53,66 +53,12 @@ struct Unevenness {
 
 // --- [LAWS]
 
-[[gnu::noinline]] static inline auto table_interpolated(const metal_table_texture table, const float at, const bool swapped) -> float {
-    constexpr uint doublings = 20U;
-    const auto row = [&](const uint index) {
-        const float2 held = table_entry(table, index).xy;
-        return swapped ? held.yx : held;
-    };
-    const uint last = metal::min(table_size(table), 1U << doublings) - 1U;
-    const uint upper = metal::clamp(partition_point<doublings>(0U, last, [&](const uint index) { return row(index).x < at; }), 1U, last);
-    const float2 low = row(upper - 1U);
-    const float2 high = row(upper);
-    return metal::mix(low.y, high.y, metal::saturate(safe_div(at - low.x, high.x - low.x)));
-}
-
-template <typename Use>
-static inline auto apply_law(const metal_distribution_parameters law, const Use use) -> float {
-    switch (law.law) {
-    case metal_distribution_code_fixed:
-        return 1.0F;
-    case metal_distribution_code_uniform:
-        return use([&](const float x) { return safe_div(law.most - x, law.most - law.least); }, [&](const float tail) { return metal::mix(law.most, law.least, tail); });
-    case metal_distribution_code_normal:
-        return use([&](const float x) { return normal_survival((x - law.location) / law.spread); }, [&](const float tail) { return law.location - law.spread * normal_quantile(tail); });
-    case metal_distribution_code_log_normal:
-        return use([&](const float x) { return normal_survival(metal::log(metal::max(x, FLT_MIN) / law.location) / law.spread); },
-            [&](const float tail) { return law.location * metal::exp(-law.spread * normal_quantile(tail)); });
-    case metal_distribution_code_power: {
-        const float span = metal::log(law.most / law.least);
-        const float unit = law.spread > 0.0F ? law.least : law.most;
-        return metal::abs(law.spread * span) < metal::sqrt(FLT_EPSILON)
-                   ? use([&](const float x) { return safe_div(metal::log(law.most / x), span); }, [&](const float tail) { return law.most * metal::exp(-span * tail); })
-                   : use([&](const float x) { return metal::powr(x / unit, -law.spread); }, [&](const float tail) { return unit * metal::powr(tail, -1.0F / law.spread); });
-    }
-    case metal_distribution_code_gamma:
-        return use([&](const float x) { return gamma_tails(law.spread, x / law.location).y; }, [&](const float tail) { return law.location * gamma_quantile(law.spread, tail); });
-    case metal_distribution_code_poisson:
-        return use([&](const float x) { return gamma_tails(x < law.most ? metal::ceil(metal::max(x, 0.0F)) : metal::floor(x) + 1.0F, law.location).x; },
-            [&](const float tail) { return poisson_quantile(law.location, tail); });
-    case metal_distribution_code_marshall_palmer: {
-        constexpr float slope_per_meter = 4.1e3F;
-        constexpr float rain_exponent = 0.21F;
-        const float scale = law.spread * metal::powr(law.location, rain_exponent) / slope_per_meter;
-        return use([&](const float x) { return metal::exp(-metal::max(x, 0.0F) / scale); }, [&](const float tail) { return -scale * metal::log(tail); });
-    }
-    case metal_distribution_code_weibull:
-        return use([&](const float x) { return metal::exp(-metal::powr(metal::max(x, 0.0F) / law.location, law.spread)); },
-            [&](const float tail) { return law.location * metal::powr(-metal::log(tail), 1.0F / law.spread); });
-    case metal_distribution_code_tabulated:
-        return use([&](const float x) { return 1.0F - table_interpolated(law.table, x, false); }, [&](const float tail) { return table_interpolated(law.table, 1.0F - tail, true); });
-    }
-}
-
-constexpr constant metal::array<float2, 5> tail_rule{
-    {{0.0469100770F, 0.1184634425F}, {0.2307653449F, 0.2393143352F}, {0.5F, 0.2844444444F}, {0.7692346551F, 0.2393143352F}, {0.9530899230F, 0.1184634425F}}
-};
-
 template <typename Value>
 static inline auto tail_mean(const float2 band, const Value value) {
+    constexpr metal::array<float2, 5> rule{{{0.0469100770F, 0.1184634425F}, {0.2307653449F, 0.2393143352F}, {0.5F, 0.2844444444F}, {0.7692346551F, 0.2393143352F}, {0.9530899230F, 0.1184634425F}}};
     return fold(Steps<5>(), decltype(value(0.0F))(0.0F), [&](const uint index, const auto held) {
-        const float at = tail_rule[index].x;
-        return held + value(metal::mix(band.x, band.y, at * at * at)) * (3.0F * at * at * tail_rule[index].y);
+        const float at = rule[index].x;
+        return held + value(metal::mix(band.x, band.y, at * at * at)) * (3.0F * at * at * rule[index].y);
     });
 }
 
@@ -123,12 +69,63 @@ struct Distribution {
     Distribution(const metal_distribution_parameters given)
         : law(given), tails(beyond(given, given.most), beyond(given, given.least)) {}
 
-    static inline auto beyond(const metal_distribution_parameters law, const float end) -> float {
+    [[gnu::noinline]] static auto table_interpolated(const metal_table_texture table, const float at, const bool swapped) -> float {
+        constexpr uint doublings = 20U;
+        const auto row = [&](const uint index) {
+            const float2 held = table_entry(table, index).xy;
+            return swapped ? held.yx : held;
+        };
+        const uint last = metal::min(table_size(table), 1U << doublings) - 1U;
+        const uint upper = metal::clamp(partition_point<doublings>(0U, last, [&](const uint index) { return row(index).x < at; }), 1U, last);
+        const float2 low = row(upper - 1U);
+        const float2 high = row(upper);
+        return metal::mix(low.y, high.y, metal::saturate(safe_div(at - low.x, high.x - low.x)));
+    }
+
+    template <typename Use>
+    static auto apply_law(const metal_distribution_parameters law, const Use use) -> float {
+        switch (law.law) {
+        case metal_distribution_code_fixed:
+            return 1.0F;
+        case metal_distribution_code_uniform:
+            return use([&](const float x) { return safe_div(law.most - x, law.most - law.least); }, [&](const float tail) { return metal::mix(law.most, law.least, tail); });
+        case metal_distribution_code_normal:
+            return use([&](const float x) { return normal_survival((x - law.location) / law.spread); }, [&](const float tail) { return law.location - law.spread * normal_quantile(tail); });
+        case metal_distribution_code_log_normal:
+            return use([&](const float x) { return normal_survival(metal::log(metal::max(x, FLT_MIN) / law.location) / law.spread); },
+                [&](const float tail) { return law.location * metal::exp(-law.spread * normal_quantile(tail)); });
+        case metal_distribution_code_power: {
+            const float span = metal::log(law.most / law.least);
+            const float unit = law.spread > 0.0F ? law.least : law.most;
+            return metal::abs(law.spread * span) < metal::sqrt(FLT_EPSILON)
+                       ? use([&](const float x) { return safe_div(metal::log(law.most / x), span); }, [&](const float tail) { return law.most * metal::exp(-span * tail); })
+                       : use([&](const float x) { return metal::powr(x / unit, -law.spread); }, [&](const float tail) { return unit * metal::powr(tail, -1.0F / law.spread); });
+        }
+        case metal_distribution_code_gamma:
+            return use([&](const float x) { return gamma_tails(law.spread, x / law.location).y; }, [&](const float tail) { return law.location * gamma_quantile(law.spread, tail); });
+        case metal_distribution_code_poisson:
+            return use([&](const float x) { return gamma_tails(x < law.most ? metal::ceil(metal::max(x, 0.0F)) : metal::floor(x) + 1.0F, law.location).x; },
+                [&](const float tail) { return poisson_quantile(law.location, tail); });
+        case metal_distribution_code_marshall_palmer: {
+            constexpr float slope_per_meter = 4.1e3F;
+            constexpr float rain_exponent = 0.21F;
+            const float scale = law.spread * metal::powr(law.location, rain_exponent) / slope_per_meter;
+            return use([&](const float x) { return metal::exp(-metal::max(x, 0.0F) / scale); }, [&](const float tail) { return -scale * metal::log(tail); });
+        }
+        case metal_distribution_code_weibull:
+            return use([&](const float x) { return metal::exp(-metal::powr(metal::max(x, 0.0F) / law.location, law.spread)); },
+                [&](const float tail) { return law.location * metal::powr(-metal::log(tail), 1.0F / law.spread); });
+        case metal_distribution_code_tabulated:
+            return use([&](const float x) { return 1.0F - table_interpolated(law.table, x, false); }, [&](const float tail) { return table_interpolated(law.table, 1.0F - tail, true); });
+        }
+    }
+
+    static auto beyond(const metal_distribution_parameters law, const float end) -> float {
         constexpr float rarest = 0x1p-64F;
         return metal::max(apply_law(law, [&](const auto survival, const auto) { return survival(end); }), rarest);
     }
 
-    static inline auto drawn(const metal_distribution_parameters law, const float tail) -> float {
+    static auto drawn(const metal_distribution_parameters law, const float tail) -> float {
         return apply_law(law, [&](const auto, const auto quantile) { return metal::clamp(quantile(tail), law.least, law.most); });
     }
 

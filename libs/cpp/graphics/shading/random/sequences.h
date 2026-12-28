@@ -26,29 +26,29 @@ struct Sample_point {
     auto hemisphere() const -> float3 { return float3(disc(), metal::sqrt(1.0F - square.y)); }
 };
 
-static inline auto sobol_order(const uint index) -> uint {
-    const uint halves = index ^ (index >> 16U);
-    const uint bytes = halves ^ ((halves & 0xFF00FF00U) >> 8U);
-    const uint nibbles = bytes ^ ((bytes & 0xF0F0F0F0U) >> 4U);
-    const uint pairs = nibbles ^ ((nibbles & 0xCCCCCCCCU) >> 2U);
-    return pairs ^ ((pairs & 0xAAAAAAAAU) >> 1U);
-}
-
-static inline auto sobol_time(const uint moment, const uint2 seed) -> uint2 { return metal::reverse_bits(nested_scramble(uint2(sobol_order(moment), moment), seed)); }
-
 struct Sample_sequence {
     uint pixel;
     uint frame;
     uint key;
     uint depth;
 
+    static auto order(const uint index) -> uint {
+        const uint halves = index ^ (index >> 16U);
+        const uint bytes = halves ^ ((halves & 0xFF00FF00U) >> 8U);
+        const uint nibbles = bytes ^ ((bytes & 0xF0F0F0F0U) >> 4U);
+        const uint pairs = nibbles ^ ((nibbles & 0xCCCCCCCCU) >> 2U);
+        return pairs ^ ((pairs & 0xAAAAAAAAU) >> 1U);
+    }
+
+    static auto time(const uint moment, const uint2 seed) -> uint2 { return metal::reverse_bits(nested_scramble(uint2(order(moment), moment), seed)); }
+
     auto operator()(const uint index, const uint dimension = 0U) const -> Sample_point {
         const uint4 fields = pcg(uint4(key, dimension, 0U, 1U));
         const uint4 seeds = pcg(fields);
-        const uint order = metal::reverse_bits(nested_scramble(metal::reverse_bits((pixel << depth) | index), fields.x));
-        const uint even = metal::insert_bits(order, nested_scramble(order >> depth, fields.y), depth, uint(sizeof(uint) * CHAR_BIT) - depth);
-        const uint2 filled = metal::reverse_bits(uint2(even, nested_scramble(sobol_order(order), fields.z)));
-        return {unit_draws(filled ^ sobol_time(frame << depth, seeds.xy))};
+        const uint place = metal::reverse_bits(nested_scramble(metal::reverse_bits((pixel << depth) | index), fields.x));
+        const uint even = metal::insert_bits(place, nested_scramble(place >> depth, fields.y), depth, uint(sizeof(uint) * CHAR_BIT) - depth);
+        const uint2 filled = metal::reverse_bits(uint2(even, nested_scramble(order(place), fields.z)));
+        return {unit_draws(filled ^ time(frame << depth, seeds.xy))};
     }
 
     auto triple(const uint index, const uint dimension = 0U) const -> float3 { return float3((*this)(index, 2U * dimension).square, (*this)(index, 2U * dimension + 1U).scalar()); }
@@ -90,7 +90,7 @@ static inline auto blue_noise(const metal_table_texture masks, const uint frames
     const uint4 seeds = pcg(uint4(key, 0U, 0U, 1U));
     const uint2 extent(masks.get_width(), masks.get_height() / frames);
     const float4 stored = masks.read((pixel + (seeds.xy >> 16U)) % extent + uint2(0U, extent.y * (frame % frames)));
-    return metal::fract(stored + unit_draws(uint4(sobol_time(frame / frames, seeds.xy), sobol_time(frame / frames, seeds.zw))));
+    return metal::fract(stored + unit_draws(uint4(Sample_sequence::time(frame / frames, seeds.xy), Sample_sequence::time(frame / frames, seeds.zw))));
 }
 
 static inline auto bayer_threshold(const uint2 pixel, const uint doublings) -> float {
