@@ -45,11 +45,6 @@ typedef struct Hatching {
     uint32_t seed;
 } Hatching;
 
-typedef struct Engraving {
-    Hatching hatching;
-    Hatch_layer layers[2];
-} Engraving;
-
 typedef enum __attribute__((enum_extensibility(closed))) imaging_hatching_role : uint32_t {
     imaging_hatching_role_drawing MEANING("The finished drawing, premultiplied with the coverage of the picture"),
     imaging_hatching_role_picture MEANING("Picture to draw, premultiplied linear light"),
@@ -69,7 +64,6 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_hatching_role :
 static_assert(sizeof(Hatch_layer) == 96U && alignof(Hatch_layer) == 4U);
 static_assert(sizeof(Hatching) == 72U && alignof(Hatching) == 4U);
 static_assert(imaging_hatching_role_grounds + 2U * hatch_most_grounds <= imaging_hatching_role_rows && imaging_hatching_role_rows + 2U * hatch_most_layers <= 64U);
-static_assert(sizeof(Engraving) == 264U && alignof(Engraving) == 4U);
 
 // --- [LAYERS]
 

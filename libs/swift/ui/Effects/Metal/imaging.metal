@@ -18,7 +18,7 @@ INSTANTIATE_NAMED_VIEW("effect_deband_view", Deband);
 INSTANTIATE_NAMED_VIEW("effect_antialias_view", Antialias);
 INSTANTIATE_NAMED_VIEW("nearby_guided", Imaging_guided);
 INSTANTIATE_NAMED_VIEW("nearby_tone", Nearby_tone);
-INSTANTIATE_NAMED_VIEW("engraving", Engraving);
+INSTANTIATE_NAMED_VIEW("effect_hatching_view", Hatching);
 INSTANTIATE_VIEW(imaging_blur);
 INSTANTIATE_VIEW(imaging_path_blur);
 
