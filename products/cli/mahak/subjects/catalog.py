@@ -37,9 +37,9 @@ PICTURES: Final = STILLS | SUFFIXES | Clip.suffixes
 class Row(Document, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
     """One entry of a comparison list: a `candidate` by its word or a design in place of one, and the word of what it stands beside.
 
-    Paths start at the folder of the list. `width` is the meters both span where neither states them, `thickness` the
-    meters light from behind crosses in the thing, `families` more names that count as recognizing it and `missing`
-    what the candidate cannot show yet.
+    Paths start at the folder of the list. `width` is the meters both span, whatever a supplier or a camera says of
+    them, `thickness` the meters light from behind crosses in the thing, `families` more names that count as
+    recognizing it and `missing` what the candidate cannot show yet.
     """
 
     name: str = ""
@@ -56,8 +56,8 @@ class Subject(msgspec.Struct, frozen=True, kw_only=True):
     """One thing to compare, with the names a judge may give it and what it stands beside.
 
     `word` names it again on the command line. `medium` is None where neither it nor the caller states one.
-    `reference` is the word of what it stands beside, its path starting at `folder`, and `width` the meters that thing
-    spans where it states none. `families` are the names that count as recognizing it.
+    `reference` is the word of what it stands beside, its path starting at `folder`, and `width` the meters its row
+    states for both. `families` are the names that count as recognizing it.
     """
 
     name: str
@@ -78,9 +78,10 @@ class Subject(msgspec.Struct, frozen=True, kw_only=True):
         match self.source:
             case Design(document=document):
                 return f"design of {' + '.join('/'.join(str(stage[key]) for key in ('stage', 'base') if key in stage) for stage in document.stages)}"
-            case Maps(channels=channels, width=width, textures=textures):
-                unread = f", without {', '.join(file.name for file in textures.unmatched)}, which names no map" if textures.unmatched else ""
-                return f"maps of {', '.join(kind.name.casefold().replace('_', ' ') for kind in channels)}{f' over {width:g} m' if width else ''}{unread}"
+            case Maps(channels=channels, width=width, textures=textures, provenance=origin):
+                extent = origin.settings.get("width") or (f"{width:g} m across" if width else "of unknown width")
+                unread = f"without {', '.join(file.name for file in textures.unmatched)}, which names no map" if textures.unmatched else ""
+                return ", ".join(filter(None, (f"maps of {', '.join(kind.name.casefold().replace('_', ' ') for kind in channels)}", extent, unread)))
             case Captures(captures=captures, provenance=origin) as held:
                 moving = len({capture.file for capture in captures if capture.index is not None})
                 first, count = Path(captures[0].file).name, len(captures)
@@ -110,8 +111,8 @@ class Catalog(msgspec.Struct, frozen=True, kw_only=True):
 
     `cache` keeps camera raw and HEIC photographs developed. `folder` is where relative paths start, `library` the
     folders holding references by title, and `presets` tells whether a material library can read presets joined by
-    `+` as a design. `width` is the meters a thing spans or a
-    ruler in its picture. Numbered pictures of a folder are the frames of a clip where a `rate` plays them, and
+    `+` as a design. `width` is the meters a thing spans or a ruler in its picture, which wins over its supplier, a
+    scanner and a camera. Numbered pictures of a folder are the frames of a clip where a `rate` plays them, and
     stills without one.
     """
 

@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable, Mapping
 from functools import cache
+import math
 from pathlib import Path
 
 from expression import Error, Ok
@@ -37,21 +38,31 @@ class Maps(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def of(cls, folder: Path, files: Iterable[Path], width: float | Ruler | None = None, /) -> "Outcome[Maps]":
-        """Reads the maps of a folder with what the `source.json` beside them states, `width` standing for the meters across that it leaves out."""
+        """Reads the maps of a folder with what its supplier states in the `source.json` beside them.
+
+        A `width` its caller states wins over the supplier's, carries the relief with it and leaves both numbers in the settings.
+
+        Returns:
+            The set, or the faults of an unreadable map or statement.
+        """
 
         def surface(stated: _Stated, textures: TextureSet, /) -> "Maps":
             columns, rows = textures.extents[next(iter(textures.files))]
-            across = stated.width_m or (width.width(columns) if isinstance(width, Ruler) else width)
+            wide, high = stated.size_m or (stated.width_m, None)
+            across = (width.width(columns) if isinstance(width, Ruler) else width) or wide
+            share = 1.0 if across is None or wide is None else across / wide
+            origin = stated.provenance or Provenance(route=Route.MAPS, input=str(folder))
+            differs = {} if math.isclose(share, 1.0, rel_tol=0.01) else {"width": f"{across:g} m stated, {wide:g} m by its supplier"}
             return cls(
                 folder=folder,
-                textures=textures if textures.size is not None or across is None else msgspec.structs.replace(textures, size=(across, across * rows / columns)),
-                relief=stated.height_scale_m,
-                provenance=stated.provenance or Provenance(route=Route.MAPS, input=str(folder)),
+                textures=msgspec.structs.replace(textures, size=None if across is None else (across, across * rows / columns if high is None else high * share)),
+                relief=None if stated.height_scale_m is None else stated.height_scale_m * share,
+                provenance=msgspec.structs.replace(origin, settings={**origin.settings, **differs}),
                 reference=stated.reference,
             )
 
         stated = RecordFile(path=folder / "source.json", decoder=msgspec.json.Decoder(_Stated)).found().map(lambda found: found.default_value(_Stated()))
-        return stated.bind(lambda held: combined(Ok(held), TextureSet.read(files, size=held.size_m)).map(surface))
+        return stated.bind(lambda held: combined(Ok(held), TextureSet.read(files)).map(surface))
 
     @staticmethod
     def recognized(files: Iterable[Path], /) -> bool:
