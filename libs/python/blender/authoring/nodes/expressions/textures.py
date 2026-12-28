@@ -65,8 +65,8 @@ class NodeRecord(msgspec.Struct, frozen=True, kw_only=True):
 # --- [TEXTURES]
 
 
-class Texture(NodeRecord, frozen=True, kw_only=True):
-    """Texture node read at a point in space."""
+class Texture(NodeRecord, frozen=True, kw_only=True, tag=True):
+    """Texture node read at a point in space. Stored under the name of its class, so a field can take one of several."""
 
     @property
     def dimensions(self) -> str:
