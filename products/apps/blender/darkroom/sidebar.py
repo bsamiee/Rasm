@@ -8,7 +8,7 @@ from bl_ui.space_image import IMAGE_HT_header
 from bl_ui.space_node import NODE_HT_header
 from bl_ui.space_view3d import VIEW3D_HT_header
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, NOTHING, Ok, Option
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -34,8 +34,8 @@ from rasm.editors.screens.areas import EditorArea
 from rasm.editors.screens.arrangements import Arrangement, EditorPlacement, EditorState
 from rasm.lights.sun import SceneSun
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.render.execution.slots import RenderSlots
 from rasm.render.compositor_effects import Enabled
+from rasm.render.execution.slots import RenderSlots
 from rasm.render.node_previews.controls import NodePreview
 from rasm.render.paths.templates import ScenePaths
 
