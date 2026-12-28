@@ -301,7 +301,7 @@ private struct MaterialResponse: View {
         return Binding(
             get: { Double(lane.map { lane in knot.value[lane] } ?? knot.at) },
             set: { value in
-                let lanes = lane.map { lane in lanes == 1 ? SIMD4(repeating: Float(value)) : knot.value.replacing(lane, with: Float(value)) } ?? knot.value
+                let lanes: SIMD4<Float> = lane.map { lane in lanes == 1 ? SIMD4(repeating: Float(value)) : knot.value.replacing(lane, with: Float(value)) } ?? knot.value
                 let next = FieldResponse.Knot(lane == nil ? Float(value) : knot.at, lanes)
                 store(response.knots.enumerated().map { place, held in place == index ? next : held })
             })
