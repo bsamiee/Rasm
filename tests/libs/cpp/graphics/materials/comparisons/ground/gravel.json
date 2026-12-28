@@ -52,7 +52,7 @@
                         "packing": {
                             "volume": 0.72,
                             "clustering": { "contrast": 0.29 },
-                            "grading": { "sieves": [{ "opening": 0.63, "passing": 1 }, { "opening": 0.475, "passing": 0.89 }, { "opening": 0.27, "passing": 0.5 }, { "opening": 0.156, "passing": 0.113 }, { "opening": 0.096, "passing": undefined }] }
+                            "grading": { "sieves": [{ "opening": 0.63, "passing": 1 }, { "opening": 0.475, "passing": 0.89 }, { "opening": 0.27, "passing": 0.5 }, { "opening": 0.156, "passing": 0.113 }, { "opening": 0.096 }] }
                         },
                         "parts": { "limestone": { "kind": { "body": { "color": [0.336, 0.329, 0.314] }, "figure": { "color": [0.435, 0.438, 0.423] } } } }
                     },
@@ -88,7 +88,7 @@
                         "parts": { "verona": { "share": 0.004 }, "limestone": { "share": 0.25 }, "basalt": { "share": 0.155 }, "granite": { "share": 0.051 } },
                         "packing": {
                             "volume": 0.84,
-                            "grading": { "sieves": [{ "opening": 0.487, "passing": 1 }, { "opening": 0.305, "passing": 0.49 }, { "opening": 0.184, "passing": 0.27 }, { "opening": 0.09, "passing": 0.085 }, { "opening": 0.046, "passing": undefined }] },
+                            "grading": { "sieves": [{ "opening": 0.487, "passing": 1 }, { "opening": 0.305, "passing": 0.49 }, { "opening": 0.184, "passing": 0.27 }, { "opening": 0.09, "passing": 0.085 }, { "opening": 0.046 }] },
                             "shape": { "base": "river", "raggedness": 0.029, "fraying": 0.27 }
                         }
                     },

@@ -158,7 +158,7 @@
                     "aggregate": {
                         "packing": {
                             "volume": 0.73,
-                            "grading": { "sieves": [{ "opening": 0.29, "passing": 1 }, { "opening": 0.205, "passing": 0.67 }, { "opening": 0.124, "passing": 0.19 }, { "opening": 0.074, "passing": undefined }] },
+                            "grading": { "sieves": [{ "opening": 0.29, "passing": 1 }, { "opening": 0.205, "passing": 0.67 }, { "opening": 0.124, "passing": 0.19 }, { "opening": 0.074 }] },
                             "shape": { "base": "river", "roundness": 0.5, "roundness_spread": 0.26 }
                         },
                         "parts": [
