@@ -130,5 +130,6 @@
                 { "travel": 0.06, "slip": [-0.025, 0.045], "turn": -0.03 }
             ]
         }
-    }
+    },
+    "Imaging_copy_run": { "office": { "machine": "office", "copies": 1 }, "worn": { "source": "Chosen by eye", "machine": "worn", "copies": 3 } }
 }
