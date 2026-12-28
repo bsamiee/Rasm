@@ -129,6 +129,7 @@ function(target_metallib target)
         BYPRODUCTS "$<${released}:${output}sym>"
         COMMAND "${node}" "${driver}" --link "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${output}" ${metal_options} -frecord-sources ${library_LINK_OPTIONS} -- ${air_files} ${linked}
         COMMAND "$<${released}:${xcrun};--sdk;macosx;metal-dsymutil;--flat;--remove-source;${output}>"
+        COMMAND "$<${released}:${xcrun};--sdk;macosx;metal-strip;-S;--compress-sections=MODULE_LIST;${output}>"
         DEPENDS ${air_files} ${linked} "${metal_config}" ${driver_sources} ${codegen}
         DEPENDS_EXPLICIT_ONLY
         COMMAND_EXPAND_LISTS
