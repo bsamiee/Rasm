@@ -1,14 +1,14 @@
-"""Analytic subpixel motion, boundary gates, and Hypothesis convex-combination invariants for `temporal_denoise`."""
+"""Analytic subpixel motion, boundary gates, and Hypothesis convex-combination invariants for `reconstruct`."""
 
 from functools import partial
 
-from colour import HSV_to_RGB
 from hypothesis import given, strategies
 import numpy
 from numpy.typing import NDArray
 import pytest
 
 from rasm.rasters.analysis.temporal import reconstruct, TemporalDenoise, TemporalFrame
+from rasm.rasters.color.colour_science import colour
 from rasm.rasters.errors import RasterReason
 from rasm.testing.outcomes import refused, settled
 
@@ -55,7 +55,7 @@ def test_temporal_denoise_matches_analytic_subpixel_edge_and_disocclusion_refere
 def test_temporal_denoise_wraps_hsv_hue_distance_across_red_seam() -> None:
     """Circular hue distance `min(|dh|, 1 - |dh|)` blends `0.98` with `0.02` (distance `0.04 < 0.1`) while rejecting opposite hue `0.50`."""
     settings = TemporalDenoise(saturation=0.5, value=0.5, max_weight=0.25, tolerance=0.1)
-    colors = HSV_to_RGB(numpy.array(((0.98, 0.8, 0.6), (0.02, 0.8, 0.6), (0.50, 0.8, 0.6)), dtype=numpy.float64))
+    colors = colour.HSV_to_RGB(numpy.array(((0.98, 0.8, 0.6), (0.02, 0.8, 0.6), (0.50, 0.8, 0.6)), dtype=numpy.float64))
     motion = _zero_motion()
     center, close, far = (TemporalFrame(color=numpy.full((4, 4, 4), (float(r), float(g), float(b), 1.0), dtype=numpy.float32), motion=motion) for r, g, b in colors)
     blended = settled(reconstruct(settings, center, close))
