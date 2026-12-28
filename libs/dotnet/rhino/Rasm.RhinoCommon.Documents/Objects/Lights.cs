@@ -174,10 +174,7 @@ public readonly union LightColor(Color, UnitsNet.Temperature, ColorFilter) {
             ColorFilter filter => filter.Light,
         };
 
-    public static LightColor Of(Unicolour light) {
-        Rgb255 bytes = light.Rgb.Byte255.Clipped;
-        return Color.FromArgb(bytes.R, bytes.G, bytes.B);
-    }
+    public static LightColor Of(Unicolour light) => Lights.Rounded(light);
 
     internal (Color Diffuse, double Gain) Emitted(float gamma) => this is Color diffuse ? (diffuse, 1d) : Lights.Emitted(Light, gamma);
 }
@@ -295,12 +292,18 @@ public static class Lights {
             var peak => new Unicolour(light.Configuration, ColourSpace.RgbLinear, light.RgbLinear.R / peak, light.RgbLinear.G / peak, light.RgbLinear.B / peak),
         };
 
-    internal static (Color Diffuse, double Gain) Emitted(Unicolour light, float gamma)
-        => (Color4f.ApplyGamma(new Color4f((float)light.RgbLinear.R, (float)light.RgbLinear.G, (float)light.RgbLinear.B, 1f), 1f / gamma).AsSystemColor(),
-            light.Xyz.Y switch {
-                > 0d and var luminance => 1d / luminance,
-                _ => 1d,
-            });
+    internal static Color Rounded(Unicolour light) {
+        Rgb255 bytes = light.Rgb.Byte255.Clipped;
+        return Color.FromArgb(bytes.R, bytes.G, bytes.B);
+    }
+
+    internal static (Color Diffuse, double Gain) Emitted(Unicolour light, float gamma) {
+        Color4f encoded = Color4f.ApplyGamma(new Color4f((float)light.RgbLinear.R, (float)light.RgbLinear.G, (float)light.RgbLinear.B, 1f), 1f / gamma);
+        return (Rounded(new Unicolour(ColourSpace.Rgb, encoded.R, encoded.G, encoded.B)), light.Xyz.Y switch {
+            > 0d and var luminance => 1d / luminance,
+            _ => 1d,
+        });
+    }
 
     public static IO<float> PreProcessGamma(RhinoDoc doc)
         => (from settings in use(() => doc.RenderSettings)
