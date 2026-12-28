@@ -57,7 +57,7 @@ public sealed record MaterialX : MaterialFormat {
     public override IO<Seq<MaterialImport>> Read(string path)
         => from source in IO.liftAsync(env => File.ReadAllTextAsync(path, env.Token))
            from graph in IO.lift(() => XDocument.Parse(source)).MapFail(error => Fault.Wrap(error, ImagingReason.Unreadable, path))
-           from read in Read(graph, file => PictureFile.Read(Path.GetFullPath(file, Path.GetDirectoryName(Path.GetFullPath(path)) ?? ""), values: true))
+           from read in Read(graph, file => PictureFile.Read(Path.GetFullPath(Path.Combine(path, "..", file)), values: true))
            select read;
 
     [Description("Materials of a document held in memory, whose pictures the caller opens by the names it gives them")]
@@ -156,8 +156,8 @@ public sealed record MaterialX : MaterialFormat {
             LaneRange light = maps.Range(MaterialProperty.Emission);
             Folding folding = new(parts && (maps.Mixed || (tinted && maps.Reaches(MaterialProperty.Conductor, 3))),
                 merged, textures.Joins, Some(light.Most.W).Filter(_ => !strength && light.Varies(3)));
-            Seq<(MaterialProperty Property, Seq<MaterialProperty> Reads)> measured = toSeq(folding.Joined ? s_joined : s_apart).Filter(fold => fold.Value.Exists(maps.Matters)).Map(static fold => (fold.Key, fold.Value))
-                + folding.White.Map(static _ => (MaterialProperty.Emission, Seq<MaterialProperty>())).ToSeq();
+            Seq<(MaterialProperty Property, Seq<MaterialProperty> Reads)> measured = toSeq(folding.Joined ? s_joined : s_apart).Filter(fold => fold.Value.Exists(maps.Matters)).Map(static fold => (Property: fold.Key, Reads: fold.Value))
+                + folding.White.Map(static _ => (Property: MaterialProperty.Emission, Reads: Seq<MaterialProperty>())).ToSeq();
             return new Composition(maps, textures, stem, folding, measured.ToFrozenDictionary(static fold => fold.Property,
                 fold => maps.Range(fold.Property, fold.Reads, (texel, _) => folding.Folded(texel).Values(fold.Property))));
         }
