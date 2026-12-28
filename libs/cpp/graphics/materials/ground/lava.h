@@ -112,6 +112,13 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
         const Surface_location flow = local.moved(float3(-drag, 0.0F, 0.0F), streamed);
         const auto ropes =
             with<&material_crests::wavelength, &material_crests::direction, &material_crests::seed>(folds, folds.wavelength * metal::sqrt(renewed), 0.0F, branch(folds.seed, piece.name));
+        const auto exposed = [&] {
+            const float span = metal::max(ropes.wavelength, lobe);
+            const float width = metal::min(span, metal::max(ropes.wavelength, swell.wavelength));
+            const Dual<2> torn = rough<6U>(flow, float3(width, span, width), swell.hurst, branch(seed, 3U), ropes.wavelength);
+            return exp(-renewal * normal_survival(torn + streamed * safe_div(drag, span)));
+        };
+        const Dual<2> exposure = spread && renewal > 0.0F && ropes.active() ? exposed() : Dual<2>(1.0F);
         const Pattern_period period = substrate.period.on(flow);
         const auto refolded = [&] {
             const auto broad = with<&material_crests::wavelength, &material_crests::seed>(ropes, ropes.wavelength * refolding, branch(ropes.seed, 1U));
@@ -119,7 +126,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
             return broad(flow, period) * broad.height() * max(compression, 0.0F);
         };
         const Dual<2> buckle = ropes.active() && refolding > 0.0F ? refolded() : Dual<2>();
-        const Surface_location folded = flow.moved(float3(-1.0F, 0.0F, 0.0F), buckle);
+        const Surface_location folded = flow.moved(float3(-1.0F, 0.0F, 0.0F), buckle + drag * (1.0F - sqrt(exposure)));
         const Dual<2> crest = ropes(folded, period);
         const Dual<2> gathered = buckle * safe_div(1.0F, ropes.height() * refolding);
         const Dual<2> roped = (crest * ropes.height() * (1.0F + gathered) + buckle) * crown;
@@ -138,15 +145,8 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
             with<&shading_surface_properties::film_weight, &shading_surface_properties::film_thickness, &shading_surface_properties::film_ior>(skin.surface, float(sheen > 0.0F), sheen, oxide));
         const Surface_state cooled = cracked ? network.sealed(glass, bare, filled(network, found)) : glass;
 
-        const auto exposed = [&] {
-            const float span = metal::max(ropes.wavelength, lobe);
-            const float width = metal::min(span, metal::max(ropes.wavelength, swell.wavelength));
-            const float torn = rough<6U>(flow, float3(width, span, width), swell.hurst, branch(seed, 3U), ropes.wavelength).value;
-            return metal::exp(-renewal * normal_survival(torn + streamed.value * safe_div(drag, span)));
-        };
-        const float exposure = spread && renewal > 0.0F && ropes.active() ? exposed() : 1.0F;
-        const float strain = M_PI_F * ropes.steepness * (gathered.value + crest.value);
-        const float elapsed = hours * exposure * metal::exp(2.0F * strain);
+        const float strain = M_PI_F * ropes.steepness * ((1.0F - crest.value) * (1.0F - ropes.sharpness) - gathered.value);
+        const float elapsed = hours * exposure.value * metal::exp(2.0F * strain);
         const float face = skin_temperature(elapsed);
         const float rind = 0.015F * metal::sqrt(elapsed * (60.0F / 12.5F));
         const auto lit = [&] {
