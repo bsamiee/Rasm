@@ -137,7 +137,7 @@ public sealed record HiddenLineShapes : Shapes<Curve> {
                            .Bind(static row => row.Spans.Map(span => new Piece(row.Curve, span, row.Line, Old: true)))
                        + fresh.Bind(row => row.Spans.Map(span => new Piece(row.Curve, span, row.Line with { Curve = parent(row.Line) }, Old: false))))
                    .GroupBy(static piece => (piece.Line.Subject, piece.Line.Curve, piece.Line.Visibility, piece.Line.SceneSilhouette)))
-                   .Bind(group => toSeq(group.OrderBy(static piece => piece.Span.T0)).Strict()
+                   .Bind(pieces => toSeq(pieces.OrderBy(static piece => piece.Span.T0)).Strict()
                        .Runs((prior, next) => prior.Old != next.Old && prior.End.DistanceTo(next.Start) <= 2d * tolerance)).Strict()
                from patch in Scopes.Acquired(Scopes.Transfer(() => new ViewportInfo(_drawing.View), view =>
                    Scopes.Transfer(runs.Map(run => Stitched(conditions.Tolerances, run))).Map(curves => new HiddenLineShapes(_drawing with { View = view }, [], _seen, WorldToDrawing,
