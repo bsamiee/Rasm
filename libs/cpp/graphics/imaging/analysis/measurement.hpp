@@ -24,6 +24,7 @@ CONSTANT uint32_t quantities_constant_whole MEANING("1 for all four lanes of a r
 
 CONSTANT uint32_t ranks_most_digits = 1U << 20U;
 CONSTANT uint32_t palette_lanes = 6U;
+CONSTANT uint32_t palette_slots MEANING("Pixels kept to find the one farthest from every color, each the farthest of those that share its place in a row of as many") = 1U << 12U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

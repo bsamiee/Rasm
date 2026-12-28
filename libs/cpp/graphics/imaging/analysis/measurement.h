@@ -133,7 +133,10 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_ranks_order : u
 
 typedef struct imaging_palette {
     uint32_t count PARAMETER(parameter_unit_one, 1U, imaging_palette_limit, "Colors to find");
-    uint32_t turns PARAMETER(parameter_unit_one, 1U, imaging_palette_turn_limit, "Times each color moves to the mean of the pixels nearest it. It starts from the pixels at even steps of light")
+    uint32_t turns PARAMETER(parameter_unit_one,
+        1U,
+        imaging_palette_turn_limit,
+        "Times each color moves to the mean of the pixels nearest it. It starts from the pixels at even steps of light, and where no pixel is nearest it, it goes to the one farthest from them all")
         USUAL(8U, 24U);
     uint32_t perceived MEANING("1 to compare colors as they are seen, in Oklab, 0 to compare them as they are stored");
     metal_working_gamut gamut MEANING("Primaries of the linear light the colors are seen in");
@@ -191,8 +194,11 @@ typedef struct imaging_scope_drawing {
 typedef struct imaging_tiles {
     uint32_t columns PARAMETER(parameter_unit_one, 1, pixel_maximum_texture_side, "Tiles across the region of the first reading") USUAL(4, 32);
     uint32_t rows PARAMETER(parameter_unit_one, 1, pixel_maximum_texture_side, "Tiles down that region") USUAL(4, 32);
-    float low PARAMETER(
-        parameter_unit_one, 0.0F, 1.0F, "Share of the pixels of a tile below its low level. 0 with 1 for the high one gives the exact ends, anything between one of 64 even steps of display code");
+    float low PARAMETER(parameter_unit_one,
+        0.0F,
+        1.0F,
+        "Share of the pixels of a tile below its low level. 0 with 1 for the high one gives the exact ends. Anything between finds one of 63 even steps of display code from "
+        "black to white, which go on to 100 times its light");
     float high PARAMETER(parameter_unit_one, 0.0F, 1.0F, "The same for its high level");
 } imaging_tiles;
 

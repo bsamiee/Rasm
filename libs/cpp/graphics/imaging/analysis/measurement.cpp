@@ -167,22 +167,22 @@ auto clustered(Plan& plan, const Sampled_source& sampled, const imaging_palette&
     const auto seeds = ranked(plan, source, content, steps, rank_table(steps));
     const Record record{palette};
     return std::ranges::fold_left(std::views::indices(palette.turns), seeds, [&](Resource held, std::uint32_t turn) {
-        const auto sums = plan.scratch(scheduling::buffer(std::uint64_t{palette.count} * palette_lanes * sizeof(std::uint64_t), true));
+        const std::array gathered{plan.scratch(scheduling::buffer(std::uint64_t{palette.count} * palette_lanes * sizeof(std::uint64_t), true)), plan.scratch(words(palette_slots))};
         plan.update({.function = "imaging_palette_gather", .grid = {content.extent[0], content.extent[1], 1U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(palette.count)},
-            sums,
+            gathered,
             {.resources = read_by(source.pictures, held), .records = {Record{source.reading}, record}});
-        return plan.run({.function = "imaging_palette_means"}, turn + 1U == palette.turns ? table : numbers(palette.count, 2U), {.resources = {held, sums}, .records = {record}});
+        return plan.run({.function = "imaging_palette_means"},
+            turn + 1U == palette.turns ? table : numbers(palette.count, 2U),
+            {.resources = read_by(source.pictures, held, gathered[0], gathered[1]), .records = {Record{source.reading}, record}});
     });
 }
 
 // --- [SCOPES]
 
 auto tallied(Plan& plan, const Measured_pictures& pictures, const imaging_scope& scope, const Placed_reading& pixels, Resource tallies) -> Resource {
-    auto placed_scope = scope;
-    placed_scope.pixels = pixels.settings;
     plan.add(over_region({.function = "imaging_scope_tally"}, pixels),
         {texture(0U, pictures.picture), texture(1U, pictures.other), texture(2U, pictures.ranks), texture(3U, pictures.selection), storage(2U, tallies, scheduling_access_updated)},
-        {.records = {Record{placed_scope}, Record{pixels.place}}});
+        {.records = {Record{scope}, Record{pixels.place}}});
     return tallies;
 }
 
@@ -334,8 +334,9 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
     });
 
     std::ranges::for_each(borrowed(measurement.scope, 1UZ), [&](const imaging_scope_view& view) {
-        const auto& scope = view.drawing.scope;
+        auto scope = view.drawing.scope;
         const auto pixels = placed_here(scope.pixels);
+        scope.pixels = pixels.settings;
         const auto counts = as_role(imaging_measurement_role_tallies, scheduling::buffer(imaging_scope_bytes(&scope), true));
         const auto tallies = plan.holds(imaging_measurement_role_tallies) ? plan.supplied(imaging_measurement_role_tallies, counts)
                                                                           : added_to(Going_on::tallies, counts, [&](Resource own) { return tallied(plan, pictures, scope, pixels, own); });
@@ -343,7 +344,7 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
         plan.add({.function = "imaging_scope_tallies", .grid = {scope.columns, scope.rows, 1U}, .cut = scheduling_axis_flags_all},
             {texture(0U, plan.result(imaging_measurement_role_counts, numbers(scope.columns, scope.rows)), scheduling_access_written), storage(2U, tallies)},
             {.records = {Record{scope}}});
-        plan.output({.function = "imaging_scope_cells"}, as_role(imaging_measurement_role_cells, each_pixel), {.resources = {pictures.picture}, .records = {Record{scope}, Record{pixels.place}}});
+        plan.output({.function = "imaging_scope_cells"}, as_role(imaging_measurement_role_cells, each_pixel), {.resources = read_by(pictures), .records = {Record{scope}, Record{pixels.place}}});
     });
 
     std::ranges::for_each(borrowed(measurement.tiles, 1UZ), [&](const imaging_tiles& tiles) {

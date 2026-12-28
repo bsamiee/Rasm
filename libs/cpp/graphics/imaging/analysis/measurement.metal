@@ -38,7 +38,8 @@ constexpr constant float palette_steps = 0x1p19F;
 constexpr constant uint scope_planes = imaging_scope_planes;
 constexpr constant uint scope_group_bins = 1U << 10U;
 constexpr constant uint scope_overlap = 8U;
-constexpr constant uint tone_bins = 64U;
+constexpr constant uint tone_steps MEANING("Of display code from black to white") = 63U;
+constexpr constant uint tone_bins MEANING("Steps in all, up to 100 times the light of white") = 512U;
 constexpr constant float tone_gamma = 2.2F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -180,6 +181,19 @@ struct Measured_picture {
     }
 
     auto at(const uint2 pixel) const -> Measured_pixel { return bounds().holds(pixel) ? operator()(pixel) : Measured_pixel{float4(0.0F), 0.0F}; }
+};
+
+struct Scoped_pixel {
+    float4 color;
+    float4 values;
+    float2 share;
+    float weight;
+
+    static auto of(const Measured_picture picture, const uint2 at) -> Scoped_pixel {
+        const float4 color = straight_color(picture.pictures[0].read(at), picture.settings.alpha);
+        const bool counts = picture.bounds().holds(at) && color.a > 0.0F && metal::isfinite(color.a);
+        return {color, picture.lanes(color, at), picture.share(at), counts ? metal::max(picture.weight(color, at), 0.0F) : 0.0F};
+    }
 };
 
 struct Measured_part {
@@ -339,9 +353,9 @@ inline auto scope_place(const thread imaging_scope& scope, const float4 color, c
     }
 }
 
-inline auto scope_bin(const thread imaging_scope& scope, const float4 color, const float4 values, const float2 share, const uint plane) -> int {
+inline auto scope_bin(const thread imaging_scope& scope, const thread Scoped_pixel& pixel, const uint plane) -> int {
     const float2 bins(float(scope.columns), float(scope.rows));
-    const float2 place = color.a > 0.0F ? scope_place(scope, color, values[plane], share) : float2(NAN);
+    const float2 place = pixel.weight > 0.0F ? scope_place(scope, pixel.color, pixel.values[plane], pixel.share) : float2(NAN);
     const bool plotted = plane < scope.planes && !metal::any(metal::isnan(place)) && (scope.kind != imaging_scope_kind_plane || metal::all(place >= 0.0F && place <= bins));
     const uint2 bin = plotted ? uint2(metal::clamp(metal::floor(place), float2(0.0F), bins - 1.0F)) : uint2(0U);
     return plotted ? int(bin.y * scope.columns + bin.x) : -1;
@@ -518,11 +532,12 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
 // --- [PALETTES]
 
 [[kernel]] void imaging_palette_gather(device Palette_sums* const sums [[buffer(0)]],
+    device metal::atomic_uint* const farthest [[buffer(1)]],
     const metal::array<metal::texture2d<float, metal::access::read>, 3U> pictures [[texture(0)]],
     metal::texture2d<float> selection [[texture(3)]],
     metal::texture2d<float, metal::access::read> palette [[texture(4)]],
-    constant Placed_reading& reading [[buffer(1)]],
-    constant imaging_palette& record [[buffer(2)]],
+    constant Placed_reading& reading [[buffer(2)]],
+    constant imaging_palette& record [[buffer(3)]],
     const uint index [[thread_index_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
     threadgroup float4 held[most_colors];
@@ -536,20 +551,37 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
     const float2 place = picture.share(position);
     const metal::array<float, uint(palette_lanes)> amounts{{pixel.value.r, pixel.value.g, pixel.value.b, place.x, place.y, 1.0F}};
     each(Steps<uint(palette_lanes)>(pixel.weight > 0.0F ? uint(palette_lanes) : 0U), [&](const uint lane) { add_wide(sums[nearest].words[lane], stepped(pixel.weight * amounts[lane])); });
+    const float apart = metal::distance(color, entry(nearest).rgb);
+    const uint step = pixel.weight > 0.0F ? uint(apart / (1.0F + apart) * float(USHRT_MAX)) : 0U;
+    const uint row = (position.y * picture.extent.x + position.x) / palette_slots;
+    const uint slot = (position.y * picture.extent.x + position.x) % palette_slots;
+    static_cast<void>(step > 0U && row <= USHRT_MAX ? metal::atomic_fetch_max_explicit(farthest + slot, (step << 16U) | row, metal::memory_order_relaxed) : 0U);
 }
 
 [[kernel]] void imaging_palette_means(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> palette [[texture(1)]],
+    const metal::array<metal::texture2d<float, metal::access::read>, 3U> pictures [[texture(1)]],
+    metal::texture2d<float> selection [[texture(4)]],
+    metal::texture2d<float, metal::access::read> palette [[texture(5)]],
     const device Palette_sums* const sums [[buffer(0)]],
-    constant imaging_palette& record [[buffer(1)]]) {
+    const device uint* const farthest [[buffer(1)]],
+    constant Placed_reading& reading [[buffer(2)]],
+    constant imaging_palette& record [[buffer(3)]]) {
     const uint2 position = grid_position();
     const device auto& own = sums[position.x].words;
     const auto amount = [&](const uint lane) { return float(wide_sum(own[lane])); };
     const float weight = amount(5U);
     const auto mean = [&](const uint lane) { return amount(lane) / weight; };
+    const auto moved = [&] {
+        const float3 stood = palette.read(uint2(position.x, 0U)).rgb;
+        const uint2 most = fold(Steps<palette_slots>(), uint2(0U), [&](const uint slot, const uint2 held) { return farthest[slot] > held.x ? uint2(farthest[slot], slot) : held; });
+        const Measured_picture picture = Measured_picture::of(pictures, selection, reading);
+        const uint place = (most.x & uint(USHRT_MAX)) * palette_slots + most.y;
+        return most.x > 0U ? picture.at(uint2(place % picture.extent.x, place / picture.extent.x)).value.rgb : stood;
+    };
+    const bool first_empty = fold(Steps<most_colors>(position.x), true, [&](const uint at, const bool held) { return held && wide_sum(sums[at].words[5]) != 0L; });
     const auto color = [&] {
         const long total = fold(Steps<most_colors>(record.count), 0L, [&](const uint at, const long held) { return held + wide_sum(sums[at].words[5]); });
-        return weight > 0.0F ? float4(mean(0U), mean(1U), mean(2U), weight / float(total)) : float4(palette.read(uint2(position.x, 0U)).rgb, 0.0F);
+        return weight > 0.0F ? float4(mean(0U), mean(1U), mean(2U), weight / float(total)) : float4(first_empty ? moved() : palette.read(uint2(position.x, 0U)).rgb, 0.0F);
     };
     output.write(position.y == 0U ? color() : weight > 0.0F ? float4(mean(3U), mean(4U), 0.0F, weight / palette_steps) : float4(0.0F), position);
 }
@@ -599,17 +631,13 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
     threadgroup metal::atomic_uint held[scope_group_bins];
     const imaging_scope scope = settings;
     const uint2 position = grid_position();
-    const Measured_picture picture = Measured_picture::of(pictures, selection, {scope.pixels, place});
-    const float4 color = straight_color(pictures[0].read(position), scope.pixels.alpha);
-    const float4 values = picture.lanes(color, position);
-    const float2 share = picture.share(position);
-    const float weight = picture.bounds().holds(position) && color.a > 0.0F && metal::isfinite(color.a) ? picture.weight(color, position) : 0.0F;
-    const float wanted = weight > 0.0F ? metal::min(weight, most_votes) : 0.0F;
+    const Scoped_pixel pixel = Scoped_pixel::of(Measured_picture::of(pictures, selection, {scope.pixels, place}), position);
+    const float wanted = metal::min(pixel.weight, most_votes);
     const uint votes = uint(wanted) + uint(metal::fract(wanted) > unit_draws(place.origin.x + position.x, place.origin.y + position.y, scope.seed).x);
     const uint cells = scope.columns * scope.rows;
     const auto voted = [&](const auto tallies) {
         return each(Steps<scope_planes>(scope.planes), [&](const uint plane) {
-            const int bin = votes > 0U ? scope_bin(scope, color, values, share, plane) : -1;
+            const int bin = votes > 0U ? scope_bin(scope, pixel, plane) : -1;
             return bin >= 0 ? histogram_vote(tallies, plane * cells + uint(bin), votes) : 0U;
         });
     };
@@ -617,15 +645,14 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
 }
 
 [[kernel]] void imaging_scope_cells(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> picture [[texture(1)]],
+    const metal::array<metal::texture2d<float, metal::access::read>, 3U> pictures [[texture(1)]],
+    metal::texture2d<float> selection [[texture(4)]],
     constant imaging_scope& settings [[buffer(0)]],
     constant Measured_place& place [[buffer(1)]]) {
     const uint2 position = grid_position();
     const imaging_scope scope = settings;
-    const float2 share = (float2(place.origin.x, place.origin.y) + shading::sample_position(position)) / float2(place.whole.x, place.whole.y);
-    const float4 color = straight_color(picture.read(position), scope.pixels.alpha);
-    const float4 values = Color_reading{scope.pixels}(color);
-    const auto cell = [&](const uint plane) { return float(scope_bin(scope, color, values, share, plane)); };
+    const Scoped_pixel pixel = Scoped_pixel::of(Measured_picture::of(pictures, selection, {scope.pixels, place}), position);
+    const auto cell = [&](const uint plane) { return float(scope_bin(scope, pixel, plane)); };
     output.write(float4(cell(0U), cell(1U), cell(2U), cell(3U)), position);
 }
 
@@ -726,7 +753,7 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
         constexpr uint samples_per_thread = (uint(imaging_tile_most_pixels) + uint(imaging_tile_threads) - 1U) / uint(imaging_tile_threads);
         return fold_share<samples_per_thread>(span.x * span.y, worker, initial, [&](const uint offset, const auto held) __attribute__((always_inline)) {
             const float level = picture.level(start + uint2(offset % span.x, offset / span.x));
-            return present(level) ? accumulate(held, metal::saturate(level)) : held;
+            return present(level) ? accumulate(held, metal::max(level, 0.0F)) : held;
         });
     };
     const auto ends = [&] {
@@ -738,11 +765,9 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
     };
     const auto ranked = [&] {
         cumulative_histogram(counts, cumulative, worker, wave, [&](const auto vote) {
-            return over_levels(0U, [&](const uint, const float level) { return vote(uint(metal::powr(level, 1.0F / tone_gamma) * float(tone_bins - 1U) + 0.5F), 1U); });
+            return over_levels(0U, [&](const uint, const float level) { return vote(uint(metal::min(metal::powr(level, 1.0F / tone_gamma) * float(tone_steps) + 0.5F, float(tone_bins - 1U))), 1U); });
         });
-        const auto quantile = [&](const float share) {
-            return metal::powr(float(histogram_rank(tone_bins, share, [&](const uint at) { return cumulative[at]; })) / float(tone_bins - 1U), tone_gamma);
-        };
+        const auto quantile = [&](const float share) { return metal::powr(float(histogram_rank(tone_bins, share, [&](const uint at) { return cumulative[at]; })) / float(tone_steps), tone_gamma); };
         return index == 0U && cumulative[tone_bins - 1U] > 0U ? float2(quantile(tiles.low), quantile(tiles.high)) : float2(NAN);
     };
     const float2 tones = tiles.low == 0.0F && tiles.high == 1.0F ? ends() : ranked();

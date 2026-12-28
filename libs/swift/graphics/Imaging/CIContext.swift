@@ -11,7 +11,6 @@ package import Rendering
 enum ImagingContextCache {
     static let renders = FrameSchedule(depth: 3, limit: .seconds(10), access: .process)
     static let displayP3 = context(.extendedLinearDisplayP3)
-    static let linearSRGBUnpremultiplied = context(.extendedLinearSRGB, premultiplied: false)
     private static let deepDisplayP3 = context(.extendedLinearDisplayP3, format: .RGBAf)
 
     static func displayP3(for layout: BitmapLayout) -> CIContext {
@@ -21,10 +20,10 @@ enum ImagingContextCache {
         }
     }
 
-    private static func context(_ space: PixelColorSpace, format: CIFormat = .RGBAh, premultiplied: Bool = true) -> CIContext {
+    private static func context(_ space: PixelColorSpace, format: CIFormat = .RGBAh) -> CIContext {
         let options: [CIContextOption: Any?] = [
             .workingColorSpace: space.cgColorSpace, .workingFormat: format.rawValue, .cacheIntermediates: false,
-            .useSoftwareRenderer: MTLCreateSystemDefaultDevice()?.supportsFamily(.metal4) != true, .outputPremultiplied: premultiplied
+            .useSoftwareRenderer: MTLCreateSystemDefaultDevice()?.supportsFamily(.metal4) != true, .outputPremultiplied: true
         ]
         return CIContext(options: options.compactMapValues { $0 })
     }
