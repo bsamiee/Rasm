@@ -11,6 +11,8 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Materials;
+using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Fields;
@@ -163,7 +165,9 @@ internal sealed class Building {
             Shown = static state => DesignMaterial.Forming.IsSucc && state.Bench.Guided && !state.Selected.IsEmpty && !state.Selected.ForAll(static row => row.IsFormed),
             Help = "Give the selected walls maps of their own, sheltered, rained on and worn as they stand here. They keep the shared design, and form again when the building changes.",
         },
-        Row.Run<StudioState>("Show the Shared Maps", static state => ObjectForming.Release(state.Document, Walls(state)).Map(static _ => unit)) with {
+        Row.Run<StudioState>("Show the Shared Maps", static state => ObjectForming.Release(state.Document, Walls(state)).Bind(static given => when(given.Kept > 0, Notice.Tell(LocalText.Write(
+            "{count, plural, one {One material formed for these walls stays} other {{count, number} materials formed for these walls stay}} in the model, as another object or a saved snapshot may show them.",
+            ("count", given.Kept)))).As())) with {
             Shown = static state => state.Selected.Exists(static row => row.IsFormed),
             Help = "Let the selected walls show the repeating material again, as it looks away from any building.",
         },

@@ -21,7 +21,7 @@ public sealed class ObjectFormingTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         ObjectForming forming = new(new SurfaceMeasurement(UnitsNet.Length.FromCentimeters(5), new SurfaceMeasures(MaterialProperty.Visibility)));
 
-        (Guid shared, Guid own, int released, int left, Seq<Seq<Guid>> worn) = await RhinoHost.RunAsync(RhinoHost.Native(
+        (Guid shared, Guid own, (int Released, int Kept) released, int left, Seq<Seq<Guid>> worn) = await RhinoHost.RunAsync(RhinoHost.Native(
             from plugIn in IO.lift(static () => Session.PlugIn)
             from registered in Registration.Register(plugIn, DesignMaterial.Registered(TimeProvider.System, Some<DesignForming>(new MetalDesignForming(TimeProvider.System))))
             from walls in IO.lift(() => {
@@ -39,7 +39,7 @@ public sealed class ObjectFormingTests(Fixtures fixtures) {
             from back in Worn(doc, walls)
             select (shared.Id, Assert.Single(formed).Id, released, left, Seq(after, back))));
 
-        Assert.Equal((1, 0), (released, left));
+        Assert.Equal(((1, 0), 0), (released, left));
         Assert.Equal<Seq<Guid>>([[shared, shared], [own, shared]], worn);
 
         static IO<Seq<Guid>> Worn(RhinoDoc doc, Seq<Guid> walls)

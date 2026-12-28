@@ -85,20 +85,21 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
             from settled in measured.IterM(wall => Settled(doc, wall, gamma, Atom(HashSet<(Guid Owner, UInt128 Sheet)>())))
             select settled).Bracket();
 
-    [Description("Gives objects the shared design back, in one undo step, and answers how many had maps of their own")]
-    public static IO<int> Release(RhinoDoc doc, MaterialTarget target)
+    [Description("Gives objects the shared design back, in one undo step. Answers how many had maps of their own, and how many of those materials stay as another object or a saved snapshot may show them")]
+    public static IO<(int Released, int Kept)> Release(RhinoDoc doc, MaterialTarget target)
         => (from reached in target.Reached(doc)
             from held in reached.Filter(static row => row.Placed.Within.IsEmpty).Strict().ChooseM(row => row.Material(doc).Map(worn => Optional(worn as FormedMaterial).Map(material => (Row: row, Material: material))))
-            from shared in unless(held.IsEmpty, Commits.Commit(doc, "Share the Material Again",
+            let own = held.Map(static row => row.Material.Id).Distinct().Strict()
+            from kept in held.IsEmpty ? IO.pure(0) : Commits.Commit(doc, "Share the Material Again",
                 from freed in held.IterM(row =>
                     from design in row.Material.Restored(doc)
                     from owner in Calls.Of(() => doc.Objects.FindId(row.Row.Placed.Object.Id))
                     from cleared in row.Material.MappingChannel.Traverse(channel => TexturePlacement.Cleared(doc, design.Name, [owner], channel)).As()
                     from assigned in Target(owner.Id, row.Row.Faces).Assign(doc, new StoredMaterial(design))
                     select unit)
-                from removed in Contents.Purge(doc, RenderContentKind.Material, Some(held.Map(static row => row.Material.Id).Distinct().Strict()))
-                select unit)).As()
-            select held.Count).Bracket().OnMainThread;
+                from removed in Contents.Purge(doc, RenderContentKind.Material, Some(own))
+                select own.Count - removed.Count)
+            select (held.Count, kept)).Bracket().OnMainThread;
 
     private static MaterialTarget Target(Guid owner, Seq<ComponentIndex> faces)
         => new MaterialTarget.Surfaces(faces.IsEmpty ? Seq(SurfaceTarget.Whole(owner)) : faces.Map(face => new SurfaceTarget(owner, face)).Strict());
