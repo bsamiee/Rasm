@@ -172,7 +172,7 @@ internal static class ClickHouseTypes {
             mapping,
             static bodies => bodies.Traverse(identity).As().Map(static held => held.IsEmpty ? "1 = 1" : $"({string.Join(" AND ", held)})"),
             static bodies => bodies.Traverse(identity).As().Map(static held => held.IsEmpty ? "1 = 0" : $"({string.Join(" OR ", held)})"),
-            static body => body.Map(static rendered => $"(NOT ({rendered}))"),
+            static body => body.Map(static rendered => $"(NOT ifNull({rendered}, false))"),
             static (reference, column, op, value) =>
                 from name in ValidateIdentifier(column.ColumnName).Map(Quoted)
                 from literal in reference.Validated(value).Bind(held => FilterLiteral(column, held))
@@ -194,21 +194,21 @@ internal static class ClickHouseTypes {
 
     private static Fin<string> FilterLiteral(ColumnDescriptor column, FilterValue value)
         => value switch {
-            FilterValue.Flag { Value: var flag } => flag ? "true" : "false",
-            FilterValue.Integer { Value: var number } => number.ToString(CultureInfo.InvariantCulture),
-            FilterValue.Real { Value: var real } => double.IsFinite(real)
+            bool flag => flag ? "true" : "false",
+            long number => number.ToString(CultureInfo.InvariantCulture),
+            double real => double.IsFinite(real)
                 ? real.ToString("R", CultureInfo.InvariantCulture)
                 : Fault.Of(StorageReason.Invalid, (Column: column.MemberName, Value: real)),
-            FilterValue.Exact { Value: var exact } => exact.ToString(CultureInfo.InvariantCulture),
-            FilterValue.Text { Value: var text } => StringLiteral(text),
-            FilterValue.Uuid { Value: var id } => $"toUUID('{id:D}')",
-            FilterValue.Timestamp { Value: var at } => string.Create(CultureInfo.InvariantCulture, $"CAST('{at.ToDateTimeUtc():yyyy-MM-dd HH:mm:ss.fffffff}' AS {Instants})"),
-            FilterValue.CalendarDate { Value: var date } => string.Create(CultureInfo.InvariantCulture, $"toDate32('{date.ToDateOnly():yyyy-MM-dd}')"),
+            decimal exact => exact.ToString(CultureInfo.InvariantCulture),
+            string text => StringLiteral(text),
+            Guid id => $"toUUID('{id:D}')",
+            Instant at => string.Create(CultureInfo.InvariantCulture, $"CAST('{at.ToDateTimeUtc():yyyy-MM-dd HH:mm:ss.fffffff}' AS {Instants})"),
+            LocalDate date => string.Create(CultureInfo.InvariantCulture, $"toDate32('{date.ToDateOnly():yyyy-MM-dd}')"),
             FilterValue.Binary { Value: var bytes } => $"unhex('{Convert.ToHexStringLower(bytes.IsDefault ? [] : bytes.AsSpan())}')",
             FilterValue.Choice { Name: var name, Ordinal: var ordinal } => column.GetDbDataType(completeDataType: true).DataType is DataType.VarChar or DataType.NVarChar or DataType.Text
                 ? StringLiteral(name)
                 : ordinal.ToString(CultureInfo.InvariantCulture),
-            FilterValue.Span { Value: var span } => string.Create(CultureInfo.InvariantCulture, $"toInt128('{span.ToBigIntegerNanoseconds()}')"),
+            NodaTime.Duration span => string.Create(CultureInfo.InvariantCulture, $"toInt128('{span.ToBigIntegerNanoseconds()}')"),
         };
 
     private static void Timestamp(StringBuilder sql, DateTime utc) => sql.Append(CultureInfo.InvariantCulture, $"CAST('{utc:yyyy-MM-dd HH:mm:ss.fffffff}' AS {Instants})");

@@ -140,9 +140,9 @@ public abstract class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsync
                             ColumnRef.Of(static (WorkRow row) => row.VisibleAt),
                             ColumnRef.Of(static (WorkRow row) => row.Id),
                         ],
-                        Filter.Compare(static (WorkRow row) => row.Status, WorkStatus.Ready) | Filter.Compare(static (WorkRow row) => row.Status, WorkStatus.Leased),
+                        Filter.Of(static (WorkRow row) => row.Status == WorkStatus.Ready || row.Status == WorkStatus.Leased),
                         Descending: [ColumnRef.Of(static (WorkRow row) => row.Priority)]),
-                    new SchemaSpec<WorkRow>.Check($"{dialect.TablePrefix}work_status", Filter.In(static (WorkRow row) => row.Status, toSeq(Enum.GetValues<WorkStatus>()))),
+                    new SchemaSpec<WorkRow>.Check($"{dialect.TablePrefix}work_status", Filter.Of(static (WorkRow row) => Enum.GetValues<WorkStatus>().AsEnumerable().Contains(row.Status))),
                     new SchemaSpec<WorkRow>.Traffic(Workload.Hot),
                     .. Noticed(dialect, static row => row.Queue, ColumnRef.Of(static (WorkRow row) => row.Status)),
                 ]);

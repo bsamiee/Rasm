@@ -165,7 +165,7 @@ public sealed class OperationTests(Fixtures fixtures) {
     [Fact]
     public void ADeepFilterPreservesTheComparisonAndTheParityOfItsNegations() {
         const int Depth = (1 << 17) + 1;
-        Filter<Lot> nested = Enumerable.Range(0, Depth).Aggregate(Filter.Compare(static (Lot row) => row.Number, 7), static (filter, _) => !filter);
+        Filter<Lot> nested = Enumerable.Range(0, Depth).Aggregate(Filter.Of(static (Lot row) => row.Number == 7), static (filter, _) => !filter);
         Expression<Func<Lot, bool>> predicate = nested.Predicate(new MappingSchema()).ThrowIfFail();
         (bool negated, Expression leaf) = Enumerable.Range(0, Depth).Aggregate(
             (Negated: false, Leaf: predicate.Body),

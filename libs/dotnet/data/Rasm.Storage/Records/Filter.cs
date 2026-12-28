@@ -1,10 +1,12 @@
+using System.Collections;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO.Hashing;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
+using LinqToDB.Expressions;
+using LinqToDB.Internal.Expressions;
 using LinqToDB.Mapping;
 using NodaTime;
 using NodaTime.Text;
@@ -14,73 +16,55 @@ namespace Rasm.Storage.Records;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
-public closed record FilterValue {
-    public sealed record Flag(bool Value) : FilterValue;
-
-    public sealed record Integer(long Value) : FilterValue;
-
-    public sealed record Real(double Value) : FilterValue;
-
-    public sealed record Exact(decimal Value) : FilterValue;
-
-    public sealed record Text(string Value) : FilterValue;
-
-    public sealed record Uuid(Guid Value) : FilterValue;
-
-    public sealed record Timestamp(Instant Value) : FilterValue;
-
-    public sealed record CalendarDate(LocalDate Value) : FilterValue;
-
-    public sealed record Binary(ImmutableArray<byte> Value) : FilterValue {
+public readonly union FilterValue(bool, long, double, decimal, string, Guid, Instant, LocalDate, NodaTime.Duration, FilterValue.Binary, FilterValue.Choice) {
+    public sealed record Binary(ImmutableArray<byte> Value) {
         public bool Equals([NotNullWhen(true)] Binary? other)
             => other is not null && Value.AsSpan().SequenceEqual(other.Value.AsSpan());
 
         public override int GetHashCode() => HashCode.Combine(XxHash3.HashToUInt64(Value.AsSpan()));
     }
 
-    public sealed record Choice(string Name, decimal Ordinal) : FilterValue;
-
-    public sealed record Span(NodaTime.Duration Value) : FilterValue;
+    public sealed record Choice(string Name, decimal Ordinal);
 
     private static readonly MethodInfo s_key = StoreCodec.Family(Key<object>);
     private static readonly ConditionalWeakTable<Type, Func<object, FilterValue>> s_keys = [];
 
+    public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Value}");
+
     internal object Scalar(Type type)
         => this switch {
-            Flag flag when type == typeof(bool) => flag.Value,
-            Integer number when !type.IsEnum && Type.GetTypeCode(type) is >= TypeCode.SByte and <= TypeCode.Int64
-                => Convert.ChangeType(number.Value, type, CultureInfo.InvariantCulture),
-            Real number when type == typeof(double) && double.IsFinite(number.Value) => number.Value,
-            Real number when type == typeof(float) && float.IsFinite((float)number.Value) => (float)number.Value,
-            Exact number when type == typeof(decimal) => number.Value,
-            Exact number when type == typeof(ulong) && decimal.Truncate(number.Value) == number.Value => checked((ulong)number.Value),
-            Text text when type == typeof(string) => text.Value,
-            Text { Value: [var letter] } when type == typeof(char) => letter,
-            Uuid id when type == typeof(Guid) => id.Value,
-            Timestamp instant when type == typeof(Instant) => instant.Value,
-            CalendarDate date when type == typeof(LocalDate) => date.Value,
-            Binary binary when type == typeof(ImmutableArray<byte>) => binary.Value.IsDefault ? [] : binary.Value,
-            Binary binary when type == typeof(ReadOnlyMemory<byte>) => binary.Value.AsMemory(),
-            Binary binary when type == typeof(byte[]) => binary.Value.AsSpan().ToArray(),
-            Choice choice when type.IsEnum && Enum.TryParse(type, choice.Name, out object? item)
-                && Convert.ToDecimal(item, CultureInfo.InvariantCulture) == choice.Ordinal => item,
-            Span span when type == typeof(NodaTime.Duration) => span.Value,
-            Flag or Integer or Real or Exact or Text or Uuid or Timestamp or CalendarDate or Binary or Choice or Span
-                => throw new InvalidCastException($"{this} cannot be represented by {type}"),
+            bool flag when type == typeof(bool) => flag,
+            long number when !type.IsEnum && Type.GetTypeCode(type) is >= TypeCode.SByte and <= TypeCode.Int64
+                => Convert.ChangeType(number, type, CultureInfo.InvariantCulture),
+            double number when type == typeof(double) && double.IsFinite(number) => number,
+            double number when type == typeof(float) && float.IsFinite((float)number) => (float)number,
+            decimal number when type == typeof(decimal) => number,
+            decimal number when type == typeof(ulong) && decimal.Truncate(number) == number => checked((ulong)number),
+            string text when type == typeof(string) => text,
+            string { Length: 1 } text when type == typeof(char) => text[0],
+            Guid id when type == typeof(Guid) => id,
+            Instant instant when type == typeof(Instant) => instant,
+            LocalDate date when type == typeof(LocalDate) => date,
+            Binary { Value: var bytes } when type == typeof(ImmutableArray<byte>) => bytes.IsDefault ? [] : bytes,
+            Binary { Value: var bytes } when type == typeof(ReadOnlyMemory<byte>) => bytes.AsMemory(),
+            Binary { Value: var bytes } when type == typeof(byte[]) => bytes.AsSpan().ToArray(),
+            Choice { Name: var name, Ordinal: var ordinal } when type.IsEnum && Enum.TryParse(type, name, out object? item)
+                && Convert.ToDecimal(item, CultureInfo.InvariantCulture) == ordinal => item,
+            NodaTime.Duration span when type == typeof(NodaTime.Duration) => span,
+            _ => throw new InvalidCastException($"{this} cannot be represented by {type}"),
         };
 
     internal static FilterValue Parse(Type type, string text)
         => type switch {
             _ when type.IsEnum && Enum.TryParse(type, text, ignoreCase: true, out object? item) && Enum.IsDefined(type, item) => Of(item),
-            _ when type == typeof(Instant) => new Timestamp(InstantPattern.ExtendedIso.Parse(text).Value),
-            _ when type == typeof(LocalDate) => new CalendarDate(LocalDatePattern.Iso.Parse(text).Value),
-            _ when type == typeof(NodaTime.Duration) => new Span(DurationPattern.Roundtrip.Parse(text).Value),
-            _ when type == typeof(Guid) && Guid.TryParse(text, CultureInfo.InvariantCulture, out Guid id) => new Uuid(id),
+            _ when type == typeof(Instant) => InstantPattern.ExtendedIso.Parse(text).Value,
+            _ when type == typeof(LocalDate) => LocalDatePattern.Iso.Parse(text).Value,
+            _ when type == typeof(NodaTime.Duration) => DurationPattern.Roundtrip.Parse(text).Value,
+            _ when type == typeof(Guid) && Guid.TryParse(text, CultureInfo.InvariantCulture, out Guid id) => id,
             _ when type == typeof(byte[]) || type == typeof(ImmutableArray<byte>) || type == typeof(ReadOnlyMemory<byte>)
-                => new Binary(ImmutableCollectionsMarshal.AsImmutableArray(Convert.FromHexString(text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? text.AsSpan(2) : text))),
-            _ when type == typeof(float) && float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float single) => new Real(single),
-            _ when type == typeof(double) && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double real) => new Real(real),
+                => Of(Convert.FromHexString(text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? text.AsSpan(2) : text)),
+            _ when type == typeof(float) && float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float single) => Of(single),
+            _ when type == typeof(double) && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double real) => real,
             _ when !type.IsEnum && Type.GetTypeCode(type) is TypeCode.String or TypeCode.Decimal or (>= TypeCode.Boolean and <= TypeCode.UInt64)
                 => Of(Convert.ChangeType(text, type, CultureInfo.InvariantCulture)),
             _ => throw new FormatException($"{text} is not a {type}"),
@@ -93,22 +77,22 @@ public closed record FilterValue {
             _ => Of(value),
         };
 
-    private static FilterValue Of(object value)
+    internal static FilterValue Of(object value)
         => value switch {
-            bool flag => new Flag(flag),
-            sbyte or byte or short or ushort or int or uint or long => new Integer(Convert.ToInt64(value, CultureInfo.InvariantCulture)),
-            float or double => new Real(Convert.ToDouble(value, CultureInfo.InvariantCulture)),
-            decimal or ulong => new Exact(Convert.ToDecimal(value, CultureInfo.InvariantCulture)),
-            string text => new Text(text),
-            char letter => new Text(new string(letter, 1)),
-            Guid id => new Uuid(id),
-            Instant instant => new Timestamp(instant),
-            LocalDate date => new CalendarDate(date),
+            bool flag => flag,
+            sbyte or byte or short or ushort or int or uint or long => Convert.ToInt64(value, CultureInfo.InvariantCulture),
+            float or double => Convert.ToDouble(value, CultureInfo.InvariantCulture),
+            decimal or ulong => Convert.ToDecimal(value, CultureInfo.InvariantCulture),
+            string text => text,
+            char letter => new string(letter, 1),
+            Guid id => id,
+            Instant instant => instant,
+            LocalDate date => date,
             ImmutableArray<byte> bytes => new Binary(bytes),
             ReadOnlyMemory<byte> bytes => new Binary([.. bytes.Span]),
             byte[] bytes => new Binary([.. bytes]),
             Enum choice => new Choice(choice.ToString(), Convert.ToDecimal(choice, CultureInfo.InvariantCulture)),
-            NodaTime.Duration span => new Span(span),
+            NodaTime.Duration span => span,
             _ => s_keys.GetValue(value.GetType(), static type => StoreCodec.KeyedBy(type)
                     .Map(static arguments => StoreCodec.Closed<Func<object, FilterValue>>(s_key, [arguments[1]]))
                     .IfNone(() => throw new ArgumentException($"{type} lowers to no filter value", nameof(type))))(value),
@@ -130,17 +114,17 @@ public enum CompareOp {
 }
 
 public closed record Filter<T> where T : class {
-    public sealed record All(Seq<Filter<T>> Terms) : Filter<T>;
+    internal sealed record All(Seq<Filter<T>> Terms) : Filter<T>;
 
-    public sealed record Any(Seq<Filter<T>> Terms) : Filter<T>;
+    internal sealed record Any(Seq<Filter<T>> Terms) : Filter<T>;
 
-    public sealed record Not(Filter<T> Term) : Filter<T>;
+    internal sealed record Not(Filter<T> Term) : Filter<T>;
 
-    public sealed record Compare(ColumnRef<T> Column, CompareOp Op, FilterValue Value) : Filter<T>;
+    internal sealed record Compare(ColumnRef<T> Column, CompareOp Op, FilterValue Value) : Filter<T>;
 
-    public sealed record In(ColumnRef<T> Column, Seq<FilterValue> Values) : Filter<T>;
+    internal sealed record In(ColumnRef<T> Column, Seq<FilterValue> Values) : Filter<T>;
 
-    public sealed record IsNull(ColumnRef<T> Column) : Filter<T>;
+    internal sealed record IsNull(ColumnRef<T> Column) : Filter<T>;
 
     public static Filter<T> operator &(Filter<T> left, Filter<T> right) => left is All { Terms: var terms } ? new All(terms.Add(right)) : new All([left, right]);
 
@@ -148,7 +132,7 @@ public closed record Filter<T> where T : class {
 
     public static Filter<T> operator !(Filter<T> term) => new Not(term);
 
-    public TResult Fold<TResult>(Func<Seq<TResult>, TResult> all, Func<Seq<TResult>, TResult> any, Func<TResult, TResult> not, Func<Compare, TResult> compare,
+    internal TResult Fold<TResult>(Func<Seq<TResult>, TResult> all, Func<Seq<TResult>, TResult> any, Func<TResult, TResult> not, Func<Compare, TResult> compare,
         Func<In, TResult> membership, Func<IsNull, TResult> isNull) {
         return Folded(this).Run();
 
@@ -216,21 +200,81 @@ public static class Filter {
         internal bool IsTextual => op is CompareOp.Contains or CompareOp.StartsWith or CompareOp.EndsWith;
     }
 
-    public static Filter<T> Compare<T, TValue>(Expression<Func<T, TValue>> member, TValue value, CompareOp op = CompareOp.Eq) where T : class
-        => FilterValue.Optioned(value).Match<Filter<T>>(
-            Some: held => new Filter<T>.Compare(ColumnRef.Of(member), op, held),
-            None: () => op is CompareOp.Eq ? new Filter<T>.IsNull(ColumnRef.Of(member)) : new Filter<T>.Any([]));
+    public static Filter<T> Of<T>(Expression<Func<T, bool>> test) where T : class {
+        ParameterExpression row = test.Parameters[0];
+        return Lowered(test.Body);
 
-    public static Filter<T> In<T, TValue>(Expression<Func<T, TValue>> member, Seq<TValue> values) where T : class
-        => (values.Map(static value => FilterValue.Optioned(value)).Strict(), ColumnRef.Of(member)) switch {
-            (var lowered, var column) when lowered.Exists(static held => held.IsNone) => lowered.Somes() switch {
-                { IsEmpty: true } => new Filter<T>.IsNull(column),
-                var present => new Filter<T>.In(column, present) | new Filter<T>.IsNull(column),
-            },
-            (var lowered, var column) => new Filter<T>.In(column, lowered.Somes()),
-        };
+        Filter<T> Lowered(Expression body)
+            => body switch {
+                _ when body.Find(row) is null => Value(body) is true ? new Filter<T>.All([]) : new Filter<T>.Any([]),
+                BinaryExpression { NodeType: ExpressionType.AndAlso or ExpressionType.And, Left: var left, Right: var right } => Lowered(left) & Lowered(right),
+                BinaryExpression { NodeType: ExpressionType.OrElse or ExpressionType.Or, Left: var left, Right: var right } => Lowered(left) | Lowered(right),
+                UnaryExpression { NodeType: ExpressionType.Not, Operand: var operand } => !Lowered(operand),
+                BinaryExpression { NodeType: ExpressionType.Equal } equal => Compared(equal.Left, equal.Right, CompareOp.Eq, CompareOp.Eq),
+                BinaryExpression { NodeType: ExpressionType.NotEqual } unequal => !Compared(unequal.Left, unequal.Right, CompareOp.Eq, CompareOp.Eq),
+                BinaryExpression { NodeType: ExpressionType.LessThan } less => Compared(less.Left, less.Right, CompareOp.Lt, CompareOp.Gt),
+                BinaryExpression { NodeType: ExpressionType.LessThanOrEqual } most => Compared(most.Left, most.Right, CompareOp.Le, CompareOp.Ge),
+                BinaryExpression { NodeType: ExpressionType.GreaterThan } greater => Compared(greater.Left, greater.Right, CompareOp.Gt, CompareOp.Lt),
+                BinaryExpression { NodeType: ExpressionType.GreaterThanOrEqual } least => Compared(least.Left, least.Right, CompareOp.Ge, CompareOp.Le),
+                MethodCallExpression { Method: var method, Object: var target, Arguments: var arguments } => Called(method, target is null ? [.. arguments] : [target, .. arguments]),
+                MemberExpression { Member.Name: nameof(Option<>.IsNone), Expression: { } source } when OptionalColumn(source) is { } column => new Filter<T>.IsNull(column),
+                MemberExpression { Member.Name: nameof(Option<>.IsSome) or nameof(Nullable<>.HasValue), Expression: { } source } when OptionalColumn(source) is { } column
+                    => !new Filter<T>.IsNull(column),
+                _ when ColumnRef.Read<T>(body, row) is { } column => new Filter<T>.Compare(column, CompareOp.Eq, true),
+                _ => throw Unsupported(body),
+            };
 
-    public static Filter<T> IsNull<T, TValue>(Expression<Func<T, TValue>> member) where T : class => IsNull(ColumnRef.Of(member));
+        ColumnRef<T>? OptionalColumn(Expression source) => StoreSchema.Underlying(source.Type) == source.Type ? null : ColumnRef.Read<T>(source, row);
+
+        Filter<T> Compared(Expression left, Expression right, CompareOp op, CompareOp mirrored)
+            => (left, right) switch {
+                (MethodCallExpression { Arguments: [var first, var second] } order, _) when order.Method == ColumnRef.s_ordinal && Value(right) is 0
+                    => Compared(first, second, op, mirrored),
+                (_, MethodCallExpression { Arguments: [var first, var second] } order) when order.Method == ColumnRef.s_ordinal && Value(left) is 0
+                    => Compared(first, second, mirrored, op),
+                _ when ColumnRef.Read<T>(left, row) is { } column => Related(column, op, right),
+                _ when ColumnRef.Read<T>(right, row) is { } column => Related(column, mirrored, left),
+                _ => throw Unsupported(left),
+            };
+
+        Filter<T> Called(MethodInfo method, Expression[] operands)
+            => operands switch {
+                [var source, var part, .. var rest] when method.DeclaringType == typeof(string) && Textual(method.Name) is { } op
+                    && ColumnRef.Read<T>(source, row) is { } column && rest.All(other => Value(other) is StringComparison.Ordinal) => Related(column, op, part),
+                [var items, var item, .. var rest] when method.Name is nameof(Enumerable.Contains)
+                    && ColumnRef.Read<T>(item, row) is { } column && rest.All(other => Value(other) is null) => Among(column, items),
+                [var first, ..] => throw Unsupported(first),
+                [] => throw Unsupported(test),
+            };
+
+        Filter<T> Related(ColumnRef<T> column, CompareOp op, Expression value)
+            => column.Lowered(Value(value)).Match<Filter<T>>(
+                Some: held => new Filter<T>.Compare(column, op, held),
+                None: () => op is CompareOp.Eq ? new Filter<T>.IsNull(column) : new Filter<T>.Any([]));
+
+        Filter<T> Among(ColumnRef<T> column, Expression items) {
+            Expression held = items switch {
+                MethodCallExpression { Type.IsByRefLike: true, Arguments: [var array] } => array,
+                UnaryExpression { Type.IsByRefLike: true, Operand: var array } => array,
+                _ => items,
+            };
+            Seq<Option<FilterValue>> values = Value(held) is IEnumerable sequence ? toSeq(sequence.Cast<object?>()).Map(column.Lowered).Strict() : throw Unsupported(items);
+            Filter<T> present = new Filter<T>.In(column, values.Somes());
+            return values.ForAll(static value => value.IsSome) ? present : present | new Filter<T>.IsNull(column);
+        }
+
+        object? Value(Expression value) => value.Find(row) is null ? value.EvaluateExpression() : throw Unsupported(value);
+
+        static CompareOp? Textual(string name)
+            => name switch {
+                nameof(string.Contains) => CompareOp.Contains,
+                nameof(string.StartsWith) => CompareOp.StartsWith,
+                nameof(string.EndsWith) => CompareOp.EndsWith,
+                _ => null,
+            };
+
+        static ArgumentException Unsupported(Expression body) => new($"{body} sets no column of {typeof(T)} against a value", nameof(test));
+    }
 
     public static Filter<T> IsNull<T>(ColumnRef<T> column) where T : class => new Filter<T>.IsNull(column);
 }
