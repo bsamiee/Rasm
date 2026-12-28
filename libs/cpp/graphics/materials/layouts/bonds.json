@@ -27,6 +27,8 @@
         "perpend": { "source": "Guide to Standards and Tolerances 2015, Victoria: beds of 10 mm within 3 mm, perpends of 5 mm or more", "name": "perpend", "width": 0.01, "least": 0.005, "most": 0.015, "depth": 0.02 },
         "bed": { "source": "Guide to Standards and Tolerances 2015, Victoria: beds of 10 mm within 3 mm, perpends of 5 mm or more", "name": "bed", "width": 0.01, "least": 0.007, "most": 0.013, "depth": 0.02 },
         "collar": { "base": "perpend", "name": "collar" },
+        "wide_perpend": { "base": "perpend", "source": "Smith 1937, Barsian, Ars Islamica 4, p. 16", "width": 0.045, "least": 0.045, "most": 0.06 },
+        "wide_bed": { "base": "bed", "source": "Smith 1937, Barsian, Ars Islamica 4, p. 16", "width": 0.019, "least": 0.015, "most": 0.025 },
         "tight": { "name": "tight" }
     },
     "material_division_unit": {
@@ -52,7 +54,6 @@
         "running": {
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
             "kinds": ["stretcher", "header", "squint"],
-            "joints": ["perpend", "bed"],
             "divisions": [
                 {
                     "axis": "up",
@@ -68,7 +69,6 @@
         },
         "third": {
             "kinds": ["stretcher"],
-            "joints": ["perpend", "bed"],
             "divisions": [
                 { "axis": "up", "joint": "bed", "units": [{ "span": [0, 1, 0], "inside": "stretchers" }] },
                 { "base": "stretchers", "cut": "last", "advance": [0.33333334, 0, 0], "endings": [] }
@@ -78,7 +78,6 @@
         "zigzag": {
             "source": "Bakirer 1980, METU JFA 6(2), p. 156",
             "kinds": ["stretcher"],
-            "joints": ["perpend", "bed"],
             "divisions": [
                 {
                     "axis": "up",
@@ -96,7 +95,6 @@
         "header": {
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
             "kinds": ["header", "three_quarter_bat"],
-            "joints": ["perpend", "bed"],
             "divisions": [
                 {
                     "axis": "up",
@@ -113,7 +111,6 @@
         "flemish": {
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
             "kinds": ["stretcher", "header", "queen_closer"],
-            "joints": ["perpend", "bed"],
             "divisions": [
                 {
                     "axis": "up",
@@ -147,7 +144,6 @@
         "monk": {
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
             "kinds": ["stretcher", "header", "queen_closer"],
-            "joints": ["perpend", "bed"],
             "divisions": [
                 {
                     "axis": "up",
@@ -164,7 +160,6 @@
         "sussex": {
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
             "kinds": ["stretcher", "header", "three_quarter_bat"],
-            "joints": ["perpend", "bed"],
             "divisions": [
                 {
                     "axis": "up",
@@ -181,7 +176,6 @@
         "english": {
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
             "kinds": ["stretcher", "header", "queen_closer"],
-            "joints": ["perpend", "bed"],
             "divisions": [
                 {
                     "axis": "up",
@@ -198,7 +192,6 @@
         "english_cross": {
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
             "kinds": ["stretcher", "header", "queen_closer"],
-            "joints": ["perpend", "bed"],
             "divisions": [
                 {
                     "axis": "up",
@@ -218,7 +211,6 @@
         "dutch": {
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
             "kinds": ["stretcher", "header", "three_quarter_bat"],
-            "joints": ["perpend", "bed"],
             "divisions": [
                 {
                     "axis": "up",
@@ -238,7 +230,6 @@
         "english_garden_wall": {
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
             "kinds": ["stretcher", "header", "queen_closer"],
-            "joints": ["perpend", "bed"],
             "divisions": [
                 {
                     "axis": "up",
@@ -258,7 +249,6 @@
         "common": {
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
             "kinds": ["stretcher", "header", "queen_closer"],
-            "joints": ["perpend", "bed"],
             "divisions": [
                 {
                     "axis": "up",
@@ -280,7 +270,6 @@
         "common_uneven": {
             "source": "Lifts of four to six stretching courses in an order of their own",
             "kinds": ["stretcher", "header", "queen_closer"],
-            "joints": ["perpend", "bed"],
             "divisions": [
                 {
                     "axis": "up",
@@ -325,7 +314,6 @@
         },
         "wild": {
             "kinds": ["stretcher", "header"],
-            "joints": ["perpend", "bed"],
             "divisions": [
                 { "axis": "up", "joint": "bed", "units": [{ "span": [0, 1, 0], "inside": "course" }] },
                 { "name": "course", "axis": "along", "cut": "middle", "joint": "perpend", "stray": [0.5, 0, 0], "least": [0.5, 0, 0], "shuffled": 1, "units": ["stretcher", "stretcher", "header", "stretcher", "header"] }
@@ -333,7 +321,6 @@
         },
         "soldier_band": {
             "kinds": ["stretcher", "header", "soldier"],
-            "joints": ["perpend", "bed"],
             "divisions": [
                 {
                     "axis": "up",
@@ -355,7 +342,6 @@
         "basket_weave": {
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
             "kinds": ["stretcher", "soldier"],
-            "joints": ["perpend", "bed"],
             "divisions": [
                 { "axis": "up", "joint": "bed", "units": [{ "span": [1, 0, 0], "inside": "panels" }] },
                 {
@@ -375,7 +361,6 @@
         },
         "roman_bands": {
             "kinds": ["stretcher", "header"],
-            "joints": ["perpend", "bed"],
             "sizes": [{ "base": "roman", "name": "roman" }],
             "divisions": [
                 {
@@ -395,7 +380,6 @@
         },
         "one_brick_flemish": {
             "base": "flemish",
-            "joints": ["perpend", "bed", "collar"],
             "divisions": [
                 {
                     "axis": "up",
@@ -413,7 +397,6 @@
         "tied_cavity": {
             "source": "Emmitt, Barry's Construction of Buildings, p. 232: bonding bricks laid across the cavity",
             "kinds": ["stretcher", "header", "queen_closer", "cavity"],
-            "joints": ["perpend", "bed", "collar", "tight"],
             "divisions": [
                 {
                     "axis": "up",
@@ -457,7 +440,6 @@
         "rat_trap": {
             "source": "McKay, Building Construction 2, p. 50, fig. 18 F",
             "kinds": ["shiner", "rowlock", "three_quarter_bat", "cavity"],
-            "joints": ["perpend", "bed", "tight"],
             "divisions": [
                 {
                     "axis": "up",
@@ -475,7 +457,6 @@
         "plugged": {
             "source": "Bakirer 1980, METU JFA 6(2), p. 153-154: quarter bricks in rising joints of 50 to 80 mm",
             "kinds": ["stretcher", "plug"],
-            "joints": ["perpend", "bed"],
             "divisions": [
                 { "axis": "up", "joint": "bed", "units": [{ "span": [0, 1, 0], "inside": "course" }] },
                 { "name": "course", "axis": "along", "cut": "middle", "joint": "perpend", "advance": [0.5, 0.5, 0], "least": [0.5, 0, 0], "units": ["stretcher", { "span": [0, 1, 0], "kind": "plug" }] }
@@ -484,7 +465,6 @@
         "raised_headers": {
             "source": "Bakirer 1980, METU JFA 6(2), p. 153-157",
             "kinds": ["header", "raised", "plug"],
-            "joints": ["perpend", "bed"],
             "drawings": [
                 {
                     "name": "lozenges",
@@ -506,7 +486,6 @@
         "raised_cross": {
             "source": "https://next.archnet.org/sites/3827",
             "kinds": ["stretcher", "raised"],
-            "joints": ["perpend", "bed"],
             "drawings": [
                 {
                     "name": "cross",
@@ -527,7 +506,6 @@
         "hazarbaf": {
             "source": "Bakirer 1980, METU JFA 6(2), p. 157-160: bricks lying and upright, each course one thickness and joint further along",
             "kinds": ["stretcher", "upright"],
-            "joints": ["perpend", "bed"],
             "drawings": [
                 {
                     "name": "steps",
@@ -549,10 +527,6 @@
         "barsian": {
             "source": "Minaret of the Friday mosque at Barsian, 1097: Smith 1936, Manars, figs 207-208, and Smith 1937, Barsian, Ars Islamica 4, p. 16. Read from the photograph to one module",
             "kinds": ["stretcher", "soldier", "sunk"],
-            "joints": [
-                { "base": "perpend", "source": "Smith 1937, Barsian, Ars Islamica 4, p. 16", "width": 0.045, "least": 0.045, "most": 0.06 },
-                { "base": "bed", "source": "Smith 1937, Barsian, Ars Islamica 4, p. 16", "width": 0.019, "least": 0.015, "most": 0.025 }
-            ],
             "drawings": [
                 {
                     "name": "lozenges",
@@ -574,7 +548,6 @@
         "herringbone": {
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
             "kinds": ["stretcher", "upright"],
-            "joints": ["perpend", "bed"],
             "drawings": [
                 {
                     "name": "nested",
@@ -596,7 +569,6 @@
         "bannai": {
             "source": "Bakirer 1980, METU JFA 6(2), p. 155-156: glazed bricks sorted into stepped lozenges",
             "kinds": ["stretcher", "glazed"],
-            "joints": ["perpend", "bed"],
             "drawings": [
                 {
                     "name": "lozenges",
