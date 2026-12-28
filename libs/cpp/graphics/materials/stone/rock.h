@@ -205,6 +205,7 @@ struct Rock_place {
     uint element MEANING("Fragment, or the slab or stone it was cut into");
     uint moved MEANING("Motions still to be undone, the oldest ones");
     Constituent_stack above MEANING("What the younger veins already show");
+    Surface_location soaked MEANING("Place when the joints opened that let water in, before anything younger moved it");
 
     MEANING("The same place when only so many motions were over") auto restored(const material_flow_rows motions, const uint after) const -> Rock_place {
         return fold(Steps<field_rows_limit>(metal::subsat(moved, after)), *this, [&](const uint, const Rock_place& later) {
@@ -374,7 +375,7 @@ struct Bed_reading {
 
 // --- [VEINS]
 
-[[gnu::always_inline]] static inline auto veined(const material_flow_rows motions, const material_vein_rows veins, const Surface_state& sawn) -> Rock_place {
+[[gnu::always_inline]] static inline auto veined(const material_flow_rows motions, const material_vein_rows veins, const Surface_state& sawn, const uint joints = 0U) -> Rock_place {
     constexpr uint spar = 40U;
 
     const auto parted = [&](const Rock_place& at, const uint generation) {
@@ -399,11 +400,12 @@ struct Bed_reading {
                 return bordered.over(grained(vein.grain, lump, laid.body), laid.share, {.rise = laid.crest + lump.relief(), .edge = lump.edge, .breadth = vein.grain.size, .opacity = laid.opacity});
             };
             const Constituent_stack above = vein.grain.size > 0.0F && laid.share.value > 0.0F ? sparry() : bordered.over(laid.body, laid.share, {.rise = laid.crest, .opacity = laid.opacity});
-            return with<&Rock_place::stock, &Rock_place::element, &Rock_place::above>(at, found.stock, set.network.divides() ? found.piece : at.element, above.stained(laid.kept));
+            return with<&Rock_place::stock, &Rock_place::element, &Rock_place::above, &Rock_place::soaked>(
+                at, found.stock, set.network.divides() ? found.piece : at.element, above.stained(laid.kept), generation + 1U == joints ? at.stock : at.soaked);
         };
         return vein.fractures.network.active() ? opened() : younger;
     };
-    const Rock_place sound{sawn.stock, sawn.strain.field(), sawn.element, motions.count, {.light = {.thickness = sawn.surface.thickness}}};
+    const Rock_place sound{sawn.stock, sawn.strain.field(), sawn.element, motions.count, {.light = {.thickness = sawn.surface.thickness}}, sawn.stock};
     const Rock_place oldest = fold(Steps<field_rows_limit>(veins.count), sound, crossed, [](const Rock_place& at) { return at.above.open(); });
     return oldest.above.open() ? oldest.restored(motions, 0U) : oldest;
 }
@@ -473,12 +475,7 @@ struct Bed_reading {
         });
         return safe_div(sum.xyz, float3(sum.w));
     };
-    const auto soaked = [&] {
-        const auto& vein = veins.first[stain.vein - 1U];
-        const Rock_place opened = Rock_place{.stock = sawn.stock, .moved = motions.count}.restored(motions, vein.after);
-        return fractures(vein.sized(), opened.stock, 1.0F, stain.reach).edge;
-    };
-    const Dual<2> joint = stain.vein > 0U && stain.reach > 0.0F ? soaked() : Dual<2>(INFINITY);
+    const Dual<2> joint = stain.vein > 0U && stain.reach > 0.0F ? fractures(veins.first[stain.vein - 1U].sized(), at.soaked, 1.0F, stain.reach).edge : Dual<2>(INFINITY);
 
     const auto beds_at = [&](const Strata_point place, const Strata_point rock, const float blur) {
         const bool shown = blur <= 0.0F;
@@ -605,7 +602,7 @@ struct Bed_reading {
 inline auto material_rock::operator()(const Surface_state held) const -> Surface_state {
     const Surface_state cut = slabs(held);
     const Surface_state sawn = thickness > 0.0F ? cut.with<&Surface_state::surface>(with<&metal_surface_properties::thickness>(cut.surface, thickness)) : cut;
-    const Rock_place at = veined(motions, veins, sawn);
+    const Rock_place at = veined(motions, veins, sawn, stain.vein);
     return at.above.open() ? beneath(at, sawn) : at.above.laid(sawn, uint(material_rock_minerals));
 }
 
