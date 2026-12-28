@@ -468,7 +468,7 @@ auto Clipping::apply(CRhinoDisplayPipeline& pipeline) const -> void {
 }
 
 auto Side::of(const rhino_view_side& side) -> std::expected<Side, values::Rhino_error> {
-    Side decoded{.viewport = std::bit_cast<ON_UUID>(side.viewport), .through = {side.through.x, side.through.y}, .toward = {side.toward.x, side.toward.y}};
+    Side decoded{.viewport = std::bit_cast<ON_UUID>(side.viewport), .through = ON_2dPoint{side.through.x, side.through.y}, .toward = ON_2dVector{side.toward.x, side.toward.y}};
     return require(decoded.through.IsValid() && decoded.toward.IsValid() && decoded.toward.Unitize(), values::Rhino_error::invalid).transform([&] { return decoded; });
 }
 
@@ -487,7 +487,7 @@ auto Side::kept(const CRhinoDisplayPipeline& pipeline) const -> std::optional<ON
             return line;
         };
         const ON_Line on = ray(ON_2dVector::ZeroVector);
-        const auto plane = ON_PlaneEquation::CreateFromPointAndNormal(on.from, ON_CrossProduct(on.Direction(), ray({-toward.y, toward.x}).from - on.from));
+        const auto plane = ON_PlaneEquation::CreateFromPointAndNormal(on.from, ON_CrossProduct(on.Direction(), ray(ON_2dVector{-toward.y, toward.x}).from - on.from));
         const double inside = plane.ValueAt(ray(toward).from);
         return plane.IsValid() && ON_IsValid(inside) && inside != 0.0 ? std::optional{inside > 0.0 ? plane : plane.NegatedPlaneEquation()} : std::nullopt;
     };

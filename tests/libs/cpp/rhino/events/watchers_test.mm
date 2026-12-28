@@ -79,8 +79,8 @@ TEST_CASE_METHOD(test::Headless_document, "Each replacement reaches exactly the 
     REQUIRE(ready());
 
     struct Listener {
-        rhino_handle handle{};
         std::vector<std::array<std::uint32_t, 3>> replacements{};
+        rhino_handle handle{};
         unsigned releases{};
 
         auto receive(const rhino_event& event) -> rhino_status {
@@ -139,9 +139,9 @@ TEST_CASE_METHOD(test::Headless_document, "A callback still running on another t
     REQUIRE(ready());
 
     struct Gate {
-        rhino_handle handle{};
         std::binary_semaphore entered{0};
         std::binary_semaphore finish{0};
+        rhino_handle handle{};
         unsigned releases{};
 
         auto receive(const rhino_event&) -> rhino_status {
@@ -226,10 +226,10 @@ TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent v
     REQUIRE(std::ranges::min(layers) >= 0);
 
     struct Vote {
-        int veto;
         rhino_session* leaving{};
-        rhino_handle handle{};
         std::vector<int> offered{};
+        rhino_handle handle{};
+        int veto;
         rhino_status result{rhino_status_failed};
         unsigned during{};
         unsigned releases{};
