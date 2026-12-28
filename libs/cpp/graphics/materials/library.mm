@@ -199,7 +199,7 @@ auto pictured(std::vector<Node> nodes) -> std::vector<Node> {
     std::ranges::for_each(nodes, [&](Node& node) {
         std::ranges::for_each(node.made.pictures, [&](const Picture_slot& held) {
             auto slot = got<field_picture_slot>(node.made.at(held.at));
-            const auto texture = (__bridge id<MTLTexture>)slot.texture;
+            const auto texture = texture_of(slot);
             slot.form = texture != nil ? form_of(texture.textureType) : field_picture_form_single;
             put(node.made.at(held.at), slot);
         });
@@ -209,7 +209,7 @@ auto pictured(std::vector<Node> nodes) -> std::vector<Node> {
 
 auto shows(const Library& library, const Node& node) -> std::expected<void, Failure> {
     const auto readable = [&](const Picture_slot& slot) {
-        const auto texture = (__bridge id<MTLTexture>)got<field_picture_slot>(node.made.at(slot.at)).texture;
+        const auto texture = texture_of(got<field_picture_slot>(node.made.at(slot.at)));
         return std::ranges::any_of(
             std::array{MTLTextureType2D, MTLTextureType2DArray, MTLTextureType3D}, [&](MTLTextureType type) { return library.accepts(texture, MTLTextureUsageShaderRead, MTLDataTypeFloat, type); });
     };
@@ -236,7 +236,7 @@ auto uploaded(const scheduling::Memory& memory, const Record_bytes& record) -> s
         record.lay(contents, made.gpuAddress);
         std::ranges::for_each(record.pictures, [&](const Picture_slot& held) {
             auto slot = got<field_picture_slot>(record.at(held.at));
-            const auto texture = (__bridge id<MTLTexture>)slot.texture;
+            const auto texture = texture_of(slot);
             slot.texture = texture != nil ? std::bit_cast<void*>(texture.gpuResourceID) : nullptr;
             slot.path = nullptr;
             put(contents.subspan(record.laid_at(held.at)), slot);

@@ -171,7 +171,7 @@ public static class Populations {
     }
 
     extension(MetalRenderer renderer) {
-        public Geometry.PointDistribution Sites(PointPopulation population)
+        public Func<float, Vector2, float, float, IO<Seq<(Vector2 Site, float Radius, Vector4 Draws)>>> Sites(PointPopulation population)
             => (side, center, clearance, contact) => renderer.Elements(population, side, center, clearance, contact).Map(elements =>
                 toSeq(Enumerable.Range(0, elements.Length)).Map(index => elements.Span[index]).Map(static element => (element.Site, element.Radius, element.Draws)).Strict());
 

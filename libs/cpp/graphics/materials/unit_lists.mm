@@ -1279,8 +1279,7 @@ auto bound_layout(const Library& library, const Layout_record& layout, material_
             };
             const bool separate = site.fired != 0U && layout.firing && layout.stage->name != "material_fired_clay";
             return (separate ? kiln() : std::expected<id<MTLBuffer>, Failure>{held}).transform([&](id<MTLBuffer> fire) {
-                const auto textures =
-                    layout.made.pictures | std::views::transform([&](const Picture_slot& slot) { return (__bridge id<MTLTexture>)got<field_picture_slot>(layout.made.at(slot.at)).texture; });
+                const auto textures = layout.made.pictures | std::views::transform([&](const Picture_slot& slot) { return texture_of(got<field_picture_slot>(layout.made.at(slot.at))); });
                 auto present = textures | std::views::filter([](id<MTLTexture> _Nullable texture) static { return texture != nil; });
                 return Bound_layout{
                     .library = library,

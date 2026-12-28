@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Materials;
 using UnitsNet;

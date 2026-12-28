@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Reflection;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;

@@ -78,7 +78,7 @@ public sealed record Planting(Plane Ground, LengthUnit Units, params Seq<(Point3
 
     // --- [SCATTER]
 
-    public static IO<Planting> Scatter(Tolerances tolerances, PlanarFigure region, LengthUnit units, Rasm.Geometry.PointDistribution distribution,
+    public static IO<Planting> Scatter(Tolerances tolerances, PlanarFigure region, LengthUnit units, Func<float, System.Numerics.Vector2, float, float, IO<Seq<(System.Numerics.Vector2 Site, float Radius, System.Numerics.Vector4 Draws)>>> distribution,
         Seq<Plant> stock, Func<Point3d, double> density, UnitsNet.Length clearance, float contact = 1f)
         => from shape in region.Polygonal(tolerances)
            let bounds = shape.EnvelopeInternal

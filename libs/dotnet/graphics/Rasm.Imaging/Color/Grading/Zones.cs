@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Imaging.Effects;
 
 namespace Rasm.Imaging.Color.Grading;
