@@ -9,12 +9,10 @@ from rasm.materials.forming.fields import Amount, Length, profile, ruggedness, S
 from rasm.materials.forming.processes import Coating, number, Process, SurfaceState
 from rasm.materials.weathering.transport import Budget, Exposed, Flow, Pores, Seconds, Solute, transport, Wetting
 from rasm.nodes.expressions.conditions import compare, switch
-from rasm.nodes.expressions.matrices import combine_transform
-from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math
+from rasm.nodes.expressions.values import clamp, combine_transform, combine_xyz, Expr, Input, math, mix, positive, vector_math
 from rasm.nodes.expressions.zones import simulation_zone
-from rasm.nodes.geometry.attributes import capture_attribute, INDEX, named_attribute, POSITION
-from rasm.nodes.geometry.meshes import object_geometry, raycast, sample_at_nearest, self_object_transform, transform_geometry
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.geometry.fields import capture_attribute, INDEX, named_attribute, object_geometry, POSITION, raycast, sample_at_nearest, self_object_transform, transform_geometry
+from rasm.nodes.groups.definitions import node_group
 from rasm.nodes.interfaces.sockets import Fixed
 
 # --- [VALUES] ---------------------------------------------------------------------------

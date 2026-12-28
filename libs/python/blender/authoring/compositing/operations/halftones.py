@@ -11,7 +11,7 @@ from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import switch, where
 from rasm.nodes.expressions.textures import Voronoi
 from rasm.nodes.expressions.values import clamp, combine_color, Expr, Input, math, mix, vector_math, vector_rotate
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.groups.definitions import node_group
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

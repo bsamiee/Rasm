@@ -10,12 +10,10 @@ import msgspec.structs
 
 from rasm.materials.forming.fields import Amount, Length, Share
 from rasm.nodes.expressions.conditions import compare, switch
-from rasm.nodes.expressions.matrices import combine_transform, invert_matrix, transform_direction
-from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, positive, vector_math
+from rasm.nodes.expressions.values import clamp, combine_transform, combine_xyz, Expr, Input, invert_matrix, math, positive, transform_direction, vector_math
 from rasm.nodes.expressions.zones import mapped, repeat_zone
-from rasm.nodes.geometry.attributes import capture_attribute, INDEX, named_attribute, POSITION, shader_attribute
-from rasm.nodes.geometry.meshes import EdgeFaces, face_corner_sum, next_edge_value, self_object_transform
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.geometry.fields import capture_attribute, EdgeFaces, face_corner_sum, INDEX, named_attribute, next_edge_value, POSITION, self_object_transform, shader_attribute
+from rasm.nodes.groups.definitions import node_group
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums

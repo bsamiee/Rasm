@@ -18,9 +18,8 @@ from rasm.compositing.operations.motion import Clock, random_offset, SHUTTER, Sh
 from rasm.compositing.operations.optics import camera_info, turned_camera
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.conditions import switch
-from rasm.nodes.expressions.matrices import invert_matrix
 from rasm.nodes.expressions.textures import Noise
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, invert_matrix, math, vector_math
 from rasm.nodes.interfaces.controls import item_key, replace_controls
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import PanelToggle

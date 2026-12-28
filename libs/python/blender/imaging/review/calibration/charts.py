@@ -35,7 +35,7 @@ from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.expressions.values import combine_xyz, Expr, vector_math
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.groups.definitions import node_group
 from rasm.nodes.trees.chains import Chain
 from rasm.nodes.trees.editing import select_node
 from rasm.rasters.color.calibration import Calibration, Colors

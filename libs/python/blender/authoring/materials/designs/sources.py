@@ -23,8 +23,8 @@ from rasm.image_data.images import read_image
 from rasm.image_data.pixels import write_pixels
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.geometry.evaluation import attach_modifier
-from rasm.nodes.geometry.meshes import transform_geometry
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.geometry.fields import transform_geometry
+from rasm.nodes.groups.definitions import node_group
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.names import label
 from rasm.textures.materials.listing import Plane

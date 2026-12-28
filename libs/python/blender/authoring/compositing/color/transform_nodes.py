@@ -12,8 +12,7 @@ import PyOpenColorIO
 from rasm.compositing.color.luts import curved, latticed
 from rasm.compositing.color.transforms import AXES, gamut_compressed, logged, slope_offset_power
 from rasm.nodes.expressions.conditions import where
-from rasm.nodes.expressions.matrices import combine_matrix
-from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, math, positive, vector_math
+from rasm.nodes.expressions.values import clamp, combine_matrix, combine_xyz, Expr, math, positive, vector_math
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.settings.curves import CurvePoints, Points
 from rasm.rasters.color.lattices import Lattice, Rational

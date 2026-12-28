@@ -16,7 +16,7 @@ from rasm.datablocks.objects.meshes import write_mesh
 from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.groups.definitions import node_group
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.faults import Outcome

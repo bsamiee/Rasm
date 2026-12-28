@@ -27,7 +27,7 @@ from rasm.materials.surfaces.normals import displacement, uv_frame
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.materials.texture_maps.sets import Textured
 from rasm.nodes.expressions.values import Expr, Input
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.groups.definitions import node_group
 from rasm.nodes.trees.editing import tree_of
 from rasm.records.progress import run_steps
 from rasm.testing.outcomes import settled

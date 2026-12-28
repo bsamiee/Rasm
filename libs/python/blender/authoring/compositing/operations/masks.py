@@ -16,8 +16,7 @@ from rasm.compositing.operations.shapes import Bounded, box, coverage, ellipse
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, vector_math
-from rasm.nodes.groups.definitions import group_input, NodeGroup
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.groups.definitions import group_input, node_group, NodeGroup
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import PanelToggle, Socket
 from rasm.rasters.arithmetic import smoothstep

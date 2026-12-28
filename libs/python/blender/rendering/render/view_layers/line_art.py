@@ -21,11 +21,9 @@ from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.conditions import compare, switch
-from rasm.nodes.expressions.matrices import combine_transform, invert_matrix, separate_matrix
-from rasm.nodes.expressions.values import Expr, Input
-from rasm.nodes.geometry.attributes import named_attribute, POSITION
-from rasm.nodes.geometry.meshes import self_object_transform
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.expressions.values import combine_transform, Expr, Input, invert_matrix, separate_matrix
+from rasm.nodes.geometry.fields import named_attribute, POSITION, self_object_transform
+from rasm.nodes.groups.definitions import node_group
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.records.faults import accumulated, combined, Outcome, typed
 from rasm.records.fields import Name

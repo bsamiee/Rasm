@@ -14,8 +14,7 @@ import PyOpenColorIO
 from rasm.datablocks.rna.values import Value
 from rasm.image_data.color import display_view_properties, EmulationMode
 from rasm.nodes.expressions.conditions import compare, where
-from rasm.nodes.expressions.matrices import combine_matrix, combine_transform, invert_matrix, transform_direction
-from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, Input, math, mix, set_alpha, vector_math
+from rasm.nodes.expressions.values import combine_color, combine_matrix, combine_transform, combine_xyz, Component, Expr, Input, invert_matrix, math, mix, set_alpha, transform_direction, vector_math
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.interfaces.panels import Interface
 from rasm.rasters.color.colorimetry import ST2084_CONSTANTS

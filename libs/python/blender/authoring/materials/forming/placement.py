@@ -25,10 +25,9 @@ from rasm.materials.surfaces.inputs import Color
 from rasm.materials.surfaces.outputs import subdivided
 from rasm.materials.weathering.storms import storm, Water
 from rasm.nodes.expressions.values import Expr, Input, mix
-from rasm.nodes.geometry.attributes import shader_attribute
 from rasm.nodes.geometry.evaluation import attach_modifier
-from rasm.nodes.groups.definitions import NodeGroup
-from rasm.nodes.groups.functions import GroupFunction, node_group
+from rasm.nodes.geometry.fields import shader_attribute
+from rasm.nodes.groups.definitions import GroupFunction, node_group, NodeGroup
 from rasm.nodes.groups.graphs import End
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.socket_types import base_socket

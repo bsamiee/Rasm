@@ -25,10 +25,9 @@ from rasm.materials.surfaces.closures import closure_lanes, closure_openpbr, clo
 from rasm.materials.surfaces.inputs import product
 from rasm.materials.surfaces.normals import geometry_normal
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, vector_math
-from rasm.nodes.geometry.attributes import named_attribute
 from rasm.nodes.geometry.evaluation import attach_modifier
-from rasm.nodes.groups.definitions import group_input
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.geometry.fields import named_attribute
+from rasm.nodes.groups.definitions import group_input, node_group
 from rasm.nodes.interfaces.socket_types import base_socket
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.editing import emptied, new_group_node, new_node, remove_item, tree_of

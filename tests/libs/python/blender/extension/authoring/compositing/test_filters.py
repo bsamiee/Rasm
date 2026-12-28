@@ -24,8 +24,8 @@ from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations import filters, shapes
 from rasm.compositing.operations.coordinates import Border, extended, folded, FrameSpace, pin_rows, pinned
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, vector_math
-from rasm.nodes.geometry.attributes import named_attribute
 from rasm.nodes.geometry.evaluation import evaluate_fields
+from rasm.nodes.geometry.fields import named_attribute
 from rasm.rasters.frames import Homography, Quad
 from rasm.records.faults import Outcome
 from rasm.render.previews.scene import PreviewScene

@@ -9,9 +9,8 @@ import numpy
 
 from rasm.compositing.color.transforms import AXES, extreme
 from rasm.compositing.color.working_space import Unmanaged
-from rasm.nodes.expressions.matrices import combine_matrix, invert_matrix, transform_direction
-from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.expressions.values import clamp, combine_matrix, combine_xyz, Expr, Input, invert_matrix, math, mix, positive, transform_direction, vector_math
+from rasm.nodes.groups.definitions import node_group
 from rasm.rasters.color.film import Film
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import Unit

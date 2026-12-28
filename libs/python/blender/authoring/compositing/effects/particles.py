@@ -20,8 +20,8 @@ from rasm.compositing.preparation.planes import sampled_plane
 from rasm.image_data.color import working_space
 from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.expressions.values import Input
-from rasm.nodes.geometry.attributes import named_attribute, POSITION
 from rasm.nodes.geometry.evaluation import evaluate_fields
+from rasm.nodes.geometry.fields import named_attribute, POSITION
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.arithmetic import ARRAYS
