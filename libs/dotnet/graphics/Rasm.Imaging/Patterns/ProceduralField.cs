@@ -119,12 +119,8 @@ public closed record ProceduralField {
         : ProceduralField;
 
     public sealed record Starfield(
-        Skies.Starfield Settings, PointPopulation Stars, RampTable StarColors, Option<Picture> Instrument, RampTable NebulaColors,
+        Skies.Starfield Settings, PointPopulation Stars, RampTable StarColors, RampTable NebulaColors,
         Option<Picture> NebulaMask, Option<Picture> DustMask) : ProceduralField;
-
-    public sealed record InstrumentSpread(StarInstrument Instrument) : ProceduralField;
-
-    public sealed record InstrumentReach(Picture Instrument) : ProceduralField;
 
     // --- [LIGHTS]
 

@@ -45,12 +45,6 @@ internal static class ProceduralKernels {
             Tiling tiles => Tilings.Encode(tiles, generated.Extent),
             DrawnVectors drawn => VectorPicture.Lowered(drawn),
             ProceduralField.Starfield stars => Starfields.Encode(stars, generated.Extent),
-            ProceduralField.InstrumentSpread { Instrument: var pupil } => new Work.Kernel(KernelRecord.Of(new star_instrument {
-                wavelength = pupil.Bands * 1e-9f, bandwidth = pupil.Bandwidth, aperture = (float)pupil.Aperture.Meters, obstruction = pupil.Obstruction,
-                edge_angle = (float)pupil.EdgeAngle.Radians, edges = (uint)pupil.Edges, vanes = (uint)pupil.Vanes, vane_width = (float)pupil.VaneWidth.Meters,
-                vane_angle = (float)pupil.VaneAngle.Radians, field = (float)pupil.Field.Radians, samples = (uint)pupil.Samples,
-            }).Called(ShaderFunction.StarInstrumentSpread)),
-            ProceduralField.InstrumentReach reach => new Work.Kernel(new KernelRecord(ShaderFunction.StarInstrumentReach), [reach.Instrument]),
             ProceduralField.FilmTable film => Films.Table(film, generated.Extent),
             ProceduralField.ScatterSites sites => Work.Draw((sites, generated.Extent), generated.Extent, Populations.Relaxed),
             ProceduralField.PopulationLayer population => Populations.Encode(population, generated.Extent),

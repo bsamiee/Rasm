@@ -36,8 +36,7 @@ internal enum ShaderFunction {
     ImagingOverlaid, ImagingPeakKey, ImagingPictureGrain, ImagingReferencePicture, ImagingRepairDifferences, ImagingRepaired, ImagingResidualRestored,
     ImagingScopeCells, ImagingScopeTallies, ImagingSelectiveGrade, ImagingSharpen, ImagingSpreadJoined, ImagingSpreadReduced,
     ImagingTransfer, NegativeDesaturation, Opaque, PbrNeutral, PixelConversion, PopulationRelax, Premultiply,
-    PresentConvert, PresentConvertArray, PresentCopy, PresentCopyArray, Quantized, RampTotals, Reciprocal, StarInstrumentReach,
-    StarInstrumentSpread, ToneCurveLogarithmic, ToneCurveRational,
+    PresentConvert, PresentConvertArray, PresentCopy, PresentCopyArray, Quantized, RampTotals, Reciprocal, ToneCurveLogarithmic, ToneCurveRational,
     ToneCurveSegmented, ToneCurveSigmoid, UnitNormals, Unpremultiply,
     ImagingWarp, ImagingWarpPlaces, ImagingWarpStrokes,
 }

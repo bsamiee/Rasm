@@ -56,7 +56,7 @@ public sealed record SpriteScene(Camera Camera, KernelRows Rows) {
                     (effect_sprites_role.froxel_light, Slices.Map(static slices => (KernelResource)slices.Light)), (effect_sprites_role.froxel_transmission, Slices.Map(static slices => (KernelResource)slices.Transmission)))
                 .Choose(static row => row.Resource.Map(resource => ((uint)row.Role, resource))).Strict(),
             Writes = readings.Map(static reading => (uint)reading).Strict(),
-        }, readings.Map(KernelOutput (reading) => new KernelOutput.Picture(Camera.Lens.Extent, reading is SpriteReading.Picture ? 4 : 1)));
+        }, readings.Map(KernelOutput (reading) => reading is SpriteReading.Picture ? new KernelOutput.Picture(Camera.Lens.Extent) : new KernelOutput.Picture(Channels: 1)));
 
     private Option<VolumeSlices> Slices => Volumes.Bind(static held => held.Slices);
 

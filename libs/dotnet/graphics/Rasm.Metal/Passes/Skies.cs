@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Metal;
@@ -31,11 +32,9 @@ internal static class Skies {
             ]));
 
     private static IO<Unit> Found(
-        CommandScope scope, (imaging_sky_role Role, MPSImage Image) written, imaging_sky asked, Picture input, Seq<(imaging_sky_role Role, Option<Picture> Picture)> beside)
-        => from picture in scope.Image(input)
-           from extent in picture.Colored
-           from read in beside.MapM(row => row.Picture.Traverse(scope.Image).As().Map(image => ((uint)row.Role, image)))
-           from found in scope.Record(nameof(Planners.imaging_sky_plan), _ => asked, extent, ((uint)written.Role, written.Image), ((uint)imaging_sky_role.picture, Some(picture)).Cons(read))
+        CommandScope scope, (imaging_sky_role Role, MPSImage Image) written, imaging_sky asked, Picture input, Seq<(imaging_sky_role Role, PlannedSource Source)> beside)
+        => from extent in scope.Extent(input)
+           from found in scope.Record(nameof(Planners.imaging_sky_plan), _ => asked, written, [(imaging_sky_role.picture, input), .. beside], size: extent)
            select found;
 }
 
@@ -46,39 +45,23 @@ internal static class Atmospheres {
 
     internal static Work Encode(ProceduralField.SkyView sky, PixelExtent extent)
         => Work.Draw(sky, extent, static (scope, held, destination) =>
-            from pictures in (Seq((Role: (uint)effect_sky_role.scene, Picture: held.Scene), ((uint)effect_sky_role.depth, held.Depth), ((uint)effect_sky_role.galaxy, held.Galaxy))
-                + held.Faces.Map(static (face, body) => (Role: (uint)effect_sky_role.faces + (uint)body, Picture: face))).MapM(row => row.Picture.Traverse(scope.Image).As().Map(image => (row.Role, Image: image)))
-            from volumes in held.Volumes.Map(static (volume, number) => (Volume: volume, Number: (uint)number)).MapM(row => scope.Volume(row.Volume).Map(texture => Given((uint)effect_sky_role.cloud_textures + row.Number, texture)))
-            from stars in held.Settings.Night.Map(static night => night.Catalog).Filter(static catalog => !catalog.IsEmpty).Traverse(catalog => Cataloged(scope, catalog)).As()
-            from stream in held.Drawing.HalfLife > NodaTime.Duration.Zero ? scope.Kept(typeof(ProceduralField.SkyView)).Map(static kept => Some(kept)) : IO.pure(Option<GraphicsStream>.None)
-            from drawn in Drawn(scope, pins => Scene(held, pins, destination), destination,
-                pictures.Choose(static row => row.Image.Map(image => Given(row.Role, image.Texture))) + volumes + stars.ToSeq(), stream)
-            select drawn, stable: sky.Drawing.HalfLife == NodaTime.Duration.Zero);
+            scope.Record(nameof(NativeMethods.effect_sky_plan), pins => Scene(held, pins, destination), (effect_sky_role.picture, destination), [
+                (effect_sky_role.scene, held.Scene), (effect_sky_role.depth, held.Depth), (effect_sky_role.galaxy, held.Galaxy),
+                .. held.Faces.Map(static (face, body) => (effect_sky_role.faces + (uint)body, new PlannedSource(face))),
+                .. held.Volumes.Map(static (volume, number) => (effect_sky_role.cloud_textures + (uint)number, new PlannedSource(volume))),
+                .. held.Settings.Night.Map(static night => night.Catalog).Filter(static catalog => !catalog.IsEmpty).Map(static catalog => (effect_sky_role.stars, new PlannedSource(Cataloged(catalog)))).ToSeq(),
+            ], keeps: held.Drawing.HalfLife > NodaTime.Duration.Zero), stable: sky.Drawing.HalfLife == NodaTime.Duration.Zero);
 
     internal static Fin<Work> Encode(ProceduralField.Fog fog, PixelExtent extent)
         => Painted(fog).Map(chain => Work.Draw((fog, chain, Colors: ColorKernels.Table(fog.Colors.Samples.AsSpan(), fog.Encoding.Transfer)), extent, static (scope, held, destination) =>
-            from depth in scope.Image(held.fog.Depth)
-            from pictures in held.Colors.Cons(held.chain.Pictures).MapM(scope.Image)
-            from drawn in Drawn(scope, pins => Veiled(held.fog, held.chain, pins, destination), destination,
-                Given((uint)effect_sky_role.depth, depth.Texture).Cons(pictures.Map(static (picture, number) => Given((uint)effect_sky_role.cloud_textures + (uint)number, picture.Texture))), None)
-            select drawn));
+            scope.Record(nameof(NativeMethods.effect_sky_plan), pins => Veiled(held.fog, held.chain, pins, destination), (effect_sky_role.picture, destination), [
+                (effect_sky_role.depth, held.fog.Depth),
+                .. held.Colors.Cons(held.chain.Pictures).Map(static (picture, number) => (effect_sky_role.cloud_textures + (uint)number, new PlannedSource(picture))),
+            ])));
 
     internal static Work Encode(ProceduralField.Slice slice, PixelExtent extent)
         => Work.Draw((slice.Table, slice.Index, extent), extent, static (scope, state, destination) =>
             scope.Image(state.Table).Bind(scope.Slices).Bind(slices => scope.Copy(slices[state.Index], destination, state.extent)).Bracket());
-
-    private static unsafe IO<Unit> Drawn(
-        CommandScope scope, Func<PinnedMemory, effect_sky_scene> scene, MPSImage destination, Seq<PlannedResource> given, Option<GraphicsStream> stream)
-        => from extent in IO.lift(destination.Dimensions)
-           from drawn in scope.Record([
-               new PlannedOperation(BundledNativeLibrary.Export(nameof(NativeMethods.effect_sky_plan)), pins => (nint)pins.Of<effect_sky_scene>(new[] { scene(pins) }), extent,
-                   given.Add(new PlannedResource((uint)effect_sky_role.picture, Some<IMTLResource>(destination.Texture), Filled: false))) {
-                   Wanted = 1UL << (int)effect_sky_role.picture, Stream = stream,
-               },
-           ], nameof(NativeMethods.effect_sky_plan))
-           select unit;
-
-    private static PlannedResource Given(uint role, IMTLResource resource) => new(role, Some(resource), Filled: true);
 
     // --- [SKY]
 
@@ -119,11 +102,8 @@ internal static class Atmospheres {
 
     private static float Most(MPSImage image) => image.PixelFormat is MTLPixelFormat.RGBA16Float ? (float)Half.MaxValue : float.MaxValue;
 
-    private static IO<PlannedResource> Cataloged(CommandScope scope, Seq<SkyStar> stars)
-        => IO.lift(() => Optional(scope.Renderer.Device.CreateBuffer<effect_sky_star>(
-                [.. stars.Select(static star => new effect_sky_star { direction = star.Direction, magnitude = star.Magnitude, temperature = (float)star.Temperature.Kelvins })],
-                MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, stars.Count)))
-            .Map(buffer => Given((uint)effect_sky_role.stars, scope.Stream.Resources.Hold(buffer)));
+    private static KernelRows Cataloged(Seq<SkyStar> stars)
+        => KernelRows.Of<effect_sky_star>([.. stars.Map(static star => new effect_sky_star { direction = star.Direction, magnitude = star.Magnitude, temperature = (float)star.Temperature.Kelvins })]);
 
     // --- [FOG]
 
@@ -182,15 +162,37 @@ internal static class Starfields {
 
     // --- [RECORD]
 
+    [Description("Light of one star behind a telescope, and the most of it on each ring from the middle out. It is drawn once for each telescope")]
+    private static KernelRun Opened(StarInstrument telescope) {
+        PixelExtent tile = PixelExtent.Validated(telescope.Resolution, telescope.Resolution).ThrowIfFail();
+        PixelExtent rings = PixelExtent.Validated(telescope.Resolution / 2 + 1, 1).ThrowIfFail();
+        double aperture = telescope.Aperture.Meters.ToDouble();
+        imaging_diffraction star = new() {
+            iris = ((telescope.Edges is 0 ? Iris.Round : Iris.Round with { Blades = telescope.Edges, Roundness = 0f, Rotation = telescope.EdgeAngle }) with { Obstruction = telescope.Obstruction }).Parameters(),
+            glass = new Lens_glass { vanes = (uint)telescope.Vanes, vane_width = (float)(telescope.VaneWidth.Meters.ToDouble() / aperture), vane_turn = (float)telescope.VaneAngle.Radians },
+            radius = (float)telescope.Airy, dispersion = 1f, bands = 1e-3f * telescope.Bands, bandwidth = telescope.Bandwidth, samples = (uint)telescope.Samples, gamut = Gamut.StandardRgb.Parameters(),
+        };
+        return new KernelRun(new KernelPlan(typeof(Starfields).Assembly, BundledNativeLibrary.Export(nameof(Planners.imaging_diffraction_plan)), tile, () => Pinned(star)) {
+            Writes = [(uint)imaging_diffraction_role.picture, (uint)imaging_diffraction_role.reach],
+            Version = XxHash128.HashToUInt128(MemoryMarshal.AsBytes<imaging_diffraction>([star])),
+        }, new KernelOutput.Picture(tile), new KernelOutput.Picture(rings, Channels: 1));
+    }
+
+    private static unsafe (nint Address, IDisposable Owner) Pinned(imaging_diffraction star) {
+        PinnedMemory pins = new();
+        return ((nint)pins.Of<imaging_diffraction>(new[] { star }), pins);
+    }
+
     private static effect_star_field Record(ProceduralField.Starfield field, PixelExtent extent, Func<Picture, metal_table_texture> bind) {
         Starfield sky = field.Settings;
+        Option<KernelRun> opened = sky.Instrument.Map(Opened);
         float shutter = (float)sky.Shutter.TotalSeconds;
         metal_population_parameters population = Populations.Downward(
             field.Stars.Parameters(bind), Vector2.Transform(Center(sky, extent), Matrix3x2.CreateRotation((float)sky.Placement.Rotation.Radians)) * s_down);
         return new() {
             stars = population.elements, clusters = population.clusters, cluster = population.cluster,
             spread = new effect_star_spread {
-                instrument = field.Instrument.Map(bind).IfNone(default(metal_table_texture)), instrument_radius = sky.Instrument.Map(held => (float)(held.Field / sky.View)).IfNone(0f),
+                instrument = opened.Map(run => bind(run.Picture())).IfNone(default(metal_table_texture)), reach = opened.Map(run => bind(run.Picture(1))).IfNone(default(metal_table_texture)), instrument_radius = sky.Instrument.Map(held => (float)(held.Field / sky.View)).IfNone(0f),
                 halo = sky.Halo, halo_radius = sky.HaloRadius, halo_falloff = sky.HaloFalloff, spikes = sky.Spikes, spike_length = sky.SpikeLength, spike_width = sky.SpikeWidth,
                 spike_count = sky.Points, spike_angle = -(float)double.Ieee754Remainder(sky.SpikeRotation.Radians.ToDouble(), double.Tau), floor = sky.Floor,
             },
@@ -255,13 +257,10 @@ internal static class Starfields {
 
 internal static class Bolts {
     internal static Work Encode(ProceduralField.Bolt bolt, PixelExtent extent)
-        => Work.Draw((bolt, extent), extent, static (scope, held, destination) =>
-            from scene in held.bolt.Scene.Traverse(scope.Image).As()
-            from depth in held.bolt.Depth.Traverse(scope.Image).As()
-            from drawn in scope.Record(nameof(NativeMethods.effect_lightning_plan), pins => Stated(held.bolt, pins), held.extent, ((uint)effect_lightning_role.picture, destination), [
-                ((uint)effect_lightning_role.scene, scene), ((uint)effect_lightning_role.depth, depth),
-            ])
-            select drawn);
+        => Work.Draw(bolt, extent, static (scope, held, destination) =>
+            scope.Record(nameof(NativeMethods.effect_lightning_plan), pins => Stated(held, pins), (effect_lightning_role.picture, destination), [
+                (effect_lightning_role.scene, held.Scene), (effect_lightning_role.depth, held.Depth),
+            ]));
 
     internal static unsafe effect_lightning Stated(ProceduralField.Bolt bolt, PinnedMemory pins) {
         Lightning lightning = bolt.Settings;

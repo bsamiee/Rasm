@@ -256,7 +256,7 @@ public sealed record KernelPlan(
     [property: Description("Address of the settings the planner reads, and what keeps them in place until they are read")] Func<(nint Address, IDisposable Owner)> Record) {
     public Seq<(uint Role, KernelResource Resource)> Reads { get; init; } = [];
 
-    [Description("Role of each output of the run, in their order. The planner gives each the format it needs, other than one picture alone with four channels, which takes that of the pictures around it")]
+    [Description("Role of each output of the run, in their order. A picture without an extent takes the size and format the planner gives it")]
     public Seq<uint> Writes { get; init; } = [];
 
     [Description("Names what the settings hold, so a picture made from them is kept for reuse. None makes it again each time")]
