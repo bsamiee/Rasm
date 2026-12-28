@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Concurrency
 public import MaterialsLayout
 internal import MemberwiseInit

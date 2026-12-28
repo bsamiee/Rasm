@@ -158,7 +158,8 @@ public struct SurfaceMesh: Sendable {
         (self.storage, self.origin, self.byVertex, self.order, self.outline, drawnEdgeCount) = (storage, origin, byVertex, order, outline?.edges, outline?.drawn ?? 0)
         let slotCount = faces.slotCount
         (self.slotCount, parts) = (slotCount, faces.parts(from: origin, among: slotCount))
-        bounds = parts.reduce(BoundingBox(lines.lazy.flatMap { line in [line.x, line.y] }.map { vertex in origin + SIMD3<Double>(faces.place(Int(vertex))) })) { held, part in held.union(part.bounds) }
+        let ends: [SIMD3<Double>] = lines.flatMap { line in [line.x, line.y] }.map { vertex in origin + SIMD3<Double>(faces.place(Int(vertex))) }
+        bounds = parts.reduce(BoundingBox(ends)) { held, part in held.union(part.bounds) }
     }
 
     private static func outline(of storage: MeshStorage, byVertex: viewport_vertex_flags, lines: [SIMD2<UInt32>]) throws(RenderingError) -> (edges: MeshStorage, drawn: Int) {
@@ -267,7 +268,7 @@ public struct SurfaceMesh: Sendable {
 
     func parts(from origin: SIMD3<Double>, among slotCount: Int) -> [SurfaceMesh.Part] {
         let count = unsafe corners.count / 3
-        let ranges = unsafe count == 0 ? [] : names.isEmpty ? [0..<count] : (0..<count).chunked(by: { first, second in unsafe names[first] == names[second] })
+        let ranges: [Range<Int>] = unsafe count == 0 ? [] : names.isEmpty ? [0..<count] : (0..<count).chunked(by: { first, second in unsafe names[first] == names[second] })
         return ranges.map { range in part(range, id: unsafe names.isEmpty ? 0 : names[range.lowerBound], from: origin, among: slotCount) }
     }
 
@@ -281,7 +282,8 @@ public struct SurfaceMesh: Sendable {
 
     private static func key(_ place: SIMD3<Float>) -> UInt64 {
         let lanes = place + .zero
-        return mixed(mixed(UInt64(lanes.x.bitPattern) << 32 | UInt64(lanes.y.bitPattern), 0x9E37_79B9_7F4A_7C15), UInt64(lanes.z.bitPattern))
+        let across: UInt64 = UInt64(lanes.x.bitPattern) << 32
+        return mixed(mixed(across | UInt64(lanes.y.bitPattern), 0x9E37_79B9_7F4A_7C15), UInt64(lanes.z.bitPattern))
     }
 
     private static func mixed(_ first: UInt64, _ second: UInt64) -> UInt64 {
