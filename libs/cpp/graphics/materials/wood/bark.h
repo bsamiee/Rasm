@@ -29,7 +29,6 @@ typedef struct material_girth {
     float stretch PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Width thick bark gains around the stem before it splits, over its own") USUAL(0.0F, 0.3F);
     float closing PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Width a wound heals from each side for each unit the radius grows") USUAL(0.5F, 1.6F);
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
     auto at(const Dual<2> height) const -> Dual<2> { return max(radius - height * taper, metal::min(radius, 0.002F)); }
 
     auto widened(const float thick, const float since) const -> float { return 1.0F / metal::max(1.0F - ring * since / thick, 0.05F); }
@@ -180,6 +179,7 @@ typedef struct ROLE(substance, 1.0F) material_bark {
 #include "graphics/materials/structure/detachment.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/section.h"
@@ -530,15 +530,17 @@ inline auto material_bark_damp::held(const Dual<2> right, const Dual<2> above, c
         const material_bark_face face = kind == 0U ? smooth : kind == 1U ? rough : stripping.mother;
         const uint field = branch(branch(seed, scales), kind);
         const Strata_point worn = unfolded(face.scales.shedding, upright, branch(field, folds));
-        const Shed_bark scale = face.scales.shed(with<&Strata_point::depth>(worn, worn.depth - upright.depth + spread(sunk)), plate, face.turning, field);
+        const Shed_bark scale = face.scales.shed(with<&Strata_point::depth>(worn, worn.depth - upright.depth + spread(sunk + max(held.surroundings.worn, 0.0F))), plate, face.turning, field);
         const Shed_bark dropped = face.plates.active() ? face.plates.fallen(seated, face.turning, branch(field, lost)) : Shed_bark{0.0F};
         const auto aged = [&] {
             const float gone = safe_div(stripping.years, face.turning);
             return metal::exp(-gone) * float2(1.0F, gone);
         };
         const float2 newest = harvest.bare ? aged() : face.plates.active() ? dropped.recent : scale.recent;
-        const float2 recent = metal::mix(newest, float2(1.0F, 0.0F), pulled) * (1.0F - open.value);
-        const auto skin = face.skin.formed(bed).surface();
+        const Particle_bed formed = face.skin.formed(bed);
+        const float left = face.skin.skin.thickness > 0.0F ? formed.covered.value : 1.0F;
+        const float2 recent = metal::mix(float2(1.0F, 0.0F), newest, left * (1.0F - pulled)) * (1.0F - open.value);
+        const auto skin = formed.surface();
         const Surface_state pored = kind == 0U ? lengthened(lenticels, thick.value).settled(skin, 1.0F - rings.gathering * (1.0F - ring)) : skin;
         const auto from_skin = [&](const material_tone tone) { return kubelka_munk_ratio(float3(tone.color)) - kubelka_munk_ratio(float3(face.skin.body.color)); };
         const float turned = mixed_roughness(pored.surface.roughness, face.turned.roughness, safe_div(recent.y, 1.0F - recent.x));
