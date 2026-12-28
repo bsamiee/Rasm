@@ -695,12 +695,6 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
         const auto wind = scene.fluid.wind;
         const bool global = scene.levels.count != 0U || std::hypot(wind.x, wind.y, wind.z) > 0.0F
                             || drives(scene, 0U, {.first = offsetof(simulation_fluid_scene, fluid.wind), .last = offsetof(simulation_fluid_scene, fluid.drag)});
-        const bool sparse = block_count > 1U && coarse[2] > 1U && step.even == 0U && !global && (step.awake != nullptr || step.time <= 0.0 || step.interval <= 0.0);
-        const auto boxes = sparse ? awake(step, blocks, block_count) : std::vector<Region>{};
-        std::ranges::for_each(std::views::repeat(step.refinement, boxes.empty() ? 0 : 1), [&](std::uint32_t scale) {
-            confined(plan, coarse, boxes, 1U);
-            confined(plan, coarse, boxes, scale);
-        });
 
         // --- [STATE]
 
@@ -738,6 +732,10 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
         });
         const bool empty = course.steps.empty();
         const bool starts = empty || std::ranges::contains(std::array{held.velocity, held.pressure, held.matter}, Resource::none);
+        const bool sparse = block_count > 1U && coarse[2] > 1U && step.even == 0U && !global && (starts || step.awake != nullptr);
+        const auto boxes = sparse ? awake(step, blocks, block_count) : std::vector<Region>{};
+        const std::array scales{1U, step.refinement};
+        std::ranges::for_each(std::span{scales}.first(boxes.empty() ? 0UZ : fine == coarse ? 1UZ : 2UZ), [&](std::uint32_t scale) { confined(plan, coarse, boxes, scale); });
         const State blank{.velocity = next.velocity, .matter = next.matter};
         const State onward{.velocity = next.velocity, .matter = next.matter, .color = next.color, .age = next.age, .origin = next.origin, .alternate = next.alternate, .mixture = next.mixture};
 
@@ -798,6 +796,7 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
             Filled{.target = next.age, .cells = fine, .wanted = empty},
             Filled{.target = next.origin, .cells = fine, .wanted = empty},
             Filled{.target = next.alternate, .cells = fine, .wanted = empty},
+            Filled{.target = next.mixture, .cells = fine, .wanted = empty},
             Filled{.target = stage.burning, .cells = fine, .wanted = empty}
         };
         std::ranges::for_each(filled | std::views::filter(&Filled::wanted),
