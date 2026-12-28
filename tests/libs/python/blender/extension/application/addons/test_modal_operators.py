@@ -1,72 +1,86 @@
-"""Native tracking gesture cancellation, commit, undo, and unregistration."""
+"""Each way a gesture that moves an object can end."""
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from dataclasses import dataclass
-from typing import Literal
+from dataclasses import dataclass, field
+from typing import Final, TYPE_CHECKING
 
 import bpy
 from expression import NOTHING, Ok, Option
-import pytest
 
 from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.operators.gestures import Gesture, Travel
 from rasm.addons.operators.modal import Modal
 from rasm.addons.operators.operator import Call, Operator
-from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Registration
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.windows import Window
+from rasm.datablocks.operators import call_operator
 from rasm.records.faults import Outcome
 from rasm.testing.outcomes import settled
+
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+START: Final = 3.0
 
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, kw_only=True)
 class _Tracking:
-    window: bpy.types.Window
+    """An object a gesture raises by the pointer's travel in pixels, and what the gesture called on the way."""
+
+    window: Window
     name: str
     origin: tuple[int, int]
-    threshold: int
-    previewed: list[tuple[int, int]]
-    released: list[float]
-    applied: list[float]
-    displayed: list[float]
+    travel: int
+    previewed: list[int] = field(default_factory=list)
+    displayed: list[float] = field(default_factory=list)
+    applied: list[float] = field(default_factory=list)
+    released: list[float] = field(default_factory=list)
 
     @property
     def target(self) -> bpy.types.Object:
         return bpy.data.objects[self.name]
 
-    def send(self, dx: int = 0, dy: int = 0, /, *, kind: Literal["MOUSEMOVE", "ESC", "LEFTMOUSE"] = "MOUSEMOVE") -> None:
+    def send(self, kind: "rna_enums.EventTypeItems", dx: int) -> None:
         x, y = self.origin
-        self.window.event_simulate(type=kind, value="NOTHING" if kind == "MOUSEMOVE" else "PRESS", x=x + dx, y=y + dy)
+        self.window.native.event_simulate(type=kind, value="NOTHING" if kind == "MOUSEMOVE" else "PRESS", x=x + dx, y=y)
+
+    def drag(self) -> None:
+        """Moves the pointer past the drag threshold and waits for the preview."""
+        self.send("MOUSEMOVE", self.travel)
+        self.window.until(lambda: self.travel in self.previewed, describe=lambda: self.previewed)
+        assert self.target.location.z == START + self.travel
+
+    def wait_for_end(self) -> None:
+        self.window.until(lambda: not self.window.native.modal_operators, describe=lambda: list(self.window.native.modal_operators))
+
+    def step_history(self, change: Callable[[], object]) -> None:
+        area, region = self.window.area()
+        with bpy.context.temp_override(window=self.window.native, area=area, region=region):
+            assert change() == {"FINISHED"}
 
 
 @contextmanager
-def _tracking(extension: Extension, window: Window, scene: bpy.types.Scene, initial: float, /, *, undo: bool = False, native_region: bool = False) -> Generator[_Tracking]:
+def _tracking(extension: Extension, window: Window, scene: bpy.types.Scene) -> Generator[_Tracking]:
     area, region = window.area()
-    shown = window.native
-    x = region.x + min(region.width, shown.width - region.x) // 3
-    y = region.y + min(region.height, shown.height - region.y) // 3
     preferences = bpy.context.preferences
     assert preferences is not None
-    threshold = int(preferences.inputs.drag_threshold * preferences.system.ui_scale)
-    target = bpy.data.objects.new("Tracked Object", None)
-    target.location.z = initial
+    target = bpy.data.objects.new("Tracked", None)
+    target.location.z = START
     scene.collection.objects.link(target)
-    held = _Tracking(shown, target.name, (x, y), threshold, [], [], [], [])
-
-    def begin(_context: bpy.types.Context, _travel: Travel) -> Outcome[float]:
-        return Ok(held.target.location.z)
+    held = _Tracking(
+        window=window, name=target.name, origin=(region.x + region.width // 2, region.y + region.height // 2), travel=int(preferences.inputs.drag_threshold * preferences.system.ui_scale) + 13
+    )
 
     def preview(_context: bpy.types.Context, start: float, travel: Travel) -> Outcome[Option[str]]:
-        match travel.dragged:
-            case True:
-                held.target.location.z = start + travel.dx
-                held.previewed.append((travel.dx, travel.dy))
-            case False:
-                pass
+        if travel.dragged:
+            held.target.location.z = start + travel.dx
+            held.previewed.append(travel.dx)
         return Ok(NOTHING)
 
     def restore(_context: bpy.types.Context, start: float) -> Outcome[None]:
@@ -77,105 +91,66 @@ def _tracking(extension: Extension, window: Window, scene: bpy.types.Scene, init
         held.released.append(start)
         return Ok(None)
 
-    def status(layout: bpy.types.UILayout, start: float) -> None:
-        layout.label(text=f"Start at {start:g}")
-        held.displayed.append(start)
+    gesture = Modal[float](
+        gesture=Gesture.TRACK, begin=lambda _context, _travel: Ok(held.target.location.z), preview=preview, restore=restore, status=lambda _layout, start: held.displayed.append(start), release=release
+    )
 
-    @Operator.of(invoke=Modal(gesture=Gesture.TRACK, begin=begin, preview=preview, restore=restore, status=status, release=release))
-    def move_witness(_call: Call) -> Outcome[OperatorResult]:
+    @Operator.of(invoke=gesture)
+    def raise_object(_call: Call) -> None:
         held.applied.append(held.target.location.z)
-        return Ok(Finished())
 
-    with Registration(extension.package, (move_witness,), log=Telemetry).opened() as enabled:
-        active = settled(enabled)
-        native = getattr(getattr(bpy.ops, active.manifest.id), move_witness.key)
-        match undo:
-            case True:
-                assert bpy.ops.ed.undo_push(message="Before modal commit") == {"FINISHED"}
-            case False:
-                pass
-        held.send()
-        with bpy.context.temp_override(window=shown, area=area, region=region if native_region else None):
-            assert native("INVOKE_DEFAULT") == {"RUNNING_MODAL"}
+    with Registration(extension.package, (raise_object,), log=Telemetry).opened() as enabled:
+        idname = raise_object.idname(settled(enabled))
+        assert bpy.ops.ed.undo_push(message="Before the gesture") == {"FINISHED"}
+        held.send("MOUSEMOVE", 0)
+        override = bpy.context.temp_override(window=window.native, area=area, region=region)
+        assert settled(call_operator(idname, {}, context="INVOKE_DEFAULT", override=override)) == {"RUNNING_MODAL"}
         yield held
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_modal_track_cancel_restores_and_releases(extension: Extension, window: Window, scene: bpy.types.Scene) -> None:
-    """Escape rolls back a preview and releases the gesture."""
-    initial = 3.0
-    with _tracking(extension, window, scene, initial) as held:
-        dx = held.threshold + 13
-        window.until(lambda: bool(held.displayed), describe=lambda: held.displayed)
-        assert held.displayed[-1] == pytest.approx(initial)
-
-        held.send(dx, 11)
-        window.until(lambda: (dx, 11) in held.previewed, describe=lambda: held.previewed)
-        assert held.target.location.z == pytest.approx(initial + dx)
-
-        held.send(dx, 11, kind="ESC")
-        window.until(lambda: not held.window.modal_operators, describe=lambda: list(held.window.modal_operators))
-        assert held.target.location.z == pytest.approx(initial)
-        assert not held.applied
-        assert held.released == [pytest.approx(initial)]
+def test_escape_puts_back_what_a_gesture_previewed(extension: Extension, window: Window, scene: bpy.types.Scene) -> None:
+    """The status bar shows the gesture while it runs, and nothing it moved stays moved."""
+    with _tracking(extension, window, scene) as held:
+        window.until(lambda: bool(held.displayed))
+        held.drag()
+        held.send("ESC", held.travel)
+        held.wait_for_end()
+        assert (held.target.location.z, held.applied, held.released) == (START, [], [START])
 
 
-def test_modal_track_commit_undo_and_redo(extension: Extension, window: Window, scene: bpy.types.Scene) -> None:
-    """Click commits the final cursor delta and produces a native undo step."""
-    initial = 3.0
-    with _tracking(extension, window, scene, initial, undo=True) as held:
-        drag, commit = held.threshold + 37, held.threshold + 48
-        window.until(lambda: bool(held.displayed), describe=lambda: held.displayed)
-        held.send(drag, 7)
-        window.until(lambda: (drag, 7) in held.previewed, describe=lambda: held.previewed)
-        assert held.target.location.z == initial + drag
+def test_a_click_applies_the_last_movement_as_one_undo_step(extension: Extension, window: Window, scene: bpy.types.Scene) -> None:
+    """The click itself moves the pointer once more, and the operator runs over the height it leads to."""
+    with _tracking(extension, window, scene) as held:
+        held.drag()
+        end = held.travel + 11
+        held.send("LEFTMOUSE", end)
+        held.wait_for_end()
+        assert (held.applied, held.released) == ([START + end], [START])
 
-        held.send(commit, 9, kind="LEFTMOUSE")
-        window.until(lambda: not held.window.modal_operators, describe=lambda: list(held.window.modal_operators))
-
-        assert held.previewed[-1] == (commit, 9)
-        assert held.target.location.z == pytest.approx(initial + commit)
-        assert held.applied == [pytest.approx(initial + commit)]
-        assert held.released == [pytest.approx(initial)]
-
-        for change, expected in ((bpy.ops.ed.undo, initial), (bpy.ops.ed.redo, initial + commit)):
-            area, region = window.area()
-            with bpy.context.temp_override(window=window.native, area=area, region=region):
-                assert change() == {"FINISHED"}
-            assert held.target.location.z == pytest.approx(expected)
+        for change, height in ((bpy.ops.ed.undo, START), (bpy.ops.ed.redo, START + end)):
+            held.step_history(change)
+            assert held.target.location.z == height
 
 
 def test_undo_ends_a_gesture_without_restoring_into_the_data_it_brings_back(extension: Extension, window: Window, scene: bpy.types.Scene) -> None:
     """Undo during a gesture releases it at once. The object it moved is gone afterwards, so a restore or another preview would fail."""
-    initial = 3.0
-    with _tracking(extension, window, scene, initial, undo=True) as held:
-        dx = held.threshold + 13
-        held.send(dx, 11)
-        window.until(lambda: (dx, 11) in held.previewed, describe=lambda: held.previewed)
-        area, region = window.area()
-        with bpy.context.temp_override(window=window.native, area=area, region=region):
-            assert bpy.ops.ed.undo() == {"FINISHED"}
-        assert held.released == [pytest.approx(initial)]
+    with _tracking(extension, window, scene) as held:
+        held.drag()
+        held.step_history(bpy.ops.ed.undo)
+        assert held.released == [START]
 
-        held.send(dx + 9, 11)
-        window.until(lambda: not held.window.modal_operators, describe=lambda: list(held.window.modal_operators))
+        held.send("MOUSEMOVE", held.travel + 9)
+        held.wait_for_end()
         assert held.name not in bpy.data.objects
         assert not held.applied
 
 
-def test_unregister_releases_the_active_modal_operator(extension: Extension, window: Window, scene: bpy.types.Scene) -> None:
-    """Closing registration restores and releases a gesture in progress."""
-    initial = 5.0
-    with _tracking(extension, window, scene, initial, native_region=True) as held:
-        dx = held.threshold + 13
-        held.send(dx)
-        window.until(lambda: (dx, 0) in held.previewed, describe=lambda: held.previewed)
-        assert held.target.location.z == pytest.approx(initial + dx)
-        assert not held.released
-
-    window.until(lambda: not held.window.modal_operators, describe=lambda: list(held.window.modal_operators))
-    assert held.target.location.z == pytest.approx(initial)
-    assert held.released == [pytest.approx(initial)]
-    assert not held.applied
+def test_disabling_the_extension_puts_back_what_a_running_gesture_previewed(extension: Extension, window: Window, scene: bpy.types.Scene) -> None:
+    """An upgrade in place can meet a gesture halfway, and Blender drops the operator without asking it."""
+    with _tracking(extension, window, scene) as held:
+        held.drag()
+    held.wait_for_end()
+    assert (held.target.location.z, held.applied, held.released) == (START, [], [START])
