@@ -1,4 +1,4 @@
-"""The options every command that draws shares: where designs and references are looked up, and which machines draw them."""
+"""The options every command that draws shares: what is drawn, where designs and references are looked up, and which machines draw them."""
 
 from collections.abc import Generator
 from contextlib import contextmanager, ExitStack
@@ -10,7 +10,7 @@ from typing import Annotated, Final
 
 from anyio import CapacityLimiter
 from cyclopts import Group, Parameter
-from cyclopts.types import PositiveInt
+from cyclopts.types import NonNegativeInt, PositiveFloat, PositiveInt
 from expression import Error, Ok
 
 from rasm.mahak.rendering.drawings import Drawing
@@ -20,6 +20,8 @@ from rasm.mahak.rendering.workers import Renderer
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.catalog import Catalog
 from rasm.mahak.subjects.surfaces import Design
+from rasm.mahak.views.lights import Light
+from rasm.mahak.views.shots import View
 from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -27,6 +29,26 @@ from rasm.records.faults import Fault, Outcome, Reason
 DRAWING: Final = Group.create_ordered("Drawing")
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+@Parameter(name="*")
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Selection:
+    """What is drawn of a surface, and where on it."""
+
+    thickness: Annotated[PositiveFloat | None, Parameter(help="Meters light from behind crosses in the substance, which adds its views in that light.")] = None
+    seed: Annotated[NonNegativeInt, Parameter(help="Seed of the places crops and views are taken at, and of the order of trials.")] = 0
+    view: Annotated[
+        tuple[View, ...],
+        Parameter(
+            consume_multiple=True,
+            show_default=False,
+            group=DRAWING,
+            help="Views to draw, each at its own width, camera and lights. A comparison takes all of its medium when omitted. `sheet hand loupe microscope tilted` shows a print whole, at 10 cm, 1 cm and 1 mm, and leaning into the light.",
+        ),
+    ] = ()
+    light: Annotated[tuple[Light, ...], Parameter(consume_multiple=True, show_default=False, group=DRAWING, help="Lights to draw in, among those of each view. All of them when omitted.")] = ()
+    pixels: Annotated[PositiveInt | None, Parameter(group=DRAWING, help="Columns and rows of a drawn still, those of its view when omitted.")] = None
 
 
 @Parameter(name="*")

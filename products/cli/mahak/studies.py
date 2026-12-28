@@ -14,7 +14,7 @@ from typing import Annotated, override
 
 from anyio import to_thread
 from cyclopts import Parameter, Token
-from cyclopts.types import NonNegativeInt, PositiveFloat, PositiveInt
+from cyclopts.types import PositiveFloat
 from expression import Error, Ok, Option, Some
 import msgspec
 import structlog
@@ -29,7 +29,7 @@ from rasm.mahak.judging.judges import Client, Judge, panel
 from rasm.mahak.judging.panels import consulted, workload
 from rasm.mahak.judging.responses import Judgment, Usage
 from rasm.mahak.judging.sessions import Questions
-from rasm.mahak.rendering.settings import DRAWING, Machines, Sources
+from rasm.mahak.rendering.settings import Machines, Selection, Sources
 from rasm.mahak.rendering.workers import Renderer
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
@@ -37,8 +37,6 @@ from rasm.mahak.subjects.catalog import LIST, owned, spelled
 from rasm.mahak.subjects.sources import Subject
 from rasm.mahak.tasks import finished, gathered
 from rasm.mahak.views.frames import Side
-from rasm.mahak.views.lights import Light
-from rasm.mahak.views.shots import View
 from rasm.records.faults import combined, completed, Fault, Faults, Outcome, Reason
 from rasm.records.files import RecordFile
 
@@ -59,7 +57,7 @@ def _judges(_kind: object, tokens: tuple[Token, ...], /) -> tuple[str, ...]:
 
 @Parameter(name="*")
 @dataclass(frozen=True, slots=True, kw_only=True)
-class Settings:
+class Settings(Selection):
     """What a study compares by, kept beside its answers so that its name alone resumes it."""
 
     reference: Annotated[str | None, Parameter(help="What every candidate stands beside, in place of what each names itself.")] = None
@@ -67,7 +65,6 @@ class Settings:
     width: Annotated[PositiveFloat | None, Parameter(help="Meters across that pictures and map sets span where neither their word nor their file says, ahead of what a camera or scanner notes.")] = (
         None
     )
-    thickness: Annotated[PositiveFloat | None, Parameter(help="Meters light from behind crosses in the substance, which adds its views in that light.")] = None
     rate: Annotated[PositiveFloat | None, Parameter(help="Frames a second of numbered pictures, which makes a folder of them a clip. Without it they are stills of one thing.")] = None
     judge: Annotated[
         tuple[str, ...],
@@ -78,10 +75,6 @@ class Settings:
             help="Judges to ask, each `NAME` or `NAME:MODEL`, and nobody when omitted. `claude`, `gpt` and `gemini` are paid models, and any other name is a person or an agent who answers in a folder.",
         ),
     ] = ()
-    seed: Annotated[NonNegativeInt, Parameter(help="Seed of the places crops and views are taken at, and of the order of trials.")] = 0
-    view: Annotated[tuple[View, ...], Parameter(consume_multiple=True, show_default=False, group=DRAWING, help="Views to draw, among those of the medium. All of them when omitted.")] = ()
-    light: Annotated[tuple[Light, ...], Parameter(consume_multiple=True, show_default=False, group=DRAWING, help="Lights to draw in, among those of each view. All of them when omitted.")] = ()
-    pixels: Annotated[PositiveInt | None, Parameter(group=DRAWING, help="Columns and rows of a drawn still, those of its view when omitted.")] = None
     sources: Sources = field(default_factory=Sources)
 
     @property
@@ -199,8 +192,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
         accounts = {outcome.ok.word: copy.replace(outcome.ok, home=str(self.home)) for file in files if isinstance(outcome := Comparison.account(file.parent).read(), Ok)}
 
         def foreseen(subject: Subject, /) -> Outcome[tuple[Prepared | None, Plan, Comparison]]:
-            views, lights = frozenset(settings.view or View), frozenset(settings.light or Light)
-            stated = partial(prepared, study=self.study.name, home=self.home, seed=settings.seed, thickness=settings.thickness, views=views, lights=lights, pixels=settings.pixels)
+            stated = partial(prepared, study=self.study.name, home=self.home, selection=settings)
             read = opposed(catalog, subject, settings.reference).bind(lambda held: stated(*held, library))
             return read.map(lambda row: _resumed(row, accounts.get(subject.word))).map(lambda row: (row, self.planned(row.shown, row), row.shown))
 

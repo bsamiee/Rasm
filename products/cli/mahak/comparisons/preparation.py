@@ -12,7 +12,7 @@ import msgspec
 from rasm.mahak.comparisons.comparison import Comparison, named
 from rasm.mahak.comparisons.measurements import measured
 from rasm.mahak.rendering.drawings import Drawing
-from rasm.mahak.rendering.settings import formed
+from rasm.mahak.rendering.settings import formed, Selection
 from rasm.mahak.rendering.shaders import Shaders
 from rasm.mahak.rendering.workers import drawing_code
 from rasm.mahak.rubric.media import Medium
@@ -105,21 +105,7 @@ def opposed(catalog: Catalog, subject: Subject, word: str | None, /) -> Outcome[
     return found().bind(beside)
 
 
-def prepared(
-    candidate: Subject,
-    reference: Subject | None,
-    medium: Medium,
-    library: Outcome[Shaders],
-    /,
-    *,
-    study: str,
-    home: Path,
-    seed: int,
-    thickness: float | None,
-    views: frozenset[View],
-    lights: frozenset[Light],
-    pixels: int | None,
-) -> Outcome[Prepared]:
+def prepared(candidate: Subject, reference: Subject | None, medium: Medium, library: Outcome[Shaders], /, *, study: str, home: Path, selection: Selection) -> Outcome[Prepared]:
     """Reads what both sides hold and plans what is left to draw, without drawing it.
 
     Args:
@@ -129,17 +115,13 @@ def prepared(
         library: The library that forms designs, or why there is none.
         study: Name of the study.
         home: Folder of the study.
-        seed: Seed of every place shown.
-        thickness: Meters light from behind crosses in both, ahead of what either states.
-        views: Views to draw.
-        lights: Lights to draw.
-        pixels: Columns of a drawn still, in place of those of its view.
+        selection: What is drawn. Its thickness goes ahead of what either side states.
 
     Returns:
         Both sides, or the faults of a source that cannot be read or formed.
     """
     items = {side: item for side, item in ((Side.CANDIDATE, candidate), (Side.REFERENCE, reference)) if item is not None}
-    crossed = next((own for own in (thickness, *(item.thickness for item in items.values())) if own is not None), None)
+    crossed = next((own for own in (selection.thickness, *(item.thickness for item in items.values())) if own is not None), None)
 
     def synonyms(source: Shaders, /) -> Iterator[str]:
         """Words people have for the finished materials either side is made of."""
@@ -155,13 +137,13 @@ def prepared(
             spans = tuple(other.bounds for other in (drawing, *beside) if other.bounds is not None)
             shown = planned(
                 side,
-                tuple(view for view in medium.views if view in views),
-                seed,
-                lights=lights,
+                tuple(view for view in medium.views if view in (selection.view or View)),
+                selection.seed,
+                lights=frozenset(selection.light or Light),
                 bounds=(min(wide for wide, _ in spans), min(high for _, high in spans)) if spans else None,
                 texel=max(other.texel for other in (drawing, *beside)) if beside else 0.0,
                 thickness=crossed,
-                pixels=pixels,
+                pixels=selection.pixels,
                 opposite=tuple(frame for evidence in captured.values() for frame, _ in evidence.frames),
                 piece=(at, len(surfaces[side])),
             )
@@ -185,7 +167,7 @@ def prepared(
             medium=medium,
             study=study,
             home=str(home),
-            seed=seed,
+            seed=selection.seed,
             families=frozenset[str]().union(*(item.families for item in items.values()), library.map(synonyms).default_value(())),
             thickness=crossed,
             anchor=candidate.anchor,
