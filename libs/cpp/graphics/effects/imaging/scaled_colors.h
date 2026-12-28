@@ -7,7 +7,7 @@
 #include "graphics/shading/value_scale.h"
 
 #ifdef __METAL_VERSION__
-#include "effect.h"
+#include "graphics/effects/effect.h"
 #include "graphics/imaging/analysis/differences.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"

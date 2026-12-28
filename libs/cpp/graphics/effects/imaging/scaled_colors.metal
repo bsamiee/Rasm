@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "charts.h"
+#include "scaled_colors.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
