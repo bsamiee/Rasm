@@ -33,7 +33,7 @@ auto picked(std::span<const test::Placed_primitive> grips, const ON_3dPoint& tar
     REQUIRE(top.bind(viewport));
     const auto list = test::evaluated_list(viewport, pickbox_radius, grips, options);
     REQUIRE(list.has_value());
-    const auto [width, height] = top.port;
+    const auto& [width, height] = top.port;
     const ON_2dPoint pixel{width / 2.0 + target.x * top.pixels_per_unit, height / 2.0 - target.y * top.pixels_per_unit};
     return pick(**list, viewport, pixel, {}, Clock::time_point{});
 }

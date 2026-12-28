@@ -17,8 +17,8 @@ struct Top_view {
     std::array<double, 2> depth;
 
     auto projection() const -> std::optional<ON_Viewport> {
-        const auto [width, height] = port;
-        const auto [near_depth, far_depth] = depth;
+        const auto& [width, height] = port;
+        const auto& [near_depth, far_depth] = depth;
         const double half_width = 0.5 * width / pixels_per_unit;
         const double half_height = 0.5 * height / pixels_per_unit;
         ON_Viewport camera = ON_Viewport::DefaultTopViewYUp;
@@ -29,7 +29,7 @@ struct Top_view {
 
     auto bind(CRhinoViewport& viewport) const -> bool {
         const auto camera = projection();
-        const auto [width, height] = port;
+        const auto& [width, height] = port;
         const auto size = [&] {
             viewport.SetScreenSize(width, height, true);
             return viewport.VP().IsValid();

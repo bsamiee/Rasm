@@ -136,7 +136,7 @@ auto at_station(vector_tip tip, float position, std::span<const Passage> control
 // --- [OUTLINES]
 
 auto extended(const vector_curve& curve) -> bool {
-    const auto [start, leaving, arriving, end] = Cubic::of(curve).controls;
+    const auto& [start, leaving, arriving, end] = Cubic::of(curve).controls;
     return !met(start, end) || !met(start, leaving) || !met(end, arriving);
 }
 
