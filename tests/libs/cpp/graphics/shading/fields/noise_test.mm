@@ -20,7 +20,7 @@
 #include <utility>
 #include <vector>
 
-#include "dispatch.hpp"
+#include "graphics/shading/dispatch.hpp"
 #include "testing/tolerance.hpp"
 
 extern "C" {

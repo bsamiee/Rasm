@@ -5,7 +5,7 @@
 #include <ranges>
 #include <vector>
 
-#include "dispatch.hpp"
+#include "graphics/shading/dispatch.hpp"
 
 namespace {
 

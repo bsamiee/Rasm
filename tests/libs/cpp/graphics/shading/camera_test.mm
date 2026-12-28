@@ -17,8 +17,8 @@
 #include "testing/tolerance.hpp"
 
 extern "C" {
-#include "graphics/shading/distortion.h"
 #include "graphics/shading/camera.h"
+#include "graphics/shading/distortion.h"
 }
 
 namespace {

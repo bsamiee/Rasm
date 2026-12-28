@@ -13,7 +13,7 @@
 #include <span>
 #include <vector>
 
-#include "dispatch.hpp"
+#include "graphics/shading/dispatch.hpp"
 
 extern "C" {
 #include "graphics/shading/light/media.h"
