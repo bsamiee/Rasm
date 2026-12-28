@@ -3,7 +3,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Reflection;
 using Rasm.Editing.Values;
-using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
