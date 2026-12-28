@@ -26,6 +26,10 @@ public sealed partial record FilmMarks {
     [Description("The same marks so many times as often")] public FilmMarks Times(float share) => this with { Density = share * Density };
 }
 
+public sealed partial record FilmContact {
+    internal bool Fades => FadingCyan > 0f || FadingMagenta > 0f || FadingYellow > 0f;
+}
+
 public sealed partial record FilmStop {
     [Description("Time the film has stood in the gate at a time of the shot")]
     public NodaTime.Duration Stood(NodaTime.Duration time)
@@ -70,6 +74,10 @@ public sealed record FilmWear : INamedValues<FilmWear> {
 
     public static Seq<Preset<FilmWear>> Presets { get; } = [
         new("projected", "Projected", Default), new("vintage", "Vintage", Vintage), new("gate_hair", "Gate hair", GateHair), new("dusty", "Dusty", Dusty), new("damaged", "Damaged", Damaged),
+        .. FilmDamage.Presets.Filter(static preset => preset.Value.Contact.Fades)
+            .Map(static preset => preset.Map(static damage => new FilmWear { Damage = damage, Marks = [FilmMarks.Dust, FilmMarks.ShortFibers] })),
+        .. FilmMarks.Presets.Filter(static preset => preset.Value.Seepage.Reach > UnitsNet.Length.Zero)
+            .Map(static preset => preset.Map(static marks => new FilmWear { Marks = [marks] })),
     ];
 
     static Seq<(string Name, FilmWear Value)> INamedValues<FilmWear>.NamedValues => Presets.Map(static preset => (preset.Title, preset.Value));
@@ -88,7 +96,7 @@ public sealed record FilmWear : INamedValues<FilmWear> {
 
     [Description("Whether the strip itself shows age or marks")]
     public bool Wears
-        => Damage is not { FadingCyan: 0f, FadingMagenta: 0f, FadingYellow: 0f, Stain: 0f, Unevenness: 0f }
+        => Damage is not { FadingCyan: 0f, FadingMagenta: 0f, FadingYellow: 0f, Stain: 0f, Unevenness: 0f, Contact.Fades: false }
             || Marks.Exists(marks => marks.Place is FilmPlace.Strip && (marks is { Density: 0f, Gained: 0f }
                 || (Damage.Marking.Amount > 0f && (marks.Density > 0f || Damage.Marking.Runs > 0))));
 }

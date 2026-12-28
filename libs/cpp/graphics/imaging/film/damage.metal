@@ -11,7 +11,7 @@ constant bool gate_drawn_stated [[function_constant(imaging_film_gate_constant_d
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] static inline auto listed_marks(const Film_marked marked,
+[[gnu::always_inline]] static inline auto listed_marks(const Film_marked& marked,
     const float2 middle,
     const float2 half_box,
     const Worker worker,
@@ -29,7 +29,7 @@ constant bool gate_drawn_stated [[function_constant(imaging_film_gate_constant_d
         });
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    return [marked, middle, half_box, total = metal::atomic_load_explicit(&count, metal::memory_order_relaxed), &found](const float2 point, const auto asked) {
+    return [&marked, middle, half_box, total = metal::atomic_load_explicit(&count, metal::memory_order_relaxed), &found](const float2 point, const auto asked) {
         const bool listed = total <= imaging_film_damage_limit_listed && metal::all(metal::abs(point - middle) <= half_box);
         const auto summed = [&] {
             return fold(Steps<imaging_film_damage_limit_listed>(total), float4(0.0F), [&](const uint index, const float4 sum) { return sum + marked.wear(found[index], point, asked); });
@@ -43,7 +43,7 @@ static inline auto rolled(const imaging_film_damage& damage) -> float { return w
 static inline auto rolled(const imaging_film_gate&) -> float { return 0.0F; }
 
 template <typename Source, typename Marks>
-[[gnu::always_inline]] static inline auto drawn_film(const imaging_film_damage damage, const float2 at, const Source film, const thread Marks& marks) -> float4 {
+[[gnu::always_inline]] static inline auto drawn_film(const imaging_film_damage& damage, const float2 at, const Source film, const thread Marks& marks) -> float4 {
     const float4 held = film.read(uint2(at));
     return damage.pictured != 0U ? damaged_picture(held, at, damage, marks) : damaged(held, at, damage, marks);
 }
@@ -60,7 +60,7 @@ static inline auto kept_grain(const metal::texture2d<float, metal::access::sampl
 }
 
 template <typename Source, typename Marks>
-[[gnu::always_inline]] static inline auto drawn_film(const imaging_film_gate gate, const float2 at, const Source picture, const thread Marks& marks) -> float4 {
+[[gnu::always_inline]] static inline auto drawn_film(const imaging_film_gate& gate, const float2 at, const Source picture, const thread Marks& marks) -> float4 {
     const bool gate_drawn = is_function_constant_defined(gate_drawn_stated) && gate_drawn_stated;
     return projected([&](const float2 place, const bool softened) { return gate_drawn && !softened ? kept_grain(picture, place) : picture.sample(edge_linear, place); },
         at,

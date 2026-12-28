@@ -18,12 +18,16 @@ internal import simd
         case every(_ frames: Int32)
         case at(_ frame: Int32)
 
-        fileprivate func index(of index: Int32) -> Int32 {
-            switch self {
-            case .every(let frames) where frames > 1: index - (index % frames + frames) % frames
-            case .every: index
+        fileprivate func frame(_ shown: imaging_film_frame, on stage: imaging_film_stage_kind) -> imaging_film_frame {
+            var frame = shown
+            frame.stage = stage
+            frame.index = switch self {
+            case .every(let frames) where frames > 1:
+                Int32(clamping: Int(shown.index) - (Int(shown.index % frames) + Int(frames)) % Int(frames))
+            case .every: shown.index
             case .at(let held): held
             }
+            return frame
         }
     }
 
@@ -70,10 +74,8 @@ internal import simd
     public var print: Strip? = .print
     public var gate: Gate? = nil
     public var members: [FieldMember<effect_worn_film>] = []
-}
 
-extension WornFilm {
-    public var drivers: EffectDriver { isVisible ? EffectDriver(members.map(\.part.drivers)).union(gauge.rate != 0 ? .clock : []) : [] }
+    public var drivers: EffectDriver { isVisible ? EffectDriver(members.map(\.part.drivers)).union(gauge.rate == 0 && stop == nil ? [] : .clock) : [] }
     public var authoredColors: [EffectColor] { leaks.map(\.tint) }
 
     public var withoutFlashes: Self {
@@ -126,7 +128,8 @@ extension WornFilm {
         let exposed = leaks.prefix(Int(imaging_light_leak_limit_leaks.rawValue))
         let lists = [RecordRows(exposed.map { leak in leak.record(on: shown) }), camera?.marks.rows(at: .strip), print?.marks.rows(at: .strip), gate?.marks.rows(at: .gate)]
         let starts = lists.reductions(0) { start, rows in start + (rows?.bytes.count ?? 0) }
-        let still = imaging_film_gate.projector.lying(on: shown)
+        var still = imaging_film_gate.projector
+        still.marking.frame = shown
         let record = effect_worn_film(
             camera: camera?.record(on: shown, stage: .camera, after: starts[1]) ?? .init(), print: print?.record(on: shown, stage: .print, after: starts[2]) ?? .init(), fogged: 1,
             gate: gate.map { gate in gate.record(on: shown, stoppedBy: stop, at: time) } ?? still, corner: SIMD2(Float(-placed.minX), Float(-placed.minY)), gate_rows: UInt32(starts[3]),
@@ -139,8 +142,6 @@ extension WornFilm {
             reach: gate == nil ? .zero : farthest, spread: .zero, time: sceneTime(at: time))
     }
 }
-
-// --- [PARTS]
 
 extension WornFilm.Marks: ExpressibleByArrayLiteral {
     public init(arrayLiteral kinds: imaging_film_marks...) { self.init(kinds: kinds) }
@@ -169,7 +170,7 @@ extension WornFilm.Marks: ExpressibleByArrayLiteral {
 extension WornFilm.Leak {
     fileprivate func record(on shown: imaging_film_frame) -> imaging_light_leak {
         var lit = light
-        lit.frame = shown.showing(advance, on: .camera)
+        lit.frame = advance.frame(shown, on: .camera)
         return lit
     }
 }
@@ -177,7 +178,7 @@ extension WornFilm.Leak {
 extension WornFilm.Strip {
     fileprivate func record(on shown: imaging_film_frame, stage: imaging_film_stage_kind, after bytes: Int) -> effect_film_strip {
         var worn = wear
-        (worn.depths, worn.pictured, worn.marking) = (imaging_film_dye_depths(film.stock), 1, marks.lying(wear.marking, on: shown.showing(advance, on: stage)))
+        (worn.depths, worn.pictured, worn.marking) = (imaging_film_dye_depths(film.stock), 1, marks.lying(wear.marking, on: advance.frame(shown, on: stage)))
         return effect_film_strip(wear: worn, crystals: imaging_film_crystals_of(film), grain: .init(grain), chroma: chroma, marked: marks.strength, rows: UInt32(bytes))
     }
 }
@@ -185,25 +186,8 @@ extension WornFilm.Strip {
 extension WornFilm.Gate {
     fileprivate func record(on shown: imaging_film_frame, stoppedBy stop: imaging_film_stop?, at time: Double) -> imaging_film_gate {
         var held = stop.map { stop in motion.stopped(by: stop, rate: shown.gauge.rate, at: time) } ?? motion
-        held.marking = marks.lying(motion.marking, on: shown.showing(advance, on: shown.stage))
+        held.marking = marks.lying(motion.marking, on: advance.frame(shown, on: shown.stage))
         return held
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension imaging_film_gate {
-    fileprivate func lying(on shown: imaging_film_frame) -> Self {
-        var still = self
-        still.marking.frame = shown
-        return still
-    }
-}
-
-extension imaging_film_frame {
-    fileprivate func showing(_ advance: WornFilm.Advance, on stage: imaging_film_stage_kind) -> Self {
-        var frame = self
-        (frame.index, frame.stage) = (advance.index(of: index), stage)
-        return frame
-    }
-}

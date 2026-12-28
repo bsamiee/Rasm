@@ -20,7 +20,7 @@ private final class RunningFilm: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FilmPhotograph: ComputeEffect {
-    public var drivers: EffectDriver { pictures.values.drivers.union(gauge.rate == 0 && burn == nil ? [] : .clock) }
+    public var drivers: EffectDriver { pictures.values.drivers.union(gauge.rate == 0 && stop == nil ? [] : .clock) }
 
     public var withoutFlashes: Self {
         with { film in

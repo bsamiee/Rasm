@@ -129,7 +129,7 @@ struct Dye_clouds {
 
     auto weights(const float4 mass) const -> metal::float3x4 {
         const float4 frequency_squared = 1.3F * metal::sqrt(metal::saturate(safe_div(4.0F * mass, masses[2], float4(1.0F))));
-        const auto amplitude = [&](const float4 q) { return metal::exp(-0.5F * log1p(spread * q) / spread); };
+        const auto amplitude = [&](const float4 q) { return metal::exp(-0.5F * safe_div(log1p(spread * q), float4(spread), q)); };
         const auto response = [&](const int plane) { return metal::exp(-0.5F * frequency_squared * safe_div(masses[plane], mass)); };
         const float4 x = response(0);
         const float4 y = response(1);
@@ -155,7 +155,8 @@ struct Dye_clouds {
 
     auto attenuation(const float4 mass, const float pixel) const -> float4 {
         const metal::float3x4 fraction = weights(mass);
-        const auto pair = [&](const int a, const int b) { return fraction[a] * fraction[b] / (1.0F + (masses[a] + masses[b]) / (density * pixel * pixel)); };
+        const float4 area(density * pixel * pixel);
+        const auto pair = [&](const int a, const int b) { return fraction[a] * fraction[b] * safe_div(area, area + masses[a] + masses[b], float4(1.0F)); };
         return metal::sqrt(pair(0, 0) + pair(1, 1) + pair(2, 2) + 2.0F * (pair(0, 1) + pair(0, 2) + pair(1, 2)));
     }
 };
@@ -340,8 +341,8 @@ inline auto imaging_film_crystals::size_variance() const -> float { return metal
 
 [[gnu::always_inline]] static inline auto apply_picture_grain(
     const float4 color, const float2 corner, const thread imaging_film_grain& grain, const float chroma, const shading_texture_table scan = {}) -> float4 {
-    const imaging_film_frame frame = grain.frame;
     const imaging_film_crystals& film = grain.crystals;
+    const imaging_film_frame frame = film.unexposed != 0U ? with<&imaging_film_frame::stage>(grain.frame, imaging_film_stage_kind_print) : grain.frame;
     const float4 ceiling = film.ceiling;
     const float pixel = frame.pixel;
     const float3 held = frame.density(unpremultiply(color).rgb);
@@ -366,7 +367,7 @@ inline auto imaging_film_crystals::size_variance() const -> float { return metal
     };
     const float3 change = metal::is_null_texture(scan) ? simulated_grain() : scanned_grain();
     const bool3 used = ceiling.xyz > 0.0F;
-    const float3 shared = metal::dot(change, float3(used)) * metal::rsqrt(metal::dot(float3(used), float3(1.0F)));
+    const float3 shared = metal::dot(change, safe_normalize(float3(used)));
     const float3 own = metal::select(float3(change.x), change, used);
     return frame.shown(color, held, held + metal::mix(shared, own, chroma));
 }

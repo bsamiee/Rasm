@@ -130,8 +130,12 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
     [Description("Light that reached the camera film past the lens")] public Seq<LightLeak> Leaks { get; init; }
     [Description("Deviation of the exposure from frame to frame in stops")][Range(0d, 1d)] public float Flicker { get; init; }
 
-    [Description("Stops by which the first frame of the shot is over the others, as the camera comes up to speed. Each frame after it is over by a quarter of the one before")]
+    [Description("Extra stops of exposure on the first frame as the camera comes up to speed")]
     [Range(-4d, 4d), Usual(0d, 1d)] public float Starting { get; init; }
+    [Description("Frames for that extra exposure to fall to a quarter, 0 for one")][Range(0d, 1e5d), Usual(1d, 6d)] public float Settling { get; init; } = 1f;
+    [Description("Frames in the shot, 0 for an unknown end")][Range(0, int.MaxValue)] public int Length { get; init; }
+    [Description("Extra stops of exposure on the last frame as the camera slows down")][Range(-4d, 4d), Usual(0d, 1d)] public float Ending { get; init; }
+    [Description("Frames over which that exposure rises, 0 for the last frame alone")][Range(0d, 1e5d), Usual(2d, 12d)] public float Slowing { get; init; } = 5f;
 
     [Description("Film that sticks in the projector and stands there. A burn states a stop of its own")] public Option<FilmStop> Stop { get; init; }
     [Description("Film that sticks in the projector and burns. Its gauge and strip are those of the photograph")] public Option<FilmBurn> Burn { get; init; }

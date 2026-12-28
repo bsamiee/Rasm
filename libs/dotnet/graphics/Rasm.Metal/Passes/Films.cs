@@ -51,7 +51,7 @@ internal static class Films {
     private static imaging_film_frame Placed(FilmGauge gauge, FilmRun run, Option<FilmStop> stop, int first, imaging_film_stage_kind stage) {
         double stood = stop.Map(held => FilmTypes.imaging_film_stood(held.Parameters(), run.Time.TotalSeconds)).IfNone(0d);
         imaging_film_frame shown = FilmTypes.imaging_film_frame_shown(gauge.Parameters(), (uint)run.Extent.Width, (uint)run.Extent.Height, run.Time.TotalSeconds - stood);
-        return shown with { index = shown.index + first, stage = stage, reel = run.Reel, origin = run.Origin.Parameters() };
+        return shown with { index = int.CreateSaturating((long)shown.index + first), stage = stage, reel = run.Reel, origin = run.Origin.Parameters() };
     }
 
     // --- [WORN_PICTURES]
@@ -122,7 +122,8 @@ internal static class Films {
         return new() {
             process = film.Process.Parameters(pass.Working), gauge = film.Gauge.Parameters(), print_gauge = film.PrintGauge.Map(static gauge => gauge.Parameters()).IfNone(default(imaging_film_gauge)),
             exposure = exposure with { flicker = film.Flicker * FilmTypes.imaging_film_drift(negative, stream: 1u, float.Abs(negative.gauge.rate)) },
-            seconds = run.Time.TotalSeconds, first = film.First, starting = film.Starting, origin = run.Origin.Parameters(), whole = new shading_kernel_origin { x = (uint)run.Extent.Width, y = (uint)run.Extent.Height },
+            seconds = run.Time.TotalSeconds, first = film.First, starting = film.Starting, settling = film.Settling, length = (uint)film.Length, ending = film.Ending, slowing = film.Slowing,
+            origin = run.Origin.Parameters(), whole = new shading_kernel_origin { x = (uint)run.Extent.Width, y = (uint)run.Extent.Height },
             stop = pins.Of(film.Sticks.Map(static held => held.Parameters())), burn = pins.Of(film.Burn.Map(static held => held.Parameters())),
             finish = new imaging_film_finish { color = film.Color }, straight = pass.Straight.Flag, camera = camera, print = print, taking = taking, showing = showing,
             leaks = Leaked(pins, film.Leaks, pass.Working), leak_count = (nuint)film.Leaks.Count,

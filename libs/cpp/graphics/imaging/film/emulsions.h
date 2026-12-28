@@ -146,7 +146,7 @@ MEANING("Crystals that take the dye, those of the development where it states th
 }
 
 MEANING("Deviation in um of the cloud one crystal leaves") static inline float imaging_film_cloud_radius(const float mass, const float cloud_density) {
-    return __builtin_sqrtf(mass / (6.2831853F * cloud_density));
+    return mass > 0.0F ? __builtin_sqrtf(mass / (6.2831853F * cloud_density)) : 0.0F;
 }
 
 MEANING("Radius in um at which the base returns light that spreads evenly over a hemisphere, for the share of that light inside it") static inline float imaging_film_halation_radius(
