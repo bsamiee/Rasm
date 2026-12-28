@@ -24,7 +24,7 @@ internal static class Models {
     [Description("Every surface of a model or a terrain in one drawing, whose planes stand in the order of their roles")]
     internal static Fin<Work> Encode(SurfacePlane plane, PixelExtent extent)
         => plane.Source switch {
-            Model model => Sectioned(model.Section).Map(_ => Planes((Model: model, plane.Camera), extent, MTLTextureUsage.RenderTarget, static (scope, seen) => ModelRows.Of(scope.Renderer, seen.Model)
+            Model model => Sectioned(model.Section).Map(Work (_) => Planes((Model: model, plane.Camera), extent, MTLTextureUsage.RenderTarget, static (scope, seen) => ModelRows.Of(scope.Renderer, seen.Model)
                 .Map(scope.Stream.Resources.Hold).Map(rows => Modeled(seen.Model, seen.Camera, rows)))),
             Terrain terrain => Planes((Terrain: terrain, plane.Camera), extent, MTLTextureUsage.ShaderWrite, static (scope, seen) => scope.Stands(seen.Terrain.Heights)
                 .Map(cells => PlannedOperation.Of(nameof(Planners.viewport_terrain_plan), _ => Stated(seen.Terrain, seen.Terrain.Place, seen.Camera, cells),
@@ -34,7 +34,7 @@ internal static class Models {
     internal static Fin<Unit> Sectioned(Option<ModelSection> cut)
         => Fault.Unless(cut.ForAll(static section => section.Planes.Count <= InternalMetalTypes.viewport_section_most_planes), ImagingReason.Miscounted, cut);
 
-    private static Work Planes<T>(T state, PixelExtent extent, MTLTextureUsage usage, Func<CommandScope, T, Fin<PlannedOperation>> stated)
+    private static Work.Render Planes<T>(T state, PixelExtent extent, MTLTextureUsage usage, Func<CommandScope, T, Fin<PlannedOperation>> stated)
         => new Work.Render(hash => hash.Appended((new XxHash128(), []), (state, extent)), (scope, _) =>
             from operation in IO.lift(() => stated(scope, state))
             from planes in operation.Written.Map(static (_, place) => (SurfaceRole)place).MapM(role => IO.lift(() => scope.Renderer.Textures.Leased(new TextureShape(extent, role switch {
