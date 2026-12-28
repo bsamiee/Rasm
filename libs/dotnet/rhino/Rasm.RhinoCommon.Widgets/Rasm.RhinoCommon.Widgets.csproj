@@ -55,5 +55,9 @@
 
     <ItemGroup Label="Rhino SDK Internals">
         <Publicize Include="RhinoCommon:Rhino.DocObjects.Custom.UserData.RegisterType" />
+        <Publicize Include="RhinoCommon:Rhino.DocObjects.RhinoObject.m_pRhinoObject" />
+        <Publicize Include="RhinoCommon:Rhino.DocObjects.RhinoObject.m_rhinoobject_serial_number" />
+        <Publicize Include="RhinoCommon:Rhino.DocObjects.Tables.ObjectTable.AddCustomObjectForTracking" />
+        <Publicize Include="RhinoCommon:Rhino.DocObjects.Tables.ObjectTable.m_custom_objects" />
     </ItemGroup>
 </Project>

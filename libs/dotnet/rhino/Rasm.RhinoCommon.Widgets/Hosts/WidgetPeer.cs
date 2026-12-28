@@ -29,7 +29,7 @@ namespace Rasm.RhinoCommon.Widgets.Hosts;
 internal abstract unsafe class WidgetPeer : IDisposable {
     protected sealed record TransferredShell(ObjectTable Table, uint Serial, RhinoObject Object) {
         internal Unit Forget()
-            => Optional(Tracked(Table)).Filter(tracked => tracked.TryGetValue(Serial, out RhinoObject? held) && ReferenceEquals(held, Object))
+            => Optional(Table.m_custom_objects).Filter(tracked => tracked.TryGetValue(Serial, out RhinoObject? held) && ReferenceEquals(held, Object))
                 .Iter(tracked => tracked.Remove(Serial));
     }
 
@@ -44,26 +44,23 @@ internal abstract unsafe class WidgetPeer : IDisposable {
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     protected static rhino_status Paint(void* context, ulong definition, uint primitive, uint fill, CRhinoDisplayPipeline* pipeline)
-        => Native.Dispatch<WidgetPeer>(context, peer => peer.Patterned(definition, primitive, fill, BorrowedPipeline((nint)pipeline)));
+        => Native.Dispatch<WidgetPeer>(context, peer => peer.Patterned(definition, primitive, fill, Native.Pipeline((nint)pipeline)));
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     protected static rhino_status Picture(void* context, rhino_picture_request* asked, rhino_picture_frame* shown)
-        => Native.Dispatch<WidgetPeer>(context, peer => peer.Pictured(*asked, BorrowedPipeline((nint)asked->pipeline), shown));
-
-    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    private static extern DisplayPipeline BorrowedPipeline(nint pipeline);
+        => Native.Dispatch<WidgetPeer>(context, peer => peer.Pictured(*asked, Native.Pipeline((nint)asked->pipeline), shown));
 
     protected static Fin<TransferredShell> Transfer(ObjectTable objects, RhinoObject made, CRhinoObject** replacement)
-        => OwnedPointer(made) is not 0 and var native && *replacement is null && made.Document is null
+        => made.m_pRhinoObject is not 0 and var native && *replacement is null && made.Document is null
             ? Conversions.Present(made.RuntimeSerialNumber).ToFin(Fault.Of(RhinoReason.Invalid, made.GetType()))
                 .Bind(serial => {
                     TransferredShell shell = new(objects, serial, made);
-                    return Try.lift(() => Track(objects, serial, made, native)).Run()
-                    .Bind(_ => Fault.Unless(Tracked(objects)?.TryGetValue(serial, out RhinoObject? accepted) is true && ReferenceEquals(accepted, made), RhinoReason.Taken, serial))
+                    return Try.lift(() => objects.AddCustomObjectForTracking(serial, made, native)).Run()
+                    .Bind(_ => Fault.Unless(objects.m_custom_objects?.TryGetValue(serial, out RhinoObject? accepted) is true && ReferenceEquals(accepted, made), RhinoReason.Taken, serial))
                     .BiMap(
                         Succ: _ => {
-                            ObjectSerial(made) = serial;
-                            OwnedPointer(made) = 0;
+                            made.m_rhinoobject_serial_number = serial;
+                            made.m_pRhinoObject = 0;
                             GC.SuppressFinalize(made);
                             *replacement = (CRhinoObject*)native;
                             return shell;
@@ -72,19 +69,7 @@ internal abstract unsafe class WidgetPeer : IDisposable {
                 })
             : Fault.Of(RhinoReason.Invalid, made.GetType());
 
-    protected static Unit Release(RhinoObject made) => OwnedPointer(made) is not 0 && made.Document is null ? fun(made.Dispose)() : unit;
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "AddCustomObjectForTracking")]
-    private static extern void Track(ObjectTable objects, uint serial, RhinoObject made, nint native);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_custom_objects")]
-    private static extern ref System.Collections.Generic.SortedList<uint, RhinoObject>? Tracked(ObjectTable objects);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_pRhinoObject")]
-    private static extern ref nint OwnedPointer(RhinoObject made);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_rhinoobject_serial_number")]
-    private static extern ref uint ObjectSerial(RhinoObject made);
+    protected static Unit Release(RhinoObject made) => made.m_pRhinoObject is not 0 && made.Document is null ? fun(made.Dispose)() : unit;
 
     public abstract void Dispose();
 }
