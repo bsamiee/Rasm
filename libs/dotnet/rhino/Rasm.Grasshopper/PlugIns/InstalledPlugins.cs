@@ -63,7 +63,7 @@ public static class InstalledPlugins {
             from start in IO.lift(() => requested <= LoadState.Plugins && PluginServer.LoadState < requested && !PluginServer.IsLoading).OnMainThread
             from loaded in when(start,
                 from unloaded in IO.lift(static () => PluginServer.LoadState is LoadState.None)
-                from booted in when(unloaded, InstalledPlugIns.Load(Grasshopper2.Folders.GrasshopperPluginId, new LoadOptions()).Map(unit)).As()
+                from booted in when(unloaded, InstalledPlugIns.Load(Grasshopper2.Folders.GrasshopperPluginId).Map(unit)).As()
                 from result in IO.lift(PluginServer.LoadAllScopedPlugins)
                 from ready in IO.lift(() => Fault.Unless(PluginServer.LoadState >= requested, RhinoReason.Unavailable, (requested, PluginServer.LoadState, result)))
                 select unit).As().OnMainThread

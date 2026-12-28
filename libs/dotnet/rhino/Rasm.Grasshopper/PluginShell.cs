@@ -88,7 +88,7 @@ public static class PluginShell {
         Assembly body = typeof(TDefinition).Assembly;
         return Members(host, body, hosted, hosted.Choose(static item => Optional(item as Hosted.Plugin)), () => Session.Run(
             from id in IO.lift(Conversions.Identified(body))
-            from loaded in InstalledPlugIns.Load(new PlugInReference.Keyed(id), new LoadOptions())
+            from loaded in InstalledPlugIns.Load(id)
             select unit));
     }
 

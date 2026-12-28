@@ -1,34 +1,36 @@
+using System.Reflection.Metadata;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 
+[assembly: MetadataUpdateHandler(typeof(HotReload))]
+
 namespace Rasm.RhinoCommon.PlugIns;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public sealed record SoftReloadStep(string Name, IO<Unit> Refresh);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class PlugInReload {
-    private static readonly AtomHashMap<string, SoftReloadStep> s_steps = AtomHashMap<string, SoftReloadStep>();
+public static class HotReload {
+    private static readonly AtomHashMap<string, IO<Unit>> s_updates = AtomHashMap<string, IO<Unit>>();
     private static readonly Seq<string> s_complianceFiles = ["RhinoPluginExclude.txt", "RhinoPluginInclude.txt"];
     private static readonly FileExtension s_plugInExtension = FileExtension.Create(".rhp");
 
-    // --- [SOFT]
+    // --- [UPDATES]
 
-    public static IO<Unit> RegisterSoft(SoftReloadStep step)
-        => (IO.lift(Fault.Unless(!string.IsNullOrWhiteSpace(step.Name), RhinoReason.Invalid, step))
-            >> Scopes.Released(() => s_steps.SwapKey(step.Name, current => current.Filter(held => !ReferenceEquals(held, step))))
-            >> IO.lift(() => s_steps.AddOrUpdate(step.Name, step))).Scoped();
+    public static IO<Unit> OnUpdate(string name, IO<Unit> update)
+        => (IO.lift(Fault.Unless(!string.IsNullOrWhiteSpace(name), RhinoReason.Invalid, nameof(OnUpdate)))
+            >> Scopes.Released(() => s_updates.SwapKey(name, current => current.Filter(held => !ReferenceEquals(held, update))))
+            >> IO.lift(() => s_updates.AddOrUpdate(name, update))).Scoped();
 
-    public static IO<Seq<(string Name, Fin<Unit> Outcome)>> RefreshAssets
-        => IO.lift(static () => Seq(new SoftReloadStep(nameof(Icons), Icons.ClearCache))
-                + toSeq(Enumerable.OrderBy(s_steps.Values, static step => step.Name, StringComparer.Ordinal)))
-            .Bind(static steps => steps.MapM(static step => step.Refresh.Try().runFin.As().Map(outcome => (step.Name, Outcome: outcome))))
+    public static IO<Seq<(string Name, Fin<Unit> Outcome)>> Update
+        => IO.lift(static () => (Name: nameof(Icons), Update: Icons.ClearCache).Cons(toSeq(s_updates.AsIterable()).Map(static row => (Name: row.Key, Update: row.Value))))
+            .Bind(static updates => updates.MapM(static row => row.Update.Try().runFin.As().Map(outcome => (row.Name, Outcome: outcome))))
             .OnMainThread;
+
+    internal static void UpdateApplication(Type[]? types)
+        => ignore(Session.Run(Update).Map(static rows => rows.Iter(static row => row.Outcome.IfFail(static error => Session.Failed(error)))));
 
     // --- [RESTART]
 
@@ -46,7 +48,7 @@ public static class PlugInReload {
                 >> when(File.Exists(target), IO.lift(() => File.SetLastWriteTimeUtc(target, File.GetLastWriteTimeUtc(target).AddSeconds(1)))).As();
         }).Flatten();
 
-    public static IO<Unit> DevRestart(Seq<FolderPath> packageDirs, Option<IO<Unit>> beforeQuit = default, Option<RhinoStart> start = default)
+    public static IO<Unit> Restart(Seq<FolderPath> packageDirs, Option<IO<Unit>> beforeQuit = default, Option<RhinoStart> start = default)
         => from discovered in packageDirs.MapM(static folder => folder.Files([s_plugInExtension], SearchOption.AllDirectories))
            from evicted in toSeq(discovered.Flatten().Distinct()).IterM(EvictGrasshopperComplianceCache)
            from saved in beforeQuit.IfNone(unitIO)

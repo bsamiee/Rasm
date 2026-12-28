@@ -20,7 +20,7 @@ public static class GrasshopperHost {
             static document => IO.lift(document.Close).OnMainThread);
 
     internal static IO<Unit> Loaded { get; } =
-        InstalledPlugIns.Load(Grasshopper2.Folders.GrasshopperPluginId, new LoadOptions())
+        InstalledPlugIns.Load(Grasshopper2.Folders.GrasshopperPluginId)
             .Bind(static _ => IO.lift(static () => {
                 Fin<Unit> loaded = Try.lift(PluginServer.LoadAllScopedPlugins).Run().Map(static _ => unit);
                 LoadState stage = PluginServer.LoadState;

@@ -43,8 +43,8 @@ public sealed class InstalledPlugInsTests {
             from installed in IO.lift(static () => PlugIn.GetInstalledPlugIns(localizedPlugInName: false).Keys
                 .Select(PlugIn.GetPlugInInfo).Where(static row => row is not null && row.PlugInType is not PlugInType.None)
                 .Select(static row => (row.Id, row.IsLoaded)).ToArray())
-            from loaded in InstalledPlugIns.Find(new PlugInFilter { Unloaded = false })
-            from dormant in InstalledPlugIns.Find(new PlugInFilter { Loaded = false })
+            from loaded in InstalledPlugIns.Find(loaded: true)
+            from dormant in InstalledPlugIns.Find(loaded: false)
             select (installed, loaded, dormant)).Map(static catalog => {
                 Assert.NotEmpty(catalog.installed);
                 Assert.Equal(catalog.installed.OrderBy(static row => row.Id),
@@ -57,7 +57,7 @@ public sealed class InstalledPlugInsTests {
     [Fact]
     public void AssemblyWithoutAGuidDeclarationHasNoIdentity()
         => Expect.FailedReason(
-            InstalledPlugIns.Identity(new PlugInReference.Declared(AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("NoIdentity"), AssemblyBuilderAccess.RunAndCollect))),
+            InstalledPlugIns.Identity(AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("NoIdentity"), AssemblyBuilderAccess.RunAndCollect)),
             RhinoReason.Missing);
 
     [Fact]
@@ -68,7 +68,7 @@ public sealed class InstalledPlugInsTests {
         _ = assembly.DefineDynamicModule(nameof(InstalledPlugInsTests));
         using MemoryStream image = new();
         assembly.Save(image);
-        Expect.FailedReason(InstalledPlugIns.Identity(new PlugInReference.Declared(Assembly.Load(image.ToArray()))), RhinoReason.Invalid);
+        Expect.FailedReason(InstalledPlugIns.Identity(Assembly.Load(image.ToArray())), RhinoReason.Invalid);
     }
 
     // --- [LOADING]
@@ -76,13 +76,13 @@ public sealed class InstalledPlugInsTests {
     [Fact]
     public async Task UnknownPlugInCannotBeLoadedOrHaveItsProtectionChanged() {
         Guid unknown = Guid.NewGuid();
-        await Expect.FailReasonAsync(InstalledPlugIns.Load(unknown, new LoadOptions()).OnMainThread, RhinoReason.Missing);
+        await Expect.FailReasonAsync(InstalledPlugIns.Load(unknown).OnMainThread, RhinoReason.Missing);
         await Expect.FailReasonAsync(InstalledPlugIns.LoadsSilently(unknown).Write(value: true).OnMainThread, RhinoReason.Missing);
     }
 
     [Fact]
     public async Task LoadedPlugInRejectsAChangeOfLoadProtectionButAcceptsTheExistingSetting() {
-        (Guid id, bool silent) = await RhinoHost.RunAsync(InstalledPlugIns.Find(new()).Map(static rows => {
+        (Guid id, bool silent) = await RhinoHost.RunAsync(InstalledPlugIns.Find().Map(static rows => {
             PlugInInfo loaded = rows.First(static row => row.IsLoaded);
             Assert.True(loaded.IsLoadProtected(out bool silent));
             return (loaded.Id, silent);

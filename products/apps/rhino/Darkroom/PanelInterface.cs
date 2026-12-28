@@ -44,7 +44,7 @@ namespace Darkroom;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class PanelInterface {
-    private static readonly PlugInReference.Named s_materials = new("MaterialStudio");
+    private const string Materials = "MaterialStudio";
     private static readonly StyleRole s_search = new();
     private static readonly StyleRole s_render = new(StyleRole.Button);
     private static readonly StyleSheet s_dock = Rules(Inked(Fraction.MaxValue));
@@ -62,11 +62,11 @@ internal static class PanelInterface {
     internal static Fin<Guid> IdOf(Key key) => key is Key.Named { Name: var name } && Guid.TryParseExact(name, "D", out Guid id) ? id : Fault.Of(FinishingReason.Missing, key);
 
     private static IO<Unit> OpenMaterials(RhinoDoc document, CultureInfo culture)
-        => IO.lift(static () => InstalledPlugIns.Identity(s_materials).ToOption()).OnMainThread.Bind(plugIn => plugIn.Match(
-            Some: id => InstalledPlugIns.Load(id, new())
-                .Bind(_ => new Macro(s_materials.Name, []).Completed(document)),
+        => IO.lift(static () => InstalledPlugIns.Identity(Materials).ToOption()).OnMainThread.Bind(plugIn => plugIn.Match(
+            Some: id => InstalledPlugIns.Load(id)
+                .Bind(_ => new Macro(Materials, []).Completed(document)),
             None: () => Contents.ShowMaterials(document)
-                >> Notify(document, Wording.Write(culture, "Picture.InstallMaterials", ("package", s_materials.Name)))));
+                >> Notify(document, Wording.Write(culture, "Picture.InstallMaterials", ("package", Materials)))));
 
     internal static IO<Unit> InspectMaterials(RhinoDoc document, Seq<Guid> ids, CultureInfo culture)
         => IO.lift(() => ids.Filter(id => document.RenderMaterials.Find(id) is not null).Strict()).OnMainThread.Bind(found => found switch {

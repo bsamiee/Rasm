@@ -36,7 +36,7 @@ public sealed class PlugInBody {
         (_members, _definition, _registered) = (members, definition, registered);
         Owner = SessionLogger.Open(host, assembly, definition.Logger(host, assembly), owner =>
             Licensing.Held(owner, members, definition.License)
-            >> _stop.Exchange(_ => Some(() => owner.Shutdown(Calls.Each(definition.Stopping).Map(unit), $"{nameof(PlugIn)}.{nameof(OnShutdown)}"))).Map(unit)
+            >> _stop.Exchange(_ => Some<Func<Fin<Unit>>>(owner.Shutdown)).Map(unit)
             >> HostLifecycle.Closing.Subscribe(_ => ignore(Stop()))
             >> HostLifecycle.RegisterShutdownGuard(new ShutdownTrigger(Stop))).ThrowIfFail();
     }
@@ -49,7 +49,7 @@ public sealed class PlugInBody {
 
     public PlugInLoadTime LoadTime
         => _definition.LoadTime.IfNone(() => _definition switch {
-            var host when !host.Startup.IsEmpty || !host.Themes.IsEmpty || !host.Started.IsEmpty || !host.Documents.IsEmpty || !host.Endpoints.IsEmpty => PlugInLoadTime.AtStartup,
+            var host when !host.Startup.IsEmpty || !host.Themes.IsEmpty || !host.Registered.IsEmpty || !host.Endpoints.IsEmpty => PlugInLoadTime.AtStartup,
             { Views: var views } when views.Exists(static view => view is HostView.Panel) => PlugInLoadTime.WhenNeededOrTabbedDockBar,
             { Views: var views } when views.Exists(static view => view is HostView.Page) => PlugInLoadTime.WhenNeededOrOptionsDialog,
             _ => PlugInLoadTime.WhenNeeded,

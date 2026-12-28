@@ -18,7 +18,6 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rhino;
 using Rhino.Display;
-using Rhino.PlugIns;
 
 namespace Arches;
 
@@ -37,10 +36,9 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
     private static readonly Seq<CommandDefinition> s_actions = [ArchEditing.Edit, ArchEditing.Thrust, WallOpening.Definition, ArchEditing.Stones];
 
     public static PlugInDefinition Definition { get; } = new() {
-        LoadTime = PlugInLoadTime.AtStartup,
         Logger = PlugInTelemetry.Logger(),
         Commands = toSeq(ArchFamily.Items).Map(static family => ArchPlacement.Definitions[family]) + ArchIncrements.Definition.Cons(s_actions),
-        Load = [
+        Startup = [
             ArchIncrements.Load,
             DocumentEvents.Each(static doc => ArchObjects.Definition.Observe(doc) >> RetainLooks(doc)),
             IO.lift(static () => ArchWidget.Definition).Bind(static widget => widget.Show(new WidgetSource<ArchState>.Following(

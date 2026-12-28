@@ -38,8 +38,8 @@ public static class SettingsValues {
                     .MapFail(error => Restored(prior, file.Node).Return(error));
             });
 
-        public IO<Unit> ReloadSoftly(string? name = null)
-            => PlugInReload.RegisterSoft(new SoftReloadStep(name ?? $"{nameof(Grasshopper2)}.{Path.GetFileNameWithoutExtension(file.File)}", file.Reload()));
+        public IO<Unit> ReloadOnUpdate(string? name = null)
+            => HotReload.OnUpdate(name ?? $"{nameof(Grasshopper2)}.{Path.GetFileNameWithoutExtension(file.File)}", file.Reload());
     }
 
     private static Fin<StoredJson> Stored<T>(SettingsFile file, DocumentValueKey<T> key) where T : notnull
