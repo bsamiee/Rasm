@@ -135,7 +135,7 @@ auto record(Command_slot& slot, Pipelines& pipelines, const std::shared_ptr<Timi
         const auto extent = extent_of(pass);
         return threadgroup_size(pass, pipeline).and_then([&](simd_ulong3 group) {
             return slot.dispatch(pass, pipeline, storages(accesses_of(pass, pipeline), index), group, grid_dimensions(pass.origin), extent).transform([&] {
-                slot.workloads.add(pass.timing_for(pipeline), dispatch_work(pipeline.state(), group, extent, pass.weight));
+                slot.workloads.add(pipeline.timing(pass.workload), dispatch_work(pipeline.state(), group, extent, pass.weight));
             });
         });
     };

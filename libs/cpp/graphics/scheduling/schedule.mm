@@ -131,7 +131,7 @@ auto Schedule::encode(const Pass& pass) -> std::expected<void, Failure> {
         return threadgroup_size(pass, pipeline).and_then([&](simd_ulong3 group) {
             const auto extent = extent_of(pass);
             const auto work = dispatch_work(pipeline.state(), group, extent, pass.weight);
-            return encode_partition(charge(accesses_of(pass, pipeline), pass.timing_for(pipeline), work), pass, pipeline, group, grid_dimensions(pass.origin), extent);
+            return encode_partition(charge(accesses_of(pass, pipeline), pipeline.timing(pass.workload), work), pass, pipeline, group, grid_dimensions(pass.origin), extent);
         });
     };
     return nonempty(pass) ? dispatched() : std::expected<void, Failure>{};
