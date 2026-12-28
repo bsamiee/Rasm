@@ -313,8 +313,8 @@ internal sealed class CommandScope {
             Work.Data data => Uploaded(node, data.Source).Map(static texture => new Made(texture)),
             Work.Cached cached => IO.pure(new Made(cached.Texture)),
             Work.FusedChain chain => Image(chain.Source).Bind(source => Published(node, source).Match(
-                Some: target => Wrap(target).Bind(destination => Stitched(chain.Steps, source, destination, Deferred).Map(_ => destination)),
-                None: () => Transform(node, chain.Source, Fin.Succ, (read, destination) => Stitched(chain.Steps, read, destination, identity)))).Map(static image => new Made(image)),
+                Some: target => Wrap(target).Bind(destination => Stitched(chain, source, destination, Deferred).Map(_ => destination)),
+                None: () => Transform(node, chain.Source, Fin.Succ, (read, destination) => Stitched(chain, read, destination, identity)))).Map(static image => new Made(image)),
             Work.Layers layers => Transform(node, layers.Backdrop, Fin.Succ, (ground, destination) =>
                 layers.Laid.MapM(layer => layer.Bound(Image)).Bind(laid => Passes.Layers.Draw(this, laid, ground, destination))).Map(static image => new Made(image)),
             Work.Kernel kernel =>
@@ -606,8 +606,8 @@ internal sealed class CommandScope {
             part.Source.Texture, 0, 0, new MTLOrigin(part.Region.X, part.Region.Y, 0), new MTLSize(part.Region.Width, part.Region.Height, 1),
             destination.Texture, 0, 0, new MTLOrigin(part.Place.X, part.Place.Y, 0))));
 
-    private IO<Unit> Stitched(Seq<KernelRecord> steps, MPSImage source, MPSImage destination, Func<IO<Unit>, IO<Unit>> issue) {
-        KernelRecord record = KernelRecord.Stitched(steps);
+    private IO<Unit> Stitched(Work.FusedChain chain, MPSImage source, MPSImage destination, Func<IO<Unit>, IO<Unit>> issue) {
+        KernelRecord record = KernelRecord.Stitched(chain.Steps, chain.Window);
         bool drawn = destination.Texture.Drawn;
         IO<Unit> compiled = drawn
             ? use(Stream.Drawing(record.Called(ShaderFunction.ImagingColorProgramDrawn), destination.PixelFormat)).Map(static _ => unit).Bracket()

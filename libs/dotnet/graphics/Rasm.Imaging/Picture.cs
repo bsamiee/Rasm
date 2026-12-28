@@ -42,6 +42,9 @@ public closed class Picture : KernelResource {
 
     public sealed class Positional(Picture input, PositionalOperation operation) : InputPass(input) {
         public PositionalOperation Operation { get; } = operation;
+
+        [Description("Larger picture this one is a part of, with the place of its first pixel there, from which the operation counts its places. Unset, it counts them in this one alone")]
+        public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
     }
 
     public sealed class Filtered(Picture input, ImageFilter filter) : InputPass(input) {
