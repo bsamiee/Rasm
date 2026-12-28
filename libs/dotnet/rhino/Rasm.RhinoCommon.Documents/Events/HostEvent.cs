@@ -1,15 +1,18 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
-using Rhino.ApplicationSettings;
-using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Events;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum Delivery { Raised, Posted, Started }
+[Description("""
+    When a reaction runs: `Raised` on the main thread while the event lasts, `Posted` in the next turn of the main loop, `Started` off the main thread.
+    `Latest` runs off the main thread too, once for all events of a turn, and a newer event ends the reaction before it. Such a reaction reads the document, as the events it was started for can be gone with it
+    """)]
+public enum Delivery { Raised, Posted, Started, Latest }
 
 [Flags]
 public enum HeadlessSources {
@@ -31,8 +34,13 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
 
     public static HostEvent<TArgs> operator +(HostEvent<TArgs> left, HostEvent<TArgs> right) => left.Combine(right);
 
+    [Description("Hears the second event where Rhino cannot raise the first, as on Windows for most of what a render raises. An empty event there means silence")]
+    public static HostEvent<TArgs> operator |(HostEvent<TArgs> first, HostEvent<TArgs> other)
+        => new(first.Label, deliver => Scopes.Attached(first.Subscribe(deliver)) | @catch(static error => !error.Is(Errors.Cancelled), _ => other.Subscribe(deliver)));
+
     // --- [FILTERS]
 
+    [Description("Runs while Rhino raises the event. What Rhino lends for that long alone, such as the old state of a layer, is read here and not in a later reaction")]
     public HostEvent<TOut> Choose<TOut>(Func<TArgs, Option<TOut>> pick) => new(Label, deliver => Subscribe(args => pick(args).Iter(deliver)));
 
     public HostEvent<TOut> Choose<TOut>(Func<TArgs, Seq<TOut>> pick) => new(Label, deliver => Subscribe(args => pick(args).Iter(deliver)));
@@ -80,95 +88,60 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
     // --- [DELIVERY]
 
     public IO<Unit> Within(Func<TArgs, IO<Unit>> react, Delivery delivery = Delivery.Raised)
-        => Scopes.Attached(
-            from scope in IO.env
-            from owner in Session.Owner
-            from live in Scopes.Acquired(atomIO(value: true), static held => held.SwapIO(static _ => false).Map(unit))
-            from subscribed in Subscribe(args => {
-                IO<Unit> reaction = live.ValueIO.Bind(active => active ? react(args) : unitIO).Scoped(Some(scope))
-                    .Catch(error => error.Is(Errors.Cancelled) && !live.Value, static _ => unitIO).As();
-                IO<Unit> run = IO.lift(() => ignore(Session.RunIn(owner, reaction, Label)));
-                ignore((delivery switch {
-                    Delivery.Raised when !RhinoApp.InvokeRequired => run,
-                    Delivery.Raised or Delivery.Posted => MainLoop.Post(run),
-                    Delivery.Started => MainLoop.Post(IO.lift(() => ignore(Session.StartInAsync(owner, reaction, Label)))),
-                }).Run());
-            })
-            select unit);
+        => delivery is Delivery.Latest
+            ? Scopes.Attached(
+                from scope in IO.env
+                from working in Scopes.Acquired(IO.lift(static () => Ref(Option<Owned<ForkIO<Unit>>>.None)), static held => Scopes.Clear(held))
+                let renewed = fun((TArgs args) => (Scopes.Clear(working) >> Scopes.Replace(working, Scopes.Forked(
+                    react(args) | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error, Label))))).Map(unit)).Scoped(Some(scope)))
+                from post in MainLoop.Mailbox<Unit, TArgs>(rows => rows.Find(unit).Traverse(renewed).As().Map(unit), Label)
+                from subscribed in Subscribe(args => ignore(post(unit, args).Run()))
+                select unit)
+            : Scopes.Attached(
+                from scope in IO.env
+                from owner in Session.Owner
+                from live in Scopes.Acquired(atomIO(value: true), static held => held.SwapIO(static _ => false).Map(unit))
+                from subscribed in Subscribe(args => {
+                    IO<Unit> reaction = live.ValueIO.Bind(active => active ? react(args) : unitIO).Scoped(Some(scope))
+                        .Catch(error => error.Is(Errors.Cancelled) && !live.Value, static _ => unitIO).As();
+                    IO<Unit> run = delivery is Delivery.Started
+                        ? IO.lift(() => ignore(Session.StartInAsync(owner, reaction, Label)))
+                        : IO.lift(() => ignore(Session.RunIn(owner, reaction, Label)));
+                    ignore((delivery is Delivery.Raised && !RhinoApp.InvokeRequired ? run : MainLoop.Post(run)).Run());
+                })
+                select unit);
 
-    public IO<Source<TArgs>> OpenFeed() => OpenFeedFrom(static () => Channel.CreateUnbounded<TArgs>());
-
-    public IO<Source<TArgs>> OpenFeed(BoundedChannelOptions options) => OpenFeedFrom(() => Channel.CreateBounded<TArgs>(options));
-
-    public Source<TArgs> Feed => new(SourceT.liftIO<IO, Source<TArgs>>(OpenFeed()).Bind(static source => source.runSource));
-
-    public Source<TArgs> FeedOf(BoundedChannelOptions options) => new(SourceT.liftIO<IO, Source<TArgs>>(OpenFeed(options)).Bind(static source => source.runSource));
-
-    private IO<Source<TArgs>> OpenFeedFrom(Func<Channel<TArgs>> create)
-        => Scopes.Attached(Scopes.Acquired(IO.lift(create), static channel => IO.lift(() => ignore(channel.Writer.TryComplete())))
+    public IO<Source<TArgs>> OpenFeed(Option<BoundedChannelOptions> bounds = default)
+        => Scopes.Attached(Scopes.Acquired(
+                IO.lift(() => bounds.Match(Some: static options => Channel.CreateBounded<TArgs>(options), None: static () => Channel.CreateUnbounded<TArgs>())),
+                static channel => IO.lift(() => ignore(channel.Writer.TryComplete())))
             .Bind(channel => Subscribe(args => ignore(channel.Writer.TryWrite(args)
                 || channel.Writer.TryComplete(Fault.Of(RhinoReason.Busy, Label).ToException()))).Map(_ => Source.lift(channel))));
+
+    public Source<TArgs> Feed => new(SourceT.liftIO<IO, Source<TArgs>>(OpenFeed()).Bind(static source => source.runSource));
 }
 
-public record DocumentEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subscribe, Func<TArgs, Option<uint>> Document)
-    : HostEvent<TArgs>(Label, Subscribe) {
-    public virtual DocumentEvent<TArgs> In(RhinoDoc doc) {
-        uint serial = doc.RuntimeSerialNumber;
-        return Choose(args => Conversions.Present(Document(args) == Some(serial), args)).Documented(_ => Some(serial));
-    }
-
-    public HostEvent<uint> Marks() => Choose(Document);
-}
-
-public sealed record WatchedEvent<TArgs>(string Label, Func<HeadlessSources, Option<uint>, Action<TArgs>, IO<Unit>> Watch, Func<TArgs, Option<uint>> Document)
-    : DocumentEvent<TArgs>(Label, deliver => Watch(HeadlessSources.Application, None, deliver), Document) {
+public sealed record DocumentEvent<TArgs>(string Label, Func<HeadlessSources, Option<uint>, Action<TArgs>, IO<Unit>> Watch, Func<TArgs, Option<uint>> Document)
+    : HostEvent<TArgs>(Label, deliver => Watch(HeadlessSources.Application, None, deliver)) {
     public Func<HeadlessSources, Option<uint>, Action<TArgs>, IO<Unit>> Watch { get; } = Watch;
 
-    public DocumentEvent<TArgs> WithHeadless(HeadlessSources sources = HeadlessSources.All) => new(Label, deliver => Watch(sources, None, deliver), Document);
+    public DocumentEvent(string label, Func<Action<TArgs>, IO<Unit>> subscribe, Func<TArgs, Option<uint>> document)
+        : this(label, (_, wanted, deliver) => subscribe(args => Conversions.Present(wanted.IsNone || document(args) == wanted, args).Iter(deliver)), document) { }
 
-    public override DocumentEvent<TArgs> In(RhinoDoc doc) {
+    [Description("Hears the second event where Rhino cannot raise the first")]
+    public static DocumentEvent<TArgs> operator |(DocumentEvent<TArgs> first, DocumentEvent<TArgs> other)
+        => new(first.Label, (headless, wanted, deliver) => Scopes.Attached(first.Watch(headless, wanted, deliver))
+            | @catch(static error => !error.Is(Errors.Cancelled), _ => other.Watch(headless, wanted, deliver)), first.Document);
+
+    public DocumentEvent<TArgs> In(RhinoDoc doc) {
         uint serial = doc.RuntimeSerialNumber;
-        return new(Label, deliver => Watch(HeadlessSources.All, Some(serial), deliver), _ => Some(serial));
+        return new(Label, (_, _, deliver) => Watch(HeadlessSources.All, Some(serial), deliver), _ => Some(serial));
     }
-}
 
-public sealed record HostQuestion<TArgs, TAnswer>(string Label, Func<HeadlessSources, Option<uint>, Func<TArgs, TAnswer>, IO<Unit>> Attach) {
-    public IO<Unit> Answer(Func<TArgs, TAnswer> answer, HeadlessSources headless = HeadlessSources.Application) => Attach(headless, None, answer);
+    [Description("Adds documents no window shows. Rhino raises the events of documents, objects and undo for them, and those of tables and attributes for documents in a window alone")]
+    public DocumentEvent<TArgs> WithHeadless(HeadlessSources sources = HeadlessSources.All) => new(Label, (_, wanted, deliver) => Watch(sources, wanted, deliver), Document);
 
-    public IO<Unit> Answer(RhinoDoc doc, Func<TArgs, TAnswer> answer) => Attach(HeadlessSources.All, Some(doc.RuntimeSerialNumber), answer);
-}
-
-public enum AliasChange {
-    Added = (int)rhino_alias_change.added,
-    Deleted = (int)rhino_alias_change.deleted,
-    Undeleted = (int)rhino_alias_change.undeleted,
-    Modified = (int)rhino_alias_change.modified,
-    Sorted = (int)rhino_alias_change.sorted,
-    Current = (int)rhino_alias_change.current,
-}
-
-public closed record ApplicationEvent {
-    public sealed record LazyTimer : ApplicationEvent;
-
-    public sealed record ModelessDocumentChanged(Option<RhinoDoc> Current, uint PreviousSerial, Option<RhinoDoc> Previous) : ApplicationEvent;
-
-    public sealed record TargetDocumentChanged(Option<RhinoDoc> Current, uint PreviousSerial, Option<RhinoDoc> Previous) : ApplicationEvent;
-
-    public sealed record AliasesChanged(AliasChange Change, int Index, Option<CommandAlias> Previous) : ApplicationEvent;
-
-    public static EventFamily<ApplicationEvent> Events { get; } = new(nameof(ApplicationEvent),
-        static change => change switch {
-            ModelessDocumentChanged { Current: var current } => current.Bind(static document => Conversions.Serial(document)),
-            TargetDocumentChanged { Current: var current } => current.Bind(static document => Conversions.Serial(document)),
-            LazyTimer or AliasesChanged => None,
-        },
-        EventRow.Of<ApplicationEvent, LazyTimer>(rhino_event_flags.lazy_timer, static _ => Some(new LazyTimer())),
-        EventRow.Of<ApplicationEvent, RaisedEvent.OfDocument, ModelessDocumentChanged>(rhino_event_flags.modeless_user_interface_doc_changed,
-            static raised => Some(new ModelessDocumentChanged(raised.Document, raised.PreviousSerial, raised.Previous))),
-        EventRow.Of<ApplicationEvent, RaisedEvent.OfDocument, TargetDocumentChanged>(rhino_event_flags.target_doc_changed,
-            static raised => Some(new TargetDocumentChanged(raised.Document, raised.PreviousSerial, raised.Previous))),
-        EventRow.Of<ApplicationEvent, RaisedEvent.OfAlias, AliasesChanged>(rhino_event_flags.alias_table,
-            static raised => Some(new AliasesChanged(raised.Change, raised.Index, raised.Previous))));
+    public HostEvent<uint> Marks() => Choose(Document);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -204,19 +177,4 @@ public static class HostEvent {
             let handler = adapt(args => ignore(Try.lift(() => Conversions.Present(live.Value, args).Iter(deliver)).Run().IfFail(error => Session.Failed(error, label))))
             from attached in Scopes.Acquired(place(IO.lift(() => add(handler))), _ => live.SwapIO(static _ => false) >> place(IO.lift(() => remove(handler))))
             select unit);
-}
-
-public static class ApplicationEvents {
-    public static HostEvent<Unit> Initialized { get; } = HostEvent.Of(static h => RhinoApp.Initialized += h, static h => RhinoApp.Initialized -= h);
-
-    public static HostEvent<Unit> Closing { get; } = HostEvent.Of(static h => RhinoApp.Closing += h, static h => RhinoApp.Closing -= h);
-
-    public static HostEvent<Unit> EscapeKeyPressed { get; } = HostEvent.Of(static h => RhinoApp.EscapeKeyPressed += h, static h => RhinoApp.EscapeKeyPressed -= h);
-
-    public static HostEvent<Unit> MainLoop { get; } = HostEvent.Of(static h => RhinoApp.MainLoop += h, static h => RhinoApp.MainLoop -= h);
-
-    public static HostEvent<Unit> RendererChanged { get; } = HostEvent.Of(static h => RhinoApp.RendererChanged += h, static h => RhinoApp.RendererChanged -= h);
-
-    public static HostEvent<LicenseStateChangedEventArgs> LicenseStateChanged { get; } =
-        HostEvent.Of<LicenseStateChangedEventArgs>(static h => RhinoApp.LicenseStateChanged += h, static h => RhinoApp.LicenseStateChanged -= h);
 }

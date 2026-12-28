@@ -204,7 +204,7 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
         => DocumentEvents.ObjectReplacing.In(doc).Choose(args => Conversions.Present(ids.Contains(args.ObjectId), unit))
             + DocumentEvents.ObjectDeleted.In(doc).Choose(args => Conversions.Present(ids.Contains(args.ObjectId), unit))
             + DocumentEvents.ObjectUndeleted.In(doc).Choose(args => Conversions.Present(ids.Contains(args.ObjectId), unit))
-            + DocumentEvents.ObjectsTransformed.In(doc).Choose(args => Conversions.Present(args.ObjectIds.Exists(ids.Contains) || args.GripOwnerIds.Exists(ids.Contains), unit));
+            + DocumentEvents.ObjectsTransformed.In(doc).Choose(args => Conversions.Present((args.Objects + args.GripOwners).Exists(row => ids.Contains(row.Id)), unit));
 
     private static HostEvent<Unit> ViewMoved(RhinoDoc doc, Guid viewport)
         => HostEvent.Of<ViewEventArgs>(static h => RhinoView.Modified += h, static h => RhinoView.Modified -= h)

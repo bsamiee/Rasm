@@ -1,9 +1,11 @@
+using System.ComponentModel;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.Storage.Digests;
 using Rhino;
 using Rhino.DocObjects;
+using Rhino.DocObjects.Tables;
 using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Documents.Events;
@@ -25,72 +27,56 @@ public enum SceneInvalidation {
 
 public enum ObjectChangeKind { Added, Moved, Modified, Removed }
 
-public sealed record ObjectChange(
-    Guid Id, ObjectChangeKind Kind, Option<string> Name, Option<BoundingBox> Before, Option<BoundingBox> After) {
-    public Seq<BoundingBox> Bounds => (Before.ToSeq() + After.ToSeq()).Filter(static box => box.IsValid);
+public sealed record ObjectFingerprint(uint Crc, Option<string> Name, BoundingBox Bounds);
+
+public sealed record ObjectChange(Option<ObjectFingerprint> Before, Option<ObjectFingerprint> After) {
+    public Option<string> Name => (After || Before).Bind(static held => held.Name);
+
+    public ObjectChangeKind Kind
+        => Bounds switch {
+            _ when Before.IsNone => ObjectChangeKind.Added,
+            _ when After.IsNone => ObjectChangeKind.Removed,
+            [var old, var now] when old.Diagonal == now.Diagonal && old.Center != now.Center => ObjectChangeKind.Moved,
+            _ => ObjectChangeKind.Modified,
+        };
+
+    public Seq<BoundingBox> Bounds => (Before.ToSeq() + After.ToSeq()).Map(static held => held.Bounds).Filter(static box => box.IsValid);
 }
 
 public sealed record DocumentChanges(HashMap<Guid, ObjectChange> Objects, SceneInvalidation Scene) {
-    public static DocumentChanges Empty { get; } = new(HashMap<Guid, ObjectChange>(), SceneInvalidation.None);
+    public static DocumentChanges Empty { get; } = new([], SceneInvalidation.None);
 
     public bool IsEmpty => Objects.IsEmpty && !Global;
 
-    public bool Global => Scene is not SceneInvalidation.None || Objects.Values.Any(static change =>
-        !change.Before.Exists(static bounds => bounds.IsValid) && !change.After.Exists(static bounds => bounds.IsValid));
+    public bool Global => Scene is not SceneInvalidation.None || Objects.Values.Any(static change => change.Bounds.IsEmpty);
 
     public int Count => Objects.Count + (Global ? 1 : 0);
 
     public Seq<BoundingBox> Bounds => toSeq(Objects.Values).Bind(static change => change.Bounds).Strict();
 
-    // --- [DIFFERENCES]
-
     public static DocumentChanges Between(DocumentStamp prior, DocumentStamp current)
-        => ReferenceEquals(prior, current) ? Empty : Difference(prior, current, prior.Objects.Keys.Union(current.Objects.Keys), []);
+        => ReferenceEquals(prior, current) ? Empty : Between(prior, current, prior.Objects.Keys.Union(current.Objects.Keys), []);
 
-    internal static DocumentChanges Difference(DocumentStamp prior, DocumentStamp current, System.Collections.Generic.IEnumerable<Guid> touched, HashMap<Guid, ObjectChange> existing) {
-        HashMap<Guid, ObjectChange> changes = touched.Aggregate(existing, (held, id) => Change(id, prior.Objects.Find(id), current.Objects.Find(id))
-            .Map(change => held.AddOrUpdate(id, change)).IfNone(() => held.Remove(id)));
-        SceneInvalidation scene = prior.Scene.IsEmpty || current.Scene.IsEmpty
-            ? prior.SceneCrc == current.SceneCrc ? SceneInvalidation.None : Enum.GetValues<SceneInvalidation>().Aggregate(SceneInvalidation.None, static (flags, kind) => flags | kind)
-            : prior.Scene.Keys.Union(current.Scene.Keys).Aggregate(SceneInvalidation.None, (flags, kind) =>
-                prior.Scene.Find(kind) == current.Scene.Find(kind) ? flags : flags | kind);
-        return new DocumentChanges(changes, scene);
-    }
-
-    private static Option<ObjectChange> Change(Guid id, Option<ObjectFingerprint> before, Option<ObjectFingerprint> after)
-        => (before.IsSome, after.IsSome, before == after) switch {
-            (_, _, true) => None,
-            (false, true, false) => Changed(id, ObjectChangeKind.Added, before, after),
-            (true, false, false) => Changed(id, ObjectChangeKind.Removed, before, after),
-            (true, true, false) => Changed(id,
-                before.Exists(old => after.Exists(now => old.Bounds.IsValid && now.Bounds.IsValid
-                    && old.Bounds.Diagonal == now.Bounds.Diagonal && old.Bounds.Center != now.Bounds.Center))
-                    ? ObjectChangeKind.Moved : ObjectChangeKind.Modified,
-                before, after),
-            (false, false, false) => None,
-        };
-
-    private static Option<ObjectChange> Changed(Guid id, ObjectChangeKind kind, Option<ObjectFingerprint> before, Option<ObjectFingerprint> after)
-        => new ObjectChange(id, kind, (after || before).Bind(static held => held.Name), before.Map(static held => held.Bounds), after.Map(static held => held.Bounds));
+    internal static DocumentChanges Between(DocumentStamp prior, DocumentStamp current, System.Collections.Generic.IEnumerable<Guid> touched, HashMap<Guid, ObjectChange> known)
+        => new(
+            touched.Aggregate(known, (held, id) => (prior.Objects.Find(id), current.Objects.Find(id)) switch {
+                var (before, after) when before == after => held.Remove(id),
+                var (before, after) => held.AddOrUpdate(id, new ObjectChange(before, after)),
+            }),
+            prior.Scene.Keys.Union(current.Scene.Keys).Aggregate(SceneInvalidation.None, (flags, kind) => prior.Scene.Find(kind) == current.Scene.Find(kind) ? flags : flags | kind));
 }
 
-public sealed record ObjectFingerprint(uint Crc, Option<string> Name, BoundingBox Bounds);
-
-public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, uint SceneCrc) {
-    public HashMap<SceneInvalidation, uint> Scene { get; init; }
-
+public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, HashMap<SceneInvalidation, uint> Scene) {
     public static IO<DocumentStamp> Of(RhinoDoc doc)
         => IO.lift(() => Fault.Unless(doc.IsLive, RhinoReason.Missing, doc.RuntimeSerialNumber).Map(_ => Captured(doc))).OnMainThread;
-
-    public IO<DocumentChanges> ChangesIn(RhinoDoc doc) => Of(doc).Map(current => DocumentChanges.Between(this, current));
 
     // --- [CAPTURE]
 
     internal static DocumentStamp Captured(RhinoDoc doc) {
         Func<RhinoObject, (uint Crc, BoundingBox Bounds)> read = Fingerprints(doc);
-        return WithScene(new DocumentStamp(toHashMap(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
+        return new(toHashMap(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
             NormalObjects = true, LockedObjects = true, ReferenceObjects = true,
-        }).Where(Visible).Select(item => (item.Id, Fingerprint(item, read)))), 0u), SceneOf(doc));
+        }).Where(Visible).Select(item => (item.Id, Fingerprint(item, read)))), SceneOf(doc));
     }
 
     internal static DocumentStamp Revised(RhinoDoc doc, DocumentStamp current, SceneRefresh batch) {
@@ -117,11 +103,7 @@ public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, uin
     }
 
     private static DocumentStamp WithScene(DocumentStamp stamp, HashMap<SceneInvalidation, uint> scene)
-        => stamp.Scene == scene ? stamp : stamp with {
-            Scene = scene,
-            SceneCrc = scene.AsIterable().OrderBy(static entry => entry.Key).Aggregate(0u, static (crc, entry) =>
-                RhinoMath.CRC32(RhinoMath.CRC32(crc, (int)entry.Key), unchecked((int)entry.Value))),
-        };
+        => stamp.Scene == scene ? stamp : stamp with { Scene = scene };
 
     private static bool Visible(RhinoObject item) => item is { IsDeleted: false, Visible: true, IsInstanceDefinitionGeometry: false } and not LightObject;
 
@@ -228,4 +210,114 @@ public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, uin
             .Integer(Convert.ToInt32(ground.ShowUnderside)).Number(ground.Enabled && ground.AutoAltitude ? doc.Objects.BoundingBoxVisible.Min.Z : ground.Altitude)
             .Id(ground.MaterialInstanceId).Integer(Optional(doc.RenderMaterials.Find(ground.MaterialInstanceId)).Map(static material => material.RenderHash).IfNone(0u))
             .Number(ground.TextureOffset.X).Number(ground.TextureOffset.Y).Number(ground.TextureSize.X).Number(ground.TextureSize.Y).Number(ground.TextureRotation)));
+}
+
+internal sealed record SceneRefresh(HashSet<Guid> Objects, bool Rescan, bool Scene, bool BoundsChanged) {
+    public static SceneRefresh Empty { get; } = new([], Rescan: false, Scene: false, BoundsChanged: false);
+    public static SceneRefresh Full { get; } = new([], Rescan: true, Scene: true, BoundsChanged: true);
+    public static SceneRefresh SceneOnly { get; } = new([], Rescan: false, Scene: true, BoundsChanged: false);
+
+    public SceneRefresh Include(SceneRefresh next)
+        => Rescan || next.Rescan
+            ? Full
+            : new(Objects.Union(next.Objects), Rescan: false, Scene: Scene || next.Scene, BoundsChanged: BoundsChanged || next.BoundsChanged);
+}
+
+public sealed class DocumentMark {
+    private readonly RhinoDoc _document;
+    private readonly Atom<(DocumentStamp Baseline, DocumentStamp Current, DocumentChanges Changes)> _marks;
+
+    private DocumentMark(RhinoDoc document, DocumentStamp baseline, DocumentStamp current)
+        => (_document, _marks) = (document, Atom(Compared(baseline, current)));
+
+    private static (DocumentStamp Baseline, DocumentStamp Current, DocumentChanges Changes) Compared(DocumentStamp baseline, DocumentStamp current)
+        => (baseline, current, DocumentChanges.Between(baseline, current));
+
+    public IO<DocumentChanges> Read => _marks.ValueIO.Map(static mark => mark.Changes);
+
+    public IO<DocumentStamp> Stamp => _marks.ValueIO.Map(static mark => mark.Current);
+
+    [Description("Raised when the document no longer matches the last stamp, and when another baseline is set")]
+    public HostEvent<DocumentChanges> Changed
+        => HostEvent.Of(_marks).Distinct(static _ => unit, static mark => (mark.Baseline, mark.Current)).Choose(static mark => Some(mark.Changes));
+
+    // --- [BASELINE]
+
+    public static IO<DocumentMark> Since(RhinoDoc doc, Option<DocumentStamp> baseline = default)
+        => (from opened in DocumentStamp.Of(doc)
+            let mark = new DocumentMark(doc, baseline.IfNone(opened), opened)
+            from watched in Touches(doc).PerTurn(SceneRefresh.Empty, static (held, next) => held.Include(next))
+                .Within(batch => when(IO.lift(() => doc.IsLive), mark.Apply(batch)).As())
+            select mark).OnMainThread;
+
+    public IO<Unit> Rebase(DocumentStamp baseline) => _marks.SwapIO(held => Compared(baseline, held.Current)).Map(unit).OnMainThread;
+
+    public IO<Unit> Reset => Rescan >> Stamp.Bind(Rebase);
+
+    public IO<Unit> Rescan
+        => IO.lift(() => Fault.Unless(_document.IsLive, RhinoReason.Missing, _document.RuntimeSerialNumber)).OnMainThread >> Apply(SceneRefresh.Full);
+
+    private IO<Unit> Apply(SceneRefresh batch)
+        => IO.lift(() => {
+            (DocumentStamp baseline, DocumentStamp previous, DocumentChanges edits) = _marks.Value;
+            DocumentStamp read = batch.Rescan ? DocumentStamp.Captured(_document) : DocumentStamp.Revised(_document, previous, batch);
+            return read == previous ? (baseline, previous, edits)
+                : batch.Rescan ? Compared(baseline, read)
+                : (baseline, read, DocumentChanges.Between(baseline, read, batch.Objects, edits.Objects));
+        }).Bind(next => _marks.SwapIO(_ => next)).Map(unit).OnMainThread;
+
+    // --- [TOUCHES]
+
+    internal static HostEvent<SceneRefresh> Touches(RhinoDoc doc) {
+        HostEvent<SceneRefresh> objects =
+            (DocumentEvents.ObjectAdded.In(doc) + DocumentEvents.ObjectUndeleted.In(doc) + DocumentEvents.ObjectDeleted.In(doc) + DocumentEvents.ObjectPurged.In(doc))
+                .Choose(static args => Touched(args.TheObject, args.ObjectId, boundsChanged: true))
+            + DocumentEvents.ObjectReplacing.In(doc).Choose(static args =>
+                Touched(args.OldRhinoObject, args.ObjectId, boundsChanged: true)
+                    .Bind(prior => Touched(args.NewRhinoObject, args.ObjectId, boundsChanged: true).Map(prior.Include)))
+            + DocumentEvents.ObjectsTransformed.In(doc)
+                .Choose(static args => Some(SceneRefresh.Empty with { Objects = toHashSet((args.Objects + args.GripOwners).Map(static row => row.Id)), BoundsChanged = true }))
+            + DocumentEvents.AttributesChanged.In(doc)
+                .Choose(static args => Touched(args.RhinoObject, args.RhinoObject.Id, VisibilityChanged(args.OldAttributes, args.NewAttributes)))
+            + (DocumentEvents.ObjectMeshed.In(doc).Choose(static change => Restyled(change.Revision))
+                + DocumentEvents.UserDataTransformed.In(doc).Choose(static change => Restyled(change.Revision))
+                + DocumentEvents.DecalsChanged.In(doc).Choose(static change => Restyled(change.Revision))
+                + DocumentEvents.ObjectMappingChanged.In(doc).Choose(static change => Some(Restyled(change.Revision).IfNone(SceneRefresh.Full)))
+                + DocumentEvents.RenderMeshesChanged.In(doc).Choose(static change => Some(change.Revision.Bind(Restyled).IfNone(SceneRefresh.Full)))
+                | HostEvent.Empty<SceneRefresh>());
+        HostEvent<SceneRefresh> contents =
+            DocumentEvents.ContentsChanged.In(doc).Choose(static args => Some(args.Kind is RenderContentKind.Environment ? SceneRefresh.SceneOnly : SceneRefresh.Full))
+            + HostEvent.Of<RenderContentChangedEventArgs>(static h => RenderContent.ContentChanged += h, static h => RenderContent.ContentChanged -= h)
+                .Choose(args => Conversions.Present(
+                    (args.Document ?? args.Content?.DocumentOwner)?.RuntimeSerialNumber == doc.RuntimeSerialNumber,
+                    args.Content is RenderEnvironment ? SceneRefresh.SceneOnly : SceneRefresh.Full));
+        HostEvent<Unit> model = Monoid.combine(Seq(
+            DocumentEvents.LayersChanged.In(doc)
+                .Choose(static change => Conversions.Present(change.EventType is not (LayerTableEventType.Current or LayerTableEventType.Sorted), unit)),
+            DocumentEvents.MaterialsChanged.In(doc)
+                .Choose(static change => Conversions.Present(change.EventType is not (MaterialTableEventType.Current or MaterialTableEventType.Sorted), unit)),
+            DocumentEvents.BlocksChanged.In(doc)
+                .Choose(static change => Conversions.Present(change.EventType is not InstanceDefinitionTableEventType.Sorted, unit)),
+            DocumentEvents.UndoRedone.In(doc).Choose(static change => Conversions.Present(change.Stepped, unit)),
+            DocumentEvents.MappingChanged.In(doc).Signal(),
+            DocumentEvents.WorksessionChanged.In(doc).Signal(),
+            DocumentEvents.LinetypesChanged.In(doc).Signal(),
+            DocumentEvents.HatchPatternsChanged.In(doc).Signal(),
+            DocumentEvents.DimensionStylesChanged.In(doc).Signal(),
+            DocumentEvents.SectionStylesChanged.In(doc).Signal()));
+        HostEvent<Unit> scene = DocumentEvents.LightsChanged.In(doc).Signal() + DocumentEvents.PropertiesChanged.In(doc).Signal() + RenderEvents.EnvironmentChosen.In(doc).Signal()
+            + RenderEvents.SettingsChanged.In(doc).Choose(static change => Conversions.Present(change.Setting is not (RenderSetting.PostEffects or RenderSetting.RenderChannels), unit));
+        return objects + contents + model.Choose(static _ => Some(SceneRefresh.Full)) + scene.Choose(static _ => Some(SceneRefresh.SceneOnly));
+    }
+
+    private static bool VisibilityChanged(ObjectAttributes? prior, ObjectAttributes? current)
+        => prior is null || current is null || prior.Visible != current.Visible || prior.LayerIndex != current.LayerIndex || prior.Mode != current.Mode;
+
+    private static Option<SceneRefresh> Restyled(ObjectRevision revision) => revision.Find().Bind(static owner => Touched(owner, owner.Id, boundsChanged: false));
+
+    private static Option<SceneRefresh> Touched(RhinoObject? item, Guid id, bool boundsChanged) => item switch {
+        LightObject => SceneRefresh.SceneOnly,
+        { IsInstanceDefinitionGeometry: true } => SceneRefresh.Full,
+        _ => Conversions.Present(id).Map(key => new SceneRefresh(HashSet(key), Rescan: false, Scene: item is ClippingPlaneObject, BoundsChanged: boundsChanged)),
+    };
 }

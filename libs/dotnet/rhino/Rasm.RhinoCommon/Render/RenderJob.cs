@@ -171,10 +171,10 @@ public sealed unsafe record RenderJob {
         internal Option<Size> Pixels { get; init; }
 
         internal IO<Unit> Listen(RhinoDoc doc)
-            => from ends in RenderingEvent.Events.Of<RenderingEvent.Finished>().In(doc).Within(ended =>
+            => from ends in RenderEvents.Finished.In(doc).Within(ended =>
                    _changes.SwapIO(held => (ended.Succeeded ? held.Failed.Remove(ended.Session) : held.Failed.TryAdd(ended.Session), held.Clones, held.Closed)).Bind(_ => Changed))
-               from clones in RenderingEvent.Events.Of<RenderingEvent.Cloned>().WithHeadless().Within(clone =>
-                   _changes.SwapIO(held => Traced(held.Clones, clone.To) == clone.From ? held : (held.Failed, held.Clones.AddOrUpdate(clone.From, clone.To), held.Closed)).Bind(_ => Changed))
+               from clones in RenderEvents.WindowCloned.Within(clone =>
+                   _changes.SwapIO(held => Traced(held.Clones, clone.NewSessionId) == clone.OldSessionId ? held : (held.Failed, held.Clones.AddOrUpdate(clone.OldSessionId, clone.NewSessionId), held.Closed)).Bind(_ => Changed))
                from closing in DocumentEvents.Closing.In(doc).Signal().Within(_ => _changes.SwapIO(held => (held.Failed, held.Clones, true)).Bind(_ => Changed))
                select unit;
 
@@ -207,7 +207,7 @@ public sealed unsafe record RenderJob {
                 .Bind(found => IO.lift(Conversions.Required(found, subject: Started)));
 
         private IO<Option<RenderSession>> Observe(RenderSession current)
-            => current.Events.Of<RenderWindowEvent.SessionStateChanged>().WithHeadless().Within(_ => Changed)
+            => current.Changed(RenderWindowChange.State).Within(_ => Changed)
                 .Bind(_ => (from state in current.State
                             from held in _changes.ValueIO
                             from done in state.Status switch {

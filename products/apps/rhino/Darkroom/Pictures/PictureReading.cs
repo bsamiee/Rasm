@@ -215,7 +215,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                from revision in changed
                let exposure = new Exposure(id, kept, current, mark, session.Map(static found => found.Id), final)
                from edited in mark.Changed.Within(_ => arrived.Post(unit))
-               from observed in session.Traverse(found => found.Events.Of<RenderWindowEvent.SessionStateChanged>()
+               from observed in session.Traverse(found => found.Changed(RenderWindowChange.State)
                    .Within(_ => arrived.Post(unit), Delivery.Posted)).As()
                from watched in current.Traverse(graded => Scopes.Forked(graded.Changed.ReduceIO(unit, (_, _) =>
                    changed.Bind(_ => arrived.Post(unit)).Map(static _ => Reduced.Continue(unit))))).As()
@@ -255,7 +255,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
 
         IO<DocumentMark> watchScene =
             from opened in DocumentMark.Since(doc)
-            from watched in opened.Stamped.Within(_ => arrived.Post(unit))
+            from watched in opened.Changed.Within(_ => arrived.Post(unit))
             from styled in ViewportComparison.Watch(doc, view)
             select opened;
 
@@ -322,9 +322,9 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 Stopped = stopped.Filter(item => item.Id == result.SourceId),
                 Reaches = cache.Reaches(result.SourceId, result.Revision, stack),
             };
-        HostEvent<Unit> renderChanged = RenderingEvent.Events.Of<RenderingEvent.Cloned>().Signal()
-            + RenderingEvent.Events.Of<RenderingEvent.EngineStateChanged>().Signal()
-            + (RenderingEvent.Events.Of<RenderingEvent.Finished>().In(doc).Signal() + RenderingEvent.Events.Of<RenderingEvent.RhinoSettingsChanged>().In(doc).Signal());
+        HostEvent<Unit> renderChanged = RenderEvents.WindowCloned.Signal()
+            + RenderEvents.EngineBusy.Signal()
+            + (RenderEvents.Finished.In(doc).Signal() + RenderEvents.RhinoSettingsChanged.In(doc).Signal());
         return new StateReading<PictureReading>(cache.Read(read),
             Source.merge(view.Changed, stacks.Changed, cache.Changed, arrived.Source, live.Changed,
                 model.Feed, cameras.Feed, projections.Feed, styles.Feed, KeptFrames.Changed.Signal().Feed, renderChanged.Feed,

@@ -78,7 +78,9 @@ Each host call converts its answer where it is made, so code past the call holds
 - `+` joins events, `Signal()` drops their arguments, and `PerTurn()` runs one reaction for every event of a main-loop turn
 - Handlers read what changed and queue work (`Delivery.Posted`), as an edit inside a table event can re-enter the operation that raised it
 - State read from a document also follows its undo event, as undo changes it with no edit of yours
-- `In(doc)` hears its document headless or not. Events of every document leave headless ones out unless `WithHeadless()` asks for them
+- `Within(react, Delivery.Latest)` suits work that takes time. It runs off the main thread, once for the events of a turn, and a newer event ends the older run
+- `first | second` hears the second event where Rhino cannot raise the first. `| HostEvent.Empty<T>()` keeps silent there, as on Windows for most events of a render
+- `In(doc)` hears its document headless or not, and events of every document take headless ones in through `WithHeadless()`. Rhino raises events of tables and attributes for documents in a window alone
 - `doc.Follow(body)` ends what it opened when the document closes or the scope ends, whichever comes first
 - `doc.WhileOpen(work)` stops long work whose document closes and fails with that document, so no late result reaches another one
 - Conduits, widgets, and watchers a plug-in starts at load end with its session, and those a document starts end with that document

@@ -265,7 +265,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
             >> Contents.Changes.Choose(static change => Conversions.Present(change.Kind is RenderContentKind.Material, change))
                 .PerTurn().Within(static changes => toSeq(changes.Distinct().GroupBy(static change => change.Document)).IterM(static alike => RhinoDoc.Live(alike.Key).Map(doc =>
                     Followed(doc, toSeq(alike).Choose(change => change.Content.Bind(id => Optional(doc.RenderMaterials.Find(id) as DesignMaterial))).Strict())).IfNone(unitIO))).Scoped()
-            >> RenderingEvent.Events.Of<RenderingEvent.SettingsChanged>()
+            >> RenderEvents.SettingsChanged
                 .Choose(static change => Conversions.Present(change.Setting is RenderSetting.GammaLinearWorkflow, change.Document.RuntimeSerialNumber))
                 .PerTurn().Within(static rows => rows.Distinct().Choose(RhinoDoc.Live).IterM(Recoded), Delivery.Started).Scoped()),
         Registrations.Content<FormedMaterial>(Contents.BeforeRender<FormedMaterial>(static material => material.Prepare())),

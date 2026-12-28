@@ -70,7 +70,7 @@ public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport) {
 
     private static IO<T> Awaited<T>(RhinoDoc doc, IO<Option<T>> read)
         => (from turns in IO.lift(static () => new AsyncAutoResetEvent())
-            from woken in (MainLoop.Idle + (Native.Available ? DocumentEvents.RenderMeshesChanged.In(doc).Signal() : HostEvent.Empty<Unit>())).Within(_ => IO.lift(turns.Set))
+            from woken in (MainLoop.Idle + (DocumentEvents.RenderMeshesChanged.In(doc).Signal() | HostEvent.Empty<Unit>())).Within(_ => IO.lift(turns.Set))
             from found in read.OnMainThread
                 .Bind(found => found.IsSome ? IO.pure(found) : Session.Waited(token => turns.WaitAsync(token).ToUnit()).Map(_ => found))
                 .RepeatUntil(static found => found.IsSome)

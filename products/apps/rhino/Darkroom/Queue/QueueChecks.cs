@@ -210,7 +210,7 @@ internal static class QueueInspection {
     private static readonly ConditionalWeakTable<RhinoDoc, Atom<Observation>> s_readings = [];
     private static readonly Atom<(uint Serial, long Revision)> s_changed = Atom((0u, 0L));
 
-    internal static HostEvent<uint> Changed { get; } = (ViewList.Marks + Contents.Changes.Marks() + ContentEvent.Family.Of<ContentEvent.EnvironmentChosen>().Marks()
+    internal static HostEvent<uint> Changed { get; } = (ViewList.Marks + Contents.Changes.Marks() + RenderEvents.EnvironmentChosen.Marks()
         + DocumentEvents.BlocksChanged.Marks() + DocumentEvents.MaterialsChanged.Marks()
         + DocumentEvents.PropertiesChanged.Marks() + DocumentEvents.Saved.Marks()).Choose(serial =>
             Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Map(doc => {
