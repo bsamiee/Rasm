@@ -18,12 +18,12 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "following.hpp"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "layouts/unit_list.h"
 #include "layouts/unit_tally.hpp"
 #include "library.hpp"
-#include "lists.hpp"
 
 using data::outcomes::each;
 using graphics::scheduling::bytes;
@@ -48,13 +48,13 @@ struct Bound_layout {
     std::string kernels;
     Range record;
     std::vector<id<MTLAllocation>> pictures;
-    std::uint32_t object;
+    material_unit_site site;
 
     auto pass(std::string_view kernel, MTLSize grid) const -> Pass {
         return {
             .kernel = {.name = kernels + std::string{kernel}},
             .grid = grid,
-            .arguments = {{.slot = 0U, .value = record}, {.slot = 1U, .value = bytes(object)}},
+            .arguments = {{.slot = 0U, .value = record}, {.slot = 1U, .value = bytes(site)}},
             .reached = pictures,
         };
     }
@@ -71,17 +71,17 @@ auto read(id<MTLBuffer> buffer, std::size_t count) -> std::span<const Item> {
     return viewed(static_cast<const Item*>(buffer.contents), count);
 }
 
-auto bound_layout(const Library& library, const Layout_record& layout, std::uint32_t object) -> std::expected<Bound_layout, Failure> {
-    return blocks_of(*layout.stage, layout.made, {}).and_then([&](const Record_blocks& blocks) {
-        return linked(library.device(), layout.made, blocks).transform([&](id<MTLBuffer> held) {
+auto bound_layout(const Library& library, const Layout_record& layout, material_unit_site site) -> std::expected<Bound_layout, Failure> {
+    return with_made_lists(*layout.stage, layout.made, {}).and_then([&](const Record_bytes& record) {
+        return uploaded(library.device(), record).transform([&](id<MTLBuffer> held) {
             const auto textures = layout.made.pictures | std::views::transform([&](const Picture_slot& slot) { return borrowed(got<field_picture_slot>(layout.made.at(slot.at)).texture); });
             const auto present = textures | std::views::filter([](id<MTLTexture> _Nullable texture) static { return texture != nil; });
             return Bound_layout{
                 .library = library,
                 .kernels = layout.kernels,
-                .record = {.buffer = held, .offset = blocks.place(layout.at)},
+                .record = {.buffer = held, .offset = record.laid_at(layout.at)},
                 .pictures = present | std::ranges::to<std::vector<id<MTLAllocation>>>(),
-                .object = object,
+                .site = site,
             };
         });
     });
@@ -122,7 +122,7 @@ auto found_within(const Bound_layout& layout, std::span<const Unit_search> searc
 }
 
 auto set_out(const Library& library, const Layout_record& record, const material_unit_request& request, std::uint32_t object) -> std::expected<Set_units, Failure> {
-    return bound_layout(library, record, object).and_then([&](const Bound_layout& layout) {
+    return bound_layout(library, record, {.object = object, .stretch = request.stretch, .tile = request.tile}).and_then([&](const Bound_layout& layout) {
         return measured(layout).and_then([&](const material_unit_measure& measure) {
             const auto regions = faces(record, request, measure);
             return searches(regions, measure, request.state).and_then([&](const std::vector<Unit_search>& stated) {
@@ -135,7 +135,11 @@ auto set_out(const Library& library, const Layout_record& record, const material
                         };
                         return found ? std::expected<Set_units, Failure>{*std::move(found)} : again(found.error());
                     })
-                    .transform([&](const Set_units& found) { return cut_out(record, found, regions, measure); });
+                    .transform([&](const Set_units& found) {
+                        auto cut = cut_out(record, found, regions, measure);
+                        cut.repeat = measure.repeat;
+                        return cut;
+                    });
             });
         });
     });

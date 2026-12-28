@@ -25,12 +25,16 @@ typedef struct material_unit_region {
 } material_unit_region;
 
 typedef struct material_unit_request {
-    const material_unit_region* _Nullable regions MEANING("Faces to list, any number, none for the whole face of the object. The middle of a unit decides the face it belongs to, or the place of a "
+    const material_unit_region* _Nullable regions MEANING("Faces to list, any number. None for the whole face of the object, or for one repeat of the units where they lie on no wall. The middle of a "
+                                                          "unit decides the face it belongs to, or the place of a "
                                                           "cut piece nearest to that middle. Low sides of a box are included");
     size_t region_count;
     size_t node MEANING("Stage of the design that lays the units, counted from 1, 0 for the one whose units the finished surface shows");
+    packed_float2 tile MEANING("Width and height of the tile whose bake lays the units, which closes their joints over it, 0 for a side that ends");
+    float stretch MEANING("Most that bake may change a spacing by, as its domain states");
     material_unit_state state;
     float saw MEANING("Meters a saw cut takes where two pieces come out of one unit");
+    uint32_t reserved;
 } material_unit_request;
 
 typedef struct material_unit_tally {
@@ -67,6 +71,7 @@ typedef struct material_unit_list {
     size_t order_capacity;
     size_t order_count MEANING("Orders there are, whatever the capacity");
     size_t unplaced MEANING("Kept or exchanged units whose place no region holds");
+    packed_float2 repeat MEANING("Width and height after which the units come round again, those of the tile where one is given, 0 on a side where they do not");
 } material_unit_list;
 
 typedef struct material_unit_start {
@@ -78,8 +83,8 @@ typedef struct material_unit_start {
     uint32_t ordered MEANING("Whole units to buy, of every lot and size");
 } material_unit_start;
 
-static_assert(sizeof(material_unit_region) == 36U && sizeof(material_unit_request) == 32U && sizeof(material_unit_tally) == 40U);
-static_assert(sizeof(material_unit_order) == 40U && sizeof(material_unit_list) == 104U && sizeof(material_unit_start) == 40U);
+static_assert(sizeof(material_unit_region) == 36U && sizeof(material_unit_request) == 48U && sizeof(material_unit_tally) == 40U);
+static_assert(sizeof(material_unit_order) == 40U && sizeof(material_unit_list) == 112U && sizeof(material_unit_start) == 40U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

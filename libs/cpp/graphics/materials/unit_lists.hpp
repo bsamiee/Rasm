@@ -44,6 +44,7 @@ struct Unit_search {
 };
 
 struct Set_units {
+    packed_float2 repeat{};
     std::vector<material_set_unit> units{};
     std::vector<material_set_corner> corners{};
 };
