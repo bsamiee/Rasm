@@ -1568,7 +1568,16 @@
             "turns": 4,
             "seed": 79
         },
-        "kerb": { "base": "ashlar", "source": "Edinburgh, Road construction details, 11002: natural stone kerbs of 150 by 300 mm to EN 1343, laid with a gap of 6 mm. Their length is an estimate", "bond": "stack", "tolerance": "squared", "edge": "hammer_dressed", "size": [0.894, 0.15], "joint": [0.006, 0.0], "seed": 83 },
+        "kerb": {
+            "base": "ashlar",
+            "source": "Edinburgh, Road construction details, 11002: natural stone kerbs of 150 by 300 mm to EN 1343, laid with a gap of 6 mm. Their length is an estimate",
+            "bond": "stack",
+            "tolerance": "squared",
+            "edge": "hammer_dressed",
+            "size": [0.894, 0.15],
+            "joint": [0.006, 0.0],
+            "seed": 83
+        },
         "random_ashlar": { "base": "ashlar", "bond": "random_ashlar", "size": [0.594, 0.394], "joint": [0.006, 0.006], "seed": 23 },
         "snecked": { "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf", "bond": "snecked", "tolerance": "squared", "edge": "hammer_dressed", "size": [0.09, 0.09], "joint": [0.01, 0.01], "depth": 0.03, "cut": [4.0, 4.0, 4.0], "turns": 2, "seed": 31 },
         "coursed_rubble": { "base": "snecked", "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf", "bond": "coursed_rubble", "size": [0.39, 0.19], "seed": 37 },
