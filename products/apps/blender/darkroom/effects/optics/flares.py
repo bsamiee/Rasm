@@ -287,12 +287,12 @@ def source_checked(field: object, addon: Addon, scene: bpy.types.Scene, entry: O
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 light_rays: Final = CompositorEffect(
-    LightRays, synonyms=("god rays", "sun beams", "sunbeams", "light shafts", "crepuscular rays", "volumetric light"), check=Some(partial(source_checked, LightRays.source))
+    LightRays, category="Camera & Lens", synonyms=("god rays", "sun beams", "sunbeams", "light shafts", "crepuscular rays", "volumetric light"), check=Some(partial(source_checked, LightRays.source))
 )
 lens_flare: Final = CompositorEffect(
-    LensFlare, synonyms=("flare", "starburst", "halo", "ghosts", "anamorphic", "streak", "sun flare", "optical flare"), check=Some(partial(source_checked, LensFlare.source))
+    LensFlare, category="Camera & Lens", synonyms=("flare", "starburst", "halo", "ghosts", "anamorphic", "streak", "sun flare", "optical flare"), check=Some(partial(source_checked, LensFlare.source))
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LensFlare", "LightRays", "lens_flare", "light_rays"]
+__all__ = ["GhostColoring", "LensFlare", "LightRays", "SourceKind", "lens_flare", "light_rays"]

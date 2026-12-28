@@ -169,6 +169,7 @@ def write_diffused_copy(scene: bpy.types.Scene, file: Written, addon: Addon) -> 
 
 dither: Final = CompositorEffect(
     Dither,
+    category="Utilities",
     mix=Mix.RESULT,
     scale=EffectScale.FINE,
     synonyms=("dithering", "blue noise", "banding", "deband", "quantization", "error diffusion", "floyd steinberg", "8-bit"),
@@ -186,4 +187,4 @@ diffuse: Final = Finish(run=write_diffused_copy, outputs=frozenset({Output.PREVI
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Dither", "diffuse", "dither"]
+__all__ = ["CopyDepth", "Dither", "DitherMethod", "diffuse", "dither"]

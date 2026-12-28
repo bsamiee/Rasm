@@ -329,11 +329,13 @@ BLOOM_RING: Final = GizmoGroup(
     read=read_bloom_ring,
     condition=ACTIVE_NODE_GIZMO,
 )
-bloom: Final = CompositorEffect(Bloom, synonyms=("glow", "glare", "soft light", "diffusion", "pro-mist", "lens dirt"), registers=(DIRT_FIELDS, BLOOM_RING))
-glare: Final = CompositorEffect(Glare, synonyms=("glare", "veiling", "fog glow", "scatter", "wash", "haze", "diffraction"), registers=(KERNELS,))
-aperture_diffraction: Final = CompositorEffect(ApertureDiffraction, synonyms=("starburst", "sunstar", "star glare", "diffraction spikes", "iris", "glare"), registers=(KERNELS,))
-streaks: Final = CompositorEffect(Streaks, synonyms=("anamorphic", "star filter", "cross screen", "starlight", "flare", "glint", "sparkle"))
-ghosts: Final = CompositorEffect(Ghosts, synonyms=("lens ghosts", "reflections", "flare", "internal reflection"))
+bloom: Final = CompositorEffect(Bloom, category="Camera & Lens", synonyms=("glow", "glare", "soft light", "diffusion", "pro-mist", "lens dirt"), registers=(DIRT_FIELDS, BLOOM_RING))
+glare: Final = CompositorEffect(Glare, category="Camera & Lens", synonyms=("glare", "veiling", "fog glow", "scatter", "wash", "haze", "diffraction"), registers=(KERNELS,))
+aperture_diffraction: Final = CompositorEffect(
+    ApertureDiffraction, category="Camera & Lens", synonyms=("starburst", "sunstar", "star glare", "diffraction spikes", "iris", "glare"), registers=(KERNELS,)
+)
+streaks: Final = CompositorEffect(Streaks, category="Camera & Lens", synonyms=("anamorphic", "star filter", "cross screen", "starlight", "flare", "glint", "sparkle"))
+ghosts: Final = CompositorEffect(Ghosts, category="Camera & Lens", synonyms=("lens ghosts", "reflections", "flare", "internal reflection"))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

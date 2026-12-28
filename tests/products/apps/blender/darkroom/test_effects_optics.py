@@ -16,7 +16,7 @@ from rasm.blender_host.plugin import Extension
 from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.records import Entry
 from rasm.compositing.effects.registration import SceneEffects
-from rasm.compositing.operations.emission import Emission
+from rasm.compositing.operations.emission import Tint
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.writes import assigned
@@ -253,7 +253,9 @@ def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(exten
     integration = extension.module(Population.__module__)
 
     particles_mod = extension.module("effects.optics.particles")
-    emission = extension.module(Emission.__module__)
+    emission = extension.module(Tint.__module__)
+    defaults = particles_mod.particles.record()
+    tinted = defaults.cover.kind
     linear_rgb = lambda req, tones: emission.spectrum(addon, req, tones, ocio_config)
 
     base = numpy.full((16, 16, 4), (0.1, 0.1, 0.1, 1.0), dtype=numpy.float32)
@@ -265,7 +267,7 @@ def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(exten
     empty_cases = (
         particles_mod.particles.record(population=integration.Population(density=0.0)),
         particles_mod.particles.record(iris=replace(particles_mod.particles.record().iris, obstruction=1.0)),
-        particles_mod.particles.record(coverage=None, emission=None),
+        particles_mod.particles.record(cover=replace(defaults.cover, use=False)),
     )
     assert all(
         estimate.value is buf and float(numpy.max(estimate.standard_error)) == 0.0
@@ -275,8 +277,8 @@ def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(exten
 
     lit = particles_mod.particles.record(
         population=integration.Population(spacing=0.25, density=1.0, size=0.5, spread=0.0),
-        coverage=None,
-        emission=emission.Emission(spectrum=emission.Tint(start=(1.0, 0.5, 0.25, 1.0), end=(1.0, 0.5, 0.25, 1.0)), intensity=1.0),
+        cover=replace(defaults.cover, use=False),
+        emission=replace(defaults.emission, use=True, kind=tinted, tint=emission.Tint(start=(1.0, 0.5, 0.25, 1.0), end=(1.0, 0.5, 0.25, 1.0)), intensity=1.0),
         layers=1,
         depth=1.0,
         seed=7,

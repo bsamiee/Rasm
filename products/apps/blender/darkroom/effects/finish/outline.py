@@ -227,6 +227,7 @@ class Outline(CompositorRecord, frozen=True, kw_only=True):
 
 outline: Final = CompositorEffect(
     Outline,
+    category="Creative",
     main=(Outline.outer, LineStyle.frame_width),
     mix=Mix.RESULT,
     synonyms=("lines", "ink", "edges", "silhouette", "contour", "toon", "cel", "sketch", "line art", "blueprint", "technical", "cyanotype", "illustration"),
@@ -234,4 +235,4 @@ outline: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Outline", "outline"]
+__all__ = ["ContourSide", "IdSource", "Outline", "WidthMeasure", "outline"]

@@ -134,6 +134,7 @@ class Fog(CompositorRecord, frozen=True, kw_only=True):
 
 fog: Final = CompositorEffect(
     Fog,
+    category="Creative",
     mix=Mix.RESULT,
     synonyms=("atmosphere", "haze", "mist", "smog", "depth fog", "height fog", "ground fog", "aerial perspective", "scattering", "beer-lambert"),
     check=Some(lambda _addon, scene, _entry: camera_type("PERSP", "ORTHO").check(bpy.context, Some(scene))),
@@ -141,4 +142,4 @@ fog: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Fog", "fog"]
+__all__ = ["Fog", "FogDistance", "FogLight", "fog"]

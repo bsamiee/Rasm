@@ -271,12 +271,15 @@ def luma_height(level: Expr, gain: Expr) -> Expr:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-twirl: Final = CompositorEffect(Twirl, mix=Mix.RESULT, synonyms=("swirl", "whirl", "spin", "vortex", "twist", "warp"))
-wave_warp: Final = CompositorEffect(WaveWarp, mix=Mix.RESULT, synonyms=("ripple", "wave", "water", "pond", "zigzag", "flag", "warp", "distort", "wiggle"))
-turbulent_displace: Final = CompositorEffect(TurbulentDisplace, mix=Mix.RESULT, synonyms=("turbulence", "heat haze", "heat distortion", "underwater", "noise warp", "wobble", "distort"))
-bulge: Final = CompositorEffect(Bulge, mix=Mix.RESULT, synonyms=("pinch", "spherize", "sphere", "magnify", "fisheye", "punch", "warp"))
+twirl: Final = CompositorEffect(Twirl, category="Transform", mix=Mix.RESULT, synonyms=("swirl", "whirl", "spin", "vortex", "twist", "warp"))
+wave_warp: Final = CompositorEffect(WaveWarp, category="Transform", mix=Mix.RESULT, synonyms=("ripple", "wave", "water", "pond", "zigzag", "flag", "warp", "distort", "wiggle"))
+turbulent_displace: Final = CompositorEffect(
+    TurbulentDisplace, category="Transform", mix=Mix.RESULT, synonyms=("turbulence", "heat haze", "heat distortion", "underwater", "noise warp", "wobble", "distort")
+)
+bulge: Final = CompositorEffect(Bulge, category="Transform", mix=Mix.RESULT, synonyms=("pinch", "spherize", "sphere", "magnify", "fisheye", "punch", "warp"))
 displacement_map: Final = CompositorEffect(
     DisplacementMap,
+    category="Transform",
     mix=Mix.RESULT,
     synonyms=("displace", "displacement", "st map", "uv map", "distortion map", "refraction", "bubbles", "luma displacement", "emboss warp"),
     derives=(DerivedInputs(of=lambda _addon, _scene, _entry: Ok({}), sockets=(LATER,)),),
@@ -285,4 +288,4 @@ displacement_map: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Bulge", "DisplacementMap", "MapReading", "TurbulentDisplace", "Twirl", "WaveWarp", "bulge", "displacement_map", "turbulent_displace", "twirl", "wave_warp"]
+__all__ = ["Bulge", "DisplacementMap", "MapReading", "TurbulentDisplace", "Twirl", "WaveFront", "WaveWarp", "bulge", "displacement_map", "turbulent_displace", "twirl", "wave_warp"]

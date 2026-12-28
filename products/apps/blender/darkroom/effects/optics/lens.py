@@ -51,7 +51,7 @@ from rasm.render.resolution.regions import Whole
 # --- [DEFOCUS]
 
 
-class Focus(DescribedEnum):
+class FocusMode(DescribedEnum):
     """What decides how far each pixel is from focus."""
 
     DEPTH_OF_FIELD = auto(), "Distance from the focus of the scene camera, read from the depth pass"
@@ -88,7 +88,7 @@ class Defocus(CompositorRecord, frozen=True, kw_only=True):
     """Lens blur shaped by the iris, by depth, away from a sharp area, or the same everywhere."""
 
     max_blur: Annotated[Input[NonNegative], msgspec.Meta(description="Largest blur radius over greater frame side", extra={"usual": (0.005, 0.05)})] = 0.02
-    focus: Input[Focus] = Focus.DEPTH_OF_FIELD
+    focus: Input[FocusMode] = FocusMode.DEPTH_OF_FIELD
     fringe: Annotated[Input[float], msgspec.Meta(ge=-1.0, le=1.0, description="Color at the rim of each blurred point, toward blue above zero")] = 0.0
     depth_of_field: DepthOfField = DepthOfField()
     radial: RadialFocus = RadialFocus()
@@ -112,11 +112,11 @@ class Defocus(CompositorRecord, frozen=True, kw_only=True):
         leaving = math("DIVIDE", math("MULTIPLY_ADD", band.width, -0.5, across), band.feather, clamp=True)
 
         radius = menu_switch(
-            self.focus, {Focus.DEPTH_OF_FIELD: math("MINIMUM", spread, projected), Focus.RADIAL: rising * rising * cap, Focus.TILT_SHIFT: leaving * cap, Focus.UNIFORM: math("MULTIPLY", cap, 1.0)}
+            self.focus, {FocusMode.DEPTH_OF_FIELD: math("MINIMUM", spread, projected), FocusMode.RADIAL: rising * rising * cap, FocusMode.TILT_SHIFT: leaving * cap, FocusMode.UNIFORM: math("MULTIPLY", cap, 1.0)}
         )
         bokeh = self.iris.image(self.fringe)
         varying, even = bokeh_blurred(inputs.color, bokeh, frame.pixels(radius)), iris_convolved(inputs.color, bokeh, frame.pixels(cap))
-        return Ok(switch(radius.at(MenuItem.of(Focus.UNIFORM).name), varying, even))
+        return Ok(switch(radius.at(MenuItem.of(FocusMode.UNIFORM).name), varying, even))
 
     requested = staticmethod(depth_precise)
 
@@ -126,7 +126,7 @@ class Defocus(CompositorRecord, frozen=True, kw_only=True):
             return Error(Fault.of(Reason.OUTSIDE, "f_stop", camera.aperture_fstop, member="positive f-numbers"))
         blades = camera.aperture_blades
         iris = msgspec.structs.replace(self.iris, blades=blades or self.iris.blades, roundness=0.0 if blades else 1.0, rotation=camera.aperture_rotation)
-        return Ok(msgspec.structs.replace(self, focus=Focus.DEPTH_OF_FIELD, depth_of_field=DepthOfField(f_stop=camera.aperture_fstop), iris=iris))
+        return Ok(msgspec.structs.replace(self, focus=FocusMode.DEPTH_OF_FIELD, depth_of_field=DepthOfField(f_stop=camera.aperture_fstop), iris=iris))
 
 
 # --- [DISTORTION]
@@ -306,6 +306,7 @@ def export_st_map(call: Call[Named]) -> Outcome[Finished]:
 
 defocus: Final = CompositorEffect(
     Defocus,
+    category="Camera & Lens",
     mix=Mix.RESULT,
     synonyms=("blur", "depth of field", "dof", "bokeh", "tilt shift", "lens blur", "aperture", "point spread", "iris"),
     holds=Holds(cameras=Snapshot.of(bpy.types.Camera, {("dof", "use_dof"): False})),
@@ -313,13 +314,14 @@ defocus: Final = CompositorEffect(
 )
 lens_distortion: Final = CompositorEffect(
     LensDistortion,
+    category="Camera & Lens",
     mix=Mix.RESULT,
     synonyms=("barrel", "pincushion", "undistort", "st map", "fisheye"),
     registers=(Operator(form=Named, run=export_st_map, invoke=SaveFile[Named](extensions=lambda _: (".exr",)), options=frozenset()),),
 )
-chromatic_aberration: Final = CompositorEffect(ChromaticAberration, mix=Mix.RESULT, synonyms=("color fringe", "purple fringe", "dispersion", "ca", "rgb split"))
-vignette: Final = CompositorEffect(Vignette, synonyms=("dark corners", "edge falloff", "vignetting", "light falloff"))
+chromatic_aberration: Final = CompositorEffect(ChromaticAberration, category="Camera & Lens", mix=Mix.RESULT, synonyms=("color fringe", "purple fringe", "dispersion", "ca", "rgb split"))
+vignette: Final = CompositorEffect(Vignette, category="Camera & Lens", synonyms=("dark corners", "edge falloff", "vignetting", "light falloff"))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ChromaticAberration", "Defocus", "LensDistortion", "Vignette", "VignetteFalloff", "chromatic_aberration", "defocus", "lens_distortion", "vignette"]
+__all__ = ["ChromaticAberration", "Defocus", "DistortionDirection", "Focus", "FocusMode", "LensDistortion", "Vignette", "VignetteFalloff", "chromatic_aberration", "defocus", "lens_distortion", "vignette"]

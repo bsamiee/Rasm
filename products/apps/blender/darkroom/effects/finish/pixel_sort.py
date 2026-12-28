@@ -25,7 +25,7 @@ from rasm.records.fields import NonNegative, Unit
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Heading(DescribedEnum):
+class StreakDirection(DescribedEnum):
     """Way the streaks run."""
 
     LEFT = auto(), "Leftward"
@@ -38,7 +38,7 @@ class PixelSort(CompositorRecord, frozen=True, kw_only=True):
     """Draws a range of tones out into streaks along one direction."""
 
     length: Annotated[Input[Unit], msgspec.Meta(description="Longest streak as a share of the frame", extra={"usual": (0.05, 0.6)})] = 0.3
-    direction: Input[Heading] = Heading.RIGHT
+    direction: Input[StreakDirection] = StreakDirection.RIGHT
     low: Annotated[Input[Unit], msgspec.Meta(description="Darkest tone that streaks. Above the brightest, the tones outside the range streak instead")] = 0.0
     high: Annotated[Input[Unit], msgspec.Meta(description="Brightest tone that streaks")] = 0.3
     softness: Annotated[Input[NonNegative], msgspec.Meta(description="Blur along the streaks before tones are chosen, over greater frame side")] = 0.01
@@ -58,7 +58,7 @@ class PixelSort(CompositorRecord, frozen=True, kw_only=True):
             The streaked picture, the same at every size, as the random draws belong to chunks measured over the frame.
         """
         source, frame, tone = inputs.color, inputs.space, grayscale(inputs.color)
-        heading = menu_switch(self.direction, {Heading.LEFT: (-1.0, 0.0, 0.0), Heading.RIGHT: (1.0, 0.0, 0.0), Heading.UP: (0.0, 1.0, 0.0), Heading.DOWN: (0.0, -1.0, 0.0)})
+        heading = menu_switch(self.direction, {StreakDirection.LEFT: (-1.0, 0.0, 0.0), StreakDirection.RIGHT: (1.0, 0.0, 0.0), StreakDirection.UP: (0.0, 1.0, 0.0), StreakDirection.DOWN: (0.0, -1.0, 0.0)})
         axis, pattern = abs(heading), math("FLOOR", self.redraw.time())
 
         def along(image: Expr, reach: Input[float]) -> Expr:
@@ -91,8 +91,8 @@ class PixelSort(CompositorRecord, frozen=True, kw_only=True):
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-pixel_sort: Final = CompositorEffect(PixelSort, mix=Mix.STRAIGHT, scale=EffectScale.FINE, synonyms=("sorting", "glitch", "streaks", "smear", "drip", "melt"))
+pixel_sort: Final = CompositorEffect(PixelSort, category="Creative", mix=Mix.STRAIGHT, scale=EffectScale.FINE, synonyms=("sorting", "glitch", "streaks", "smear", "drip", "melt"))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PixelSort", "pixel_sort"]
+__all__ = ["Heading", "PixelSort", "StreakDirection", "pixel_sort"]

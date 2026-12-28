@@ -395,10 +395,15 @@ class AnalogDamage(CompositorRecord, frozen=True, kw_only=True):
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-jpeg_damage: Final = CompositorEffect(JPEGDamage, mix=Mix.STRAIGHT, scale=EffectScale.FINE, synonyms=("compression", "jpeg", "artifacts", "blocks", "deep fried", "low quality", "4:2:0"))
-digital_glitch: Final = CompositorEffect(DigitalGlitch, mix=Mix.STRAIGHT, scale=EffectScale.FINE, synonyms=("glitch", "datamosh", "corruption", "rgb split", "buffer", "blocks", "broken"))
+jpeg_damage: Final = CompositorEffect(
+    JPEGDamage, category="Creative", mix=Mix.STRAIGHT, scale=EffectScale.FINE, synonyms=("compression", "jpeg", "artifacts", "blocks", "deep fried", "low quality", "4:2:0")
+)
+digital_glitch: Final = CompositorEffect(
+    DigitalGlitch, category="Creative", mix=Mix.STRAIGHT, scale=EffectScale.FINE, synonyms=("glitch", "datamosh", "corruption", "rgb split", "buffer", "blocks", "broken")
+)
 analog_damage: Final = CompositorEffect(
     AnalogDamage,
+    category="Creative",
     mix=Mix.STRAIGHT,
     scale=EffectScale.FINE,
     main=(AnalogDamage.reception, Reception.luma_resolution),
@@ -407,4 +412,4 @@ analog_damage: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["AnalogDamage", "DigitalGlitch", "JPEGDamage", "analog_damage", "digital_glitch", "jpeg_damage"]
+__all__ = ["AnalogDamage", "DigitalGlitch", "JPEGDamage", "Phosphors", "analog_damage", "digital_glitch", "jpeg_damage"]

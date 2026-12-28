@@ -150,10 +150,12 @@ class Difference(CompositorRecord, frozen=True, kw_only=True):
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 exposure_contours: Final = CompositorEffect(
-    ExposureContours, enables=frozenset({Enabled.PREVIEW}), synonyms=("zebra", "false color", "exposure", "stops", "zones", "luminance", "clipping", "burnt highlights")
+    ExposureContours, category="Utilities", enables=frozenset({Enabled.PREVIEW}), synonyms=("zebra", "false color", "exposure", "stops", "zones", "luminance", "clipping", "burnt highlights")
 )
-matte_view: Final = CompositorEffect(MatteView, mix=Mix.RESULT, enables=frozenset({Enabled.PREVIEW}), synonyms=("mask", "matte", "isolate", "selection", "solo", "alpha", "hatch"))
-difference: Final = CompositorEffect(Difference, mix=Mix.RESULT, enables=frozenset({Enabled.PREVIEW}), synonyms=("diff", "compare", "delta", "before", "after", "ab", "proof"))
+matte_view: Final = CompositorEffect(
+    MatteView, category="Utilities", mix=Mix.RESULT, enables=frozenset({Enabled.PREVIEW}), synonyms=("mask", "matte", "isolate", "selection", "solo", "alpha", "hatch")
+)
+difference: Final = CompositorEffect(Difference, category="Utilities", mix=Mix.RESULT, enables=frozenset({Enabled.PREVIEW}), synonyms=("diff", "compare", "delta", "before", "after", "ab", "proof"))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

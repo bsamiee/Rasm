@@ -77,8 +77,10 @@ class ASCIIArt(CompositorRecord, frozen=True, kw_only=True):
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-ascii_art: Final = CompositorEffect(ASCIIArt, mix=Mix.STRAIGHT, scale=EffectScale.FINE, synonyms=("text art", "characters", "glyphs", "terminal", "matrix", "typewriter", "letters"))
+ascii_art: Final = CompositorEffect(
+    ASCIIArt, category="Creative", mix=Mix.STRAIGHT, scale=EffectScale.FINE, synonyms=("text art", "characters", "glyphs", "terminal", "matrix", "typewriter", "letters")
+)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ASCIIArt", "ascii_art"]
+__all__ = ["ASCIIArt", "CharacterColoring", "ascii_art"]

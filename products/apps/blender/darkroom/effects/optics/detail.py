@@ -42,7 +42,7 @@ RING: Final = tuple((float(dx), float(dy)) for dy in range(-2, 3) for dx in rang
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Guides(DescribedEnum):
+class DenoisingGuides(DescribedEnum):
     """Render passes that tell the filter detail from noise."""
 
     NONE = auto(), "The picture alone"
@@ -53,7 +53,7 @@ class Guides(DescribedEnum):
 class Filter(msgspec.Struct, frozen=True, kw_only=True):
     """Settings of Open Image Denoise."""
 
-    guides: Input[Guides] = Guides.ALBEDO_AND_NORMAL
+    guides: Input[DenoisingGuides] = DenoisingGuides.ALBEDO_AND_NORMAL
     hdr: Annotated[Input[bool], NodeInput(node=bpy.types.CompositorNodeDenoise, input="HDR")] = True
     prefilter: Annotated[Input[str], NodeInput(node=bpy.types.CompositorNodeDenoise, input="Prefilter")] = "Accurate"
     quality: Annotated[Input[str], NodeInput(node=bpy.types.CompositorNodeDenoise, input="Quality")] = "Follow Scene"
@@ -84,7 +84,7 @@ class Fireflies(msgspec.Struct, frozen=True, kw_only=True):
     threshold: Annotated[Input[float], msgspec.Meta(ge=1.0, le=10.0, description="How many times brighter than the fourth brightest pixel two away a pixel must be", extra={"usual": (1.5, 4.0)})] = 2.0
 
 
-class Target(DescribedEnum):
+class DenoisingTarget(DescribedEnum):
     """What is denoised."""
 
     FRAME = auto(), "The picture as one image"
@@ -95,7 +95,7 @@ class Target(DescribedEnum):
 class Denoise(CompositorRecord, frozen=True, kw_only=True):
     """Removes fireflies, then render noise, guided by the surfaces of the scene."""
 
-    target: Input[Target] = Target.FRAME
+    target: Input[DenoisingTarget] = DenoisingTarget.FRAME
     fireflies: Fireflies = Fireflies()
     frame: Filter = Filter()
     light_passes: LightPasses = LightPasses()
@@ -107,8 +107,8 @@ class Denoise(CompositorRecord, frozen=True, kw_only=True):
 
         def targeted(level: Expr) -> ResultOverBase:
             clean = denoiser(inputs.color, level, *guide_passes(inputs.render, inputs.passes), self.frame, self.fireflies)
-            result = menu_switch(self.target, {Target.FRAME: clean, Target.LIGHT_PASSES: inputs.color, Target.LIGHT_GROUPS: inputs.color})
-            return ResultOverBase(result=result, base=switch(result.at(MenuItem.of(Target.FRAME).name), inputs.color, clean.at("noisy", bpy.types.NodeSocketColor)))
+            result = menu_switch(self.target, {DenoisingTarget.FRAME: clean, DenoisingTarget.LIGHT_PASSES: inputs.color, DenoisingTarget.LIGHT_GROUPS: inputs.color})
+            return ResultOverBase(result=result, base=switch(result.at(MenuItem.of(DenoisingTarget.FRAME).name), inputs.color, clean.at("noisy", bpy.types.NodeSocketColor)))
 
         return luminance(inputs.config, inputs.color).map(targeted)
 
@@ -161,8 +161,8 @@ def denoiser(
     fourth, valid = ranked(level, RING, rank)
     marked = (level > fourth * fireflies.threshold) * (1.0 - (level < dark)) * (1.0 - (valid < float(rank)))
     clean = switch(fireflies.use, image, mix(1.0, image, where(marked, fourth / level, 1.0), blend="MULTIPLY"))
-    color = menu_switch(settings.guides, {Guides.NONE: NEUTRAL[0], Guides.ALBEDO: albedo, Guides.ALBEDO_AND_NORMAL: albedo})
-    direction = switch(color.at(MenuItem.of(Guides.ALBEDO_AND_NORMAL).name), NEUTRAL[1], normal)
+    color = menu_switch(settings.guides, {DenoisingGuides.NONE: NEUTRAL[0], DenoisingGuides.ALBEDO: albedo, DenoisingGuides.ALBEDO_AND_NORMAL: albedo})
+    direction = switch(color.at(MenuItem.of(DenoisingGuides.ALBEDO_AND_NORMAL).name), NEUTRAL[1], normal)
     return {"color": denoised(clean, albedo=color, normal=direction, hdr=settings.hdr, prefilter=settings.prefilter, quality=settings.quality), "noisy": clean}
 
 
@@ -175,16 +175,16 @@ def guide_passes(render: Expr, outputs: Mapping[str, str], family: Option[Family
 def term_filter(source: Recombined, read: Callable[[Identifier], Expr], luminance: NodeGroup) -> Outcome[TermFilter]:
     """Filters the terms of a recombined layer while a Denoise effect on it targets light passes or light groups."""
     held = replace_controls(Denoise(), {key: read(key) for key, _ in controls(Denoise())})
-    targets, opacity = menu_switch(held.target, dict.fromkeys(Target, 0.0)), read(item_key(BLEND, OPACITY.key))
+    targets, opacity = menu_switch(held.target, dict.fromkeys(DenoisingTarget, 0.0)), read(item_key(BLEND, OPACITY.key))
 
     def filtered(key: Identifier, term: Expr, family: Option[Family], render: Expr, outputs: Mapping[str, str]) -> Expr:
         """Filters one term by its own settings, or returns it as rendered while the effect targets something else."""
         match source.recombination:
             case Lobes():
                 settings = getattr(held.light_passes, key)
-                active = targets.at(MenuItem.of(Target.LIGHT_PASSES).name) * settings.use
+                active = targets.at(MenuItem.of(DenoisingTarget.LIGHT_PASSES).name) * settings.use
             case LightGroups():
-                settings, active = held.light_groups, targets.at(MenuItem.of(Target.LIGHT_GROUPS).name)
+                settings, active = held.light_groups, targets.at(MenuItem.of(DenoisingTarget.LIGHT_GROUPS).name)
         level = luminance.node({COLOR_INPUT.key: term}, LUMINANCE.key)
         clean = denoiser(term, level, *guide_passes(render, outputs, family), settings, held.fireflies)
         return switch(active, term, mix(opacity, clean.at("noisy", bpy.types.NodeSocketColor), clean))
@@ -196,6 +196,7 @@ def term_filter(source: Recombined, read: Callable[[Identifier], Expr], luminanc
 
 denoise: Final = CompositorEffect(
     Denoise,
+    category="Filter",
     main=(Denoise.fireflies, Fireflies.threshold),
     scale=EffectScale.FINE,
     synonyms=("noise reduction", "oidn", "fireflies", "grain removal", "clean", "spatial denoise"),
@@ -204,6 +205,7 @@ denoise: Final = CompositorEffect(
 filtering: Final = TermFiltering(record=Denoise, filter=term_filter)
 sharpen: Final = CompositorEffect(
     Sharpen,
+    category="Filter",
     scale=EffectScale.FINE,
     synonyms=("sharpness", "unsharp mask", "crisp", "detail", "clarity", "laplace"),
     derives=(DerivedInputs(of=lambda _addon, _scene, _entry: Ok({}), sockets=(LATER,)),),
@@ -212,4 +214,4 @@ sharpen: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Denoise", "Sharpen", "denoise", "filtering", "sharpen"]
+__all__ = ["Denoise", "DenoisingGuides", "DenoisingTarget", "Guides", "Sharpen", "Target", "denoise", "filtering", "sharpen"]

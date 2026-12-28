@@ -208,6 +208,7 @@ FIXED: Final = (item_key(Transform.extension), item_key(Transform.corner_pin))
 POSES: Final = ShutterPoses(sockets=tuple(socket for socket in Interface.from_record(Transform()).socket_items("INPUT") if not socket.key.startswith(FIXED)))
 transform: Final = CompositorEffect(
     Transform,
+    category="Transform",
     mix=Mix.RESULT,
     main=(Transform.placement, Placement.rotation),
     synonyms=("move", "rotate", "scale", "zoom", "flip", "mirror", "shear", "skew", "corner pin", "keystone", "perspective", "tilt", "camera shake", "handheld", "jitter", "motion blur"),

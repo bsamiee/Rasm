@@ -55,7 +55,9 @@ class Kuwahara(CompositorRecord, frozen=True, kw_only=True):
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-kuwahara: Final = CompositorEffect(Kuwahara, main=(Kuwahara.size,), mix=Mix.RESULT, synonyms=("paint", "painterly", "oil paint", "watercolor", "brush", "smooth", "simplify", "illustration"))
+kuwahara: Final = CompositorEffect(
+    Kuwahara, category="Filter", main=(Kuwahara.size,), mix=Mix.RESULT, synonyms=("paint", "painterly", "oil paint", "watercolor", "brush", "smooth", "simplify", "illustration")
+)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

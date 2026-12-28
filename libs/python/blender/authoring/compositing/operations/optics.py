@@ -111,13 +111,13 @@ def projected(local: Expr, lens: Expr, coverage: Input[float] = 1.0) -> Expr:
     return vector_math("MULTIPLY_ADD", (0.0, 0.0, 1.0), (local["Z"] < 0.0) * coverage, position)
 
 
-def turned_camera(fraction: Expr, lens: Expr, heading: Expr, elevation: Expr, share: Input[float], *, forward: bool) -> Expr:
+def turned_camera(fraction: Expr, lens: Expr, heading: Input[float], elevation: Input[float], share: Input[float], *, forward: bool) -> Expr:
     """Re-aims the camera of an overscanned frame, camera frame fractions in and out, identity at zero turn."""
     margin = math("MULTIPLY_ADD", share, -0.5, 0.5)
     device = vector_math("ADD", vector_math("MULTIPLY", vector_math("MULTIPLY_ADD", fraction, share, margin), (1.0, 1.0, 0.0)), (0.0, 0.0, 1.0))
     turned = tilted(device, lens, heading, elevation, forward=forward)
     position = vector_math("MULTIPLY", vector_math("DIVIDE", vector_math("SUBTRACT", turned, margin), share), (1.0, 1.0, 0.0))
-    return switch((abs(heading) + abs(elevation)) > 0.0, fraction, vector_math("MULTIPLY_ADD", (0.0, 0.0, 1.0), fraction["Z"] * turned["Z"], position))
+    return switch((math("ABSOLUTE", heading) + math("ABSOLUTE", elevation)) > 0.0, fraction, vector_math("MULTIPLY_ADD", (0.0, 0.0, 1.0), fraction["Z"] * turned["Z"], position))
 
 
 def tilted(uv: Expr, lens: Expr, heading: Input[float], elevation: Input[float], *, forward: bool = False) -> Expr:

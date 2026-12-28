@@ -25,7 +25,7 @@ from rasm.records.fields import NonNegative, Unit
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Channels(DescribedEnum):
+class PosterizedChannels(DescribedEnum):
     """What is rounded to levels."""
 
     RGB = auto(), "Red, green and blue apart"
@@ -44,7 +44,7 @@ class Posterize(CompositorRecord, frozen=True, kw_only=True):
     """Rounds colors to a few even levels."""
 
     levels: Annotated[Input[int], msgspec.Meta(ge=2, description="Levels of each channel from black to white", extra={"usual": (3, 15)})] = 6
-    channels: Input[Channels] = Channels.RGB
+    channels: Input[PosterizedChannels] = PosterizedChannels.RGB
     keep_hue: Annotated[Input[Unit], msgspec.Meta(description="Hold each color's own hue, which rounding the channels apart would shift")] = 0.0
     dither: OrderedDither = OrderedDither()
 
@@ -57,7 +57,7 @@ class Posterize(CompositorRecord, frozen=True, kw_only=True):
         """
         source, spans = inputs.color, (1.0, 2.0, 4.0)
         ranks, periods = 4 ** len(spans), tuple(2.0 * span for span in spans)
-        chosen = menu_switch(self.channels, {Channels.RGB: source, Channels.LUMINANCE: grayscale(source)})
+        chosen = menu_switch(self.channels, {PosterizedChannels.RGB: source, PosterizedChannels.LUMINANCE: grayscale(source)})
 
         side = vector_math("MAXIMUM", inputs.space.pixel_size(self.dither.cell), (1.0, 1.0, 0.0))
         cell = vector_math("FLOOR", vector_math("DIVIDE", PixelGrid.of(source).point, side))
@@ -74,7 +74,7 @@ class Posterize(CompositorRecord, frozen=True, kw_only=True):
         held = combined(hsy(inputs.config, forward, source), hsy(inputs.config, forward, shown)).bind(
             lambda entering, leaving: hsy(inputs.config, inverse, combine_color(entering["Red"], leaving["Green"], leaving["Blue"]))
         )
-        return held.map(lambda kept: mix(math("MULTIPLY", self.keep_hue, chosen.at(MenuItem.of(Channels.RGB).name)), shown, kept))
+        return held.map(lambda kept: mix(math("MULTIPLY", self.keep_hue, chosen.at(MenuItem.of(PosterizedChannels.RGB).name)), shown, kept))
 
 
 class GradientMap(CompositorRecord, frozen=True, kw_only=True):
@@ -91,10 +91,10 @@ class GradientMap(CompositorRecord, frozen=True, kw_only=True):
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 posterize: Final = CompositorEffect(
-    Posterize, mix=Mix.STRAIGHT, scale=EffectScale.FINE, synonyms=("posterization", "quantize", "levels", "bayer", "ordered dither", "color reduction", "retro", "8-bit")
+    Posterize, category="Creative", mix=Mix.STRAIGHT, scale=EffectScale.FINE, synonyms=("posterization", "quantize", "levels", "bayer", "ordered dither", "color reduction", "retro", "8-bit")
 )
-gradient_map: Final = CompositorEffect(GradientMap, mix=Mix.STRAIGHT, synonyms=("duotone", "tritone", "color ramp", "tint", "palette", "false color"))
+gradient_map: Final = CompositorEffect(GradientMap, category="Creative", mix=Mix.STRAIGHT, synonyms=("duotone", "tritone", "color ramp", "tint", "palette", "false color"))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["GradientMap", "Posterize", "gradient_map", "posterize"]
+__all__ = ["Channels", "GradientMap", "Posterize", "PosterizedChannels", "gradient_map", "posterize"]

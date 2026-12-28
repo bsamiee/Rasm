@@ -63,7 +63,7 @@ class Tile(CompositorRecord, frozen=True, kw_only=True):
     requested = staticmethod(precise)
 
 
-class Conversion(DescribedEnum):
+class PolarConversion(DescribedEnum):
     """Direction of the conversion."""
 
     RECTANGULAR_TO_POLAR = auto(), "Wrap the picture into a circle, its bottom edge at the center"
@@ -73,7 +73,7 @@ class Conversion(DescribedEnum):
 class PolarCoordinates(CompositorRecord, frozen=True, kw_only=True):
     """Wraps the picture into the largest circle its frame holds, or unwraps it."""
 
-    conversion: Input[Conversion] = Conversion.RECTANGULAR_TO_POLAR
+    conversion: Input[PolarConversion] = PolarConversion.RECTANGULAR_TO_POLAR
     extension: Annotated[Input[Border], msgspec.Meta(description="What lies past the edges of the picture")] = Border.BLACK
 
     @override
@@ -85,7 +85,7 @@ class PolarCoordinates(CompositorRecord, frozen=True, kw_only=True):
         s, t, _ = to_polar((offset["X"] / short + 0.5, offset["Y"] / short + 0.5, unit), array_api)
         u, v, _ = from_polar((frame.fraction["X"], frame.fraction["Y"], unit), array_api)
         unwrapped = vector_math("MULTIPLY_ADD", combine_xyz(u - 0.5, v - 0.5) / frame.extent, combine_xyz(short, short), (0.5, 0.5, 0.0))
-        uv = menu_switch(self.conversion, {Conversion.RECTANGULAR_TO_POLAR: frame.sampled(combine_xyz(s, t)), Conversion.POLAR_TO_RECTANGULAR: frame.sampled(unwrapped)})
+        uv = menu_switch(self.conversion, {PolarConversion.RECTANGULAR_TO_POLAR: frame.sampled(combine_xyz(s, t)), PolarConversion.POLAR_TO_RECTANGULAR: frame.sampled(unwrapped)})
         return Ok(extended(inputs.color, uv, self.extension, clipped=True))
 
     requested = staticmethod(precise)
@@ -115,11 +115,11 @@ class Panorama(CompositorRecord, frozen=True, kw_only=True):
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-kaleidoscope: Final = CompositorEffect(Kaleidoscope, mix=Mix.RESULT, synonyms=("mirror", "symmetry", "mandala", "fold", "reflection"))
-tile: Final = CompositorEffect(Tile, mix=Mix.RESULT, synonyms=("tiling", "repeat", "motion tile", "mirror tile", "grid"))
-polar_coordinates: Final = CompositorEffect(PolarCoordinates, mix=Mix.RESULT, synonyms=("polar", "little planet", "tiny planet", "circle", "unwrap"))
-panorama: Final = CompositorEffect(Panorama, mix=Mix.RESULT, synonyms=("equirectangular", "360", "fisheye", "projection", "cubemap", "vr"))
+kaleidoscope: Final = CompositorEffect(Kaleidoscope, category="Transform", mix=Mix.RESULT, synonyms=("mirror", "symmetry", "mandala", "fold", "reflection"))
+tile: Final = CompositorEffect(Tile, category="Transform", mix=Mix.RESULT, synonyms=("tiling", "repeat", "motion tile", "mirror tile", "grid"))
+polar_coordinates: Final = CompositorEffect(PolarCoordinates, category="Transform", mix=Mix.RESULT, synonyms=("polar", "little planet", "tiny planet", "circle", "unwrap"))
+panorama: Final = CompositorEffect(Panorama, category="Transform", mix=Mix.RESULT, synonyms=("equirectangular", "360", "fisheye", "projection", "cubemap", "vr"))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Kaleidoscope", "Panorama", "PolarCoordinates", "Tile", "kaleidoscope", "panorama", "polar_coordinates", "tile"]
+__all__ = ["Conversion", "Kaleidoscope", "Panorama", "PolarConversion", "PolarCoordinates", "Tile", "kaleidoscope", "panorama", "polar_coordinates", "tile"]

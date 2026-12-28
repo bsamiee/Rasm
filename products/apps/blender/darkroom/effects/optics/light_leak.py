@@ -58,7 +58,7 @@ class LightLeak(CompositorRecord, frozen=True, kw_only=True):
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-light_leak: Final = CompositorEffect(LightLeak, synonyms=("light leaks", "leak", "film leak", "flare", "vintage", "lomo", "holga", "burn"))
+light_leak: Final = CompositorEffect(LightLeak, category="Creative", synonyms=("light leaks", "leak", "film leak", "flare", "vintage", "lomo", "holga", "burn"))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

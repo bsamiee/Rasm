@@ -220,6 +220,7 @@ class FilmDamage(StagedEffect, frozen=True, kw_only=True):
 
 film_damage: Final = CompositorEffect(
     FilmDamage,
+    category="Creative",
     mix=Mix.RESULT,
     scale=EffectScale.FINE,
     main=(FilmDamage.dust, Dust.specks, Population.density),

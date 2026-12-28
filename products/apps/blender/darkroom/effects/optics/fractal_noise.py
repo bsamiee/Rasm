@@ -98,6 +98,7 @@ class FractalNoise(CompositorRecord, frozen=True, kw_only=True):
 
 fractal_noise: Final = CompositorEffect(
     FractalNoise,
+    category="Creative",
     mix=Mix.RESULT,
     main=(FractalNoise.glow, Emission.intensity),
     synonyms=("noise", "fire", "flame", "smoke", "mist", "clouds", "light leak", "plasma", "flow", "vortex", "tunnel", "procedural", "turbulent noise"),

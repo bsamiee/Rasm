@@ -61,7 +61,7 @@ type Point = Annotated[Expr, bpy.types.NodeSocketVector]
 # --- [FIGURES]
 
 
-class Primitive(DescribedEnum):
+class FigurePrimitive(DescribedEnum):
     """Form of a figure."""
 
     BOX = auto(), "Rectangle with rounded corners"
@@ -76,7 +76,7 @@ class Primitive(DescribedEnum):
     RING = auto(), "Band along the inside of an ellipse"
 
 
-class Growth(Enum):
+class BarGrowth(Enum):
     """Side a bar fills from."""
 
     START = auto()
@@ -164,14 +164,14 @@ class Bar(Box, frozen=True, kw_only=True):
     """Rounded box filled to a share."""
 
     completion: Annotated[Input[Unit], msgspec.Meta(description="Share of the bar that is filled")] = 0.5
-    growth: Annotated[Input[Growth], msgspec.Meta(description="Side the bar fills from")] = Growth.START
+    growth: Annotated[Input[BarGrowth], msgspec.Meta(description="Side the bar fills from")] = BarGrowth.START
 
     @override
     def field(self, point: Expr) -> Bounded:
         """Signed distance to the outline of the filled part."""
         filled, half = math("MULTIPLY", self.width, self.completion), math("MULTIPLY", self.width, 0.5)
-        clip = menu_switch(self.growth, {Growth.START: point["X"] - filled + half, Growth.CENTER: abs(point["X"]) - filled * 0.5, Growth.EDGES: half - filled * 0.5 - abs(point["X"])})
-        shown = switch(clip.at(MenuItem.of(Growth.EDGES).name), filled, filled * 0.5)
+        clip = menu_switch(self.growth, {BarGrowth.START: point["X"] - filled + half, BarGrowth.CENTER: abs(point["X"]) - filled * 0.5, BarGrowth.EDGES: half - filled * 0.5 - abs(point["X"])})
+        shown = switch(clip.at(MenuItem.of(BarGrowth.EDGES).name), filled, filled * 0.5)
         return Bounded(distance=math("MAXIMUM", box(point, self.width, self.height, self.roundness).distance, clip), width=math("MINIMUM", shown, self.height))
 
 
@@ -215,7 +215,7 @@ class Ring(Ellipse, frozen=True, kw_only=True):
 class Figure(msgspec.Struct, frozen=True, kw_only=True):
     """One form placed and turned in the frame."""
 
-    primitive: Annotated[Input[Primitive], msgspec.Meta(description="Form of the figure")] = Primitive.ELLIPSE
+    primitive: Annotated[Input[FigurePrimitive], msgspec.Meta(description="Form of the figure")] = FigurePrimitive.ELLIPSE
     position: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Middle in frame fractions")] = (0.5, 0.5)
     rotation: Annotated[Input[float], msgspec.Meta(description="Counterclockwise turn", extra={"unit": "rad"})] = 0.0
     fit_short_side: Annotated[Input[bool], msgspec.Meta(description="Measure lengths over the shorter frame side")] = False
@@ -235,13 +235,13 @@ class Figure(msgspec.Struct, frozen=True, kw_only=True):
         scale = switch(self.fit_short_side, 1.0, shorter(frame.extent))
         point = turned(frame, self.position, self.rotation) / scale
         forms = (self.box, self.ellipse, self.triangle, self.cross, self.heart, self.line, self.bar, self.grid, self.polygon, self.ring)
-        return Bounded.of(menu_switch(self.primitive, {kind: form.field(point).packed for kind, form in zip(Primitive, forms, strict=True)}) * scale)
+        return Bounded.of(menu_switch(self.primitive, {kind: form.field(point).packed for kind, form in zip(FigurePrimitive, forms, strict=True)}) * scale)
 
 
 # --- [GRADIENTS]
 
 
-class Geometry(DescribedEnum):
+class GradientGeometry(DescribedEnum):
     """Way a gradient runs."""
 
     LINEAR = auto(), "Across the frame in one direction"
@@ -327,7 +327,7 @@ class Waves(Oscillation, frozen=True, kw_only=True):
 class GradientPaint(msgspec.Struct, frozen=True, kw_only=True):
     """Colors along a gradient."""
 
-    geometry: Annotated[Input[Geometry], msgspec.Meta(description="Way the gradient runs")] = Geometry.LINEAR
+    geometry: Annotated[Input[GradientGeometry], msgspec.Meta(description="Way the gradient runs")] = GradientGeometry.LINEAR
     extension: Annotated[Input[Border], msgspec.Meta(description="What lies past the last color")] = Border.CLAMP
     ramp: Annotated[ColorRamp, msgspec.Meta(description="Colors from first to last")] = ColorRamp()
     linear: LinearCourse = LinearCourse(origin=(0.0, 0.5))
@@ -340,7 +340,7 @@ class GradientPaint(msgspec.Struct, frozen=True, kw_only=True):
     def painted(self, frame: FrameSpace) -> tuple[Expr, Expr]:
         """Color of each pixel, and how much of it shows."""
         courses = (self.linear, self.radial, self.angular, self.diamond, self.rectangular)
-        parameter = menu_switch(self.geometry, {kind: course.parameter(frame) for kind, course in zip(Geometry, courses, strict=True)})
+        parameter = menu_switch(self.geometry, {kind: course.parameter(frame) for kind, course in zip(GradientGeometry, courses, strict=True)})
         place, inside = folded(self.extension, self.waves.along(parameter))
         color = self.ramp.node(place)
         return color, color.at("Alpha", bpy.types.NodeSocketFloat) * inside
@@ -349,7 +349,7 @@ class GradientPaint(msgspec.Struct, frozen=True, kw_only=True):
 # --- [PAINT]
 
 
-class Paint(DescribedEnum):
+class FillPaint(DescribedEnum):
     """What the fill is painted with."""
 
     COLOR = auto(), "One color"
@@ -372,7 +372,7 @@ class CornerPaint(msgspec.Struct, frozen=True, kw_only=True):
         return mix(up, mix(across, self.bottom_left, self.bottom_right), mix(across, self.top_left, self.top_right))
 
 
-class CellColoring(DescribedEnum):
+class GridColoring(DescribedEnum):
     """Which cells take which color."""
 
     CHECKER = auto(), "The two colors by turns, as on a chessboard"
@@ -382,7 +382,7 @@ class CellColoring(DescribedEnum):
 class CellPaint(Grid, frozen=True, kw_only=True):
     """Two colors in a grid of cells."""
 
-    coloring: Annotated[Input[CellColoring], msgspec.Meta(description="Which cells take which color")] = CellColoring.CHECKER
+    coloring: Annotated[Input[GridColoring], msgspec.Meta(description="Which cells take which color")] = GridColoring.CHECKER
     first: Annotated[Input[Color], msgspec.Meta(description="First color")] = (0.0, 0.0, 0.0, 1.0)
     second: Annotated[Input[Color], msgspec.Meta(description="Second color")] = (1.0, 1.0, 1.0, 1.0)
     line_color: Annotated[Input[Color], msgspec.Meta(description="Color of the lines between cells")] = (1.0, 1.0, 1.0, 1.0)
@@ -392,7 +392,7 @@ class CellPaint(Grid, frozen=True, kw_only=True):
         """Color of each pixel."""
         distance, cell = lattice(frame.point, self.cell_width, self.cell_height, self.offset, self.line)
         random = hashed(self.seed, float(stream(CellPaint)), cell["X"], cell["Y"])["Red"]
-        weight = menu_switch(self.coloring, {CellColoring.CHECKER: (cell["X"] + cell["Y"]) % 2.0, CellColoring.RANDOM: random})
+        weight = menu_switch(self.coloring, {GridColoring.CHECKER: (cell["X"] + cell["Y"]) % 2.0, GridColoring.RANDOM: random})
         return mix(coverage(distance, Some(self.line), 0.0, 1.0 / frame.greater), mix(weight, self.first, self.second), self.line_color)
 
 
@@ -400,7 +400,7 @@ class Fill(msgspec.Struct, frozen=True, kw_only=True):
     """Color over the area."""
 
     use: PanelToggle = True
-    paint: Annotated[Input[Paint], msgspec.Meta(description="What the fill is painted with")] = Paint.COLOR
+    paint: Annotated[Input[FillPaint], msgspec.Meta(description="What the fill is painted with")] = FillPaint.COLOR
     color: Annotated[Input[Color], msgspec.Meta(description="Color of an even fill")] = (1.0, 1.0, 1.0, 1.0)
     gradient: GradientPaint = GradientPaint()
     corners: CornerPaint = CornerPaint()
@@ -409,8 +409,8 @@ class Fill(msgspec.Struct, frozen=True, kw_only=True):
     def painted(self, frame: FrameSpace) -> tuple[Expr, Expr]:
         """Color of each pixel, and how much of it shows."""
         graded, shown = self.gradient.painted(frame)
-        color = menu_switch(self.paint, {Paint.COLOR: self.color, Paint.GRADIENT: graded, Paint.CORNERS: self.corners.painted(frame), Paint.CELLS: self.cells.painted(frame)})
-        return color, switch(self.use, 0.0, switch(color.at(MenuItem.of(Paint.GRADIENT).name), 1.0, shown))
+        color = menu_switch(self.paint, {FillPaint.COLOR: self.color, FillPaint.GRADIENT: graded, FillPaint.CORNERS: self.corners.painted(frame), FillPaint.CELLS: self.cells.painted(frame)})
+        return color, switch(self.use, 0.0, switch(color.at(MenuItem.of(FillPaint.GRADIENT).name), 1.0, shown))
 
 
 class Ink(msgspec.Struct, frozen=True, kw_only=True):
@@ -436,7 +436,7 @@ class Edge(msgspec.Struct, frozen=True, kw_only=True):
 # --- [EFFECTS]
 
 
-class Combination(DescribedEnum):
+class FigureCombination(DescribedEnum):
     """What the second figure does to the first."""
 
     NONE = auto(), "The first figure alone"
@@ -450,7 +450,7 @@ class Shape(CompositorRecord, frozen=True, kw_only=True):
     """Draws a figure, or two figures joined, cut from each other or morphed."""
 
     figure: Figure = Figure()
-    combination: Annotated[Input[Combination], msgspec.Meta(description="What the second figure does to the first")] = Combination.NONE
+    combination: Annotated[Input[FigureCombination], msgspec.Meta(description="What the second figure does to the first")] = FigureCombination.NONE
     second: Annotated[Figure, msgspec.Meta(description="Figure combined with the first")] = Figure(position=(0.6, 0.5))
     smoothness: Annotated[Input[NonNegative], msgspec.Meta(description="Rounding of the seam where two figures meet, over greater frame side")] = 0.0
     progress: Annotated[Input[Unit], msgspec.Meta(description="Share of the way from the first figure to the second in a morph")] = 0.5
@@ -464,11 +464,11 @@ class Shape(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Paints the first figure, or what the second makes of it."""
         first, second = self.figure.field(inputs.space), self.second.field(inputs.space)
-        joined = {Combination.UNION: Join.UNION, Combination.DIFFERENCE: Join.DIFFERENCE, Combination.INTERSECTION: Join.INTERSECTION}
+        joined = {FigureCombination.UNION: Join.UNION, FigureCombination.DIFFERENCE: Join.DIFFERENCE, FigureCombination.INTERSECTION: Join.INTERSECTION}
         cases = {
-            Combination.NONE: first.packed,
+            FigureCombination.NONE: first.packed,
             **{kind: first.joined(second, self.smoothness, join).packed for kind, join in joined.items()},
-            Combination.MORPH: first.morphed(second, self.progress).packed,
+            FigureCombination.MORPH: first.morphed(second, self.progress).packed,
         }
         return drawn_area(inputs, Bounded.of(menu_switch(self.combination, cases)), fill=self.fill, outline=self.outline, glow=self.glow, edge=self.edge, invert=self.invert)
 
@@ -555,7 +555,7 @@ class Lightning(CompositorRecord, frozen=True, kw_only=True):
 class Gradient(CompositorRecord, frozen=True, kw_only=True):
     """Fills the frame with a gradient, one color, four corner colors or a grid of cells."""
 
-    fill: Fill = Fill(paint=Paint.GRADIENT)
+    fill: Fill = Fill(paint=FillPaint.GRADIENT)
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
@@ -623,21 +623,27 @@ def channel(depth: int) -> GroupFunction[[Point, Point, Point, Point, Input[floa
 
 shape: Final = CompositorEffect(
     Shape,
+    category="Creative",
     mix=Mix.RESULT,
     main=(Shape.figure, Figure.ellipse, Ellipse.width),
     synonyms=("shapes", "rectangle", "box", "circle", "ellipse", "polygon", "star", "heart", "cross", "line", "progress bar", "grid", "ring", "sdf", "morph", "boolean", "mask"),
 )
 gradient: Final = CompositorEffect(
     Gradient,
+    category="Creative",
     mix=Mix.RESULT,
     main=(Gradient.fill, Fill.gradient, GradientPaint.linear, LinearCourse.length),
     synonyms=("ramp", "graduated filter", "nd grad", "four color gradient", "checkerboard", "checker", "solid", "fill", "background", "color wash"),
 )
-lightning: Final = CompositorEffect(Lightning, mix=Mix.RESULT, main=(Lightning.thickness,), synonyms=("bolt", "electricity", "spark", "arc", "thunder", "storm"))
+lightning: Final = CompositorEffect(Lightning, category="Creative", mix=Mix.RESULT, main=(Lightning.thickness,), synonyms=("bolt", "electricity", "spark", "arc", "thunder", "storm"))
 letterbox: Final = CompositorEffect(
-    Letterbox, mix=Mix.RESULT, main=(Letterbox.aspect,), synonyms=("bars", "crop", "aspect ratio", "widescreen", "cinemascope", "scope", "pillarbox", "matte box", "window", "frame", "border")
+    Letterbox,
+    category="Creative",
+    mix=Mix.RESULT,
+    main=(Letterbox.aspect,),
+    synonyms=("bars", "crop", "aspect ratio", "widescreen", "cinemascope", "scope", "pillarbox", "matte box", "window", "frame", "border"),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Gradient", "Letterbox", "Lightning", "Shape", "gradient", "letterbox", "lightning", "shape"]
+__all__ = ["BarGrowth", "CellColoring", "Combination", "FigureCombination", "FigurePrimitive", "FillPaint", "Geometry", "Gradient", "GradientGeometry", "GridColoring", "Growth", "Letterbox", "Lightning", "Paint", "Primitive", "Shape", "gradient", "letterbox", "lightning", "shape"]

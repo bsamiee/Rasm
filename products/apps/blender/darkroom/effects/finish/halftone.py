@@ -26,14 +26,14 @@ from rasm.records.fields import Unit
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Inks(DescribedEnum):
+class HalftoneInks(DescribedEnum):
     """How many inks print."""
 
     MONO = auto(), "One ink for the lightness of the picture"
     PROCESS = auto(), "Cyan, magenta, yellow and black"
 
 
-class Plate(DescribedEnum):
+class HalftonePlate(DescribedEnum):
     """What is shown of the four process plates."""
 
     PROOF = auto(), "All inks printed on the paper"
@@ -64,7 +64,7 @@ class ProcessInk(msgspec.Struct, frozen=True, kw_only=True):
 class Process(msgspec.Struct, frozen=True, kw_only=True):
     """Separation into the four process inks."""
 
-    plate: Input[Plate] = Plate.PROOF
+    plate: Input[HalftonePlate] = HalftonePlate.PROOF
     black_generation: Annotated[Input[Unit], msgspec.Meta(description="Share of gray printed in black in place of the three colors")] = 1.0
     total_ink: Annotated[Input[float], msgspec.Meta(ge=0.0, le=4.0, description="Most ink laid on one spot, 1 being one solid ink", extra={"usual": (2.4, 4.0)})] = 4.0
     cyan: ProcessInk = ProcessInk(color=(0.0, 1.0, 1.0, 1.0), angle=radians(-30.0), phase=(0.772, 0.208))
@@ -80,7 +80,7 @@ class Halftone(CompositorRecord, frozen=True, kw_only=True):
     print_width: Annotated[Input[float], msgspec.Meta(ge=1.0, description="Greater side of the print in millimeters", extra={"usual": (50.0, 1000.0)})] = 100.0
     angle: Annotated[Input[float], msgspec.Meta(description="Turn of the screen", extra={"unit": "rad"})] = pi / 4.0
     dot: Input[Dot] = Dot.ROUND
-    inks: Input[Inks] = Inks.MONO
+    inks: Input[HalftoneInks] = HalftoneInks.MONO
     paper: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Paper display color")] = (1.0, 1.0, 1.0, 1.0)
     ink_lift: Annotated[Input[Unit], msgspec.Meta(description="Share of the paper's color that shows through solid ink")] = 0.0
     irregularity: Annotated[Input[Unit], msgspec.Meta(description="Random shift of each dot from its place")] = 0.0
@@ -123,8 +123,8 @@ class Halftone(CompositorRecord, frozen=True, kw_only=True):
         coverage = tuple(printed(registered(channel, ink), instance, ink.dot_gain, phase=ink.phase, scale=ink.scale, turn=ink.angle) for instance, (channel, ink) in enumerate(inks))
         overprint = reduce(lambda stock, layer: mix(layer[0], stock, layer[1].color, blend="MULTIPLY"), zip(coverage, (ink for _, ink in inks), strict=True), self.paper)
         proof = set_alpha(mix(self.ink_lift, overprint, self.paper), 1.0 - prod(1.0 - plate for plate in coverage))
-        shown = menu_switch(process.plate, dict(zip(Plate, (proof, *(set_alpha(1.0 - plate, plate) for plate in coverage)), strict=True)))
-        return Ok(menu_switch(self.inks, {Inks.MONO: single, Inks.PROCESS: shown}))
+        shown = menu_switch(process.plate, dict(zip(HalftonePlate, (proof, *(set_alpha(1.0 - plate, plate) for plate in coverage)), strict=True)))
+        return Ok(menu_switch(self.inks, {HalftoneInks.MONO: single, HalftoneInks.PROCESS: shown}))
 
     requested = staticmethod(precise)
 
@@ -132,9 +132,13 @@ class Halftone(CompositorRecord, frozen=True, kw_only=True):
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 halftone: Final = CompositorEffect(
-    Halftone, mix=Mix.STRAIGHT, scale=EffectScale.FINE, synonyms=("dots", "screen", "newsprint", "newspaper", "comic", "ben-day", "cmyk", "print", "riso", "offset", "lpi", "misregistration")
+    Halftone,
+    category="Creative",
+    mix=Mix.STRAIGHT,
+    scale=EffectScale.FINE,
+    synonyms=("dots", "screen", "newsprint", "newspaper", "comic", "ben-day", "cmyk", "print", "riso", "offset", "lpi", "misregistration"),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Halftone", "halftone"]
+__all__ = ["Halftone", "HalftoneInks", "HalftonePlate", "Inks", "Plate", "halftone"]
