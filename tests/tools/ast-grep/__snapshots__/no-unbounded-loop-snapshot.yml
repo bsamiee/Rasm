@@ -29,6 +29,36 @@ snapshots:
       style: secondary
       start: 0
       end: 203
+  "#pragma once\n#ifdef __METAL_VERSION__\n#endif\nstatic inline int total(int count) { int held = 0; while (count > 0) { held += count--; } return held; }":
+    labels:
+    - source: while (count > 0) { held += count--; }
+      style: primary
+      start: 96
+      end: 134
+    - source: __METAL_VERSION__
+      style: secondary
+      start: 20
+      end: 37
+    - source: |-
+        #ifdef __METAL_VERSION__
+        #endif
+      style: secondary
+      start: 13
+      end: 44
+    - source: |-
+        #pragma once
+        #ifdef __METAL_VERSION__
+        #endif
+        static inline int total(int count) { int held = 0; while (count > 0) { held += count--; } return held; }
+      style: secondary
+      start: 0
+      end: 149
+  "#pragma once\n#ifdef __METAL_VERSION__\ntemplate <typename Step> static inline auto each(uint count, const Step step) -> void { while (count > 0U) { step(--count); } }\n#endif":
+    labels:
+    - source: while (count > 0U) { step(--count); }
+      style: primary
+      start: 126
+      end: 163
   "static inline float total(const uint count) { float held = 0.0F; for (uint index = 0U; index < count; ++index) { held += 1.0F; } return held; }":
     labels:
     - source: for (uint index = 0U; index < count; ++index) { held += 1.0F; }

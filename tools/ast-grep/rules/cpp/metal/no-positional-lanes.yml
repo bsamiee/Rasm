@@ -1,6 +1,6 @@
 language: cpp
 severity: error
-files: ['**/*.{metal,h}']
+files: ['**/*.{h,hpp,metal}']
 rule:
     kind: parameter_declaration
     regex: '\bconstant\b[^;]*\b(?:packed_)?(?:float|half)[234]\b|\b(?:packed_)?(?:float|half)[234]\s+constant\b'

@@ -1,6 +1,6 @@
 language: cpp
 severity: error
-files: ['**/*.{metal,h}']
+files: ['**/*.{h,hpp,metal}']
 rule:
     pattern: $FUNCTION
     kind: 'identifier, qualified_identifier'

@@ -3,6 +3,7 @@ language: cpp
 severity: error
 files: ['**/*.{cc,cpp,cppm,cxx,hh,hpp,hxx,ixx,mm}']
 rule:
+    not: { matches: cpp-shader-code }
     any:
         - kind: if_statement
           regex: '^if\s+constexpr\b'

@@ -1,3 +1,12 @@
 id: cpp-c-function
 language: cpp
-rule: { inside: { stopBy: end, kind: linkage_specification, has: { field: value, regex: '^"C"$' }, inside: { kind: preproc_ifdef, has: { field: name, regex: '^__cplusplus$' } } } }
+rule:
+    any:
+        - inside: { stopBy: end, kind: linkage_specification, has: { field: value, regex: '^"C"$' }, inside: { kind: preproc_ifdef, has: { field: name, regex: '^__cplusplus$' } } }
+        - all:
+              - inside:
+                    stopBy: end
+                    kind: function_definition
+                    has: { kind: storage_class_specifier, regex: '^static$' }
+                    not: { any: [{ inside: { kind: template_declaration } }, { has: { field: declarator, has: { stopBy: end, kind: trailing_return_type } } }] }
+              - inside: { stopBy: end, kind: translation_unit, has: { stopBy: end, kind: preproc_ifdef, has: { field: name, regex: '^__METAL_VERSION__$' } } }
