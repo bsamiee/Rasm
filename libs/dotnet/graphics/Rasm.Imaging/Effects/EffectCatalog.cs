@@ -158,8 +158,10 @@ public sealed class EffectCatalog {
         Registered("color-vision", EffectStage.SceneLight, EffectFamily.Grading, ["color blind", "protanopia", "deuteranopia", "tritanopia", "daltonize"], static (ColorVision state) => state.Severity),
         Registered<GuidedFilter>("guided-filter", EffectStage.SceneLight, EffectFamily.Detail, ["edge preserving", "smooth"]),
         Registered("dehaze", EffectStage.SceneLight, EffectFamily.Atmosphere, ["haze", "mist", "atmosphere"], static (Dehaze state) => state.Strength),
-        Registered("depth-relight", EffectStage.SceneLight, EffectFamily.Grading,
-            ["relight", "fill light", "rim light", "depth", "normal"], static (DepthRelight state) => state.Light.Intensity),
+        Registered<DepthRelight>("depth-relight", EffectStage.SceneLight, EffectFamily.Grading, ["relight", "fill light", "rim light", "bounced light", "depth", "normal"]) with {
+            Main = Effect.Setting(Property.Of(static (RelightLamp lamp) => lamp.Intensity).Under<DepthRelight>(
+                static relight => relight.Lamps.Head, static (relight, lamp) => relight with { Lamps = lamp.Cons(relight.Lamps.Tail).Strict() })),
+        },
         Registered("camera-motion-blur", EffectStage.SceneLight, EffectFamily.Optics,
             ["shutter", "motion blur", "walkthrough", "camera movement"], static (CameraMotionBlur state) => state.Shutter.Seconds),
         Registered("ambient-occlusion", EffectStage.SceneLight, EffectFamily.Patterns,

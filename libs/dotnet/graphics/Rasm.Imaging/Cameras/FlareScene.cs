@@ -12,38 +12,26 @@ namespace Rasm.Imaging.Cameras;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A lamp by where it stands: at a place of the picture in shares of its width and height, or as a light of the scene")]
-public closed record FlareSource {
-    public sealed record Point(Vector2 At) : FlareSource;
-
-    public sealed record Sun : FlareSource;
-
-    public sealed record Light(Guid Id) : FlareSource;
-
-    public static FlareSource Default { get; } = new Point(new Vector2(0.3f, 0.4f)) { Foremost = true };
+[Description("A lamp a lens looks at")]
+public sealed record FlareSource(LampPlace Place) {
+    public static FlareSource Default { get; } = new(new LampPlace.Seen(new Vector2(0.3f, 0.4f))) { Foremost = true };
 
     [Description("Its disc and the light of it")] public Lamp Lamp { get; init; } = Lamp.Default;
     [Description("In front of the scene, so that nothing hides it")] public bool Foremost { get; init; }
 
-    public EffectNeeds Needs
-        => this switch {
-            Point => new() { OptionalGuides = Occluders },
-            Sun => new() { Guides = Occluders },
-            Light { Id: var id } => new() { Guides = Occluders, Lights = [id] },
-        };
+    public EffectNeeds Needs => Place.Needs + (Place is LampPlace.Seen ? new EffectNeeds { OptionalGuides = Occluders } : new EffectNeeds { Guides = Occluders });
 
     private Seq<PlaneRole> Occluders => Foremost ? [] : [PlaneRole.Depth];
 
     internal Fin<Option<PlacedLamp>> Located(EffectContext context)
-        => this switch {
-            Point { At: var at } => Some(new PlacedLamp(Lamp, context.Extent.Point(at), Foremost)),
-            Sun => context.Lights.ToFin(Fault.Of(ImagingReason.Missing, this)).Bind(lights => lights.Sun.Traverse(target => Placed(target, context)).As()),
-            Light { Id: var id } => context.Light(id).Bind(target => Placed(target, context)).Map(static lamp => Some(lamp)),
-        };
+        => Place is LampPlace.Seen { Share: var share }
+            ? Some(new PlacedLamp(Lamp, context.Extent.Point(share), Foremost))
+            : Place.In(context).Bind(standing => standing.Traverse(place => Placed(place, context)).As());
 
-    private Fin<PlacedLamp> Placed(Vector4 target, EffectContext context)
+    private Fin<PlacedLamp> Placed(LampPlace place, EffectContext context)
         => from camera in context.View
            from depth in Occluders.Traverse(role => context.Required(role)).As()
+           from target in place.From(camera).ToFin(Fault.Of(ImagingReason.Range, place))
            select new PlacedLamp(Lamp, target, Foremost);
 }
 

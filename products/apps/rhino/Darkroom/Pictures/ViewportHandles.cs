@@ -47,9 +47,9 @@ internal static class ViewportHandles {
             => Spatial(effect)
                 + Frame.Camera.Sheet.Each(State<T, T>(effect.Id).Derived
                     + (effect is Effect<FlareScene> { State.Lamps: var lamps } ? lamps : []).Map((_, at) => Focus(effect.Id,
-                        held => held is Effect<FlareScene> { State.Lamps: var placed } ? placed.At(at).Bind(static lamp => lamp is FlareSource.Point point ? Some(point) : None) : None,
-                        Fin<Effect> (held, point) => held is Effect<FlareScene> flare
-                            ? flare with { State = flare.State with { Lamps = flare.State.Lamps.Map((lamp, index) => index == at ? point : lamp).Strict() } }
+                        held => held is Effect<FlareScene> { State.Lamps: var placed } ? placed.At(at).Bind(static lamp => lamp.Place is LampPlace.Seen seen ? Some(seen) : None) : None,
+                        Fin<Effect> (held, seen) => held is Effect<FlareScene> flare
+                            ? flare with { State = flare.State with { Lamps = flare.State.Lamps.Map((lamp, index) => index == at ? lamp with { Place = seen } : lamp).Strict() } }
                             : Fault.Of(FinishingReason.Missing, held.Id)).Derived.Filter(static bound => bound is Bound<Vector2> { Value.IsSome: true })).Flatten())
                 + Monoid.combine(effect.Where.Layers.Map((layer, at) => Placed(effect.Id, layer.Source, at)));
 

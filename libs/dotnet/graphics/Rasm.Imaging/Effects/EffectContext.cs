@@ -4,6 +4,7 @@ using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
@@ -122,8 +123,14 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     internal Fin<Camera> View => Camera.ToFin(Fault.Of(ImagingReason.Missing, nameof(Camera)));
 
     internal Fin<ViewSurface> Surface
-        => (View, Required(PlaneRole.Depth)).Apply((camera, depth) =>
-            new ViewSurface(camera, new Picture.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity))) { Normals = Guide(PlaneRole.Normal) }).As();
+        => (View, Required(PlaneRole.Depth)).Apply((camera, depth) => new ViewSurface(camera, depth) {
+            Normals = Guide(PlaneRole.Normal), Albedo = Guide(PlaneRole.Albedo), Working = Working, Canvas = Canvas, PrintWidth = PrintWidth, Stream = Stream,
+            Before = PreviousCamera.Map(previous => (previous, NodaTime.Duration.FromSeconds(1d / Shot.Map(static shot => shot.Rate).IfNone(24d)))),
+            Frame = PreviousCamera.Map(_ => uint.CreateTruncating(Number)).IfNone(0u),
+        }).As();
+
+    [Description("Those surfaces with the samples a clock draws, which a hold keeps for as long as it lasts")]
+    internal Fin<ViewSurface> Sampled(EffectClock clock) => Surface.Map(surface => clock.Hold.IsSome ? surface with { Frame = clock.At(this).Period } : surface);
 
     public Fin<PixelFrame> Image(string path) => Images.Find(path).ToFin(Fault.Of(ImagingReason.Missing, path));
 
@@ -143,6 +150,13 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     [Description("Frame of the shot at a time, as the effect that asks finds it, with what is known of that frame")]
     public Fin<(Picture Input, EffectContext Context)> At(NodaTime.Duration time) => Ahead(Numbered(time), None).Map(static held => (held.Input, held.Context));
+
+    [Description("The frames before and after this one, each with the vectors that lead to it from a picture of this one. Fewer where the shot begins or ends, none for a still")]
+    internal Seq<(Picture Frame, Picture Motion)> Beside(Picture picture)
+        => Seq(-1, 1).Choose(step => Ahead(Number + step, None).ToOption()).Map(held => (Frame: held.Input, Motion: Field(new Reprojection.Flow(picture, held.Input, FlowSettings.Default)))).Strict();
+
+    [Description("Direction toward the sun of the scene")]
+    internal Option<Vector3> Sun => Lights.Bind(static lights => lights.Sun.Map(static sun => sun.AsVector3()));
 
     public Fin<Vector4> Light(Guid light) => Lights.Bind(held => held.Lights.Find(light)).ToFin(Fault.Of(ImagingReason.Missing, light));
 
