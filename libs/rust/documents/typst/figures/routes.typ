@@ -61,13 +61,26 @@
   let visible(rects, a, b, dim) = open(profile(rects, dim, a.at(1 - dim)), a.at(dim), b.at(dim))
   let replace((x, y), dim, value) = if dim == 0 { (value, y) } else { (x, value) }
   let terminals(id, choice, fraction) = {
-    let box = span(boxes.at(id), 0pt)
-    ports(choice, boxes.at(id), default: fraction).map(((side, offset)) => {
+    let node = boxes.at(id)
+    let box = span(node, 0pt)
+    let shape = node.at("contour", default: auto)
+    ports(choice, node, default: fraction).map(((side, offset)) => {
       let heading = sides.position(value => value == side)
       let dim = axis(heading)
       let edge = box.at(dim).at(calc.rem(heading, 2))
       let cross = box.at(1 - dim).first() + offset
-      let border = replace((cross, cross), dim, edge)
+      let (depth, half) = if dim == 0 { (node.width / 2, node.height / 2) } else { (node.height / 2, node.width / 2) }
+      let across = calc.abs(offset - half)
+      let inset = if half == 0pt { 0pt } else if shape == "diamond" {
+        depth * (across / half)
+      } else if shape in (circle, ellipse) {
+        depth * (1 - calc.sqrt(calc.max(0, 1 - calc.pow(across / half, 2))))
+      } else if shape == "stadium" or type(shape) == length {
+        let radius = calc.min(half, depth, if shape == "stadium" { half } else { shape.to-absolute() })
+        let delta = calc.max(0pt, across - half + radius)
+        radius - calc.sqrt(calc.max(0, radius.pt() * radius.pt() - delta.pt() * delta.pt())) * 1pt
+      } else { 0pt }
+      let border = replace((cross, cross), dim, edge - sign(heading) * inset)
       (border: border, gate: replace(border, dim, edge + clearance * sign(heading)), heading: heading)
     }).filter(port => inside(port.border)).dedup()
   }

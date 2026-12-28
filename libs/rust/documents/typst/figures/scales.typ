@@ -1,5 +1,6 @@
+#let finite(value) = value != none and (type(value) != float or not (value.is-nan() or value.is-infinite()))
+
 #let scale(values, extent, domain: auto, count: 5, ticks: auto, kind: auto, base: 10, format: auto) = {
-  let finite(value) = value != none and (type(value) != float or (not value.is-nan() and not value.is-infinite()))
   let logarithmic = kind == "log"
   let custom = type(kind) == array
   let values = values.filter(finite)
@@ -132,10 +133,10 @@
     else if logarithmic { (logarithms(), auto) }
     else if exact { (native(), auto) }
     else { (linear(lower, upper).map(write), auto) }
-  let marks = if ticks == auto { marks.filter(value => value != none and low <= value and value <= high).dedup() } else { marks }
+  let marks = if ticks == auto { marks.filter(value => value != none and low <= value and value <= high).dedup().sorted() } else { marks }
   let endpoints = ticks == auto and count > 1 and delta != 0 and marks.len() < 2
   let marks = if endpoints { (low, high) } else { marks }
-  let marks = if ticks != auto { marks } else if start > end { marks.sorted().rev() } else { marks.sorted() }
+  let marks = if ticks == auto and start > end { marks.rev() } else { marks }
   let gaps = if temporal or exact { () } else {
     marks.filter(finite).windows(2).map(((a, b)) => calc.abs(float(b) - float(a))).filter(gap => gap > 0 and finite(gap))
   }

@@ -1,20 +1,60 @@
 use ecow::eco_format;
-use merman_layout_shoal::{Direction, EdgeSpec, FitWidthOptions, Graph, GroupId, GroupSpec, Insets, NodeId, NodeSpec, Options, PortSideHint, Rect, RoutingStyle, ShapeContourHint, Side, Size, WidthPolicy, layout};
+use kurbo::{Affine, ParamCurve, ParamCurveDeriv, Point, Vec2};
+use merman_layout_shoal::{Direction, EdgeSpec, FitWidthOptions, Graph, GroupId, GroupSpec, Insets, LayoutError, LayoutOutput, MarkerMetrics, NodeId, NodeSpec, Options, PortSideHint, Rect, RoutingStyle, ShapeContourHint, Side, Size, WidthPolicy, layout};
 use merman_render_core::route_paint::RouteStyle;
 use rustc_hash::FxHashMap;
 use typst::comemo::Tracked;
 use typst::diag::HintedStrResult;
-use typst::foundations::{Array, Context, Dict, Element, FromValue, IntoValue as _, NativeElement as _, Resolve as _, Str, StyleChain, Value, array, dict, func};
-use typst::layout::{Abs, Alignment, Dir, Length, Rel, Sides};
-use typst::visualize::{CircleElem, EllipseElem, RectElem, SquareElem};
+use typst::foundations::{Array, Context, Dict, Element, FromValue, IntoValue as _, NativeElement as _, Resolve as _, Smart, Str, StyleChain, Value, array, dict, func};
+use typst::layout::{Abs, Alignment, Axes, Dir, Length, Rel, Sides};
+use typst::visualize::{CircleElem, CurveClose, CurveCubic, CurveItem, CurveLine, CurveMove, EllipseElem, RectElem, SquareElem};
 
+use crate::layout::curve::curve;
+use super::network::{Route, contours};
 use self::curves::Painter;
 
 // --- [MODULES] -------------------------------------------------------------------------
 
-mod curves;
+pub(super) mod curves;
+mod routing;
 
 // --- [LAYOUT] --------------------------------------------------------------------------
+
+pub(super) fn solve<'a>(
+    graph: &Graph,
+    options: &Options,
+    positions: impl Iterator<Item = Option<typst::layout::Point>>,
+    routes: impl Iterator<Item = &'a Route>,
+) -> Result<(LayoutOutput, typst::layout::Rect), LayoutError> {
+    let mut output = layout(graph, options)?;
+    let geometry = &mut output.geometry;
+    contours::attach(graph, geometry);
+    let mut pins = geometry.nodes.iter_mut().zip(positions).filter_map(|(rect, position)| Some((rect, position?)));
+    let pinned = match pins.next() {
+        None => false,
+        Some(first) => {
+            core::iter::once(first).chain(pins).for_each(|(rect, position)| {
+                rect.x = position.x.to_pt();
+                rect.y = position.y.to_pt();
+            });
+            routing::enclose(graph, geometry);
+            true
+        }
+    };
+    let mut edits = routes.enumerate().filter(|(_, route)| pinned || route.constrained() || route.labels.iter().any(Option::is_some)).peekable();
+    match edits.peek() {
+        None => {}
+        Some(_) => {
+            routing::place(graph, options, geometry, pinned, edits)?;
+            output.stats.routed_crossings = routing::crossings(&geometry.edges);
+            output.stats.truncated_border_ports = geometry.truncated_routes.len().strict_cast();
+        }
+    }
+    let bounds = routing::extent(graph, geometry);
+    geometry.bounds = Size { width: bounds.width(), height: bounds.height() };
+    let point = |p: Point| typst::layout::Point::new(Abs::pt(p.x), Abs::pt(p.y));
+    Ok((output, typst::layout::Rect::new(point(bounds.origin()), point((bounds.x1, bounds.y1).into()))))
+}
 
 #[func(contextual)]
 pub(crate) fn shoal(
@@ -25,10 +65,11 @@ pub(crate) fn shoal(
     #[named] #[default] width: Option<Length>,
     #[named] #[default] spacing: Dict,
     #[named] #[default] groups: Dict,
+    #[named] #[default] positions: Dict,
     #[named] #[default(Value::Auto)] routing: Value,
 ) -> HintedStrResult<Dict> {
     let styles = context.styles()?;
-    let graph = graph(&sizes, &groups, &edges, direction, styles)?;
+    let (graph, routes) = graph(&sizes, &groups, &edges, direction, styles)?;
     let route = match routing {
         Value::Auto => None,
         Value::Str(name) if RouteStyle::is_known_interpolate(&name) => Some(RouteStyle::from_interpolate(&name, 0.0)),
@@ -41,7 +82,7 @@ pub(crate) fn shoal(
     options.width_policy = width.map_or(WidthPolicy::Natural, |width| {
         WidthPolicy::FitWidth(FitWidthOptions::new(width.resolve(styles).to_pt()).with_rank_folding(true))
     });
-    for (key, value) in spacing {
+    spacing.into_iter().try_for_each(|(key, value)| -> HintedStrResult<()> {
         let gap = value.cast::<Length>()?.resolve(styles).to_pt();
         match key.as_str() {
             "rank" => options.spacing.rank = gap,
@@ -53,22 +94,55 @@ pub(crate) fn shoal(
             "loop" => options.spacing.loop_gap = gap,
             _ => return Err(eco_format!("unknown graph spacing `{key}`").into()),
         }
-    }
-    let solved = layout(&graph, &options).map_err(|error| eco_format!("{error}"))?;
+        Ok(())
+    })?;
+    let pins = sizes.iter().map(|(key, _)| {
+        Ok(optional::<Axes<Length>>(&positions, key)?.map(|point| point.resolve(styles).to_point()))
+    }).collect::<HintedStrResult<Vec<_>>>()?;
+    let (solved, bounds) = solve(&graph, &options, pins.into_iter(), routes.iter()).map_err(|error| eco_format!("{error}"))?;
     let geometry = solved.geometry;
-    let mut painter = route.map(|style| Painter::new(style, &geometry, &graph)).transpose()?;
-    let boxes = sizes.into_iter().zip(geometry.nodes).map(|((name, _), rect)| (name, frame(rect).into_value())).collect::<Dict>();
-    let containers = groups.into_iter().zip(geometry.groups).map(|((name, _), group)| {
+    let mut painter = route.map(|style| {
+        Painter::new(&geometry, &graph, graph.edges.iter().map(routing::markers)).map(|painter| (style, painter))
+    }).transpose().map_err(|error| eco_format!("{error}"))?;
+    let boxes = sizes.into_iter().zip(&geometry.nodes).map(|((name, _), &rect)| (name, frame(rect).into_value())).collect::<Dict>();
+    let containers = groups.into_iter().zip(&geometry.groups).map(|((name, _), group)| {
         let mut bounds = frame(group.rect);
         bounds.insert("title-position".into(), group.title_center.map(|p| point(p.x, p.y)).into_value());
         (name, bounds.into_value())
     }).collect::<Dict>();
-    let routes = geometry.edges.into_iter().zip(&graph.edges).enumerate().map(|(index, (edge, spec))| {
-        let path = painter.as_mut().map(|painter| painter.paint(index, spec, &edge)).transpose()?;
+    let routes = geometry.edges.iter().enumerate().map(|(index, edge)| {
+        let path = painter.as_mut().map(|(style, painter)| -> HintedStrResult<_> {
+            let (bounds, path) = painter.path(index, *style, routing::markers(&graph.edges[index]))
+                .map_err(|error| eco_format!("edge {index}: {error}"))?;
+            let origin = Point::new(bounds.min_x, bounds.min_y);
+            let local = |point: typst::layout::Point| Axes::new(point.x, point.y).map(|length| Rel::from(Length::from(length)));
+            let tangent = path.segments().filter_map(|segment| {
+                let vector = match segment {
+                    kurbo::PathSeg::Line(line) => line.p1 - line.p0,
+                    kurbo::PathSeg::Quad(quad) => quad.deriv().eval(1.0).to_vec2(),
+                    kurbo::PathSeg::Cubic(cubic) => cubic.deriv().eval(1.0).to_vec2(),
+                };
+                (vector != Vec2::ZERO).then(|| vector.normalize())
+            }).last().map(|unit| array![unit.x, unit.y]);
+            let local_path = Affine::translate(-origin.to_vec2()) * path;
+            let commands = curve(local_path.elements().iter().copied()).0.into_iter().map(|item| match item {
+                CurveItem::Move(p) => CurveMove::new(local(p)).pack(),
+                CurveItem::Line(p) => CurveLine::new(local(p)).pack(),
+                CurveItem::Cubic(a, b, c) => CurveCubic::new(Some(Smart::Custom(local(a))), Some(local(b)), local(c)).pack(),
+                CurveItem::Close => CurveClose::new().pack(),
+            }.into_value()).collect::<Array>();
+            Ok(dict! {
+                "x" => Abs::pt(origin.x), "y" => Abs::pt(origin.y),
+                "width" => Abs::pt(bounds.max_x - origin.x), "height" => Abs::pt(bounds.max_y - origin.y),
+                "commands" => commands, "tangent" => tangent,
+            })
+        }).transpose()?;
         Ok(dict! {
-            "points" => edge.points.into_iter().map(|p| point(p.x, p.y)).collect::<Array>(),
+            "points" => edge.points.iter().map(|p| point(p.x, p.y)).collect::<Array>(),
             "path" => path,
+            "start-label-position" => edge.start_label_center.map(|p| point(p.x, p.y)),
             "label-position" => edge.label_center.map(|p| point(p.x, p.y)),
+            "end-label-position" => edge.end_label_center.map(|p| point(p.x, p.y)),
             "reversed" => edge.reversed_for_ranking,
         }.into_value())
     }).collect::<HintedStrResult<Array>>()?;
@@ -76,6 +150,8 @@ pub(crate) fn shoal(
         "nodes" => boxes,
         "groups" => containers,
         "edges" => routes,
+        "x" => bounds.min.x,
+        "y" => bounds.min.y,
         "width" => Abs::pt(geometry.bounds.width),
         "height" => Abs::pt(geometry.bounds.height),
         "components" => solved.stats.components,
@@ -85,7 +161,7 @@ pub(crate) fn shoal(
 
 // --- [GRAPH] ---------------------------------------------------------------------------
 
-fn graph(sizes: &Dict, groups: &Dict, edges: &[Dict], direction: Dir, styles: StyleChain<'_>) -> HintedStrResult<Graph> {
+fn graph(sizes: &Dict, groups: &Dict, edges: &[Dict], direction: Dir, styles: StyleChain<'_>) -> HintedStrResult<(Graph, Vec<Route>)> {
     let flow = |direction| match direction {
         Dir::LTR => Direction::Right,
         Dir::RTL => Direction::Left,
@@ -123,20 +199,42 @@ fn graph(sizes: &Dict, groups: &Dict, edges: &[Dict], direction: Dir, styles: St
     let endpoint = |record: &Dict, key, port_key| {
         let name = record.get(key)?.clone().cast::<Str>()?;
         let &(id, size) = ids.get(&name).ok_or_else(|| eco_format!("unknown {key} node `{name}`"))?;
-        let side = port(record.get(port_key).unwrap_or(&Value::Auto), size, styles)?;
-        HintedStrResult::Ok((id.into(), side))
+        let value = record.get(port_key).unwrap_or(&Value::Auto);
+        let choices = match value {
+            Value::Array(array) if !matches!(array.as_slice(), [_, Value::Length(_) | Value::Relative(_) | Value::Ratio(_) | Value::Decimal(_) | Value::Int(_) | Value::Float(_)]) => array.as_slice(),
+            _ => core::slice::from_ref(value),
+        };
+        let (first, rest) = choices.split_first().ok_or("expected at least one port")?;
+        let side = |value| port(value, size, styles);
+        HintedStrResult::Ok((id.into(), side(first)?, rest.iter().map(side).collect::<HintedStrResult<_>>()?))
     };
-    graph.edges = edges.iter().map(|record| {
-        let (source, from) = endpoint(record, "from", "from-port")?;
-        let (target, to) = endpoint(record, "to", "to-port")?;
+    let position = |value: Axes<Length>| value.resolve(styles).to_point();
+    let (specs, routes) = edges.iter().map(|record| {
+        let (source, from, starts) = endpoint(record, "from", "from-port")?;
+        let (target, to, ends) = endpoint(record, "to", "to-port")?;
         let mut edge = EdgeSpec::new(source, target);
         edge.source_port = from;
         edge.target_port = to;
         edge.min_rank_span = optional(record, "min-span")?.unwrap_or(edge.min_rank_span);
-        edge.label = optional::<Dict>(record, "label-size")?.map(|size| dimensions(&size, styles)).transpose()?;
-        Ok(edge)
-    }).collect::<HintedStrResult<_>>()?;
-    Ok(graph)
+        let size = |key| optional::<Dict>(record, key)?.map(|value| dimensions(&value, styles)).transpose();
+        [edge.start_label, edge.label, edge.end_label] = ["start-label-size", "label-size", "end-label-size"].try_map(size)?;
+        [edge.start_marker, edge.end_marker] = ["start-marker", "end-marker"].try_map(|key| {
+            size(key).map(|size| size.map_or_else(MarkerMetrics::default, |size| MarkerMetrics { length: size.width, width: size.height }))
+        })?;
+        edge.shaft_width = optional::<Length>(record, "shaft-width")?.unwrap_or_default().resolve(styles).to_pt();
+        let labels = ["start-label-position", "label-position", "end-label-position"].try_map(|key| {
+            HintedStrResult::Ok(optional::<Smart<Option<Axes<Length>>>>(record, key)?.and_then(Smart::custom).flatten().map(position))
+        })?;
+        let via = optional::<Vec<Axes<Length>>>(record, "via")?.into_iter().flatten().map(position).collect();
+        let bounds = optional::<Smart<Dict>>(record, "bounds")?.and_then(Smart::custom).map(|value| {
+            let origin = position(Axes::new(value.get("x")?.clone().cast()?, value.get("y")?.clone().cast()?));
+            let size = dimensions(&value, styles)?;
+            HintedStrResult::Ok(typst::layout::Rect::from_pos_size(origin, Axes::new(Abs::pt(size.width), Abs::pt(size.height))))
+        }).transpose()?;
+        Ok((edge, Route { alternatives: [starts, ends], via, bounds, labels }))
+    }).collect::<HintedStrResult<(_, Vec<_>)>>()?;
+    graph.edges = specs;
+    Ok((graph, routes))
 }
 
 // --- [MEASUREMENTS] --------------------------------------------------------------------
@@ -193,6 +291,7 @@ fn port(value: &Value, size: Size, styles: StyleChain<'_>) -> HintedStrResult<Po
     };
     let Some(position) = position else { return Ok(PortSideHint::Side(side)) };
     let distance = match position {
+        Value::Decimal(value) => f64::try_from(*value).map_err(|error| eco_format!("{error}"))? * span,
         Value::Float(_) | Value::Int(_) => position.clone().cast::<f64>()? * span,
         value => value.clone().cast::<Rel<Length>>()?.resolve(styles).relative_to(Abs::pt(span)).to_pt(),
     };
