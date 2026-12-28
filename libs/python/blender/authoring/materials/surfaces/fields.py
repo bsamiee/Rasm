@@ -474,11 +474,52 @@ def _restated(maps: MaterialMaps, white_luminance: float, /) -> dict[str, Plane]
     }
 
 
+def interior(
+    maps: MaterialMaps, coordinates: Input, /, *, meters_per_unit: float = 1.0, extension: Literal["REPEAT", "EXTEND", "CLIP", "MIRROR"] = "EXTEND"
+) -> tuple[MaterialMaps, Expr | None]:
+    """Separates the medium of a solid from its interfaces, leaving a thin wall its surface tint.
+
+    `coordinates` locate a point inside the body on its maps without a surface UV. Pass `None` on
+    another face or a detail layer around the same medium. The whole shell takes one material.
+
+    Returns:
+        Maps for the surface and the volume shader, absent where the medium neither absorbs nor scatters.
+    """
+    color, depth = maps["transmission_color"], maps["transmission_depth"]
+    if not depth.any() or not color[..., 3].any():
+        return maps, None
+    bulk = (depth > 0.0) & (maps["geometry_thin_walled"] < 0.5)
+    tint = beside(numpy.where(bulk, 1.0, color[..., :3]), color[..., 3:])
+    clear = {"transmission_color": tint, "transmission_depth": numpy.zeros((1, 1, 1), numpy.float32), "scattering": numpy.zeros((1, 1, 3), numpy.float32)}
+    face = msgspec.structs.replace(maps, values={**maps.values, **clear}, limits={key: held for key, held in maps.limits.items() if key not in clear})
+    if coordinates is None or not bulk.any():
+        return face, None
+    tiny = numpy.finfo(numpy.float32).tiny
+    loss = -numpy.log(numpy.clip(color[..., :3], tiny, 1.0)) * (numpy.where(bulk, meters_per_unit, 0.0).astype(numpy.float32) / numpy.maximum(depth, tiny))
+    if not loss.any():
+        return face, None
+
+    def sample(name: str, plane: Plane, /) -> Input:
+        least, most = extremes(plane)
+        if numpy.array_equal(least, most):
+            return float(least[0]) if least.size == 1 else tuple(least.tolist())
+        image = image_texture(ImagePlane(name, (plane,)), coordinates, members={"extension": extension})
+        return image["Red"] if least.size == 1 else image
+
+    scatter = loss * maps["scattering"]
+    rates = {
+        "Absorption Coefficients": sample("Absorption", loss - scatter),
+        "Scatter Coefficients": sample("Scattering", scatter),
+        "Anisotropy": sample("Anisotropy", maps["transmission_scatter_anisotropy"]),
+    }
+    return face, Expr.of(bpy.types.ShaderNodeVolumeCoefficients, inputs=rates, socket_type=bpy.types.NodeSocketShader)
+
+
 def _clouded(maps: MaterialMaps, terms: Mapping[str, Plane], /) -> dict[str, Plane]:
     """Takes the light that a clear body turns around inside from the share that passes through, where it differs over the surface.
 
-    Cycles and EEVEE read no UV map inside a body, so its whole inside has the color and the cloud of one texel.
-    What is the same everywhere is left to them.
+    A UV map locates no point inside a body. Without separate coordinates for the `interior`, only uniform
+    coefficients carry through the whole volume.
 
     Returns:
         The share of clear body that lets light straight through, nothing where it stays as stated.
@@ -684,4 +725,4 @@ def _joined(shader: Expr, factors: tuple[Input[float], ...], fields: tuple[Surfa
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SurfaceFields"]
+__all__ = ["SurfaceFields", "interior"]
