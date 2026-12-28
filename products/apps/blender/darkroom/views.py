@@ -145,11 +145,14 @@ def latest(addon: Addon, scene: bpy.types.Scene, /) -> Option[StoredRender]:
 
 
 def picture(addon: Addon, render: StoredRender, /) -> FinishedPicture:
-    """Returns a stored render to deliver under the view and frame it was made with."""
+    """Returns a stored render to deliver under the view, version and frame it was made with."""
     origin, sample = render.origin, render.sample
     return FinishedPicture(
         opened=lambda: HISTORY[addon].completed(render, PyOpenColorIO.GetCurrentConfig()),
-        fields=Fields(texts={TextKey.SCENE: origin.scene_name, TextKey.CAMERA: origin.camera_name}, numbers={} if sample is None else {NumberKey.FRAME: sample.frame}),
+        fields=Fields(
+            texts={TextKey.SCENE: origin.scene_name, TextKey.CAMERA: origin.camera_name},
+            numbers={**({} if origin.version is None else {NumberKey.VERSION: origin.version}), **({} if sample is None else {NumberKey.FRAME: sample.frame})},
+        ),
     )
 
 
