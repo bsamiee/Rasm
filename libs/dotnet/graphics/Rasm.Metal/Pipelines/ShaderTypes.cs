@@ -261,8 +261,6 @@ public static partial class ShaderTypes {
 
     internal static partial Tone_curve_segmented_parameters Parameters(this ToneCurveShape.Segmented source, Tone_curve_parameters tone_curve);
 
-    internal static partial Bright_pass_parameters Parameters(this PositionalOperation.BrightPass source);
-
     internal static partial Color_match Parameters(this Matching.Apply source);
 
     internal static partial Haze Parameters(this HazeRemoval source, Vector3 air);
@@ -270,8 +268,6 @@ public static partial class ShaderTypes {
     internal static partial Tone_equalization Parameters(this ToneEqualization source, float darkest, float range);
 
     internal static partial Adaptive_sharpen_parameters Parameters(this ImageFilter.AdaptiveSharpen source, Light_weights light);
-
-    internal static partial Ghost_copies Parameters(this ImageFilter.Ghosts source);
 
     internal static partial Defect_search Parameters(this ImageFilter.DefectRepair source, Light_weights light);
 

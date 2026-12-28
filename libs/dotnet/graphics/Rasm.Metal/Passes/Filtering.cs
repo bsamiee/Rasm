@@ -89,7 +89,8 @@ internal static class Filtering {
                     new KernelRecord(ShaderFunction.ImagingResidualRestored) with { Constants = [(InternalMetalTypes.residual_constant_denoised, denoised.Flag)] },
                     target.Destination, [target.Source, reference, estimate])
                 select restored),
-            ImageFilter.Ghosts ghosts => Pass(target => target.Scope.Image(ghosts.Wide).Bind(wide => target.Scope.Dispatch(KernelRecord.Of(ghosts.Parameters()), target.Destination, [target.Source, wide]))),
+            ImageFilter.Ghosts ghosts => Pass(target => Flares.Imaged(target, ghosts)),
+            ImageFilter.BrightPass bright => Pass(target => Lenses.Selected(target, bright)),
             ImageFilter.Defocused lens => Pass(target => Lenses.Defocused(target, lens)),
             ImageFilter.Glazed glazed => Pass(target => Panes.Glazed(target, glazed)),
             ImageFilter.Glare glare => Pass(target => Lenses.Glared(target, glare)),

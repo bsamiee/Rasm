@@ -153,18 +153,17 @@ public sealed record Ghosts(
                 ImagingReason.Range, (Threshold, Knee, Modulation, Spread, First, Last, ColorShift))
             from masks in From.Masks(input, context)
             let bright = Glare.Bright(input, Threshold, Knee, masks)
-            let radius = (float)Softness.Pixels(context.Canvas)
-            let lens = new ImageFilter.Defocused(LensPupil.Round with { Iris = Aperture }, 0d) { Border = WrapMode.Black }
-            let narrow = bright.Through(lens, new VaryingNumber(radius))
-            let wide = Copies is 1 || Spread is 1f ? narrow : bright.Through(lens, new VaryingNumber(radius * Spread))
-            select Some<EffectResult>(new EffectResult.Layer(new Picture.Filtered(narrow, new ImageFilter.Ghosts(wide, Copies, First, Last, Modulation, ColorShift))) { AddsLight = true });
+            let narrow = float.Min(Spread, 1f)
+            let opened = bright.Through(new ImageFilter.Defocused(LensPupil.Round with { Iris = Aperture }, 0d) { Border = WrapMode.Black }, new VaryingNumber(narrow * (float)Softness.Pixels(context.Canvas)))
+            select Some<EffectResult>(new EffectResult.Layer(new Picture.Filtered(opened, new ImageFilter.Ghosts(
+                Copies, new Vector2(First, Last), (float)Softness / 2f * new Vector2(1f - narrow, Spread - narrow), Modulation, ColorShift))) { AddsLight = true });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Glare {
     internal static Picture Bright(Picture input, float threshold, float knee, Seq<Mask> from) {
-        Picture light = new Picture.Positional(input, new PositionalOperation.BrightPass(threshold, knee));
+        Picture light = new Picture.Filtered(input, new ImageFilter.BrightPass(threshold, knee));
         return from.IsEmpty ? light : BlendingMode.Normal.Composite(light, light.Opaque, 1f, from, AlphaComposition.DestIn);
     }
 
