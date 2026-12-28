@@ -57,10 +57,15 @@ file sealed class LayeredProperty<T>(Func<T> read, Action<T> write) {
 
 [Description("Work of which the newest alone counts, such as moving a view. Each run cancels the one before it and starts once that has ended")]
 public sealed class LatestWork {
-    private sealed class Turn {
+    private sealed class Turn : IDisposable {
         internal CancellationTokenSource Cancellation { get; } = new();
 
         internal TaskCompletionSource Ended { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Dispose() {
+            Cancellation.Dispose();
+            _ = Ended.TrySetResult();
+        }
     }
 
     private (Option<Turn> Active, Task Ended) _running = (None, Task.CompletedTask);
@@ -80,8 +85,7 @@ public sealed class LatestWork {
                 select value).Bracket(),
             held => IO.lift(() => {
                 _running.Active = _running.Active.Filter(turn => !ReferenceEquals(turn, held.Turn));
-                held.Turn.Cancellation.Dispose();
-                _ = held.Turn.Ended.TrySetResult();
+                held.Turn.Dispose();
             }).OnMainThread);
 
     [Description("Cancels the work and answers once it has ended")]
@@ -95,7 +99,7 @@ public sealed class LatestWork {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Scopes {
-    private static readonly ConditionalWeakTable<object, ConcurrentDictionary<PropertyInfo, object>> s_layered = [];
+    private static readonly ConditionalWeakTable<object, ConcurrentDictionary<PropertyInfo, Lazy<object>>> s_layered = [];
 
     // --- [RELEASES]
 
@@ -111,8 +115,8 @@ public static class Scopes {
     public static IO<Unit> Changed<TOwner, T>(TOwner owner, Expression<Func<TOwner, T>> property, Func<T, T> change, Action<TOwner, T>? write = null) where TOwner : class
         => (from member in IO.lift(Fin<PropertyInfo> () => property.Body is MemberExpression { Member: PropertyInfo { CanRead: true, CanWrite: true } held }
                 ? held : Fault.Of(RhinoReason.Unsupported, property))
-            let layered = (LayeredProperty<T>)s_layered.GetOrCreateValue(owner).GetOrAdd(member, static (held, host) => new LayeredProperty<T>(
-                () => (T)held.GetValue(host.Owner)!, value => (host.Write ?? ((target, next) => held.SetValue(target, next)))(host.Owner, value)), (Owner: owner, Write: write))
+            let layered = (LayeredProperty<T>)s_layered.GetOrCreateValue(owner).GetOrAdd(member, static (held, host) => new Lazy<object>(() => new LayeredProperty<T>(
+                () => (T)held.GetValue(host.Owner)!, value => (host.Write ?? ((target, next) => held.SetValue(target, next)))(host.Owner, value))), (Owner: owner, Write: write)).Value
             let layer = new LinkedListNode<Func<T, T>>(change)
             from released in Released(IO.lift(() => layered.Remove(layer)).OnMainThread)
             from changed in IO.lift(() => layered.Add(layer))
