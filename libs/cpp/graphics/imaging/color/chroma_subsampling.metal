@@ -1,7 +1,7 @@
+#include "chroma_subsampling.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/textures.h"
-#include "planes.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
