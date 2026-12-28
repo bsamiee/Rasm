@@ -46,6 +46,12 @@ public closed record DistanceField {
 
     public sealed record Inverted(DistanceField Field) : DistanceField;
 
+    [Description("The outline of a field, as a line of this width along its edge")]
+    public sealed record Outlined(DistanceField Field, float Width) : DistanceField;
+
+    [Description("Copies of a field at every place two steps lead to. Each point reads the copy whose middle lies nearest, and a step of zero leaves one row of them")]
+    public sealed record Repeated(DistanceField Field, Vector2 Along, Vector2 Up, Vector2 Middle = default) : DistanceField;
+
     [Description("Two fields by one operation, whose amount is the width they blend over, or the progress of a morph")]
     public sealed record Joined(DistanceField First, DistanceField Second, ShapeOperation Operation, float Amount) : DistanceField;
 
