@@ -24,6 +24,7 @@ public static class MaterialSampling {
         internal Seq<material_property> Sources { get; init; } = Input.Sources;
         internal Seq<material_property> Folded { get; init; }
         internal material_property Stated { get; init; } = Input.Sources[0];
+        internal Option<string> Reason { get; init; }
         internal Func<material_texel, Vector4, Vector3> Read { get; init; } = static (_, sample) => new Vector3(sample.X);
     }
 
@@ -33,7 +34,7 @@ public static class MaterialSampling {
         },
         new(TextureType.PBR_Metallic, material_property.base_metalness, "metallic", "metalness", "metal"),
         new(TextureType.PBR_Roughness, material_property.joined_roughness, "roughness", "specularroughness", "rough") {
-            Folded = [material_property.haze, material_property.haze_roughness],
+            Folded = [material_property.haze, material_property.haze_roughness], Reason = OneHighlight,
         },
         new(TextureType.PBR_Specular, material_property.specular, "specular") {
             Sources = [material_property.specular, material_property.specular_ior], Floating = true, Kept = 0b1000u,
@@ -41,15 +42,15 @@ public static class MaterialSampling {
         },
         Tint(TextureType.PBR_SpecularTint, material_property.specular, "speculartint"),
         new(TextureType.PBR_Anisotropic, material_property.joined_direction, "anisotropy", "anisotropic", "specularroughnessanisotropy") {
-            Stated = material_property.anisotropy, Folded = [material_property.haze, material_property.haze_roughness, material_property.haze_anisotropy],
+            Stated = material_property.anisotropy, Folded = [material_property.haze, material_property.haze_roughness, material_property.haze_anisotropy], Reason = OneHighlight,
         },
         new(TextureType.PBR_Anisotropic_Rotation, material_property.joined_direction, "anisotropicrotation", "anisotropyrotation") {
-            Stated = material_property.anisotropy, Folded = [material_property.haze, material_property.haze_roughness, material_property.haze_anisotropy],
+            Stated = material_property.anisotropy, Folded = [material_property.haze, material_property.haze_roughness, material_property.haze_anisotropy], Reason = OneHighlight,
             Read = static (_, sample) => new Vector3(sample.Y / float.Tau),
         },
         Weight(TextureType.PBR_Sheen, material_property.fuzz, "sheen", "fuzzweight"),
         Tint(TextureType.PBR_SheenTint, material_property.fuzz, "sheentint"),
-        Weight(TextureType.PBR_Clearcoat, material_property.coat, "clearcoat", "coatweight"),
+        Weight(TextureType.PBR_Clearcoat, material_property.coat, "clearcoat", "coatweight") with { Reason = "Rhino's clear coat has no color" },
         new(TextureType.PBR_ClearcoatRoughness, material_property.coat_resolved_roughness, "clearcoatroughness", "coatroughness"),
         Normal(TextureType.PBR_ClearcoatBump, material_property.geometry_coat_normal, "clearcoatbump", "coatnormal", "clearcoatnormal"),
         Weight(TextureType.PBR_Subsurface, material_property.subsurface, "subsurface", "subsurfaceweight"),
@@ -65,12 +66,14 @@ public static class MaterialSampling {
         },
         new(TextureType.PBR_AmbientOcclusion, material_property.visibility, "ao", "occlusion", "ambientocclusion"),
         new(TextureType.PBR_Alpha, material_property.geometry_opacity, "alpha", "cutout", "opacity"),
-        new(TextureType.Opacity, material_property.transmission, "pbropacity") { Kept = 0b1000u, Read = static (_, sample) => new Vector3(1f - sample.W) },
+        new(TextureType.Opacity, material_property.transmission, "pbropacity") { Kept = 0b1000u, Reason = "Rhino colors what shines through by the base color", Read = static (_, sample) => new Vector3(1f - sample.W) },
         new(TextureType.PBR_OpacityIor, material_property.specular_ior, "ior", "opacityior", "refractionior") { Floating = true },
         new(TextureType.PBR_OpacityRoughness, material_property.resolved_roughness, "opacityroughness", "transmissionroughness"),
         Normal(TextureType.Bump, material_property.geometry_normal, "bump", "normal", "normalgl", "nor", "norgl", "norm", "nrm", "nrmgl", "normalopengl"),
         new(TextureType.PBR_Displacement, material_property.coat_height, "displacement", "disp", "height", "heightmap"),
     ];
+
+    private const string OneHighlight = "Rhino has one highlight, so the haze is taken into it";
 
     private static readonly FrozenDictionary<TextureType, Channel> s_byRole = s_channels.ToFrozenDictionary(static slot => slot.Role);
 
@@ -91,7 +94,7 @@ public static class MaterialSampling {
 
     private static Channel Tint(TextureType role, material_property input, string name)
         => new(role, input, name) {
-            Kept = 0u, Reduced = 0b0111u,
+            Kept = 0u, Reduced = 0b0111u, Reason = "Rhino tints it between white and the base color alone",
             Sources = material_property.color.Sources.Add(input),
             Read = static (texel, sample) => {
                 Vector3 direction = texel.surface.WeightedBase - Vector3.One;
@@ -118,6 +121,20 @@ public static class MaterialSampling {
             _ when channel.Sources.Exists(source => source == property) => (uint.MaxValue, held.Reduced),
             _ => held,
         });
+
+    public static FidelityTable Losses { get; } = new("Rhino", new FidelityRule(Fidelity.Dropped), toHashMap(material_texel.Stored.Map(static channel => (channel.Property, Rules(channel)))));
+
+    private static Seq<FidelityRule> Rules(MaterialChannel channel) {
+        uint whole = (1u << channel.Lanes) - 1u;
+        (uint kept, uint reduced) = Carried(channel.Property);
+        Option<string> reason = s_channels.Filter(slot => slot.Input == channel.Property || slot.Folded.Exists(folded => folded == channel.Property)).Choose(static slot => slot.Reason).Head;
+        return (kept & whole, reduced & whole) switch {
+            var (held, _) when held == whole => [new FidelityRule(Fidelity.Kept)],
+            (0b1000u, _) => [new FidelityRule(Fidelity.Approximated) { When = FidelityCondition.Tinted, Reason = reason }, new FidelityRule(Fidelity.Kept)],
+            (0u, 0u) => [],
+            _ => [new FidelityRule(Fidelity.Approximated) { Reason = reason }],
+        };
+    }
 
     public static Option<TextureType> Suggest(FilePath file)
         => TextureFile.Suffixes(file.To()).Choose(static term => Conversions.Present(s_names.TryGetValue(term, out TextureType role), role)).Head;
