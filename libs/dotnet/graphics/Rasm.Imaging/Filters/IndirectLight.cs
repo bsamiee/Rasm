@@ -34,7 +34,7 @@ public closed record LitRelief {
 
     private static Picture Even(Picture heights, float deviation) => deviation > 0f ? new Picture.Filtered(heights, new ImageFilter.Gaussian(deviation, WrapMode.Clamp)) : heights;
 
-    private static Picture.Transformed Turned(Picture normals, Matrix4x4 turn) => new Picture.Transformed(normals, new ColorTransform.Affine(turn * Matrix4x4.CreateScale(1f, -1f, 1f)));
+    private static Picture.Transformed Turned(Picture normals, Matrix4x4 turn) => new(normals, new ColorTransform.Affine(turn * Matrix4x4.CreateScale(1f, -1f, 1f)));
 }
 
 public sealed partial record IndirectLight : IEffect<IndirectLight> {

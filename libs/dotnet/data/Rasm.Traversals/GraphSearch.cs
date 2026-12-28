@@ -86,11 +86,11 @@ public static class GraphSearch {
             }, cancellationToken);
 
         public Seq<TVertex> Reachable(Seq<TVertex> roots, Func<TEdge, bool>? edgeFilter = null) {
-            ImmutableHashSet<TVertex> first = roots.Filter(graph.ContainsVertex).ToImmutableHashSet();
+            ImmutableHashSet<TVertex> first = [.. roots.Filter(graph.ContainsVertex)];
             ImmutableHashSet<TVertex> reached = LanguageExt.List.unfold((Pending: first, Seen: first), state => {
-                ImmutableHashSet<TVertex> next = state.Pending.SelectMany(graph.OutEdges)
+                ImmutableHashSet<TVertex> next = [.. state.Pending.SelectMany(graph.OutEdges)
                     .Where(edge => (edgeFilter is null || edgeFilter(edge)) && !state.Seen.Contains(edge.Target))
-                    .Select(static edge => edge.Target).ToImmutableHashSet();
+                    .Select(static edge => edge.Target)];
                 return next.IsEmpty ? None : Some((Pending: next, Seen: state.Seen.Union(next)));
             }).Last().Seen;
             return toSeq(graph.Vertices).Filter(reached.Contains).Strict();

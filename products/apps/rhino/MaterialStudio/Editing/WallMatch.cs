@@ -106,16 +106,16 @@ internal sealed record WallMatch(double Length, double Height, double Upright, d
         MaterialControl<material_units> units = blend.Units;
         return from kiln in blend.Kiln.ToFin(Fault.Of(RhinoReason.Missing, nameof(material_clay)))
                let textured = clays.Fold(MaterialEdit.Empty, (edit, name) => {
-                   MaterialControl<material_matrix> matrix = kiln.Clays.Row<material_clay>(name).Control(static (ref material_clay clay) => ref clay.body.matrix);
-                   return edit + matrix.Control(static (ref material_matrix held) => ref held.pitch).Set((float)Grain)
-                       + matrix.Control(static (ref material_matrix held) => ref held.speckle).Set((float)Contrast);
+                   MaterialControl<material_matrix> matrix = kiln.Clays.Row<material_clay>(name).Control(static (ref clay) => ref clay.body.matrix);
+                   return edit + matrix.Control(static (ref held) => ref held.pitch).Set((float)Grain)
+                       + matrix.Control(static (ref held) => ref held.speckle).Set((float)Contrast);
                })
-               from laid in design.Edit(textured + units.Control(static (ref material_units held) => ref held.bond).Set(Bond)
-                   + units.Control(static (ref material_units held) => ref held.size).Set(Vector64.Create((float)Length, (float)Height))
-                   + units.Control(static (ref material_units held) => ref held.joint).Set(Vector64.Create((float)Upright, (float)Bed))
+               from laid in design.Edit(textured + units.Control(static (ref held) => ref held.bond).Set(Bond)
+                   + units.Control(static (ref held) => ref held.size).Set(Vector64.Create((float)Length, (float)Height))
+                   + units.Control(static (ref held) => ref held.joint).Set(Vector64.Create((float)Upright, (float)Bed))
                    + (design.Controls<material_pointing>().IsEmpty ? MaterialEdit.Add(pointing, MaterialPresets.material_pointing_lime) : MaterialEdit.Empty))
                from mortar in laid.Controls<material_pointing>().Last.ToFin(Fault.Of(RhinoReason.Missing, nameof(material_pointing)))
-               from dated in laid.Edit(mortar.Control(static (ref material_pointing held) => ref held.mortar.matrix.body.color).Set(Gamut.StandardRgb.Linear(Mortar).AsVector3())
+               from dated in laid.Edit(mortar.Control(static (ref held) => ref held.mortar.matrix.body.color).Set(Gamut.StandardRgb.Linear(Mortar).AsVector3())
                    + (laid.Step(RepairPlan.Years).IsNone ? MaterialEdit.Field(RepairPlan.Years, new field_value { most = (float)Years, unit = parameter_unit.year }) : MaterialEdit.Empty)
                    + (laid.Followers(RepairPlan.Years).IsEmpty ? MaterialEdit.Add(deposit, MaterialPresets.material_dust_city_sill, StageList.Weathered)
                        + laid.Control(deposit, static (ref material_dust dust) => ref dust.years).Follow(RepairPlan.Years) : MaterialEdit.Empty))
@@ -135,7 +135,7 @@ internal sealed record WallMatch(double Length, double Height, double Upright, d
             Distance(static held => held.Length), Distance(static held => held.Height), Distance(static held => held.Upright) with { Name = "Upright joint" },
             Distance(static held => held.Bed) with { Name = "Bed joint" },
             Row.Of(Property.Of(static (WallMatch held) => held.Bond) with {
-                Domain = _ => new Domain<MaterialPreset>.Offered(blend.Units.Control(static (ref material_units units) => ref units.bond).Presets),
+                Domain = _ => new Domain<MaterialPreset>.Offered(blend.Units.Control(static (ref units) => ref units.bond).Presets),
             }) with { Face = static (_, bond) => new Item<MaterialPreset>(bond.Title), Help = "Estimated from the lengths and offsets of successive courses. Choose another bond if the crop hides a repeat." },
             Row.Of(static (WallMatch held) => held.Mortar),
             Distance(static held => held.Grain) with { Name = "Grain spacing" },

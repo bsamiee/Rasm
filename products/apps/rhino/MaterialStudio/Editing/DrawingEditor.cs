@@ -8,12 +8,10 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Materials;
-using Rasm.RhinoCommon.Panels;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Render.Materials;
@@ -60,12 +58,10 @@ internal static class DrawingEditor {
     private static Option<UnitsNet.Length> Drawn(StudioState state)
         => from follower in Follower(state)
            from finish in state.Finish
-           from across in Across(follower.Path.Rows(static (ref field_stroke path) => ref path.waypoints).In<field_waypoint>(finish.Design).Map(static place => place.Row).Strict())
+           from across in Across(follower.Path.Rows(static (ref path) => ref path.waypoints).In<field_waypoint>(finish.Design).Map(static place => place.Row).Strict())
            select across;
 
     // --- [SOURCES]
-
-
 
     private static IO<VectorDrawing> Opened(FilePath file)
         => SvgFile.Read(file.To()).OffMainThread | @catch(static error => error.HasReason(ImagingReason.Unsupported), static error =>

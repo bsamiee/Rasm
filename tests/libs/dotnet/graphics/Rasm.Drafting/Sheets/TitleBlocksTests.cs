@@ -70,7 +70,7 @@ public sealed class TitleBlocksTests {
     [Fact]
     public void AnUndeclaredFieldCannotDisappearSilentlyFromAnIssue()
         => Assert.Equal(Some(TitleField.Checker.Name), Expect.FailedReason(TitleBlock.Validated([TitleField.DateOfIssue], RevisionScheme.Iso7200,
-            HashMap<TitleField, string>((TitleField.DateOfIssue, "2000-02-29"), (TitleField.Checker, "JS"))), DraftingReason.Undeclared).SubjectAs<string>());
+            HashMap((TitleField.DateOfIssue, "2000-02-29"), (TitleField.Checker, "JS"))), DraftingReason.Undeclared).SubjectAs<string>());
 
     [Fact]
     public void BlankOptionalEntriesAreOmittedWhenAnIssueIsDated() {

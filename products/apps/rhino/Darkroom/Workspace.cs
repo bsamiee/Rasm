@@ -29,7 +29,6 @@ using Rasm.RhinoCommon.Render;
 using Rasm.Skia;
 using Rasm.Skia.Sessions;
 using Rasm.Storage.Files;
-using Rasm.Storage.Records;
 using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 using Rhino;
@@ -118,7 +117,7 @@ internal sealed record Workspace(
     public EffectChain Stack { get => Worked.Stack; init => Worked = Worked with { Stack = value }; }
     public Option<Guid> ActiveLook => Worked.ActiveLook;
     public Option<Effect> LastOpen => View.Open.Rev().Choose(Stack.Find).Head;
-    public Option<Looks.Look.Stack> BaseLook => Looks.LookOf(Worked);
+    public Option<Look.Stack> BaseLook => Looks.LookOf(Worked);
     public bool LookChanged => BaseLook.Exists(look => !look.Matches(Stack));
     internal Option<Guid> WornLook => BaseLook.Filter(_ => !LookChanged).Map(static look => look.Id);
 

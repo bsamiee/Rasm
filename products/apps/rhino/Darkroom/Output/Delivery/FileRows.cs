@@ -8,11 +8,9 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
-using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
-using Rasm.RhinoCommon.Panels;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Collections;
@@ -76,7 +74,7 @@ internal static class FileRows {
     public static Seq<Group<Workspace>> Groups => [new(OpenFile, Export, Marked)];
 
     private static Heading Heading(Workspace workspace, string waiting)
-        => new Heading(Wording.Write(LocalText.Culture, "Files.Title")) {
+        => new(Wording.Write(LocalText.Culture, "Files.Title")) {
             Summary = workspace.Delivery.Plan.Filter(static plan => !plan.Files.IsEmpty).Map(plan => Wording.Write(LocalText.Culture, "Files.Summary",
                 ("count", plan.Files.Count), ("size", SizeText(plan.Size)))).IfNone(waiting),
             Actions = workspace.Delivery.Plan.Map<View>(plan => PanelLayout.Note(Wording.Write(LocalText.Culture, "Files.Free", ("size", Bytes(plan.FreeBytes))))).ToSeq(),
@@ -140,7 +138,7 @@ internal static class FileRows {
             (_, 0) => Wording.Write(LocalText.Culture, "Files.Deliver"),
             _ => Wording.Write(LocalText.Culture, "Results.Deliver", ("count", selected)),
         };
-        View button = delivery.Active.Map<View>(active => PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.Writing",
+        View button = delivery.Active.Map(active => PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.Writing",
             ("current", int.Min(active.Total, active.Done + 1)), ("total", active.Total)), Wording.Reason(LocalText.Culture, "Refusal.Files.Writing")))
             .IfNone(() => (empty, plan.IsNone, missing, delivery.Failure.IsSome) switch {
                 (true, _, _, _) or (_, _, true, false) => PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.Choose"), FinishingPanel.Page(workspace, PanelInterface.Views,
@@ -172,7 +170,7 @@ internal static class FileRows {
                 OutputTarget.Flat or OutputTarget.Exr => target.BitDepth.Levels.IsNone ? "Files.Color.Linear" : "Files.Color.Display",
             })) { Role = TypeRole.Note }),
             .. PanelLayout.Settings(target, target.Settings, Item.KeyOf(target.Recipe), Wording.Catalog.Scoped("Files.Setting"), format,
-                Conversions.Present<Func<string, Func<OutputTarget, Fin<OutputTarget>>, IO<Unit>>>(!busy, Update)),
+                Conversions.Present(!busy, Update)),
         ]) {
             Key = new Key.Named(target.Recipe.ToString("N")),
             Gap = Gap.Row,

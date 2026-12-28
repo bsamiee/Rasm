@@ -1,5 +1,5 @@
-using System.Collections.Immutable;
 using System.Drawing;
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using BitMiracle.LibTiff.Classic;
@@ -128,7 +128,7 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
             State(tiff, (TiffTag.SAMPLESPERPIXEL, [samples.Length]));
             if (extras.Length > 0)
                 Assert.True(tiff.SetField(TiffTag.EXTRASAMPLES, extras.Length, extras.Select(static kind => (short)kind).ToArray()));
-            Assert.True(tiff.WriteScanline(Bytes<float>(samples), 0));
+            Assert.True(tiff.WriteScanline(Bytes(samples), 0));
         }
 
         Vector4[] straight = new Vector4[1];
@@ -142,7 +142,7 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
         using (Tiff tiff = Tiff.Open(path, "w")) {
             State(tiff, (TiffTag.IMAGEWIDTH, [18]), (TiffTag.IMAGELENGTH, [17]), (TiffTag.TILEWIDTH, [16]), (TiffTag.TILELENGTH, [16]));
             Assert.All(from top in Enumerable.Sequence(0, 16, 16) from left in Enumerable.Sequence(0, 16, 16) select (Left: left, Top: top),
-                tile => Assert.True(tiff.WriteTile(Bytes<float>([.. Enumerable.Range(0, 256).SelectMany(at => new[] { tile.Left + at % 16, tile.Top + at / 16, 0.5f })]),
+                tile => Assert.True(tiff.WriteTile(Bytes([.. Enumerable.Range(0, 256).SelectMany(at => new[] { tile.Left + at % 16, tile.Top + at / 16, 0.5f })]),
                     tile.Left, tile.Top, 0, 0) > 0));
         }
 
@@ -157,7 +157,7 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
         using (Tiff tiff = Tiff.Open(path, "w")) {
             foreach (int page in Enumerable.Range(0, 3)) {
                 State(tiff, (TiffTag.IMAGEWIDTH, [page + 1]), (TiffTag.BITSPERSAMPLE, [8]), (TiffTag.SAMPLEFORMAT, [SampleFormat.UINT]), (TiffTag.SAMPLESPERPIXEL, [1]),
-                    (TiffTag.PHOTOMETRIC, [Photometric.MINISBLACK]), (TiffTag.SOFTWARE, [FormattableString.Invariant($"Scanner {page}")]));
+                    (TiffTag.PHOTOMETRIC, [Photometric.MINISBLACK]), (TiffTag.SOFTWARE, [string.Create(CultureInfo.InvariantCulture, $"Scanner {page}")]));
                 Assert.True(tiff.WriteScanline([.. Enumerable.Repeat((byte)(51 * page), page + 1)], 0));
                 Assert.True(tiff.WriteDirectory());
             }

@@ -8,7 +8,6 @@ using Rasm.Editing.Properties;
 using Rasm.Materials;
 using Rasm.Materials.Layouts;
 using Rasm.RhinoCommon;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Tables;

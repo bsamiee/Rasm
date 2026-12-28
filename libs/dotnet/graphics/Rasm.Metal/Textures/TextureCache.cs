@@ -19,25 +19,22 @@ internal sealed record CachedTexture(TextureLease Texture, Seq<TextureKey> Ances
 
 internal sealed class TextureCache(TexturePool pool, Lock gate) {
     private sealed class Entry(TextureKey key, CachedTexture made, long use, long bytes) {
-        private int _holds;
-        private long _use = use;
-        private long _bytes = bytes;
         internal TextureKey Key => key;
         internal CachedTexture Made => made;
-        internal int Holds => _holds;
-        internal long Bytes => _bytes;
-        internal long Use => _use;
+        internal int Holds { get; private set; }
+        internal long Bytes { get; private set; } = bytes;
+        internal long Use { get; private set; } = use;
 
-        internal Unit Touched(long turn) => ignore(_use = turn);
+        internal Unit Touched(long turn) => ignore(Use = turn);
 
         internal ResourceHold<IMTLTexture> Borrowed(TextureCache cache) {
-            _holds++;
+            Holds++;
             return new(made.Texture.Texture, (_, _) => cache.Returned(this));
         }
 
         internal Unit Returned(TexturePool pool, bool current)
-            => (--_holds, current) switch {
-                (0, true) => ignore(_bytes = pool.Idled(made.Texture.Texture)),
+            => (--Holds, current) switch {
+                (0, true) => ignore(Bytes = pool.Idled(made.Texture.Texture)),
                 (0, false) => fun(made.Texture.Dispose)(),
                 _ => unit,
             };

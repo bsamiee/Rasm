@@ -1,4 +1,3 @@
-using System.Globalization;
 using MaterialStudio.Delivery;
 using MaterialStudio.Editing;
 using MaterialStudio.Surfaces;
@@ -12,7 +11,6 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Materials;
 using Rasm.RhinoCommon;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Settings;
@@ -344,7 +342,7 @@ internal static class MaterialGallery {
             Followed = Some<Func<StudioState, MaterialTile, SearchFact, IO<Unit>>>(static (state, tile, fact) => Taken(state, tile, fact.Place)),
             Hovered = Some<Func<StudioState, Option<MaterialTile>, IO<Unit>>>(static (state, tile) => IO.lift(tile.Traverse(held => Offered(state, held)).As())
                 .Bind(subject => state.Bring(bench => bench with { Hovered = subject }))),
-            Activated = Some<Func<StudioState, MaterialTile, IO<Unit>>>(Activated),
+            Activated = Some(Activated),
             Carried = Some<Func<StudioState, Seq<MaterialTile>, Func<EditPhase, IO<bool>>>>(static (state, tiles) => tiles.Head.Map(tile => Carried(state, tile)).IfNone(static () => static _ => IO.pure(value: false))),
             Viewed = Some<Func<StudioState, HashSet<Key>, IO<Unit>>>((state, _) => Cataloged(state, worded)),
             Renamed = Some<Func<StudioState, MaterialTile, Edit<string>, IO<Unit>>>(static (state, tile, edit) => when(edit.Phase == EditPhase.Commit,

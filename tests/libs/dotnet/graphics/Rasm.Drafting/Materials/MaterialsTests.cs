@@ -2,7 +2,6 @@ using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Materials;
 using Rasm.Drafting.Sheets;
-using UnitsNet;
 using Xunit;
 
 namespace Rasm.Drafting.Tests.Materials;
@@ -40,7 +39,7 @@ public sealed class MaterialsTests {
 
     [Fact]
     public void AnExistingTreeIsAThinCrownRoundItsTrunkAndAProposedOneAThickCrownRoundAThinCross() {
-        DrawingMarks Tree(PlantStatus status) => PlantSymbol.Iso11091.Marks(UnitsNet.Length.FromMeters(6), status, Style(50), UnitsNet.Length.FromMeters(0.4m)).ThrowIfFail();
+        static DrawingMarks Tree(PlantStatus status) => PlantSymbol.Iso11091.Marks(UnitsNet.Length.FromMeters(6), status, Style(50), UnitsNet.Length.FromMeters(0.4m)).ThrowIfFail();
         (DrawingMarks existing, DrawingMarks proposed) = (Tree(PlantStatus.Existing), Tree(PlantStatus.Proposed));
 
         Assert.Equal([(LineWidth.Width025, UnitsNet.Length.FromMillimeters(60)), (LineWidth.Width050, UnitsNet.Length.FromMillimeters(4))],

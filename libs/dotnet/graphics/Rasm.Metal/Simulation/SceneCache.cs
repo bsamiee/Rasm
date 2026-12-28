@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
-using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;

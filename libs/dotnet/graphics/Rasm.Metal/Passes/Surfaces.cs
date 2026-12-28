@@ -248,7 +248,7 @@ internal static class Surfaces {
         => new() {
             family = (mark.Family with { Angle = mark.Family.Angle + turn }).Parameters(), ink = ink,
             facing = (viewport_facing)mark.Facing, sheet = mark.Plane.Map(plane => (uint)System.Array.IndexOf(sheets, plane, 1)).IfNone(0u),
-            material = mark.Material.IfNone((uint)InternalMetalTypes.viewport_every_surface), cut = mark.Cut.IfNone((uint)InternalMetalTypes.viewport_every_surface),
+            material = mark.Material.IfNone(InternalMetalTypes.viewport_every_surface), cut = mark.Cut.IfNone(InternalMetalTypes.viewport_every_surface),
         };
 
     private static viewport_sheet Sheet(ScenePlane plane) {

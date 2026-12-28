@@ -7,7 +7,6 @@ using Rasm.Imaging;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
 using Rasm.Metal;
 using Rasm.RhinoCommon;

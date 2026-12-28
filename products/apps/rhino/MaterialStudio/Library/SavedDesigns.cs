@@ -6,7 +6,6 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Events;

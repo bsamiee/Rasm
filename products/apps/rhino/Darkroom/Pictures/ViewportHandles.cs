@@ -33,7 +33,6 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.RhinoCommon.Widgets.Styling;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rhino;
@@ -91,7 +90,7 @@ internal static class ViewportHandles {
             Vector3 along = Vector3.Transform(Vector3.UnitY, held.Turn);
             Rhino.Geometry.Plane floor = new(Placed(held.Floor), new Vector3d(across.X, across.Y, across.Z), new Vector3d(along.X, along.Y, along.Z));
             Widget middle = Handles.Point(volume.Of(Property.Of(static (Volume box) => box.Floor)
-                .Mapped<Point3d>(Placed, at => new Vector3((float)(at.X / unit), (float)(at.Y / unit), (float)(at.Z / unit)))));
+                .Mapped(Placed, at => new Vector3((float)(at.X / unit), (float)(at.Y / unit), (float)(at.Z / unit)))));
             return held.SizeY == UnitsNet.Length.Zero ? middle
                 : Box(floor, (held.SizeX, held.SizeZ, held.SizeY), unit, middle, volume.Of(static box => box.SizeX), volume.Of(static box => box.SizeZ), volume.Of(static box => box.SizeY));
 
@@ -257,7 +256,7 @@ internal static class ViewportHandles {
                        new WidgetPart(new Primitive.Path(sheet.PointAt((float)edge, 0d), sheet.PointAt((float)edge, 1d))) { Role = WidgetRole.Guide, Style = style })
                    + cell.Footprints.Map(area => new WidgetPart(sheet.Cropped(area).Outline()) {
                        Role = WidgetRole.Guide,
-                       Style = style with { Fill = Some<WidgetPaint>(WidgetPaint.Of(0d, 0d, 1d, 0.14d)) },
+                       Style = style with { Fill = Some(WidgetPaint.Of(0d, 0d, 1d, 0.14d)) },
                    }))).IfNone(Widget.Empty)
                 + PickSurface(workspace, frame, new Key.Named(nameof(PictureTool.Stops)), Wording.Write(LocalText.Culture, "Levels.Waveform"),
                     static (held, at) => held with {

@@ -357,7 +357,7 @@ internal sealed class PictureGraph {
     // --- [LOWERING]
 
     private static Work.FusedChain Chained(Picture input, Seq<ColorStep> steps, PixelContent shown, Option<(PixelExtent Extent, Point Origin)> window = default)
-        => new Work.FusedChain(input, steps, input.Content.Form(), shown.Form(), window);
+        => new(input, steps, input.Content.Form(), shown.Form(), window);
 
     private Fin<UInt128> Lowering(GraphItem item)
         => item switch {

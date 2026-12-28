@@ -1,4 +1,3 @@
-using System.Drawing;
 using System.Globalization;
 using System.Text.Json;
 using Darkroom.Grading;
@@ -20,7 +19,6 @@ using Rasm.RhinoCommon.Imaging;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.Storage.Files;
-using Rasm.Traversals;
 using Rhino;
 using Rhino.PlugIns;
 using Rhino.Render;
@@ -288,7 +286,7 @@ internal closed record OutputTarget {
            from resolution in stated.Match(Some: IO.pure, None: () => Resolution(doc))
            from created in IO.lift(static () => DarkroomPlugIn.Clock.GetLocalNow())
            let fields = toMap(Seq((nameof(PlugIn.Version), plugIn.Version), (nameof(PlugIn.Id), product.ToString("D", CultureInfo.InvariantCulture)),
-               (nameof(Rhino.Render.RenderSettings.ImageUnitSystem), resolution.Unit.ToString()))
+               (nameof(RenderSettings.ImageUnitSystem), resolution.Unit.ToString()))
                + camera.Map(static view => (nameof(CameraView), JsonSerializer.Serialize(view, RhinoJson.Options))).ToSeq())
            select new FileMetadata(plugIn.Name, created, resolution.PerInch, fields);
 

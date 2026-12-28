@@ -145,7 +145,7 @@ public static class AppKitPasteboard {
         using NSData? data = board.GetDataForType(type);
         using NSBitmapImageRep? bitmap = data is null || string.Equals(type, PngType, StringComparison.Ordinal) ? null : new(data);
         using NSData? encoded = bitmap?.RepresentationUsingTypeProperties(NSBitmapImageFileType.Png);
-        return Optional(encoded ?? data).Map(static held => SKData.CreateCopy(held.Bytes, (ulong)held.Length));
+        return Optional(encoded ?? data).Map(static held => SKData.CreateCopy(held.Bytes, held.Length));
     }
 
     // --- [WRITING]

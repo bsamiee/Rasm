@@ -45,7 +45,7 @@ internal sealed class AllocationProfiler(EventPipeProfile profile) : IDiagnoser 
 
     public void DisplayResults(ILogger logger) => _pipe.DisplayResults(logger);
 
-    public IAsyncEnumerable<BenchmarkDotNet.Validators.ValidationError> ValidateAsync(ValidationParameters validationParameters) => _pipe.ValidateAsync(validationParameters);
+    public IAsyncEnumerable<ValidationError> ValidateAsync(ValidationParameters validationParameters) => _pipe.ValidateAsync(validationParameters);
 }
 
 file sealed class AllocationReader {

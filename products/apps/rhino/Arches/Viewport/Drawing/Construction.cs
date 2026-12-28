@@ -5,7 +5,6 @@ using Arches.Viewport.Controls;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.Editing;
-using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Geometry.Curves;

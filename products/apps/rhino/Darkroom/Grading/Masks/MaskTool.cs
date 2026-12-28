@@ -17,7 +17,6 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.RhinoCommon.Widgets.Styling;
 
 namespace Darkroom.Grading.Masks;
 

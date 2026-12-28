@@ -334,7 +334,7 @@ public static class Domain {
             StateShape.Sequence { Element: var element } => element.Read(new Within<T>(value, domain.Measure)),
             StateShape.Record or StateShape.Cases => Refusals(value),
             StateShape.Value or StateShape.Choice or StateShape.Mapping => (domain is Domain<T>.Measured or Domain<T>.Text ? domain.Nearest(value).Refusal
-                : Domain<T>.Number(value).Filter(double.IsNaN).Map<Error>(number => Fault.Of(EditingReason.Range, number))).ToSeq(),
+                : Domain<T>.Number(value).Filter(double.IsNaN).Map<Error>(static number => Fault.Of(EditingReason.Range, number))).ToSeq(),
         };
 }
 

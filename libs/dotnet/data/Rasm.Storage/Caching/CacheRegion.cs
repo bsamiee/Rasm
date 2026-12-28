@@ -82,7 +82,7 @@ internal sealed class CacheRegion<TKey, TValue> : CacheRegion where TKey : notnu
     }
 
     internal IO<Option<(TValue Value, bool Stale)>> Lookup(TKey key, IO<Instant> now)
-        => now.Map<Option<(TValue Value, bool Stale)>>(at => {
+        => now.Map(at => {
             lock (_gate) {
                 ObjectDisposedException.ThrowIf(_closing is not null, this);
                 return Found(key, at) is { } held ? Some((Value: held.Item, Stale: false)) : None;

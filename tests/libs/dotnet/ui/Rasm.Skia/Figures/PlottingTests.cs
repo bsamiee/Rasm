@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using CsCheck;
 using NodaTime;
@@ -93,7 +94,7 @@ public sealed class PlottingTests(RasterFixture ui) {
     public void TicksStandAtRoundLocalTimesWhereAClockSkipsOrRepeatsPartOfADay(string zone, Instant origin, float seconds, float least, float[] majors) {
         Axis.Time axis = Axis.Time.Validated(AxisRange.Validated(0f, seconds).ThrowIfFail(), origin, DateTimeZoneProviders.Tzdb[zone]).ThrowIfFail();
 
-        Assert.Equal<float>(majors, axis.Ticks(least).Filter(static tick => tick.Major).Map(static tick => tick.Value));
+        Assert.Equal(majors, axis.Ticks(least).Filter(static tick => tick.Major).Map(static tick => tick.Value));
     }
 
     [Fact]
@@ -244,7 +245,7 @@ public sealed class PlottingTests(RasterFixture ui) {
     public void ALegendLongerThanItsRoomKeepsItsRowsWholeAndScrollsToTheLast() {
         static Key Row(int index) => new Key.Ordinal((uint)index);
         SKSize room = new(200f, 120f);
-        Mount start = ui.Open(new Legend(toSeq(Range(0, 40)).Map(static index => new LegendEntry(Row(index), FormattableString.Invariant($"Reading {index}")))), room);
+        Mount start = ui.Open(new Legend(toSeq(Range(0, 40)).Map(static index => new LegendEntry(Row(index), string.Create(CultureInfo.InvariantCulture, $"Reading {index}")))), room);
         SKRect first = Framed(start, Row(0));
 
         Mount scrolled = Dispatch(start, (new InputEvent.Scroll(EditPhase.Step, new SKPoint(first.MidX, first.MidY), new Vector2(0f, -10_000f)) { Precise = true }, 10, None));

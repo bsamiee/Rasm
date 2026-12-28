@@ -4,7 +4,6 @@ using Rasm.Editing.Fields;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.Panels;
@@ -70,14 +69,14 @@ internal static class StateEditor {
 
     internal static Error Refusal(Error error)
         => error.FindFault(MaterialReason.Approved).Bind(static fault => fault.SubjectAs<MaterialRefusal>()).Bind(static refusal => refusal.Approved)
-            .Map<Error>(date => Error.New(error.Code, ApprovedOn(date), error)).IfNone(error);
+            .Map(date => Error.New(error.Code, ApprovedOn(date), error)).IfNone(error);
 
     internal static Option<DateTimeOffset> Approval(StudioState state)
         => state.Finish.Bind(static finish => finish.Design.States.Find(row => Some(row.Name) == finish.Design.State).Bind(static row => row.Approved));
 
     private static Item<T> Tile<T>(StudioState state, Option<string> name, Item<T> item) where T : notnull
         => item.Styled(picture: from finish in state.Finish
-                                from design in name.Match<Fin<MaterialDesign>>(Some: finish.Design.In, None: () => finish.Design.Whole()).ToOption()
+                                from design in name.Match(Some: finish.Design.In, None: () => finish.Design.Whole()).ToOption()
                                 from picture in MaterialTile.Picture(state, new Candidate { Appearance = Some<MaterialAppearance>(finish with { Design = design }) })
                                 select (ItemPicture)picture);
 
@@ -119,7 +118,7 @@ internal static class StateEditor {
         Row.Choose<StudioState, Option<string>>("Compare with",
             static state => state.Finish.ToSeq().Bind(static finish => Option<string>.None.Cons(finish.Design.States.Map(static held => Some(held.Name))).Filter(held => held != finish.Design.State)),
             static (state, other) => from finish in state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish)))
-                                     from design in other.Match<Fin<MaterialDesign>>(Some: finish.Design.In, None: () => finish.Design.Whole())
+                                     from design in other.Match(Some: finish.Design.In, None: () => finish.Design.Whole())
                                      from compared in Against(state, design, other.IfNone(Built))
                                      select compared) with {
             Face = static (state, held) => Tile(state, held, new Item<Option<string>>(held.IfNone(Built))),

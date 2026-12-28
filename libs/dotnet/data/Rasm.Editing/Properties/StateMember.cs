@@ -46,7 +46,7 @@ public abstract record StateMember {
     public (bool Low, bool High) Excluded { get; internal init; }
     public Option<(double Low, double High)> Usual { get; internal init; }
     public Option<double> Step { get; internal init; }
-    public Option<UnitsNet.UnitKey> Unit { get; internal init; }
+    public Option<UnitKey> Unit { get; internal init; }
     public bool Measures => Range.IsSome || Usual.IsSome || Step.IsSome || Unit.IsSome;
 
     private protected StateMember(Key key, string name, ITypeShape shape) => (Key, Name, Source) = (key, name, shape);
@@ -190,7 +190,7 @@ internal sealed record Making<T, TArgs>(Seq<Argument> Arguments, Lazy<Func<TArgs
         => Try.lift(Fin<T> () => {
             TArgs args = Start.Value();
             try {
-                return values.Match<Fin<LanguageExt.Unit>>(
+                return values.Match(
                     Some: supplied => _assignments.Value.Zip(supplied).FoldM(unit, (_, row) => row.First(ref args, row.Second.Stated, row.Second.Value)).As(),
                     None: static () => unit) switch {
                         Fin<LanguageExt.Unit>.Fail { Error: var error } => error,

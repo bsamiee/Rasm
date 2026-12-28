@@ -11,7 +11,6 @@ using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Events;
-using Rasm.RhinoCommon.Panels;
 using Rhino;
 using Rhino.DocObjects;
 

@@ -71,22 +71,23 @@ internal static partial class NativeFiles {
     [StructLayout(LayoutKind.Explicit, Size = 144)]
     private readonly struct DarwinStat : IFileStatus {
         [FieldOffset(0x00)] private readonly int _device;
-        [FieldOffset(0x04)] private readonly ushort _mode;
-        [FieldOffset(0x08)] private readonly ulong _inode;
+
         public ulong VolumeId => unchecked((uint)_device);
-        public ulong FileId => _inode;
-        public ushort Mode => _mode;
+        [field: FieldOffset(0x08)]
+        public ulong FileId { get; }
+        [field: FieldOffset(0x04)]
+        public ushort Mode { get; }
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 256)]
     private readonly struct LinuxStatx : IFileStatus {
-        [FieldOffset(0x1C)] private readonly ushort _mode;
-        [FieldOffset(0x20)] private readonly ulong _inode;
         [FieldOffset(0x88)] private readonly uint _major;
         [FieldOffset(0x8C)] private readonly uint _minor;
         public ulong VolumeId => ((ulong)_major << 32) | _minor;
-        public ulong FileId => _inode;
-        public ushort Mode => _mode;
+        [field: FieldOffset(0x20)]
+        public ulong FileId { get; }
+        [field: FieldOffset(0x1C)]
+        public ushort Mode { get; }
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 52)]

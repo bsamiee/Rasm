@@ -177,8 +177,7 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
         private static int Middle(int at, int full, int size) => (int)((2L * at + 1L) * full / (2L * size));
     }
 
-    internal (PixelReader Pixels, IO<FileMetadata> Metadata) Metered(FileMetadata stated) {
-        return Content.Encoding.Map(static encoding => encoding.Transfer)
+    internal (PixelReader Pixels, IO<FileMetadata> Metadata) Metered(FileMetadata stated) => Content.Encoding.Map(static encoding => encoding.Transfer)
             .Filter(transfer => transfer is Transfer.Pq or Transfer.Hlg && (stated.Peak.IsNone || stated.Average.IsNone))
             .Map(static transfer => transfer.Range.WhiteLuminance).Match(
                 Some: white => {
@@ -188,7 +187,6 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
                             UnitsNet.Luminance.FromNits(level.Most * white), UnitsNet.Luminance.FromNits(level.Sum * white / ((double)Extent.Width * Extent.Height)))));
                 },
                 None: () => (this, IO.pure(stated)));
-    }
 
     private sealed class LightMeter {
         internal Atom<(float Most, double Sum)> Levels { get; } = Atom((Most: 0f, Sum: 0d));

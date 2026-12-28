@@ -10,7 +10,6 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Modeling.Booleans;
-using Rasm.RhinoCommon.Panels;
 using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.PlugIns.Notices;
@@ -106,7 +105,6 @@ internal static class WallOpening {
     public static IO<Unit> Open(RhinoDoc doc, Guid wall, Seq<Guid> arches)
         => Cuts.Open(doc, wall, arches).Bind(opened => IO.lift(() => Fault.Unless(opened > 0, ArchReason.WallMissed, wall)));
 
-
     // --- [COMMAND]
 
     private const string RestoreWall = "Restore";
@@ -153,7 +151,6 @@ internal static class WallOpening {
 
     private static IO<Unit> Opened(CommandRun run, Guid wall, IO<Seq<Guid>> arches)
         => arches.Bind(ids => run.Commit("Opening", Open(run.Document, wall, ids))).OnMainThread;
-
 
     private static IO<Seq<Guid>> Around(RhinoDoc doc, Arch arch) {
         BoundingBox region = new(arch.Stood.Bind(static bay => bay.Contour));

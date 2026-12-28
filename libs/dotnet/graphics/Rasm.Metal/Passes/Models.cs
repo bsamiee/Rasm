@@ -33,7 +33,7 @@ internal static class Models {
         => Fault.Unless(cut.ForAll(static section => section.Planes.Count <= InternalMetalTypes.viewport_section_most_planes), ImagingReason.Miscounted, cut);
 
     private static Work.Render Planes<T>(T state, PixelExtent extent, MTLTextureUsage usage, Func<CommandScope, T, Fin<PlannedOperation>> stated)
-        => new Work.Render(hash => hash.Appended((new XxHash128(), []), (state, extent)), (scope, _) =>
+        => new(hash => hash.Appended((new XxHash128(), []), (state, extent)), (scope, _) =>
             from operation in IO.lift(() => stated(scope, state))
             from planes in operation.Written.Map(static (_, place) => (SurfaceRole)place).MapM(role => IO.lift(() => scope.Renderer.Textures.Leased(new TextureShape(extent, role switch {
                 SurfaceRole.Positions => MTLPixelFormat.RGBA32Float,

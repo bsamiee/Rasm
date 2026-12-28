@@ -73,7 +73,7 @@ internal static class CameraNavigation {
             Frame(workspace, entry, series, preview),
             .. PanelLayout.Settings(workspace.View, preview.IsSome ? [s_speed] : Settings, Item.KeyOf(entry.Id), CameraRows.Words, RhinoQuantities.Of(workspace.Document),
                 Some<Func<string, Func<WorkspaceView, Fin<WorkspaceView>>, IO<Unit>>>((_, change) => Set(workspace.Document, change))),
-            preview.Match<View>(
+            preview.Match(
                 Some: lease => new View.Flex(PhysicalAxis.Horizontal,
                     CameraRows.Button("Camera.Pause", Navigate(workspace.Document, lease.Presented.ValueIO.Bind(frame => when(frame >= 0, Sought(workspace.Document, entry, frame)).As()))),
                     CameraRows.Button("Camera.Stop", Stop(workspace.Document))) { Gap = Gap.Inner },

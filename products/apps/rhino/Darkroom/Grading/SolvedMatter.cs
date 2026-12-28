@@ -69,7 +69,7 @@ internal static class SolvedMatter {
     private static readonly Atom<long> s_returns = Atom(0L);
     private static readonly Ref<bool> s_trying = Ref(value: false);
     private static readonly Lazy<Fin<SceneCache>> s_scenes = new(static () => GradeEffect.Renderer
-        .Map(static renderer => new SceneCache(renderer, Worlds, (ulong)renderer.Device.RecommendedMaxWorkingSetSize / HistoryShare)).RunSafe());
+        .Map(static renderer => new SceneCache(renderer, Worlds, renderer.Device.RecommendedMaxWorkingSetSize / HistoryShare)).RunSafe());
 
     // --- [SUPPLY]
 
@@ -237,7 +237,7 @@ internal static class SolvedMatter {
         Vector3 weight = fire.Inward(new Vector3(0f, 0f, -Gravity));
         return (ParticleDesign.Embers with {
             Sources = [new ParticleSource.Emitted(SimulationShape.Ball(Vector3.Zero, fire.Flame.Width / 2d), ParticleEmission.Steady with { Rate = UnitsNet.Frequency.FromPerSecond(rate) }, ParticleBirth.Ember)],
-            Forces = ParticleDesign.Embers.Forces.Map<ParticleForce>(force => force switch {
+            Forces = ParticleDesign.Embers.Forces.Map(force => force switch {
                 ParticleGravity => new ParticleGravity {
                     AccelerationX = UnitsNet.Acceleration.FromMetersPerSecondSquared(weight.X),
                     AccelerationY = UnitsNet.Acceleration.FromMetersPerSecondSquared(weight.Y),

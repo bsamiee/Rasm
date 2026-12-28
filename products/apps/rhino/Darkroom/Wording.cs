@@ -1,5 +1,4 @@
 using System.Globalization;
-using Darkroom.Grading;
 using Darkroom.Looks;
 using Darkroom.Output.Formats;
 using Darkroom.Queue;
@@ -186,7 +185,7 @@ internal static class Wording {
     // --- [COVERAGE]
 
     public static string Where(Coverage coverage, Func<Guid, Option<string>> owner, QuantityFormat format, bool brief = false)
-        => coverage.Layers.Map(layer => (Operation: layer.Operation, Text: Phrase(layer, owner, format, brief))).Strict() switch {
+        => coverage.Layers.Map(layer => (layer.Operation, Text: Phrase(layer, owner, format, brief))).Strict() switch {
             [] => brief ? "" : Write(format.Culture, "Where.Whole"),
             var layers when brief => layers.Tail.Map(static layer => layer.Operation).Distinct().Fold(layers[0].Text, (held, operation) =>
                 Write(format.Culture, operation.Map(add: "Where.More", subtract: "Where.Exceptions", multiply: "Where.Part"), ("place", held))),

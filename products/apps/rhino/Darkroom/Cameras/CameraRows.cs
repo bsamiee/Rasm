@@ -12,7 +12,6 @@ using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.RhinoCommon.Widgets.Styling;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Layout;

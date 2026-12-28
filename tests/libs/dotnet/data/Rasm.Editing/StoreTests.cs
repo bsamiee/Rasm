@@ -2,7 +2,6 @@ using System.Globalization;
 using CsCheck;
 using Rasm.Testing;
 using Rasm.Traversals;
-using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Xunit;

@@ -18,7 +18,7 @@ namespace Darkroom.Grading;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class EffectGallery {
-    private sealed record Found(Seq<Looks.Look.Stack> Looks, Seq<(EffectFamily Family, Seq<EffectKind> Kinds)> Families, Seq<Looks.Look.Single> Presets) {
+    private sealed record Found(Seq<Look.Stack> Looks, Seq<(EffectFamily Family, Seq<EffectKind> Kinds)> Families, Seq<Look.Single> Presets) {
         internal static Found By(string text, Workspace workspace, CultureInfo culture) {
             Search search = Search.Of(text);
             HashSet<EffectKind> offered = toHashSet(Available(workspace.Stack));
@@ -27,7 +27,7 @@ internal static class EffectGallery {
             return new(
                 workspace.Looks.Stacks.Filter(look => search.Matches(look.DisplayName(culture).Cons(look.Description(culture).ToSeq()), culture)).Strict(),
                 toSeq(EffectFamily.Items).Filter(kinds.Contains).Map(family => (Family: family, Kinds: toSeq(kinds[family]).Strict())).Strict(),
-                toSeq(workspace.Looks.Looks.OfType<Looks.Look.Single>()).Filter(look => offered.Contains(look.Effect.Kind)
+                toSeq(workspace.Looks.Looks.OfType<Look.Single>()).Filter(look => offered.Contains(look.Effect.Kind)
                     && (search.Terms.IsEmpty ? look.Location.IsSome : search.Matches(look.Name.Cons(look.Effect.Kind.SearchTerms), culture))).Strict());
         }
     }
@@ -53,10 +53,10 @@ internal static class EffectGallery {
                 || found.Presets.Head.Map(look => ApplyPreset(workspace, look)))
             .Map(run => run >> CloseSearch(workspace, query)).IfNone(unitIO);
 
-    private static IO<Unit> ApplyPreset(Workspace workspace, Looks.Look.Single look)
+    private static IO<Unit> ApplyPreset(Workspace workspace, Look.Single look)
         => LookLibrary.Ready(workspace.Document, look.Effect.Needs) >> Add(workspace, look.Effect);
 
-    internal static IO<Unit> ApplyLook(Workspace workspace, Looks.Look.Stack look, bool everyView = false)
+    internal static IO<Unit> ApplyLook(Workspace workspace, Look.Stack look, bool everyView = false)
         => LookLibrary.Apply(workspace.Document, look, everyView: everyView)
             >> Workspace.Write(workspace.Document, static view => view with { ModelReference = None });
 

@@ -5,7 +5,6 @@ using Rasm.Imaging.Shading;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon;
-using Rasm.Traversals;
 
 namespace MaterialStudio.Repairs;
 

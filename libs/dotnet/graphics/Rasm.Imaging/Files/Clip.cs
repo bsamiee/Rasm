@@ -77,7 +77,7 @@ public sealed partial record Clip(string Source) : IDomains<Clip> {
 
     private static ImmutableArray<string> Numbered(string path) {
         return Numbering.Match(Path.GetFileNameWithoutExtension(path)) is { Success: true } parts && Path.GetDirectoryName(Path.GetFullPath(path)) is { } folder
-            ? Filled(toSeq(Directory.EnumerateFiles(folder, $"*{Path.GetExtension(path)}")).Choose(file => Number(file, parts.Groups["name"].Value)).OrderBy(static row => row.Number).ToArray())
+            ? Filled([.. toSeq(Directory.EnumerateFiles(folder, $"*{Path.GetExtension(path)}")).Choose(file => Number(file, parts.Groups["name"].Value)).OrderBy(static row => row.Number)])
             : [path];
 
         static Option<(string File, int Number)> Number(string file, string name)

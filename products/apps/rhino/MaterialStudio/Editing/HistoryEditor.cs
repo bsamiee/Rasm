@@ -81,14 +81,14 @@ internal static class HistoryEditor {
     // --- [DESIGNS]
 
     internal static Group<StudioState> Age { get; } = new Group<AgedHistory>(Timeline) { Name = nameof(Age) }
-        .Under(new StateScope<MaterialDesign, AgedHistory>(Read) { Write = Some<Func<MaterialDesign, AgedHistory, Fin<MaterialDesign>>>(Written) })
+        .Under(new StateScope<MaterialDesign, AgedHistory>(Read) { Write = Some(Written) })
         .Under(StudioState.Designed) with {
         Shown = static state => state.Finish.Bind(static finish => Read(finish.Design)).IsSome,
     };
 
     private static Option<AgedHistory> Read(MaterialDesign design)
         => design.Step(Years).Bind(static step => step.Record<field_value>())
-            .Map(value => new AgedHistory(value.value.X, RepairEvent.Of(design).Choose(static held => held.Dated.Map(static dated => dated.Date)).Add(value.value.X).Max((double)value.most), (Amounts(design).Choose(member => member.Read(design)
+            .Map(value => new AgedHistory(value.value.X, RepairEvent.Of(design).Choose(static held => held.Dated.Map(static dated => dated.Date)).Add(value.value.X).Max(value.most), (Amounts(design).Choose(member => member.Read(design)
                 .Filter(static amount => amount.Following.Exists(static held => !held.Response.Knots.IsEmpty))
                 .Map(amount => new AgedEvent(member.Key, member.Section.Head.IfNone(member.Name), amount))) + Repaired(design)).Strict()));
 

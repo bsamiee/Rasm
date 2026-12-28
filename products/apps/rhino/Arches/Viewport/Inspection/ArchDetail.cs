@@ -4,7 +4,6 @@ using Arches.Viewport.Drawing;
 using MathNet.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
-using Rasm.Geometry.Curves;
 using Rasm.Geometry.Statics;
 using Rasm.Masonry;
 using Rasm.RhinoCommon;
@@ -171,17 +170,17 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
 
     private Option<CalloutPlacement> Plan(WidgetState<ArchState> widget, Arch bay, double side, bool depthActive)
         => bay.Ring.Bind(ring => {
-            (Line Front, Line Back) plan = bay.Footprint();
+            (Line Front, Line Back) = bay.Footprint();
             (Line Front, Line Back) outside = bay.Footprint(outsideRing: true);
             double end = (side + 1d) / 2d;
-            Point3d pivot = plan.Front.PointAt(end);
+            Point3d pivot = Front.PointAt(end);
             Point2d Project(Point3d at) => new((at - pivot) * bay.Facing.XAxis, (at - pivot) * bay.Inward);
-            (Point2d front, Point2d rear, Point2d far, Point2d square) = (Project(outside.Front.PointAt(end)), Project(plan.Back.PointAt(end)), Project(outside.Back.PointAt(end)), new Point2d(0d, ring.Depth));
-            return Fitted(widget, plan.Back.PointAt(end), "Jamb plan", Radius - 22d, [Point2d.Origin, front, rear, far, square], (project, scale) => {
+            (Point2d front, Point2d rear, Point2d far, Point2d square) = (Project(outside.Front.PointAt(end)), Project(Back.PointAt(end)), Project(outside.Back.PointAt(end)), new Point2d(0d, ring.Depth));
+            return Fitted(widget, Back.PointAt(end), "Jamb plan", Radius - 22d, [Point2d.Origin, front, rear, far, square], (project, scale) => {
                 (Point2d a, Point2d b, Point2d c, Point2d d, Point2d rightAngle) = (project(Point2d.Origin), project(front), project(rear), project(far), project(square));
                 ColorBinding turnInk = depthActive ? GuideDrawing.Ink : GuideDrawing.Active;
                 Seq<CalloutMark> splay = rightAngle.DistanceTo(c) <= 1d
-                    ? [Lettered(c + (d - c) / 2d + new Vector2d(0d, 12d), Readout.Of($"Back opening  {Readout.Length(plan.Back.Length)}"), 10.5d)]
+                    ? [Lettered(c + (d - c) / 2d + new Vector2d(0d, 12d), Readout.Of($"Back opening  {Readout.Length(Back.Length)}"), 10.5d)]
                     : [
                         Measured(rightAngle, c, double.CopySign(10d, rear.X), Readout.Length(double.Abs(rear.X)), !depthActive),
                         new CalloutMark.Angular(a, double.Pi / 2d, -side * (side < 0d ? ring.LeftJamb : ring.RightJamb), double.Min(Radius / 2d, 0.55d * ring.Depth * scale), turnInk) {

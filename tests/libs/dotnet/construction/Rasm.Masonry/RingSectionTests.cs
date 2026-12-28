@@ -55,19 +55,17 @@ public sealed class RingSectionTests {
     [Theory]
     [InlineData(1d)]
     [InlineData(1.5)]
-    public void GothicBackAndRaisedKeyMeetOnTheChosenCompassArc(double taper) {
-        Assert.All(ArcCorner.Items, corner => {
-            RingSection section = Laid(ArchType.Equilateral, new ArchRing(0.1) { Taper = taper, Corner = corner, Keystone = true, Projection = 0.5 });
-            Assert.All(Seq(0d, 0.05), raised => {
-                double thickness = 0.1 + raised;
-                double peak = corner == ArcCorner.Round ? double.Sqrt(3d) / 2d + thickness : double.Sqrt(double.Pow(1d + thickness, 2d) - 0.25);
-                Assert.Equal(peak, section.Outer(1d, raised).Imaginary, 1e-9);
-                Assert.Equal(peak, section.Extrados(0.9, 1.1, raised).Max(static at => at.Imaginary), 2e-5);
-                if (raised > 0d)
-                    Assert.Equal(peak, section.Outline(0d).Max(static at => at.Imaginary), 2e-5);
-            });
+    public void GothicBackAndRaisedKeyMeetOnTheChosenCompassArc(double taper) => Assert.All(ArcCorner.Items, corner => {
+        RingSection section = Laid(ArchType.Equilateral, new ArchRing(0.1) { Taper = taper, Corner = corner, Keystone = true, Projection = 0.5 });
+        Assert.All(Seq(0d, 0.05), raised => {
+            double thickness = 0.1 + raised;
+            double peak = corner == ArcCorner.Round ? double.Sqrt(3d) / 2d + thickness : double.Sqrt(double.Pow(1d + thickness, 2d) - 0.25);
+            Assert.Equal(peak, section.Outer(1d, raised).Imaginary, 1e-9);
+            Assert.Equal(peak, section.Extrados(0.9, 1.1, raised).Max(static at => at.Imaginary), 2e-5);
+            if (raised > 0d)
+                Assert.Equal(peak, section.Outline(0d).Max(static at => at.Imaginary), 2e-5);
         });
-    }
+    });
 
     [Fact]
     public void RingsOfAPointedArchFillItsThicknessUpToThePoint() {

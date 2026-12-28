@@ -247,7 +247,7 @@ public sealed class SchemaTests(Fixtures fixtures) {
             .HasAttribute(new TableAttribute("balances") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id));
         await using Store store = await new SqliteAddress(Schema: schema).Open(s_now).RunAsync(TestContext.Current.CancellationToken);
         _ = Expect.FailedReason(store.Check(Tables.Select(new RowQuery<Balance>(Where: Against(static row => row.Price, Some(9m))))), StorageReason.Unsupported);
-        _ = Expect.FailedReason(store.Check(Tables.Delete(Against<ulong?>(static row => row.Serial, ulong.MaxValue))), StorageReason.Unsupported);
+        _ = Expect.FailedReason(store.Check(Tables.Delete(Against(static row => row.Serial, ulong.MaxValue))), StorageReason.Unsupported);
 
         Filter<Balance> Against<TValue>(Expression<Func<Balance, TValue>> member, TValue value)
             => Filter.Of(Expression.Lambda<Func<Balance, bool>>(Expression.MakeBinary(relation, member.Body, Expression.Constant(value, typeof(TValue))), member.Parameters));

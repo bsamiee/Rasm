@@ -17,7 +17,6 @@ using Rasm.RhinoCommon.Widgets.Callouts;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.Skia.Motion;
-using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -124,7 +123,12 @@ internal static class ArchPreview {
             Stilt = arch.Stilt, Ring = arch.Ring, OutwardDepth = arch.OutwardDepth, Ends = arch.Ends, Row = arch.Row,
         };
         return style.Of(new Primitive.Built(bay, conditions => conditions.Quality == Quality.Draft
-            ? DraftMesh(bay)
+            ? Scopes.Transfer(static () => new Mesh(), mesh => IO.lift(() => {
+            ArchGeometry.Shown(bay).Iter(row => row.Stones.Iter(stone => Append(mesh, stone.Outline, row.Bay.Inward)));
+            mesh.Unweld(RhinoMath.DefaultAngleTolerance, modifyNormals: true);
+            mesh.Normals.ComputeNormals();
+            return Seq<GeometryBase>(mesh);
+        }))
             : (from stones in Scopes.Acquired(ArchGeometry.Stones(conditions, bay))
                from meshes in Scopes.Acquired(Scopes.Transfer(stones.Values.Map(piece => new Tessellation.Meshed().Run(conditions, piece))))
                from joined in new MeshCombination.Joined().Single(conditions, meshes.Bind(static batch => batch.Values))
@@ -132,14 +136,6 @@ internal static class ArchPreview {
             Quality = settled ? Quality.Final : Quality.Draft, RequiredForPresentation = false,
         });
     }
-
-    private static IO<Seq<GeometryBase>> DraftMesh(Arch bay)
-        => Scopes.Transfer(static () => new Mesh(), mesh => IO.lift(() => {
-            ArchGeometry.Shown(bay).Iter(row => row.Stones.Iter(stone => Append(mesh, stone.Outline, row.Bay.Inward)));
-            mesh.Unweld(Rhino.RhinoMath.DefaultAngleTolerance, modifyNormals: true);
-            mesh.Normals.ComputeNormals();
-            return Seq<GeometryBase>(mesh);
-        }));
 
     private static void Append(Mesh mesh, (Seq<Point3d> Front, Seq<Point3d> Back) stone, Vector3d inward) {
         Point3d origin = stone.Front[0];

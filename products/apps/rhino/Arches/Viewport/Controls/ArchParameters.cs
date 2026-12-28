@@ -316,7 +316,7 @@ internal static class ArchParameters {
         static _ => Scale.Length.Within(0d, s_maximumDistance) with { Signed = true, Detents = [new(0d, "Feet level")] });
 
     internal static Property<ArchState, double> Springing(bool left) {
-        double Height(ArchState state, bool start) => state.Arch.Stilt + double.Max(0d, start ? -state.Ramp : state.Ramp);
+        static double Height(ArchState state, bool start) => state.Arch.Stilt + double.Max(0d, start ? -state.Ramp : state.Ramp);
         return Own(Length(new Property<ArchState, double>(new Key.Position(left ? 0u : 1u).Under(Ramp.Key), left ? "Left foot" : "Right foot", state => Height(state, left)) {
             Write = Some<Func<ArchState, double, Fin<ArchState>>>((state, height) => {
                 double still = Height(state, !left);

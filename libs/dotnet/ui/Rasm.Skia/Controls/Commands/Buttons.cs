@@ -87,7 +87,7 @@ internal sealed record CommandButton<TState>(Row<TState> Row, Snapshot<TState> S
     }
 
     private View.Opening Held(Group<TState> group, Command<TState> lead, View leading)
-        => new View.Opening(Grouping != Some(GroupPresentation.Split) ? leading
+        => new(Grouping != Some(GroupPresentation.Split) ? leading
             : new View.Flex(PhysicalAxis.Horizontal, leading, new View.Opening(CommandAppearance.Chevron(UnitPoint.Bottom, [StyleState.Changed]), () => Menu(Resolved.Members)) {
                 Key = Slots.Overflow,
                 Style = StyleRole.Button,

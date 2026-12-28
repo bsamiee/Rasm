@@ -6,7 +6,6 @@ using ObjCRuntime;
 using Rasm.Editing;
 using Rasm.Editing.Quantities;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Figures;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;

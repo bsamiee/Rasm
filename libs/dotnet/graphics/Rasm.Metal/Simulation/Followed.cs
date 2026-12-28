@@ -75,7 +75,7 @@ internal sealed record BoundFields(Seq<Field> Fields, Seq<(KernelResource Shown,
             _ => IO.fail<IMTLTexture>(Fault.Of(MetalReason.Unsupported, shown)),
         };
 
-    private static unsafe Fin<IMTLTexture> Uploaded(MetalRenderer renderer, PixelFrame frame, MTLTextureType type) {
+    private static Fin<IMTLTexture> Uploaded(MetalRenderer renderer, PixelFrame frame, MTLTextureType type) {
         using NSAutoreleasePool pool = new();
         bool deep = type is MTLTextureType.k3D;
         (int width, int height) = (frame.Extent.Width, frame.Extent.Height);
@@ -100,7 +100,7 @@ internal sealed record BoundFields(Seq<Field> Fields, Seq<(KernelResource Shown,
                 MemoryMarshal.Cast<Vector4, float>(frame.View.Span.GetRowSpan(row)), rows.Span.GetRowSpan(deep ? height - 1 - row : row))));
             nuint bytes = (nuint)stride * (nuint)sizeof(Half);
             fixed (Half* start = texels.Span)
-                texture.ReplaceRegion(MTLRegion.Create3D(0, 0, 0, (nint)width, height, 1), 0, 0, (nint)start, bytes, bytes * (nuint)height);
+                texture.ReplaceRegion(MTLRegion.Create3D(0, 0, 0, width, height, 1), 0, 0, (nint)start, bytes, bytes * (nuint)height);
         }
 
         Fin<Unit> Reduced(IMTLTexture texture)
@@ -111,6 +111,7 @@ internal sealed record BoundFields(Seq<Field> Fields, Seq<(KernelResource Shown,
                             blit.GenerateMipmapsForTexture(texture);
                             blit.EndEncoding();
                         }
+
                         command.Commit();
                         command.WaitUntilCompleted();
                         return Fault.Unless(command.Status is MTLCommandBufferStatus.Completed, MetalReason.Failed, frame.Extent);
@@ -132,7 +133,7 @@ internal sealed record BoundFields(Seq<Field> Fields, Seq<(KernelResource Shown,
 
     internal unsafe field_node[] Nodes(PinnedMemory pins)
         => [.. Fields.Map(field => Node(field.Kind, (nint)pins.Of<byte>(field.Written(
-            Number, shown => Bound.Find(held => ReferenceEquals(held.Shown, shown)).Map(static held => (nint)held.Texture.Handle).IfNone(0), rows => (nint)pins.Of<byte>(rows))), field.Follows, pins))];
+            Number, shown => Bound.Find(held => ReferenceEquals(held.Shown, shown)).Map(static held => (nint)held.Texture.Handle).IfNone(0), rows => (nint)pins.Of(rows))), field.Follows, pins))];
 
     internal field_node[] Nodes(Seq<FollowingRecord> records, PinnedMemory pins) => [.. records.Map(record => Node(record.Type, record.Record(this, pins), record.Follows, pins))];
 

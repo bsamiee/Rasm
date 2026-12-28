@@ -222,7 +222,7 @@ internal sealed class AppKitPaneLayer : IDisposable {
                 using SKAutoCanvasRestore restored = new(canvas);
                 canvas.Scale(format.Width / (float)_bounds.Width, format.Height / (float)_bounds.Height);
                 canvas.Translate(-(float)_bounds.Left, -(float)_bounds.Top);
-                return renderer(painting.Extended).Render(canvas, painting, backdrop, Some<Seq<SKRect>>(_fullDamage ? [] : _damage)).RunSafe()
+                return renderer(painting.Extended).Render(canvas, painting, backdrop, Some(_fullDamage ? [] : _damage)).RunSafe()
                     .Bind(lease => Try.lift(Fin<Unit> () => present(held.Surface)).Run().Map(_ => lease).MapFail(error => fun(lease.Dispose)().Return(error)));
             });
         }).Run().MapFail(error => fun(() => Invalidate())().Return(error));

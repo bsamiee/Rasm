@@ -132,8 +132,8 @@ public sealed record Scale(Notation Notation) {
 
     private Option<Limit> Passed(double value)
         => (Wraps: Turn.IsSome, Size: Sized(value)) switch {
-            (false, var size) when (Low.Excluded ? !(size > Low) : !(size >= Low) && !Near(size, Low)) => Low,
-            (false, var size) when (High.Excluded ? size >= High : size > High && !Near(size, High)) => High,
+            (false, var size) when Low.Excluded ? !(size > Low) : !(size >= Low) && !Near(size, Low) => Low,
+            (false, var size) when High.Excluded ? size >= High : size > High && !Near(size, High) => High,
             _ => None,
         };
 

@@ -5,7 +5,6 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Render.Materials;
@@ -93,7 +92,7 @@ internal static class MaterialBar {
             (Material with { Name = string.Join(", ", title.Cons(standing.ToSeq())) }).Button(snapshot, face: Faced(Swatch(state), title, standing)) with {
                 Width = new Sizing.Grow(Factor.Clamped(1_000f)) { Max = new StyleLength { Controls = 7f } },
             },
-            .. state.Finish.Map<View>(finish => StateEditor.States.Button(snapshot, face: Faced([], finish.Design.State.IfNone(StateEditor.Built), None)) with {
+            .. state.Finish.Map(finish => StateEditor.States.Button(snapshot, face: Faced([], finish.Design.State.IfNone(StateEditor.Built), None)) with {
                 Width = Sizing.Content with { Max = new StyleLength { Controls = 5f } },
             }).ToSeq(),
             View.Divider(PhysicalAxis.Horizontal),
@@ -106,7 +105,7 @@ internal static class MaterialBar {
                 Axis = PhysicalAxis.Horizontal, Chosen = open ? [session.Tool] : [],
             }.Styled(new ToolbarStyle { Labels = LabelPresentation.Labeled, Gap = Some<StyleLength>(Gap.Inner), Align = UnitPoint.Leading }).Stretched(PhysicalAxis.Horizontal),
             .. Hint(state).Map<View>(static hint => new View.Text(hint) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq(),
-            .. ApplyTo.Shown(state) ? Seq<View>(
+            .. ApplyTo.Shown(state) ? Seq(
                 View.Divider(PhysicalAxis.Horizontal),
                 ApplyTo.Button(snapshot, face: Faced([], state.Reach.Caption(state), Some(LocalText.Culture.Figure(state.Reach.Count(state))))) with {
                     Width = Sizing.Content with { Max = new StyleLength { Controls = 6f } },
@@ -148,8 +147,6 @@ internal static class MaterialBar {
     // --- [WORDING]
 
     private static string Used(MaterialEntry entry) => LocalText.Write("{count, plural, =0 {Not used} one {{count, number} use} other {{count, number} uses}}", ("count", entry.Uses));
-
-
 
     private static Option<string> Hint(StudioState state) => state switch {
         { Bench.Original: true } => "The model as it is",

@@ -297,7 +297,7 @@ public static class Property {
                 member.Shape, Key, rest) {
                 Rulings = rest.IsEmpty ? Rulings : Rulings.Add((state => read(state).Bind(value => value is IDomains domains ? Some(domains) : None), Keyed(rest))),
                 Name = led.Bind(static from => from.Name) || Some(member.Name),
-                Section = Name.Filter(_ => led.IsNone).Map(name => Section.Add(name)).IfNone(Section),
+                Section = Name.Filter(_ => led.IsNone).Map(Section.Add).IfNone(Section),
                 Help = led.Bind(static from => from.Help) || member.Help,
                 Default = Default.Bind(member.Get) || member.Default,
                 Measuring = led.Bind(static from => from.Measuring) || Some<StateMember>(member).Filter(static held => held.Measures) || Measuring,

@@ -9,7 +9,6 @@ using Rasm.Materials.Designs;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Materials;
@@ -24,7 +23,6 @@ using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.DocObjects;
 using Rhino.Input.Custom;
 using Rhino.Render;
 
@@ -58,8 +56,6 @@ internal static class MaterialFiles {
         (string, IO<RenderContent>, Option<MaterialAppearance>) Stated(string name, MaterialAppearance appearance)
             => (name, appearance.Create(doc, Some(name)).Map(static material => (RenderContent)material), Some(appearance));
     }
-
-
 
     internal static IO<Unit> Import(StudioState state, Seq<FilePath> paths) {
         (Seq<FilePath> materials, Seq<FilePath> textures) = paths.Partition(static file =>

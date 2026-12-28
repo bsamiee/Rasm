@@ -125,8 +125,8 @@ internal static class ArchPlacement {
             ? Next.Done<PlacementSession, PlacementSession>(next) : Next.Loop<PlacementSession, PlacementSession>(next);
 
     private static Request<ArchState> Cutting(PlacementSession stage, WidgetRequest<ArchState> request)
-        => stage.Cut.Match<Request<ArchState>>(
-            Some: wall => Prompt.Opened<ArchState>(doc => WallAt(doc, wall.Revision).Bind(found => WallOpening.Preview(doc, found)).Map<Request<ArchState>>(cut =>
+        => stage.Cut.Match(
+            Some: wall => Prompt.Opened(doc => WallAt(doc, wall.Revision).Bind(found => WallOpening.Preview(doc, found)).Map<Request<ArchState>>(cut =>
                 request with { Definition = request.Definition with { Of = state => request.Definition.Of(state) + cut(state.Value.Arch) } })),
             None: () => request);
 
@@ -226,7 +226,7 @@ internal static class ArchPlacement {
             : Viewports.With(doc, target, static row => IO.lift(() => ViewFrame.Of(row.Viewport)));
 
     private static ViewportTarget SelectionViewport(RhinoDoc doc, ObjRef picked)
-        => Optional(picked.SelectionView()).Match<ViewportTarget>(
+        => Optional(picked.SelectionView()).Match(
             Some: view => picked.SelectionViewDetailSerialNumber() is > 0u and var serial
                 && RhinoObject.FromRuntimeSerialNumber(serial) is DetailViewObject detail && detail.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber
                 ? detail.Id : view.MainViewport.Id,

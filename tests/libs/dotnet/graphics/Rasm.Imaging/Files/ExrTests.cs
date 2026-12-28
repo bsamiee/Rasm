@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -116,8 +115,8 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
     [Fact]
     public async Task ASubsampledChannelFillsRowsOfTheNextBlock() {
         Header header = new(PartType.Scanline, new Box2i(0, 0, 3, 3), [new Channel("R", PixelType.Float, 2, 2)]);
-        ChannelBuffer quarters = new("R", PixelType.Float, MemoryMarshal.AsBytes<float>([1f, 2f, 3f, 4f]));
-        WriterResult<byte[]> written = ExrFile.SaveToMemory(new TinyEXR.Image([new Part(header, [new FlatLevel(0, 0, header.DataWindow, [quarters])], isComplete: true)]));
+        ChannelBuffer quarters = new("R", PixelType.Float, MemoryMarshal.AsBytes([1f, 2f, 3f, 4f]));
+        WriterResult<byte[]> written = ExrFile.SaveToMemory(new Image([new Part(header, [new FlatLevel(0, 0, header.DataWindow, [quarters])], isComplete: true)]));
         Assert.True(written.IsSuccess, written.Error?.Message);
 
         PixelFrame region = await PictureFile.Read(new ImageLocation("quarters", written.Value), region: new Rectangle(1, 1, 2, 2)).RunAsync(TestContext.Current.CancellationToken);

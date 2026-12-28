@@ -113,7 +113,7 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
     private Toolbar<CellPen<T>> Bar(CultureInfo culture)
         => new(Rows(culture), new Snapshot<CellPen<T>>(Pen.Value.ToSeq(), (_, edit) => Pen.Edited(edit)) { Format = Pen.Format }) { Axis = PhysicalAxis.Horizontal };
 
-    private static Icon.Outlined Lucide(string outline) => new Icon.Outlined(new Shape.Icon(IconGrid.Lucide, Shape.Outlined.Validated(outline).ThrowIfFail()));
+    private static Icon.Outlined Lucide(string outline) => new(new Shape.Icon(IconGrid.Lucide, Shape.Outlined.Validated(outline).ThrowIfFail()));
 
     // --- [CANVAS]
 

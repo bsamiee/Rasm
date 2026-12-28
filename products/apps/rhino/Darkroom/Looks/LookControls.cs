@@ -6,7 +6,6 @@ using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Settings;
-using Rasm.RhinoCommon.Panels;
 using Rasm.Skia.Panels;
 
 namespace Darkroom.Looks;
@@ -176,7 +175,7 @@ internal static class LookRows {
                         (held, on) => held is LookControl.Choice choice ? choice with {
                             Looks = on ? choice.Looks.Add(variation.Id).Distinct().Strict() : choice.Looks.Filter(look => look != variation.Id).Strict(),
                         } : held,
-                        key: Some<Key>(Item.KeyOf(variation.Id)))),
+                        key: Some(Item.KeyOf(variation.Id)))),
                     LookControl.Variation or LookControl.Section => [],
                 },
             ];

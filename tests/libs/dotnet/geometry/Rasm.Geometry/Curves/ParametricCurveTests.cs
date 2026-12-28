@@ -90,7 +90,7 @@ public sealed class ParametricCurveTests {
     public void AnOffsetFormulaAcceleratesByTheThirdDerivativeOfTheCurveItFollows()
         => Gen.Double[0.1d, 1.9d].Select(Gen.Double[-0.5d, 0.5d]).Sample(static (at, distance) => {
             ParametricCurve chain = new ParametricCurve.Function(
-                t => new(t, DDScalar1<double>.Cosh(t), DDScalar1<double>.Zero), ParameterSpan.Validated(0d, 2d).ThrowIfFail());
+                static t => new(t, DDScalar1<double>.Cosh(t), DDScalar1<double>.Zero), ParameterSpan.Validated(0d, 2d).ThrowIfFail());
             (double sech, double tanh) = (1d / double.Cosh(at), double.Tanh(at));
 
             Close(new(2d * distance * sech * sech * tanh, double.Cosh(at) + distance * sech * (tanh * tanh - sech * sech), 0d),

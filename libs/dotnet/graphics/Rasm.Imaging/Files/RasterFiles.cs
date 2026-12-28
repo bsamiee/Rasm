@@ -248,7 +248,7 @@ internal static class RasterFiles {
     }
 
     private static PixelContent.Colors Colored(AlphaConvention alpha, ColorEncoding encoding, RasterMetadata metadata)
-        => new PixelContent.Colors(alpha, encoding) {
+        => new(alpha, encoding) {
             Headroom = encoding.Transfer switch {
                 Transfer.Linear or Transfer.Pq or Transfer.Hlg => float.Max(1f, (float)((metadata.Hdr?.MaxContentLightLevel ?? 0d) / DynamicRange.High.WhiteLuminance)),
                 Transfer.Gamma or Transfer.Log => 1f,

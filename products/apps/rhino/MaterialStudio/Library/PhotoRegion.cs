@@ -72,8 +72,7 @@ internal sealed record PhotoRegion(FilePath File) {
         };
 
     private static View.Mark Outlined(PhotoRegion region)
-        => new View.Mark(new Figure.Path(region.Corners.Map(static corner => corner.Vector).Add(region.Corners[0].Vector))) { Style = StyleRole.Ring };
-
+        => new(new Figure.Path(region.Corners.Map(static corner => corner.Vector).Add(region.Corners[0].Vector))) { Style = StyleRole.Ring };
 
 }
 

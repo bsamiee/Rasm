@@ -10,7 +10,6 @@ using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Settings;
-using Rasm.RhinoCommon.Panels;
 using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.Skia;
@@ -265,7 +264,7 @@ internal static class ViewportStyleEditor {
         ];
         return new View.Flex(PhysicalAxis.Vertical, [
             new View.Flex(PhysicalAxis.Horizontal, Seq(Some(active.Palette.Paper), active.Palette.Horizon, active.Palette.Surface, Some(active.Palette.Ink), active.Palette.Accent).Somes()
-                .Map<View>(static color => ColorPicker.Patch(color) with { Width = Sizing.Fill, Height = PanelInterface.Fixed(12f) })) {
+                .Map(static color => ColorPicker.Patch(color) with { Width = Sizing.Fill, Height = PanelInterface.Fixed(12f) })) {
                 Gap = Gap.Inner,
                 Width = Sizing.Fill,
             },

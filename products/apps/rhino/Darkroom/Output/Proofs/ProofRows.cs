@@ -14,7 +14,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
-using Rasm.RhinoCommon.Imaging;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
@@ -213,10 +212,10 @@ internal static class ProofRows {
                         PanelLayout.Button(Word("Pill.Done"), OutputProof.Close(doc))) { Gap = Gap.Inner },
                 ]) { Gap = Gap.Inner }),
                 Row.Show<Workspace>(nameof(OutputProof.Comparison.Prints), _ => joined
-                    ? new View.Flex(PhysicalAxis.Vertical, pictures.Traverse(identity).As().Match<View>(Succ: Drawn, Fail: static error => PanelLayout.Note(error.Message)).Grown(),
+                    ? new View.Flex(PhysicalAxis.Vertical, pictures.Traverse(identity).As().Match(Succ: Drawn, Fail: static error => PanelLayout.Note(error.Message)).Grown(),
                         new View.Flex(PhysicalAxis.Horizontal, described.Map(static view => view.Stretched(PhysicalAxis.Horizontal))) { Gap = Gap.Group }) { Gap = Gap.Inner }.Grown()
                     : new View.Flex(PhysicalAxis.Horizontal, pictures.Zip(described).Map(View (row) => new View.Flex(PhysicalAxis.Vertical,
-                        row.First.Match<View>(Succ: picture => Drawn([picture]), Fail: static error => PanelLayout.Note(error.Message)).Grown(), row.Second) { Gap = Gap.Inner }.Grown())) {
+                        row.First.Match(Succ: picture => Drawn([picture]), Fail: static error => PanelLayout.Note(error.Message)).Grown(), row.Second) { Gap = Gap.Inner }.Grown())) {
                         Gap = Gap.Group,
                     }.Grown()));
         }
@@ -266,8 +265,8 @@ internal static class ProofRows {
                     .. workspace.Looks.Stacks.Map<Row<Workspace>>(other => Row.Run<Workspace>(other.DisplayName(culture), _ =>
                         Change(held => held.Toggled(version with { Look = Some(other.Id) })))),
                 ]) { Name = Word("Files.Proof.With"), Folded = true }.Button(snapshot),
-                .. version.Render.Map<View>(render => PanelLayout.Button(Word("Files.Proof.UseRender"), OutputProof.Comparison.Use(doc, current, render))).ToSeq(),
-                .. version.Look.Bind(workspace.Looks.FindStack).Map<View>(held => PanelLayout.Button(Word("Files.Proof.UseLook"), ViewRows.Dressed(workspace, print.View, Some(held)))).ToSeq(),
+                .. version.Render.Map(render => PanelLayout.Button(Word("Files.Proof.UseRender"), OutputProof.Comparison.Use(doc, current, render))).ToSeq(),
+                .. version.Look.Bind(workspace.Looks.FindStack).Map(held => PanelLayout.Button(Word("Files.Proof.UseLook"), ViewRows.Dressed(workspace, print.View, Some(held)))).ToSeq(),
                 PanelLayout.Button(Word("Files.Proof.TakeOut"), Change(held => held.Toggled(version))),
             ]) { Gap = Gap.Inner };
     }
@@ -285,7 +284,7 @@ internal static class ProofRows {
         };
 
         Row<Workspace> Titled(string detail)
-            => Header(workspace, file.Destination, Some((plan, file)), culture, detail, Conversions.Present<View>(workspace.View.OutputProof.IsSome && file.Receipt.IsSome,
+            => Header(workspace, file.Destination, Some((plan, file)), culture, detail, Conversions.Present(workspace.View.OutputProof.IsSome && file.Receipt.IsSome,
                 PanelLayout.Button(Wording.Write(culture, "Files.Open"), OutputProof.Open(workspace, plan, file))));
 
         Seq<Row<Workspace>> Printed(PlannedFile.Print print, EffectChain stack) {
@@ -341,10 +340,10 @@ internal static class ProofRows {
                     || located.Bind(static held => held.File is PlannedFile.Print print ? print.Extent : None))
                     .Map(size => Wording.PrintSize(new(size.Width, size.Height), file.Resolution, culture)).ToSeq(),
                 .. Wording.Light(file.Metadata, culture),
-            ]), file.Camera.Map<View>(camera => PanelLayout.Button(Wording.Write(culture, "Files.RestoreCamera"),
+            ]), file.Camera.Map(camera => PanelLayout.Button(Wording.Write(culture, "Files.RestoreCamera"),
                 CameraNavigation.Start(workspace.Document, "Files.RestoreCamera", ViewRows.Stand(workspace.Document, camera)))), opened: true)
                 .Cons(Sheets(culture, file.Sheets, file.Extent, proof.Focus, detail => OutputProof.Show(workspace, proof with { Focus = detail }))),
-            Fail: error => Seq(Header(workspace, proof.Path, located, culture, error.Message, Some<View>(
+            Fail: error => Seq(Header(workspace, proof.Path, located, culture, error.Message, Some(
                 PanelLayout.Button(Wording.Write(culture, "Files.Retry"), OutputProof.Open(workspace, proof.Path, proof.File.Publication))))));
     }
 

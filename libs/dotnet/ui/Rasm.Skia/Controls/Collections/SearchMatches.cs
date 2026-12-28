@@ -59,7 +59,7 @@ internal static class SearchMatches {
     }
 
     private static View.Flex Shown(SearchFact fact, Search asked, CultureInfo culture, Option<IO<Unit>> followed)
-        => new View.Flex(PhysicalAxis.Horizontal,
+        => new(PhysicalAxis.Horizontal,
             fact.Color.Map(static color => ColorPicker.Patch(color) with {
                 BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength { Icons = 1f }), new Sizing.Fixed(new StyleLength { Icons = 1f })),
             }).ToSeq()

@@ -57,8 +57,8 @@ internal sealed class CaseDiagnoser<THandler>(Func<BenchmarkCase, string?>? conf
 
     public void DisplayResults(ILogger logger) { }
 
-    public IAsyncEnumerable<BenchmarkDotNet.Validators.ValidationError> ValidateAsync(ValidationParameters validationParameters)
-        => AsyncEnumerable.Empty<BenchmarkDotNet.Validators.ValidationError>();
+    public IAsyncEnumerable<ValidationError> ValidateAsync(ValidationParameters validationParameters)
+        => AsyncEnumerable.Empty<ValidationError>();
 
     public async ValueTask ExportAsync(Summary summary, ILogger logger, CancellationToken cancellationToken) {
         ImmutableSortedDictionary<string, CaseReading> samples = summary.Reports

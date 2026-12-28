@@ -3,7 +3,6 @@ using MaterialStudio.Editing;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Geometries.Prepared;
 using NetTopologySuite.Operation.Union;
-using Rasm.Editing;
 using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 using Rasm.Masonry;
@@ -11,7 +10,6 @@ using Rasm.Materials;
 using Rasm.Materials.Layouts;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Drawing;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
@@ -410,7 +408,7 @@ internal sealed record LaidRun(Seq<Seq<LaidFace>> Runs, Seq<LaidMesh> Meshes, Se
             .GroupBy(static bought => bought.Name, StringComparer.Ordinal).Select(static alike => (alike.Key, alike.Sum(static bought => bought.Count)))).Strict();
 
     internal static double Width(Seq<LayoutJoint> joints, bool beside)
-        => joints.Filter(joint => (joint.First.Place.Course == joint.Second.Place.Course) == beside).Map(static joint => joint.Width).DefaultIfEmpty().Average();
+        => joints.Filter(joint => joint.First.Place.Course == joint.Second.Place.Course == beside).Map(static joint => joint.Width).DefaultIfEmpty().Average();
 
     private static double Shown(MaterialPiece piece) => piece.Outline.Area / (piece.Size.Length * piece.Size.Height);
 

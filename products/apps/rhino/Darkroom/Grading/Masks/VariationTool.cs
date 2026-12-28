@@ -16,7 +16,6 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.RhinoCommon.Widgets.Styling;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Timelines;
@@ -77,7 +76,7 @@ internal static class VariationTool {
 
             Row<Workspace> Choice(string caption, VariationAxis axis, Option<string> refusal) {
                 bool current = varied.Axis.Exists(axis.Alike);
-                return (Row.Change<Workspace>(Wording.Write(culture, caption), state => refusal.Match<Fin<Workspace>>(
+                return (Row.Change<Workspace>(Wording.Write(culture, caption), state => refusal.Match(
                     Some: static reason => Error.New(reason),
                     None: () => current ? state : Changed(state, held => held.Along(Some(axis))))) with { Help = refusal }).Chosen(current);
             }

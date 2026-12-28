@@ -11,7 +11,6 @@ using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Display.Capture;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.RhinoCommon.Panels;
 using Rasm.RhinoCommon.Render;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
@@ -44,7 +43,7 @@ internal sealed record KeyPlanCue(ScheduledCue Stop, Point3d Eye) {
 }
 
 internal sealed record KeyPlanSnapshot(KeyPlanSnapshot.Site Model, Option<CameraView> Overhead, Seq<(Key Key, CameraView Camera)> Cameras) {
-    internal sealed record Site(DocumentUnits Units, Option<Rhino.Geometry.Plane> Compass, BoundingBox Bounds);
+    internal sealed record Site(DocumentUnits Units, Option<Plane> Compass, BoundingBox Bounds);
 
     internal sealed record Request((long Model, long Cameras) Revision, Seq<(QueuedRender View, Option<long> Port)> Views, Option<CameraView> Live, Option<Guid> Moving) {
         internal bool Steady { get; init; }
@@ -129,7 +128,7 @@ internal sealed record KeyPlanSnapshot(KeyPlanSnapshot.Site Model, Option<Camera
                    + tracks.Bind(static track => track.Points) + cues.Map(static cue => cue.Eye)))
                let steady = prior.Filter(_ => key.Steady).Bind(static held => held.Plan.Overhead).Filter(held => held.Unit == units)
                from plan in steady.IsSome ? IO.pure(steady) : IO.lift(() => bounds.IsValid
-                   ? CameraPlan.Above(site.Compass.IfNone(Rhino.Geometry.Plane.WorldXY), bounds, Pixels, units, site.Units.Tolerances.Absolute).Map(Some)
+                   ? CameraPlan.Above(site.Compass.IfNone(Plane.WorldXY), bounds, Pixels, units, site.Units.Tolerances.Absolute).Map(Some)
                    : Option<CameraView>.None)
                from lines in plan.Filter(_ => site.Bounds.IsValid).Map(overhead => DrawnLines(doc, overhead, kept))
                    .IfNone(static () => IO.pure(Option<ReadOnlyMemory<byte>>.None))

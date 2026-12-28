@@ -15,7 +15,6 @@ using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Layouts;
 using Rasm.RhinoCommon;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Render.Materials;
@@ -41,7 +40,7 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
 
     private static readonly SKColor s_ink = new(0x80, 0x80, 0x80);
 
-    private readonly MaterialControl<material_bond> _bond = Units.Control(static (ref material_units units) => ref units.bond);
+    private readonly MaterialControl<material_bond> _bond = Units.Control(static (ref units) => ref units.bond);
 
     internal static Func<MaterialDesign, Seq<UnitLayout>> Of { get; } = memo<MaterialDesign, Seq<UnitLayout>>(static design =>
         design.Controls<material_units>().Map(units => new UnitLayout(design, units)).Filter(static layout => layout.Numbers is ( > 0d, > 0d, _, _)).Strict());
@@ -50,24 +49,24 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
 
     // --- [SIZES]
 
-    private Option<material_division> Outer => _bond.Rows(static (ref material_bond bond) => ref bond.divisions).In<material_division>(Design).Head.Map(static outer => outer.Row);
+    private Option<material_division> Outer => _bond.Rows(static (ref bond) => ref bond.divisions).In<material_division>(Design).Head.Map(static outer => outer.Row);
 
     private Option<int> Bed
         => Outer.Bind(outer => Drawing.Match(Some: drawing => drawing.Read(Design).Map(static drawn => drawn.bed), None: () => outer.joint)).Map(static joint => int.Max(0, (int)joint - 1));
 
-    internal Field<MaterialDesign, double> Length => Sized("Length", Smallest, Units.Control(static (ref material_units units) => ref Unsafe.As<Vector64<float>, Vector2>(ref units.size).X));
+    internal Field<MaterialDesign, double> Length => Sized("Length", Smallest, Units.Control(static (ref units) => ref Unsafe.As<Vector64<float>, Vector2>(ref units.size).X));
 
-    internal Field<MaterialDesign, double> Height => Sized("Height", Smallest, Units.Control(static (ref material_units units) => ref Unsafe.As<Vector64<float>, Vector2>(ref units.size).Y));
+    internal Field<MaterialDesign, double> Height => Sized("Height", Smallest, Units.Control(static (ref units) => ref Unsafe.As<Vector64<float>, Vector2>(ref units.size).Y));
 
-    internal Field<MaterialDesign, double> Beside => Jointed("Upright joint", Bed.Map(static _ => 0), static (ref material_units units) => ref Unsafe.As<Vector64<float>, Vector2>(ref units.joint).X);
+    internal Field<MaterialDesign, double> Beside => Jointed("Upright joint", Bed.Map(static _ => 0), static (ref units) => ref Unsafe.As<Vector64<float>, Vector2>(ref units.joint).X);
 
-    internal Field<MaterialDesign, double> Above => Jointed("Bed joint", Bed, static (ref material_units units) => ref Unsafe.As<Vector64<float>, Vector2>(ref units.joint).Y);
+    internal Field<MaterialDesign, double> Above => Jointed("Bed joint", Bed, static (ref units) => ref Unsafe.As<Vector64<float>, Vector2>(ref units.joint).Y);
 
     internal Field<MaterialDesign, double> Least {
         get {
-            Seq<MaterialControl<float>> rows = _bond.Rows(static (ref material_bond bond) => ref bond.divisions).In<material_division>(Design).Map(static (entry, index) => (entry.Row.axis, index))
+            Seq<MaterialControl<float>> rows = _bond.Rows(static (ref bond) => ref bond.divisions).In<material_division>(Design).Map(static (entry, index) => (entry.Row.axis, index))
                 .Filter(static row => row.axis is MaterialAxis.Along)
-                .Map(row => _bond.Rows(static (ref material_bond bond) => ref bond.divisions).Row<material_division>(string.Create(CultureInfo.InvariantCulture, $"[{row.index}]")).Control(static (ref material_division division) => ref division.least.X)).Strict();
+                .Map(row => _bond.Rows(static (ref bond) => ref bond.divisions).Row<material_division>(string.Create(CultureInfo.InvariantCulture, $"[{row.index}]")).Control(static (ref division) => ref division.least.X)).Strict();
             return Row.Of<MaterialDesign, double>("Least cut", design => rows.Head.Bind(row => row.Read(design)).Map(static share => share > 0f ? share : Quarter),
                 (design, share) => design.Edit(rows.Fold(MaterialEdit.Empty, (held, row) => held + row.Set((float)share))),
                 static _ => new Domain<double>.Measured(Scale.Percent.Above(double.Epsilon)));
@@ -76,9 +75,9 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
 
     internal FrozenDictionary<uint, Seq<ArcVertex>> Sections {
         get {
-            MaterialRows kinds = _bond.Rows(static (ref material_bond bond) => ref bond.kinds);
+            MaterialRows kinds = _bond.Rows(static (ref bond) => ref bond.kinds);
             return kinds.In<material_unit_kind>(Design).Map((kind, index) => (kind.Row.name, Profile: Profiled(kinds.Row<material_unit_kind>(string.Create(CultureInfo.InvariantCulture, $"[{index}]"))
-                    .Rows(static (ref material_unit_kind held) => ref held.section.corners).In<field_section_corner>(Design).Map(static corner => (new Complex(corner.Row.place, corner.Row.height), (double)corner.Row.radius)).Strict(),
+                    .Rows(static (ref held) => ref held.section.corners).In<field_section_corner>(Design).Map(static corner => (new Complex(corner.Row.place, corner.Row.height), (double)corner.Row.radius)).Strict(),
                     kind.Row.section.mirrored is not 0u))).Filter(static kind => !kind.Profile.IsEmpty).DistinctBy(static kind => kind.name).ToFrozenDictionary(static kind => kind.name, static kind => kind.Profile);
 
             static Seq<ArcVertex> Profiled(Seq<(Complex At, double Radius)> stated, bool mirrored) {
@@ -107,7 +106,7 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
             return (Taken(Bed.Map(static _ => 0), Numbers.Beside), Taken(Bed, Numbers.Above));
 
             Option<(double Low, double High)> Taken(Option<int> row, double width)
-                => row.Bind(entry => _bond.Rows(static (ref material_bond bond) => ref bond.joints).In<material_joint_width>(Design).At(entry)).Map(static held => held.Row)
+                => row.Bind(entry => _bond.Rows(static (ref bond) => ref bond.joints).In<material_joint_width>(Design).At(entry)).Map(static held => held.Row)
                     .Filter(static held => held.most > held.least).Map(held => (width * held.least, width * held.most));
         }
     }
@@ -121,7 +120,7 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
     }
 
     private Field<MaterialDesign, double> Jointed(string name, Option<int> row, MaterialMember<material_units, float> gap)
-        => Sized(name, 0d, row.Map(entry => _bond.Rows(static (ref material_bond bond) => ref bond.joints).Row<material_joint_width>(string.Create(CultureInfo.InvariantCulture, $"[{entry}]")).Control(static (ref material_joint_width joint) => ref joint.width))
+        => Sized(name, 0d, row.Map(entry => _bond.Rows(static (ref bond) => ref bond.joints).Row<material_joint_width>(string.Create(CultureInfo.InvariantCulture, $"[{entry}]")).Control(static (ref joint) => ref joint.width))
             .Filter(own => own.Read(Design).Exists(static width => width > 0f)).IfNone(() => Units.Control(gap)));
 
     private Field<MaterialDesign, double> Sized(string name, double least, MaterialControl<float> control) {
@@ -140,7 +139,7 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
     // --- [DRAWINGS]
 
     internal Option<MaterialControl<material_bond_drawing>> Drawing
-        => Outer.Filter(static outer => outer.drawing > 0u).Map(outer => _bond.Rows(static (ref material_bond bond) => ref bond.drawings).Row<material_bond_drawing>($"[{outer.drawing - 1u}]"));
+        => Outer.Filter(static outer => outer.drawing > 0u).Map(outer => _bond.Rows(static (ref bond) => ref bond.drawings).Row<material_bond_drawing>($"[{outer.drawing - 1u}]"));
 
     internal float Proportion(material_bond_drawing drawing) {
         (double length, double height, double beside, double above) = Numbers;
@@ -243,8 +242,8 @@ internal static class BondEditor {
     private static Option<Row<StudioState>> Drawing(UnitLayout layout)
         => from drawing in layout.Drawing
            from held in drawing.Read(layout.Design)
-           let squares = drawing.Rows(static (ref material_bond_drawing drawn) => ref drawn.marks).Squares
-           let letters = drawing.Rows(static (ref material_bond_drawing drawn) => ref drawn.letters).In<material_bond_letter>(layout.Design)
+           let squares = drawing.Rows(static (ref drawn) => ref drawn.marks).Squares
+           let letters = drawing.Rows(static (ref drawn) => ref drawn.letters).In<material_bond_letter>(layout.Design)
                .Map(static (letter, index) => letter.Name.IfNone(() => string.Create(CultureInfo.InvariantCulture, $"[{index}]"))).Strict()
            from first in letters.Head
            select (Row<StudioState>)(Row.Of<StudioState, DrawnBond>(nameof(Drawing),

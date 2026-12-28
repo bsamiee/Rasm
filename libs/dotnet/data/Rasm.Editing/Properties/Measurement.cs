@@ -80,8 +80,8 @@ public sealed record Measurement<T> where T : notnull {
     // --- [READINGS]
 
     public Option<string> Text
-        => (Value.Value.Bind(held => Values.Map(numbers => (numbers is [var only] ? Scale.DetentAt(only).Map(static mark => mark.Title) : None)
-                .IfNone(() => Domain<T>.Displayed(held, Scale.Notation, Format, numbers)))))
+        => Value.Value.Bind(held => Values.Map(numbers => (numbers is [var only] ? Scale.DetentAt(only).Map(static mark => mark.Title) : None)
+                .IfNone(() => Domain<T>.Displayed(held, Scale.Notation, Format, numbers))))
             || Range.Map(ends => $"{Format.Write(Scale.Notation, ends.Low)}\u2013{Format.Write(Scale.Notation, ends.High)}");
 
     public string Written(double number)

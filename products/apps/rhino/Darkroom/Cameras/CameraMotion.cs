@@ -11,7 +11,6 @@ using Rasm.RhinoCommon.Display.Viewport;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Views;
-using Rasm.RhinoCommon.Panels;
 using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Render;
@@ -88,7 +87,7 @@ internal static class CameraMotion {
         RhinoDoc doc = workspace.Document;
         QueuedRender entry = existing.IfNone(static () => QueuedRender.Of(RenderView.Active));
         return CameraNavigation.Start(doc, "Camera.AddMotion",
-            from method in Offered<AnimationKind>(doc, "Camera.AddMotion", [
+            from method in Offered(doc, "Camera.AddMotion", [
                 ("AddView.Turntable", entry.Camera(doc).Bind(camera => IO.lift<AnimationKind>(() =>
                     new AnimationKind.Orbit(camera.In(doc.ModelUnits).Target, Vector3d.ZAxis, double.Tau)).OnMainThread)),
                 ("Camera.Connect", Connected(workspace, entry.SourceId)),
@@ -135,7 +134,7 @@ internal static class CameraMotion {
     // --- [PICKING]
 
     internal static IO<CameraPath> Rail(RhinoDoc doc, bool target)
-        => Offered<CameraPath>(doc, target ? "Camera.TargetPath" : "Camera.EyePath", [
+        => Offered(doc, target ? "Camera.TargetPath" : "Camera.EyePath", [
                ("Camera.DrawPath", Prompt.Of(Wording.Write(LocalText.Culture, target ? "Camera.DrawAimRail" : "Camera.DrawEyeRail"),
                    StockRequest.Polyline(static getter => getter.MinPointCount = 2), polyline => Viewports.With(doc, ViewportTarget.Active, row => IO.lift(() =>
                        Fault.Unless(Viewports.SpaceIn(row.Viewport).Equals(Space.Model) && polyline.IsValid, RhinoReason.Invalid, Wording.Write(LocalText.Culture, "Camera.ModelPath"))

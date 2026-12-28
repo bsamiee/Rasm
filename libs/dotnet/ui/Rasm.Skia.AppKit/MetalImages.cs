@@ -130,8 +130,9 @@ public static class MetalImages {
         using IMTLCommandQueue? queue = texture.Device.CreateCommandQueue();
         using IMTLCommandBuffer? commands = queue?.CommandBuffer();
         using IMTLBlitCommandEncoder? blit = commands?.BlitCommandEncoder;
-        if (commands is null || blit is null) return Fault.Of(SkiaReason.Refused, info);
-        return Optional(texture.Device.CreateBuffer(stride * texture.Height, MTLResourceOptions.StorageModeShared))
+        return commands is null || blit is null
+            ? Fault.Of(SkiaReason.Refused, info)
+            : Optional(texture.Device.CreateBuffer(stride * texture.Height, MTLResourceOptions.StorageModeShared))
             .ToFin(Fault.Of(SkiaReason.Refused, info)).Bind(copy => Try.lift(Fin<IMTLBuffer> () => {
                 blit.CopyFromTexture(texture, 0, 0, default, new MTLSize((nint)texture.Width, (nint)texture.Height, 1), copy, 0, stride, 0);
                 blit.EndEncoding();

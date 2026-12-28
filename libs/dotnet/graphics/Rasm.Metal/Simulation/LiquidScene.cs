@@ -2,7 +2,6 @@ using System.Numerics;
 using Metal;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Traversals;
 using UnitsNet;
 
 namespace Rasm.Metal.Simulation;

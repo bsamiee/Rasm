@@ -5,7 +5,6 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Capture;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Display.Pages;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -55,8 +54,8 @@ internal sealed record ViewedMaterial(MaterialResolution Found, MaterialResoluti
 internal static class ViewCheck {
     private const double Unseen = 0.001;
 
-    private static readonly Guid s_darkroom = new Guid(0xb5bac151, 0x510d, 0x4dc3, 0x9f, 0x2d, 0x14, 0x52, 0x6e, 0x39, 0xd7, 0x93);
-    private static readonly Guid s_finishing = new Guid(0x4ec27339, 0x5b71, 0x4c7e, 0x91, 0xf0, 0x86, 0xa3, 0x4c, 0xf0, 0x50, 0xd3);
+    private static readonly Guid s_darkroom = new(0xb5bac151, 0x510d, 0x4dc3, 0x9f, 0x2d, 0x14, 0x52, 0x6e, 0x39, 0xd7, 0x93);
+    private static readonly Guid s_finishing = new(0x4ec27339, 0x5b71, 0x4c7e, 0x91, 0xf0, 0x86, 0xa3, 0x4c, 0xf0, 0x50, 0xd3);
 
     internal static Group<StudioState> Rows { get; } = new(
         Row.Of(Property.Of(static (StudioState state) => state.Bench.Delivery.Most) with { Domain = static _ => new Domain<int>.Measured(Scale.Count.Above(1d)) }) with {
@@ -123,6 +122,5 @@ internal static class ViewCheck {
            select again;
 
     // --- [RENDER]
-
 
 }

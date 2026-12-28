@@ -116,7 +116,7 @@ public sealed class ProcessListTests {
                 </ColorDecision>
             </ColorDecisionList>
             """u8.ToArray()).ThrowIfFail());
-        return Assert.AllAsync(new[] { LutFormat.ColorDecisionList, LutFormat.ColorCorrection }, async format =>
+        return Assert.AllAsync([LutFormat.ColorDecisionList, LutFormat.ColorCorrection], async format =>
             Assert.Equal(grade, format.Decode(Encoding.UTF8.GetBytes((await WrittenAsync(format, grade)).ToString())).ThrowIfFail()));
     }
 

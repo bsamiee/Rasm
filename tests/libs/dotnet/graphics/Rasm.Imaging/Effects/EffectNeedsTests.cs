@@ -16,14 +16,14 @@ namespace Rasm.Imaging.Tests.Effects;
 public sealed class EffectNeedsTests {
     private static readonly FlareScene s_dark = new() { Lamps = [new FlareSource(new LampPlace.Sun())], Elements = [] };
 
-    public static TheoryData<IEffect> Idle => new() {
+    public static TheoryData<IEffect> Idle => [
         new SceneExposure(),
         s_dark,
         new Fog.Depth { Density = 0f },
         new EdgeDetect { Lines = new EdgeLines { Width = None } },
         new MapDisplacement(MapReading.Gradient) { Source = Some("missing.png") },
         new CornerPin(),
-    };
+    ];
 
     [Theory]
     [MemberData(nameof(Idle), DisableDiscoveryEnumeration = true)]

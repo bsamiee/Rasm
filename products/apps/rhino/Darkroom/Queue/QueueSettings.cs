@@ -1,13 +1,11 @@
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using NodaTime;
-using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Pixels;
 using Rasm.Processes;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Panels;
 using Rasm.RhinoCommon.PlugIns.Notices;
 using Rasm.RhinoCommon.Render.Queues;
 using Rasm.Skia.Panels;
@@ -133,7 +131,7 @@ internal static partial class NoticeSender {
                     from logged in IO.lift(() => Session.Logger.Iter(logger => Noticed(logger, title, description)))
                     from shown in when(settings.Here, Reported(Posted(notice, title, description, action, document))).As()
                     from sent in settings.Topic.Filter(_ => settings.Phone && notice is QueueNotice.Complete or QueueNotice.Stopped or QueueNotice.Held or QueueNotice.Failed)
-                        .Traverse(topic => (new PushTopic(settings.Server, topic) { Timeout = settings.Wait }).Send(notice.Pushed(title, description), DarkroomPlugIn.Clock, client)).As()
+                        .Traverse(topic => new PushTopic(settings.Server, topic) { Timeout = settings.Wait }.Send(notice.Pushed(title, description), DarkroomPlugIn.Clock, client)).As()
                     select unit);
 
     private static IO<Unit> Reported(IO<Unit> delivery)

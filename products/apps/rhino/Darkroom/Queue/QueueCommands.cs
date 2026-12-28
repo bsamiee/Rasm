@@ -51,7 +51,7 @@ internal static class QueueCommands {
                    Property.Of(static (Menu menu) => menu.Draft.Overscan),
                    Property.Of(static (Menu menu) => menu.Draft.Region) with {
                        Domain = static menu => new Domain<Option<RenderRegion>>.Offered(
-                           Seq<Option<RenderRegion>>(None, RenderRegion.ActionFrame, RenderRegion.TitleFrame, menu.Draft.Region).Distinct()) { Open = true },
+                           Seq(None, RenderRegion.ActionFrame, RenderRegion.TitleFrame, menu.Draft.Region).Distinct()) { Open = true },
                    },
                    .. (QueuedRender.Stated(static entry => entry.Clay, new Clay()) + QueuedRender.Stated(static entry => entry.Quality, quality))
                        .Map(static setting => setting.Under(Property.Of(static (Menu menu) => menu.Draft))),

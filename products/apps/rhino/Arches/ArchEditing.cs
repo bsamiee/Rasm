@@ -208,16 +208,14 @@ internal static class ArchEditing {
         Presentation = new("ArchStones") { Caption = "Stones", Help = "Number the stones from the left foot and list how many of each to cut. Equal stones share a block. Turn Blocks off for individual solids.", Icon = ArchesPlugIn.Icon("Stones") },
     };
 
-    private static string Scheduled(MasonryUnit unit, int count, Func<double, string> measured) {
-        return LocalText.Of("{0} × {1}   {2} by {3}, {4} deep", LocalText.Of(unit.Kind.Is(UnitKind.Voussoir) ? "Stone" : unit.Kind.Name).Local, LocalText.Culture.Figure(count),
+    private static string Scheduled(MasonryUnit unit, int count, Func<double, string> measured) => LocalText.Of("{0} × {1}   {2} by {3}, {4} deep", LocalText.Of(unit.Kind.Is(UnitKind.Voussoir) ? "Stone" : unit.Kind.Name).Local, LocalText.Culture.Figure(count),
             measured(unit.Size.Length), measured(unit.Size.Height), measured(unit.Depth.IfNone(0d))).Local;
-    }
 
     private static Fin<Seq<RhinoObject>> Members(RhinoDoc doc, RhinoObject owner, bool writable = false)
         => ArchObjects.Definition.ObjectIds(owner).Traverse(id =>
             from member in Conversions.Required(doc.Objects.FindId(id), subject: id)
-            from accepted in Fault.Unless(!writable || member.IsNormal && !member.IsReference && Optional(doc.Layers.FindIndex(member.Attributes.LayerIndex))
-                .Exists(static layer => layer.IsVisible && !layer.IsLocked), RhinoReason.Unwritable, id)
+            from accepted in Fault.Unless(!writable || (member.IsNormal && !member.IsReference && Optional(doc.Layers.FindIndex(member.Attributes.LayerIndex))
+                .Exists(static layer => layer.IsVisible && !layer.IsLocked)), RhinoReason.Unwritable, id)
             select member).As();
 
     private sealed record CutStones(Seq<RhinoObject> Source, string Name, Seq<GeometryPair> Loose, Seq<InstanceSeries> Blocks, Seq<MasonryUnit> Units);

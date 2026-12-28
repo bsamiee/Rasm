@@ -4,7 +4,6 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.PlugIns.Input;

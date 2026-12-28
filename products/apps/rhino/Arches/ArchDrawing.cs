@@ -8,7 +8,6 @@ using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Sheets;
 using Rasm.Editing;
-using Rasm.Geometry.Curves;
 using Rasm.Masonry;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Pages;
@@ -17,14 +16,12 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Documents.Views;
-using Rasm.RhinoCommon.Panels;
 using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.RhinoCommon.PlugIns.Notices;
 using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
-using Rhino.DocObjects;
 
 namespace Arches;
 

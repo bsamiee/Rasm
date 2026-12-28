@@ -17,7 +17,6 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Documents.Views;
-using Rasm.RhinoCommon.Panels;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Content;

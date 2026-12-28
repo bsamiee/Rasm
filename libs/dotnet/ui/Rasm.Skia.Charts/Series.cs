@@ -155,7 +155,7 @@ public sealed record Series {
     internal Option<Placement> Placement => Marks.Current.Bind(static marks => marks is Placement placement ? Some(placement) : None);
 
     internal Fin<Marks> In(PlotFrame frame)
-        => Failure.Match<Fin<Marks>>(
+        => Failure.Match(
             Some: static error => error,
             None: () => Placement.Map(placement => placement.In(frame)).IfNone(() => Marks.Current.IfNone(static () => Seq<Observation>())));
 

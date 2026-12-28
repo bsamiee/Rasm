@@ -1,4 +1,5 @@
 using System.Diagnostics.Tracing;
+using System.Globalization;
 using System.Linq.Expressions;
 using NodaTime;
 using Rasm.Editing;
@@ -92,7 +93,7 @@ public sealed class CatalogTests(RasterFixture raster) {
                 ControlKind.Menu, ControlKind.Text, ControlKind.Radio, ControlKind.Radial),
             .. Kinds(static held => held.Text, static (bound, kind) => new TextField(bound) { Kind = kind, Clears = true },
                 ControlKind.Text, ControlKind.Paragraph, ControlKind.Search, ControlKind.Secret, ControlKind.Code),
-            .. Seq(CellTool.Pen, CellTool.Part).Map((tool, index) => new Exhibit(FormattableString.Invariant($"Cells {index}"), new CellEditor<bool>(
+            .. Seq(CellTool.Pen, CellTool.Part).Map((tool, index) => new Exhibit(string.Create(CultureInfo.InvariantCulture, $"Cells {index}"), new CellEditor<bool>(
                 Held("Threading", CellGrid.Marked(CellLine.Column, items.Count, items.Map(static (_, at) => Some(at)))),
                 Held("Pen", new CellPen<bool>(Kind: true) { Tool = tool }), Ground: false) { Kinds = Some<Seq<bool>>([true, false]), Alone = CellLine.Column })),
             new("Collapsed search", new TextField(Bind(static held => held.Text)) { Kind = ControlKind.Search, Collapses = true }),
@@ -114,7 +115,7 @@ public sealed class CatalogTests(RasterFixture raster) {
         Bound<T> Bind<T>(Expression<Func<Settings, T>> member) where T : notnull => Property.Of(member).In(state);
         Seq<Exhibit> Kinds<T>(Expression<Func<Settings, T>> member, Func<Bound<T>, ControlKind, View> draw, params Seq<ControlKind> kinds) where T : notnull {
             Bound<T> value = Bind(member);
-            return kinds.Map((kind, index) => new Exhibit(FormattableString.Invariant($"{value.Name} {index}"), draw(value, kind)));
+            return kinds.Map((kind, index) => new Exhibit(string.Create(CultureInfo.InvariantCulture, $"{value.Name} {index}"), draw(value, kind)));
         }
     }
 }

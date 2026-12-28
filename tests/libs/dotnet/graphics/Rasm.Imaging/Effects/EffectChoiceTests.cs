@@ -75,8 +75,8 @@ public sealed class EffectChoiceTests {
 
     [Fact]
     public void EveryDisplayEncodingALatticeBakeWritesCanBeReadBackIncludingBothRangesOfPqAndHlg() {
-        ImmutableHashSet<Transfer> read = [.. Offered(static (LutInput.Encoded state) => state.Transfer, LutInput.Encoded.Default)];
-        ImmutableHashSet<Transfer> written = [.. Offered(static (EffectLut table) => table.Transfer, new EffectLut())];
+        ImmutableHashSet<Transfer> read = [.. Offered(static state => state.Transfer, LutInput.Encoded.Default)];
+        ImmutableHashSet<Transfer> written = [.. Offered(static table => table.Transfer, new EffectLut())];
         ImmutableHashSet<Transfer> displayed = [.. new[] { DynamicRange.Standard, DynamicRange.High }
             .SelectMany(static range => new Transfer[] { Transfer.Pq.Of(range).ThrowIfFail(), Transfer.Hlg.Of(range).ThrowIfFail() })];
 
@@ -86,7 +86,7 @@ public sealed class EffectChoiceTests {
 
     [Fact]
     public void AShapedLatticeMayBeSavedAsACubeButNeverAsAOneDimensionalCurve() {
-        Seq<LutFormat> formats = Offered(static (EffectLut table) => table.Format, new EffectLut());
+        Seq<LutFormat> formats = Offered(static table => table.Format, new EffectLut());
 
         Assert.Contains(LutFormat.Cube, formats);
         Assert.DoesNotContain(LutFormat.Spi1d, formats);

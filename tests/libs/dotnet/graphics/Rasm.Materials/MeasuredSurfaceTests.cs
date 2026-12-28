@@ -2,10 +2,9 @@ using System.Numerics;
 using Rasm.Imaging.Pixels;
 using Xunit;
 
-namespace Rasm.Materials.Tests;
-
 using UnitsNet;
 
+namespace Rasm.Materials.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MeasuredSurfaceTests {

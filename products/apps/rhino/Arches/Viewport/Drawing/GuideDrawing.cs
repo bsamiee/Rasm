@@ -48,7 +48,7 @@ internal static class GuideDrawing {
     public static Option<WidgetPaint> Wash(ColorBinding color, double light, double dark) => Some<WidgetPaint>(new ColorBinding.Pair(Faded(color, light), Faded(color, dark)));
 
     internal static Option<WidgetPaint> Between(Scalar at, params Seq<ColorBinding> inks)
-        => Some<WidgetPaint>(WidgetPaint.Between(at, inks.Map(static (ink, index) => new GradientStop((double)index, ink)).Strict()));
+        => Some(WidgetPaint.Between(at, inks.Map(static (ink, index) => new GradientStop(index, ink)).Strict()));
 
     internal static HashMap<WidgetStyleState, WidgetStyle> Hot(WidgetStyle style) => HashMap((WidgetStyleState.Hover, style), (WidgetStyleState.Focused, style));
 
@@ -251,6 +251,6 @@ internal static class GuideDrawing {
         }) + axes + snap;
     }
 
-    public static Widget Opening(Arch arch) => new(arch.Stood.Map(bay => Trace(Path(bay.At(bay.OpeningOutline), closed: true),
+    public static Widget Opening(Arch arch) => new(arch.Stood.Map(static bay => Trace(Path(bay.At(bay.OpeningOutline), closed: true),
         s_enclosing with { Stroke = Some<WidgetPaint>(Active), Fill = WidgetStyleSheet.Tint(Active, 0.085d), OccludedOpacity = 0.55d })).Strict());
 }

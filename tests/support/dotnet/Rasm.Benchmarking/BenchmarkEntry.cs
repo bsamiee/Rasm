@@ -54,10 +54,10 @@ file sealed class HostThreadValidator : IValidator {
 
     public bool TreatsWarningsAsErrors => true;
 
-    public IAsyncEnumerable<BenchmarkDotNet.Validators.ValidationError> ValidateAsync(ValidationParameters validationParameters)
+    public IAsyncEnumerable<ValidationError> ValidateAsync(ValidationParameters validationParameters)
         => validationParameters.Benchmarks
             .Where(static benchmark => !HostThread.Equals(benchmark.Job.Infrastructure.Toolchain))
-            .Select(static benchmark => new BenchmarkDotNet.Validators.ValidationError(isCritical: true, "This suite runs inside its host, so it takes no runtime or toolchain option.", benchmark))
+            .Select(static benchmark => new ValidationError(isCritical: true, "This suite runs inside its host, so it takes no runtime or toolchain option.", benchmark))
             .ToAsyncEnumerable();
 }
 

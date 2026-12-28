@@ -134,7 +134,7 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
     }
 
     private static Seq<Row<TState>> Whole(StateShape shape, Seq<Type> path)
-        => shape is StateShape.Record ? Expanded(shape, path) : Rowed(Row.Of<TState, TState>(static state => state), shape, path);
+        => shape is StateShape.Record ? Expanded(shape, path) : Rowed(Of<TState, TState>(static state => state), shape, path);
 
     private static Seq<Row<TState>> Expanded(StateShape shape, Seq<Type> path) => path.Exists(static seen => seen == typeof(TState)) ? [] : Spread(shape, path.Add(typeof(TState)));
 

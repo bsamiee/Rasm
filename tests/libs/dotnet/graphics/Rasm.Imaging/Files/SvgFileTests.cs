@@ -1,11 +1,9 @@
 using System.Numerics;
 using System.Text;
 using Rasm.Geometry;
-using Rasm.Geometry.Curves;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Testing;
-using UnitsNet;
 using Xunit;
 
 namespace Rasm.Imaging.Tests.Files;

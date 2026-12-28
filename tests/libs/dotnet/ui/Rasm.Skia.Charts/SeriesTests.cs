@@ -35,7 +35,7 @@ public sealed class SeriesTests {
     public void AHistogramReachesExactlyAcrossItsBinsFromOneBinUp()
         => Gen.Int[-8, 8].Select(Gen.Int[1, 8], Gen.Int[1, 4]).Sample(static (low, width, bins) => {
             Seq<float> cuts = toSeq(Enumerable.Range(0, bins + 1).Select(index => (float)(low + index * width)));
-            Series series = Series.Histogram<float>("Reading", [low + width / 2f], edges: Some(cuts));
+            Series series = Series.Histogram("Reading", [low + width / 2f], edges: Some(cuts));
 
             AxisRange reach = Assert.Single(Plotted<Figure.Bars>(series).Extent(PhysicalAxis.Horizontal).Range.ToSeq());
 
@@ -48,7 +48,7 @@ public sealed class SeriesTests {
     [Fact]
     public void GaussianDensityNormalizesByBandwidthAndFiniteSampleCount() {
         const float Bandwidth = 0.5f;
-        Series series = Series.Density<float>("Reading", [-1f, 1f, float.NaN], Factor.Validated(Bandwidth).ThrowIfFail(),
+        Series series = Series.Density("Reading", [-1f, 1f, float.NaN], Factor.Validated(Bandwidth).ThrowIfFail(),
             AxisRange.Validated(-1f, 1f).ThrowIfFail(), count: 3);
         ReadOnlySpan<float> actual = Plotted<Figure.Curve>(series).Samples.Items.AsSpan();
 

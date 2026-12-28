@@ -20,7 +20,6 @@ using Rasm.Materials.Layouts;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Capture;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -239,9 +238,9 @@ internal static class SampleSheet {
         AgedDesign aged = AgedDesign.Of(finish.Design);
         SampleLayout layout = new(sheet.DrawingSpace.Inset(UnitsNet.Length.FromMillimeters(5)), last.IsNone && !aged.Controls.IsEmpty);
         Seq<double> years = Seq(0d, asked.Oldest / 3d, asked.Oldest);
-        return from bond in (finish.Design.Controls<material_units>().IsEmpty ? IO.pure(Option<Fin<MaterialPieces>>.None)
+        return from bond in finish.Design.Controls<material_units>().IsEmpty ? IO.pure(Option<Fin<MaterialPieces>>.None)
             : MaterialPieces.Of(finish.Design, new LayoutRequest { Tile = Some((finish.Formed, finish.Formed)) }).OffMainThread.Map(static read => Some(Fin.Succ(read)))
-                | @catch(RhinoResults.NotCancelled, static error => IO.pure(Some(Fin.Fail<MaterialPieces>(error)))))
+                | @catch(RhinoResults.NotCancelled, static error => IO.pure(Some(Fin.Fail<MaterialPieces>(error))))
                let listed = bond.Bind(static read => read.ToOption())
                from wall in state.Finish.Filter(_ => listed.IsSome && !state.Selected.IsEmpty).Traverse(worn => new MaterialTarget.Surfaces(state.Targets).Reached(state.Document)
                    .Bind(reached => Placement.Laid(state, worn, reached))).As()
@@ -265,8 +264,6 @@ internal static class SampleSheet {
                    + Ruled(state, asked.Printed, layout.Sample).Map(tick => lettered(tick.Name, tick.At, layout.Sample.Bottom - UnitsNet.Length.FromMillimeters(5)))).Traverse(identity).As())
                select (sample.Cons(states) + Ruler(state, asked.Printed, layout.Sample) + section.Map<PageMark>(held => Profile(held, layout.Section)).ToSeq() + texts).Strict();
     }
-
-
 
     private static string Heading(StudioState state, MaterialFinish finish, DeliverySettings asked, AgedDesign aged, bool last)
         => LocalText.Write("Shown at {scale}. It repeats every {width}.", ("scale", DeliverySettings.Named(state.Units, asked.Printed)), ("width", state.Units.Format(finish.Width)))
@@ -320,7 +317,7 @@ internal static class SampleSheet {
 
         Vector4 Texel(int column, int row) => picture[Turned(row, picture.Extent.Height) * picture.Extent.Width + Turned(column, picture.Extent.Width)];
 
-        static int Turned(int place, int side) => ((place % side) + side) % side;
+        static int Turned(int place, int side) => (place % side + side) % side;
     }
 
     // --- [RULER]

@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text.Json;
@@ -107,10 +106,10 @@ public sealed class EffectChainTests(Fixtures fixtures) {
 
     // --- [EDITING]
 
-    public static TheoryData<Effect> Mixed { get; } = new() {
+    public static TheoryData<Effect> Mixed { get; } = [
         EffectSamples.Entry(new SceneExposure(2f)) with { Where = Coverage.Center },
         EffectSamples.Entry(new SceneExposure(2f)) with { Blend = BlendingMode.Screen },
-    };
+    ];
 
     [Theory]
     [MemberData(nameof(Mixed), DisableDiscoveryEnumeration = true)]
@@ -384,10 +383,10 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         });
     }
 
-    public static TheoryData<IEffect> Reading => new() {
+    public static TheoryData<IEffect> Reading => [
         ColorLut.Default with { Lut = Some("looks/lost.cube") },
         new MapDisplacement(MapReading.Gradient) { Source = Some("looks/lost.cube"), Amount = new(0.1f, -0.2f) },
-    };
+    ];
 
     [Theory]
     [MemberData(nameof(Reading), DisableDiscoveryEnumeration = true)]

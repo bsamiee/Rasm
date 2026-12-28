@@ -4,7 +4,7 @@ namespace Rasm.Editing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Entry<T>([property: KeyAttribute] Key Key, T Value) where T : notnull;
+public sealed record Entry<T>([property: Key] Key Key, T Value) where T : notnull;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

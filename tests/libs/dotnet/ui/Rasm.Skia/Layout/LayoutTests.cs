@@ -59,7 +59,7 @@ public sealed class LayoutTests(RasterFixture ui) {
         Fault<SkiaReason> failure = Expect.FailedReason(ui.Stage(SKRect.Create(320f, 240f)).Show([Panel(new View.Flex(PhysicalAxis.Vertical, row, row))], NodaTime.Duration.Zero),
             SkiaReason.Repeated);
 
-        Assert.Equal<Key>([RasterFixture.Pane, repeated], Assert.IsType<Seq<Key>>(failure.Subject));
+        Assert.Equal<Key>([Pane, repeated], Assert.IsType<Seq<Key>>(failure.Subject));
     }
 
     // --- [FLOW]
@@ -85,7 +85,7 @@ public sealed class LayoutTests(RasterFixture ui) {
         View fitted = new View.Fitted(Cell(new Key.Ordinal(0), 120f, 20f), Cell(new Key.Ordinal(1), 80f, 20f));
         Mount panel = Mounted(fitted, new SKSize(width, 100f));
 
-        Assert.Equal(new Key.Path([RasterFixture.Pane, new Key.Ordinal(chosen)]), Assert.Single(panel.Accessibility[RasterFixture.Pane].Flattened).Key);
+        Assert.Equal(new Key.Path([Pane, new Key.Ordinal(chosen)]), Assert.Single(panel.Accessibility[Pane].Flattened).Key);
     }
 
     [Fact]
@@ -164,13 +164,13 @@ public sealed class LayoutTests(RasterFixture ui) {
         }), size, culture);
 
     private static Seq<AccessibilityNode> Realized(Mount mount)
-        => mount.Accessibility[RasterFixture.Pane].Flattened.Filter(static node => node.Role == AccessibilityRole.Group);
+        => mount.Accessibility[Pane].Flattened.Filter(static node => node.Role == AccessibilityRole.Group);
 
     [Fact]
     public void ScrollingReplacesDistantRowsWithTheVisibleWindowAndItsNeighbours() {
         InputEvent.Scroll wheel = new(EditPhase.Step, new SKPoint(40f, 40f), new Vector2(0f, -600f)) { Precise = true };
 
-        Seq<AccessibilityNode> rows = Realized(Hundred(PhysicalAxis.Vertical, new SKSize(200f, 100f)).Receive(RasterFixture.Pane, wheel, NodaTime.Duration.FromMilliseconds(10)).Next);
+        Seq<AccessibilityNode> rows = Realized(Hundred(PhysicalAxis.Vertical, new SKSize(200f, 100f)).Receive(Pane, wheel, NodaTime.Duration.FromMilliseconds(10)).Next);
 
         Assert.DoesNotContain(rows, static node => node.Path.Last == Some<Key>(new Key.Ordinal(0u)));
         Assert.Contains(rows, static node => node.Frame.Top <= 50f && node.Frame.Bottom >= 50f);
@@ -193,7 +193,7 @@ public sealed class LayoutTests(RasterFixture ui) {
         View.List list = new(PhysicalAxis.Vertical, items, static key => Cell(key, 100f, 0f)) { Extent = new StyleLength(0f) };
         Mount panel = Mounted(list, new SKSize(200f, 100f));
 
-        Assert.Equal<Key>(items.Map(static key => key.Under(RasterFixture.Pane)), panel.Accessibility[RasterFixture.Pane].Flattened.Map(static node => node.Key));
+        Assert.Equal<Key>(items.Map(static key => key.Under(Pane)), panel.Accessibility[Pane].Flattened.Map(static node => node.Key));
     }
 
     [Fact]
@@ -207,7 +207,7 @@ public sealed class LayoutTests(RasterFixture ui) {
         float distance = Framed(panel, next).Top - 10f;
         InputEvent.Scroll wheel = new(EditPhase.Step, new SKPoint(40f, 40f), new Vector2(0f, -distance)) { Precise = true };
 
-        Mount moved = panel.Receive(RasterFixture.Pane, wheel, NodaTime.Duration.FromMilliseconds(10)).Next;
+        Mount moved = panel.Receive(Pane, wheel, NodaTime.Duration.FromMilliseconds(10)).Next;
 
         Assert.Equal(10f, Framed(moved, next).Top, 1e-3f);
         Assert.Equal(Framed(moved, next).Top, Framed(moved, first).Bottom, 1e-3f);
@@ -307,7 +307,7 @@ public sealed class LayoutTests(RasterFixture ui) {
         Key anchor = new Key.Named("anchor");
         SKPoint point = new(100f, 90f);
         Stage stage = new(SKRect.Create(200f, 100f), 1f) { Targets = [(anchor, point)] };
-        PaneContent menu = new(RasterFixture.Pane, new Place.Beside(Some(anchor)), Tier.Menu, new View.Layers()) { Width = Fixed(80f), Height = Fixed(40f) };
+        PaneContent menu = new(Pane, new Place.Beside(Some(anchor)), Tier.Menu, new View.Layers()) { Width = Fixed(80f), Height = Fixed(40f) };
 
         PresentedPane placed = Settled(stage, menu);
 
@@ -324,7 +324,7 @@ public sealed class LayoutTests(RasterFixture ui) {
         Stage stage = new(SKRect.Create(450f, 300f), 1f) {
             Regions = [new StageRegion(blocked, occupied) { Occupied = [occupied] }, new StageRegion(free, available)],
         };
-        PaneContent pane = new(RasterFixture.Pane, new Place.Floating(UnitPoint.Center) { Region = Region.Each }, Tier.Panel, new View.Layers()) {
+        PaneContent pane = new(Pane, new Place.Floating(UnitPoint.Center) { Region = Region.Each }, Tier.Panel, new View.Layers()) {
             Width = Fixed(80f), Height = Fixed(40f),
         };
 

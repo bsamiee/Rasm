@@ -1,6 +1,5 @@
 using Darkroom.Grading;
 using Darkroom.Output.Formats;
-using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging;

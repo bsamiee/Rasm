@@ -151,7 +151,7 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
               from gathered in context.Diffusing(Diffusion)
               from reach in EffectReach.Widest(layers, layer =>
                   from sites in layer.Population.Reach(context)
-                  from streaked in layer.Exposure.Traverse((MotionBlur blur) => context.Reach(blur)).As()
+                  from streaked in layer.Exposure.Traverse(blur => context.Reach(blur)).As()
                   select sites + streaked.IfNone(new EffectReach(0)))
               select reach + gathered;
 

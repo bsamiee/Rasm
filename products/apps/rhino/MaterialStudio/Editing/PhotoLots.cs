@@ -2,7 +2,6 @@ using MaterialStudio.Library;
 using MaterialStudio.Repairs;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.PlugIns;
@@ -35,7 +34,7 @@ internal sealed record PhotoLots(Seq<PaletteColor> Found, Seq<PaletteColor> Lots
             static (held, mix) => Fault.Unless(!mix.IsEmpty, RhinoReason.Missing, nameof(Lots)).Map(_ => held with { Lots = mix })).Drawn(static bound => MaterialGallery.Swatches(bound, weighed: true)) with {
             Help = "Each becomes a lot with this share, of the nearest clay fired to its color. Leave out what is not a brick.",
         },
-        Row.Show<PhotoLots>("Left out", static held => new View.Flex(PhysicalAxis.Horizontal, held.LeftOut.Map(static color => (View)(ColorPicker.Patch(color.Color) with {
+        Row.Show<PhotoLots>("Left out", static held => new View.Flex(PhysicalAxis.Horizontal, held.LeftOut.Map(static color => (ColorPicker.Patch(color.Color) with {
             Width = new Sizing.Fixed(new StyleLength { Controls = 0.6f }),
             Height = new Sizing.Fixed(new StyleLength { Controls = 0.6f }),
         }))) { Wraps = true, Gap = Gap.Row }) with {
@@ -48,7 +47,7 @@ internal sealed record PhotoLots(Seq<PaletteColor> Found, Seq<PaletteColor> Lots
         => (from region in state.Bench.Gallery.Photo
             from photo in state.Photo
             select IO.lift(() => from seen in photo.Look(region)
-                                 from wall in WallMatch.Read(photo, region, seen, state.Finish.Map(static finish => RepairEvent.Present(finish.Design)).Filter(static years => years > 0d).IfNone((double)state.Bench.Delivery.Oldest))
+                                 from wall in WallMatch.Read(photo, region, seen, state.Finish.Map(static finish => RepairEvent.Present(finish.Design)).Filter(static years => years > 0d).IfNone(state.Bench.Delivery.Oldest))
                                  select Of(seen.Palette.Joined().Colors, Blend.Joints(state), wall))).Match(
             Some: read => read.OffMainThread.Bind(lots => StudioPanel.Interface.Ask(state.Document,
                 new Question<PhotoLots>("Lots from the photo", lots, Rows, lots.Wall.IsSome

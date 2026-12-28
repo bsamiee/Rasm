@@ -45,7 +45,7 @@ internal sealed record ArchStone(Arch Bay, MasonryUnit Unit) {
                 return Seq(Snapped(at.Real), Snapped(at.Imaginary), corner.Bulge);
             })));
         });
-        return (InstanceSeries.Measured("Stone", Seq((double)layer, Through.Length * double.Sign(Bay.Inward * face.ZAxis)) + ends), frame);
+        return (InstanceSeries.Measured("Stone", Seq(layer, Through.Length * double.Sign(Bay.Inward * face.ZAxis)) + ends), frame);
 
         double Snapped(double value) => double.Round(2d * value / tolerance, MidpointRounding.ToEven) * tolerance / 2d;
     }

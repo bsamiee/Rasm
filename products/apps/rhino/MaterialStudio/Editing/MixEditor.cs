@@ -13,10 +13,8 @@ using Rasm.Materials.Designs;
 using Rasm.Materials.Layouts;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Materials;
-using Rasm.RhinoCommon.Panels;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Widgets;
@@ -82,15 +80,15 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
     private const int Fittings = 3;
     private const string Unread = "nothing says how the bond runs over it";
 
-    private static readonly MaterialMember<material_clay, Vector3> s_tone = static (ref material_clay clay) => ref clay.body.matrix.body.color;
+    private static readonly MaterialMember<material_clay, Vector3> s_tone = static (ref clay) => ref clay.body.matrix.body.color;
 
-    internal MaterialRows Lots { get; } = Units.Rows(static (ref material_units units) => ref units.lots);
-    private MaterialControl<Vector2> Pack { get; } = Units.Control(static (ref material_units units) => ref units.gathering.pack);
-    private MaterialControl<uint> Open { get; } = Units.Control(static (ref material_units units) => ref units.gathering.open);
+    internal MaterialRows Lots { get; } = Units.Rows(static (ref units) => ref units.lots);
+    private MaterialControl<Vector2> Pack { get; } = Units.Control(static (ref units) => ref units.gathering.pack);
+    private MaterialControl<uint> Open { get; } = Units.Control(static (ref units) => ref units.gathering.open);
 
     internal static Func<MaterialDesign, Seq<Blend>> Of { get; } = memo<MaterialDesign, Seq<Blend>>(static design =>
         design.Controls<material_units>()
-            .Map(units => new Blend(units, Fired(design, units.Step), units.Rows(static (ref material_units held) => ref held.lots).In<material_lot>(design).Map(static (lot, index) => lot.Name.Map(static name => (name, LocalText.Culture.TextInfo.ToTitleCase(name)))
+            .Map(units => new Blend(units, Fired(design, units.Step), units.Rows(static (ref held) => ref held.lots).In<material_lot>(design).Map(static (lot, index) => lot.Name.Map(static name => (name, LocalText.Culture.TextInfo.ToTitleCase(name)))
                 .IfNone(() => (string.Create(CultureInfo.InvariantCulture, $"[{index}]"), LocalText.Write("Lot {number, number}", ("number", index + 1))))).Strict()))
             .Filter(static blend => !blend.Names.IsEmpty).Strict());
 
@@ -101,7 +99,7 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
 
     private static Option<(MaterialRows Lots, MaterialRows Clays)> Fired(MaterialDesign design, string step)
         => Some(design.Control<material_fired_clay>(step)).Filter(fired => fired.Read(design).IsSome).Map(static fired =>
-            (fired.Rows(static (ref material_fired_clay clay) => ref clay.kiln.lots), fired.Rows(static (ref material_fired_clay clay) => ref clay.clays)));
+            (fired.Rows(static (ref clay) => ref clay.kiln.lots), fired.Rows(static (ref clay) => ref clay.clays)));
 
     private Key Home => new Key.Named(Lots.Place.IfFail(Lots.Step));
 
@@ -157,7 +155,7 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
     private Field<StudioState, Shares> Bar(StudioState state) {
         HashMap<Key, Unicolour> colors = state.Bench.Colors.Map(static held => held.Colors).IfNone([]);
         return Row.Of(new Property<StudioState, Shares>(Home, "Shares", Read) {
-            Write = Some<Func<StudioState, Shares, Fin<StudioState>>>(Weighed),
+            Write = Some(Weighed),
             Default = Some<Func<StudioState, Option<Shares>>>(now => Lots.Weights.Default.Bind(standard => Locked(now, standard))),
         }).Drawn(bound => new ShareEditor(bound) {
             Lists = false,
@@ -215,7 +213,7 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
            let earth = dug.IfNone(() => MaterialDesign.Unused(clay.Title, Among(named)))
            let lot = MaterialDesign.Unused(clay.Title, Among(Names.Map(static name => name.Entry) + fired.In<material_fired_lot>(finish.Design).Choose(static row => row.Name)))
            from next in StudioState.Designed.Changed(state, design => design.Edit((dug.IsSome ? MaterialEdit.Empty : clays.Add(earth, clay))
-               + fired.Add(lot, new material_fired_lot()) + fired.Row<material_fired_lot>(lot).Control(static (ref material_fired_lot made) => ref made.clay).Set(earth)
+               + fired.Add(lot, new material_fired_lot()) + fired.Row<material_fired_lot>(lot).Control(static (ref made) => ref made.clay).Set(earth)
                + Lots.Add(lot, new material_lot { gathered = Sorted(state) ? 1f : 0f }) + Lots.Weigh(shares)))
            select next;
 
@@ -238,7 +236,7 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
     ];
 
     internal static double Joints(StudioState state)
-        => state.Finish.Bind(finish => UnitLayout.Of(finish.Design).Last).Map(static layout => layout.Numbers switch {
+        => state.Finish.Bind(static finish => UnitLayout.Of(finish.Design).Last).Map(static layout => layout.Numbers switch {
             var (length, height, beside, above) => 1d - length * height / ((length + beside) * (height + above)),
         }).IfNone(1d);
 
@@ -268,7 +266,7 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
                let clay = MaterialDesign.Unused(near.Preset.Title, Among(kiln.Clays.In<material_clay>(held.Design).Choose(static row => row.Name).Strict()))
                let lot = MaterialDesign.Unused(near.Preset.Title, Among((Lots.In<material_lot>(held.Design).Choose(static row => row.Name) + kiln.Lots.In<material_fired_lot>(held.Design).Choose(static row => row.Name)).Strict()))
                from next in held.Design.Edit(kiln.Clays.Add(clay, near.Preset) + kiln.Clays.Row<material_clay>(clay).Control(s_tone).Set(Gamut.StandardRgb.Linear(color).AsVector3())
-                   + kiln.Lots.Add(lot, new material_fired_lot()) + kiln.Lots.Row<material_fired_lot>(lot).Control(static (ref material_fired_lot fired) => ref fired.clay).Set(clay)
+                   + kiln.Lots.Add(lot, new material_fired_lot()) + kiln.Lots.Row<material_fired_lot>(lot).Control(static (ref fired) => ref fired.clay).Set(clay)
                    + Lots.Add(lot, new material_lot { gathered = Sorted(design) ? 1f : 0f }))
                select (Design: next, Made: held.Made.Add((lot, clay, color)))).As()
            from whole in made.Design.Edit((alone ? Names.Map(name => name.Entry).Map(name => Taken(design, kiln.Lots, name)) : []).Fold(MaterialEdit.Empty, static (held, edit) => held + edit) + Lots.Weigh(shares))
@@ -294,7 +292,7 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
 
     // --- [PACKS]
 
-    private MaterialControl<float> Gathered(int index) => Lots.Row<material_lot>(Names[index].Entry).Control(static (ref material_lot lot) => ref lot.gathered);
+    private MaterialControl<float> Gathered(int index) => Lots.Row<material_lot>(Names[index].Entry).Control(static (ref lot) => ref lot.gathered);
 
     private bool Sorted(MaterialDesign design) => Pack.Origin(design) == Some(MaterialOrigin.Author);
 

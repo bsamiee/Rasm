@@ -89,7 +89,7 @@ public static class StateJson {
 
         public JsonNode? Stored<TState>(TState state, Option<JsonNode> prior = default) where TState : notnull {
             JsonNode? held = JsonSerializer.SerializeToNode(state, options);
-            return prior.Match<JsonNode?>(Some: stored => Beside(options, held, new Row([], [], stored, typeof(TState))), None: () => held);
+            return prior.Match(Some: stored => Beside(options, held, new Row([], [], stored, typeof(TState))), None: () => held);
         }
 
         public (TState State, Seq<(Key Setting, Error Reason)> Refused, Seq<Key> Unknown) Restored<TState>(JsonNode? stored, TState start) where TState : notnull {
@@ -204,7 +204,7 @@ public static class StateJson {
                     Some: at => (state.Same.Add(at, item.Row), state.Edited),
                     None: () => (state.Same, state.Edited.Add(item))));
             HashMap<int, Row> placed = edited.Filter(item => kept.Count == count && !same.ContainsKey(item.Index)).Fold(same, static (held, item) => held.Add(item.Index, item.Row));
-            return new([.. kept.Select((item, index) => placed.Find(index).Match(Some: row => Beside(options, item, row), None: () => item?.DeepClone()))]);
+            return [with([.. kept.Select((item, index) => placed.Find(index).Match(Some: row => Beside(options, item, row), None: () => item?.DeepClone()))])];
         }
     }
 
@@ -226,8 +226,8 @@ public static class StateJson {
         Row Stated(KeyValuePair<string, JsonNode?> entry, JsonTypeInfo info, JsonPropertyInfo? member)
             => Held(member?.Name ?? entry.Key, new Key.Named(member?.AttributeProvider is MemberInfo { Name: var declared } ? declared : entry.Key), entry.Value, member?.PropertyType) with {
                 Known = member is not null || info.Properties.Any(static property => property.IsExtensionData),
-                Needed = member is { IsRequired: true } || member?.AssociatedParameter is { HasDefaultValue: false } parameter
-                    && (options.RespectRequiredConstructorParameters || parameter is { IsNullable: false, ParameterType.IsValueType: false }),
+                Needed = member is { IsRequired: true } || (member?.AssociatedParameter is { HasDefaultValue: false } parameter
+                    && (options.RespectRequiredConstructorParameters || parameter is { IsNullable: false, ParameterType.IsValueType: false })),
             };
     }
 

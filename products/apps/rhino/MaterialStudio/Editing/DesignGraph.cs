@@ -141,7 +141,7 @@ internal static class DesignGraph {
 
     private static string Named(Key key) => key is Key.Named { Name: var name } ? name : key.Identifier;
 
-    private static Key.Named Kind(ListedMaterial material) => new Key.Named(material.Name);
+    private static Key.Named Kind(ListedMaterial material) => new(material.Name);
 
     private static Option<ListedMaterial> Listed(MaterialDesign design, GraphNode node)
         => node.Kind.Bind(kind => design.Library.ToOption().Bind(library => s_listed(library.Listing).Find(kind)));
@@ -177,9 +177,9 @@ internal static class DesignGraph {
         };
 
     private static View.Adaptive Graphed(Snapshot<StudioState> snapshot, MaterialDesign design)
-        => new View.Adaptive(context => {
+        => new(context => {
             PlotPlane whole = PlotPlane.Cartesian.FromBounds(new SKRect(0f, 0f, float.Max(context.Width, 1f), Height), PhysicalAxis.Vertical).ThrowIfFail();
-            Bound<PlotPlane> seen = Held<PlotPlane>(nameof(GraphView.Seen), view => view.Seen.Bind(plane => Fitted(plane, whole)), static (view, plane) => view with { Seen = plane }).In(snapshot);
+            Bound<PlotPlane> seen = Held(nameof(GraphView.Seen), view => view.Seen.Bind(plane => Fitted(plane, whole)), static (view, plane) => view with { Seen = plane }).In(snapshot);
             return new NodeGraph(Scoped.In(snapshot), new Interaction.Navigate(seen with { Default = whole }) { Natural = Vector2.One }) {
                 Layout = s_layout,
                 Chosen = Held<Selection>(nameof(GraphView.Chosen), static view => view.Chosen, static (view, chosen) => view with { Chosen = chosen }).In(snapshot),

@@ -33,7 +33,7 @@ internal static class ViewSettings {
         Func<Guid, Option<string>> named, (string Document, string Missing) words)
         => new Field<QueuedRender, Option<Guid>>(member with {
             Name = Wording.Write(LocalText.Culture, key),
-            Domain = entry => new Domain<Option<Guid>>.Offered((Seq<Option<Guid>>(None, member.Read(entry).Flatten()) + offered.Map(Some)).Distinct().Strict()),
+            Domain = entry => new Domain<Option<Guid>>.Offered((Seq(None, member.Read(entry).Flatten()) + offered.Map(Some)).Distinct().Strict()),
         }) {
             Face = (_, held) => new Item<Option<Guid>>(held.Match(
                 Some: id => named(id).IfNone(() => Wording.Write(LocalText.Culture, words.Missing)),

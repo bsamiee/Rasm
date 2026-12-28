@@ -49,13 +49,13 @@ public sealed class TransformAndCalibrationTests {
         });
     }
 
-    public static TheoryData<ColorTransform> OneWay { get; } = new() {
+    public static TheoryData<ColorTransform> OneWay { get; } = [
         Curve(0f, 1f, 0.5f),
         Curve(0f, 0f, 0f),
         new ColorTransform.ToneCurve(new ToneCurveShape.Reinhard(FrameStatistic.White), 0f, Gamut.StandardRgb),
         new ColorTransform.Range((0.5f, 0.25f), (0.5f, 0.75f)),
         new ColorTransform.Range((0.25f, 0.5f), (0.75f, 0.5f)),
-    };
+    ];
 
     [Theory]
     [MemberData(nameof(OneWay), DisableDiscoveryEnumeration = true)]

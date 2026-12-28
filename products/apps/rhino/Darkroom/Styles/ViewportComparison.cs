@@ -6,7 +6,6 @@ using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Views;
-using Rasm.RhinoCommon.Panels;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.Storage.Files;
 using Rhino;

@@ -41,7 +41,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
     private Option<Lazy<Fin<MaterialDesign>>> Read { get; init; }
 
     public bool Equals([NotNullWhen(true)] MaterialTile? other)
-        => ReferenceEquals(this, other) || (other is not null && Key == other.Key && Entry == other.Entry && object.Equals(Content, other.Content)
+        => ReferenceEquals(this, other) || (other is not null && Key == other.Key && Entry == other.Entry && Equals(Content, other.Content)
             && string.Equals(Name, other.Name, StringComparison.Ordinal) && string.Equals(Source, other.Source, StringComparison.Ordinal));
 
     public override int GetHashCode() => HashCode.Combine(Key, Content);
@@ -78,13 +78,12 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
 
     // --- [READS]
 
-
     internal Fin<MaterialDesign> Design => Read.ToFin(Fault.Of(RhinoReason.Unsupported, Name)).Bind(static read => read.Value);
 
     internal bool Keeps => Read.IsSome || Physical.IsSome || Entry.Exists(static entry => entry.Editable);
 
     internal Fin<Subject> Offered
-        => Entry.Match<Fin<Subject>>(
+        => Entry.Match(
             Some: static entry => new Subject.Stored(entry.Id),
             None: () => Physical.Match(
                 Some: physical => physical.Map<Subject>(held => new Subject.Draft(Id, held.Surface, Some(Name)) { Hash = Some(held.Hash) }),
@@ -132,8 +131,6 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
 
     private static IO<PictureAppearance> Measured(PixelFrame picture, Option<UnitsNet.Length> width)
         => IO.lift(() => PictureAppearance.Measured(picture, PictureRegion.Whole(picture.Size) with { Width = width }));
-
-
 
     private static PictureAppearance Plain(Color4f color) => PictureAppearance.Of(Palette.Of(RhinoTheme.ToUnicolour(color)));
 

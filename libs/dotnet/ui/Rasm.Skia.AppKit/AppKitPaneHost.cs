@@ -396,7 +396,7 @@ public sealed partial class AppKitPaneHost : OverlayHost {
     // --- [KEYS]
 
     [LibraryImport(Constants.ObjectiveCLibrary, EntryPoint = "objc_msgSend")]
-    private static unsafe partial nint AddMonitor(nint receiver, nint selector, NSEventMask mask, BlockLiteral* handler);
+    private static partial nint AddMonitor(nint receiver, nint selector, NSEventMask mask, BlockLiteral* handler);
 
     private unsafe Fin<NSObject> Monitor() {
         delegate* unmanaged<nint, nint, nint> invoke = &Filtered;
@@ -443,10 +443,10 @@ public sealed partial class AppKitPaneHost : OverlayHost {
                 where seat.ForAll(view => ReferenceEquals(view, target.Seat)) && window.Exists(windowed => windowed.Equals(target.Seat.Window))
                     && _passed.ForAll(prior => prior.Handle != theEvent.Handle) && InterceptsKey(theEvent, responder)
                 from stroke in theEvent.Stroke
-                select Struck((int)theEvent.KeyCode, target.Pane, stroke, theEvent.IsARepeat)).IfNone(noneValue: false);
+                select Struck(theEvent.KeyCode, target.Pane, stroke, theEvent.IsARepeat)).IfNone(noneValue: false);
     }
 
-    internal bool Released(NSEvent theEvent) => Released(theEvent.ModifierFlags.KeyModifiers, (int)theEvent.KeyCode);
+    internal bool Released(NSEvent theEvent) => Released(theEvent.ModifierFlags.KeyModifiers, theEvent.KeyCode);
 
     private void Deactivated() {
         _passed = None;

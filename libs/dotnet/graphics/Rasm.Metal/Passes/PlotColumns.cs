@@ -46,7 +46,7 @@ public sealed record PlotColumn {
         return _column with { origin = new Vector2(high, (float)(origin - high)), number = (float)-origin };
     }
 
-    private static KernelRows.Held Held(BufferLease lease) => new KernelRows.Held(lease, int.CreateSaturating(lease.Length), sizeof(byte));
+    private static KernelRows.Held Held(BufferLease lease) => new(lease, int.CreateSaturating(lease.Length), sizeof(byte));
 
     private static Fin<chart_scalar> Scalar<T>(T number) where T : unmanaged
         => number switch {

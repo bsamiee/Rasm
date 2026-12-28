@@ -250,12 +250,6 @@ public static partial class ShaderTypes {
             roughness = source.Roughness.Share, inverted = source.Inverted.Flag,
         };
 
-    [UserMapping]
-    private static float Narrow(double value) => (float)value;
-
-    [UserMapping]
-    private static float Radians(Angle value) => (float)value.Radians;
-
     // --- [FILM]
 
     internal static shading_color_gamut Parameters(this Gamut gamut)
@@ -264,11 +258,5 @@ public static partial class ShaderTypes {
     internal static shading_kernel_origin Parameters(this Point origin) => new() { x = uint.CreateSaturating(origin.X), y = uint.CreateSaturating(origin.Y) };
 
     [UserMapping]
-    private static float Micrometers(UnitsNet.Length value) => (float)value.Micrometers;
-
-    [UserMapping]
     private static float Kelvins(UnitsNet.Temperature value) => (float)value.Kelvins;
-
-    [UserMapping]
-    private static float Kelvins(Option<UnitsNet.Temperature> value) => value.Map(Kelvins).IfNone(0f);
 }

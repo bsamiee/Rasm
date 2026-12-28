@@ -10,7 +10,6 @@ using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Drawing;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;

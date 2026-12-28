@@ -8,7 +8,6 @@ using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
-using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.Imaging;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;

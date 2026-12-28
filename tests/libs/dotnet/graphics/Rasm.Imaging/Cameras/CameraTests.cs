@@ -65,7 +65,7 @@ public sealed class CameraTests {
            from window in ViewWindow.Centered(1f, extent)
            let camera = new Camera(Matrix4x4.Identity, new LensProjection.Rectilinear(extent, window), None)
            from focus in new LensFocus { FocalLength = UnitsNet.Length.FromMillimeters(50d), Distance = UnitsNet.Length.FromMeters(2d), FNumber = (float)aperture }.Focusing
-           from blur in Rasm.Imaging.Cameras.Bokeh.Depth(new Picture.Frame(), new DefocusFilter(LensPupil.Round, 0d), camera, new VaryingNumber(8f), distance, Some(new Rasm.Imaging.Cameras.Lens { Focus = focus }))
+           from blur in Imaging.Cameras.Bokeh.Depth(new Picture.Frame(), new DefocusFilter(LensPupil.Round, 0d), camera, new VaryingNumber(8f), distance, Some(new Imaging.Cameras.Lens { Focus = focus }))
            select (double)Assert.Single(Assert.Single(blur.ToSeq()).Lens.ToSeq()).Focus.Distance.Meters;
 
     [Fact]

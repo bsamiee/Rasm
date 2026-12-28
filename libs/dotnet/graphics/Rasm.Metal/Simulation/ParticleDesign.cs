@@ -210,13 +210,12 @@ public sealed record ParticleView(Camera Camera) {
         }
 
         Seq<IMTLTexture> Pictures() {
-            using (PinnedMemory pins = new()) {
-                nint address = Drawing(pins);
-                field_picture_slot[] slots = new field_picture_slot[SimulationNative.simulation_particles_picture_limit];
-                fixed (field_picture_slot* first = slots) {
-                    int count = (int)SimulationNative.simulation_particle_sprites_pictures_read((simulation_particle_drawing*)address, first, (nuint)slots.Length);
-                    return toSeq(slots.Take(count)).Choose(slot => fields.Bound.Find(held => (nint)held.Texture.Handle == (nint)slot.texture).Map(static held => held.Texture)).Strict();
-                }
+            using PinnedMemory pins = new();
+            nint address = Drawing(pins);
+            field_picture_slot[] slots = new field_picture_slot[SimulationNative.simulation_particles_picture_limit];
+            fixed (field_picture_slot* first = slots) {
+                int count = (int)SimulationNative.simulation_particle_sprites_pictures_read((simulation_particle_drawing*)address, first, (nuint)slots.Length);
+                return toSeq(slots.Take(count)).Choose(slot => fields.Bound.Find(held => (nint)held.Texture.Handle == (nint)slot.texture).Map(static held => held.Texture)).Strict();
             }
         }
     }

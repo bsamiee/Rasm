@@ -169,7 +169,7 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
             Print = Print with { Sheet = WholeSheet.Flat.Sized(Print.Sheet.Paper.SizeWidth, Print.Sheet.Paper.SizeHeight) },
         }).At(PrintStage.Passed);
 
-    private Picture.Generated Plane(PrintStage stage, int index) => new Picture.Generated(Drawn(stage), new TableSlice(At(stage), index));
+    private Picture.Generated Plane(PrintStage stage, int index) => new(Drawn(stage), new TableSlice(At(stage), index));
 
     private PixelExtent Drawn(PrintStage stage) => stage is PrintStage.Separations ? Pixels : View.Extent;
 

@@ -136,7 +136,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
     }
 
     private Slider<double> Typed(int index, string name, Scale scale, Func<Knot<double>, double> read, Func<Knot<double>, double, Knot<double>> write)
-        => new Slider<double>(Value.Focused(response => response.Knots.At(Grips.Keyed(index)).Map(read),
+        => new(Value.Focused(response => response.Knots.At(Grips.Keyed(index)).Map(read),
             (response, number) => response with { Knots = response.Knots.Map((knot, at) => at == index ? write(knot, number) : knot) },
             new Domain<double>.Measured(scale)) with { Key = new Key.Named(name).Under(Grips.Keyed(index)).Under(Value.Key), Name = name }) { Kind = ControlKind.Scrub };
 }

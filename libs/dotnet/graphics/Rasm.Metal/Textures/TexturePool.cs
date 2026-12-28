@@ -42,7 +42,6 @@ public sealed class TexturePool : IDisposable {
     private GCHandle<TexturePool> _native;
     private LanguageExt.HashSet<NativeHandle> _lent;
     private long _turn;
-    private long _budget;
     private bool _disposed;
 
     public IMTLDevice Device { get; }
@@ -52,13 +51,15 @@ public sealed class TexturePool : IDisposable {
     public long Budget {
         get {
             lock (_gate)
-                return _budget;
+                return field;
         }
+
+        private set;
     }
 
     public void SetBudget(long bytes) {
         lock (_gate) {
-            _budget = long.Max(bytes, 0L);
+            Budget = long.Max(bytes, 0L);
             ignore(Shed());
         }
     }

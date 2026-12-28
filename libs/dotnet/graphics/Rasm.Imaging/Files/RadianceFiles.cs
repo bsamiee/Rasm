@@ -151,9 +151,7 @@ internal static class RadianceFiles {
 
     private static bool Scanline(Stream stream, Span<byte> planes, int width) {
         Span<byte> opening = stackalloc byte[4];
-        return stream.ReadAtLeast(opening, opening.Length, throwOnEndOfStream: false) < opening.Length
-            ? false
-            : opening is [2, 2, < 128, _] && width >= 8 ? (opening[2] << 8 | opening[3]) == width && Components(stream, planes, width) : Pixels(stream, planes, width, opening);
+        return stream.ReadAtLeast(opening, opening.Length, throwOnEndOfStream: false) >= opening.Length && (opening is [2, 2, < 128, _] && width >= 8 ? (opening[2] << 8 | opening[3]) == width && Components(stream, planes, width) : Pixels(stream, planes, width, opening));
     }
 
     private static bool Components(Stream stream, Span<byte> planes, int width) {

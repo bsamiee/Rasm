@@ -15,10 +15,10 @@ public sealed class ToolbarTests(RasterFixture ui) {
     private static readonly Fault<SkiaReason> s_refusal = Fault.Of(SkiaReason.Missing, RasterFixture.Pane);
 
     public static TheoryData<Command<int>> RefusedCommands
-        => new() {
+        => [
             new Command<int>.Change(static target => target is 0 ? target : s_refusal) { Name = "Export", Help = "Write a copy" },
             new Command<int>.Run(static target => target is 0 ? Fin.Succ(unitIO) : s_refusal) { Name = "Export", Help = "Write a copy" },
-        };
+        ];
 
     private View Button(Command<int> command, params Seq<int> targets)
         => Assert.Single(Assert.IsType<View.Overflowing>(new Toolbar<int>([command], new Snapshot<int>(targets, static (_, _) => unitIO)).Build(ui.Context)).Views);

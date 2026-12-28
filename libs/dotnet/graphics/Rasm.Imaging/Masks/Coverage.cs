@@ -287,9 +287,9 @@ public closed record CoverageSource {
     }
 
     private static Picture.Masked KeyedColor((Picture Pass, ColorEncoding Encoding) source, HueRange range)
-        => new Picture.Masked(source.Pass.Converted(source.Encoding, ColorEncoding.Linear(source.Encoding.Gamut)), range.Selection(GradingStyle.Linear, source.Encoding.Gamut));
+        => new(source.Pass.Converted(source.Encoding, ColorEncoding.Linear(source.Encoding.Gamut)), range.Selection(GradingStyle.Linear, source.Encoding.Gamut));
 
-    private static Picture.Masked Keyed(Picture picture, MaskKey key) => new Picture.Masked(picture, [new Mask(MaskOperation.Multiply, key, None, Inverted: false)]);
+    private static Picture.Masked Keyed(Picture picture, MaskKey key) => new(picture, [new Mask(MaskOperation.Multiply, key, None, Inverted: false)]);
 
     private static MaskKey Leveled(EdgeChannel channel, Gamut working, LevelRange levels, float softness) {
         return channel.Measure switch {

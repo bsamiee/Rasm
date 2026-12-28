@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
@@ -36,7 +37,7 @@ public sealed class EffectLimitsTests {
         Seq<(string Name, Effect Effect)> offered = [
             (nameof(EffectKind.First), kind.First),
             .. kind.Looks.Map(static look => (look.Key, look.Effect)),
-            .. previews.Map(static (effect, index) => (FormattableString.Invariant($"preview {index}"), effect)),
+            .. previews.Map(static (effect, index) => (string.Create(CultureInfo.InvariantCulture, $"preview {index}"), effect)),
         ];
 
         Assert.NotEmpty(previews);

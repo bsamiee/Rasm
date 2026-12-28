@@ -1,6 +1,5 @@
 using System.Numerics;
 using Rasm.Imaging.Patterns;
-using Rasm.Imaging.Shading;
 using UnitsNet;
 
 namespace Rasm.Metal.Simulation;

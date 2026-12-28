@@ -92,7 +92,7 @@ internal sealed record ItemViews<T>(CollectionView<T> Collection, CollectionRows
                 ]) { Align = UnitPoint.Leading }));
 
     private View.Flex Proof(BoxSizing size, View picture)
-        => new View.Flex(PhysicalAxis.Horizontal,
+        => new(PhysicalAxis.Horizontal,
             new View.Layers(picture.Grown().Cons((Row.Item.Match.Map(static match => match.Meter) || Face.Progress.Bind(Edge)).ToSeq())) {
                 Align = UnitPoint.BottomLeading,
                 BoxSizing = size,

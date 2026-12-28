@@ -174,11 +174,11 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
                     Option<PlotPlane> stated = key.Plane || (key.Series.ForAll(static held => held.Plane.IsSome) ? key.Series.Head.Bind(static held => held.Plane) : None);
                     Seq<string> repeated = toSeq(key.Series.GroupBy(static held => held.Key).Where(static held => held.Skip(1).Any()).Select(static held => held.First().Name)).Strict();
                     return from distinct in Fault.Unless(repeated.IsEmpty, ChartReason.Repeated, string.Join(", ", repeated))
-                           from across in stated.Match<Fin<Axis>>(
+                           from across in stated.Match(
                                Some: static plane => plane.Ruler(PhysicalAxis.Horizontal),
                                None: () => Measured(active, PhysicalAxis.Horizontal, key.X, static held => held.X))
                            from arranged in key.Stacking.Arranged(active, across)
-                           from plane in stated.Match<Fin<PlotPlane>>(
+                           from plane in stated.Match(
                                Some: static plane => plane,
                                None: () => Measured(arranged, PhysicalAxis.Vertical, key.Y, static held => held.Y).Map<PlotPlane>(up => new PlotPlane.Cartesian(across, up)))
                            let placed = toHashMap(arranged.Map(static held => (held.Key, held)))

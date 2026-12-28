@@ -307,7 +307,7 @@ internal sealed class ChartDrawing {
                 new View.Text(row.Value) { Role = TypeRole.Value }) { Baseline = Baseline.Cap })) { Style = StyleRole.Readout }) { Align = _plane.ReadoutAlign(at) }.Grown()).Grown();
     }
 
-    private static View.Mark Line(PhysicalAxis along, float at) => new View.Mark(Figure.Grid.At(along, at)) { Inspect = false, Style = StyleRole.Crosshair };
+    private static View.Mark Line(PhysicalAxis along, float at) => new(Figure.Grid.At(along, at)) { Inspect = false, Style = StyleRole.Crosshair };
 
     // --- [MEASURING]
 
@@ -434,9 +434,9 @@ internal sealed class ChartDrawing {
                select (double)color.Axis.Value(float.Round(float.Clamp(fraction, 0f, 1f) * steps, MidpointRounding.ToEven) / steps);
 
         Figure Boxed(SKRect box)
-            => ((_rest is PlotPlane.Track track
+            => (_rest is PlotPlane.Track track
                     ? AxisRange.Validated(track.Along.Of(box.Location), track.Along.End(box)).ToOption().Map(span => Figure.Region.Across(track.Along, span))
-                    : Figure.Region.Spanning(box)).Map<Figure>(static region => region))
+                    : Figure.Region.Spanning(box)).Map<Figure>(static region => region)
                 .IfNone(() => new Figure.Path([new Vector2(box.Left, box.Top), new Vector2(box.Right, box.Bottom)]));
     }
 

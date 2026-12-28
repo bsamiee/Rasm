@@ -269,7 +269,7 @@ internal static class Filmstrip {
             Some<Func<TestBand, Edit<string>, IO<Unit>>>((band, edit) => band.Look.Filter(look => look.Location.IsSome && edit.Phase == EditPhase.Commit)
                 .Map(look => IO.lift(edit.From(Some(look.Name))).Bind(name => LookLibrary.Edit(workspace.Document, look, held => held with { Name = name }))).IfNone(unitIO)));
 
-        Seq<Command<TestBand>> Actions(Looks.Look.Stack held) => [
+        Seq<Command<TestBand>> Actions(Look.Stack held) => [
                     Row.Run<TestBand>(Wording.Write(culture, "Strip.Apply"), static band => band.Offered),
                     .. workspace.Chosen.Map(entry => Row.Run<TestBand>(Wording.Write(culture, "Strip.ThisView", ("view", entry.Label)),
                         _ => ViewRows.Dressed(workspace, entry.Id, Some(held)))).ToSeq(),
@@ -282,7 +282,7 @@ internal static class Filmstrip {
                         from applied in EffectGallery.ApplyLook(workspace, held)
                         from stack in DocumentGrade.WorkedStack(workspace.Document)
                         from drafted in Workspace.Write(workspace.Document, view => view with {
-                            Preview = None, Naming = Some(new Looks.Look.Stack(Guid.CreateVersion7(), Wording.Write(culture, "Look.Copy", ("look", held.DisplayName(culture))),
+                            Preview = None, Naming = Some(new Look.Stack(Guid.CreateVersion7(), Wording.Write(culture, "Look.Copy", ("look", held.DisplayName(culture))),
                                 RenderSettingsSource.Stored, stack) { Controls = held.Controls }),
                         })
                         select unit),
@@ -290,7 +290,7 @@ internal static class Filmstrip {
                     .. Writable(held),
         ];
 
-        Seq<Command<TestBand>> Writable(Looks.Look.Stack held)
+        Seq<Command<TestBand>> Writable(Look.Stack held)
             => held.Location.Match<Seq<Command<TestBand>>>(Some: current => [
                     Row.Run<TestBand>(Wording.Write(culture, "Look.Rename"), _ => FinishingPanel.Interface.Ask(workspace.Document,
                             new Question<string>(Wording.Write(culture, "Look.Rename"), held.Name) { Accept = Wording.Write(culture, "Look.Rename") },

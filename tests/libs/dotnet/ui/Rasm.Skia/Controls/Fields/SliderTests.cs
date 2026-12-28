@@ -63,16 +63,14 @@ public sealed class SliderTests(RasterFixture ui) {
     }
 
     [Fact]
-    public void AnUnboundedTrackMovesInBothDirectionsAroundItsCurrentValue() {
-        Gen.Int[-40, 40].Select(Gen.Int[0, 1]).Sample((power, side) => {
-            double value = double.ScaleB(side is 0 ? -1d : 1d, power);
-            Interaction.Drag<double> bar = Dragged(new Slider<double>(Measured(value, Scale.Free)), ui.Context);
+    public void AnUnboundedTrackMovesInBothDirectionsAroundItsCurrentValue() => Gen.Int[-40, 40].Select(Gen.Int[0, 1]).Sample((power, side) => {
+        double value = double.ScaleB(side is 0 ? -1d : 1d, power);
+        Interaction.Drag<double> bar = Dragged(new Slider<double>(Measured(value, Scale.Free)), ui.Context);
 
-            double lower = Moved(bar, value, 0u, 0.25f);
-            double upper = Moved(bar, value, 0u, 0.75f);
-            Assert.True(double.IsFinite(lower) && lower < value && value < upper && double.IsFinite(upper));
-        }, threads: 1);
-    }
+        double lower = Moved(bar, value, 0u, 0.25f);
+        double upper = Moved(bar, value, 0u, 0.75f);
+        Assert.True(double.IsFinite(lower) && lower < value && value < upper && double.IsFinite(upper));
+    }, threads: 1);
 
     [Theory]
     [InlineData(new[] { 20d, 60d }, 0u, 0.83f, new[] { 60d, 60d })]

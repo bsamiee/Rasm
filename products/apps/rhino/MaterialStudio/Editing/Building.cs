@@ -1,5 +1,4 @@
 using MaterialStudio.Surfaces;
-using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -8,7 +7,6 @@ using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Analysis;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
@@ -290,7 +288,7 @@ internal sealed class Building {
 
     private static Option<string> Named(StudioState state, Guid layer) => Optional(state.Document.Layers.FindId(layer)).Map(static found => found.FullPath);
 
-    private static MaterialTarget.Surfaces Walls(StudioState state) => new MaterialTarget.Surfaces(state.Targets);
+    private static MaterialTarget.Surfaces Walls(StudioState state) => new(state.Targets);
 
     internal static Group<StudioState> Guide { get; } = new(
         Row.Of(static (StudioState state) => state.Bench.Guided) with {

@@ -238,11 +238,11 @@ internal static class Overlays {
             let apart = theme.Points(Gap.Group) + LensSide / 2f
             let right = staged.At.X + apart + LensSide / 2f <= staged.Bounds.Right
             let below = staged.At.Y + apart + LensSide / 2f <= staged.Bounds.Bottom
-            select (View)new View.Plotted(PlotPlane.Cartesian.Unit,
+            select (new View.Plotted(PlotPlane.Cartesian.Unit,
                 Ring(s_focusHalo, staged.Bounds, staged.At, theme.Control / 4f), Ring(s_focusLine, staged.Bounds, staged.At, theme.Control / 4f),
                 new Positioned(Shared(staged.Bounds, staged.At + new Vector2(right ? apart : -apart, below ? apart : -apart)), new View.Layers(lens) { BoxSizing = s_lens }) { Align = UnitPoint.Center }) {
                 Style = s_focus,
-            }.Grown()) {
+            }.Grown())) {
         Width = Sizing.Fill,
         Height = Sizing.Fill,
         Style = StyleRole.Flex,
@@ -311,7 +311,7 @@ internal static class Overlays {
     }
 
     private static Option<View> Lens(Workspace workspace, SessionView session, Snapshot<Workspace> state, UnitPoint center)
-        => workspace.Picture.Frame.Map(frame => workspace.StackFor(session).Match<View>(
+        => workspace.Picture.Frame.Map(frame => workspace.StackFor(session).Match(
             Succ: stack => workspace.View.Held<PictureTool.Strip>().Filter(_ => session.Tool == PanelInterface.Picture).Match(
                     Some: strip => ComparisonStrip.Pointed(workspace, strip.Bands, state.Hovered).Map<PictureKind>(static shown => new PictureKind.Graded(shown)),
                     None: () => Some(workspace.Shown(session, stack)).Filter(kind => workspace.View.ViewportComparison.IsNone && !workspace.View.CornerHeld && !workspace.ShowsModel(session)

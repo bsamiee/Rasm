@@ -285,10 +285,10 @@ public sealed record PictureSequence(PixelExtent Extent, double Rate, Func<int, 
 
         static Option<UInt128> Named(Picture picture)
             => picture switch {
-                Rasm.Imaging.Picture.Image { Source: PixelSource.Deferred read } => read.Key,
-                Rasm.Imaging.Picture.Transformed { Input: var input } => Named(input),
-                Rasm.Imaging.Picture.Frame or Rasm.Imaging.Picture.InputPass or Rasm.Imaging.Picture.Guide or Rasm.Imaging.Picture.Image
-                    or Rasm.Imaging.Picture.Generated or Rasm.Imaging.Picture.Pattern or Rasm.Imaging.Picture.Composited or Rasm.Imaging.Picture.Kernel => None,
+                Picture.Image { Source: PixelSource.Deferred read } => read.Key,
+                Picture.Transformed { Input: var input } => Named(input),
+                Imaging.Picture.Frame or Imaging.Picture.InputPass or Imaging.Picture.Guide or Imaging.Picture.Image
+                    or Imaging.Picture.Generated or Imaging.Picture.Pattern or Imaging.Picture.Composited or Imaging.Picture.Kernel => None,
             };
     }
 

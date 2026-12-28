@@ -69,7 +69,7 @@ internal static class StudioTools {
         },
         new Tool<StudioState>(nameof(Graph), DesignGraph.Rows) {
             Help = "Find a stage or a control", Actions = DesignGraph.Actions, Shown = static state => state.Finish.IsSome,
-            Drawn = Some<Func<Form<StudioState>, View>>(DesignGraph.Drawn),
+            Drawn = Some(DesignGraph.Drawn),
             Width = new Sizing.Share(Fraction.Create(0.6f)) { Min = new StyleLength(300f), Max = new StyleLength(640f) },
         },
         new Tool<StudioState>(nameof(Paint), RepairBrush.Groups) { Shown = static state => state.Stored.IsSome && state.Finish.IsSome },

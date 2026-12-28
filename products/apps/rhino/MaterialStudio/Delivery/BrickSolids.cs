@@ -8,10 +8,8 @@ using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 using Rasm.Masonry;
 using Rasm.Materials;
-using Rasm.Materials.Designs;
 using Rasm.Materials.Layouts;
 using Rasm.RhinoCommon;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
@@ -101,8 +99,8 @@ internal static class BrickSolids {
         UnitLayout layout = UnitLayout.Of(finish.Design)[^1];
         (double length, double height, double joint, _) = layout.Numbers;
         double breadth = layout.Units.Read(finish.Design).Map(static row => (double)row.breadth).Filter(static side => side > 0d).IfNone((length - joint) / 2d);
-        bool divided = double.IsFinite(thickness) && layout.Units.Control(static (ref material_units row) => ref row.bond)
-            .Rows(static (ref material_bond bond) => ref bond.divisions).In<material_division>(finish.Design).Exists(static entry => entry.Row.axis is MaterialAxis.Through);
+        bool divided = double.IsFinite(thickness) && layout.Units.Control(static (ref row) => ref row.bond)
+            .Rows(static (ref bond) => ref bond.divisions).In<material_division>(finish.Design).Exists(static entry => entry.Row.axis is MaterialAxis.Through);
         Option<uint> header = MaterialPresets.material_unit_kind_header.Read(static (ref material_unit_kind kind) => ref kind.name);
         Seq<ArcPolygon> regions = openings.Map(opening => Lining(laid.Onto * placement * opening.ToModel, opening.Value.Outline).Inflated(joint))
             .Fold(Seq(laid.Outline), (held, ring) => held.Bind(region => region.Difference(ring, laid.Slack)).Strict());
@@ -150,7 +148,7 @@ internal static class BrickSolids {
             double depth = piece.Depth;
             OutlineSolid solid = new(frame, new Interval(outward * (piece.Projection - piece.Inset - depth), outward * (front - piece.Inset))) {
                 Scale = laid.PerMeter,
-                Drafted = piece.Splay is (0d, 0d, 0d, 0d) ? None : Some<Func<ArcPolygon, double, ArcPolygon>>(Draft),
+                Drafted = piece.Splay is (0d, 0d, 0d, 0d) ? None : Some(Draft),
             };
             return conditions => solid.Run(conditions, piece.Outline);
 

@@ -127,13 +127,13 @@ internal static class Flows {
         return toSeq(slices.AsIterable().Where(static cell => cell.Key.Row <= cell.Key.Column).OrderBy(static cell => cell.Key)).Map(cell => {
             (Key from, Key to) = (groups[cell.Key.Row], groups[cell.Key.Column]);
             (float low, float high, double weight) = cell.Value;
-            (float Low, float High, double Weight) target = slices[(cell.Key.Column, cell.Key.Row)];
+            (float Low, float High, double Weight) = slices[(cell.Key.Column, cell.Key.Row)];
             Seq<Vector2> outline = plane.Valued(from == to
                 ? [new(low, radius), new(high, radius), .. Bend(high, low, radius)]
-                : [new(low, radius), new(high, radius), .. Bend(high, target.Low, radius),
-                    new(target.Low, radius), new(target.High, radius), .. Bend(target.High, low, radius)]);
+                : [new(low, radius), new(high, radius), .. Bend(high, Low, radius),
+                    new(Low, radius), new(High, radius), .. Bend(High, low, radius)]);
             return new Observation(Key.Composed(from, to), new Figure.Path(outline) { Closed = true }) {
-                At = outline[0], Value = weight + (from == to ? 0d : target.Weight), Joins = (from, to),
+                At = outline[0], Value = weight + (from == to ? 0d : Weight), Joins = (from, to),
             };
         }) + groups.Zip(arcs).Choose(held => {
             (Key key, (double start, double end, double weight)) = held;

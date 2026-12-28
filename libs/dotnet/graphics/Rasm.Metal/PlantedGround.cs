@@ -22,7 +22,7 @@ public static class PlantedGround {
             ]).Run(picture.Dimensions.ThrowIfFail(), version: None, new KernelOutput.Updated(Lent(picture)));
     }
 
-    private static KernelVolume.Held Lent(IMTLTexture texture) => new KernelVolume.Held(TextureLease.Lent(texture));
+    private static KernelVolume.Held Lent(IMTLTexture texture) => new(TextureLease.Lent(texture));
 
     private static unsafe effect_ground_cover_scene Stated(GroundPlanting planting, Matrix4x4 clip, Vector3 eye, MTLCompareFunction comparison, PinnedMemory pins)
         => new() {

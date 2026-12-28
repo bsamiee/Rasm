@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using Arches.Placement;
@@ -8,7 +7,6 @@ using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using MathNet.Numerics;
 using Rasm.Editing;
-using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Masonry;
@@ -108,7 +106,6 @@ internal static class ArchParts {
 
     private static Readout StoneCount(Bound<int> count)
         => Readout.Field(count, new Notation.Number(0) { Suffix = $" {LocalText.Of("stones").Local}" }, 'N').Weighted(Font.FontWeight.Normal);
-
 
     private static Func<ArchState, Detent, Widget> Matches(Func<Arch, Arch, Widget> drawn) => (state, mark) => state.Other(mark).Map(other => drawn(state.Arch, other)).IfNone(Widget.Empty);
 
@@ -430,7 +427,6 @@ internal static class ArchParts {
 
     private static Handle BedGrip(Bound value, Track track, Line bed, int rank, double thickness)
         => Barred(Handles.Along(value, track), bed.PointAt(0.5d), bed.Direction / 2d, rank, 6d, 15d, grip => thickness >= 9d * grip.PointLength());
-
 
     private static Handle Stone(WidgetState<ArchState> state, Arch arch, RingSection section, int stone, Bound<int> count,
         Option<(WidgetPart NegativeY, WidgetPart PositiveY)> transverse) {

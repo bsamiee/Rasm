@@ -10,7 +10,6 @@ using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.Skia.Media;
 using Rasm.Skia.Motion;
-using Rasm.Skia.Styling;
 using Rhino.DocObjects;
 using SkiaSharp;
 

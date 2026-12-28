@@ -498,7 +498,7 @@ public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
            let grounds = color.Map(Picture (texel) => new Picture.Filtered(new Picture.Positional(texel, new PositionalOperation.AlphaConversion(AlphaConvention.Associated)), new ImageFilter.Scale(context.Extent, Resampling.Nearest))).ToSeq()
                + image.Map(frame => new PictureSequence(frame.Extent, 1d, _ => Picture.Of(frame, context.Encoding)).Covering(0, context.Extent)).ToSeq()
            let scene = grounds.Head.Map(ground => grounds.Tail.Fold(ground, static (below, layer) => BlendingMode.Normal.Composite(below, layer, 1f, [])))
-           from shown in context.Playback.Filter(_ => Steady).Match<Fin<Option<Picture>>>(
+           from shown in context.Playback.Filter(_ => Steady).Match(
                Some: shot => Streamed(input, shot.Rate, context).Bind(found => found.Traverse(frame => Shown(input, frame.Settings, parts => context.Generated(frame with { Settings = parts }), scene, context)).As()),
                None: () => Still(input, scene, context))
            select shown.Map(static picture => (EffectResult)picture);
@@ -525,7 +525,7 @@ public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
             .Bind(keys => Framed(context.Number, (input, rate, keys), context));
 
     private Fin<Option<PartedFrame>> Framed(int number, (Picture Input, double Rate, Seq<UInt128> Keys) shot, EffectContext context)
-        => from held in context.Ahead(number, None).BindFail(error => number == context.Number ? (State: (IEffect)this, shot.Input, Context: context) : error)
+        => from held in context.Ahead(number, None).BindFail(error => number == context.Number ? (State: this, shot.Input, Context: context) : error)
            from settings in ((Cutout)held.State).Parted(held.Input, held.Context)
            from before in context.Neighbor(number - 1)
            select settings.Map(parted => new PartedFrame(parted, held.Input) {

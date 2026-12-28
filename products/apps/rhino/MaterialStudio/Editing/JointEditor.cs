@@ -1,5 +1,4 @@
 using System.Numerics;
-using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
@@ -68,7 +67,7 @@ internal static class JointEditor {
     };
 
     private static Seq<Row<MaterialDesign>> Edited(MaterialDesign design, MaterialControl<material_pointing> pointing) {
-        MaterialControl<material_joint> joint = pointing.Control(static (ref material_pointing held) => ref held.joint);
+        MaterialControl<material_joint> joint = pointing.Control(static (ref held) => ref held.joint);
         float width = Width(design);
         return [
             joint.Preset with { Name = "Shape" },
@@ -87,7 +86,7 @@ internal static class JointEditor {
         PlotPlane.Cartesian plane = new(AxisRange.Validated(-Behind, Proud).ThrowIfFail(), AxisRange.Validated(-shown, shown).ThrowIfFail());
         return new Interaction.Drag<material_joint>(value, Points(width)).Drawn(plane, [
             Unit(-shown, -joint), Unit(joint, shown),
-            .. value.Value.Map<View>(held => Closed(s_mortar, [
+            .. value.Value.Map(held => Closed(s_mortar, [
                 .. toSeq(Range(0, Steps + 1)).Map(step => 2f * step / Steps - 1f).Map(at => new Vector2(-held.Depth(at, width), at * joint)),
                 new Vector2(-Behind, joint), new Vector2(-Behind, -joint),
             ])).ToSeq(),

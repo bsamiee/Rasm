@@ -16,7 +16,6 @@ using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Imaging;
-using Rasm.RhinoCommon.Panels;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.RhinoCommon.Widgets.Pictures;
@@ -169,7 +168,7 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
 
     private static TestBand Unchanged(Workspace workspace, Key id, string label) => new(id, label, Some(workspace.Stack), unitIO) { Current = true };
 
-    private static Key.Named Valued(double value) => new Key.Named(value.ToString("R", CultureInfo.InvariantCulture));
+    private static Key.Named Valued(double value) => new(value.ToString("R", CultureInfo.InvariantCulture));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -234,7 +233,7 @@ internal static class ComparisonStrip {
         Option<string> detail = state.Hovered.Bind(key => bands.Find(band => band.Id == key)).Map(static band => band.Label)
             || bands.Find(static band => band.Current).Map(static band => band.Label) || hint;
         return [
-            new Group<Workspace>(bands.Map<Row<Workspace>>((band, index) => (Row.Run<Workspace>(band.Label, _ => band.Pick) with { Key = band.Id })
+            new Group<Workspace>(bands.Map((band, index) => (Row.Run<Workspace>(band.Label, _ => band.Pick) with { Key = band.Id })
                 .Styled(keys: index < 9 && band.Pick.IsSucc ? Some<Shortcut>(new Shortcut.Pressed(ConsoleKey.D1 + index) { Modifiers = KeyModifiers.None }) : None)
                 .Chosen(band.Current))) { Key = new Key.Named(nameof(ComparisonStrip)), Name = title, Folded = true },
             .. detail.Map<Row<Workspace>>(static said => Overlays.Said(said)).ToSeq(),

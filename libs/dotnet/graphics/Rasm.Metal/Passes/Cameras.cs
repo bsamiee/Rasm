@@ -1,6 +1,5 @@
 using System.Drawing;
 using System.Numerics;
-using LanguageExt.UnsafeValueAccess;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging;

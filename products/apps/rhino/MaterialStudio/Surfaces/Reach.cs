@@ -1,5 +1,4 @@
 using Rasm.RhinoCommon;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.PlugIns.Input;

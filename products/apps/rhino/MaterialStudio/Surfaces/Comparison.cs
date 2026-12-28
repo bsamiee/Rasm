@@ -7,7 +7,6 @@ using Rasm.Materials.Designs;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Display.Drawing;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Documents.Views;
@@ -18,7 +17,6 @@ using Rasm.RhinoCommon.Units;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.RhinoCommon.Widgets.Styling;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
@@ -26,7 +24,6 @@ using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Input;
 using Rasm.Skia.Styling;
 using Rhino.Display;
-using Rhino.DocObjects;
 using Wacton.Unicolour;
 
 namespace MaterialStudio.Surfaces;
@@ -85,7 +82,7 @@ internal sealed record Comparison(Subject Other) {
     internal Option<ViewLine> Split => Division.Bind(static held => held is ViewLine line ? Some(line) : None);
     internal Option<MaterialTarget> Beside => Division.Bind(static held => held is MaterialTarget wall ? Some(wall) : None);
 
-    internal static Field<StudioState, bool> Flick { get; } = Row.Of(static (StudioState state) => state.Bench.Compared, static (Comparison held) => held.OtherLeads)
+    internal static Field<StudioState, bool> Flick { get; } = Row.Of(static (StudioState state) => state.Bench.Compared, static held => held.OtherLeads)
         .Styled(keys: Some<Shortcut>(new Shortcut.Pressed('\\'))) with {
         Name = "Show the other",
         Shown = static state => state.Rival.IsSome && state.Beside.IsNone,
@@ -203,7 +200,7 @@ internal sealed record Comparison(Subject Other) {
                     Note = held.Worded(state),
                     Actions = [Row.Run<DesignChange>("Take It", change => Taken(state, change)) with { Help = "Give this value of the other candidate to the material in hand." }],
                 }.Styled(picture: held.Color.Map<ItemPicture>(static color => new ItemPicture.Drawn(ColorPicker.Patch(color)))),
-                Activated = Some<Func<StudioState, DesignChange, IO<Unit>>>(Taken),
+                Activated = Some(Taken),
             }) { Shown = static state => state.Rival.IsSome },
         new Group<StudioState>(
             Row.Run<StudioState>("Keep This", static state => Kept(state, state.Held)),

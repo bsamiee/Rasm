@@ -199,7 +199,7 @@ internal static class SceneLighting {
     }
 
     private static StateSource<LightState> Alone(StateSource<Seq<LightState>> lights, Guid id)
-        => StateSource.Of<LightState>(lights.Read.Map(held => held.Flatten().Filter(light => light.Id == id).Strict()), lights.Changed,
+        => StateSource.Of(lights.Read.Map(held => held.Flatten().Filter(light => light.Id == id).Strict()), lights.Changed,
             commit => lights.Write(new Commit<Seq<LightState>>(commit.Name, held => held.TraverseM(light => light.Id == id ? commit.Change(light) : light).As())));
 
     private static HistoryBinding HistoryOf(RhinoDoc doc, LightState light, string key)

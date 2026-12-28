@@ -50,7 +50,7 @@ public sealed class TableTests(RasterFixture ui) {
     public void ARowMovesInItsTableWhateverFormTheTableHandsItOnIn() {
         Seq<Key> keys = [new Key.Named("brick"), new Key.Named("slate"), new Key.Named("glass")];
         Atom<Seq<(Seq<Key> Rows, Key Beside, DropPosition At)>> moved = Atom(Seq<(Seq<Key> Rows, Key Beside, DropPosition At)>());
-        CollectionView<Key> table = Tabled<Key>(keys, identity, [new Column<Key>(new Key.Named("name"), "Name") { Text = Some<Func<Key, string>>(static key => key.Identifier) }]) with {
+        CollectionView<Key> table = Tabled(keys, identity, [new Column<Key>(new Key.Named("name"), "Name") { Text = Some<Func<Key, string>>(static key => key.Identifier) }]) with {
             Moved = Some<Func<Seq<Key>, Key, DropPosition, Fin<IO<Unit>>>>((rows, beside, at) => Observe(moved)((rows, beside, at))),
             Lifted = Some<Func<Seq<Seq<Key>>, DataTransfer>>(static _ => "brick"),
         };
@@ -68,7 +68,7 @@ public sealed class TableTests(RasterFixture ui) {
     public void AThirdHeaderPressRemovesTheSort() {
         Key column = new Key.Named("name");
         Atom<Seq<Edit<Seq<(Key Column, ListSortDirection Direction)>>>> sorts = Atom(Seq<Edit<Seq<(Key Column, ListSortDirection Direction)>>>());
-        Func<View> draw = () => Tabled<Key>([new Key.Named("brick")], identity, [new Column<Key>(column, "Name") { Text = Some<Func<Key, string>>(static key => key.Identifier) }]) with {
+        Func<View> draw = () => Tabled([new Key.Named("brick")], identity, [new Column<Key>(column, "Name") { Text = Some<Func<Key, string>>(static key => key.Identifier) }]) with {
             Sort = new Bound<Seq<(Key Column, ListSortDirection Direction)>>(new Key.Named("sort"), "Sort", Some(Latest(sorts, [])), Observe(sorts)) { Settable = true },
         };
         Mount mount = ui.Open(draw(), new SKSize(400f, 300f));

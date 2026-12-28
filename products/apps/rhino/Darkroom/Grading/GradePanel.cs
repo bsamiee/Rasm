@@ -12,7 +12,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Panels;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
@@ -22,7 +21,6 @@ using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
 using Rhino;
 
@@ -33,7 +31,7 @@ namespace Darkroom.Grading;
 internal static class GradePanel {
     private static readonly Sizing s_graph = Sizing.Content with { Min = new StyleLength { Controls = 2f }, Max = new StyleLength { Controls = 3f } };
 
-    private static IO<Unit> Saved(Workspace workspace, Looks.Look.Stack draft)
+    private static IO<Unit> Saved(Workspace workspace, Look.Stack draft)
         => LookLibrary.Save(workspace.Document, draft)
             >> Workspace.Write(workspace.Document, view => view with { Naming = view.Naming.Filter(active => active.Id != draft.Id) });
 
@@ -100,7 +98,7 @@ internal static class GradePanel {
                 Groups = effect.Read(new EffectParameters(Some(workspace))).Map(group =>
                     group.Under<Workspace>(state => state.Stack.Find(effect.Id), static (state, held) => state.Edited(held.Id, _ => held))),
             };
-            Seq<View> proof = effect.Kind.Strength.Filter(_ => comparable).Map<View>(main => {
+            Seq<View> proof = effect.Kind.Strength.Filter(_ => comparable).Map(main => {
                 string test = Wording.Write(culture, "Picture.Test");
                 return Row.Run<Workspace>(test, _ => EffectRows.Test(workspace, effect, main.Key)).Button(form.State, face: Some<View>(new View.Flex(PhysicalAxis.Horizontal, [
                     new LivePicture(EffectRows.Proof(workspace, effect)) {
@@ -137,7 +135,7 @@ internal static class GradePanel {
             .. workspace.BaseLook.Filter(look => workspace.LookChanged && look.Location.IsSome).Map(look => Row.Run<Workspace>(Wording.Write(culture, "Look.Update"), state =>
                 LookLibrary.Edit(state.Document, look, held => held with { Effects = state.Stack })).Button(form.State)).ToSeq(),
             (Row.Change<Workspace>(Wording.Write(culture, "Picture.Save"), static state =>
-                state with { View = state.View with { Naming = state.View.Naming || Some(Looks.Look.Stack.Drafted(state)) } }).Styled(icon: Overlays.IconFor("Save")) with {
+                state with { View = state.View with { Naming = state.View.Naming || Some(Look.Stack.Drafted(state)) } }).Styled(icon: Overlays.IconFor("Save")) with {
                 Help = Wording.Write(culture, "Picture.SaveLook"),
             }).Button(form.State)], axis);
 
@@ -160,7 +158,7 @@ internal static class GradePanel {
 
     private static View Title(Workspace workspace, Snapshot<Workspace> snapshot) {
         CultureInfo culture = snapshot.Format.Culture;
-        return workspace.View.Naming.Match<View>(
+        return workspace.View.Naming.Match(
             Some: draft => {
                 Bound<string> name = Row.Of(static (Workspace state) => state.View.Naming, static held => held.Name).Member.In(snapshot);
                 return new View.Flex(PhysicalAxis.Vertical,

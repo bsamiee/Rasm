@@ -18,14 +18,12 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Imaging;
-using Rasm.RhinoCommon.Panels;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia.Motion;
-using Rasm.Skia.Styling;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -63,7 +61,7 @@ internal static class BaseAdjustments {
 
     internal static Property<Workspace, Wacton.Unicolour.Temperature> Warmth { get; } = Base(static (WhiteBalance state) => state.White, "Picture.Warmth");
 
-    private static readonly Property<Workspace, double> s_kelvin = Base<WhiteBalance, double>(Property.Of(static (WhiteBalance balance) => balance.White.Cct,
+    private static readonly Property<Workspace, double> s_kelvin = Base(Property.Of(static (WhiteBalance balance) => balance.White.Cct,
         static (balance, kelvin) => balance with { White = new Wacton.Unicolour.Temperature(kelvin, balance.White.Duv) }), "Picture.Warmth").Scaled(static scale => scale with { Step = 1d });
 
     internal static Property<Workspace, float> Contrast { get; } = Primary(static grade => grade.Contrast.Master, "Picture.Contrast")
@@ -74,10 +72,10 @@ internal static class BaseAdjustments {
     internal static Seq<Property<Workspace>> Further { get; } = [
         Base(static (ToneZones grade) => grade.Highlights.Master, "Picture.Highlights"),
         Base(static (ToneZones grade) => grade.Shadows.Master, "Picture.Shadows"),
-        Base<WhiteBalance, double>(Property.Of(static (WhiteBalance balance) => balance.White.Duv,
+        Base(Property.Of(static (WhiteBalance balance) => balance.White.Duv,
             static (balance, duv) => balance with { White = new Wacton.Unicolour.Temperature(balance.White.Cct, duv) }), "Picture.Tint"),
         .. Seq<Expression<Func<GradingPrimary.Linear, float>>>(static grade => grade.Pivot, static grade => grade.Vibrance, static grade => grade.Saturation,
-            static grade => grade.Offset.Master, static grade => grade.Lift.Master).Map(Property<Workspace> (member) => Primary(member)),
+            static grade => grade.Offset.Master, static grade => grade.Lift.Master).Map(static Property<Workspace> (member) => Primary(member)),
     ];
 
     internal static Property<Workspace, float> Haze { get; } = Prepared(
@@ -234,7 +232,7 @@ internal static class BaseAdjustments {
         WidgetPart tip = hand.Grip with {
             Primitives = [new Primitive.Grip(ScalarPoint.Origin)],
             Readout = Some(Entry(bound, linear.Notation)),
-            Style = GripStyle(high, GripRadius, Some<WidgetPaint>(WidgetPaint.Between(
+            Style = GripStyle(high, GripRadius, Some(WidgetPaint.Between(
                 linear.Detents.Fold((Scalar)0d, (caught, mark) => caught.Max(bound.Number().Is(mark.At))),
                 new GradientStop(0d, high), new GradientStop(1d, s_caught)))),
         };

@@ -79,7 +79,7 @@ public sealed partial class UsdMaterialsTests(Fixtures fixtures) {
             Assert.Equal(("Paint", Seq<string>()), (import.Name, import.Unread));
             Expect.Close([0.5f, 0.25f, 0.125f, 0.75f, 0.02f], [texel.surface.@base[0], texel.surface.@base[1], texel.surface.@base[2], texel.surface.opacity, texel.height], 1e-5f);
             Expect.Close([1f, 0.125f, 4f * 203f, 0.5f], [texel.surface.coat[3], texel.surface.coat_roughness, texel.surface.emission[3], texel.surface.emission[1]], 1e-5f);
-            Expect.Close([0.25f], [float.RootN(float.Pow(texel.surface.roughness, 4f) + (2f * float.Pow(0.125f, 4f)), 4)], 1e-5f);
+            Expect.Close([0.25f], [float.RootN(float.Pow(texel.surface.roughness, 4f) + 2f * float.Pow(0.125f, 4f), 4)], 1e-5f);
         }
     }
 
@@ -103,7 +103,7 @@ public sealed partial class UsdMaterialsTests(Fixtures fixtures) {
     public async Task APackageHoldsItsFilesUncompressedAtMultiplesOf64Bytes() {
         PixelExtent size = PixelExtent.Validated(32, 16).ThrowIfFail();
         MaterialMaps tile = MaterialMaps.Of(size, new(0, 0, size.Width, size.Height), [MaterialProperty.Base, MaterialProperty.SpecularRoughness], static index =>
-            material_texel.Unformed.With(MaterialProperty.Base, [index % 32 / 31f, 0.5f, 0.25f, 1f]).With(MaterialProperty.SpecularRoughness, [0.3f + (index % 32 / 62f)])).ThrowIfFail();
+            material_texel.Unformed.With(MaterialProperty.Base, [index % 32 / 31f, 0.5f, 0.25f, 1f]).With(MaterialProperty.SpecularRoughness, [0.3f + index % 32 / 62f])).ThrowIfFail();
         string path = await fixtures.PathAsync("tile.usdz");
         _ = await new UsdMaterials().Write(tile, path).RunAsync(TestContext.Current.CancellationToken);
         byte[] data = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
@@ -128,7 +128,7 @@ public sealed partial class UsdMaterialsTests(Fixtures fixtures) {
         _ = await new UsdMaterials { Shape = Some(MaterialShape.Mesh(body)) }.Write(glass, path).RunAsync(TestContext.Current.CancellationToken);
         string layer = Spaces.Replace(await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken), " ");
 
-        Assert.All<string>([
+        Assert.All([
             "point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 0, -1)]", "double3 xformOp:translate = (512345.678, 0, 4123456.789)", "metersPerUnit = 1",
             "float inputs:transmission_depth = 2 ( customData = { string unit = \"centimeter\" } )",
         ], stated => Assert.Contains(stated, layer, StringComparison.Ordinal));

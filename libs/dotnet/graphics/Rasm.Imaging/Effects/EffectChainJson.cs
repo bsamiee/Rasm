@@ -8,7 +8,6 @@ using System.Text.Json.Serialization.Metadata;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Masks;
-using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Effects;
 

@@ -1,7 +1,6 @@
 using Arches.Placement;
 using Arches.Viewport;
 using Arches.Walls;
-using Rasm.Editing;
 using Rasm.Masonry;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Drawing;
