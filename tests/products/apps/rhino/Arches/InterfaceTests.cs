@@ -344,8 +344,8 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         static Option<string> Named(Widget echo)
             => echo.Parts.Bind(static part => part.Primitives).Choose(static primitive => Optional(primitive as Primitive.Label))
                 .Bind(static label => label.Readout.Runs).Choose(static run => Optional(run as ReadoutRun.Text)).Head.Map(static run => run.Content.Trim());
-        Assert.Equal(Some("Joint"), Named(ArchMotion.Echo(before, jointed)));
-        Assert.Equal(Some("Span"), Named(ArchMotion.Echo(before, both)));
-        Assert.Empty(ArchMotion.Echo(before, before).Parts);
+        Assert.Equal(Some("Joint"), Named(ArchPreview.Echo(before, jointed)));
+        Assert.Equal(Some("Span"), Named(ArchPreview.Echo(before, both)));
+        Assert.Empty(ArchPreview.Echo(before, before).Parts);
     }
 }
