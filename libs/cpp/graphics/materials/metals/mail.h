@@ -296,7 +296,7 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
     struct Extent {
         float reach = 0.0F;
         float thickness = 0.0F;
-        float2 levels = 0.0F;
+        float peak = 0.0F;
         float area = 0.0F;
         float steep = 0.0F;
         float finest = INFINITY;
@@ -441,7 +441,7 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
                 };
                 return within(own, pose, at, pixel) ? met(met(before, 0U), 1U) : before;
             });
-            const Stacked woven = stacked(ranked, extent.levels.x, drawn);
+            const Stacked woven = stacked(ranked, 0.0F, drawn);
             const auto covered = [&]() __attribute__((always_inline)) -> Surface_state {
                 const Link_fragment own = drawn(woven.front);
                 const float open = 1.5F * own.thickness;
@@ -471,7 +471,7 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
 
         const float cover = extent.area * metal::rsqrt(1.0F + extent.area * extent.area);
         constexpr float topped_share = 0.4F;
-        const Dual<2> mean = metal::mix(extent.levels.x, topped_share * extent.levels.y, cover) + held.stock.unresolved_slopes(extent.steep);
+        const Dual<2> mean = topped_share * extent.peak * cover + held.stock.unresolved_slopes(extent.steep);
         const auto distant = [&]() __attribute__((always_inline)) {
             return held.raised(mean).with<&Surface_state::surface>(with<&shading_surface_properties::opacity>(held.surface, held.surface.opacity * cover));
         };
@@ -493,10 +493,10 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
             return {
                 .reach = metal::max(before.reach, half_extent.x + own.radius * farthest * irregularity + 0.5F * (own.join.swell * own.wire.width + own.wire.thickness)),
                 .thickness = metal::max(before.thickness, own.wire.thickness),
-                .levels = float2(metal::min(before.levels.x, own.rise - high), metal::max(before.levels.y, own.rise + high)),
+                .peak = metal::max(before.peak, own.rise + high),
                 .area = before.area + shown,
                 .steep = before.steep + shown * (tilted + round),
-                .finest = metal::min3(before.finest, own.wire.width, own.wire.thickness)
+                .finest = metal::min3(before.finest, own.wire.width, own.wire.width * lean.x + own.wire.thickness * metal::abs(lean.y))
             };
         };
         return own.radius > 0.0F ? measured() : before;
