@@ -192,7 +192,7 @@ def space_processor(config: PyOpenColorIO.Config, source: WorkingSpace | str, ta
     active = config.getCurrentContext() if context is None else context
     return (
         combined(color_space(config, source, context=active), color_space(config, target, context=active))
-        .bind(partial(called, config.getProcessor, (source, target), active))
+        .bind(lambda origin, end: called(config.getProcessor, (source, target), active, origin, end))
         .map(PyOpenColorIO.Processor.getDefaultCPUProcessor)
     )
 
