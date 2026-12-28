@@ -57,8 +57,8 @@ public static class VisualOrder {
         Seq<bool> ligated = [false, .. pairs.Map(static pair => Ligates(pair.First.Value, pair.Next.Value)), false];
         HashMap<int, string> shapes = toHashMap(letters.Map((letter, index) => (letter.At, (ligated[index], ligated[index + 1]) switch {
             (true, _) => "",
-            (_, true) => Shape($"{letter.Rune}{letters[index + 1].Rune}", joined[index], after: false),
-            (false, false) => Shape($"{letter.Rune}", joined[index], joined[index + 1]),
+            (_, true) => Shape(string.Create(CultureInfo.InvariantCulture, $"{letter.Rune}{letters[index + 1].Rune}"), joined[index], after: false),
+            (false, false) => Shape(char.ConvertFromUtf32(letter.Rune.Value), joined[index], joined[index + 1]),
         })));
         return placed.Map(row => new Character(
             row.At,
@@ -66,7 +66,7 @@ public static class VisualOrder {
             UnicodeProperties.IsDefaultIgnorable(row.Rune.Value) ? ""
                 : Bidi.Direction(bidi.LevelAt(row.At)) is TextDirection.RightToLeft && UnicodeProperties.TryGetBidiMirroringGlyph(row.Rune.Value, out int mirrored)
                     ? char.ConvertFromUtf32(mirrored)
-                    : shapes.Find(row.At).IfNone(() => $"{row.Rune}"),
+                    : shapes.Find(row.At).IfNone(() => char.ConvertFromUtf32(row.Rune.Value)),
             UnicodeProperties.GetBidiClass(row.Rune.Value) is UnicodeBidirectionalCategory.ParagraphSeparator
                 || UnicodeProperties.GetLineBreakClass(row.Rune.Value) is UnicodeLineBreakClass.MandatoryBreak)).Strict();
     }
