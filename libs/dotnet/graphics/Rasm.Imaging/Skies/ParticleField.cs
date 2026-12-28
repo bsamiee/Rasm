@@ -171,7 +171,7 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
               from gathered in context.Diffusing(Diffusion)
               from reach in EffectReach.Widest(layers, layer =>
                   from sites in layer.Population.Reach(context)
-                  from streaked in layer.Exposure.Traverse(blur => context.Reach(blur)).As()
+                  from streaked in layer.Exposure.Traverse((MotionBlur blur) => context.Reach(blur)).As()
                   select sites + streaked.IfNone(new EffectReach(0)))
               select reach + gathered;
 
@@ -181,7 +181,7 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
               from layers in Motes(input, context)
               from veil in Covering && Haze > 0f ? Veil(layers[0].Population.Colors, context).Map(static even => Some(even)) : Option<Picture>.None
               let laid = layers.Map(layer => {
-                  Picture streaked = layer.Exposure.Map(context.Field).IfNone(layer.Drawn);
+                  Picture streaked = layer.Exposure.Map(context.Generated).IfNone(layer.Drawn);
                   Picture covered = veil.Fold(streaked, static (motes, even) => BlendingMode.Normal.Composite(even, motes, 1f, []));
                   return (from plane in scene
                           from near in Nearest
