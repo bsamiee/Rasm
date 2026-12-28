@@ -138,28 +138,22 @@ public enum ColorGradeEffect: Sendable {
         }
 
         private func drawn(in space: shader_working_space) -> ColorDrawing {
-            let formed = { (name: String, step: ColorDrawing.Step, stops: Float) in
+            let formed = { (step: ColorDrawing.Step, name: String, stops: Float) in
                 let gain = exp2(held(exposureEV, -24...24) + stops)
                 let range = Range_parameters(gain: gain, offset: bias * gain, low: -.infinity, high: .infinity)
                 return ColorDrawing("range_\(name)", in: space, share: held(mixAmount, 0...1), steps: [.init(range), step])
             }
             let toned = { (hue: Float) in Tone_curve_parameters(preserve_hue: min(max(hue, 0), 1), inverted: inverted ? 1 : 0) }
             switch curve {
-            case .aces(let hue):
-                let record = toned(hue)
-                return formed("aces_fitted", .init(record) { _ in .acesFitted(record) }, 0)
-            case .pbrNeutral:
-                let record = toned(0)
-                return formed("pbr_neutral", .init(record) { _ in .pbrNeutral(record) }, 0)
-            case .reinhard(let hue): return formed(Tone_curve_parameters.function, .init(toned(hue)), 0)
+            case .aces(let hue): return formed(.init(tone_curve_aces_fitted(toned(hue))), Tone_curve_rational_parameters.function, 0)
+            case .pbrNeutral: return formed(.init(toned(0)), Tone_curve_parameters.function, 0)
+            case .reinhard(let hue): return formed(.init(tone_curve_reinhard(toned(hue), .infinity)), Tone_curve_rational_parameters.function, 0)
             case .filmic(let white, let shoulder, let linear, let angle, let toe, let numerator, let denominator, let hue, let stops):
-                let record = Tone_curve_hable_parameters(
-                    statistic: .init(), tone_curve: toned(hue), white: max(white, .leastNormalMagnitude), a: shoulder, b: linear, c: angle, d: max(toe, .ulpOfOne), e: numerator,
-                    f: max(denominator, .ulpOfOne))
-                return formed(Tone_curve_hable_parameters.function, .init(record), stops)
+                let record = tone_curve_hable(toned(hue), shoulder, linear, angle, max(toe, .ulpOfOne), numerator, max(denominator, .ulpOfOne), max(white, .leastNormalMagnitude))
+                return formed(.init(record), Tone_curve_rational_parameters.function, stops)
             case .bt2390(let source, let peak, let white, let black, let knee):
                 let record = Eetf_parameters(source: source, peak: peak, black: min(max(black, 0), 1), knee_offset: knee, signal: Dynamic_range_parameters(white: white, peak: peak))
-                return source > 0 && peak > 0 && white > 0 ? formed(Eetf_parameters.function, .init(record), 0) : .unchanged
+                return source > 0 && peak > 0 && white > 0 ? formed(.init(record), Eetf_parameters.function, 0) : .unchanged
             }
         }
     }

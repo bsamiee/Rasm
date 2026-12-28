@@ -4,8 +4,9 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/weathering/handling.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/numerics/special_functions.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -63,7 +64,7 @@ inline auto material_beads::operator()(const Surface_state held) const -> Surfac
     const auto combine_bead_sizes = [&](const Bead_sample before, const Bead_sample drawn, const Strewn_level level) {
         const Dual<2> sockets = level.bowls(metal::sqrt(lost) * (1.0F + draft));
         const Dual<2> far(level.share * (1.0F - level.seen) * level.radius * (loose * standing - lost * empty), float2(0.0F), metal::float2x2(0.0F), 0.0F, sockets.slope_covariance);
-        const float covered = metal::mix(1.0F - metal::exp(-level.share * disc * loose), drawn.cover, level.seen);
+        const float covered = metal::mix(-expm1(-level.share * disc * loose), drawn.cover, level.seen);
         return Bead_sample{before.rise + drawn.rise * level.seen + far, before.cover + covered * (1.0F - before.cover), before.seen + level.share * level.seen};
     };
     const auto apply_beads = [&] {

@@ -63,15 +63,11 @@ STEP(color_fill)
 STEP(night_sight)
 STEP(quantized)
 STEP(halftone)
-INSTANTIATE_TONE_CURVE(tone_curve_peak, Tone_curve_peak_parameters);
 INSTANTIATE_TONE_CURVE(tone_curve_sigmoid, Tone_curve_sigmoid_parameters);
+INSTANTIATE_TONE_CURVE(tone_curve_rational, Tone_curve_rational_parameters);
 INSTANTIATE_TONE_CURVE(tone_curve_segmented, Tone_curve_segmented_parameters);
-INSTANTIATE_TONE_CURVE(tone_curve_drago, Tone_curve_drago_parameters);
-INSTANTIATE_TONE_CURVE(tone_curve_reinhard, Tone_curve_parameters);
-INSTANTIATE_TONE_CURVE(tone_curve_reinhard_extended, Tone_curve_reinhard_extended_parameters);
-INSTANTIATE_TONE_CURVE(tone_curve_hable, Tone_curve_hable_parameters);
+INSTANTIATE_TONE_CURVE(tone_curve_logarithmic, Tone_curve_logarithmic_parameters);
 INSTANTIATE_TONE_CURVE(pbr_neutral, Tone_curve_parameters);
-INSTANTIATE_TONE_CURVE(aces_fitted, Tone_curve_parameters);
 
 [[stitchable]] auto unpremultiply(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return unpremultiply_translucent(color); }
 

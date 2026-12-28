@@ -30,16 +30,19 @@ Measurement requirements constrain the alternatives.
 ```text
 tests/
 ├── benchmarks/cpp/<category>/<package>/  # Mirrors libs/cpp/<category>/<package>/
-│   ├── CMakeLists.txt                    # Guard, <library target>-bench executable, links
+│   ├── CMakeLists.txt                    # Project <library target>-bench and the packages it links
 │   ├── main.cpp | main.mm                # register_benchmarks
 │   └── <operation>.cpp | .mm             # Cases of one operation family and their fixtures
 └── support/cpp/
-    ├── bench/                            # rasm-bench: runner, oracle, metrics, seeded generator
-    ├── metal/                            # rasm-bench-metal: GPU cases and pipeline metrics
-    └── rhino_host/                       # rasm-rhino-bench: Rhino SDK links
+    ├── bench/                            # rasm-bench: runner, oracle, metrics, seeded generator, add_benchmark
+    ├── metal/                            # rasm-bench-metal: GPU cases, pipeline metrics, add_metal_benchmark
+    └── rhino_host/                       # rasm-rhino-bench: Rhino SDK links, add_rhino_benchmark
 ```
 
-- Root `CMakeLists.txt` adds each suite in the group of its library
+- `tests/CMakeLists.txt` lists each suite under the systems of its library
+- `add_benchmark`, `add_metal_benchmark` and `add_rhino_benchmark` compile every source and header of the folder into one executable
+- `add_metal_benchmark(<target> LIBRARIES <packages>...)` compiles the kernels of the packages it links into the shader library beside the executable
+- Rename a benchmark project in the commit renaming its package, as the merge base holds no suite of the new name to compare with
 - Cases take `<package>/<operation>[/<variant>]` in `snake_case`, and `ArgName` names each parameter (`handles/find/shuffled/count:16384`)
 - Functions a `.mm` file alone defines are measured through their declared caller
 

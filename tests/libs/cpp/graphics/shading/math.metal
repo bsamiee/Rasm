@@ -10,6 +10,7 @@
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/light/transport.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -143,7 +144,9 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     output[index] = packed_float2(spot_threshold(code, pixel * step), spot_coverage(code, pixel, 0.55F, screen, 0.1F));
 }
 
-[[kernel]] void optical_probe(device float* output [[buffer(0)]], const device float* depths [[buffer(1)]], uint index [[thread_position_in_grid]]) { output[index] = optical_coverage(depths[index]); }
+[[kernel]] void exponential_probe(device packed_float2* output [[buffer(0)]], const device float* depths [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    output[index] = packed_float2(-expm1(-depths[index]), exprel(-depths[index]));
+}
 
 // --- [PROJECTIONS]
 

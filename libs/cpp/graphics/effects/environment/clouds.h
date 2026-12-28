@@ -1,14 +1,15 @@
 #pragma once
 
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/light/transport.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/light/media.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "sky.h"
 #endif
 
@@ -331,7 +332,7 @@ inline auto metal_cloud_parameters::operator()(const float3 point, const float w
             const float surface = distance + (torn ? mixed * mixing_depth * shredded<Octaves>(point, width, cloud) : 0.0F);
             const float dry = law.dilution * mixed * metal::smoothstep(-law.torn_depth * layer, 0.0F, surface);
             const float buried = metal::max(layer - surface, 0.0F);
-            const float share = shading::removed_share(buried / layer) * (1.0F - dry);
+            const float share = -expm1(-buried / layer) * (1.0F - dry);
             const float height = point.y - updraft.base;
             const float ragged = height < law.draw_reach * condensation_spread ? law.ragged * condensation_spread * wave(Cloud_stream::moisture, radius / law.draw_reach) : 0.0F;
             const float held = metal::clamp(condensate * (height + ragged), 0.0F, water);

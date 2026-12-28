@@ -363,7 +363,7 @@ struct metal_denoiser {
     auto with_exclusive_access(Args&&... arguments) -> std::expected<void, Failure> {
         const auto run = [&] -> std::expected<void, Failure> {
             const std::unique_lock held{lock, std::chrono::nanoseconds{timeout_nanoseconds}};
-            return held ? std::invoke(Operation, *this, std::forward<Args>(arguments)...) : failure(Cause::endless, "a previous denoiser call is still waiting for the GPU");
+            return held ? std::invoke(Operation, *this, std::forward<Args>(arguments)...) : failure(Cause::timed_out, "a previous denoiser call is still waiting for the GPU");
         };
         return dispatch_get_specific(this) == nullptr ? run() : failure(Cause::invalid, "the denoiser cannot wait for its own queue");
     }
@@ -384,14 +384,14 @@ struct metal_denoiser {
                 return active ? graphics::scheduling::drained(submission, drained) : drained;
             };
             const auto submitted = [&] { return work->submission_result ? std::expected<void, Failure>{} : failed(); };
-            return dispatch_semaphore_wait(work->submission_signal, work->deadline) == 0 ? submitted() : failure(Cause::endless, "the GPU queue has not accepted the denoising work");
+            return dispatch_semaphore_wait(work->submission_signal, work->deadline) == 0 ? submitted() : failure(Cause::timed_out, "the GPU queue has not accepted the denoising work");
         });
     }
 
     auto sync() -> std::expected<void, Failure> {
         const auto settle = [&] -> std::expected<void, Failure> {
             return dispatch_group_wait(active->completion_group, active->deadline) == 0 ? std::move(std::exchange(active, {})->completion_result)
-                                                                                        : failure(Cause::endless, "the GPU is still denoising");
+                                                                                        : failure(Cause::timed_out, "the GPU is still denoising");
         };
         return active ? settle() : std::expected<void, Failure>{};
     }

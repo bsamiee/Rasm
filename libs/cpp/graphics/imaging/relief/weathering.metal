@@ -2,6 +2,7 @@
 
 #include "exposure.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 #include "weathering.h"
 
@@ -174,7 +175,7 @@ auto fold_neighbors(const metal::texture2d<float, metal::access::read> states,
         return metal::is_null_texture(image) ? absent : sample_control();
     };
     const float travel = metal::sqrt(domain.texel_size.x * domain.texel_size.y);
-    const auto distance_fraction = [&](const float rate) { return shading::removed_share(rate * travel); };
+    const auto distance_fraction = [&](const float rate) { return -expm1(-rate * travel); };
     constexpr float aside = float(stencil_width * (stencil_width - 1U));
     const float2 texel_size(domain.texel_size);
     const float slope_exposure = metal::max(1.0F + metal::dot(float2(settings.slant), exchange.climb / (aside * texel_size * texel_size)), 0.0F);

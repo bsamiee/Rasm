@@ -25,7 +25,7 @@ typedef enum field_blend : uint32_t {
     field_blend_pigment MEANING("Colors between two knots as their pigments mix")
 } field_blend;
 
-typedef struct field_response {
+typedef struct SLOT(response) field_response {
     field_knot_rows knots MEANING("Points of the answer by rising field value, none passing the field through and one a constant. Two at one value make a step");
     field_blend blend;
     uint32_t reserved;

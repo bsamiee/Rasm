@@ -398,7 +398,7 @@ class MaterialBake(GivenPlanes, ReliefPasses, total=False):
     - `padding`: Texels every plane but coverage carries the edge of a chart past `positions`
     - `formed`: Material whose relief is measured and eroded, by default the one below all wear. A design states its own
     - `channels`: Properties to return beside the coverage, by default all a texel stores
-    - `pace`: Seconds per command, share of the GPU and patience
+    - `pace`: Seconds per command, share of the GPU and timeout
     """
 
     width: float

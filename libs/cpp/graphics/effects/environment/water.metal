@@ -1,14 +1,15 @@
 #include "clouds.h"
-#include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/kernel.h"
+#include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/instantiation.h"
-#include "graphics/shading/light/sources.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/light/optics.h"
+#include "graphics/shading/light/sources.h"
+#include "graphics/shading/light/transport.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/layers.h"
-#include "graphics/shading/light/transport.h"
 #include "sky.h"
 #include "water.h"
 
@@ -80,7 +81,7 @@ struct Water {
             const float crossed = under / metal::max(toward.y - metal::dot(relief.xy, toward.xz), grazing);
             const float3 passed = metal::exp(-loss * width);
             const float3 arriving = direct * metal::exp(-loss * crossed) + even * metal::exp(-loss * under);
-            return Seen{held.light + held.kept * shading::removed_share(loss * width, passed) * M_2_PI_F * sea.water * arriving, held.kept * passed};
+            return Seen{held.light + held.kept * -expm1(-loss * width, passed) * M_2_PI_F * sea.water * arriving, held.kept * passed};
         });
     }
 

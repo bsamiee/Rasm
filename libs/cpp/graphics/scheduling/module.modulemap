@@ -2,5 +2,6 @@ module SchedulingLayout {
     use ShadingLayout
     header "pace.h"
     header "plan.h"
+    header "status.h"
     export *
 }

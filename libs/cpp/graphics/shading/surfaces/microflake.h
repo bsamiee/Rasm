@@ -2,6 +2,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/rational.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 
 namespace shading {
@@ -88,7 +89,7 @@ struct Microflakes {
         const auto facing = [&] {
             const float projected = projected_area(view) * light.z + projected_area(light) * view.z;
             const float depth = projected / (view.z * light.z);
-            const float single = 0.25F * distribution(safe_normalize(view + light)) * removed_share(depth) * (light.z / projected);
+            const float single = 0.25F * distribution(safe_normalize(view + light)) * -expm1(-depth) * (light.z / projected);
             return metal::fma(M_1_PI_F * light.z / repeated(), repeated(incidence(view)) * repeated(incidence(light)), single);
         };
         return view.z > 0.0F && light.z > 0.0F ? facing() : 0.0F;

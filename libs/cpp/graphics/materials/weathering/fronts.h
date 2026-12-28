@@ -63,6 +63,7 @@ static_assert(sizeof(material_preference) == 48U && sizeof(material_sites) == 24
 
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/numerics/special_functions.h"
 
 struct Front {
     struct Draws {
@@ -167,7 +168,7 @@ static inline auto unit_fields(const Surface_location at, const float reach, con
 
 static inline auto saturated_share(const Dual<2> dose) -> Dual<2> {
     const float left = metal::exp(-dose.value);
-    return dose.mapped(shading::removed_share(dose.value, left), left, -left);
+    return -expm1(-dose);
 }
 
 static inline auto slope_field(const Surface_location at, const Dual<2> relief) -> Dual_vector<2, 2> {
@@ -336,7 +337,7 @@ inline auto material_fronts::operator()(const Surface_state held, const Dual<2> 
             const auto filled = [&](const float fraction) {
                 const float waits = fraction * span / wait;
                 const float series = waits * waits * waits * (1.0F / 3.0F - waits * (1.0F / 12.0F - waits * (1.0F / 60.0F - waits / 360.0F)));
-                const float started = shading::removed_share(waits);
+                const float started = -expm1(-waits);
                 const float area = metal::select(waits * (waits - 2.0F) + 2.0F * started, series, waits < series_reach);
                 const float initial_distance = waits * waits * (0.5F - waits * (1.0F / 6.0F - waits * (1.0F / 24.0F - waits / 120.0F)));
                 const float distance = metal::select(waits - started, initial_distance, waits < series_reach);
@@ -344,7 +345,7 @@ inline auto material_fronts::operator()(const Surface_state held, const Dual<2> 
                 const float load = lost.value * density;
                 const float open = metal::exp(-load);
                 const float rate = wait > sites.delay ? (crowding * area + density) / span : (2.0F * crowding * distance + scored * started) * (fraction / wait);
-                return float3(shading::removed_share(load, open), open * lost.value * rate, open * density);
+                return float3(-expm1(-load, open), open * lost.value * rate, open * density);
             };
             const auto moment = [&](const float2 node) {
                 const float3 share = filled(1.0F - node.x);

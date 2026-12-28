@@ -261,12 +261,7 @@ public static partial class ShaderTypes {
 
     internal static partial Bright_pass_parameters Parameters(this PositionalOperation.BrightPass source);
 
-    internal static partial Tone_curve_sigmoid_parameters Parameters(this ToneCurveShape.Sigmoid source, Tone_curve_parameters tone_curve, float middle_gray);
-
-    [MapProperty(nameof(ToneCurveShape.Peak.White), nameof(Tone_curve_peak_parameters.peak))]
-    internal static partial Tone_curve_peak_parameters Parameters(this ToneCurveShape.Peak source, Tone_curve_parameters tone_curve, float middle_gray);
-
-    internal static partial Tone_curve_hable_parameters Parameters(this ToneCurveShape.Hable source, metal_table_texture statistic, Tone_curve_parameters tone_curve, float white);
+    internal static partial Tone_curve_sigmoid_parameters Parameters(this ToneCurveShape.Sigmoid source, Tone_curve_parameters tone_curve, float middle_gray, float shown_gray);
 
     internal static partial Color_match Parameters(this Matching.Apply source);
 

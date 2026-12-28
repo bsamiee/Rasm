@@ -3,6 +3,7 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "gradient_noise.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/textures.h"
 #endif
 
@@ -439,12 +440,7 @@ static inline auto outline_coverage(const float distance, const float width, con
     return band > 0.0F ? metal::saturate(metal::min(width, overlap) / band) : float(width > 0.0F && overlap >= 0.0F);
 }
 
-static inline auto optical_coverage(const float optical_depth) -> float {
-#pragma METAL fp math_mode(safe)
-#pragma METAL fp contract(off)
-    const float half_depth = optical_depth / 2.0F;
-    return metal::abs(half_depth) < 0.25F ? (2.0F * metal::precise::sinh(half_depth)) * metal::exp(-half_depth) : 1.0F - metal::exp(-optical_depth);
-}
+static inline auto optical_coverage(const float optical_depth) -> float { return -expm1(-optical_depth); }
 
 static inline auto sdf_analytic_shadow(const float distance, const float feather) -> float { return normal_survival(distance / sdf_shadow_feather(feather)); }
 

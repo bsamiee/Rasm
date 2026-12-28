@@ -1,6 +1,7 @@
 #include "graphics/effects/viewport.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/viewport/view.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -77,7 +78,7 @@ static inline auto insert(const Glass_layers previous, const float4 color, const
 }
 
 [[fragment]] float4 viewport_glass_resolve(const Glass_layers layers [[imageblock_data]], const constant shader_glass_layers& settings [[buffer(0)]]) {
-    const float alpha = optical_coverage(layers.optical) * settings.tail_opacity;
+    const float alpha = -expm1(-layers.optical) * settings.tail_opacity;
     const float3 radiance = layers.weighted.w > 0.0F && alpha > 0.0F ? layers.weighted.rgb / layers.weighted.w * alpha : float3(0.0F);
     return fold(Steps<glass_layer_count>(), float4(radiance, alpha), [&](const uint index, const float4 behind) {
         return blend_normal_premul(behind, glass_color(float4(layers.colors[glass_layer_count - index - 1U]), settings.tint));

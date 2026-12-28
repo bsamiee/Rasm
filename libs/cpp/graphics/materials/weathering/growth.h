@@ -68,8 +68,9 @@ static_assert(sizeof(material_matter) == 104U && sizeof(material_crust) == 52U &
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/numerics/special_functions.h"
 
 struct Deposit_variation {
     float ageing;
@@ -83,7 +84,7 @@ struct Deposit {
     Deposit_variation mottle;
     float mound;
 
-    auto hiding(const material_matter matter) const -> float { return shading::removed_share(depth.value * matter.scattering); }
+    auto hiding(const material_matter matter) const -> float { return -expm1(-depth.value * matter.scattering); }
 
     auto worn(const Dual<2> loss) const -> Deposit {
         const Dual<2> left = max(depth - loss, 0.0F);
@@ -110,7 +111,7 @@ struct Front_extent {
 static inline auto saturating_growth(const Dual<2> grown, const Dual<2> limit) -> Dual<2> {
     const float reach = safe_div(grown.value, limit.value, 1.0F / FLT_EPSILON);
     const float left = metal::exp(-reach);
-    const float taken = shading::removed_share(reach, left);
+    const float taken = -expm1(-reach, left);
     const Dual<2> level = grown.mapped(limit.value * taken, left) + limit.mapped(0.0F, taken - left * reach);
     const float2 change = grown.slope - reach * limit.slope;
     return with<&Dual<2>::curvature>(level, level.curvature - Dual<2>::outer(change, change * safe_div(left, limit.value)));
@@ -127,7 +128,7 @@ static inline auto sample_front_extent(const Front site, const float largest) ->
 }
 
 static inline auto phase_progress(const float years, const float time, const float place, const float separation) -> float {
-    const float share = metal::clamp(shading::removed_share(safe_div(metal::max(years, 0.0F), time)), FLT_EPSILON, 1.0F - FLT_EPSILON);
+    const float share = metal::clamp(-expm1(-safe_div(metal::max(years, 0.0F), time)), FLT_EPSILON, 1.0F - FLT_EPSILON);
     return time > 0.0F ? normal_survival(-normal_quantile(share) * metal::sqrt(1.0F + separation * separation) - separation * place) : 0.0F;
 }
 
@@ -154,15 +155,15 @@ static inline auto shade_deposit(const metal_surface_properties host, const mate
     const float depth = layer.depth.value;
     const auto covered = [&] {
         const float years = layer.age * metal::exp(layer.mottle.ageing);
-        const float turned = shading::removed_share(safe_div(metal::max(years, 0.0F), matter.turning));
+        const float turned = -expm1(-safe_div(metal::max(years, 0.0F), matter.turning));
         const float dried = turned * phase_progress(years, matter.drying, layer.mottle.drying, matter.separation);
         const float closed = 1.0F - (1.0F - phase_progress(years, matter.sealing, layer.mottle.closing, matter.separation)) * metal::exp(-safe_div(layer.mound, matter.burial));
         const material_tone tone = matter.fresh.turned(matter.aged, turned).turned(matter.dried, dried).turned(matter.sealed, closed);
-        const Pigment film = Pigment::from(metal_colorant{{tone.color, matter.scattering}, 1.0F}, air) * depth;
-        const float3 through = (film * 2.0F).direct().color(reflected);
+        const Pigment film = Pigment::from(float3(tone.color), matter.scattering) * depth;
+        const float3 through = metal::max((film * 2.0F).direct().color(reflected), 0.0F);
         const float shown = metal::max3(through.x, through.y, through.z);
         const float3 ground = host.base.rgb * (host.base.a * (1.0F - host.conductor.a));
-        const float3 color = metal::saturate(safe_div(film.over(Band_spectrum::reflecting(ground)).color(), float3(1.0F - host.conductor.a * shown)));
+        const float3 color = metal::min(safe_div(film.over(Band_spectrum::reflecting(ground)).color(), float3(1.0F - host.conductor.a * shown)), 1.0F);
         const auto cover = with<&metal_surface_properties::diffuse_roughness,
             &metal_surface_properties::ior,
             &metal_surface_properties::opacity,
@@ -199,7 +200,7 @@ inline auto material_growth::over(const Surface_state held, const Dual<2> height
         const float wet = soaking * progress.value;
         const auto bleached = [&] {
             return with<&metal_surface_properties::base>(
-                held.surface, float4(deep_reflectance(absorption_ratio(held.surface.base.rgb) * (1.0F - fading * progress.value), float3(1.0F)), held.surface.base.a));
+                held.surface, float4(reflectance_scaled(held.surface.base.rgb, float3(1.0F - fading * progress.value)), held.surface.base.a));
         };
         const metal_surface_properties dry = fading > 0.0F ? bleached() : held.surface;
         const metal_surface_properties host = wet * held.pores.value > 0.0F ? wetted(dry, held.pores.value, wet, matter.ior) : dry;

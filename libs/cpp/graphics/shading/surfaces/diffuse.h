@@ -2,6 +2,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/rational.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 
 namespace shading {
@@ -71,7 +72,7 @@ struct Scattering_body {
         const float span = metal::min(thickness, FLT_MAX);
         const float3 transmitted = rate * extinction * span;
         const float3 decay = metal::exp(-0.5F * transmitted);
-        const float3 removed = removed_share(transmitted, decay * decay);
+        const float3 removed = -expm1(-transmitted, decay * decay);
         const float3 loss = gap + half_space_reflectance * half_space_reflectance * removed;
         const float3 limit = 1.0F / (1.0F + two_stream_scattering * scattered * extinction * span);
         const bool3 conservative = gap <= 0.0F;

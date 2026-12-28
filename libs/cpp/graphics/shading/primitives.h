@@ -2,6 +2,8 @@
 
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
+
+#include "numerics/special_functions.h"
 #else
 #include <stdint.h> // IWYU pragma: export
 #if __STDC_HOSTED__ && __has_include(<simd/packed.h>)
@@ -158,26 +160,14 @@ static inline auto safe_div(const T numerator, const T denominator, const T fall
 
 namespace shading {
 
-template <typename T>
-static inline auto survival_integral(const T depth, const T transmission) -> T {
-    const T shallow = metal::fma(depth, metal::fma(depth, T(1.0F / 6.0F), T(-0.5F)), T(1.0F));
-    const T thick = (T(1.0F) - transmission) / metal::max(depth, T(FLT_MIN));
-    return metal::select(thick, shallow, depth < T(0.01F));
+template <typename T, typename... Transmission>
+static inline auto survival_integral(const T depth, const Transmission... transmission) -> T {
+    return exprel(-depth, transmission...);
 }
 
-template <typename T>
-static inline auto survival_integral(const T depth) -> T {
-    return survival_integral(depth, metal::exp(-depth));
-}
-
-template <typename T>
-static inline auto removed_share(const T depth, const T transmission) -> T {
-    return metal::select(T(1.0F) - transmission, depth * survival_integral(depth, transmission), depth < T(0.01F));
-}
-
-template <typename T>
-static inline auto removed_share(const T depth) -> T {
-    return removed_share(depth, metal::exp(-depth));
+template <typename T, typename... Transmission>
+static inline auto removed_share(const T depth, const Transmission... transmission) -> T {
+    return -expm1(-depth, transmission...);
 }
 
 }

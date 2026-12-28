@@ -1,8 +1,10 @@
 #include <metal_stdlib>
 
 #include "coverage.h"
+#include "drawings.h"
 #include "graphics/shading/kernel.h"
-#include "paths.h"
+#include "tiles.h"
+#include "windows.h"
 
 namespace {
 

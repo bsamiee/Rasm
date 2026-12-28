@@ -2,6 +2,7 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/nap.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 #include "motif.h"
 #include "yarn.h"
@@ -198,8 +199,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const Dual<2> slope(span, (lie.lean * lie.change) * safe_div(1.0F, span));
         const Dual<2> arc = standing * slope + tufts.looped * tufts.reach * narrow + tufts.bow * narrow;
         const Dual<2> layers = diameter * (0.25F * M_PI_F * diameter + arc) / (pitch.x * pitch.y);
-        const float clear = metal::exp(-layers.value);
-        return mix(saturate(layers), layers.mapped(shading::removed_share(layers.value, clear), clear), metal::saturate(tufts.scatter + tufts.gathering));
+        return mix(saturate(layers), -expm1(-layers), metal::saturate(tufts.scatter + tufts.gathering));
     };
 
     const auto sheared = [&](const float2 at, const float pixel) { return figure.drawn() ? mix(Dual<2>(1.0F), shorn, figure.inside(at, pixel)) : Dual<2>(1.0F); };

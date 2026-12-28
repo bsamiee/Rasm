@@ -21,9 +21,9 @@ public sealed record GpuPace {
 
     public NodaTime.Duration Patience { get; }
 
-    public scheduling_pace Parameters => new() { command = (float)Slice.TotalSeconds, share = (float)Share, patience = (float)Patience.TotalSeconds };
+    public scheduling_pace Parameters => new() { command = (float)Slice.TotalSeconds, share = (float)Share, timeout = (float)Patience.TotalSeconds };
 
-    private GpuPace(scheduling_pace pace) : this(NodaTime.Duration.FromSeconds(pace.command), pace.share, NodaTime.Duration.FromSeconds(pace.patience)) { }
+    private GpuPace(scheduling_pace pace) : this(NodaTime.Duration.FromSeconds(pace.command), pace.share, NodaTime.Duration.FromSeconds(pace.timeout)) { }
 
     private GpuPace(NodaTime.Duration slice, double share, NodaTime.Duration patience) => (Slice, Share, Patience) = (slice, share, patience);
 

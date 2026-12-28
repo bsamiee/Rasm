@@ -11,11 +11,16 @@
 #include <utility>
 
 #include "contours.h"
+#include "drawings.h"
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/vector/interface_digest.h"
+#include "paints.h"
+#include "paths.h"
+#include "tiles.h"
+#include "windows.h"
 
 #pragma clang assume_nonnull begin
 

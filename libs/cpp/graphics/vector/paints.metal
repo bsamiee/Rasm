@@ -1,8 +1,10 @@
 #include <metal_stdlib>
 
+#include "drawings.h"
 #include "graphics/shading/kernel.h"
 #include "paints.h"
-#include "paths.h"
+#include "tiles.h"
+#include "windows.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

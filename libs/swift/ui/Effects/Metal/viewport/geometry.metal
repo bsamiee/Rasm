@@ -4,6 +4,7 @@
 #include "graphics/shading/fields/lines.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/viewport/view.h"
 
@@ -232,6 +233,6 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
 }
 
 [[fragment]] float4 viewport_xray_resolve(const Xray_density accumulated) {
-    const float alpha = optical_coverage(accumulated.value.a);
+    const float alpha = -expm1(-accumulated.value.a);
     return float4(accumulated.value.rgb * alpha / metal::max(accumulated.value.a, FLT_MIN), alpha);
 }

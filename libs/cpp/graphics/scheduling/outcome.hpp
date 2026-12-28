@@ -29,13 +29,24 @@
 #include <utility>
 #include <vector>
 
+#include "status.h"
+
 #pragma clang assume_nonnull begin
 
 namespace graphics::scheduling {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Cause : std::uint8_t { failed, invalid, missing, unsupported, out_of_memory, endless, diverged, cancelled };
+enum class Cause : std::uint32_t {
+    failed = scheduling_status_failed,
+    invalid = scheduling_status_invalid,
+    missing = scheduling_status_missing,
+    unsupported = scheduling_status_unsupported,
+    out_of_memory = scheduling_status_out_of_memory,
+    timed_out = scheduling_status_timed_out,
+    diverged = scheduling_status_diverged,
+    cancelled = scheduling_status_cancelled
+};
 
 #ifdef __OBJC__
 enum class Fault : std::uint8_t { unknown, out_of_memory, timeout, submissions_refused };
@@ -44,6 +55,8 @@ enum class Fault : std::uint8_t { unknown, out_of_memory, timeout, submissions_r
 struct Failure {
     Cause cause;
     std::string message{};
+    std::string place{};
+    std::shared_ptr<const void> underlying{};
 };
 
 struct Rule {
@@ -84,7 +97,7 @@ inline auto drained(const std::expected<void, Failure>& submitted, const std::ex
     const auto both = [&] {
         const auto& first = submitted.error();
         const auto& last = completed.error();
-        return failure(first.cause == Cause::endless ? first.cause : last.cause, std::format("{}. While completing the work, {}", first.message, last.message));
+        return failure(first.cause == Cause::timed_out ? first.cause : last.cause, std::format("{}. While completing the work, {}", first.message, last.message));
     };
     const auto& outcome = submitted ? completed : submitted;
     return !submitted && !completed ? both() : outcome;
@@ -137,9 +150,9 @@ auto contain(Operation operation) noexcept -> std::invoke_result_t<Operation> tr
 #endif
 
 template <typename Error, typename Status, std::size_t Count>
-    requires(Count >= std::to_underlying(Cause::endless) + 2U)
+    requires(Count > std::to_underlying(Cause::timed_out))
 auto answered(std::optional<const Error* _Nullable&> error, std::expected<void, Failure> outcome, const std::array<Status, Count>& statuses) noexcept -> Status {
-    const auto index = outcome ? 0U : std::to_underlying(outcome.error().cause) + 1U;
+    const auto index = outcome ? 0U : std::to_underlying(outcome.error().cause);
     const auto status = statuses[index < statuses.size() ? index : 1U];
     std::ranges::for_each(error, [&](const Error* _Nullable& into) { into = outcome ? nullptr : new(std::nothrow) Error{.status = status, .message = std::exchange(outcome.error().message, {})}; });
     return status;
@@ -180,10 +193,15 @@ inline auto failure(NSError* _Nullable error, std::string_view subject, Cause ca
             return Cause::out_of_memory;
         case Fault::timeout:
         case Fault::submissions_refused:
-            return Cause::endless;
+            return Cause::timed_out;
         }
     };
-    return failure(reason(), error != nil ? std::format("{}: {} ({} {})", subject, text(error.localizedDescription), text(error.domain), error.code) : std::string{subject});
+    constexpr auto release = [](const void* held) static { CFRelease(held); };
+    return std::unexpected{Failure{
+        .cause = reason(),
+        .message = error != nil ? std::format("{}: {} ({} {})", subject, text(error.localizedDescription), text(error.domain), error.code) : std::string{subject},
+        .underlying = error != nil ? std::shared_ptr<const void>{(__bridge_retained const void*)error, release} : nullptr
+    }};
 }
 
 template <typename Object>
@@ -210,6 +228,21 @@ auto contain(Operation operation) noexcept -> std::invoke_result_t<Operation> tr
     return std::unexpected{Failure{.cause = Cause::failed}};
 }
 
+}
+
+inline auto error_of(const Failure& refusal) -> NSError* {
+    NSMutableDictionary<NSErrorUserInfoKey, id>* const details = [NSMutableDictionary new];
+    details[NSLocalizedDescriptionKey] = @(refusal.message.c_str());
+    details[NSLocalizedFailureReasonErrorKey] = refusal.place.empty() ? nil : @(refusal.place.c_str());
+    details[NSUnderlyingErrorKey] = (__bridge NSError*)refusal.underlying.get();
+    return [NSError errorWithDomain:@SCHEDULING_ERROR_DOMAIN code:std::to_underlying(refusal.cause) userInfo:details];
+}
+
+template <std::invocable Operation>
+auto reported(void* _Nullable* _Nullable error, Operation operation) noexcept -> scheduling_status {
+    const auto outcome = contain(std::move(operation));
+    std::ranges::for_each(target_of(error), [&](void* _Nullable& into) { into = outcome ? nullptr : (__bridge_retained void*)error_of(outcome.error()); });
+    return outcome ? scheduling_status_done : static_cast<scheduling_status>(outcome.error().cause);
 }
 
 template <std::invocable Operation>

@@ -142,8 +142,7 @@ extension ImageColorStep {
     public static let unpremultiply = Self(calling: "unpremultiply", alpha: (.premultiplied, .straight))
     public static let opaque = Self(calling: "opaque")
     public static let negativeDesaturation = Self(calling: "negative_desaturation")
-    public static let pbrNeutral = pbrNeutral(.standard)
-    public static let acesFitted = acesFitted(.standard)
+    public static let pbrNeutral = Self(Tone_curve_parameters.standard)
     public static let gamutCheck = Self(calling: "gamut_check")
     public static let edgeHue = Self(calling: "edge_source_hue")
     public static let edgeSaturation = Self(calling: "edge_source_saturation")
@@ -164,10 +163,6 @@ extension ImageColorStep {
         let record = Aces_parameters(tables: .init(), rendering: tables.rendering, inverted: inverse ? 1 : 0)
         return Self(calling: "aces", ImageRecord(record, attaching: [(\.tables, tables.texture)]))
     }
-
-    public static func acesFitted(_ curve: Tone_curve_parameters) -> Self { Self(curve, function: "aces_fitted") }
-
-    public static func pbrNeutral(_ curve: Tone_curve_parameters) -> Self { Self(curve, function: "pbr_neutral") }
 
     public static func hlg(_ record: Transfer_hlg_parameters, black: Float) -> Self {
         var adjusted = record
@@ -342,17 +337,13 @@ extension Tone_curve_sigmoid_parameters: ColorRecord { public static let functio
 
 extension Tone_curve_segmented_parameters: ColorRecord { public static let function = "tone_curve_segmented" }
 
-extension Tone_curve_drago_parameters: ColorRecord { public static let function = "tone_curve_drago" }
+extension Tone_curve_logarithmic_parameters: ColorRecord { public static let function = "tone_curve_logarithmic" }
 
-extension Tone_curve_parameters: ColorRecord { public static let function = "tone_curve_reinhard" }
+extension Tone_curve_parameters: ColorRecord { public static let function = "pbr_neutral" }
 
-extension Tone_curve_reinhard_extended_parameters: ColorRecord { public static let function = "tone_curve_reinhard_extended" }
-
-extension Tone_curve_hable_parameters: ColorRecord { public static let function = "tone_curve_hable" }
+extension Tone_curve_rational_parameters: ColorRecord { public static let function = "tone_curve_rational" }
 
 extension Eetf_parameters: ColorRecord { public static let function = "eetf" }
-
-extension Tone_curve_peak_parameters: ColorRecord { public static let function = "tone_curve_peak" }
 
 extension Night_sight: ColorRecord { public static let function = "night_sight" }
 

@@ -1,9 +1,10 @@
 #include <metal_stdlib>
 
 #include "dehazing.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/camera.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/textures.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -64,5 +65,5 @@ constexpr metal::sampler half_step(metal::coord::pixel, metal::address::clamp_to
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> depth [[texture(1)]], constant Depth_veil& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float distance = depth.read(position).r;
-    output.write(float4(surface_depth(distance) ? optical_coverage(distance * parameters.density) : 0.0F, 0.0F, 0.0F, 1.0F), position);
+    output.write(float4(surface_depth(distance) ? -expm1(-distance * parameters.density) : 0.0F, 0.0F, 0.0F, 1.0F), position);
 }

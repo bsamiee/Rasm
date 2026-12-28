@@ -82,9 +82,9 @@ namespace {
 
 struct Refusal : Failure {
     explicit(false) Refusal(Failure held, std::string where = {})
-        : Failure{std::move(held)}, place{std::move(where)} {}
-
-    std::string place;
+        : Failure{std::move(held)} {
+        place = where.empty() ? std::move(place) : std::move(where);
+    }
 };
 
 struct Record_field {

@@ -6,7 +6,7 @@ set(package_dependencies rasm-scheduling rasm-shading)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(${PROJECT_NAME} STATIC paths.cpp)
+add_library(${PROJECT_NAME} STATIC windows.cpp)
 set_property(TARGET ${PROJECT_NAME} PROPERTY CXX_VISIBILITY_PRESET default)
 target_interface(${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-pace rasm-shading)

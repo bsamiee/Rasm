@@ -3,8 +3,9 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "media.h"
 #include "graphics/shading/camera.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "media.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -56,7 +57,7 @@ namespace shading {
 
 static inline auto absorbed_moments(const float3 depth, const float3 transmission, const float3 entering) -> float2 {
     constexpr float shallowest = 0.05F;
-    const float3 survived = survival_integral(depth, transmission) - transmission;
+    const float3 survived = exprel(-depth, transmission) - transmission;
     const auto moment = [&](const float order, const float3 thick) {
         const float3 shallow = depth * (1.0F / (order + 1.0F) - depth * (1.0F / (order + 2.0F) - 0.5F * depth / (order + 3.0F)));
         return channel_mean(entering * metal::select(thick, shallow, depth < shallowest));
@@ -89,9 +90,7 @@ struct Segment {
     float3 depth = float3(0.0F);
     float draw = 0.0F;
 
-    auto attenuated(const float3 rate = float3(1.0F), const float3 incident = float3(0.0F)) const -> float3 {
-        return width * metal::exp(-rate * (before + incident)) * survival_integral(rate * depth);
-    }
+    auto attenuated(const float3 rate = float3(1.0F), const float3 incident = float3(0.0F)) const -> float3 { return width * metal::exp(-rate * (before + incident)) * exprel(-rate * depth); }
 
     auto within(const float share) const -> Segment {
         return {.first = metal::fma(share, width, first), .place = metal::fma(share, width, first), .before = metal::fma(depth, share, before), .draw = draw};
@@ -133,7 +132,7 @@ struct Traversal {
         const auto crossed = [&] {
             const Segment segment{first, width, place, depth, taken, draw};
             const float3 passed = metal::exp(-taken);
-            const float opacity = channel_mean(light.transmission * removed_share(taken, passed));
+            const float opacity = channel_mean(light.transmission * -expm1(-taken, passed));
             const float2 inside = absorbed_moments(taken, passed, light.transmission) * float2(width, width * width);
             const float2 moments(metal::fma(first, opacity, inside.x), first * metal::fma(first, opacity, 2.0F * inside.x) + inside.y);
             const float3 arriving = medium.emission * segment.attenuated() + source(medium, segment);
@@ -196,7 +195,7 @@ static inline auto exponential_depth(const float extinction, const float origin,
     const float steepness = metal::abs(slope);
     const float change = steepness > 0.0F ? steepness * length : 0.0F;
     const float densest = steepness > 0.0F ? slope * (slope < 0.0F ? interval.last : interval.first) : 0.0F;
-    const float reach = change < INFINITY ? length * survival_integral(change) : 1.0F / steepness;
+    const float reach = change < INFINITY ? length * exprel(-change) : 1.0F / steepness;
     return extinction > 0.0F && length > 0.0F ? metal::precise::exp(metal::precise::log(extinction) + metal::precise::log(reach) - origin - densest) : 0.0F;
 }
 
@@ -237,10 +236,10 @@ struct Slab {
         const float3 back_decay = metal::exp(-k * back);
         const auto escaped = [&](const float3 depth, const float3 decay) {
             const float3 squared = decay * decay;
-            return depth * survival_integral(2.0F * k * depth, squared) + 0.5F * extrapolation * (1.0F + squared);
+            return depth * exprel(-2.0F * k * depth, squared) + 0.5F * extrapolation * (1.0F + squared);
         };
         const float3 round_trip = front_decay * front_decay * back_decay * back_decay;
-        const float3 norm = metal::fma(k * k, float3(extrapolation * extrapolation), 1.0F) * thickness * survival_integral(2.0F * k * thickness, round_trip) + extrapolation * (1.0F + round_trip);
+        const float3 norm = metal::fma(k * k, float3(extrapolation * extrapolation), 1.0F) * thickness * exprel(-2.0F * k * thickness, round_trip) + extrapolation * (1.0F + round_trip);
         return {diffusion, front, back, front_decay * escaped(back, back_decay) / norm, back_decay * escaped(front, front_decay) / norm, cosine};
     }
 
@@ -261,7 +260,7 @@ static inline auto point_glow(const Diffusion diffusion, const Optical_depths de
     const float3 near = diffusion.transport * depths.toward;
     const float3 remaining = diffusion.transport * depths.beyond + Slab::extrapolation;
     const float3 whole = near + remaining;
-    const float3 escaping = remaining * survival_integral(2.0F * k * remaining) / (whole * survival_integral(2.0F * k * whole));
+    const float3 escaping = remaining * exprel(-2.0F * k * remaining) / (whole * exprel(-2.0F * k * whole));
     return 3.0F * diffusion.albedo / spread * near * metal::exp(-k * near) * escaping;
 }
 
@@ -320,7 +319,7 @@ static inline auto local_scattering(const metal_local_light light, const Phase p
         const float before = segment.first - nearest;
         const float angle = metal::precise::atan2(reach * segment.width, metal::fma(before, before + segment.width, squared));
         const float mean_depth = channel_mean(segment.depth);
-        const float survival = survival_integral(mean_depth);
+        const float survival = exprel(-mean_depth);
         const float draw = metal::fract(2.0F * segment.draw);
         const float2 turn = bearing(draw * angle);
         const float swept = metal::fma(before, before, squared) * turn.y / (reach * turn.x - before * turn.y);

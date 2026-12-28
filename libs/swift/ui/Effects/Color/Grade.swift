@@ -25,9 +25,8 @@ extension ColorGradeEffect {
                 case let channels as Channels_parameters:
                     channels.source.handle == 0
                         && [channels.red, channels.green, channels.blue, channels.alpha].allSatisfy { $0.rawValue <= Channel_source_code.channel_source_code_source_alpha.rawValue }
-                case let curve as Tone_curve_drago_parameters: curve.statistic.handle == 0
-                case let curve as Tone_curve_reinhard_extended_parameters: curve.statistic.handle == 0
-                case let curve as Tone_curve_hable_parameters: curve.statistic.handle == 0
+                case let curve as Tone_curve_logarithmic_parameters: curve.statistic.handle == 0
+                case let curve as Tone_curve_rational_parameters: curve.statistic.handle == 0
                 default: true
                 }
             try RenderingError.require(selfContained, .parameters)

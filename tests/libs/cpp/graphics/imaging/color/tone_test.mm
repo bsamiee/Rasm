@@ -105,8 +105,8 @@ TEST_CASE("Every inverse tone curve returns the scene light its curve took", "[g
         const auto within = [](auto& settings) static -> Tone_curve_parameters& { return settings.tone_curve; };
         returns("tone_curve_sigmoid", Tone_curve_sigmoid_parameters{.white = 1, .exponent = 1.5F, .skew = 1, .middle_gray = 0.18F, .shown_gray = 0.18F}, within);
         returns("tone_curve_sigmoid", Tone_curve_sigmoid_parameters{.white = 4, .exponent = 1.2F * 4 / (4 - 0.1F), .skew = 1, .middle_gray = 0.18F, .shown_gray = 0.1F}, within);
-        returns("tone_curve_rational", tone_curve_reinhard({}, tone_curve_white_none, 1), within);
-        returns("tone_curve_rational", tone_curve_reinhard({}, tone_curve_white_bent, 16), within);
+        returns("tone_curve_rational", tone_curve_reinhard({}, std::numeric_limits<float>::infinity()), within);
+        returns("tone_curve_rational", tone_curve_reinhard({}, 16), within);
         returns("tone_curve_rational", tone_curve_hable({}, 0.22F, 0.3F, 0.1F, 0.2F, 0.01F, 0.3F, 11.2F), within);
         returns("tone_curve_rational", tone_curve_aces_fitted({}), within);
     });

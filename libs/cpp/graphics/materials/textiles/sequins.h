@@ -29,9 +29,10 @@ typedef struct ROLE(finish, 0.1F) material_sequins {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/structure/strands.h"
-#include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/fields/gradient_noise.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
 
 struct Sequin {
     Dual<2> rise = 0.0F;
@@ -82,7 +83,7 @@ inline auto material_sequins::operator()(const Surface_state held) const -> Surf
         [](const Sequin over) { return over.cover.value <= 0.0F; });
     const float filled = M_PI_F * radius * radius * (1.0F - hole * hole) / (pitch.x * pitch.y);
     const Dual<2> area = figure.drawn() && seen < 1.0F ? figure.inside(at.point.xy, at.footprint()).pulled_back(metal::float2x2(at.dx.xy, at.dy.xy)) : Dual<2>(1.0F);
-    const Dual<2> cover = mix(shading::removed_share(filled) * area, top.cover, seen);
+    const Dual<2> cover = mix(-expm1(-filled) * area, top.cover, seen);
     const float hidden = 2.0F * lean * lean + cup * cup;
     const float tone = seen * shade > 0.0F ? metal::exp(shade * seen * normal_quantile(unit_draws(pcg(top.key)).x)) : 1.0F;
     const auto plain = dielectric_surface(metal::saturate(float3(color) * tone), roughness);
