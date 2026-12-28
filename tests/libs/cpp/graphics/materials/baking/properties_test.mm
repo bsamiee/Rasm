@@ -701,6 +701,41 @@ TEST_CASE("a tile closes without a seam", "[native][gpu][materials]") {
     });
 }
 
+TEST_CASE("the first column of a tile with the widest feather is the ground that follows its last", "[native][gpu][materials]") {
+    constexpr std::uint32_t side = 256U;
+    constexpr Region tile{.texel = 0x1p-8F, .width = side, .height = side, .overlap = 1.0F, .tiles = true};
+    constexpr Region beyond{.origin = {side * tile.texel, 0.0F}, .texel = tile.texel, .width = side, .height = side, .tiles = true};
+    const auto program = checked(bakery().program(checked(bakery().chain("specimen_ground/mineral"))));
+    const auto closed = baked(*program, tile);
+    const auto following = baked(*program, beyond);
+    const auto differs = [&](std::size_t property) {
+        return std::ranges::count_if(std::views::iota(std::size_t{side / 2U}, std::size_t{side}),
+            [&](std::size_t y) { return std::bit_cast<std::uint32_t>(closed.at(property, 0U, y)) != std::bit_cast<std::uint32_t>(following.at(property, 0U, y)); });
+    };
+    CHECK(differs(material_property_element) == 0);
+    CHECK(differs(material_property_metalness) == 0);
+    CHECK(differs(material_property_height) == 0);
+}
+
+TEST_CASE("closing a ground that already repeats changes nothing", "[native][gpu][materials]") {
+    constexpr std::size_t side = 256U;
+    const auto program = checked(bakery().program(checked(bakery().chain("specimen_ground/mineral+material_weathering/wall_rain"))));
+    const auto wall = [&](float overlap) { return baked(*program, {.texel = 0x1p-8F, .width = side, .height = side, .overlap = overlap, .tiles = true}); };
+    const auto open = wall(0.0F);
+    const auto closed = wall(0.125F);
+    std::ranges::for_each(std::array{material_property_height, material_property_roughness, material_property_water, material_property_washed}, [&](std::size_t property) {
+        const auto read = [&](const Baked& from) {
+            return std::views::indices(side * side) | std::views::transform([&](std::size_t at) { return double(from.at(property, at % side, at / side)); }) | std::ranges::to<std::vector>();
+        };
+        const auto wanted = read(open);
+        const auto [least, most] = std::ranges::minmax(wanted);
+        const auto moved =
+            std::ranges::fold_left(std::views::zip(read(closed), wanted), 0.0, [](double held, const auto& pair) static { return std::max(held, std::abs(std::get<0>(pair) - std::get<1>(pair))); });
+        CAPTURE(property);
+        CHECK(moved <= 0.01 * (most - least));
+    });
+}
+
 TEST_CASE("a coarse bake is the mean of a fine one", "[native][gpu][materials]") {
     constexpr std::uint32_t block = 8U;
     constexpr Region fine{.texel = 0x1p-11F, .width = 256U, .height = 256U};
