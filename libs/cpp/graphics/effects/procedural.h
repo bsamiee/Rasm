@@ -40,5 +40,5 @@ typedef struct shader_alpha_outline {
 } shader_alpha_outline;
 
 static_assert(sizeof(shader_shape) == 220U && alignof(shader_shape) == 4U);
-static_assert(sizeof(shader_population_field) == 1184U && alignof(shader_population_field) == 16U);
+static_assert(sizeof(shader_population_field) == 1200U && alignof(shader_population_field) == 16U);
 static_assert(sizeof(shader_alpha_outline) == 80U && alignof(shader_alpha_outline) == 16U);
