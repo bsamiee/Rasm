@@ -7,7 +7,7 @@
     "material_solid": {
         "black_ice": {
             "matrix": "ice",
-            "zoning": { "layers": { "attitude": "along_face" }, "second": "white_ice", "share": 0.009, "skin": 0.1, "onset": 0.2, "content": { "clouds": { "size": 0.2, "stretch": 0.4, "contrast": 1.2, "hurst": 0.6 } } },
+            "zoning": { "layers": { "attitude": "along_face" }, "second": "white_ice", "share": 0.009, "skin": 0.1, "onset": 0.2, "apart": 0.7, "content": { "clouds": { "size": 0.2, "stretch": 0.4, "contrast": 1.2, "hurst": 0.6 } } },
             "inclusions": [{ "content": 0.00084, "diameter": 0.006, "spread": 1.5, "shallowest": 0.03, "deepest": 0.4, "clustering": 2.2, "cluster": 0.15 }],
             "clefts": [
                 {
