@@ -228,8 +228,8 @@ internal static class QueueChecks {
 
     private static RenderCheck Roomy(OutputFolder folder)
         => new(plan =>
-            from statistics in DocumentStatistics.Read(plan.Document)
-            let packing = plan with { Outputs = [new FileOutput(folder, new Stem.DocumentName())], Reserve = 0L, Required = statistics.FileLength.IfNone(0L) }
+            from file in DocumentFileMetrics.Read(plan.Document)
+            let packing = plan with { Outputs = [new FileOutput(folder, new Stem.DocumentName())], Reserve = 0L, Required = file.FileLength.IfNone(0L) }
             from writable in RenderCheck.OutputWritable.Find(packing)
             from space in RenderCheck.Space.Find(packing)
             select writable + space);

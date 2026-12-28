@@ -1,0 +1,113 @@
+internal import CoreGraphics
+internal import EffectsLayout
+internal import Foundation
+@unsafe @preconcurrency internal import Metal
+internal import Rendering
+internal import ShadingLayout
+internal import SwiftUI
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal struct DrawnPicture: PictureSource {
+    private enum Content: Equatable {
+        case image(Image)
+        case drawing(Coverage.Drawing)
+    }
+
+    private let content: Content
+
+    init(_ image: Image) { content = .image(image) }
+
+    init(_ drawing: Coverage.Drawing) { content = .drawing(drawing) }
+
+    func hash(into _: inout Hasher) {}
+
+    fileprivate func image(in size: CGSize) -> Image {
+        switch content {
+        case .image(let image): image
+        case .drawing(let drawing): Image(size: size) { context in drawing.content(&context, size) }
+        }
+    }
+
+    fileprivate func draw(in context: inout GraphicsContext, _ rect: CGRect) {
+        switch content {
+        case .image(let image): context.draw(image, in: rect)
+        case .drawing(let drawing):
+            context.drawLayer { layer in
+                layer.translateBy(x: rect.minX, y: rect.minY)
+                drawing.content(&layer, rect.size)
+            }
+        }
+    }
+}
+
+internal struct PicturePart: Sendable {
+    var area = SIMD4<Float>(0, 0, 1, 1)
+    var texels = Data()
+    var width = 0
+    var height = 0
+    var lanes = 4
+}
+
+internal struct PackedPictures: Sendable {
+    private static let gap: CGFloat = 2
+    private static let mostTexels = 4 << 20
+
+    let image: Image?
+    let parts: [PicturePart]
+
+    init(_ pictures: [FieldPicture], in size: CGSize) throws(InlinePass.Requirement) {
+        let drawn = try pictures.map { picture throws(InlinePass.Requirement) -> DrawnPicture? in
+            switch (picture.source, picture.holds) {
+            case (.made(let source as DrawnPicture), _): return source
+            case (.image, .data): return nil
+            case (.image(let image), .color): return DrawnPicture(Image(decorative: image, scale: 1))
+            case (.content, _), (.texture, _), (.file, _), (.made, _): throw .textureInputs
+            }
+        }
+        let shown = drawn.compactMap(\.self)
+        let (width, height) = (max(size.width, 1), max(size.height, 1))
+        let across = CGFloat(shown.count) * (width + Self.gap) - Self.gap
+        let cells = shown.indices.map { index in CGRect(x: CGFloat(index) * (width + Self.gap), y: 0, width: width, height: height) }
+        image =
+            switch shown.count {
+            case 0: nil
+            case 1: shown[0].image(in: size)
+            default: Image(size: CGSize(width: across, height: height), colorMode: .extendedLinear) { context in zip(shown, cells).forEach { picture, cell in picture.draw(in: &context, cell) } }
+            }
+        let areas = cells.map { cell in shown.count == 1 ? SIMD4<Float>(0, 0, 1, 1) : SIMD4(Float(cell.minX / across), 0, Float(cell.width / across), 1) }
+        var places = areas[...]
+        parts = try zip(pictures, drawn).map { picture, drawn throws(InlinePass.Requirement) in
+            switch (drawn, drawn == nil ? picture.numbers() : nil) {
+            case (.some, _): return PicturePart(area: places.popFirst() ?? SIMD4(0, 0, 1, 1))
+            case (nil, let (texels, width, height)?) where texels.count <= Self.mostTexels: return PicturePart(texels: texels, width: width, height: height)
+            case (nil, _): throw .textureInputs
+            }
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension PicturePart {
+    init(of texture: any MTLTexture, in region: CGRect?) {
+        let whole = SIMD2(Float(texture.width), Float(texture.height))
+        area = region.map { region in SIMD4(lowHalf: SIMD2(Float(region.minX), Float(region.minY)) / whole, highHalf: SIMD2(Float(region.width), Float(region.height)) / whole) } ?? SIMD4(0, 0, 1, 1)
+    }
+}
+
+extension effect_placement {
+    internal func laid(_ parts: [PicturePart], chain: Data) -> Data {
+        let start = RecordArena.aligned(MemoryLayout<Self>.size + parts.count * MemoryLayout<effect_picture_part>.stride)
+        let grids = parts.reductions(start + chain.count) { place, part in place + part.texels.count }
+        let rows = zip(parts, grids).map { part, place in
+            effect_picture_part(area: part.area, texels: part.texels.isEmpty ? 0 : UInt32(place), width: UInt32(part.width), height: UInt32(part.height), lanes: UInt32(part.lanes))
+        }
+        var placement = self
+        placement.chain = chain.isEmpty ? 0 : UInt32(start)
+        let head = Data(elements: [placement]) + Data(elements: rows)
+        return parts.reduce(head + Data(count: start - head.count) + chain) { bytes, part in bytes + part.texels }
+    }
+}
+
+extension Field { internal func image(in frame: EffectFrame) throws(InlinePass.Requirement) -> Image { try EffectDraw(showing: .following(Following(self))).image(in: frame) } }

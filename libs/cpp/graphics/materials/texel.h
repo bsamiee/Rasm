@@ -69,7 +69,7 @@
     SURFACE(fluorescence_band, 76U, 2, fluorescence_band, PARAMETER(parameter_unit_micrometer, 0.0F, 1.0F, "Center of the band that excites it, and its width at half height")) \
     SURFACE(fuzz_lean, 78U, 2, fuzz_lean, TRANSFORM(gradient) PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Mean direction the fibers lean to the right and down, its length the sine of their lean")) \
     SURFACE(metamerism, 80U, 4, metamerism, PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "What the spectrum of the body holds beyond the one its color gives, as four amounts of metameric black over the mean of that color. By day it changes nothing")) \
-    SURFACE(haze_within, 84U, 1, haze_within, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the second highlight that comes back from inside the body, as the flash of figured wood, satin or nacre, and stays under a coat. The rest stands on the face"))
+    SURFACE(haze_within, 84U, 1, haze_within, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the haze that comes back from inside the body, taken from the light the body returns. It stays under a coat, as the flash of figured wood, satin or nacre does. The rest stands on the face"))
 
 #define MATERIAL_PROPERTIES(HELD, AROUND, SEEN) \
     HELD(height, 88U, 1, (0.0F), area, Dual<2>, height, TRANSFORM(height) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Height of the substance")) \
@@ -137,7 +137,7 @@
     SEEN(wall, 172U, 4, (0.0F, 0.0F, 0.0F, 0.0F), front, float4(way, wall.lean, wall.roughness), TRANSFORM(gradient) PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Way in meters to the right and down to the nearest wall inside the body, as a crack, a cut edge or a cleft, the largest number where none is near. Then the angle it leans from square, above 0 where its foot lies farther off, and its roughness"))
 
 #define MATERIAL_DERIVED(DERIVED) \
-    DERIVED(color, 256U, 4, material_property_base, (material_property_base, material_property_conductor, material_property_conductor_weight, material_property_specular, material_property_specular_ior, material_property_haze, material_property_haze_within, material_property_geometry_opacity), float4(sent_back(), held(material_property_geometry_opacity).x), COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color of the body and the metal together, linear Rec.709, and opacity")) \
+    DERIVED(color, 256U, 4, material_property_base, (material_property_base, material_property_conductor, material_property_conductor_weight, material_property_haze, material_property_haze_within, material_property_geometry_opacity), float4(sent_back(), held(material_property_geometry_opacity).x), COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color of the body and the metal together, linear Rec.709, and opacity")) \
     DERIVED(geometry_normal, 260U, 3, material_property_sky, (material_property_slope), normal(material_property_slope), TRANSFORM(direction_up) EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the substance faces, x to the right and y up")) \
     DERIVED(geometry_coat_normal, 264U, 3, material_property_sky, (material_property_coat_slope), normal(material_property_coat_slope), TRANSFORM(direction_up) EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the outermost surface faces, x to the right and y up")) \
     DERIVED(resolved_roughness, 268U, 1, material_property_specular_roughness, (material_property_specular_roughness, material_property_slope_variance), width(resolved(core())), PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness with the relief a texel hides")) \
@@ -332,11 +332,9 @@ static inline auto property_value(const Row row, const uint property) -> float4 
             highlight(material_property_coat_roughness, material_property_coat_anisotropy), held(material_property_coat_slope_variance).x, moment(material_property_coat_slope_covariance));
     };
     const auto sent_back = [&] {
-        const float4 conductor = held(material_property_conductor);
-        const auto body = surface_color(packed_float4(held(material_property_base)), packed_float4(conductor), held(material_property_conductor_weight).x);
-        const auto flash =
-            surface_flash(packed_float4(held(material_property_specular)), held(material_property_specular_ior).x, packed_float4(held(material_property_haze)), held(material_property_haze_within).x);
-        return float3(body) + (1.0F - conductor.a) * float3(flash);
+        const auto whole = [&](const uint named) { return packed_float4(held(named)); };
+        return float3(surface_color(
+            whole(material_property_base), whole(material_property_conductor), held(material_property_conductor_weight).x, whole(material_property_haze), held(material_property_haze_within).x));
     };
     const auto width = [](const material_highlight seen) { return float4(seen.roughness, 0.0F, 0.0F, 0.0F); };
     const auto direction = [](const material_highlight seen) { return float4(float2(material_moment_direction(seen.moment)), 0.0F, 0.0F); };

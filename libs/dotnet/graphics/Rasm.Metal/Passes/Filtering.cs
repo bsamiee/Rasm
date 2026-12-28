@@ -155,7 +155,7 @@ internal static class Filtering {
                         foreground = matte.Foreground, background = matte.Background, threshold = matte.Threshold, softness = matte.Softness, luminance = matte.Working.Luminance,
                     },
                     reach = edge.Reach,
-                }).Called("imaging_edge_matte", 9L), [target.Source]))),
+                }).Called(ShaderFunction.ImagingEdgeMatte), [target.Source]))),
             ImageFilter.Hatched hatched => Pass(target => Painting.Hatch(target, hatched)),
             ImageFilter.Stippled stippled => Pass(target => Painting.Stipple(target, stippled)),
             ImageFilter.Watercolor wash => Pass(target => Painting.Wash(target, wash)),

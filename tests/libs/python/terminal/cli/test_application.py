@@ -240,6 +240,23 @@ def test_a_signal_stops_the_command_once_it_has_cleaned_up(script: Callable[...,
     assert {name: ended.attributes[name] for name in ("status", "results", "faults", "stopped_by")} == {"status": 128 + signal.SIGTERM, "results": 1, "faults": 0, "stopped_by": "SIGTERM"}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a process without asking it")
+@pytest.mark.parametrize(
+    "command",
+    ["app.default(itertools.count)", "app.default(lambda: 'x' * 2**20)", "@app.default\nasync def draw(): return 'x' * 2**20"],
+    ids=["between-results", "blocked-in-plain-code", "blocked-in-an-event-loop"],
+)
+def test_a_stopped_command_counts_the_results_its_reader_has(script: Callable[..., subprocess.Popen[bytes]], logged: Callable[[], list[_Line]], command: str) -> None:
+    """Wherever a signal lands, the log counts the whole lines that went out, and a reader that has stopped reading keeps nobody from stopping the program."""
+    program = script(f"import itertools\n{command}")
+    assert program.stdout is not None
+    taken = program.stdout.read(1)
+    program.terminate()
+    assert program.wait() == 128 + signal.SIGTERM
+    taken += program.stdout.read()
+    assert logged()[-1].attributes["results"] == taken.count(b"\n")
+
+
 def test_a_reader_that_leaves_ends_the_command_quietly(script: Callable[..., subprocess.Popen[bytes]], logged: Callable[[], list[_Line]]) -> None:
     """A program whose standard output closes stops its iterator, prints nothing, and ends with the status of a closed pipe, which its log names."""
     program = script("import itertools\napp.default(itertools.count)")
@@ -252,15 +269,16 @@ def test_a_reader_that_leaves_ends_the_command_quietly(script: Callable[..., sub
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows limits no file size")
-def test_results_that_no_longer_fit_end_the_command_with_a_fault(script: Callable[..., subprocess.Popen[bytes]], tmp_path: Path) -> None:
-    """Standard output going to a drive that fills up keeps the results it took, and the refusal is one line and the status of an unwritable file."""
-    limited = "import itertools, resource, sys\nsys.dont_write_bytecode = True\nresource.setrlimit(resource.RLIMIT_FSIZE, (4, 4))\napp.default(itertools.count)"
-    with (tmp_path / "results.jsonl").open("wb") as results:
-        program = script(limited, "--log-target", "stderr", "--log-level", "critical", stdout=results.fileno())
+@pytest.mark.parametrize("command,limit,kept,results", [("itertools.count", 4, b"0\n1\n", 2), ("lambda: ('a', 'b')", 6, b'"a"\n"b', 1)], ids=["as-they-arrive", "all-at-once"])
+def test_results_that_no_longer_fit_end_the_command_with_a_fault(script: Callable[..., subprocess.Popen[bytes]], tmp_path: Path, command: str, limit: int, kept: bytes, results: int) -> None:
+    """Standard output going to a drive that fills up keeps the results it took and counts the whole ones, and the refusal is one line and the status of an unwritable file."""
+    limited = f"import itertools, resource, sys\nsys.dont_write_bytecode = True\nresource.setrlimit(resource.RLIMIT_FSIZE, ({limit}, {limit}))\napp.default({command})"
+    with (tmp_path / "results.jsonl").open("wb") as output:
+        program = script(limited, "--log-target", "stderr", stdout=output.fileno())
         assert program.stderr is not None
-        errors = program.stderr.read()
-    assert (program.wait(), errors.startswith(b"standard output is unwritable. "), errors.count(b"\n")) == (sysexits.EX_CANTCREAT, True, 1)
-    assert (tmp_path / "results.jsonl").read_bytes() == b"0\n1\n"
+        _started, refused, _fault, ended = program.stderr.read().splitlines()
+    assert (program.wait(), refused.startswith(b"standard output is unwritable. ")) == (sysexits.EX_CANTCREAT, True)
+    assert (msgspec.json.decode(ended, type=_Line).attributes["results"], (tmp_path / "results.jsonl").read_bytes()) == (results, kept)
 
 
 # --- [OPTIONS]

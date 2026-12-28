@@ -167,7 +167,7 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
 
     private static Point3d Middle(Mesh mesh) => mesh.GetBoundingBox(accurate: false).Center;
 
-    private static MeshBody Body(Mesh mesh, Transform stretch, double meters) {
+    internal static MeshBody Body(Mesh mesh, Transform stretch, double meters) {
         Point3d middle = Middle(mesh);
         uint[] triangles = MemoryMarshal.Cast<int, uint>(mesh.Faces.ToIntArray(asTriangles: true)).ToArray();
         return new(mesh.Vertices.ToPoint3dArray().Select(point => new Vector3((float)(point.X - middle.X), (float)(point.Y - middle.Y), (float)(point.Z - middle.Z))).ToArray(), triangles) {

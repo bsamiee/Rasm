@@ -1,12 +1,11 @@
 #pragma once
 
-#include "exposure.h"
-#include "graphics/scheduling/plan.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "view.h"
+#include "visibility.h"
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
@@ -58,18 +57,7 @@ static_assert(__builtin_offsetof(viewport_terrain, cell) == 196U && __builtin_of
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifndef __METAL_VERSION__
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-[[gnu::nothrow]] MEANING("Turns a height picture into a surface seen from a camera or as a map, and adds up the sun and sky that reach it or anything that stands on it") size_t
-    viewport_terrain_plan(const viewport_terrain_view* _Nonnull view, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-#ifdef __cplusplus
-}
-#endif
-#else
+#ifdef __METAL_VERSION__
 namespace viewport {
 
 struct Height_cell {

@@ -131,7 +131,6 @@ auto Waves::called(const Scene& scene, double interval) const -> Call {
 }
 
 auto Waves::solved(Step& step, const Scene& scene, const State& before, double interval) const -> std::expected<State, Failure> {
-    Fresh fresh{step.pool};
     Fresh standing{step.pool};
     auto next = step.begins ? State{.frames = before.frames} : before;
     next.leases.clear();
@@ -147,14 +146,11 @@ auto Waves::solved(Step& step, const Scene& scene, const State& before, double i
             auto call = called(scene, interval);
             call.resources[simulation_wave_role_openness].resource = next.openness;
             call.resources[simulation_wave_role_raised].resource = step.begins ? scene.raised : nil;
-            auto operation = Plan::operation(call.record, call.resources);
-            operation.stream = &next.frames;
-            return step.run(std::move(operation), fresh).transform([&] { next.surface = static_cast<id<MTLTexture>>(call.resources[simulation_wave_role_surface].resource); });
-        })
-        .and_then([&] { return fresh.lease(); })
-        .transform([&](const std::shared_ptr<const Lease>& lease) {
-            next.leases.push_back(lease);
-            return std::move(next);
+            return step.run(Plan::operation(call.record, call.resources, 0U, &next.frames)).transform([&](const std::shared_ptr<const Lease>& lease) {
+                next.surface = static_cast<id<MTLTexture>>(call.resources[simulation_wave_role_surface].resource);
+                next.leases.push_back(lease);
+                return std::move(next);
+            });
         });
 }
 
@@ -194,26 +190,15 @@ auto Waves::field(const State& state, simulation_wave_quantity quantity, double 
 
 auto simulation_waves_create(simulation_world* world, const simulation_domain* domain, float cell, const simulation_wave_scene* scene, simulation_waves** waves, void** error) noexcept
     -> scheduling_status {
-    return reported(error, [&] {
-        return Waves::open(*domain, cell).and_then([&](Waves solver) {
-            return solver.scene(*scene, world->held->clock()->frame).transform([&](Waves::Scene first) { *waves = new simulation_waves{.held = {world->held, std::move(solver), std::move(first)}}; });
-        });
-    });
+    return reported(error, [&] { return Waves::open(*domain, cell).and_then([&](Waves solver) { return created(*world, std::move(solver), *scene, waves); }); });
 }
 
 auto simulation_waves_edit(simulation_waves* waves, const simulation_wave_scene* scene, void** error) noexcept -> scheduling_status {
-    return reported(error, [&] {
-        const auto& [world, track] = waves->held;
-        return track->solver().scene(*scene, world->clock()->frame).transform([&](Waves::Scene next) { waves->held.edit(std::move(next)); });
-    });
+    return reported(error, [&] { return waves->held.edit(*scene); });
 }
 
 auto simulation_waves_field_read(const simulation_waves* waves, const simulation_frame* frame, simulation_wave_quantity quantity, field_picture* volume, void** error) noexcept -> scheduling_status {
-    return reported(error, [&] {
-        return waves->held.state(*frame)
-            .and_then([&](const Waves::State& state) { return waves->held.track->solver().field(state, quantity, frame->held->time(), volume->picture.slot); })
-            .transform([&](const field_picture& held) { *volume = held; });
-    });
+    return reported(error, [&] { return waves->held.read(*frame, quantity, *volume); });
 }
 
 auto simulation_waves_destroy(simulation_waves* _Nullable waves) noexcept -> void { std::default_delete<simulation_waves>{}(waves); }

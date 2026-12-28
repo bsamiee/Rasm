@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using System.Globalization;
+using System.Runtime.Versioning;
 using Rasm.Materials.Metal;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -58,6 +60,7 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
     public static Fin<Option<MaterialFinish>> Of(RenderMaterial material)
         => material switch {
             DesignMaterial held => held.Binding.Read().Map(static finish => Some(finish)),
+            FormedMaterial held => held.Finish.Map(static finish => Some(finish)),
             _ => DesignMaterial.Source(material),
         };
 
@@ -67,6 +70,14 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
         => from design in document.Match(Some: doc => DesignMaterial.Resolve(Design, doc), None: () => IO.pure(Design))
            from forming in IO.lift(static () => DesignMaterial.Forming)
            from maps in forming.Maps(this with { Design = design })
+           select maps;
+
+    [Description("The same on one object, with what stands around it")]
+    [SupportedOSPlatform("macos")]
+    public IO<FinishMaps> Maps(LaidObject surface, Option<RhinoDoc> document = default)
+        => from design in document.Match(Some: doc => DesignMaterial.Resolve(Design, doc), None: () => IO.pure(Design))
+           from forming in IO.lift(static () => DesignMaterial.Forming)
+           from maps in forming.Maps(this with { Design = design }, surface)
            select maps;
 
     public IO<(DesignMaterial Material, MaterialBake Bake)> Form(

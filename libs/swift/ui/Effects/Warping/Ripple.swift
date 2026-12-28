@@ -55,7 +55,7 @@ internal import simd
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        try draw(in: frame).encode(source: textures.content(), destination: textures.destination, context: frame.context, budget: frame.budget, into: &graph, mask: textures.limit)
+        try draw(in: frame).encode(source: textures.content(), destination: textures.destination, in: frame, into: &graph, limit: textures.limit)
     }
 }
 

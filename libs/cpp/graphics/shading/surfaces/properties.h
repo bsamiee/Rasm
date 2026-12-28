@@ -84,16 +84,15 @@ PRESET metal_surface_properties metal_surface_properties_dielectric = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline packed_float3 surface_color(const packed_float4 base, const packed_float4 conductor, const float conductor_weight) {
+static inline packed_float3 surface_color(const packed_float4 base, const packed_float4 conductor, const float conductor_weight, const packed_float4 haze, const float haze_within) {
     const float body = (1.0F - conductor.w) * base.w;
     const float metal = conductor.w * conductor_weight;
-    const packed_float3 color = {body * base.x + metal * conductor.x, body * base.y + metal * conductor.y, body * base.z + metal * conductor.z};
-    return color;
-}
-
-static inline packed_float3 surface_flash(const packed_float4 specular, const float ior, const packed_float4 haze, const float haze_within) {
-    const float strength = surface_index_reflect(ior) * specular.w * haze.w * haze_within;
-    const packed_float3 color = {strength * specular.x * haze.x, strength * specular.y * haze.y, strength * specular.z * haze.z};
+    const float flash = haze.w * haze_within;
+    const packed_float3 color = {
+        body * base.x * (1.0F - flash + flash * haze.x) + metal * conductor.x,
+        body * base.y * (1.0F - flash + flash * haze.y) + metal * conductor.y,
+        body * base.z * (1.0F - flash + flash * haze.z) + metal * conductor.z
+    };
     return color;
 }
 
@@ -103,7 +102,7 @@ constexpr constant float least_lobe_distance = 0x1p-16F;
 constexpr constant float half_height_variance = 8.0F * M_LN2_F;
 
 static inline auto surface_color(const thread metal_surface_properties& surface) -> float3 {
-    return float3(surface_color(packed_float4(surface.base), packed_float4(surface.conductor), surface.conductor_weight));
+    return float3(surface_color(packed_float4(surface.base), packed_float4(surface.conductor), surface.conductor_weight, packed_float4(surface.haze), surface.haze_within));
 }
 
 static inline auto normal_reflectance(const float index) -> float {
@@ -192,6 +191,7 @@ struct Highlight {
         };
         const auto strength = [](const float3 color) { return metal::dot(color, float3(1.0F / 3.0F)); };
         const auto colored = carrying([&](const thread metal_surface_properties& at) { return dielectric(at) * at.base.a * metal::max(strength(at.base.rgb), 0.0F); });
+        const float flash = colored.mean(first.haze.a * first.haze_within, second.haze.a * second.haze_within);
         const metal::float2x3 colors(reflectance(first), reflectance(second));
         const metal::float2x3 scattered(first.haze.rgb * first.haze.a, second.haze.rgb * second.haze.a);
         const float2 bright(strength(colors[0]), strength(colors[1]));
@@ -298,7 +298,7 @@ struct Highlight {
             .fluorescence_band = first.fluorescence.a + second.fluorescence.a > 0.0F ? joined_band() : metal::mix(first.fluorescence_band, second.fluorescence_band, share),
             .fuzz_lean = fuzzed.mean(first.fuzz_lean, second.fuzz_lean),
             .metamerism = colored.mean(first.metamerism, second.metamerism),
-            .haze_within = Mixture::of(share, float2(first.opacity, second.opacity) * bright * haze).mean(first.haze_within, second.haze_within),
+            .haze_within = safe_div(flash, flash + mirrored.mean(first.haze.a * (1.0F - first.haze_within), second.haze.a * (1.0F - second.haze_within))),
         };
     };
     return share <= 0.0F ? first : share >= 1.0F ? second : blended();

@@ -95,7 +95,7 @@ def test_staged_render_writes_prepared_pixels_and_restores_authored_scene(regist
     incoming: list[NDArray[numpy.float32]] = []
     monkeypatch.setattr(_CpuBoostRecord, "incoming", incoming)
 
-    assert settled(staged.rendered(active, scene, RenderCall(write_still=True, review=False))) == {"FINISHED"}
+    assert [file.path for file in settled(staged.rendered(active, scene, RenderCall(write=True)))] == [str(path)]
 
     (source,) = incoming
     assert source.shape == (8, 12, 4)

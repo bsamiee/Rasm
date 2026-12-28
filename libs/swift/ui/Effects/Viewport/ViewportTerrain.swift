@@ -59,7 +59,7 @@ public struct ViewportTerrain: Sendable {
         try total.requireFormat(in: [.rg32Float])
         let settings = try exposure.seen(from: camera, in: target).with { $0.suns = UInt32(suns.count) }
         return EffectLibrary.pass(
-            "viewport_terrain_exposed", textures: [target, total] + surface.textures + [heights, ceilings, previous],
+            "viewport_terrain_exposed", textures: [target, total] + surface.textures + [previous, heights, ceilings],
             buffers: [.value(settings), .value(record), .array(suns.isEmpty ? [viewport_sun()] : suns)])
     }
 }

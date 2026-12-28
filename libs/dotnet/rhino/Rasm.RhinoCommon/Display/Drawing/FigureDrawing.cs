@@ -236,7 +236,7 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
                 ? Paint(pipeline => pipeline.DrawEmapPreview(brep, analysis.Color, settings))
                 : PaintMeshes((pipeline, mesh) => pipeline.DrawEmapPreview(mesh, analysis.Color, settings)),
             contours: effect => PaintMeshes((pipeline, mesh) => pipeline.DrawMeshShaded(mesh, analysis.Color, effect)),
-            native: row => Preview(Some(piece), meshing.Map(Native.Meshing), default, analysis.Color, _ => row));
+            native: row => Preview(Some(piece), meshing, default, analysis.Color, _ => row));
     }
 
     private static IO<Func<DisplayPipeline, Fin<Unit>>> Traced(RhinoObject subject, Color color, rhino_preview_kind kind, Func<Func<DrawnLength, float>, rhino_preview_data> data)
@@ -245,20 +245,20 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
             return (kind, data(length => (float)pipeline.PixelsOf(length, at).IfNone(ModeWidth)));
         });
 
-    private static unsafe IO<Func<DisplayPipeline, Fin<Unit>>> Preview(Option<GeometryBase> geometry, Option<rhino_mesh_parameters> meshing,
+    private static unsafe IO<Func<DisplayPipeline, Fin<Unit>>> Preview(Option<GeometryBase> geometry, Option<MeshingParameters> meshing,
         rhino_object owner, Color color, Func<DisplayPipeline, (rhino_preview_kind Kind, rhino_preview_data Data)> read)
         => IO.pure<Func<DisplayPipeline, Fin<Unit>>>(pipeline => {
             (rhino_preview_kind kind, rhino_preview_data data) = read(pipeline);
-            return Native.Value<Unit>(kind, _ => Native.Sent(meshing, fields => {
+            return Native.Value<Unit>(kind, _ => {
                 rhino_preview preview = new() {
-                    geometry = (void*)geometry.Map(Interop.NativeGeometryConstPointer).IfNone(nint.Zero),
-                    mesh_parameters = fields,
+                    geometry = (ON_Geometry*)geometry.Map(Interop.NativeGeometryConstPointer).IfNone(nint.Zero),
+                    mesh_parameters = (ON_MeshParameters*)meshing.Map(Native.ConstPointer).IfNone(nint.Zero),
                     @object = owner,
                     color = Native.Argb(color),
                     kind = kind,
                     data = data,
                 };
-                return HostNative.rhino_preview_draw((void*)Interop.NativeNonConstPointer(pipeline), &preview);
-            }), [pipeline, .. geometry.ToSeq()]);
+                return HostNative.rhino_preview_draw((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), &preview);
+            }, [pipeline, .. geometry.ToSeq(), .. meshing.ToSeq()]);
         });
 }

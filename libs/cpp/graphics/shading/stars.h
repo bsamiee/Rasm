@@ -138,7 +138,7 @@ static inline auto star_core(const float2 offset, const float2 along, const floa
     const float middle = metal::dot(offset, along) + 0.5F * span;
     const float mass = normal_survival((metal::abs(middle) - 0.5F * span) / size) - normal_survival((metal::abs(middle) + 0.5F * span) / size);
     const float across = metal::dot(offset, float2(-along.y, along.x)) / size;
-    return metal::fast::exp(-0.5F * across * across) * metal::max(mass, 0.0F) / (metal::sqrt(math_tau) * size * span);
+    return normal_density(across) * metal::max(mass, 0.0F) / (size * span);
 }
 
 static inline auto star_glare(const metal_star_parameters stars, const Star_spread spread, const float2 offset, const float span, const float size) -> float3 {

@@ -102,9 +102,9 @@ def run_exporters(
         if properties is None or (not filepath and hook is not None and operator == operator_idname(bpy.ops.wm.usd_export)):
             return Error(Fault.of(Reason.ABSENT, item, member="filepath" if properties is not None else "export_properties"))
 
-        def run(target: Path, changes: Mapping[str, bool]) -> Outcome[object]:
+        def run(target: Path) -> Outcome[object]:
             with ExitStack() as temporary:
-                placed = write(item, {"filepath": str(target)}, scope=temporary).bind(lambda _: write(properties, changes, scope=temporary)) if filepath else Ok({})
+                placed = write(item, {"filepath": str(target)}, scope=temporary) if filepath else Ok({})
                 override = bpy.context.temp_override(collection=collection, scene=scene, view_layer=layer)
                 return placed.bind(lambda _: call_operator(bpy.ops.collection.exporter_export, {"index": index}, override=override))
 

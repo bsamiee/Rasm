@@ -17,7 +17,7 @@ internal import Rendering
     public var mask: Coverage.Raster? = nil
     public var destination: any MTLTexture
     public var session: ComputeEffectSession
-    @Init(.ignore) internal var limit: EffectLimit.Prepared? = nil
+    @Init(.ignore) internal var limit: EffectLimit.Stated? = nil
 
     internal var unmasked: Self {
         var copy = self
@@ -25,7 +25,7 @@ internal import Rendering
         return copy
     }
 
-    internal func limited(by limit: EffectLimit.Prepared, into target: any MTLTexture) -> Self {
+    internal func limited(by limit: EffectLimit.Stated, into target: any MTLTexture) -> Self {
         var copy = unmasked
         (copy.limit, copy.destination) = (limit, target)
         return copy
@@ -62,6 +62,8 @@ extension EffectFrame {
 }
 
 extension EffectTextures {
+    internal var image: FieldPicture? { picture.map { picture in .texture(picture) } }
+
     internal func given() throws(RenderingError) -> (any MTLTexture)? {
         try RenderingError.require(mask == nil, .parameters)
         return source

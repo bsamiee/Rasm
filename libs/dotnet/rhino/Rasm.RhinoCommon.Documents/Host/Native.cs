@@ -76,6 +76,9 @@ public static unsafe class Native {
     public static extern nint ConstPointer(CommonObject value);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method)]
+    public static extern nint ConstPointer(MeshingParameters value);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method)]
     public static extern nint NonConstPointer(CommonObject value);
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "ON_Object_Delete")]

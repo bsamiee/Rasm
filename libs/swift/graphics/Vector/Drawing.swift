@@ -135,18 +135,19 @@ struct VectorRows {
     }
 
     private mutating func append(_ group: VectorGroup, around inside: [VectorNode]) -> UInt32 {
+        let mask = group.mask ?? VectorGroup.Mask([])
         let first = nodes.count
-        group.mask?.nodes.forEach { node in append(node) }
+        mask.nodes.forEach { node in append(node) }
         let masking = UInt32(nodes.count - first)
         inside.forEach { node in append(node) }
-        let curve = group.mask?.curve ?? []
         var record = vector_group()
         record.clip = group.clip.map { clip in append(clip) } ?? vector_shape.absent
         (record.clip_rule, record.knockout) = (group.clipRule, group.knockout)
         (record.isolated, record.opacity_is_shape) = (group.isIsolated ? 1 : 0, group.opacityIsShape ? 1 : 0)
-        (record.mask_source, record.mask_inverted, record.mask_count) = (group.mask?.source ?? .opacity, group.mask?.isInverted == true ? 1 : 0, masking)
-        (record.first_level, record.level_count, record.mask_backdrop) = (UInt32(levels.count), UInt32(curve.count), group.mask?.backdrop ?? .zero)
-        levels += curve
+        (record.mask_source, record.mask_count, record.mask_backdrop) = (mask.source, masking, mask.backdrop)
+        record.mask_inverted = mask.isInverted ? 1 : 0
+        (record.first_level, record.level_count) = (UInt32(levels.count), UInt32(mask.curve.count))
+        levels += mask.curve
         return Self.push(record, onto: &groups)
     }
 

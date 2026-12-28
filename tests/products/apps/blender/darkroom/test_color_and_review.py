@@ -317,7 +317,7 @@ def test_frames_follow_render_slots_and_history_view_includes_exposure(
         assert frames.shown_frame(addon, bpy.context).bind(lambda frame: frame.clipped_share) == Some((0.0, high))
 
     with bpy.context.temp_override(window=window, area=area, scene=camera_scene):
-        assert settled(render.rendered(addon, camera_scene, request)) == {"FINISHED"}
+        assert settled(render.rendered(addon, camera_scene, request)) == ()
         image = camera_scene.render_image
         assert image is not None
         editor.image = image
@@ -327,7 +327,7 @@ def test_frames_follow_render_slots_and_history_view_includes_exposure(
 
         slots.active = slots.new(name="Brighter")
         place_effect(camera_scene, exposure.exposure, values={"stops": 1.0})
-        assert settled(render.rendered(addon, camera_scene, request)) == {"FINISHED"}
+        assert settled(render.rendered(addon, camera_scene, request)) == ()
         expect_slot(1.0, 100.0)
 
         slots.active_index = original

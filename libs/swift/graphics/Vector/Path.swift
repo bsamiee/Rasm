@@ -7,6 +7,11 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+private struct PathElement {
+    let verb: vector_verb
+    let points: [SIMD2<Float>]
+}
+
 public struct VectorPath: Hashable, Sendable {
     public private(set) var verbs: [vector_verb] = []
     public private(set) var points: [SIMD2<Float>] = []
@@ -19,16 +24,16 @@ public struct VectorPath: Hashable, Sendable {
 
     public init(_ segments: [VectorSegment]) {
         let contours = segments.chunked { previous, next in previous.endpoints.end == next.endpoints.start }
-        let elements = contours.flatMap { contour -> [(verb: vector_verb, points: [SIMD2<Float>])] in
+        let elements = contours.flatMap { contour -> [PathElement] in
             let start = contour[contour.startIndex].endpoints.start
-            let isClosed = contour.last?.endpoints.end == start
-            let drawn = contour.map { segment in (verb: segment.verb, points: Array(segment.points.dropFirst())) }
-            return [(verb: .move, points: [start])] + (isClosed ? drawn + [(verb: .close, points: [])] : drawn)
+            let drawn = contour.map { segment in PathElement(verb: segment.verb, points: Array(segment.points.dropFirst())) }
+            let closing = contour.last?.endpoints.end == start ? [PathElement(verb: .close, points: [])] : []
+            return [[PathElement(verb: .move, points: [start])], drawn, closing].flatMap(\.self)
         }
         self.init(elements: elements)
     }
 
-    private init(elements: [(verb: vector_verb, points: [SIMD2<Float>])]) { (verbs, points) = (elements.map(\.verb), elements.flatMap(\.points)) }
+    private init(elements: [PathElement]) { (verbs, points) = (elements.map(\.verb), elements.flatMap(\.points)) }
 
     // --- [DRAWING]
 
@@ -220,8 +225,8 @@ extension VectorSegment {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CGPath {
-    fileprivate func elements(placedBy transform: CGAffineTransform) -> [(verb: vector_verb, points: [SIMD2<Float>])] {
-        var elements: [(verb: vector_verb, points: [SIMD2<Float>])] = []
+    fileprivate func elements(placedBy transform: CGAffineTransform) -> [PathElement] {
+        var elements: [PathElement] = []
         unsafe applyWithBlock { pointer in
             let element = unsafe pointer.pointee
             let stated: (verb: vector_verb, count: Int)? =
@@ -238,7 +243,7 @@ extension CGPath {
                     let point = unsafe element.points[index].applying(transform)
                     return SIMD2(Float(point.x), Float(point.y))
                 }
-                return (verb: verb, points: points)
+                return PathElement(verb: verb, points: points)
             }
         }
         return elements

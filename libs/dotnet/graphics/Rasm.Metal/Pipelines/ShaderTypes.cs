@@ -350,8 +350,6 @@ public static partial class ShaderTypes {
 
     private static imaging_gel Parameters(this Gel source) => new() { color = source.Color };
 
-    internal static partial Lines_parameters Parameters(this ImageFilter.Lines source, metal_varying_parameters width);
-
     [UserMapping]
     private static float Narrow(double value) => (float)value;
 

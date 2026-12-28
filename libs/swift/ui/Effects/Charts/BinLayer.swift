@@ -60,7 +60,7 @@ extension BinLayer {
         let measured = EffectLibrary.pass("chart_bins_measured", textures: [numbers], buffers: [binned.bins, .value(binned.binning), .value(crowding)], grid: grid)
         let mixed = tints.map { tints in
             let knots = inks.enumerated().map { index, color in field_knot(at: Float(index), value: color) }
-            let answer = unsafe field_response(knots: field_knot_rows(first: nil, count: UInt32(knots.count), offset: 0), blend: .linear, measure: .value)
+            let answer = unsafe field_response(of: knots, blend: .linear)
             return unsafe EffectLibrary.pass(
                 "chart_bins_mixed", textures: [tints], buffers: [binned.bins, .value(binned.binning), .value(answer, accesses: []), .array(knots, accesses: [])], grid: grid)
         }

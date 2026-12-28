@@ -147,7 +147,7 @@ public struct Warp: DrawnEffect {
         let held = maps.compactMap(\.map.texture)
         try RenderingError.require(held.dropFirst().allSatisfy { texture in texture === held.first } && (held.isEmpty || pictures(of: maps).isEmpty), .parameters)
         try draw(in: frame).encode(
-            source: textures.content(), destination: textures.destination, context: frame.context, budget: frame.budget, into: &graph, image: held.first ?? textures.picture, mask: textures.limit)
+            source: textures.content(), destination: textures.destination, in: frame, into: &graph, image: (held.first ?? textures.picture).map { picture in .texture(picture) }, limit: textures.limit)
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {

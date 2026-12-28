@@ -55,7 +55,10 @@ private func drawn(_ nodes: [VectorNode], width: Int, height: Int) async throws 
         let views = [1, 2].map { id in VectorView(extent: SIMD2(16, 16), place: SIMD2(16 * (2 - id), 0), nodes: drawing.nodes(identifiedBy: id)) }
         let target = try device.output(.rgba16, 32, 16, usage: [.shaderRead, .shaderWrite])
         _ = try await Renderer.shared(for: device).run([.vector(VectorScene(drawing, views: views), into: target)])
-        let expected = Raster<SIMD4<Float16>>(width: 32, height: 16) { x, y in (2..<14).contains(x % 16) && (2..<14).contains(y) ? x < 16 ? SIMD4(0, 1, 0, 1) : SIMD4(1, 0, 0, 1) : .zero }
+        let expected = Raster<SIMD4<Float16>>(width: 32, height: 16) { x, y in
+            let covered = (2..<14).contains(x % 16) && (2..<14).contains(y)
+            return covered ? x < 16 ? SIMD4(0, 1, 0, 1) : SIMD4(1, 0, 0, 1) : .zero
+        }
         expectNoDifference(try target.raster(.rgba16).snapped(to: expected, within: 0.002), expected)
     }
 

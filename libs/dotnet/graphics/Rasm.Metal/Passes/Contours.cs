@@ -27,8 +27,9 @@ internal static class Contours {
             from under in lines.Underlay.Match(Some: target.Read, None: () => target.Scope.Image(ColorKernels.Lit(lines.Under)))
             from sites in Sites(target, target.Source, new imaging_distance_transform { threshold = lines.Threshold, first = 0b0111 })
             from strength in lines.Strength.Traverse(target.Scope.Image).As()
-            from drawn in target.Dispatch(KernelRecord.Of(bind => lines.Parameters(lines.Width.Parameters(plane => bind(plane)))).Called(ShaderFunction.ImagingLines),
-                [sites, strength.IfNone(target.Source), line, under])
+            from drawn in target.Dispatch(KernelRecord.Of(bind => new imaging_outlines {
+                pixels = lines.Width.Parameters(plane => bind(plane)), narrowing = lines.WidthByStrength, faded = 1f - lines.Floor,
+            }), [Some<MPSImage>(sites), None, Some(line), None, None, Some(strength.IfNone(target.Source)), Some(under)])
             select drawn).Bracket();
 
     internal static IO<Unit> Outline(Target target, ImageFilter.Outlines outlines)

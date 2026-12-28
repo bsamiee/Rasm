@@ -2,13 +2,12 @@
 
 from collections.abc import Callable
 from contextlib import ExitStack
-from functools import lru_cache, partial
+from itertools import chain
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
 
@@ -28,35 +27,37 @@ from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.rasters.frames import Raster
 from rasm.rasters.sampling.integration import Precision
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
-from rasm.render.capture.passes import capture_passes
-from rasm.render.capture.results import RENDER_ORIGINS
-from rasm.render.execution.engines import Engine, engined, Tile
-from rasm.render.execution.render import NativeRenderer, render_scope, RenderCall
-from rasm.render.execution.replay import Replay
-from rasm.render.resolution.grids import render_rasters
-
-if TYPE_CHECKING:
-    from bpy.stub_internal import rna_enums
+from rasm.render.capture.results import frame_delivery, RENDER_ORIGINS
+from rasm.render.capture.stored_passes import StoredPasses
+from rasm.render.execution.render import FrameFinished, render_scope, RenderCall, rendered_as
+from rasm.render.execution.renderers import NativeRenderer
+from rasm.render.execution.replay import engined, PassSource, replaying, ScenePasses
+from rasm.render.files.written import Written
+from rasm.render.resolution.grids import render_rasters, stated_rasters
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 class _StagedJob:
-    """Prepares a frame range and replays its captured passes through one native render."""
+    """Prepares the images of each frame from its passes, then renders the frame from the same passes."""
 
-    __slots__ = ("inputs", "prepared", "replay", "staging")
+    __slots__ = ("inputs", "passes", "prepared", "staging")
 
-    def __init__(self, addon: Addon, scene: bpy.types.Scene, precision: Precision, rasters: Option[tuple[Raster, Raster]]) -> None:
-        """Collect the scene, precision and optional raster sizes for a staged render."""
+    def __init__(self, addon: Addon, scene: bpy.types.Scene, precision: Precision, rasters: tuple[Raster, Raster] | None) -> None:
+        """Collect the scene, precision and any grids it states for a staged render."""
         self.staging = StagedScene(addon, scene)
-        self.inputs = PreparedStages(self.staging, precision, rasters)
-        self.replay = Replay()
+        self.inputs = PreparedStages(self.staging, precision, option.of_optional(rasters))
+        self.passes: dict[tuple[int, int], ScenePasses] = {}
         self.prepared: dict[int, tuple[Authored, ...]] = {}
 
     @staticmethod
     def restored(groups: tuple[Authored, ...]) -> Outcome[None]:
         """Assigns entry groups and inputs."""
         return accumulated(held.assigned() for held in groups).map(lambda _: None)
+
+    def held_passes(self, source: bpy.types.Scene, frame: int) -> Outcome[ScenePasses]:
+        """Returns the passes already read for a frame."""
+        return option.of_optional(self.passes.get((frame, source.session_uid))).to_result_with(lambda: Fault.of(Reason.ABSENT, source, frame, member="finished passes"))
 
     def selected(self, scene: bpy.types.Scene) -> Outcome[None]:
         """Assigns the current frame's prepared groups and inputs from `frame_change_pre` only while `use_lock_interface` protects main-thread state."""
@@ -68,24 +69,17 @@ class _StagedJob:
             case _:
                 return Ok(None)
 
-    def frame(self, directory: Path, sample: SceneFrame, engine: str, original: tuple[Authored, ...], staged: tuple[Preparation, ...], call: RenderCall, *, spill: bool) -> Outcome[None]:
-        """Captures the frame render once under the authored groups and engines, then prepares each staged entry from its replayed prefix."""
-        path = directory / f"{sample.frame}_entering.exr"
-        raw = call.raw if sample.subframe == 0.0 else None
+    def frame(self, directory: Path, sample: SceneFrame, passes: PassSource, original: tuple[Authored, ...], staged: tuple[Preparation, ...], /) -> Outcome[None]:
+        """Reads the passes of a frame under the authored groups and engines, then prepares each staged entry from the picture that enters it."""
+        scene, addon, path = self.staging.scene, self.staging.addon, directory / f"{sample.frame}_entering.exr"
 
-        def captured(source: bpy.types.Scene) -> Outcome[None]:
-            receipt = directory / f"{sample.frame}_{source.session_uid}_passes.exr"
-            return (
-                capture_passes(self.staging.addon, source, sample.frame, receipt, self.staging.config, subframe=sample.subframe).bind(lambda _: self.replay.captured(receipt, source, sample))
-                if raw is None
-                else raw(source, sample.frame).bind(lambda tiles: self.replay.remember(receipt.with_suffix(".npz"), source, sample, tiles, spill=spill))
-            )
+        def read(source: bpy.types.Scene) -> Outcome[None]:
+            return passes(source, sample.frame).map(lambda found: self.passes.update({(sample.frame, source.session_uid): found}))
 
         def selected(targets: tuple[Preparation, ...]) -> Outcome[None]:
             if not targets:
                 self.prepared[sample.frame] = original
                 return Ok(None)
-            reference = self.inputs.rasters.map(Ok).default_with(lambda: render_rasters(self.staging.scene, self.staging.addon.manifest.id))
 
             def prepare(camera: CameraFrame, rasters: tuple[Raster, Raster]) -> Outcome[None]:
                 framed = msgspec.structs.replace(camera, aspect=float(rasters[0].step[0] / rasters[0].step[1]), scale=1.0) if self.inputs.rasters.is_some() else camera
@@ -94,61 +88,52 @@ class _StagedJob:
                 def staged_entry(target: Preparation) -> Outcome[None]:
                     return self.staging.prefix(target, path, framed).bind(lambda _: self.inputs.stage(target, path, rasters[1])).map(lambda held: prepared.update({held.entry: held}))
 
-                return engined(self.staging.sources, engine, lambda: completed(map(staged_entry, targets)).map(lambda _: None)).map(
-                    lambda _: self.prepared.update({sample.frame: tuple(prepared.values())})
-                )
+                with replaying(f"{addon.manifest.id}_prefix", lambda source, layer: self.held_passes(source, sample.frame).map(lambda found: found.get(layer))) as engine:
+                    entered = engine.bind(lambda name: engined(self.staging.sources, name, lambda: completed(map(staged_entry, targets))))
+                return entered.map(lambda _: self.prepared.update({sample.frame: tuple(prepared.values())}))
 
-            return combined(CameraFrame.of(self.staging.addon, self.staging.scene), reference).bind(prepare)
+            return combined(CameraFrame.of(addon, scene), render_rasters(scene, addon.manifest.id)).bind(prepare)
 
         return (
             self
             .restored(original)
             .map(lambda _: seq.iter(sample.apply)(self.staging.sources))
-            .bind(lambda _: completed(map(captured, self.staging.sources)).map(lambda _: None))
-            .bind(lambda _: self.staging.active(staged) if call.animation else Ok(staged))
+            .bind(lambda _: completed(map(read, self.staging.sources)))
+            .bind(lambda _: self.staging.active(staged))
             .bind(selected)
         )
 
-    def rendered(self, call: RenderCall, staged: tuple[Preparation, ...]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-        """Prepares the requested frames, then replays them through the native render under one scoped engine."""
-        scene = self.staging.scene
-        subframe = 0.0 if call.animation else scene.frame_subframe
+    def rendered(self, call: RenderCall, staged: tuple[Preparation, ...], finished: FrameFinished | None, /) -> Outcome[tuple[Written, ...]]:
+        """Prepares and renders one frame after another, or every frame of a movie before its render."""
+        scene, addon = self.staging.scene, self.staging.addon
+        replayed = msgspec.structs.replace(call, passes=self.held_passes)
 
-        @lru_cache(maxsize=1)
-        def loaded(reader: Callable[[str], Outcome[tuple[Tile, ...]]], layer: str) -> Outcome[tuple[Tile, ...]]:
-            return reader(layer)
+        def prepared(spans: tuple[range | None, ...], authored: tuple[Authored, ...]) -> Outcome[tuple[Written, ...]]:
+            with self.staging.held() as scope, ExitStack() as rollback:
+                sized = accumulated(rendered_as(scope, source, scene) for source in self.staging.sources)
+                rollback.callback(addon.log.logging_faults(self.restored), authored)
+                hooks = ((bpy.app.handlers.frame_change_pre, self.selected), (bpy.app.handlers.render_post, self.inputs.freed))
+                attached = accumulated(rollback.enter_context(Handler(handlers, body).held(addon)) for handlers, body in hooks)
 
-        def read(source: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[tuple[Tile, ...]]:
-            sample = SceneFrame.of(scene)
-            reader = self.replay.reader(sample, source)
-            return Ok(()) if reader is None else loaded(reader, layer.name)
+                def run(span: range | None) -> Outcome[tuple[Written, ...]]:
+                    samples = (SceneFrame.of(scene),) if span is None else tuple(map(SceneFrame, span))
+                    self.passes.clear()
+                    self.prepared.clear()
+                    with TemporaryDirectory(dir=bpy.app.tempdir) as folder:
+                        passes = call.passes or StoredPasses(folder=Path(folder, "passes")).read
 
-        def prepared(frames: range, authored: tuple[Authored, ...]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-            with self.staging.held() as scope, Engine.replayed(self.staging.addon, "staged_render", read) as engine, ExitStack() as rollback:
-                directory = Path(scope.enter_context(TemporaryDirectory(dir=bpy.app.tempdir)))
-                rollback.callback(self.staging.addon.log.logging_faults(self.restored), authored)
+                        def stage(sample: SceneFrame) -> Outcome[None]:
+                            return self.frame(Path(folder), sample, passes, authored, staged).bind(lambda _: self.inputs.freed(scene))
 
-                def replayed() -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-                    def framed(_: tuple[None, ...]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-                        seq.iter(SceneFrame(frames[0], subframe).apply)(self.staging.sources)
-                        return NativeRenderer().rendered(self.staging.addon, scene, msgspec.structs.replace(call, raw=None))
+                        def framed(_: object) -> Outcome[tuple[Written, ...]]:
+                            seq.iter(samples[0].apply)(self.staging.sources)
+                            return NativeRenderer().rendered(addon, scene, msgspec.structs.replace(replayed, frames=span), finished=finished)
 
-                    hooks = ((bpy.app.handlers.frame_change_pre, self.selected), (bpy.app.handlers.render_post, self.inputs.freed))
-                    return accumulated(rollback.enter_context(Handler(handlers, body).held(self.staging.addon)) for handlers, body in hooks).bind(framed)
+                        return completed(map(stage, samples)).bind(framed)
 
-                def delivered(name: str) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-                    def stage(frame: int) -> Outcome[None]:
-                        return self.frame(directory, SceneFrame(frame, subframe), name, authored, staged, call, spill=len(frames) > 1).bind(lambda _: self.inputs.freed(scene))
+                return combined(attached, sized).bind(lambda *_: completed(map(run, spans))).map(lambda groups: tuple(chain.from_iterable(groups)))
 
-                    try:
-                        staged_frames = completed(map(stage, frames)).map(lambda _: None)
-                    finally:
-                        loaded.cache_clear()
-                    return staged_frames.bind(lambda _: engined(self.staging.sources, name, replayed))
-
-                return engine.bind(delivered)
-
-        return combined(call.frames(scene), accumulated(Authored.of(entry) for entry in dict.fromkeys(target[0] for target in staged))).bind(prepared)
+        return combined(replayed.spans(scene), accumulated(Authored.of(entry) for entry in dict.fromkeys(target[0] for target in staged))).bind(prepared)
 
 
 class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
@@ -191,19 +176,18 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
 
         return self.stacks.map(lambda bind: bind(addon).map(Some)).default_value(Ok(NOTHING)).bind(discovered) if scene.render.use_compositing else Ok(())
 
-    def rendered(self, addon: Addon, scene: bpy.types.Scene, call: RenderCall, /) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-        """Renders a scene through its staged entries, else natively."""
-        replay = call.raw is not None and (call.animation or scene.frame_subframe == 0.0)
-        held = msgspec.structs.replace(call, camera=NOTHING, values=())
-        direct = partial(NativeRenderer().rendered, addon, scene, msgspec.structs.replace(held, raw=None))
+    def rendered(self, addon: Addon, scene: bpy.types.Scene, call: RenderCall, /, *, finished: FrameFinished | None = None) -> Outcome[tuple[Written, ...]]:
+        """Renders a scene through its staged entries, else natively, and returns the files it wrote."""
+        delivered = frame_delivery(addon, scene, layers=call.layers) if finished is None else finished
+        held = msgspec.structs.replace(call, layers=None, camera=None, region=None, values=())
 
-        def prepared(staged: tuple[Preparation, ...]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-            job = _StagedJob(addon, scene, self.precision, call.rasters)
-            selected = Ok(staged) if call.animation else job.staging.active(staged)
-            return selected.bind(lambda entries: job.rendered(held, entries) if replay or entries else direct())
+        def prepared(staged: tuple[Preparation, ...], rasters: tuple[Raster, Raster] | None) -> Outcome[tuple[Written, ...]]:
+            job = _StagedJob(addon, scene, self.precision, rasters)
+            ready = job.staging.active(staged) if staged and call.frames is None else Ok(staged)
+            return ready.bind(lambda entries: job.rendered(held, entries, delivered) if entries else NativeRenderer().rendered(addon, scene, held, finished=delivered))
 
         with render_scope(scene, call) as ready:
-            return ready.bind(lambda _: self.targets(addon, scene)).bind(lambda staged: prepared(staged) if replay or staged else direct())
+            return ready.bind(lambda _: combined(self.targets(addon, scene), stated_rasters(scene, addon.manifest.id))).bind(prepared)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

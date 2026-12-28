@@ -850,6 +850,7 @@
     "Views.Stand": "Stand here",
     "Views.Size": "Size",
     "Views.Clay": "Clay",
+    "Views.ClayHint": "Renders this view with one grey material on every object, under the lights of the model. Rhino's Arctic style shows a viewport in white under a light of its own",
     "Views.Quality": "Quality",
     "Views.Environment": "Environment",
     "Views.DocumentEnvironment": "Document environment",

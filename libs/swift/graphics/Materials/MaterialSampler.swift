@@ -71,7 +71,7 @@ internal import ShadingLayout
         let arena = RecordArena()
         defer { withExtendedLifetime((self, points, planes, rows, arena)) {} }
         let seen = try unsafe points.record(in: library, arena: arena)
-        let stated = try unsafe planes.map { plane throws(RenderingError) in try unsafe plane.record(in: library) }
+        let stated = try unsafe planes.map { plane throws(RenderingError) in try unsafe plane.record(in: library, arena: arena) }
         let (outputs, texels) = try unsafe (arena.buffer(stated), rows.map(library.opaque))
         var findings = Findings()
         try await turns.advance(reporting: progress) { parts, cancelled, share throws(RenderingError) in

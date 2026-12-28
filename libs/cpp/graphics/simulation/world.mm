@@ -56,12 +56,15 @@ auto Pool::trim(std::uint64_t rest) -> void {
 
 // --- [PLANS] ---------------------------------------------------------------------------
 
-auto Step::run(scheduling::Operation operation, Fresh& fresh) -> std::expected<void, Failure> {
+auto Step::run(scheduling::Operation operation) -> std::expected<std::shared_ptr<const Lease>, Failure> {
+    Fresh fresh{pool};
     operation.allocate = [&](const scheduling_resource& content, const Shape& shape) { return fresh.kept(content, shape); };
-    return executor.steps(std::span{&operation, 1UZ}).and_then([&](const scheduling::Recording& recording) {
-        retained.push_back(recording.retained);
-        return schedule.run(recording.steps);
-    });
+    return executor.steps(std::span{&operation, 1UZ})
+        .and_then([&](const scheduling::Recording& recording) {
+            retained.push_back(recording.retained);
+            return schedule.run(recording.steps);
+        })
+        .and_then([&] { return fresh.lease(); });
 }
 
 // --- [MEMBERS] -------------------------------------------------------------------------
@@ -340,7 +343,9 @@ auto World::solved(Schedule& schedule, std::span<const Run> runs, std::int64_t t
         };
     };
     const auto finished = [&](std::ranges::input_range auto& due, auto work) {
-        return each(due, work).and_then([&] { return schedule.wait(); }).and_then([&] { return each(due, [](const Run& run) static { return run.member->keep(); }); }).transform([&] { retained.clear(); });
+        return each(due, work).and_then([&] { return schedule.wait(); }).and_then([&] { return each(due, [](const Run& run) static { return run.member->keep(); }); }).transform([&] {
+            retained.clear();
+        });
     };
     const auto first = std::ranges::fold_left(runs, target, [](std::int64_t held, const Run& run) static { return std::min(held, run.start.frame); });
     const auto opened = [&](const Run& run) {

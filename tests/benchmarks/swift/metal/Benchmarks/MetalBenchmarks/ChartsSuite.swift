@@ -10,11 +10,25 @@ internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let waveformForms: KeyValuePairs<String, ChartVisualization.WaveformStyle> = ["bars": .bars(width: 3, gap: 1), "envelope": .envelope]
+private let waveformForms: KeyValuePairs<String, (bar: Double, gap: Double)> = ["bars": (3, 1), "envelope": (1, 0)]
 
-private let comparisons: KeyValuePairs<String, RasterVisualization.Comparison> = [
-    "split": .split(location: 0.5, along: .vertical), "blink": .blink(showSecond: true), "perceptual": .perceptual(tolerance: 0.02, gain: 2, alignmentRadius: 2),
-    "signedLightness": .signedLightness(tolerance: 0.02, gain: 2, alignmentRadius: 2)
+private func grays(_ range: ClosedRange<Float>) -> ColorScale {
+    var scale = ColorScale(range, colors: [SIMD4(0, 0, 0, 1), .one])
+    scale.blend = .linear
+    return scale
+}
+
+private func compared(on range: ClosedRange<Float>, _ reading: ScaledColors.Reading, _ name: String) -> EffectCase {
+    EffectCase(
+        ScaledColors(grays(range), reading: reading), ["reading": name],
+        reading: { surfaces throws(RenderingError) in try naturalTexture(device: surfaces.device, width: surfaces.output.width, height: surfaces.output.height, frame: 2) },
+        answer: { _, output in [Claim("light", output.light, in: 0.005...1), Claim("detail", output.detail, in: 1e-5...1)] })
+}
+
+private let scaledColors = [
+    EffectCase(ScaledColors(grays(0...1)), ["reading": "light"], answer: grades { color in SIMD3(repeating: simd_dot(color, SIMD3(0.2126, 0.7152, 0.0722))) }),
+    compared(on: 0.02...0.52, .distance(to: Image(systemName: "square"), by: .init(reach: 2)), "distance"),
+    compared(on: -0.52...0.52, .lightness(to: Image(systemName: "square"), by: .init(reach: 2)), "lightness")
 ]
 
 private let spectrogramBins = 512
@@ -38,8 +52,8 @@ private func places(_ count: Int, salt: UInt32) -> (across: [Float], up: [Float]
 }
 
 private func registerLayers(
-    _ name: String, tags: [String: String], _ prepare: @escaping @Sendable (any MTLDevice) throws(RenderingError) -> [any ChartLayer],
-    answer: @escaping @Sendable (_ size: SIMD2<Float>, _ picture: Picture) -> [Claim]
+    _ name: String, tags: [String: String], in frame: ChartFrame = unitFrame, _ prepare: @escaping @Sendable (any MTLDevice) throws(RenderingError) -> [any ChartLayer],
+    answer: @escaping @Sendable (_ step: Int, _ size: SIMD2<Float>, _ picture: Picture) -> [Claim]
 ) {
     registerMetalWorkload(name, tags: tags) { resolution async throws(RenderingError) in
         let output = try resolution.output()
@@ -47,9 +61,9 @@ private func registerLayers(
         let session = ComputeEffectSession(device: output.device)
         let size = CGSize(width: output.width, height: output.height)
         return Workload(into: output) { step, graph throws(RenderingError) in
-            try unitFrame.encode([layers[cycling: step]], into: output, size: size, in: .extendedLinearSRGB, session: session.instance(step % layers.count), graph: &graph)
-        } answer: { _, picture in
-            answer(SIMD2(Float(resolution.width), Float(resolution.height)), picture)
+            try frame.encode([layers[cycling: step]], into: output, size: size, in: .extendedLinearSRGB, session: session.instance(step % layers.count), graph: &graph)
+        } answer: { step, picture in
+            answer(step, SIMD2(Float(resolution.width), Float(resolution.height)), picture)
         }
     }
 }
@@ -63,50 +77,45 @@ internal func registerCharts() {
 }
 
 private func registerSeries() {
-    [16_384, 131_072].forEach { sampleCount in
-        registerMetalWorkload("ChartVisualization.line", tags: ["samples": "\(sampleCount)"]) { resolution async throws(RenderingError) in
-            let output = try resolution.output()
-            let ramp = try defaultVisualizationRamp()
-            let values: [[Float]] = [
-                (0..<sampleCount).map { index in sin(Float(index) * 0.01) * 0.7 + cos(Float(index) * 0.037) * 0.3 },
-                (0..<sampleCount).map { index in cos(Float(index) * 0.012) * 0.7 + sin(Float(index) * 0.041) * 0.3 }
-            ]
-            let series = try values.map { values throws(RenderingError) in try SeriesSamples(values, on: output.device) }
-            return Workload(into: output) { step, graph throws(RenderingError) in
-                try graph.encode(ChartVisualization.line(series[cycling: step], into: output, values: -1...1, color: SIMD4(0.2, 0.78, 1, 1), width: 2.5, fill: ramp, load: .clear))
-            } answer: { step, picture in
-                let columns = Array(stride(from: 60, to: resolution.width, by: 120))
-                let traced = columns.count { x in
-                    let sample = values[cycling: step][(2 * x + 1) * sampleCount / (2 * resolution.width)]
-                    let y = min(max(Int((1 - sample) / 2 * Float(resolution.height)), 0), resolution.height - 1)
-                    return simd_distance(picture[x, y], SIMD4(0.2, 0.78, 1, 1)) < 0.35
+    [16_384, 131_072].forEach { count in
+        let frame = ChartFrame(across: ChartAxis(from: 0, to: Double(count)), up: ChartAxis(from: -1, to: 1))
+        [1, 40].forEach { lines in
+            let samples = { @Sendable (step: Int, line: Int) -> [Float] in
+                let (rate, level) = (Float(0.01) + 0.002 * Float(step % 2), Float(line) / Float(lines))
+                return (0..<count).map { index in 0.6 * sin(Float(index) * rate) + 0.2 * cos(Float(index) * 0.037) + 0.2 * level }
+            }
+            registerLayers("SeriesLayer.passes", tags: ["samples": "\(count)", "lines": "\(lines)"], in: frame) { device throws(RenderingError) in
+                let bands = [SeriesLayer.Band(upper: 0, colors: ColorScale(-1...1, colors: try defaultVisualizationRamp().stops))]
+                return try [0, 1].map { step throws(RenderingError) in
+                    let drawn = try (0..<lines).map { line throws(RenderingError) in SeriesLayer.Line(try ChartColumn(samples(step, line), on: device), width: 2.5, color: SIMD4(0.2, 0.78, 1, 1)) }
+                    return SeriesLayer(drawn, bands: bands)
                 }
-                return [Claim("share of probed columns whose line passes through the sample", Float(traced) / Float(columns.count), in: 0.85...1)]
+            } answer: { step, size, picture in
+                let last = samples(step, lines - 1)
+                let columns = Array(stride(from: 60, to: Int(size.x), by: 120))
+                let traced = columns.count { x in
+                    let row = (1 - last[(2 * x + 1) * count / (2 * Int(size.x))]) / 2 * size.y
+                    return simd_distance(picture[x, min(max(Int(row), 0), Int(size.y) - 1)], SIMD4(0.2, 0.78, 1, 1)) < 0.35
+                }
+                return [Claim("share of probed columns whose topmost line passes through the sample", Float(traced) / Float(columns.count), in: 0.85...1)]
             }
         }
-    }
 
-    waveformForms.forEach { name, form in
-        [16_384, 131_072].forEach { sampleCount in
-            registerMetalWorkload("ChartVisualization.waveform", tags: ["form": name, "samples": "\(sampleCount)"]) { resolution async throws(RenderingError) in
-                let output = try resolution.output()
-                let valuesA = (0..<sampleCount).map { index in sin(Float(index) * 0.015) * (0.4 + 0.5 * abs(cos(Float(index) * 0.002))) }
-                let valuesB = (0..<sampleCount).map { index in cos(Float(index) * 0.018) * (0.4 + 0.5 * abs(sin(Float(index) * 0.003))) }
-                let series = try [SeriesSamples(valuesA, on: output.device), SeriesSamples(valuesB, on: output.device)]
-                let playheads: [Float] = [0.35, 0.72]
-                return Workload(into: output) { step, graph throws(RenderingError) in
-                    try graph.encode(
-                        ChartVisualization.waveform(
-                            series[cycling: step], into: output, peak: 1, form: form, playhead: playheads[cycling: step], played: SIMD4(0.25, 0.85, 0.55, 1), remaining: SIMD4(0.45, 0.48, 0.54, 0.7),
-                            load: .clear))
-                } answer: { step, picture in
-                    let playhead = Int(playheads[cycling: step] * Float(resolution.width))
-                    let (played, remaining) = (picture.mean(across: 0..<(playhead - 2)), picture.mean(across: (playhead + 2)..<resolution.width))
-                    return [
-                        Claim("green over blue before the playhead", played.y / played.z, in: 1.53...1.56), Claim("green over blue after the playhead", remaining.y / remaining.z, in: 0.88...0.9),
-                        Claim("mean coverage", picture.mean().w, in: 0.02...0.95)
-                    ]
+        waveformForms.forEach { name, form in
+            let playheads: [Float] = [0.35, 0.72]
+            registerLayers("WaveformLayer.passes", tags: ["form": name, "samples": "\(count)"], in: frame) { device throws(RenderingError) in
+                try zip([Float(0.015), 0.018], playheads).map { rate, playhead throws(RenderingError) in
+                    let samples = (0..<count).map { index in sin(Float(index) * rate) * (0.4 + 0.5 * abs(cos(Float(index) * 0.002))) }
+                    return WaveformLayer(
+                        try ChartColumn(samples, on: device), bar: form.bar, gap: form.gap, playhead: playhead, played: SIMD4(0.25, 0.85, 0.55, 1), remaining: SIMD4(0.45, 0.48, 0.54, 0.7))
                 }
+            } answer: { step, size, picture in
+                let playhead = Int(playheads[cycling: step] * size.x)
+                let (played, remaining) = (picture.mean(across: 0..<(playhead - 4)), picture.mean(across: (playhead + 4)..<Int(size.x)))
+                return [
+                    Claim("green over blue before the playhead", played.y / played.z, in: 1.53...1.56), Claim("green over blue after the playhead", remaining.y / remaining.z, in: 0.88...0.9),
+                    Claim("mean coverage", picture.mean().w, in: 0.02...0.95)
+                ]
             }
         }
     }
@@ -157,7 +166,7 @@ private func registerMarks() {
                 let (across, up) = places(count, salt: salt)
                 return BinLayer(across: try ChartColumn(across, on: device), up: try ChartColumn(up, on: device), colors: colors, size: 12)
             }
-        } answer: { _, picture in
+        } answer: { _, _, picture in
             [Claim("light", picture.light, in: 0.01...1), Claim("detail", picture.detail, in: 1e-4...0.5)]
         }
     }
@@ -172,7 +181,7 @@ private func registerMarks() {
                 let rows = MarkLayer.Rows(across: try ChartColumn(across, on: device), up: try ChartColumn(up, on: device), radius: .number(radius), color: .colors(categories, of: inks))
                 return MarkLayer(rows, crowding: MarkLayer.Crowding(.init(handover: .zero, thinning: 0.5), size: 16))
             }
-        } answer: { size, picture in
+        } answer: { _, size, picture in
             let covered = 1 - exp(-Float(count) * Float.pi * radius * radius / (size.x * size.y))
             return [Claim("coverage against that of disks placed at random", picture.mean().w / covered, in: 0.2...1.1)]
         }
@@ -186,7 +195,7 @@ private func registerMarks() {
                 layer.edge.gap = SIMD2(4, 4)
                 return layer
             }
-        } answer: { size, picture in
+        } answer: { _, size, picture in
             [0, leaves / 3, leaves - 1].map { leaf in
                 let tile = tiles[0].children[leaf]
                 let middle = SIMD2(tile.across.lowerBound + tile.across.upperBound, 2 - tile.up.lowerBound - tile.up.upperBound) / 2 * size
@@ -198,30 +207,14 @@ private func registerMarks() {
 }
 
 private func registerRasters() {
-    comparisons.forEach { name, mode in
-        registerMetalWorkload("RasterVisualization.compare", tags: ["mode": name]) { resolution async throws(RenderingError) in
-            let surfaces = try sharedSurfaces(resolution)
-            let ramp = try defaultVisualizationRamp()
-            let candidates = try [surfaces.natural[1], naturalTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 2)]
-            return Workload(into: surfaces.output) { step, graph throws(RenderingError) in
-                try graph.encode(RasterVisualization.compare(surfaces.natural[0], with: candidates[cycling: step], into: surfaces.output, mode: mode, ramp: ramp))
-            } answer: { step, picture in
-                let candidate = try Picture(candidates[cycling: step])
-                return switch mode {
-                case .split: [Claim("share of texels taken from the candidate", 1 - picture.share(differingFrom: candidate, by: 0.002), in: 0.45...0.55)]
-                case .blink: [Claim("share of texels taken from the candidate", 1 - picture.share(differingFrom: candidate, by: 0.002), in: 0.999...1)]
-                default: [Claim("light", picture.light, in: 0.005...1), Claim("detail", picture.detail, in: 1e-5...1)]
-                }
-            }
-        }
-    }
+    registerEffects(scaledColors)
 
     registerLayers("PictureLayer.passes", tags: ["cells": "128"]) { device throws(RenderingError) in
         var colors = ColorScale(0...1, colors: try defaultVisualizationRamp().stops)
         (colors.scale, colors.smoothing) = (colors.scale.banded(into: 8), 0.3)
         let edge = chart_edge(corners: SIMD4(repeating: 2), gap: SIMD2(1, 1), least: .zero)
         return try Resolution(width: 128, height: 128).textures(on: device, scalarR16Texture).map { field in PictureLayer(field, across: 0...1, up: 0...1, colors: colors, edge: edge) }
-    } answer: { size, picture in
+    } answer: { _, size, picture in
         let cell = size / 128
         let filled = (cell.x - 1) * (cell.y - 1) / (cell.x * cell.y)
         return [Claim("coverage against cells less their gaps", picture.mean().w / filled, in: 0.8...1.15), Claim("light", picture.light, in: 0.05...1)]
@@ -233,7 +226,7 @@ private func registerRasters() {
             return try Resolution.fullHD.textures(on: device, velocity2DTexture).enumerated().map { index, vectors in
                 StreakLayer(FlowField(vectors, across: 0...1, up: 0...1), colors: colors, length: 18, grain: 4, steps: steps, phase: Float(index) * 0.2)
             }
-        } answer: { _, picture in
+        } answer: { _, _, picture in
             [Claim("light", picture.light, in: 0.01...1), Claim("detail", picture.detail, in: 1e-4...0.5)]
         }
     }

@@ -75,14 +75,10 @@ class Coloring(msgspec.Struct, frozen=True, kw_only=True):
     def spectrum(self) -> Spectrum:
         """Colors of the chosen kind, from a record holding values."""
         match self.kind:
-            case SpectrumKind.TINT:
-                return self.tint
-            case SpectrumKind.INCANDESCENCE:
-                return self.incandescence
-            case SpectrumKind.GRADIENT:
-                return self.gradient
-            case bound:
-                raise TypeError(f"kind reads {bound.kind.__name__}, not a value")
+            case Expr(kind=node):
+                raise TypeError(f"kind reads {node.__name__}, not a value")
+            case kind:
+                return {SpectrumKind.TINT: self.tint, SpectrumKind.INCANDESCENCE: self.incandescence, SpectrumKind.GRADIENT: self.gradient}[kind]
 
 
 class Emission(Coloring, frozen=True, kw_only=True):
