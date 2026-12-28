@@ -79,12 +79,39 @@
             {
                 "stage": "material_solid",
                 "base": "resin",
-                "matrix": { "absorption": [10400, 1310, 142], "scattering": [1900, 2200, 3800], "ior": 1.49 },
-                "zoning": { "second": { "absorption": [1500, 700, 260], "scattering": [6000, 6000, 6000], "ior": 1.49 }, "share": 0.25, "content": { "clouds": { "size": 0.035, "stretch": 1, "contrast": 1.6, "hurst": 0.25 } } },
-                "inclusions": [{ "bodies": { "volume": 0 } }, { "bodies": { "volume": 0 } }],
+                "matrix": { "absorption": [10400, 761, 104], "scattering": [1900, 2200, 3800], "ior": 1.49 },
+                "zoning": {
+                    "second": { "absorption": [870, 374, 121], "scattering": [6000, 6000, 6000], "ior": 1.49 },
+                    "share": {
+                        "field": { "stage": "field_noise", "wavelength": [0.042, 0.045, 0], "seed": 37, "octaves": { "detail": 6, "roughness": 0.63, "lacunarity": 2 } },
+                        "knots": [
+                            [-0.47, 0.03],
+                            [-0.21, 0.1],
+                            [-0.067, 0.21],
+                            [0, 1.75],
+                            [0.076, 0.2],
+                            [0.32, 0.044]
+                        ],
+                        "blend": "smooth"
+                    },
+                    "content": { "clouds": { "size": 0.035, "stretch": 1, "contrast": 0.64, "hurst": 0.25 }, "veils": { "size": 0.0012, "stretch": 1, "contrast": 0.63, "hurst": 0.31 } }
+                },
+                "inclusions": [{ "bodies": { "volume": 0 } }],
                 "cords": { "amplitude": 0 },
                 "faces": [{ "swell": { "amplitude": 0 }, "roughness": 0.48 }, { "swell": { "amplitude": 0 } }],
                 "thickness": 0.012
+            },
+            {
+                "stage": "material_dye",
+                "color": [0.025, 0.031, 0.078],
+                "depth": {
+                    "field": { "stage": "field_noise", "wavelength": [0.00134, 0.00122, 0], "seed": 51, "octaves": { "detail": 2, "roughness": 0.6, "lacunarity": 2 } },
+                    "knots": [
+                        [1.22, 0],
+                        [1.76, 0.19]
+                    ],
+                    "blend": "smooth"
+                }
             }
         ]
     },
