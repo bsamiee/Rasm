@@ -379,7 +379,7 @@ let layouts: [Target] = [
     .systemLibrary(name: "EffectsLayout", path: "libs/cpp/graphics/effects"),
     .target(
         name: "ImagingLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/imaging",
-        exclude: ["analysis", "camera", "color", "depth", "film", "filters", "painting", "patterns", "presentation.metal", "print", "procedural", "relief", "video", "warping"], publicHeadersPath: ".",
+        exclude: ["analysis", "camera", "color", "depth", "film", "filters", "masks", "painting", "patterns", "presentation.metal", "print", "procedural", "relief", "relighting.cpp", "relighting.metal", "video", "warping"], publicHeadersPath: ".",
         cSettings: cSettings + [.unsafeFlags([nativeInclude])]), .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"),
     .systemLibrary(name: "ReconstructionLayout", path: "libs/cpp/graphics/reconstruction"),
     .target(
