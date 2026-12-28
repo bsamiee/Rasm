@@ -53,7 +53,6 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
 [[gnu::always_inline]] inline auto material_lava::operator()(const Surface_state substrate) const -> Surface_state {
     constexpr float hour = 3600.0F;
     constexpr float apart = 10.0F;
-
     constexpr float oxide = 1.6F;
     const Surface_location at = substrate.stock;
     const Heap_reach reach = toe.reach(0.0F);
@@ -141,13 +140,12 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
 
         const auto exposed = [&] {
             const float span = metal::max(ropes.wavelength, lobe);
-            const float run = ropes.run > 0.0F ? metal::min(span, ropes.wavelength * ropes.run) : span;
-            const float3 patch(ropes.wavelength * metal::max(1.0F, refolding), run, span);
-            const float torn = rough<6U>(flow, patch, brownian, branch(seed, 3U)).value;
+            const float width = metal::min(span, metal::max(ropes.wavelength, swell.wavelength));
+            const float torn = rough<6U>(flow, float3(width, span, width), swell.hurst, branch(seed, 3U), ropes.wavelength).value;
             return metal::exp(-renewal * normal_survival(torn + streamed.value * safe_div(drag, span)));
         };
         const float exposure = spread && renewal > 0.0F && ropes.active() ? exposed() : 1.0F;
-        const float strain = M_PI_F * ropes.steepness * (gathered.value - crest.value);
+        const float strain = M_PI_F * ropes.steepness * (gathered.value + crest.value);
         const float elapsed = hours * exposure * metal::exp(2.0F * strain);
         const float face = skin_temperature(elapsed);
         const float rind = 0.015F * metal::sqrt(elapsed * (60.0F / 12.5F));
@@ -164,7 +162,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
         };
         const Surface_state glowing = core > 0.0F ? lit() : cooled;
         const Dual<2> support = spread ? swell(at, branch(seed, 2U)) : shape.rise + piece.order + toes.draping * (heap.piled - shape.support);
-        const Dual<2> relief = glowing.height + roped + support;
+        const Dual<2> relief = cooled.height + roped + support;
         const Surface_state top = glowing.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::age, &Surface_state::constituent>(at, relief, relief, age, 0U);
         const auto rested = [&]() __attribute__((always_inline)) {
             const Dual<2> edge = shape.edge + toe.broken(piece, flow);
