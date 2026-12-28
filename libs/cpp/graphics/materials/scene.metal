@@ -216,7 +216,7 @@ Scattering_response(Response) -> Scattering_response<Response>;
 
 auto pixel_footprint(const shading_camera_pose camera, const float2 pixel, const Patch patch) -> metal::float2x2 {
     const float3 outward = patch.plane.outward;
-    const auto axes = patch.plane.dual_basis(outward);
+    const auto axes = patch.plane.dual_basis(patch.plane.geometric_normal());
     const auto met = [&](const float2 step) {
         const Ray ray = world_ray(camera, pixel + step);
         const float cosine = metal::dot(ray.direction, outward);
