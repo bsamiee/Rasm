@@ -44,6 +44,7 @@ internal static class Storms {
             from whole in held.Whole.Traverse(scope.Leveled).As()
             from drawn in scope.Record(nameof(NativeMethods.effect_precipitation_plan), pins => Falling(held, pins), (effect_precipitation_role.picture, destination), [
                 (effect_precipitation_role.scene, held.Scene), (effect_precipitation_role.depth, held.Depth), (effect_precipitation_role.whole, whole),
+                .. held.Surroundings.Map(static around => (effect_precipitation_role.surroundings, new PlannedSource(around.Radiance))),
             ])
             select drawn);
 
@@ -62,7 +63,7 @@ internal static class Storms {
         return new() {
             time = weather.Time, storm = weather.Settings.Storm.Parameters(), look = weather.Settings.Look.Parameters(working: Gamut.StandardRgb),
             lamps = pins.Of<metal_light>(weather.Settings.Lamps.Map(LampRecords.Parameters).ToArray()), lamp_count = (uint)weather.Settings.Lamps.Count,
-            surroundings = new metal_environment { turn = Quaternion.Identity }, travel = Atmospheres.Upright(weather.Settings.Travel), view = view,
+            surroundings = Atmospheres.Around(weather.Surroundings.Map(static around => around.Environment)), travel = Atmospheres.Upright(weather.Settings.Travel), view = view,
             whole = weather.Window.Map(held => ShadingTypes.shading_camera_part(view, new Vector4(-held.Origin.X, -held.Origin.Y, held.Extent.Width, held.Extent.Height), (uint)held.Extent.Width, (uint)held.Extent.Height))
                 .IfNone(default(shading_camera_view)),
         };

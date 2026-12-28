@@ -97,6 +97,12 @@ internal static class Atmospheres {
     [Description("The same camera in a world with y up")]
     internal static shading_camera_view Upright(Camera camera) => (camera with { ViewToWorld = camera.ViewToWorld * s_upright }).Metric();
 
+    [Description("The light around a scene for a plan with y up, which takes its map apart from it")]
+    internal static metal_environment Around(Option<metal_environment> given)
+        => given.Map(static held => held with {
+            radiance = default, filtered = default, turn = Quaternion.Concatenate(Quaternion.CreateFromRotationMatrix(Matrix4x4.Transpose(s_upright)), held.turn),
+        }).IfNone(new metal_environment { turn = Quaternion.Identity });
+
     [Description("Turn from the axes of a sky, y up, to those of the world")]
     internal static Vector3 Level(Vector3 direction) => Vector3.TransformNormal(direction, Matrix4x4.Transpose(s_upright));
 
