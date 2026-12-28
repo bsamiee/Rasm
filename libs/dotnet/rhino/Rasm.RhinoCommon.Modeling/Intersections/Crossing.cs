@@ -223,7 +223,7 @@ public sealed record Crossing(Option<Operand> Other = default) : IOperation<Oper
         => shape is Mesh mesh
             ? IO.pure(mesh)
             : use(() => new MeshingParameters { Tolerance = conditions.Tolerances.Absolute, SimplePlanes = true }).Bind(fine =>
-                Scopes.Acquired(new Tessellation.Meshed { Meshing = Conversions.Present(conditions.Fidelity == Fidelity.Final, fine), Join = true }.Single(conditions, shape)));
+                Scopes.Acquired(new Tessellation.Meshed { Meshing = Conversions.Present(conditions.Quality == Quality.Final, fine), Join = true }.Single(conditions, shape)));
 
     private static object Kind(object item) => item is GeometryBase shape ? shape.ObjectType : item.GetType();
 

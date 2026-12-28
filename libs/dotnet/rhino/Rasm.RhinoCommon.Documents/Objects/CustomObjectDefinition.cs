@@ -439,12 +439,12 @@ public sealed class CustomObjectDefinition<T>(
     private IO<T> Accepted(Conditions conditions, T state)
         => IO.lift(() => Accept.Match(Some: accept => accept(conditions, state), None: () => state));
 
-    public IO<RhinoObject> Construct(RhinoDoc doc, T state, Option<Fidelity> fidelity = default)
-        => Constructed(doc, state, fidelity).Bind(built => IO.lift(() => Fault.Unless(built.Count is 1, RhinoReason.Mismatched, built.Count)
+    public IO<RhinoObject> Construct(RhinoDoc doc, T state, Option<Quality> quality = default)
+        => Constructed(doc, state, quality).Bind(built => IO.lift(() => Fault.Unless(built.Count is 1, RhinoReason.Mismatched, built.Count)
             .Map(_ => built[0].Made).MapFail(error => Calls.Disposed(built.Map(static row => row.Made)).Return(error))));
 
-    private IO<Seq<(ObjectPart Part, RhinoObject Made)>> Constructed(RhinoDoc doc, T state, Option<Fidelity> fidelity = default)
-        => from ready in Readied(doc, state, fidelity)
+    private IO<Seq<(ObjectPart Part, RhinoObject Made)>> Constructed(RhinoDoc doc, T state, Option<Quality> quality = default)
+        => from ready in Readied(doc, state, quality)
            from encoded in IO.lift(() => Codec.ToDictionary(ready.State))
            from listed in Listed(ready.Conditions, ready.State)
            let lineage = new Lineage(Guid.NewGuid(), Transform.Identity, None)
@@ -452,9 +452,9 @@ public sealed class CustomObjectDefinition<T>(
                Made(part, None, index is 0 ? encoded : new ArchivableDictionary(), index is 0 ? listed.Count : 0, lineage)))
            select listed.Zip(made, static (part, held) => (Part: part, Made: held)).Strict();
 
-    private IO<(Conditions Conditions, T State)> Readied(RhinoDoc doc, T state, Option<Fidelity> fidelity = default)
+    private IO<(Conditions Conditions, T State)> Readied(RhinoDoc doc, T state, Option<Quality> quality = default)
         => from tolerances in Tolerances.Read(doc, Space.Model)
-           let conditions = fidelity.Fold(new Conditions(tolerances), static (current, held) => current with { Fidelity = held })
+           let conditions = quality.Fold(new Conditions(tolerances), static (current, held) => current with { Quality = held })
            from accepted in Accepted(conditions, state)
            select (conditions, accepted);
 

@@ -690,7 +690,7 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     private IO<TransferredShell> Replaced(RhinoDoc doc, TState state, CRhinoObject** replacement)
         => (from construct in IO.lift(source.Responses.Replaced.ToFin(Fault.Of(RhinoReason.Unsupported, typeof(TState))))
-            from made in Scopes.Acquired(construct(state, Fidelity.Final), static held => IO.lift(() => Release(held)).OnMainThread)
+            from made in Scopes.Acquired(construct(state, Quality.Final), static held => IO.lift(() => Release(held)).OnMainThread)
             from moved in IO.lift(() => Transfer(doc.Objects, made, replacement)).OnMainThread
             select moved).Bracket();
 
