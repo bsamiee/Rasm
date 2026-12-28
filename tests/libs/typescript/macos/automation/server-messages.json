@@ -367,7 +367,7 @@
                             ],
                             "actions": [
                                 { "identifier": "AXPress", "description": null },
-                                { "identifier": "AXShowMenu", "description": { "$error": { "_tag": "AutomationError", "reason": "unanswered", "values": [], "message": "unanswered" } } }
+                                { "identifier": "AXShowMenu", "description": { "$error": { "_tag": "AutomationError", "reason": "unanswered", "values": [], "message": "unanswered", "recoverySuggestion": "Narrow the read to the affected window or control and check whether the application is responding." } } }
                             ],
                             "attributeNames": ["AXChildren", "AXValue"],
                             "writability": { "AXValue": false },
@@ -393,7 +393,7 @@
                         "route": { "_tag": "window", "number": 101 },
                         "inputDelivery": { "posted": 2, "processReceipt": false, "receivedEvent": 1, "uncertain": true },
                         "tried": [{ "route": "accessibility", "failure": { "_tag": "AutomationError", "reason": "readBack", "values": [], "message": "read back" } }],
-                        "observationFailure": { "_tag": "AutomationError", "reason": "unansweredMayHaveRun", "values": [], "message": "unanswered may have run" },
+                        "observationFailure": { "_tag": "AutomationError", "reason": "unansweredMayHaveRun", "values": [], "message": "unanswered may have run", "recoverySuggestion": "The input may have taken effect. Read the affected value or window before repeating the action." },
                         "activation": { "_tag": "restored", "back": true },
                         "popUps": [{ "window": 202, "closed": true }],
                         "scrolled": { "horizontal": 0, "vertical": 0.5, "rows": 25, "showing": [{ "index": 0, "label": "Row 0" }] },
@@ -405,7 +405,7 @@
                             { "invariant": "keyWindow", "repaired": false }
                         ]
                     },
-                    { "$error": { "_tag": "AutomationError", "reason": "noChangeSeen", "values": [], "message": "no change seen", "recoverySuggestion": "No interface change was observed after posting the input. Press the element by reference or use the application’s scripting interface." } },
+                    { "$error": { "_tag": "AutomationError", "reason": "noChangeSeen", "values": [], "message": "no change seen", "recoverySuggestion": "The input may have taken effect. Read the affected value or window before repeating the action." } },
                     { "proof": "delivered", "route": { "_tag": "window", "number": 101 }, "inputDelivery": { "posted": 2, "processReceipt": true, "receivedEvent": 2, "uncertain": false }, "tried": [], "popUps": [], "disturbed": [] },
                     { "$error": { "_tag": "AutomationError", "reason": "cancelled", "values": [], "message": "cancelled" } },
                     { "proof": "skipped", "blockedBy": 3, "tried": [], "popUps": [], "disturbed": [] },
@@ -419,7 +419,7 @@
                 "pasteboard": { "$error": { "_tag": "AutomationError", "reason": "refused", "values": [], "message": "refused" } },
                 "pasteboardChange": { "before": 6, "after": 7, "attribution": "unknown" },
                 "frames": { "$error": { "_tag": "AutomationError", "reason": "disabled", "values": [], "message": "disabled" } },
-                "released": [{ "_tag": "AutomationError", "reason": "unanswered", "values": [], "message": "unanswered" }]
+                "released": [{ "_tag": "AutomationError", "reason": "unanswered", "values": [], "message": "unanswered", "recoverySuggestion": "Narrow the read to the affected window or control and check whether the application is responding." }]
             }
         },
         { "method": "activate", "result": { "_tag": "background" } },

@@ -21,6 +21,22 @@ public enum AccessibilityCall: Sendable {
 
     @Init(label: "_") public let code: AXError
 
+    public var errorCode: Int { Int(code.rawValue) }
+
+    public var recoverySuggestion: String? {
+        switch code {
+        case .failure: "Keep the values that succeeded. For a failed attribute, check the element’s attribute names and read that field separately."
+        case .invalidUIElement: "Find the element again in its application before reading it."
+        case .apiDisabled: "Allow Accessibility access for the inspecting app in System Settings."
+        case .attributeUnsupported, .parameterizedAttributeUnsupported: "Choose an attribute advertised by this element."
+        case .actionUnsupported: "Choose an action advertised by this element."
+        case .noValue: "This attribute has no value in the current state."
+        default: nil
+        }
+    }
+
+    public var errorUserInfo: [String: Any] { [NSLocalizedDescriptionKey: name, NSLocalizedRecoverySuggestionErrorKey: recoverySuggestion].compactMapValues(\.self) }
+
     public var name: String {
         switch code {
         case .success: "kAXErrorSuccess"

@@ -146,7 +146,8 @@ extension Hierarchy {
                                 case true: String(describing: error)
                                 case false: nil
                                 }
-                            return Self.xml("error", attributes: operation.map { ["operation": $0] } ?? [:], text: detail)
+                            let code = error.cause[case: \.accessibility].map { String($0.errorCode) }
+                            return Self.xml("error", attributes: ["operation": operation, "code": code].compactMapValues(\.self), text: detail)
                         }
                     }
                     let limits = node.limits.map { Self.xml("limit", attributes: ["kind": $0.rawValue]) }

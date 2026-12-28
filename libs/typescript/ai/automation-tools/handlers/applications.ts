@@ -109,10 +109,7 @@ const open = Effect.fnUntraced(function* ({ application, documents = [], activat
     const { watched } = applicationInterface;
     const initial = applicationInterface.read();
     const outline = initial.pipe(
-        Effect.catchIf(
-            (failure) => opened.created && AutomationError.hasReason('unanswered')(failure),
-            () => Effect.andThen(stillLatest, initial),
-        ),
+        Effect.catchIf(AutomationError.hasReason('unanswered'), () => Effect.andThen(stillLatest, initial)),
         AutomationError.toResult,
     );
     const [states, read] = yield* Effect.all([Server.use((server) => Stream.runHead(server.states(TargetState.Current))), outline], { concurrency: 'unbounded' });

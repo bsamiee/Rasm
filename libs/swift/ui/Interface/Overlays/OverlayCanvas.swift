@@ -85,7 +85,7 @@ private struct OverlayHost<Content: View>: View {
             \.windowFocusModality, tracker?.modality ?? .pointer
         ).environment(\.windowInputTracker, tracker).environment(\.renderActivity, activity).captureWindowScope(controller.scope).observingSystemColors().onExitCommand(
             perform: takesKeys && controller.consumesEscape ? { controller.escape() } : nil
-        ).onChange(of: OverlayMount(window: window.map(ObjectIdentifier.init), exposure: exposure, controller: ObjectIdentifier(controller), isFree: controller.isAttached), initial: true) {
+        ).task(id: OverlayMount(window: window.map(ObjectIdentifier.init), exposure: exposure, controller: ObjectIdentifier(controller), available: controller.canMount(from: root))) {
             controller.mount(window, exposure: exposure, from: root)
         }.onDisappear { controller.mount(nil, exposure: .hidden, from: root) }
     }
@@ -95,7 +95,7 @@ private struct OverlayMount: Equatable {
     let window: ObjectIdentifier?
     let exposure: OverlaySchedule.Exposure
     let controller: ObjectIdentifier
-    let isFree: Bool
+    let available: Bool
 }
 
 private enum OverlayInput {

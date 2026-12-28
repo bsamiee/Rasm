@@ -75,12 +75,16 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
             const last = yield* this.current();
             const sourcePath = 'ref' in scope && scope._tag !== 'text' ? Option.flatMap(last, ({ sourcePaths }) => HashMap.get(sourcePaths, scope.ref)) : Option.none();
             const [map, linked] = yield* Effect.all([maps.use(watched, Struct.get('get')), isWhole || Option.isSome(sourcePath) ? source : Effect.succeedNone], { concurrency: 'unbounded' });
-            const scopes: readonly (typeof InterfaceTree.Scope.Type)[] = [...(isWhole || Option.isNone(linked) ? [scope] : []), ...(isWhole ? [{ _tag: 'menus' as const }] : [])];
-            const [trees, description] = yield* Effect.all([
-                Effect.forEach(scopes, (each) => client.interface({ instance, scope: each, ...(each._tag === 'application' && map.cachedContainers.pipe(Option.bindTo('known'), Option.getOrUndefined)) }), { concurrency: 'unbounded' }),
-                linked.pipe(Option.map(({ describe }) => describe({ ...sourcePath.pipe(Option.bindTo('within'), Option.getOrUndefined) })), Effect.transposeOption),
-            ], { concurrency: 'unbounded' });
-            const [accessible = { sequence: Option.match(last, { onNone: () => 0, onSome: Struct.get('sequence') }), elements: [] }, ...menus] = trees;
+            const [accessible, description] = yield* Effect.all(
+                [
+                    isWhole || Option.isNone(linked) ? client.interface({ instance, scope, ...(isWhole && map.cachedContainers.pipe(Option.bindTo('known'), Option.getOrUndefined)) }) : Effect.succeed<InterfaceTree>({ sequence: Option.match(last, { onNone: () => 0, onSome: Struct.get('sequence') }), elements: [] }),
+                    linked.pipe(
+                        Option.map(({ describe }) => describe({ ...sourcePath.pipe(Option.bindTo('within'), Option.getOrUndefined) })),
+                        Effect.transposeOption,
+                    ),
+                ],
+                { concurrency: 'unbounded' },
+            );
             const { model, sourcePaths } = yield* Option.match(description, {
                 onNone: () => Effect.succeed({ model: accessible, sourcePaths: HashMap.empty<Ref, typeof InterfaceDescription.LocatorPath.Type>() }),
                 onSome: (described) =>
@@ -90,17 +94,16 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
                     ),
             });
             yield* model.pointer === undefined ? Effect.void : maps.use(watched, ({ update }) => update((storedMap) => storedMap.observePointer(model.pointer)));
-            const tree = { ...model, elements: Array.unionWith(model.elements, menus.flatMap(Struct.get('elements')), (left, right) => left.ref === right.ref) };
             const outline = yield* handle.modify(ApplicationInterface.Current, (current) => {
                 const merged = current
                     .pipe(
                         Option.filter((prior) => prior.instance === instance),
                         Option.getOrElse(() => InterfaceOutline.make({ instance, map })),
                     )
-                    .merge(tree, scope, { map, sourcePaths });
+                    .merge(model, scope, { map, sourcePaths });
                 return [merged, Option.some(merged)] as const;
             });
-            return { tree, outline };
+            return { tree: model, outline };
         });
     }
 
@@ -158,12 +161,12 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
     }
 
     resolveVisible(address: Ref | string) {
-        const visible = (outline: InterfaceOutline) => Result.flatMap(outline.resolve(address), (node) => node.live ? Result.succeed({ node, outline }) : Result.fail(AutomationError.of({ _tag: 'notOpen' }, String(address))));
+        const visible = (outline: InterfaceOutline) => Result.flatMap(outline.resolve(address), (node) => (node.live ? Result.succeed({ node, outline }) : Result.fail(AutomationError.of({ _tag: 'notOpen' }, String(address)))));
         return Effect.flatMap(this.current(), (current) =>
-            Option.match(Option.flatMap(current, (outline) => Result.getSuccess(visible(outline))), {
-                onSome: Effect.succeed,
-                onNone: () => this.read().pipe(Effect.flatMap((outline) => Effect.fromResult(visible(outline)))),
-            }),
+            Option.match(
+                Option.flatMap(current, (outline) => Result.getSuccess(visible(outline))),
+                { onSome: Effect.succeed, onNone: () => this.read().pipe(Effect.flatMap((outline) => Effect.fromResult(visible(outline)))) },
+            ),
         );
     }
 

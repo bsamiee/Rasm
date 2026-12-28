@@ -588,7 +588,7 @@ internal import Tracing
 
     private func refresh(_ candidates: some Sequence<AccountModel>) {
         let now = now()
-        let spacing = schedule.usageSpacing(at: now)
+        let spacing = schedule.spacing(at: now)
         checkUsage(in: candidates.filter { model in schedule.canRefresh && !Task.isCancelled && model.needsUsage(at: now, spacing: spacing) })
     }
 

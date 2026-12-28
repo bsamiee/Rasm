@@ -79,28 +79,24 @@ internal import Observation
 
     var pendingUsage: (reset: Date?, retry: Date?) {
         let reset = usage?.nextReset(after: usageReadAt)
-        let retry = usageReadAt?.addingTimeInterval(RefreshSchedule.spacing.active / .seconds(1))
-        return switch (lastFailure?.operation, retry) {
-        case (.refresh, let retry?) where lastFailure?.cause.isTransient == true: (nil, retry)
-        case (.refresh, let retry?): (reset.map { max($0, retry) }, nil)
-        default: (reset, nil)
+        switch (lastFailure, usageReadAt) {
+        case (let failure?, let read?) where failure.operation == .refresh:
+            let spacing = RefreshSchedule.spacing
+            let earliest = read.addingTimeInterval(spacing.active / .seconds(1))
+            let refill = reset.map { max($0, earliest) }
+            let retry = failure.isConfirmed ? read.addingTimeInterval(spacing.inactive / .seconds(1)) : earliest
+            return failure.cause.isTransient ? (nil, min(refill ?? retry, retry)) : (refill, nil)
+        default: return (reset, nil)
         }
     }
 
     func needsUsage(at now: Date, spacing: Duration = RefreshSchedule.spacing.inactive) -> Bool {
-        let active = RefreshSchedule.spacing.active
-        let interval: Duration =
-            switch (lastFailure?.operation, isActive) {
-            case (.refresh, true): active
-            case (.refresh, false): max(active, spacing)
-            case (_, true): min(active, spacing)
-            case (_, false): spacing
-            }
-        return running == nil
+        running == nil
             && (usageReadAt ?? usage?.observedAt).map { read in
-                let spaced = read.addingTimeInterval(interval / .seconds(1))
                 let pending = pendingUsage
-                return !(read..<min(spaced, pending.retry ?? pending.reset ?? spaced)).contains(now)
+                let regular = read.addingTimeInterval((isActive ? RefreshSchedule.spacing.active : spacing) / .seconds(1))
+                let due = pending.retry ?? min(regular, pending.reset ?? regular)
+                return !(read..<due).contains(now)
             } ?? true
     }
 

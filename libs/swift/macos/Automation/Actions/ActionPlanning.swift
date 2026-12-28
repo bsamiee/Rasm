@@ -521,7 +521,7 @@ extension ActionStep {
             case (nil, nil): nil
             }
         let sample = Sample.aimed(within: read.frame, at: read.activation)
-        let process = (element.owner ?? element.process)?.pid
+        let process = element.applicationProcess?.pid
         let drawn: WindowLanding? =
             switch (named, process, sample) {
             case (nil, let process?, let sample?): try await Self.window(holding: sample, of: process, among: [], windowRecords: windowRecords, on: session, policy: policy)

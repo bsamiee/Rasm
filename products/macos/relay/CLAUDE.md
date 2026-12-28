@@ -32,11 +32,10 @@ One store owns every trigger and account state change, views call it and provide
 - Accounts an outside change moves out of the active store read usage at once, as a sign-out ends their saved login too
 - Outgoing private stores keep a login renewed later than the one Relay last read
 - Launches under a moved accounts directory rename Claude Keychain items before any read and record the directory in `accounts.json` after all succeed
-- Opening the menu reads healthy accounts last checked at least a minute ago, including inactive accounts
-- Hidden accounts follow the menu schedule. Active accounts are due after 3 minutes, and failed reads wait at least 3 minutes
+- Opening the menu reads accounts due on the 3-minute schedule. Inactive accounts follow the menu schedule after it closes
 - Each account keeps its earliest current window reset after its last attempt
 - Missed resets are due when the account can read again, even after a failed active store read
-- Timeouts, replies without rate limits, and Codex internal errors are due again after 3 minutes, and a second one in a row dims the reading
+- Relay retries a timeout, a reply without rate limits or a Codex internal error after 3 minutes. A second consecutive failure dims the reading and moves retries to the 30-minute interval. An earlier window reset can bring the next retry forward after the 3-minute rest
 - Scheduled reads run while a display is awake and the network is reachable, and one read of due accounts follows once both hold again
 - Relay queues stale readings first in each batch, reads up to 2 accounts at a time and stops each saved account's `codex app-server` after its read
 - Store watches compare the login before taking a turn and skip Relay's own file writes

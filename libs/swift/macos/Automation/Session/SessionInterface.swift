@@ -618,8 +618,8 @@ extension ApplicationSession {
         case .application:
             let verified: Set<Locator> = cached.flatMap { cached in cached.build == build ? cached.containers : nil } ?? []
             let app = try await application()
-            let kept: Set<ElementID> = Set(chain(open.values, bars.values).filter { $0.parent == nil && verified.contains($0.locator.stored) }.compactMap { elementReferences.located[$0.ref] })
-                .subtracting(reconciliation.invalidated)
+            let kept = Set(open.values.filter { $0.parent == nil && $0.kind != .menu && verified.contains($0.locator.stored) }.compactMap { elementReferences.located[$0.ref] }).subtracting(
+                reconciliation.invalidated)
             let full = Set(windows(of: app.element)).union(app.element.menuBars.keys).subtracting(kept)
             let read = try await snapshot(of: app, full: full, recognizing: cached?.labels ?? [])
             let generation = sequence
@@ -632,11 +632,12 @@ extension ApplicationSession {
                 case (nil, nil): nil
                 case (let shape, let dragging): InterfaceTree.Pointer(cursor: shape, draggingFrame: dragging)
                 }
-            return InterfaceTree(
+            return try await InterfaceTree(
                 sequence: tree.sequence,
                 retaining: tree.containers.filter { container in root(of: container.locator).map(kept.contains) != true }
                     + open.values.filter { container in container.kind != .menu && root(of: container.locator).map(kept.contains) == true }, located: elementReferences.located,
-                drawn: elementReferences.drawn, pointer: pointer)
+                drawn: elementReferences.drawn, pointer: pointer
+            ).appending(drawnMenus())
         case .container(let ref):
             let within = open[ref] ?? bars[ref]
             return switch (within, within.flatMap { root(of: $0.locator) }) {
@@ -865,8 +866,9 @@ extension InterfaceTree {
 
     fileprivate func appending(_ other: Self?) -> Self {
         other.map { other in
-            InterfaceTree(
-                sequence: max(sequence, other.sequence), containers: containers + other.containers, located: located.merging(other.located) { _, read in read },
+            let refreshed = Set(other.containers.map(\.ref))
+            return InterfaceTree(
+                sequence: max(sequence, other.sequence), containers: containers.filter { !refreshed.contains($0.ref) } + other.containers, located: located.merging(other.located) { _, read in read },
                 drawn: drawn.merging(other.drawn) { _, read in read }, pointer: pointer)
         } ?? self
     }

@@ -261,5 +261,5 @@ Pulumi programs in `infra/` declare repository settings, cloud resources, and lo
 - Tests that depend on a Docker client receive `DOCKER_*` and `TESTCONTAINERS_*` through the `containers` channel
 - Use [Compute](docs/Compute.md) for Navgan, sandbox configuration, linked commands and shared stores
 - Use `docs/Infrastructure.md` for machine roles, secrets, networking, and reinstall procedures
-- Use [Automation](docs/Automation.md) for Rasad, Atelier and accessibility SDK development with Interface Inspector
+- Use [Automation](docs/Automation.md) to inspect macOS applications with Rasad and Atelier and extend their shared Accessibility APIs
 - Use `docs/Icons.md` for iconography standards

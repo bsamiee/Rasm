@@ -91,7 +91,7 @@ public struct SpaceSnapshot: Encodable, Hashable, Sendable {
 
         public let owner: pid_t
         public let number: CGWindowID
-        public let frame: CGRect
+        public internal(set) var frame: CGRect
         public let layer: CGWindowLevel
         public let onScreen: Bool
         public internal(set) var title: String?
@@ -193,7 +193,7 @@ extension InstanceState.Activity {
                 do throws(AccessibilityError) { reference = try await item.children(range: 0..<1, priority: .low).first ?? item } catch
                     where error.isAbsent && error.cause != .missing && error.cause != .null
                 { reference = item } catch { return .failure(AutomationError(error)) }
-                return (reference.owner ?? reference.process).map(Result.success) ?? .failure(.unanswered)
+                return reference.applicationProcess.map(Result.success) ?? .failure(.unanswered)
             }
             let counts = Dictionary(owners.lazy.compactMap { $0[case: \.success] }.map { ($0, 1) }, uniquingKeysWith: +)
             let failures = owners.compactMap { $0[case: \.failure] }
@@ -226,16 +226,18 @@ extension InstanceState.Window {
     }
 
     static func listed(among rows: [Self], responsibleFor owner: pid_t, in connection: ServerConnection) throws(AutomationError) -> [Self] {
+        func titled(_ windows: [Self]) throws(AutomationError) -> IdentifiedArrayOf<WindowRecord> {
+            let requested = windows.keyed(by: \.number)
+            let records = try AutomationError.catching { try connection.windows(.ids(Array(requested.keys)), reading: [.title]) }
+            return records.filter { record in record.title?.isEmpty == false && requested[record.id]?.owner == record.ownerPID && requested[record.id]?.frame == record.bounds }
+        }
         let (others, owned) = rows.partitioned { row in row.owner == owner }
-        let frames = Set(owned.lazy.map(\.frame))
+        let named = try titled(owned)
+        let frames = Set(named.lazy.map(\.bounds))
         let candidates = others.filter { frames.contains($0.frame) }
         let serving = try servers(among: candidates, for: owner)
-        let requested: [CGWindowID: Self] = chain(owned, candidates.lazy.filter { serving.contains($0.owner) }).keyed(by: \.number)
-        let records = try AutomationError.catching { try connection.windows(.ids(Array(requested.keys)), reading: [.title]) }
-        let named: IdentifiedArrayOf<WindowRecord> = records.filter { record in
-            record.title?.isEmpty == false && requested[record.id]?.owner == record.ownerPID && requested[record.id]?.frame == record.bounds
-        }
-        let groups = Dictionary(grouping: named, by: \.bounds)
+        let remote = try titled(candidates.filter { serving.contains($0.owner) })
+        let groups = Dictionary(grouping: chain(named, remote), by: \.bounds)
         return owned.map { row in
             var matched = row
             matched.title = named[id: row.number]?.title
@@ -253,7 +255,7 @@ extension InstanceState.Window {
         try Set(rows.lazy.map(\.owner)).filter { server throws(AutomationError) in
             switch server {
             case owner: return true
-            default: do throws(Errno) { return try ProcessInstance.responsible(for: server) == owner } catch .noSuchProcess { return false } catch { throw .system(error) }
+            default: do throws(Errno) { return try ProcessInstance.responsible(for: server) == owner } catch .noSuchProcess, .notPermitted { return false } catch { throw .system(error) }
             }
         }
     }

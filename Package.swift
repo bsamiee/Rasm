@@ -195,11 +195,7 @@ let exported: [(target: Target, suite: Suite?)] = [
     // --- [APPLICATIONS]
 
     (library("Atelier", "products/apps/adobe/atelier", ["Applications", "Automation"], exclude: ["Info.plist", "icons", "server"], packageAccess: false), nil),
-    (
-        library(
-            "Inspector", "products/macos/inspector", ["AccessibilityControl", "Applications", "Concurrency", "Desktop", "Encoding", "Interface", "Privacy", "PrivacyUI", "Processes"],
-            exclude: ["Info.plist", "InspectorMain.swift", "icons"], packageAccess: false, swift: swiftSettings + [.defaultIsolation(MainActor.self)]), nil
-    ), (library("Rasad", "products/macos/rasad", ["Automation"], exclude: ["icons", "server"], packageAccess: false), nil),
+    (library("Rasad", "products/macos/rasad", ["Automation"], exclude: ["icons", "server"], packageAccess: false), nil),
     (
         library(
             "Relay", "products/macos/relay",

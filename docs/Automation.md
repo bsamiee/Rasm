@@ -1,6 +1,6 @@
 # [AUTOMATION]
 
-Agents use Rasad and Atelier to inspect and drive macOS applications. Use Interface Inspector's Swift source to trace the same Accessibility operations when developing libraries, products and automation tools.
+Agents use Rasad and Atelier to inspect and drive macOS applications. Both expose `inspect` through the same Swift and TypeScript libraries.
 
 ## [01]-[PARTS]
 
@@ -65,13 +65,14 @@ Swift pushes changes to installed applications, running instances, application e
 - Swift encodes variants with `_tag` and failures with `$error`, and the client keeps nested causes and each attempted input route in order
 - Sessions track one running instance each, serialize window, dialog and control updates and read back once notifications settle
 - Accessibility workers batch reads and order requests by priority, and a new sheet interrupts a walk through its parent
+- An application read includes windows, menu bars, status items and visible menus in one request. Use `.menus` on `ApplicationSession` for a menu-only read
 - Interface trees name menus by their opener and mark unshown menus `closed`. Panels, popovers and dialogs a menu opens stay open after the call
 - Interface maps remember containers other than web areas and toolbars between runs, and each handle keeps its own references into the tree
 - `inspect` groups matches under their containers, and a waiting call skips notifications that leave the tree unchanged
 
 ### [03.1]-[ACCESSIBILITY]
 
-[AccessibilityControl](../libs/swift/macos/AccessibilityControl) owns Accessibility elements, typed reads and writes, actions, notifications and hierarchy capture. [WindowServer](../libs/swift/macos/WindowServer) associates those elements with windows and owns display and Space operations. Automation keeps session references, input routing and action evidence. [Interface Inspector](../products/macos/inspector) uses the public Swift API directly. Both servers query applications directly and run independently of Inspector.
+[AccessibilityControl](../libs/swift/macos/AccessibilityControl) owns Accessibility elements, typed reads and writes, actions, notifications and hierarchy capture. [WindowServer](../libs/swift/macos/WindowServer) associates those elements with windows and owns display and Space operations. [Automation](../libs/swift/macos/Automation) keeps session references, routes input and records action outcomes.
 
 Use one client for related reads. `withClient` awaits `finish()` on exit, so return the values you need outside the scope.
 
@@ -180,7 +181,7 @@ Once `inspect` returns the labeled toggle and its value, use its semantic `ref` 
 Read only the fields and relationships the task needs.
 
 - Use `inspection.root` or a match's `{ session, slot }` as `in` for `inspect`, `of` for `view` or `at` in `act`
-- Resolve references again after a session restart or slot eviction. Keep live references and image IDs out of SDK defaults and fixtures
+- Resolve references again after a session restart, slot eviction or view replacement. On `notOpen`, search from the nearest open container or the application. Keep live references and image IDs out of SDK defaults and fixtures
 - Set `maxDepth`, `maxNodes` and `maxArrayCount` to bound a hierarchy. Use `relationships` to follow specific edges such as `AXChildren`
 - Read `inspection.limits`, `unbound` and node errors before concluding a child is absent. An unbound element has no session reference
 - For a paged edge, read `count`, `countError` and `nextOffset`. Make its parent the root and pass the next index in `arrayOffsets` under the edge name
@@ -188,6 +189,9 @@ Read only the fields and relationships the task needs.
 - When `limits` includes `array`, narrow the read to one reference and raise `maxArrayCount` for longer name lists
 - Use `attributeNames` for discovery. To read the bounded set of advertised values, include `allAttributes` in `inspection.details` and omit `attributes`
 - Preserve `refused` and its code, `unanswered`, `malformed`, `missing`, `null` and `protected` observations. None establishes a false value
+- Keep successful fields when another read fails. For `kAXErrorFailure` (`-25200`), read the error’s `recoverySuggestion` and consult `attributeNames`. Retry the failing advertised field once with the same reference, `maxDepth: 0` and `relationships: []`
+- An advertised field can fail on its own. When `AXDescription` keeps failing, use the returned `AXRole` and `AXIdentifier` to locate the control. Keep the description unavailable and its error code intact
+- Skip unsupported fields (`-25205`) and wait for a state change before requesting an absent value (`-25212`). For a reproducible failure, record the role, attribute, code and smallest failing request against a fixture
 - Set `xml` to `metadata` inside `inspection` for a separate XML resource without user text. Structured fields follow the requested projection
 - `unprotected` XML can include labels and values. Keep examples and regression cases limited to synthetic content
 
@@ -209,7 +213,8 @@ Target and attachment decide what an agent hears.
 
 - Target is the app `inspect`, `clipboard`, `act`, `execute_script`, and `view` act on. `view` of a document captures every application showing it
 - `view` of `all` without a target captures every display, menu bar and Dock included
-- `applications open` sets the target
+- `applications open` sets the target and reads its interface. An unanswered first read gets one more attempt while the same request owns the target. Launch, document delivery and activation happen only once
+- When `open` returns a target and `unreadable`, keep the handle and use `inspect` on the affected window or focused element. Reopening a document can repeat work that already succeeded
 - Attached applications are every unclaimed app a call names (`open`, single-app `list`, `close`, `inspect` with `diagnostics.application`)
 - Attachments last for the handle's life, by bundle, through target changes, quits, crashes, and relaunches by any route
 - Target instances and instances a running call holds use active observation, which registers the session's supported Accessibility notifications
@@ -242,12 +247,14 @@ Dialogs in an attached application other than the target name `applications open
 - Omitted `space` takes the last image of the whole window, else the newest rectangle of it
 - `inspect` with `at: [x, y]` reports role, attributes, and actions of the Accessibility hit, and `act` takes its session reference
 - Set `through: "window"` to exclude temporary window promotion. Set `from: "focused"` to request it when the target needs local focus
+- Native text fields can report a new value before their editor has applied it. For fields that advertise `AXConfirm`, `act` requests local focus before writing text. Read the affected result, such as the filtered list, before relying on the change. Submit separately only when the task calls for submission
 - Background focus, chrome buttons, `Cmd+<key>`, and Chromium `contenteditable` route through `InputRoute.withActivation` or keyboard entry
 - Extension-owned windows resolve to their remote input window through `inputWindow`. Chromium inputs can supply text through a text marker range when the ordinary value is unavailable
 - `observe: ["pixels"]` checks for a drawing change in the element or window when visual feedback is the expected effect
 - `accepted` records action acknowledgement. `posted` records the send and `delivered` confirms process receipt
 - `inputDelivery` reports `posted` as a count, `processReceipt` and `uncertain` separately. A posted event with uncertain delivery stops subsequent input. Inspect the result before sending another step
-- `change` and `value` report an observed result. Read the affected window or value when dispatch stops at `unanswered` or `unansweredMayHaveRun`
+- `change` and `value` report an observed result. Check `observationFailure` separately from delivery. An `unanswered` result with `processReceipt: true` can mean that the action succeeded and the subsequent read failed
+- After `unanswered`, `unansweredMayHaveRun` or `noChangeSeen`, read the expected result before repeating input. For example, after Escape, confirm the dialog is gone and its parent controls are available again
 - `activate` brings an application forward. Observing `foreground` does so for the action and restores the previous front application
 
 Input can stop before delivery when it would interfere with another action.
@@ -303,21 +310,25 @@ For a step that may stall, request `observe: ["diagnostics"]` on `act`. Read `di
 
 ### [08.1]-[SDK_AND_PRODUCT_DEVELOPMENT]
 
-Target Inspector through Rasad when working on Inspector's own UI. To develop another product, query that product directly. Import `AccessibilityControl` for typed element access or `Automation` for session queries, input and captures. Keep Inspector's SwiftUI views and selection state in the app.
+Target the product under development with `applications open`. Use `view` for pixels and `inspect` with `at` for the corresponding element. For keyboard focus, pass `{"in":{"_tag":"focused"},"inspection":{"maxDepth":0}}`. Save the returned reference to reread that same control after the action. Query focus again to detect a different recipient.
 
-Trace the same operation through Inspector and Automation.
+Use `wait` on a semantic read for interface changes. Reissue the narrow native request for current attributes or a parameterized result. Compare the affected control or output with the intended effect. A changed text field alone cannot establish that a list filtered or a request used the new input.
 
-| [INDEX] | [OPERATION]                              | [INSPECTOR]                        | [AUTOMATION]                        |
-| :-----: | :--------------------------------------- | :--------------------------------- | :---------------------------------- |
-|  [01]   | Attributes, actions and typed parameters | [ElementInspection.swift][element] | [InterfaceQuery.swift][query]       |
-|  [02]   | Paged relationships and XML              | [HierarchyCapture.swift][capture]  | [Inspection.swift][projection]      |
-|  [03]   | Focus changes and element lifetime       | [Inspection.swift][focus]          | [SessionLifecycle.swift][lifecycle] |
+Import `AccessibilityControl` for typed element access or `Automation` for session queries, input and captures. Trace an `inspect` result from the [tool handler][handler] to the Swift operation that supplied it.
 
-[element]: ../products/macos/inspector/Elements/ElementInspection.swift
+| [INDEX] | [OPERATION]                        | [ACCESSIBILITY_CONTROL]                   | [AUTOMATION]                        |
+| :-----: | :--------------------------------- | :---------------------------------------- | :---------------------------------- |
+|  [01]   | Attributes, actions and metadata   | [ElementSnapshot.swift][snapshot]         | [InterfaceQuery.swift][query]       |
+|  [02]   | Parameterized reads                | [ParameterizedAttribute.swift][parameter] | [InterfaceQuery.swift][query]       |
+|  [03]   | Paged relationships and XML        | [Hierarchy.swift][hierarchy]              | [Inspection.swift][projection]      |
+|  [04]   | Focus changes and element lifetime | [ElementObservation.swift][observation]   | [SessionLifecycle.swift][lifecycle] |
+
+[snapshot]: ../libs/swift/macos/AccessibilityControl/Hierarchy/ElementSnapshot.swift
+[parameter]: ../libs/swift/macos/AccessibilityControl/Attributes/ParameterizedAttribute.swift
 [query]: ../libs/swift/macos/Automation/Interface/InterfaceQuery.swift
-[capture]: ../products/macos/inspector/Hierarchy/HierarchyCapture.swift
+[hierarchy]: ../libs/swift/macos/AccessibilityControl/Hierarchy/Hierarchy.swift
 [projection]: ../libs/swift/macos/Automation/Interface/Inspection.swift
-[focus]: ../products/macos/inspector/Inspection.swift
+[observation]: ../libs/swift/macos/AccessibilityControl/Notifications/ElementObservation.swift
 [lifecycle]: ../libs/swift/macos/Automation/Session/SessionLifecycle.swift
 
 For the checkbox example, `session` is the target's existing `ApplicationSession`. The Swift query returns the same projected fields as the agent request.
@@ -351,11 +362,11 @@ Compare the SDK result with the agent's observation for the same instance, windo
 
 ### [08.2]-[TOOL_EXTENSIONS]
 
-Inspector and Automation request names, actions, descriptions and writability through the same [snapshot reader](../libs/swift/macos/AccessibilityControl/Hierarchy/ElementSnapshot.swift). Add a capability there so a search can collect it on matching elements without a second walk.
+Extend the [snapshot reader][snapshot] for new element metadata. A query can then collect it on matching elements in the same walk.
 
-A host can advertise private or application-specific attributes. Use the [tool schema][schema] to identify supported argument shapes. To expose another parameterized read through both servers, follow [`styleRangeForIndex`](../libs/swift/macos/AccessibilityControl/Attributes/ParameterizedAttribute.swift) through the existing `query` RPC.
+A host can advertise private or application-specific attributes. Use the [tool schema][schema] to identify supported argument shapes. To expose another parameterized read through both servers, follow [`styleRangeForIndex`][parameter] through the existing `query` RPC.
 
-1. Reuse the typed attribute from `AccessibilityControl`. Keep Inspector's field parsing and display code in the app
+1. Reuse the typed attribute from `AccessibilityControl`
 2. Add the request to [Swift `InterfaceQuery.Parameterized`][query]. Preserve content protection, range bounds and per-field failures in the read
 3. Extend [TypeScript `InterfaceQuery.Parameterized`][schema]. [`inspect`][tool] uses that schema directly
 4. Change the [handler][handler] only for tool-specific work such as translating image coordinates to screen points
