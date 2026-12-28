@@ -40,9 +40,11 @@ struct Surface_state;
     static constexpr constant uint surfaces = 2U; \
     auto operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const->Surface_state;
 #define WEAR \
+    static constexpr constant uint surfaces = 1U; \
     auto lost(const Surface_state held) const -> Dual<2>; \
     auto operator()(const Surface_state held, const Dual<2> taken) const->Surface_state;
 #define BREAK \
+    static constexpr constant uint surfaces = 1U; \
     auto lost(const Surface_state held) const -> Surface_loss; \
     auto operator()(const Surface_state held, const Surface_state found) const->Surface_state;
 #else
