@@ -30,7 +30,8 @@ internal sealed record ParameterBinding(Option<IParameter> Parameter, Access Acc
     internal static ParameterBinding Of(IParameter parameter, Access access, Option<Site> site, bool locked = false) {
         Option<IParameter> store = locked ? None
             : Origin(parameter).Filter(held => ReferenceEquals(held, parameter) || site.Exists(held.PersistentDataWeak.IsCoincidentWith));
-        return new(Some(parameter), access, site, store.IfNone(parameter).PersistentDataWeak ?? Garden.ITreeEmpty()) { Store = store };
+        ParameterBinding held = new(Some(parameter), access, site, store.IfNone(parameter).PersistentDataWeak ?? Garden.ITreeEmpty()) { Store = store };
+        return store.IsSome && held.IsReferenced ? Of(parameter, access, site, locked: true) : held;
     }
 
     internal static ParameterBinding Of(IParameter parameter, Side side, Access access, Option<Site> focus) {
@@ -91,17 +92,19 @@ internal sealed record ParameterBinding(Option<IParameter> Parameter, Access Acc
     private static bool IsNumber(Type type) => !type.IsEnum && Type.GetTypeCode(type) is >= TypeCode.SByte and <= TypeCode.Decimal;
 
     [Description("Whether the parameter keeps the data itself, which a pose of the component can then animate")]
-    internal bool Local => Site.IsSome && !Locked && (Parameter.IsNone || Stored);
+    internal bool Local => Site.IsSome && (Parameter.IsNone || Stored);
 
     private bool Stored => Parameter.Exists(own => Store.Exists(held => ReferenceEquals(held, own)));
 
-    internal bool Locked
-        => Parameter.IsSome && (Store.IsNone || Data switch {
+    internal bool Locked => Parameter.IsSome && Store.IsNone;
+
+    private bool IsReferenced
+        => Data switch {
             IPear pear => pear.Meta.HasReferenceId(),
             ITwig twig => twig.NonNullPears.Any(static pear => pear.Meta.HasReferenceId()),
             ITree tree => tree.NonNullPears.Any(static pear => pear.Meta.HasReferenceId()),
             _ => false,
-        });
+        };
 
     internal bool Missing => Data is null && Site.Exists(at => at.Item is not 0 && !Shown.IsCoincidentWith(at));
 
