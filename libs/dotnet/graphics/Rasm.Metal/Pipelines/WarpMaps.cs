@@ -62,7 +62,7 @@ internal static class WarpMaps {
     // --- [CHAINS]
 
     private static Fin<BoundRecord<KernelResource>> Chained(Warp warp, Picture input)
-        => from counted in Fault.Unless(warp.Moments.Count <= (int)InternalMetalTypes.warp_most_moments, ImagingReason.Miscounted, warp.Moments.Count)
+        => from counted in Fault.Unless(warp.Moments.Count <= InternalMetalTypes.warp_most_moments, ImagingReason.Miscounted, warp.Moments.Count)
            from chains in warp.Moments.Traverse(maps => Within(maps, warp.Sampler, input).Bind(held => held.Traverse(map => Step(map, input)).As())
                .Map(static steps => s_moment.Followed(steps))).As()
            from record in BoundRecord.Of<Warp_sampling, KernelResource>(bind => new Warp_sampling {
@@ -77,9 +77,9 @@ internal static class WarpMaps {
 
     [Description("A chain the kernel can walk, the first maps of a longer one held as a picture of the places they reach")]
     private static Fin<Seq<WarpMap>> Within(Seq<WarpMap> maps, Sampler sampler, Picture input)
-        => maps.Count <= (int)InternalMetalTypes.warp_most_maps ? maps
-            : Places(new Warp(maps.Take((int)InternalMetalTypes.warp_most_maps)) { Sampler = sampler }, input)
-                .Bind(places => Within(new WarpMap.Places(places).Cons<WarpMap>(maps.Skip((int)InternalMetalTypes.warp_most_maps)), sampler, input));
+        => maps.Count <= InternalMetalTypes.warp_most_maps ? maps
+            : Places(new Warp(maps.Take(InternalMetalTypes.warp_most_maps)) { Sampler = sampler }, input)
+                .Bind(places => Within(new WarpMap.Places(places).Cons<WarpMap>(maps.Skip(InternalMetalTypes.warp_most_maps)), sampler, input));
 
     // --- [MAPS]
 
@@ -132,7 +132,7 @@ internal static class WarpMaps {
         static Fin<BoundRecord<KernelResource>> Record<T>(T record) where T : unmanaged => BoundRecord.Of<T, KernelResource>(record);
 
         Fin<BoundRecord<KernelResource>> Listed<T>(Warp_map_code kind, Seq<T> rows) where T : unmanaged
-            => Fault.Unless(rows.Count <= (int)InternalMetalTypes.warp_most_rows, ImagingReason.Miscounted, (kind, rows.Count))
+            => Fault.Unless(rows.Count <= InternalMetalTypes.warp_most_rows, ImagingReason.Miscounted, (kind, rows.Count))
                 .Map(_ => BoundRecord.Of<Warp_rows, KernelResource>(new Warp_rows { map = Of(kind), count = (uint)rows.Count }).Joined<T>([.. rows]));
 
         Fin<BoundRecord<KernelResource>> Read(Picture plane, Warp_reading reading, Matrix4x4 gain, float carried = 0f)

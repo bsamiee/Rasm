@@ -130,7 +130,7 @@ internal static class Filtering {
                 let denoised = residual.Estimate is Picture.Denoised
                 from fitted in IO.lift(Fault.Unless(!denoised || before == after, MetalReason.Mismatch, (before, after)))
                 from restored in target.Scope.Dispatch(
-                    new KernelRecord(ShaderFunction.ImagingResidualRestored) with { Constants = [((int)InternalMetalTypes.residual_constant_denoised, denoised.Flag)] },
+                    new KernelRecord(ShaderFunction.ImagingResidualRestored) with { Constants = [(InternalMetalTypes.residual_constant_denoised, denoised.Flag)] },
                     target.Destination, [target.Source, reference, estimate])
                 select restored),
             ImageFilter.Ghosts ghosts => Pass(target => target.Scope.Image(ghosts.Wide).Bind(wide => target.Scope.Dispatch(KernelRecord.Of(ghosts.Parameters()), target.Destination, [target.Source, wide]))),
@@ -380,7 +380,7 @@ internal static class Filtering {
     private static IO<Unit> Respond(Target target, EdgeOperator edge)
         => from first in IO.lift(edge.Kernels.Head.ToFin(Fault.Of(ImagingReason.NoSamples, edge.Key)))
            let weights = edge.Kernels.SelectMany(static kernel => kernel.Weights).ToArray()
-           from bounded in IO.lift(Fault.Unless(weights.Length <= (int)InternalMetalTypes.convolution_tap_limit, ImagingReason.Range, (edge.Key, weights.Length)))
+           from bounded in IO.lift(Fault.Unless(weights.Length <= InternalMetalTypes.convolution_tap_limit, ImagingReason.Range, (edge.Key, weights.Length)))
            from responded in target.Scope.Dispatch(
                KernelRecord.Of(new imaging_edge_filters {
                    window = Window(first), count = (uint)edge.Kernels.Count, strongest = edge.Strongest.Flag, gain = edge.Gain,

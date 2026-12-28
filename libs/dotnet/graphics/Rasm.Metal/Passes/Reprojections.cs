@@ -29,7 +29,7 @@ internal static class Reprojections {
             Reprojection.Velocity moved => Work.Transform(moved.Depth, moved, AccumulatedPicture.Moved),
             Reprojection.Flow { Settings: var settings } flow =>
                 from valid in Fault.Unless(settings is {
-                    Contrast: > 0f and <= 1f, Outlier: > 0f and <= 1f, Steps: > 0 and <= (int)InternalMetalTypes.imaging_flow_most_steps,
+                    Contrast: > 0f and <= 1f, Outlier: > 0f and <= 1f, Steps: > 0 and <= InternalMetalTypes.imaging_flow_most_steps,
                     Tolerance: > 0f and < float.PositiveInfinity, Relative: >= 0f and <= 1f, Cut: >= 0f and <= 1f,
                 }, ImagingReason.Range, settings)
                 from pictures in Levels(flow.Picture, settings)
@@ -75,7 +75,7 @@ internal static class Reprojections {
 
         Fin<Picture> Choices((Picture Vectors, motion_field Field) motion, imaging_motion_tiles followed)
             => from tiles in Tiles((int)followed.tile)
-               from pairs in PixelExtent.Validated(tiles.Width, tiles.Height * (int)CameraTypes.imaging_motion_choice_limit / 2)
+               from pairs in PixelExtent.Validated(tiles.Width, tiles.Height * CameraTypes.imaging_motion_choice_limit / 2)
                let extremes = Kernel(motion.Field, ShaderFunction.ImagingMotionExtremes).Drawn(tiles, motion.Vectors, KernelRows.Of(followed))
                select Kernel(followed, ShaderFunction.ImagingMotionChoices).Drawn(pairs, extremes);
 
