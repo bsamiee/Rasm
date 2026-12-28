@@ -197,7 +197,8 @@ public static partial class Instances {
             from styles in members.MapM(row => row.Change.Exists(static change => change.Edited)
                 ? use(Calls.Of(row.Object.Attributes.Duplicate)).Bind(held => EditStage.InPlace<ObjectAttributes>().Apply(held, edit.Attributes(row.Object)))
                 : IO.pure(row.Object.Attributes))
-            let pairs = shapes.Zip(styles).Map(static row => new GeometryPair(row.First, Some(row.Second))).Strict()
+            from named in Definitions.Named(source, styles)
+            let pairs = shapes.Zip(named).Map(static row => new GeometryPair(row.First, Some(row.Second))).Strict()
             from made in sole
                 ? Definitions.ModifyGeometry(doc, variation.Definition, pairs).Map(_ => variation.Definition)
                 : Definitions.GetUnusedName(doc, Some(source.Name)).Bind(name => Definitions.Add(doc, DefinitionMetadata.Of(source) with { Name = name }, Point3d.Origin, pairs))
