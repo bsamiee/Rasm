@@ -77,6 +77,109 @@
         "worn": { "chips": { "share": 0.4, "size": 0.034, "slope": 0.32, "jag": 0.22, "hurst": 0.74, "halvings": 3 }, "width": 0.011, "depth": 0.0075, "fullness": 2.0, "corner": 0.01 }
     },
     "material_units": {
+        "staggered_floor": {
+            "source": "Design in multiples of nine board widths. Each course advances three widths, keeping both preceding rows clear. One board in seven is short",
+            "bond": {
+                "joints": ["perpend", "bed"],
+                "kinds": ["stretcher"],
+                "divisions": [
+                    { "base": "courses", "units": [{ "span": [0, 1, 0], "inside": "planks" }] },
+                    {
+                        "base": "stretchers",
+                        "name": "planks",
+                        "cut": "last",
+                        "advance": [0.33333334, 0, 0],
+                        "shuffled": 1,
+                        "endings": [],
+                        "units": [
+                            { "span": [1, 0, 0], "kind": "stretcher", "count": 1 },
+                            { "span": [2, 0, 0], "kind": "stretcher", "count": 4 },
+                            { "span": [3, 0, 0], "kind": "stretcher", "count": 2 }
+                        ]
+                    }
+                ]
+            },
+            "size": [1.079, 0.119],
+            "joint": [0.001, 0.001],
+            "depth": 0.001,
+            "breadth": 0.018,
+            "edge": "eased"
+        },
+        "dry_through_stones": {
+            "source": "Designed fieldstone with a stone through the wall at 1.52 m centers every third course, proud by 45 mm",
+            "bond": {
+                "joints": ["perpend", "bed"],
+                "kinds": ["stretcher", { "name": "through", "projection": 0.045 }],
+                "divisions": [
+                    {
+                        "base": "courses",
+                        "units": [
+                            { "span": [0, 1, 0], "inside": "irregular" },
+                            { "span": [0, 1, 0], "inside": "irregular" },
+                            { "span": [0, 1, 0], "inside": "ties" }
+                        ]
+                    },
+                    {
+                        "base": "strewn",
+                        "name": "irregular",
+                        "units": [
+                            { "span": [0.8, 0, 0], "kind": "stretcher", "count": 1 },
+                            { "span": [1.25, 0, 0], "kind": "stretcher", "count": 1 },
+                            { "span": [1.1, 0, 0], "kind": "stretcher", "count": 1 },
+                            { "span": [0.85, 0, 0], "kind": "stretcher", "count": 1 }
+                        ]
+                    },
+                    {
+                        "base": "stretchers",
+                        "name": "ties",
+                        "cut": "last",
+                        "advance": [0.5, 0, 0],
+                        "endings": [],
+                        "units": [
+                            { "span": [1, 0, 0], "kind": "through", "count": 1 },
+                            { "span": [1, 0, 0], "kind": "stretcher", "count": 3 }
+                        ]
+                    }
+                ]
+            },
+            "size": [0.368, 0.138],
+            "joint": [0.012, 0.012],
+            "depth": 0.045,
+            "breadth": 0.52,
+            "edge": "handled",
+            "tolerance": "molded"
+        },
+        "thinning_courses": {
+            "source": "Ten designed courses in 2.10 m falling by 20 mm per course from a 300 mm gauge",
+            "bond": {
+                "joints": ["perpend", "bed"],
+                "kinds": ["stretcher", "header", "squint"],
+                "divisions": [
+                    {
+                        "base": "courses",
+                        "units": [
+                            { "span": [0, 1.5, 0], "inside": "stretchers" },
+                            { "span": [0, 1.4, 0], "inside": "lapped" },
+                            { "span": [0, 1.3, 0], "inside": "stretchers" },
+                            { "span": [0, 1.2, 0], "inside": "lapped" },
+                            { "span": [0, 1.1, 0], "inside": "stretchers" },
+                            { "span": [0, 1, 0], "inside": "lapped" },
+                            { "span": [0, 0.9, 0], "inside": "stretchers" },
+                            { "span": [0, 0.8, 0], "inside": "lapped" },
+                            { "span": [0, 0.7, 0], "inside": "stretchers" },
+                            { "span": [0, 0.6, 0], "inside": "lapped" }
+                        ]
+                    },
+                    "stretchers",
+                    "lapped"
+                ]
+            },
+            "size": [0.39, 0.19],
+            "joint": [0.01, 0.01],
+            "depth": 0.01,
+            "breadth": 0.2,
+            "edge": "handled"
+        },
         "wallpaper": { "bond": "stack", "edge": "square", "size": [0.5299, 20.0], "joint": [0.0001, 0.0], "depth": 0.0002, "cut": [0.0, 4.0, 0.0], "seed": 27 },
         "cobbles": {
             "bond": { "base": "running", "divisions": { "stretchers": { "scatter": [0.2, 0, 0] }, "lapped": { "scatter": [0.2, 0, 0] } } },
@@ -194,9 +297,10 @@
             "seed": 5
         },
         "fan_tesserae": {
-            "source": "Section of a Marble Mosaic Bathhouse Floor, 537/538, dug up at Antioch, now Antakya, Metropolitan Museum 40.185, public domain, https://www.metmuseum.org/art/collection/search/470267: fans 306 mm apart in rows of 142, a piece for every 12.4 to 13 mm squared, joints of about 2 mm, studies/evidence/references/stone-and-tile.md. Depth of the joints, tolerance and edges are estimates. The flowers in its fans are left out",
+            "source": "Section of a Marble Mosaic Bathhouse Floor, 537/538, dug up at Antioch, now Antakya, Metropolitan Museum 40.185, public domain, https://www.metmuseum.org/art/collection/search/470267: fans 306 mm apart in rows of 142, a piece for every 12.4 to 13 mm squared, joints of about 2 mm, studies/evidence/references/stone-and-tile.md. Depth of the joints, tolerance and edges are estimates. The flower spans about 80 by 110 mm, from a crop beginning at pixel 1500,900 in DP-37760-001. Its bent stems and the outline of each petal are approximated by runs of setts",
             "bond": {
                 "base": "fan",
+                "kinds": [{ "name": "marble" }, { "name": "petal" }, { "name": "ochre" }, { "name": "stem" }],
                 "tiling": {
                     "outlines": {
                         "[0]": {
@@ -206,6 +310,26 @@
                                 { "place": [0, 0, 0, 0.4613], "bulge": -0.3925 }
                             ],
                             "ring": 0.0415,
+                            "kind": "marble",
+                            "turn": -1.57079633,
+                            "setts": [
+                                { "ring": 8, "first": 50, "count": 6, "kind": "petal" },
+                                { "ring": 9, "first": 57, "count": 6, "kind": "petal" },
+                                { "ring": 10, "first": 63, "count": 6, "kind": "ochre" },
+                                { "ring": 11, "first": 70, "count": 4, "kind": "ochre" },
+                                { "ring": 11, "first": 69, "count": 1, "kind": "stem" },
+                                { "ring": 11, "first": 2, "count": 1, "kind": "stem" },
+                                { "ring": 12, "first": 77, "count": 1, "kind": "stem" },
+                                { "ring": 12, "first": 1, "count": 1, "kind": "stem" },
+                                { "ring": 13, "first": 84, "count": 1, "kind": "stem" },
+                                { "ring": 13, "first": 0, "count": 1, "kind": "stem" },
+                                { "ring": 14, "first": 88, "count": 1, "kind": "stem" },
+                                { "ring": 14, "first": 2, "count": 1, "kind": "stem" },
+                                { "ring": 15, "first": 95, "count": 1, "kind": "stem" },
+                                { "ring": 15, "first": 1, "count": 1, "kind": "stem" },
+                                { "ring": 16, "first": 103, "count": 1, "kind": "stem" },
+                                { "ring": 16, "first": 0, "count": 1, "kind": "stem" }
+                            ],
                             "foot": [0, 0, 0, 0.5387]
                         }
                     }

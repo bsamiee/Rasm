@@ -7,6 +7,7 @@
 #include "graphics/shading/fields/symmetry.h"
 #include "graphics/shading/primitives.h"
 #include "unit_list.h"
+#include "zones.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/repeats.h"
@@ -36,15 +37,6 @@ typedef enum __attribute__((enum_extensibility(closed))) material_vacancy : uint
 } material_vacancy;
 
 // --- [UNITS]
-
-typedef struct SUBJECT(pattern) material_lot {
-    uint32_t name WORD("Name a kiln, a dye or a quarry finds the lot by");
-    uint32_t kind WORD("Name of the kind of unit it serves, as header, and every kind no row of its list names where none is stated");
-    float share SHARE("Units that come from it");
-    float gathered PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far it follows the packs, 0 where it was blended into every pack alike and 1 where it was sold pack by pack");
-} material_lot;
-
-ROWS(material_lot);
 
 typedef struct SUBJECT(form) material_unit_kind {
     uint32_t name WORD("Name a glaze, a finish or a kiln finds the kind by");
@@ -190,9 +182,20 @@ typedef struct SUBJECT(pattern) material_outline_corner {
 
 ROWS(material_outline_corner);
 
+typedef struct SUBJECT(pattern) material_sett {
+    uint32_t ring PARAMETER(parameter_unit_one, 0, 255, "Ring from the foot, counted from zero");
+    uint32_t first PARAMETER(parameter_unit_one, 0, 2047, "First place in the ring from its stated turn, counted from zero");
+    uint32_t count PARAMETER(parameter_unit_one, 0, 2048, "Consecutive places to receive this kind, zero for the whole ring");
+    uint32_t kind ENTRY("kinds", "Kind laid here");
+} material_sett;
+
+ROWS(material_sett);
+
 typedef struct SUBJECT(pattern) material_tile_outline {
     material_outline_corner_rows corners MEANING("Corners of the unit in turn, from x toward y, along the middle of its joints. Two straight ones span a rectangle, two with a bulge of 1 a disc");
     uint32_t kind ENTRY("kinds", "Kind of unit it is, as dot or infill");
+    material_sett_rows setts MEANING("Kinds laid by ring and place, a later run taking precedence");
+    float turn PARAMETER(parameter_unit_radian, -6.284F, 6.284F, "First joint of the rings when kinds have stated places, otherwise drawn");
     float ring PARAMETER(
         parameter_unit_one, 0.0F, 64.0F, "Width of the rings of setts that divide it around its foot, in lengths of a unit, each sett about as long as its ring is wide. 0 for one whole unit");
     packed_float4 foot PARAMETER(parameter_unit_one, -64.0F, 64.0F, "Origin for courses or rings, in the terms of the corners");
@@ -237,7 +240,7 @@ typedef struct material_bond {
 } material_bond;
 
 static_assert(sizeof(material_unit_kind) == 56U && sizeof(material_joint_width) == 20U && sizeof(material_division_unit) == 68U && sizeof(material_row_ending) == 24U);
-static_assert(sizeof(material_division) == 160U && sizeof(material_tile_outline) == 64U && sizeof(material_tiling) == 88U && sizeof(material_bond_letter) == 24U && sizeof(material_bond_drawing) == 80U
+static_assert(sizeof(material_division) == 160U && sizeof(material_tile_outline) == 88U && sizeof(material_tiling) == 88U && sizeof(material_bond_letter) == 24U && sizeof(material_bond_drawing) == 80U
               && sizeof(material_bond) == 176U);
 
 #ifdef __METAL_VERSION__
@@ -417,7 +420,7 @@ struct Bond_lines {
             const Limit mark{place, index + 1U, crosses};
             const bool before = place <= low + slack || (place < high - slack && place <= point[lane]);
             const bool inside = place > low + slack && place < high - slack;
-            const bool used = int(line.axis) == lane && (inside || edge);
+            const bool used = int(line.axis) == lane && (inside || edge) && (line.least <= 0.0F || span - gap >= line.least);
             return !used ? found
                          : Stretch{
                                before && place >= found.low.place - slack ? mark : found.low,

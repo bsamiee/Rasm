@@ -29,6 +29,9 @@ public struct MaterialName: Hashable, Sendable, ExpressibleByStringLiteral {
         public var curve: [material_curve_corner] = []
         public var rings: [material_ring] = []
         public var limits: [material_zone_limit] = []
+        public var lots: [material_lot] = []
+        public var vault: Float = 0
+        public var aimAlong: Float = 0
         public var place: SIMD2<Float> = .zero
         public var span: Float
         public var turn: Float = 0
@@ -203,6 +206,8 @@ extension MaterialWall.Zone {
         unsafe record.name = name?.number ?? 0
         unsafe record.curve = material_curve_corner_rows(first: arena.buffer(curve), count: UInt32(curve.count), offset: 0)
         unsafe record.rings = material_ring_rows(first: arena.buffer(rings), count: UInt32(rings.count), offset: 0)
+        unsafe record.lots = material_lot_rows(first: arena.buffer(lots), count: UInt32(lots.count), offset: 0)
+        unsafe (record.vault, record.aim_along) = (vault, aimAlong)
         unsafe record.limits = material_zone_limit_rows(first: arena.buffer(limits), count: UInt32(limits.count), offset: 0)
         unsafe (record.place, record.step) = (packed_float2(x: place.x, y: place.y), packed_float2(x: step.x, y: step.y))
         unsafe (record.columns, record.rows) = (UInt32(clamping: columns), UInt32(clamping: rows))
@@ -218,7 +223,8 @@ extension MaterialWall.Zone: Equatable {
         let rows = one.curve.elementsEqual(other.curve, by: identical) && one.rings.elementsEqual(other.rings, by: identical) && one.limits.elementsEqual(other.limits, by: identical)
         let place = (one.name, one.place, one.step, one.columns, one.rows) == (other.name, other.place, other.step, other.columns, other.rows)
         let form = (one.span, one.turn, one.jamb, one.haunch, one.farCenter, one.aim) == (other.span, other.turn, other.jamb, other.haunch, other.farCenter, other.aim)
-        return rows && place && form && (one.isClosed, one.isPanel) == (other.isClosed, other.isPanel)
+        let otherRows = one.lots.elementsEqual(other.lots, by: identical)
+        return rows && otherRows && place && form && (one.isClosed, one.isPanel, one.vault, one.aimAlong) == (other.isClosed, other.isPanel, other.vault, other.aimAlong)
     }
 }
 

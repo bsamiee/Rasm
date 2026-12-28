@@ -94,6 +94,9 @@ public sealed record LayoutRing {
     [Description("Share of the soffit from each foot with level beds")]
     public float Level { get; init; }
 
+    [Description("Distance each voussoir stands proud of the previous one, as the rise of one tread")]
+    public Option<UnitsNet.Length> Corbel { get; init; }
+
     [Description("Gores of a dome, with one brick of the band at the start of each. Omit for plain rings")]
     public Option<int> Gores { get; init; }
     public Option<LayoutEntry> Band { get; init; }
@@ -104,7 +107,7 @@ public sealed record LayoutRing {
                 crown = Meters(Crown), courses = (uint)Courses.IfNone(0), springing = Meters(Springing), unit = Meters(Width),
                 voussoirs = (uint)Voussoirs.IfNone(0), headers = (uint)Headers.IfNone(0), joint = (uint)Joint.IfNone(0),
                 kind = Number(Kind), key = Number(Key), springers = Number(Springers), alternate = Number(Alternate),
-                mortar = Mortar ? 1u : 0u, level = Level, gores = (uint)Gores.IfNone(0), band = Number(Band),
+                mortar = Mortar ? 1u : 0u, level = Level, corbel = Meters(Corbel), gores = (uint)Gores.IfNone(0), band = Number(Band),
             };
 
             static uint Number(Option<LayoutEntry> entry) => entry.Map(static held => held.Number).IfNone(0u);
@@ -140,6 +143,15 @@ public sealed record LayoutZone(
     [Description("Depth below the middle of its springing line that every bed aims at, as in a flat arch: 0.866 of the span for skewbacks of 60 degrees. Omit for beds square to the soffit")]
     public Option<UnitsNet.Length> Aim { get; init; }
 
+    [Description("Distance from midspan along the chord to the target of the beds, positive toward its end")]
+    public Option<UnitsNet.Length> AimAlong { get; init; }
+
+    [Description("Panel radius along the courses when positive, across them when negative. Omit for a flat face")]
+    public Option<UnitsNet.Length> Vault { get; init; }
+
+    [Description("Lots replacing those of whole units with their centers inside the zone, without cutting them")]
+    public Seq<LayoutShare> Lots { get; init; }
+
     [Description("Name its units are drawn and chosen by, so that they stay as they are when other zones come or go. Two zones of one name count as one, those of the design included. Omit for its place among them")]
     public Option<LayoutEntry> Name { get; init; }
 
@@ -157,8 +169,10 @@ public sealed record LayoutZone(
         return (mirrored ? Soffit.Mirrored(Complex.Zero, Complex.One) : Fin.Succ(Soffit)).Bind(line => line.Placed(origin, x)).Map(line => this with {
             Soffit = mirrored && !line.IsClosed ? line.Reversed() : line,
             Limits = Limits.Map(limit => new LayoutLimit(origin + limit.Point.Real * x + limit.Point.Imaginary * y, limit.Normal.Real * x + limit.Normal.Imaginary * y)).Strict(),
-            Rings = Rings.Map(ring => ring with { Crown = Sized(ring.Crown), Springing = Sized(ring.Springing), Width = Sized(ring.Width) }).Strict(),
+            Rings = Rings.Map(ring => ring with { Crown = Sized(ring.Crown), Springing = Sized(ring.Springing), Width = Sized(ring.Width), Corbel = Sized(ring.Corbel) }).Strict(),
             Aim = Sized(Aim),
+            AimAlong = AimAlong.Map(length => length * (mirrored && !line.IsClosed ? -scale : scale)),
+            Vault = Sized(Vault),
             Inside = Inside.Map<LayoutFilling>(filling => filling switch {
                 LayoutFilling.Opening { Jamb: var jamb } => new LayoutFilling.Opening(jamb * scale),
                 LayoutFilling.Panel panel => panel,
@@ -172,9 +186,10 @@ public sealed record LayoutZone(
     [Description("One number for all of it, to tell whether a wall needs forming again")]
     public UInt128 Digest {
         get {
-            return ContentKeys.Of(nameof(LayoutZone), hash => Sized(hash, Aim).Optional(Name, Named)
+            return ContentKeys.Of(nameof(LayoutZone), hash => Sized(Sized(Sized(hash, Aim), AimAlong), Vault).Optional(Name, Named)
+                .Rows(Lots, static (rows, share) => Named(rows, share.Lot).Number(share.Share).Optional(share.Kind, Named))
                 .Rows(Soffit.Vertices, static (rows, corner) => rows.Number(corner.Position.Real).Number(corner.Position.Imaginary).Number(corner.Bulge))
-                .Rows(Rings, static (rows, ring) => Sized(Sized(Sized(rows, ring.Crown), ring.Springing), ring.Width).Integer(ring.Courses.IfNone(0)).Integer(ring.Voussoirs.IfNone(0))
+                .Rows(Rings, static (rows, ring) => Sized(Sized(Sized(Sized(rows, ring.Crown), ring.Springing), ring.Width), ring.Corbel).Integer(ring.Courses.IfNone(0)).Integer(ring.Voussoirs.IfNone(0))
                     .Integer(ring.Headers.IfNone(0)).Integer(ring.Joint.IfNone(0)).Optional(ring.Kind, Named).Optional(ring.Key, Named).Optional(ring.Springers, Named).Optional(ring.Alternate, Named)
                     .Flag(ring.Mortar).Number(ring.Level).Integer(ring.Gores.IfNone(0)).Optional(ring.Band, Named))
                 .Rows(Limits, static (rows, limit) => rows.Number(limit.Point.Real).Number(limit.Point.Imaginary).Number(limit.Normal.Real).Number(limit.Normal.Imaginary))
@@ -203,6 +218,9 @@ public sealed record LayoutZone(
         material_curve_corner[] curve = [.. soffit.Vertices.Map(vertex => vertex with { Position = (vertex.Position - middle) / across })
             .Map(static vertex => new material_curve_corner { place = new((float)vertex.Position.Real, (float)vertex.Position.Imaginary), bulge = (float)vertex.Bulge })];
         material_ring[] rings = [.. Rings.Map(static ring => ring.Parameters)];
+        material_lot[] lots = [.. Lots.Map(static share => new material_lot {
+            name = share.Lot.Number, kind = share.Kind.Map(static entry => entry.Number).IfNone(0u), share = (float)share.Share,
+        })];
         material_zone_limit[] limits = [.. Limits.Map(limit => new material_zone_limit {
             point = new((float)(limit.Point.Real - middle.Real), (float)(limit.Point.Imaginary - middle.Imaginary)),
             normal = new((float)(limit.Normal.Real / limit.Normal.Magnitude), (float)(limit.Normal.Imaginary / limit.Normal.Magnitude)),
@@ -210,9 +228,12 @@ public sealed record LayoutZone(
         return new() {
             curve = new() { first = pins.Of<material_curve_corner>(curve), count = (uint)curve.Length },
             rings = new() { first = pins.Of<material_ring>(rings), count = (uint)rings.Length },
+            lots = new() { first = pins.Of<material_lot>(lots), count = (uint)lots.Length },
             limits = new() { first = pins.Of<material_zone_limit>(limits), count = (uint)limits.Length },
             place = new((float)middle.Real, (float)middle.Imaginary), span = (float)Complex.Abs(across), turn = (float)across.Phase,
             jamb = (float)jamb, closed = soffit.IsClosed ? 1u : 0u, panel = turn.IsSome ? 1u : 0u,
+            vault = Vault.Map(static radius => (float)radius.Meters).IfNone(0f),
+            aim_along = AimAlong.Map(length => (float)(length.Meters / Complex.Abs(across))).IfNone(0f),
             aim = Aim.Map(depth => (float)(depth.Meters / Complex.Abs(across))).IfNone(0f),
             name = Name.Map(static name => name.Number).IfNone(0u),
             step = Copies.Map(static copies => new Vector2((float)copies.Along.Meters, (float)copies.Up.Meters)).IfNone(Vector2.Zero),
@@ -234,7 +255,11 @@ public sealed record LayoutLine(MaterialAxis Axis, float Place, MaterialLanding 
     [Description("Entry of the movement joint in the bond, counted from one. Omit to carry the bond across the line where the wall continues")]
     public Option<int> Joint { get; init; }
 
+    [Description("Smallest unit this line parts at a fold. Omit to part every tile")]
+    public Option<UnitsNet.Length> Least { get; init; }
+
     internal material_wall_line Parameters => new() {
+        least = Least.Map(static length => (float)length.Meters).IfNone(0f),
         axis = Axis, place = Place, landing = Landing, cut = Cut, shared = (uint)CutPieces.IfNone(0), returns = Returns ? 1u : 0u, joint = (uint)Joint.IfNone(0),
     };
 }
@@ -642,13 +667,15 @@ internal static unsafe class LayoutReading {
 
         MaterialPieces Read() {
             Seq<material_unit_tally> laid = toSeq(tallies).Take(found.Tallies).Strict();
-            FrozenDictionary<uint, LayoutEntry> kinds = Entries(laid.Map(static tally => (tally.kind, (nint)tally.kind_name)));
-            FrozenDictionary<uint, LayoutEntry> lots = Entries(laid.Map(static tally => (tally.lot, (nint)tally.lot_name)));
+            Seq<LayoutZone> areas = request.Instance.Walls.Bind(static wall => wall.Zones).Strict();
+            Seq<LayoutEntry> ringKinds = areas.Bind(static area => area.Rings).Bind(static ring => Seq(ring.Kind, ring.Key, ring.Springers, ring.Alternate, ring.Band).Somes()).Strict();
+            FrozenDictionary<uint, LayoutEntry> kinds = Entries(laid.Map(static tally => (tally.kind, (nint)tally.kind_name)), ringKinds);
+            FrozenDictionary<uint, LayoutEntry> lots = Entries(laid.Map(static tally => (tally.lot, (nint)tally.lot_name)), areas.Bind(static area => area.Lots).Map(static share => share.Lot));
             Seq<material_set_joint> met = toSeq(joints).Take(found.Joints).Strict();
             FrozenDictionary<uint, LayoutEntry> named = Entries(met.Map(static joint => (joint.joint, (nint)joint.joint_name)));
             Seq<material_unit_zone> stood = toSeq(zones).Take(found.Zones).Strict();
             FrozenDictionary<uint, LayoutEntry> titles = Entries(stood.Map(static zone => (zone.named, (nint)zone.name)));
-            FrozenDictionary<uint, LayoutEntry> given = request.Instance.Walls.Bind(static wall => wall.Zones).Choose(static zone => zone.Name)
+            FrozenDictionary<uint, LayoutEntry> given = areas.Choose(static zone => zone.Name)
                 .DistinctBy(static name => name.Number).ToFrozenDictionary(static name => name.Number);
             Seq<LaidZone> held = stood.Map(zone => new LaidZone(zone.zone, (int)zone.place - 1, (int)zone.copy, Entry(given, zone.named) | Entry(titles, zone.named))).Strict();
             FrozenDictionary<uint, LaidZone> numbered = held.DistinctBy(static zone => zone.Number).ToFrozenDictionary(static zone => zone.Number);
@@ -679,9 +706,10 @@ internal static unsafe class LayoutReading {
 
     // --- [ROWS]
 
-    private static FrozenDictionary<uint, LayoutEntry> Entries(Seq<(uint Number, nint Name)> rows)
-        => rows.Filter(static row => row.Number > 0u).DistinctBy(static row => row.Number)
-            .ToFrozenDictionary(static row => row.Number, static row => new LayoutEntry(row.Number, row.Name is 0 ? None : Some(MaterialLibrary.Text((sbyte*)row.Name))));
+    private static FrozenDictionary<uint, LayoutEntry> Entries(Seq<(uint Number, nint Name)> rows, Seq<LayoutEntry> supplied = default)
+        => (supplied.Filter(static entry => entry.Name.IsSome) + rows.Filter(static row => row.Number > 0u)
+            .Map(static row => new LayoutEntry(row.Number, row.Name is 0 ? None : Some(MaterialLibrary.Text((sbyte*)row.Name)))))
+            .DistinctBy(static entry => entry.Number).ToFrozenDictionary(static entry => entry.Number);
 
     private static Option<LayoutEntry> Entry(FrozenDictionary<uint, LayoutEntry> entries, uint number) => Optional(entries.GetValueOrDefault(number));
 

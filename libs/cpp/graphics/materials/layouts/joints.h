@@ -82,6 +82,7 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(joints) material_pointing {
         "Strength of the mortar over that of the units, read once for a whole unit, in the joints it points. A crack goes round a unit the weaker its mortar is, and cuts straight through from 1, as "
         "where it follows nothing") USUAL(0.1F, 1.0F);
     uint32_t named WORD("Joint it points, as the beds or those of an arch, every joint where none is stated");
+    uint32_t lot WORD("Lot on either side of the joint, as the bricks of one rebuilt bay. All where none is stated");
     uint32_t ribbon PARAMETER(parameter_unit_one, 0, 1, "1 where its mortar lies on the line alone, over a joint that is filled already, as the white ribbon of tuck pointing");
     uint32_t seed SEED("Draw of the hand that pointed it");
 #ifdef __METAL_VERSION__
@@ -285,7 +286,8 @@ inline auto material_pointing::batched(const Surface_state& held) const -> float
     };
     const bool jointed = metal::isfinite(held.bed.value) && !runs_through(held);
     const bool points = named == 0U || named == held.unit.joint;
-    return !jointed ? held : ribbon != 0U ? points ? ribboned() : held : bonded(held, !points ? held : filled || beside ? worked() : held.with<&Surface_state::gap_depth>(0.0F));
+    const bool touches = lot == 0U || lot == held.unit.own.lot || lot == held.unit.neighbor.lot;
+    return !jointed || !touches ? held : ribbon != 0U ? points ? ribboned() : held : bonded(held, !points ? held : filled || beside ? worked() : held.with<&Surface_state::gap_depth>(0.0F));
 }
 
 #endif

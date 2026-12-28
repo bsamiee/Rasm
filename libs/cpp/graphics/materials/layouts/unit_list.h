@@ -104,6 +104,7 @@ typedef struct SUBJECT(pattern) material_wall_line {
     material_row_cut cut MEANING("Where the stretch to the next line shares its loss");
     uint32_t shared PARAMETER(parameter_unit_one, 0, 64, "Fewest pieces to share the loss in alternate courses, 0 for as few as the narrowest piece allows");
     uint32_t returns PARAMETER(parameter_unit_one, 0, 1, "1 to return the bond at this end of a course");
+    float least PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Shortest unit split by this line. Smaller tiles stay whole over a fold");
     uint32_t joint ENTRY("bond.joints", "Movement joint ending every course here, 0 to carry the bond across where the wall continues");
 } material_wall_line;
 
@@ -188,7 +189,7 @@ static_assert(
     sizeof(material_unit_search) == 44U && sizeof(material_unit_totals) == 12U && sizeof(material_unit_measure) == 64U && sizeof(material_unit_site) == 24U && sizeof(material_unit_seat) == 68U);
 static_assert(sizeof(material_set_corner) == 16U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 40U);
 static_assert(sizeof(material_set_unit) == 128U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 52U);
-static_assert(sizeof(material_wall_line) == 28U && sizeof(material_wall_end) == 16U && sizeof(material_unit_object) == 136U && alignof(material_unit_object) == 8U);
+static_assert(sizeof(material_wall_line) == 32U && sizeof(material_wall_end) == 16U && sizeof(material_unit_object) == 136U && alignof(material_unit_object) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

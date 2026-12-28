@@ -36,7 +36,8 @@ public sealed record LayoutShare(LayoutEntry Lot, double Share, Option<LayoutEnt
 
     private static unsafe Seq<material_lot> Mix(material_units units) {
         Seq<material_unit_kind> kinds = toSeq(new ReadOnlySpan<material_unit_kind>(units.bond.kinds.first, (int)units.bond.kinds.count).ToArray()).Filter(static kind => kind.lots.count > 0u).Strict();
-        return Lots(units.lots).Filter(lot => kinds.ForAll(kind => kind.name != lot.kind)) + kinds.Bind(static kind => {
+        Seq<material_zone> zones = toSeq(new ReadOnlySpan<material_zone>(units.zones.first, (int)units.zones.count).ToArray());
+        return zones.Bind(static zone => Lots(zone.lots)) + Lots(units.lots).Filter(lot => kinds.ForAll(kind => kind.name != lot.kind)) + kinds.Bind(static kind => {
             Seq<material_lot> own = Lots(kind.lots);
             uint served = own.Exists(lot => lot.kind == kind.name) ? kind.name : 0u;
             return own.Filter(lot => lot.kind == served).Map(lot => lot with { kind = kind.name });

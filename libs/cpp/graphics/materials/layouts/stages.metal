@@ -239,7 +239,7 @@ static inline auto bond_listed(const material_units& laid,
     const bool mirrored = wedge(grid.tile.laid[0], grid.tile.laid[1]) < 0.0F;
     const float3 start(first + part.place, 0.0F);
     const float3 from = turned ? float3(0.0F) : start;
-    const auto placed = [&](const float2 place) { return turned ? start.xy + grid.tile.laid * place : place; };
+    const auto placed = [&](const float2 place) { return turned ? start.xy + grid.tile.laid * Laid_panel::plan(place, part.vault) : place; };
     const auto seen = [&](const float3 held) { return float2(held[frame.lanes.x], held[frame.lanes.y]); };
     const auto cornered = [&](const float2 squares) {
         float3 place = float3(search.low) - start;
@@ -258,7 +258,7 @@ static inline auto bond_listed(const material_units& laid,
             const bool level = face.x >= face.y;
             const bool homes = turned && metal::any(grid.tile.period > 0.0F);
             const Unit_place home = homes ? with<&Unit_place::address>(unit, set.at(float3(grid.tile.homed(0.5F * (whole.xy + whole.zw)), 0.0F)).address) : unit;
-            const Unit_draw drawn = laid.drawn(home, wall, object, rows.instance, grid.period);
+            const Unit_draw drawn = laid.drawn(home, wall, object, rows.instance, grid.period, placed(0.5F * (whole.xy + whole.zw)));
             const float2 along = level ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
             const float4 splay = level ? unit.splay : unit.splay.zwyx;
             rows.write(
@@ -305,7 +305,7 @@ static inline auto bond_listed(const material_units& laid,
     };
     const auto aslant = [&](const float side) {
         const float2 reach = 0.5F * (metal::abs(grid.tile.stated[0]) * frame.cell.x + metal::abs(grid.tile.stated[1]) * frame.cell.y);
-        return float3(grid.tile.stated * (middle - start.xy) + side * reach, 0.0F);
+        return part.unrolled({float3(grid.tile.stated * (middle - start.xy) + side * reach, 0.0F), float3(0.0F), float3(0.0F)}).point;
     };
     const float2 square = float2(frame.square);
     set.swept(turned ? aslant(-1.0F) : cornered(square), turned ? aslant(1.0F) : cornered(square + 1.0F), frame.lanes, 0U, visited);
@@ -379,8 +379,8 @@ static inline auto outlines_listed(const material_units& laid,
                 };
                 rows.outlined(search,
                     {frame_of.joint, start, grid.tile.laid[0], grid.tile.laid[1], grid.tile.period, 2.0F * frame_of.half_extent, frame_of.axis, own, 0U, 0.0F},
-                    laid.drawn(place, wall, object, rows.instance, grid.period),
-                    with<&Unit_place::projection>(place, kind.projection),
+                    laid.drawn(place, wall, object, rows.instance, grid.period, middle_of),
+                    with<&Unit_place::projection>(place, row_at(laid.bond.kinds, place.kind).projection),
                     on_wall,
                     0U,
                     own,
@@ -400,7 +400,8 @@ static inline auto outlines_listed(const material_units& laid,
                     const float2 half_extent = metal::max(wedge.half_extent - 0.5F * layout.parted(wedge.axis, laid.joint), finest_relief);
                     const bool near = metal::all(metal::abs(wedge.middle - framed.middle) <= unit.half_box + wedge.half_box);
                     const auto trimmed = [&](const uint next) { return next < wedge.count ? finished(next) : edge(next - wedge.count); };
-                    near ? listed(layout.sett(unit, level, int(index), ring.count), {wedge.middle, half_extent, wedge.axis, laid.joint, kind.name}, wedge.count, wedge.count + count, trimmed) : void();
+                    const Unit_place sett = layout.sett(unit, level, int(index), ring.count);
+                    near ? listed(sett, {wedge.middle, half_extent, wedge.axis, laid.joint, row_at(laid.bond.kinds, sett.kind).name}, wedge.count, wedge.count + count, trimmed) : void();
                 });
             });
         };
@@ -443,7 +444,8 @@ static inline auto zones_listed(const material_units& laid,
     };
     const auto cut = [&](const material_zone& zone) __attribute__((always_inline)) { return zone.cut({float3(middle, 0.0F), float3(0.0F), float3(0.0F)}, grid.course); };
     each(Steps<field_rows_limit>(count), [&](const uint index) {
-        const bool stands = placed(index, middle).first.sides() > 0U;
+        const auto area = placed(index, middle).first;
+        const bool stands = area.lots.count == 0U && area.sides() > 0U;
         const auto ringed = [&](const Placed_zone& nearest, const uint ring) {
             const material_zone zone = nearest.zone();
             const Zone_cut own = cut(zone);
@@ -458,7 +460,7 @@ static inline auto zones_listed(const material_units& laid,
                 const bool solid = row.mortar == 0U && row_at(laid.bond.kinds, place.kind).vacancy == material_vacancy_none;
                 solid&& frame.holds(wedge.middle) ? rows.outlined(search,
                                                         {joint, laid.start(wall), float2(1.0F, 0.0F), float2(0.0F, 1.0F), grid.tile.period, 2.0F * half_extent, wedge.axis, wedge.count, 0U, 0.0F},
-                                                        laid.drawn(place, wall, object, rows.instance, grid.period),
+                                                        laid.drawn(place, wall, object, rows.instance, grid.period, wedge.middle),
                                                         place,
                                                         {wedge.middle, half_extent, wedge.axis, joint, own.rings.kind(ring, voussoir, voussoirs)},
                                                         row.joint,
@@ -613,7 +615,7 @@ MATERIAL_LOSS(material_lost_units);
     laid.coursed() ? listed(0U) : outlines_listed(laid, wall, drawer, period, search, frame, rows);
     each(Steps<field_rows_limit>(laid.coursed() && front ? laid.zones.count + wall.zones.count : 0U), [&](const uint index) {
         const material_zone zone = index < laid.zones.count ? laid.zones.first[index] : wall.zones.first[index - laid.zones.count];
-        zone.panel != 0U && zone.sides() > 0U ? listed(index + 1U) : void();
+        zone.lots.count == 0U && zone.panel != 0U && zone.sides() > 0U ? listed(index + 1U) : void();
     });
     zones_listed(laid, wall, drawer, period, search, frame, rows);
 }

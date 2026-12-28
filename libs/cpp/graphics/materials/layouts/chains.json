@@ -1,5 +1,157 @@
 {
     "chains": {
+        "antioch_flowers": {
+            "width": 0.918,
+            "source": "Met 40.185, https://www.metmuseum.org/art/collection/search/470267. The field, petals, center and stem take their colors from pixels (1900,1200), (1870,1138), (1828,1164), (1831,1248) of DP-37760-001. The photograph has no color target",
+            "stages": [
+                { "stage": "material_units", "base": "fan_tesserae" },
+                { "stage": "material_solid", "matrix": { "color": [0.69387, 0.57758, 0.45641], "ior": 1.53, "roughness": 0.46 }, "thickness": 0.012 },
+                { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "kind", "named": "petal" } }, "with": [{ "stage": "material_solid", "matrix": { "color": [0.15293, 0.07036, 0.04971], "ior": 1.53, "roughness": 0.46 }, "thickness": 0.012 }] },
+                { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "kind", "named": "ochre" } }, "with": [{ "stage": "material_solid", "matrix": { "color": [0.55834, 0.39676, 0.22323], "ior": 1.53, "roughness": 0.46 }, "thickness": 0.012 }] },
+                { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "kind", "named": "stem" } }, "with": [{ "stage": "material_solid", "matrix": { "color": [0.16203, 0.12744, 0.09306], "ior": 1.53, "roughness": 0.46 }, "thickness": 0.012 }] },
+                { "stage": "material_pointing", "base": "flush" }
+            ]
+        },
+        "groin_vault": {
+            "width": 3,
+            "source": "Two designed barrel vaults of radius 1.5 m. The four quarters share a plan joint on each groin",
+            "stages": [
+                {
+                    "stage": "material_fired_clay",
+                    "base": "handmade",
+                    "units": {
+                        "base": "brick",
+                        "bond": "running",
+                        "zones": [
+                            { "place": [1.5, -1.5], "turn": 0, "span": 1.5, "vault": 1.5, "curve": [{}, { "place": [-1, 1] }, { "place": [1, 1] }], "closed": 1, "panel": 1 },
+                            { "place": [1.5, -1.5], "turn": 1.57079633, "span": 1.5, "vault": 1.5, "curve": [{}, { "place": [-1, 1] }, { "place": [1, 1] }], "closed": 1, "panel": 1 },
+                            { "place": [1.5, -1.5], "turn": 3.14159265, "span": 1.5, "vault": 1.5, "curve": [{}, { "place": [-1, 1] }, { "place": [1, 1] }], "closed": 1, "panel": 1 },
+                            { "place": [1.5, -1.5], "turn": -1.57079633, "span": 1.5, "vault": 1.5, "curve": [{}, { "place": [-1, 1] }, { "place": [1, 1] }], "closed": 1, "panel": 1 }
+                        ]
+                    }
+                },
+                { "stage": "material_pointing", "base": "lime" }
+            ]
+        },
+        "toothed_bay": {
+            "width": 3,
+            "source": "A designed garden wall with one bay rebuilt with a lot fired 48 K cooler. Lime touches both sides of each new joint",
+            "stages": [
+                {
+                    "stage": "material_fired_clay",
+                    "base": "handmade",
+                    "kiln": { "base": "clamp", "lots": { "[4]": { "name": "mended", "temperature": -48.0, "spread": 9, "stray": 0.035, "bow": 0.1 } } },
+                    "units": { "base": "brick", "bond": "running", "zones": [{ "place": [1.5, -1.5], "span": 1.25, "closed": 1, "curve": [{ "place": [-0.5, -0.8] }, { "place": [-0.5, 0.8] }, { "place": [0.5, 0.8] }, { "place": [0.5, -0.8] }], "lots": [{ "name": "mended", "share": 1 }] }] }
+                },
+                { "stage": "material_pointing", "base": "weathered" },
+                { "stage": "material_pointing", "base": "flush", "lot": "mended" }
+            ]
+        },
+        "turning_street": {
+            "width": 4.2,
+            "source": "Designed bend of radius 7.8 m, two halves 1.8 m across with sixty courses in each, gutters and a later manhole",
+            "stages": [
+                {
+                    "stage": "material_units",
+                    "bond": { "base": "stack", "kinds": ["stretcher", { "name": "sett" }, { "name": "gutter" }, { "name": "curb" }] },
+                    "zones": [
+                        {
+                            "span": 6,
+                            "place": [2.1, -2.7],
+                            "turn": 0,
+                            "curve": [{ "place": [-0.5, 0], "bulge": -0.2 }, { "place": [0.5, 0] }],
+                            "rings": [
+                                { "kind": "sett", "crown": 1.8, "headers": 18, "voussoirs": 60 },
+                                { "kind": "gutter", "crown": 0.2, "unit": 0.3 }
+                            ]
+                        },
+                        {
+                            "span": 6,
+                            "place": [2.1, -2.7],
+                            "turn": 3.14159265,
+                            "curve": [{ "place": [-0.5, 0], "bulge": 0.2 }, { "place": [0.5, 0] }],
+                            "rings": [
+                                { "kind": "sett", "crown": 1.8, "headers": 18, "voussoirs": 60 },
+                                { "kind": "gutter", "crown": 0.2, "unit": 0.3 }
+                            ]
+                        },
+                        {
+                            "span": 0.57,
+                            "closed": 1,
+                            "place": [2.4, -1.65],
+                            "curve": [
+                                { "place": [0.5, 0], "bulge": -1 },
+                                { "place": [-0.5, 0], "bulge": -1 }
+                            ],
+                            "rings": [{ "kind": "curb", "crown": 0.12, "voussoirs": 18 }],
+                            "jamb": 1
+                        }
+                    ],
+                    "size": [0.194, 0.094],
+                    "joint": [0.006, 0.006],
+                    "depth": 0.012,
+                    "breadth": 0.09,
+                    "edge": "eased"
+                },
+                { "stage": "material_rock", "base": "sandstone" },
+                { "stage": "material_pointing", "base": "lime" }
+            ]
+        },
+        "spiral_stair": {
+            "width": 3,
+            "source": "Sixteen treads in a designed turn rising 2.8 m around a 400 mm well",
+            "stages": [
+                {
+                    "stage": "material_units",
+                    "bond": { "base": "stack", "kinds": ["stretcher", { "name": "tread" }] },
+                    "zones": [
+                        {
+                            "span": 0.4,
+                            "closed": 1,
+                            "place": [1.5, -1.5],
+                            "curve": [
+                                { "place": [0.5, 0], "bulge": -1 },
+                                { "place": [-0.5, 0], "bulge": -1 }
+                            ],
+                            "rings": [{ "kind": "tread", "voussoirs": 16, "crown": 1.2, "corbel": 0.175 }],
+                            "jamb": 1
+                        }
+                    ],
+                    "size": [0.194, 0.094],
+                    "joint": [0.006, 0.006],
+                    "depth": 0.012,
+                    "breadth": 0.09,
+                    "edge": "eased"
+                },
+                { "stage": "material_rock", "base": "limestone_oolitic" }
+            ]
+        },
+        "mixed_length_oak": {
+            "width": 4.32,
+            "source": "A designed floor of three board lengths",
+            "stages": [
+                { "stage": "material_units", "base": "staggered_floor" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak", "drying": 0.04 }
+            ]
+        },
+        "through_stone_wall": {
+            "width": 3,
+            "source": "Designed dry stone courses, without pointing",
+            "stages": [
+                { "stage": "material_units", "base": "dry_through_stones" },
+                { "stage": "material_rock", "base": "sandstone" }
+            ]
+        },
+        "diminishing_ashlar": {
+            "width": 2.1,
+            "source": "A designed wall decreasing in gauge from the ground up",
+            "stages": [
+                { "stage": "material_units", "base": "thinning_courses", "origin": [0, -2.1] },
+                { "stage": "material_rock", "base": "limestone_oolitic" },
+                { "stage": "material_pointing", "base": "lime" }
+            ]
+        },
         "mitred_arcade": {
             "width": 3.0,
             "source": "Two rings end on the middle of a 240 mm pier. The span, mortar lip and springing heights are design choices, references/brickwork.md 07",

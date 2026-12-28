@@ -23,6 +23,15 @@ constexpr constant float3 wall_axes(1.0F, -1.0F, 1.0F);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef struct SUBJECT(pattern) material_lot {
+    uint32_t name WORD("Name a kiln, a dye or a quarry finds the lot by");
+    uint32_t kind WORD("Name of the kind of unit it serves, as header, and every kind no row of its list names where none is stated");
+    float share SHARE("Units that come from it");
+    float gathered PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far it follows the packs, 0 where it was blended into every pack alike and 1 where it was sold pack by pack");
+} material_lot;
+
+ROWS(material_lot);
+
 typedef struct SUBJECT(pattern) material_curve_corner {
     packed_float2 place PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Place of the corner in clear spans from the middle of the springing line, y up");
     float bulge PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Bulge of the side that leaves it: tangent of a quarter of its arc, 0 straight, above 0 to the right of the way the curve runs");
@@ -48,6 +57,7 @@ typedef struct SUBJECT(pattern) material_ring {
     uint32_t alternate WORD("Name of the kind every second voussoir is, counted from its left foot, that of the others where none is stated");
     uint32_t joint ENTRY("bond.joints", "Joint between its voussoirs, that of the wall where none is stated");
     uint32_t mortar PARAMETER(parameter_unit_one, 0, 1, "1 for the mortar of the wall over the back of a rough ring");
+    float corbel PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "How far each voussoir stands past the previous one, as the rise of a tread");
     float level PARAMETER(parameter_unit_one, 0.0F, 0.4F, "Share of the soffit from each springing with level beds");
     uint32_t gores PARAMETER(parameter_unit_one, 0, 32, "Sectors of the dome this course keeps, 0 for a plain ring");
     uint32_t band WORD("Kind of the first unit in each gore");
@@ -64,7 +74,8 @@ ROWS(material_zone_limit);
 
 typedef struct SUBJECT(pattern) material_zone {
     uint32_t name WORD("Name its units are drawn and chosen by, whatever joins the list before it. Its place in the list where none is stated. Two of one name count as one") OWN_NAME;
-    uint32_t reserved;
+    float vault PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Radius to unroll under the panel, along its courses above zero and across below zero. Zero leaves the face flat");
+    material_lot_rows lots MEANING("Replacement lots for units whose middles lie inside this zone, without a cut");
     material_curve_corner_rows curve MEANING("Corners the soffit runs through in turn, from the left springing to the right, clockwise where it closes");
     material_ring_rows rings MEANING("Rings on the curve, from the soffit out. The units around are cut to the back of the last");
     material_zone_limit_rows limits MEANING("Lines that end the zone, as over the pier between two arches");
@@ -82,6 +93,7 @@ typedef struct SUBJECT(pattern) material_zone {
         parameter_unit_one, 0.0F, 1.0F, "Radius of the arcs at its feet over the span, where no curve is stated. Arcs struck from plumb below the far feet run on from them to the crown. 0 for none")
         USUAL(0.15F, 0.6F);
     float far_center PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Distance of those far centers below the springing line over the span, more for a flatter arch") USUAL(0.3F, 1.6F);
+    float aim_along PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Distance of the target along the chord from midspan toward its end, in clear spans");
     float aim PARAMETER(
         parameter_unit_one, 0.0F, 100.0F, "Depth below its springing line all its beds aim at, over the span, as in a flat arch: 0.866 for skewbacks of 60 degrees. 0 for beds square to the soffit")
         USUAL(0.0F, 3.0F);
@@ -117,7 +129,7 @@ typedef struct SUBJECT(pattern) material_zone {
 
     auto copies() const -> uint2 { return metal::max(uint2(columns, rows), 1U); }
 
-    MEANING("One of its copies, counted along the wall and up it") auto copy(const uint2 number) const -> material_zone {
+    MEANING("One of its copies, counted along the wall and up it") [[gnu::always_inline]] auto copy(const uint2 number) const -> material_zone {
         return with<&material_zone::place>(*this, metal::packed_float2(float2(place) + float2(step) * float2(number)));
     }
 
@@ -143,7 +155,7 @@ struct Placed_zone {
     material_zone first MEANING("The first of its copies");
     uint2 number MEANING("The copy it is, along the wall and up it");
 
-    auto zone() const -> material_zone { return first.copy(number); }
+    [[gnu::always_inline]] auto zone() const -> material_zone { return first.copy(number); }
 
     auto key() const -> uint { return number.x + first.copies().x * number.y; }
 
@@ -388,7 +400,7 @@ inline auto material_zone::station(const float along) const -> Curve_station {
 }
 
 inline auto material_zone::bedded(const Curve_station at) const -> Curve_station {
-    const float2 ray = at.place - float2(place) + rotation(turn) * float2(0.0F, aim * span);
+    const float2 ray = at.place - float2(place) + rotation(turn) * float2(-aim_along, aim) * span;
     return {at.place, aim > 0.0F ? ray / metal::dot(ray, at.outward) : at.outward};
 }
 
@@ -420,8 +432,9 @@ inline auto material_zone::homed(const float2 near, const float2 period, const f
         const Dual<2> above = plane_axis(local, float2(0.0F, 1.0F));
         const Dual<2> across = plane_axis(local, float2(1.0F, 0.0F));
         const float depth = aim * span;
+        const float target = aim_along * span;
         const auto aimed = [&] {
-            const Dual<2> foot = across * depth / max(above + depth, 0.5F * depth);
+            const Dual<2> foot = target + (across - target) * depth / max(above + depth, 0.5F * depth);
             const float2 way = rotation(turn) * float2(1.0F, 0.0F);
             const Dual_vector<3, 2> springing{{{foot * way.x + place[0], foot * way.y + place[1], Dual<2>()}}};
             return with<&Curve_place::along>(placed(wall), placed(Surface_location::of(springing, wall.outward)).along);
@@ -429,8 +442,11 @@ inline auto material_zone::homed(const float2 near, const float2 period, const f
         const Curve_place at = aim > 0.0F ? aimed() : placed(wall);
         const Zone_rings laid{*this, pitch, at.length};
         const Dual<2> under = closed != 0U || above.value >= 0.0F ? at.outward : abs(across) - 0.5F * span;
-        const float2 lean = safe_normalize(float2(depth, 0.5F * span));
-        const Dual<2> past = closed != 0U ? Dual<2>(-INFINITY) : aim > 0.0F ? abs(across) * lean.x - (above + depth) * lean.y : max(-at.along, at.along - at.length);
+        const auto beyond = [&](const float side) {
+            const float2 lean = safe_normalize(float2(depth, 0.5F * span - side * target));
+            return side * (across - target) * lean.x - (above + depth) * lean.y;
+        };
+        const Dual<2> past = closed != 0U ? Dual<2>(-INFINITY) : aim > 0.0F ? max(beyond(-1.0F), beyond(1.0F)) : max(-at.along, at.along - at.length);
         const Dual<2> band = max(max(at.outward - laid.built(rings.count, at.along), -at.outward), past);
         const Dual<2> stop = limit(wall);
         const Dual<2> aperture = jamb <= 0.0F || sides() == 0U ? Dual<2>(INFINITY) : closed != 0U ? under : max(under, -above - jamb);
