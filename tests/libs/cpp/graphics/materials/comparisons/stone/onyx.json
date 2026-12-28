@@ -46,24 +46,8 @@
             {
                 "stage": "material_rock",
                 "base": "onyx_amber",
-                "layering": {
-                    "folds": { "swell": { "amplitude": 0.228, "wavelength": 1.06, "hinge": 0.84, "persistence": 0.69, "roughness": 0.45, "octaves": 4, "calm": 0.11, "vergence": 0.41 }, "dome": { "amplitude": 0.041 } },
-                    "beds": { "thickness": 0.015, "variation": 0.72, "extent": 11, "doublings": 4, "gradation": 0.89, "pinching": 0.79 },
-                    "laminae": { "thickness": 0.0027, "gradation": 0.66 },
-                    "attitude": { "strike": -1.02, "lean": 0.21 }
-                },
-                "minerals": {
-                    "clear": { "body": { "color": [0.594, 0.228, 0.083] } },
-                    "amber": { "body": { "color": [0.371, 0.129, 0.035] }, "beds": { "contrast": 0.42 }, "laminae": { "contrast": 0.68 } },
-                    "iron": { "body": { "color": [0.266, 0.062, 0.022] }, "beds": { "contrast": 0.37 }, "laminae": { "contrast": 0.48 } },
-                    "milk": { "body": { "color": [0.705, 0.565, 0.46] }, "beds": { "contrast": 0.52 }, "laminae": { "contrast": 0.78 } }
-                },
-                "veils": { "size": 0.014, "stretch": 2.5, "contrast": 0.56, "hurst": 0.39 },
-                "growth": { "relief": 0.007 },
-                "strata": { "fringe": { "content": [0.395, 0.092, 0.18], "share": 2.5 }, "milky": { "content": [0.12, 0.019, 0.654], "share": 2.4, "thickness": 0.012 }, "banded": { "content": [0.324, 0.121, 0.18], "share": 4.4, "lamination": 0.97 }, "botryoidal": { "content": [0.24, 0.076, 0.27] } },
-                "mottle": { "size": 0.14, "stretch": 3.4, "contrast": 0.33, "hurst": 0.56 },
-                "veins": { "healed": { "width": 0.0025, "spacing": 0.4, "fractures": { "filling": { "opacity": 0.66 }, "motion": { "offset": 0.006 } } } },
-                "partings": { "break in growth": { "seam": { "occupancy": 0.019 } }, "white": { "seam": { "thickness": 0.0027, "occupancy": 0.16, "gradation": 0.0053 } } }
+                "layering": { "folds": { "swell": { "amplitude": 0.228, "wavelength": 1.06 } }, "attitude": { "strike": -1.02, "lean": 0.21 } },
+                "veins": { "healed": { "width": 0.0025, "spacing": 0.4, "fractures": { "filling": { "opacity": 0.66 }, "motion": { "offset": 0.006 } } } }
             },
             { "stage": "material_abrasion", "base": "polished" }
         ]
@@ -74,28 +58,7 @@
         "reference": "Polished Red Onyx Stone, Amber_13161_Poliigon",
         "width": 2.5,
         "formed": [
-            {
-                "stage": "material_rock",
-                "base": "onyx_amber",
-                "minerals": {
-                    "clear": { "body": { "color": [0.594, 0.228, 0.083] } },
-                    "amber": { "body": { "color": [0.371, 0.129, 0.035] }, "beds": { "contrast": 0.42 }, "laminae": { "contrast": 0.68 } },
-                    "iron": { "body": { "color": [0.266, 0.062, 0.022] }, "beds": { "contrast": 0.37 }, "laminae": { "contrast": 0.48 } },
-                    "milk": { "body": { "color": [0.705, 0.565, 0.46] }, "beds": { "contrast": 0.52 }, "laminae": { "contrast": 0.78 } }
-                },
-                "mottle": { "size": 0.14, "stretch": 3.4, "contrast": 0.33, "hurst": 0.56 },
-                "layering": {
-                    "folds": { "swell": { "amplitude": 0.287, "wavelength": 0.76, "hinge": 0.84, "persistence": 0.69, "roughness": 0.45, "octaves": 4, "calm": 0.11, "vergence": 0.41 }, "dome": { "amplitude": 0.041 } },
-                    "beds": { "thickness": 0.015, "variation": 0.72, "extent": 11, "doublings": 4, "gradation": 0.89, "pinching": 0.79 },
-                    "laminae": { "thickness": 0.0027, "gradation": 0.66 },
-                    "attitude": { "strike": -0.86, "lean": 0.24 }
-                },
-                "veins": { "healed": { "width": 0, "fractures": { "network": { "aperture": 0 } } } },
-                "veils": { "size": 0.014, "stretch": 2.5, "contrast": 0.56, "hurst": 0.39 },
-                "growth": { "relief": 0.007 },
-                "strata": { "fringe": { "content": [0.395, 0.092, 0.18], "share": 2.5 }, "milky": { "content": [0.12, 0.019, 0.654], "share": 2.4, "thickness": 0.012 }, "banded": { "content": [0.324, 0.121, 0.18], "share": 4.4, "lamination": 0.97 }, "botryoidal": { "content": [0.24, 0.076, 0.27] } },
-                "partings": { "break in growth": { "seam": { "occupancy": 0.019 } }, "white": { "seam": { "thickness": 0.0027, "occupancy": 0.16, "gradation": 0.0053 } } }
-            },
+            { "stage": "material_rock", "base": "onyx_amber", "layering": { "folds": { "swell": { "amplitude": 0.287, "wavelength": 0.76 } }, "attitude": { "strike": -0.86, "lean": 0.24 } }, "veins": { "healed": { "width": 0, "fractures": { "network": { "aperture": 0 } } } } },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     }
