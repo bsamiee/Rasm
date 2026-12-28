@@ -57,8 +57,8 @@ extension Affine_parameters {
 extension Cube_parameters {
     internal init(size: Int, minimum: SIMD3<Float>, maximum: SIMD3<Float>, interpolation: Lut_interpolation_code, keptTone: Float, keptColor: Float, isExtended: Bool) {
         self.init(
-            interpolation: interpolation, size: UInt32(size), domain_minimum: .init(minimum), domain_maximum: .init(maximum), lattice: .init(), volume: .init(), kept_tone: min(max(keptTone, 0), 1),
-            kept_color: min(max(keptColor, 0), 1), extended: isExtended ? 1 : 0, reserved: 0)
+            interpolation: interpolation, size: UInt32(size), domain_minimum: .init(minimum), domain_maximum: .init(maximum), lattice: .init(), volume: .init(), kept_tone: keptTone,
+            kept_color: keptColor, extended: isExtended ? 1 : 0, reserved: 0)
     }
 }
 

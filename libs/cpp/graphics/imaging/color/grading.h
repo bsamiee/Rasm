@@ -60,36 +60,36 @@ typedef struct Affine_parameters {
 } Affine_parameters;
 
 typedef struct Range_parameters {
-    float gain;
-    float offset;
-    float low;
-    float high;
+    float gain PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Factor on each channel") USUAL(0.0F, 2.0F);
+    float offset PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Level added after it") USUAL(-1.0F, 1.0F);
+    float low PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Lowest level the result keeps") USUAL(0.0F, 1.0F);
+    float high PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Highest level the result keeps") USUAL(0.0F, 1.0F);
 } Range_parameters;
 
 typedef struct Cdl_parameters {
     uint32_t forward;
     uint32_t clamps;
-    packed_float3 slope;
-    packed_float3 offset;
-    packed_float3 power;
-    float saturation;
+    packed_float3 slope PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on each channel") USUAL(0.5F, 2.0F);
+    packed_float3 offset PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Level added to each channel after the slope") USUAL(-0.25F, 0.25F);
+    packed_float3 power PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Power on each channel after the offset") USUAL(0.5F, 2.0F);
+    float saturation PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on the distance of a color from its gray") USUAL(0.0F, 2.0F);
     packed_float3 luma;
 } Cdl_parameters;
 
 typedef struct Primary_parameters {
-    packed_float3 offset;
-    float anchor;
-    packed_float3 scale;
-    float black;
-    float white;
-    packed_float3 power;
+    packed_float3 offset PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Level added to each channel") USUAL(-0.25F, 0.25F);
+    float anchor PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Level the scale turns about") USUAL(0.0F, 1.0F);
+    packed_float3 scale PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on the distance of each channel from the anchor") USUAL(0.5F, 2.0F);
+    float black PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Level the power starts at") USUAL(0.0F, 0.1F);
+    float white PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Level the power leaves where it is") USUAL(0.5F, 2.0F);
+    packed_float3 power PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Power on each channel between those two") USUAL(0.5F, 2.0F);
     packed_float3 luminance;
-    float saturation;
-    float vibrance;
-    float clamp_black;
-    float clamp_white;
-    packed_float3 lift MEANING("Light added to black, which fades out toward 1");
-    float preserve_hue MEANING("Share of the hue a power on each channel keeps");
+    float saturation PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on the distance of a color from its gray") USUAL(0.0F, 2.0F);
+    float vibrance PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Further saturation, most where a color is dull") USUAL(-1.0F, 1.0F);
+    float clamp_black PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Lowest level the result keeps") USUAL(0.0F, 1.0F);
+    float clamp_white PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Highest level the result keeps") USUAL(0.0F, 1.0F);
+    packed_float3 lift PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Light added to black, which fades out toward 1") USUAL(-0.5F, 0.5F);
+    float preserve_hue PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hue a power on each channel keeps");
 } Primary_parameters;
 
 typedef struct SUBJECT(color) imaging_tone_zone {
@@ -121,7 +121,7 @@ typedef struct Tone_parameters {
 typedef struct Rgb_curve_parameters {
     metal_table_texture curves;
     Grading_style_parameters style;
-    float preserve_hue;
+    float preserve_hue PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hue the curves of the channels keep");
 } Rgb_curve_parameters;
 
 typedef struct Hue_curve_parameters {
@@ -171,8 +171,8 @@ typedef struct SUBJECT(color) Imaging_color_moves {
 } Imaging_color_moves;
 
 typedef struct Ink_change {
-    packed_float3 ink MEANING("Density of cyan, magenta and yellow added, where 1 passes a tenth of the light and a negative value takes ink away");
-    float black MEANING("Density added to every channel");
+    packed_float3 ink PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Density of cyan, magenta and yellow added, where 1 passes a tenth of the light and a negative value takes ink away") USUAL(-1.0F, 1.0F);
+    float black PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Density added to every channel") USUAL(-1.0F, 1.0F);
 } Ink_change;
 
 typedef struct SUBJECT(color) Selective_color_parameters {
@@ -182,31 +182,31 @@ typedef struct SUBJECT(color) Selective_color_parameters {
     Ink_change neutrals;
     Ink_change blacks;
     packed_float3 luminance MEANING("Share of each channel in luminance");
-    float middle MEANING("Light the neutral family is centered on");
-    float reach MEANING("Stops from the middle to full white or black");
+    float middle PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Light the neutral family is centered on") USUAL(0.1F, 0.3F);
+    float reach PARAMETER(parameter_unit_stop, 0x1p-126F, __FLT_MAX__, "Stops from the middle to full white or black") USUAL(1.0F, 8.0F);
     packed_float3 response MEANING("Share of each channel in a black-and-white picture, from the film's sensitivity behind its filter");
-    float monochrome MEANING("Share of black and white, 0 keeps the color");
+    float monochrome PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of black and white, 0 keeps the color");
     float relative PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a change that scales with the ink a color already holds, 0 adds the same density everywhere");
     uint32_t reserved;
 } Selective_color_parameters;
 
 typedef struct Wheels_parameters {
-    packed_float3 global;
-    packed_float3 shadows;
-    packed_float3 midtones;
-    packed_float3 highlights;
-    float shadows_end;
-    float highlights_start;
-    float highlights_end;
+    packed_float3 global PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on all light, in each channel") USUAL(0.0F, 2.0F);
+    packed_float3 shadows PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on the shadows") USUAL(0.0F, 2.0F);
+    packed_float3 midtones PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on the midtones") USUAL(0.0F, 2.0F);
+    packed_float3 highlights PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on the highlights") USUAL(0.0F, 2.0F);
+    float shadows_end PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Luminance where the shadows have faded into the midtones") USUAL(0.0F, 1.0F);
+    float highlights_start PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Luminance where the highlights begin") USUAL(0.0F, 1.0F);
+    float highlights_end PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Luminance from which on they are whole") USUAL(0.0F, 4.0F);
     packed_float3 luminance;
-    packed_float3 saturation;
+    packed_float3 saturation PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on the saturation of shadows, midtones and highlights") USUAL(0.0F, 2.0F);
 } Wheels_parameters;
 
 typedef struct Ramp_parameters {
     packed_float3 luminance;
-    float offset;
-    float darkest MEANING("Lightness, the cube root of luminance, at the first color");
-    float lightest MEANING("Lightness at the last color");
+    float offset PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Shift along the colors, in shares of all of them") USUAL(-1.0F, 1.0F);
+    float darkest PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Lightness, the cube root of luminance, at the first color") USUAL(0.0F, 1.0F);
+    float lightest PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Lightness at the last color") USUAL(0.0F, 1.0F);
     metal_table_texture colors;
     metal_table_texture opacity;
 } Ramp_parameters;

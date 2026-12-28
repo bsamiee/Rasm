@@ -31,8 +31,8 @@ typedef struct Cube_parameters {
     packed_float3 domain_maximum;
     metal_table_texture lattice MEANING("Entries in rows of any width, red first, then green, then blue. None reads them behind the record");
     metal_table_texture_3d volume MEANING("Entries as a volume, in place of the rows");
-    float kept_tone MEANING("Share of the picture's own light and dark kept, 0 takes the table's");
-    float kept_color MEANING("Share of the picture's own color kept, 0 takes the table's");
+    float kept_tone PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture's own light and dark kept, 0 takes the table's");
+    float kept_color PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture's own color kept, 0 takes the table's");
     uint32_t extended MEANING("1 carries light on beyond the table, past its last entries by the same factor and below its first ones at the same distance. 0 stops at both");
     uint32_t reserved;
 } Cube_parameters;

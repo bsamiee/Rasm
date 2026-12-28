@@ -16,9 +16,9 @@
 typedef enum __attribute__((enum_extensibility(closed))) Tone_curve_white : uint32_t { tone_curve_white_none, tone_curve_white_scaled, tone_curve_white_bent } Tone_curve_white;
 
 typedef struct Tone_curve_parameters {
-    float preserve_hue MEANING("Share of the hue of the light a curve on each channel keeps");
-    float peak MEANING("Brightest light of the display, where 1 is paper white");
-    float middle_gray MEANING("Scene light of middle gray, which a brighter display shows as paper white does. The logarithmic curve lifts it with the peak");
+    float preserve_hue PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hue of the light a curve on each channel keeps");
+    float peak PARAMETER(parameter_unit_one, 0x1p-23F, __FLT_MAX__, "Brightest light of the display, where 1 is paper white") USUAL(1.0F, 8.0F);
+    float middle_gray PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Scene light of middle gray, which a brighter display shows as paper white does. The logarithmic curve lifts it with the peak") USUAL(0.1F, 0.25F);
     uint32_t mirrored MEANING("1 to bend light below zero as light above it, 0 to show it as black");
     uint32_t inverted MEANING("1 to return the light a curve took");
 } Tone_curve_parameters;
@@ -37,22 +37,22 @@ typedef struct Tone_curve_segmented_parameters {
     float shoulder MEANING("Light where the straight part meets the shoulder");
     float end MEANING("Light where the shoulder levels off");
     float top MEANING("Level it levels off at, before the power");
-    float gamma MEANING("Power on the levels of the whole curve");
+    float gamma PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Power on the levels of the whole curve") USUAL(0.5F, 2.0F);
     float white MEANING("Light shown as paper white");
 } Tone_curve_segmented_parameters;
 
 typedef struct Tone_curve_logarithmic_parameters {
     metal_table_texture statistic MEANING("Measured light shown at the peak, in place of the stated white");
     Tone_curve_parameters tone_curve;
-    float white MEANING("Light shown at the peak");
-    float bias MEANING("How late the base of the logarithm grows from 2 in the shadows to 10 at the peak. 0.85 in the paper of Drago, less for brighter midtones");
+    float white PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Light shown at the peak") USUAL(1.0F, 100.0F);
+    float bias PARAMETER(parameter_unit_one, 0x1p-126F, 1.0F, "How late the base of the logarithm grows from 2 in the shadows to 10 at the peak. 0.85 in the paper of Drago, less for brighter midtones") USUAL(0.7F, 0.9F);
 } Tone_curve_logarithmic_parameters;
 
 typedef struct Tone_curve_rational_parameters {
     metal_table_texture statistic MEANING("Measured light shown as paper white, in place of the stated white");
     Tone_curve_parameters tone_curve;
     float exposure MEANING("Factor on the light before the curve");
-    float white MEANING("Light shown as paper white");
+    float white PARAMETER(parameter_unit_one, 0x1p-126F, INFINITY, "Light shown as paper white") USUAL(1.0F, 16.0F);
     Tone_curve_white role MEANING("Whether white is left where the curve puts it, scales the curve, or sets its quadratic term");
     float ceiling MEANING("Highest level the curve gives, where 1 is paper white, or the peak on a brighter display");
     packed_float2 numerator MEANING("Quadratic and linear term above the line");
@@ -60,10 +60,10 @@ typedef struct Tone_curve_rational_parameters {
 } Tone_curve_rational_parameters;
 
 typedef struct Eetf_parameters {
-    float source;
-    float peak;
-    float black;
-    float knee_offset;
+    float source PARAMETER(parameter_unit_candela_per_square_meter, 0x1p-23F, __FLT_MAX__, "Peak luminance of the display the picture was graded on") USUAL(400.0F, 10000.0F);
+    float peak PARAMETER(parameter_unit_candela_per_square_meter, 0x1p-23F, __FLT_MAX__, "Peak luminance of the display that shows it") USUAL(100.0F, 2000.0F);
+    float black PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Level of its black, as a share of the coded range");
+    float knee_offset PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How early below the peak the roll-off starts, 0 at the peak itself and 0.5 as ITU-R BT.2408 states it") USUAL(0.0F, 1.0F);
     Dynamic_range_parameters signal;
 } Eetf_parameters;
 
