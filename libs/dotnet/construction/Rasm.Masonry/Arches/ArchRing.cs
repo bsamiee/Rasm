@@ -24,6 +24,14 @@ public sealed record ArchRing(double Crown, double Depth) {
 
     public double Joint { get; init; }
 
+    public int Rings { get; init => field = int.Max(1, value); } = 1;
+
+    [Display(Name = "Whole bricks")]
+    public bool Rough { get; init; }
+
+    [Display(Name = "Step between rings")]
+    public double Step { get; init; }
+
     [Display(Name = "Abutment")]
     public double Slope { get; init; } = double.Pi / 3d;
 
@@ -61,5 +69,5 @@ public sealed record ArchRing(double Crown, double Depth) {
 
     public ArchRing Facing() => this with { Depth = 0d, LeftJamb = 0d, RightJamb = 0d };
 
-    public ArchRing Scaled(double along, double up, double through) => this with { Crown = Crown * up, Joint = Joint * along, Depth = Depth * through };
+    public ArchRing Scaled(double along, double up, double through) => this with { Crown = Crown * up, Joint = Joint * along, Depth = Depth * through, Step = Step * through };
 }

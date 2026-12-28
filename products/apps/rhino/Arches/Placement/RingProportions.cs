@@ -18,6 +18,7 @@ internal sealed record RingProportions(ArchRing Share) {
         => Share with {
             Crown = double.Max(Share.Crown * span, LeastCrown / metres),
             Joint = Share.Joint / metres,
+            Step = Share.Step / metres,
             Depth = Deepest.Map(deepest => double.Min(Share.Depth * span, deepest / metres)).IfNone(Share.Depth * span),
         };
 
@@ -27,7 +28,7 @@ internal sealed record RingProportions(ArchRing Share) {
     }
 
     public RingProportions Remembered(ArchRing ring, double span, double metres, bool walled, bool typed) {
-        ArchRing share = ring with { Crown = ring.Crown / span, Joint = ring.Joint * metres, Depth = ring.Depth / span };
+        ArchRing share = ring with { Crown = ring.Crown / span, Joint = ring.Joint * metres, Step = ring.Step * metres, Depth = ring.Depth / span };
         return walled || (!typed && Deepest.IsSome && ring.Depth.Equals(Sized(span, metres).Depth))
             ? this with { Share = share with { Depth = Share.Depth }, LeastCrown = 0d }
             : new(share);

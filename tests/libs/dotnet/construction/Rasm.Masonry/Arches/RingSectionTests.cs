@@ -87,4 +87,24 @@ public sealed class RingSectionTests {
         Expect.Close(new Complex(0d, Reach), sawn.Place, 1e-9);
         Assert.Equal(-double.Tan(double.Pi / 8d), sawn.Bulge, 1e-9);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnOuterRingTakesMoreVoussoirsOfTheSameWidthAndWholeBricksLeaveTheirWedgeToTheJoint(bool rough) {
+        const double Joint = 0.004;
+        const double Thick = (0.2 - Joint) / 2d;
+        Seq<MasonryUnit> units = new RingSection(ArchShape.First(ArchType.Semicircular), new ArchRing(0.2, 0.2) { Count = 13, Joint = Joint, Rings = 2, Rough = rough, Step = 0.05 }).Units();
+        Assert.All(Seq((Ring: 0, Radius: 0.5, Count: 13), (Ring: 1, Radius: 0.5 + Thick + Joint, Count: 16)), row => {
+            Seq<MasonryUnit> ring = units.Filter(unit => unit.Address.Course == row.Ring).Strict();
+            Assert.Equal(row.Count, ring.Count);
+            Assert.All(ring, (unit, stone) => {
+                int joints = (stone is 0 ? 0 : 1) + (stone == row.Count - 1 ? 0 : 1);
+                double angle = double.Pi / row.Count - joints * Joint / (2d * row.Radius);
+                double outer = row.Radius + Thick;
+                Assert.Equal(rough ? row.Radius * Thick * double.Sin(angle) : (outer * outer - row.Radius * row.Radius) * angle / 2d, unit.Outline.Area, 1e-6);
+                Assert.Equal((row.Ring - 1) * 0.05, unit.Kind.Projection, 1e-12);
+            });
+        });
+    }
 }
