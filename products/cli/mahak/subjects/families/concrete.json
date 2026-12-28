@@ -46,7 +46,7 @@
                 "stage": "material_fractures",
                 "base": "hairlines",
                 "network": { "across": 0.45, "along": 0.45, "turn": 0.4, "spread": 0.6, "share": 1.0, "aperture": 0.0012, "finest": 0.04, "division": 0.9 },
-                "filling": { "body": { "color": [0.2, 0.19, 0.18], "relief": -0.0004 }, "margin": { "color": [0.24, 0.23, 0.21], "roughness": 0.9, "ior": 1.5 }, "margin_width": 0.009, "margin_spread": 0.6 }
+                "filling": { "body": { "color": [0.2, 0.19, 0.18], "relief": -0.0004 }, "open": 0.0, "margin": { "color": [0.24, 0.23, 0.21], "roughness": 0.9, "ior": 1.5 }, "margin_width": 0.009, "margin_spread": 0.6 }
             }
         ]
     },

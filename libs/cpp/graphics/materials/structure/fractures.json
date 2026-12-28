@@ -45,9 +45,9 @@
             "bead": 0.012,
             "beading": 0.4
         },
-        "dry_check": { "body": { "color": [0.2, 0.12, 0.065], "roughness": 0.96, "ior": 1.5, "relief": -0.0014 }, "opacity": 0.7, "batter": 0.6 },
-        "open_joint": { "body": { "color": [0.05, 0.035, 0.022], "roughness": 0.95, "ior": 1.5, "relief": -0.02 }, "opacity": 0.8, "batter": 0.7 },
-        "settled_silt": { "body": { "color": [0.26, 0.155, 0.075], "roughness": 0.96, "ior": 1.5, "relief": -0.018 }, "margin": { "color": [0.52, 0.31, 0.13], "roughness": 0.96, "ior": 1.5, "relief": -0.005 }, "opacity": 1.0, "margin_width": 0.005, "margin_spread": 0.7, "batter": 0.6 }
+        "dry_check": { "body": { "color": [0.2, 0.12, 0.065], "roughness": 0.96, "ior": 1.5 }, "opacity": 0.7, "batter": 0.2, "open": 0.8 },
+        "open_joint": { "body": { "color": [0.05, 0.035, 0.022], "roughness": 0.95, "ior": 1.5 }, "opacity": 0.8, "batter": 0.2, "open": 0.5 },
+        "settled_silt": { "body": { "color": [0.26, 0.155, 0.075], "roughness": 0.96, "ior": 1.5 }, "margin": { "color": [0.52, 0.31, 0.13], "roughness": 0.96, "ior": 1.5 }, "opacity": 1.0, "margin_width": 0.005, "margin_spread": 0.7, "batter": 0.2, "open": 0.75 }
     },
     "material_fractures": {
         "hairlines": {
@@ -55,6 +55,8 @@
                 "walls": { "amplitude": 0.006, "reach": 0.05, "hurst": 0.75, "ductility": 0.25 },
                 "across": 0.08,
                 "along": 0.08,
+                "down": 0.02,
+                "closing": 0.5,
                 "turn": 0.9,
                 "spread": 0.9,
                 "bend": 0.4,
@@ -78,6 +80,8 @@
                 "walls": { "amplitude": 0.05, "reach": 0.5, "hurst": 0.75, "ductility": 0.3 },
                 "across": 0.5,
                 "along": 0.7,
+                "down": 0.15,
+                "closing": 0.3,
                 "attitude": { "strike": 0.9 },
                 "turn": 0.5,
                 "spread": 0.8,
@@ -94,9 +98,10 @@
                 "taper": 0.7,
                 "seed": 61
             },
-            "filling": "open_joint"
+            "filling": "open_joint",
+            "chips": { "base": "crumbled_lip", "size": 0.03, "gathering": 0.015 }
         },
-        "weathering": { "base": "hairlines", "network": { "walls": { "amplitude": 0.03, "reach": 0.16 }, "across": 0.2, "along": 0.22, "share": 0.45, "aperture": 0.0022, "aperture_spread": 0.9, "seed": 62 }, "filling": { "body": { "color": [0.3, 0.15, 0.06], "relief": -0.004 }, "opacity": 0.5 } },
+        "weathering": { "base": "hairlines", "network": { "walls": { "amplitude": 0.03, "reach": 0.16 }, "across": 0.2, "along": 0.22, "down": 0.04, "share": 0.45, "aperture": 0.0022, "aperture_spread": 0.9, "seed": 62 }, "filling": { "body": { "color": [0.3, 0.15, 0.06] }, "opacity": 0.5 } },
         "calcite_veins": {
             "base": "joints",
             "network": {
@@ -105,6 +110,7 @@
                 "across": 0.08,
                 "along": 0.22,
                 "down": 0.14,
+                "closing": 0.0,
                 "finest": 0.068,
                 "aperture": 0.00175,
                 "zone": 0.16,
@@ -118,7 +124,8 @@
                 "branch_angle": 0.24
             },
             "motion": { "slip": 2.0, "rotation": 0.08, "curl": 0.00006, "curl_reach": 0.004 },
-            "filling": "banded_calcite"
+            "filling": "banded_calcite",
+            "chips": { "share": 0.0 }
         },
         "calacatta_gold": {
             "network": {
@@ -146,7 +153,7 @@
             },
             "filling": "golden_calcite"
         },
-        "lime_checks": { "base": "hairlines", "motion": { "curl": 0.00015, "curl_reach": 0.003 }, "filling": { "body": { "relief": -0.006 } } },
+        "lime_checks": { "base": "hairlines", "network": { "down": 0.01 }, "motion": { "curl": 0.00015, "curl_reach": 0.003 } },
         "stained_crazing": {
             "network": {
                 "walls": { "amplitude": 0.0016, "reach": 0.03, "hurst": 0.75, "ductility": 0.6 },
@@ -173,6 +180,8 @@
                 "walls": { "amplitude": 0.012, "reach": 0.12, "hurst": 0.75, "ductility": 0.6 },
                 "across": 0.2,
                 "along": 0.2,
+                "down": 0.03,
+                "closing": 0.5,
                 "turn": 0.9,
                 "spread": 0.7,
                 "bend": 0.5,
@@ -187,8 +196,9 @@
                 "seed": 2
             },
             "motion": { "curl": 0.004, "curl_reach": 0.014 },
-            "filling": "settled_silt"
+            "filling": "settled_silt",
+            "chips": { "base": "crumbled_lip", "size": 0.008, "gathering": 0.004 }
         },
-        "settlement": { "base": "joints", "network": { "walls": { "amplitude": 0.012, "reach": 0.12 }, "down": 0.2, "step": 0.002, "segment": 0.125 }, "motion": { "slip": 1.0, "rotation": 0.012 }, "filling": "settled_silt" }
+        "settlement": { "base": "joints", "network": { "walls": { "amplitude": 0.012, "reach": 0.12 }, "down": 0.2, "step": 0.002, "segment": 0.125 }, "motion": { "slip": 1.0, "rotation": 0.012 }, "filling": "settled_silt", "chips": { "size": 0.02 } }
     }
 }
