@@ -185,8 +185,8 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         if len(chosen) != 1 or chosen[0] not in self.tiles:
             return Error(Fault.of(Reason.OUTSIDE, self.item, chosen, member=f"one of the UDIM tiles {self.tiles}"))
         with ExitStack() as scope:
-            formed = chained(self._measuring(chosen[0]), lambda domain: continued(self._raster(scope, domain), lambda raster: self.settings.reading(raster, channels)), share=0.25)
-            return (yield from formed)
+            laid = chained(self._measuring(chosen[0]), partial(self._raster, scope), share=0.8)
+            return (yield from chained(laid, lambda raster: self.settings.reading(raster, channels), share=0.3))
 
     def write(self, folder: Path, /, *, name: str, tiles: Collection[int] | None = None, channels: Iterable[str] | None = None) -> Generator[float, None, Outcome[dict[int, MaterialFile]]]:
         """Bakes every tile, or those chosen, to the file `<name>.<tile>.exr` in a folder.
@@ -276,11 +276,13 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         with ExitStack() as scope:
 
             def written(domain: SurfaceDomain, /) -> Generator[float, None, Outcome[Path]]:
-                def streamed(held: tuple[Raster, str], /) -> Generator[float, None, Outcome[Path]]:
-                    texels = _NODE_TEXELS if self._lit(domain) else _DESIGN_TEXELS
-                    return (yield from MaterialMaps.stream(path, self.settings.shape, partial(self.settings.reading, held[0], channels), texels=texels, identity=held[1]))
+                texels = _NODE_TEXELS if self._lit(domain) else _DESIGN_TEXELS
 
-                return (yield from continued(combined(self._raster(scope, domain), self._identity(tile, channels)).outcome, streamed))
+                def streamed(raster: Raster, /) -> Generator[float, None, Outcome[Path]]:
+                    read = partial(self.settings.reading, raster, channels)
+                    return (yield from continued(self._identity(tile, channels), lambda identity: MaterialMaps.stream(path, self.settings.shape, read, texels=texels, identity=identity)))
+
+                return (yield from chained(self._raster(scope, domain), streamed, share=0.05))
 
             return (yield from chained(self._measuring(tile), written, share=0.25))
 
@@ -300,14 +302,14 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         present = frozenset(numpy.unique(domain.slots).tolist())
         return {slot: material for slot, material in self.nodes.items() if slot + 1 in present}
 
-    def _raster(self, scope: ExitStack, domain: SurfaceDomain, /) -> Outcome[Raster]:
+    def _raster(self, scope: ExitStack, domain: SurfaceDomain, /) -> Generator[float, None, Outcome[Raster]]:
         """Lays everything the object wears over one tile, to be read while the scope is open."""
 
         def lit(over: SurfaceDomain, /) -> Outcome[Raster]:
             listing = None if self.library is None else self.library.listing
             return node_surface(scope, self.context, over, self._lit(over), white_luminance=self.settings.white_luminance, listing=listing)
 
-        return form_slots(domain, {**dict.fromkeys(self.nodes, lit), **self.surfaces}).bind(partial(self.settings.raster, domain))
+        return (yield from continued(form_slots(domain, {**dict.fromkeys(self.nodes, lit), **self.surfaces}), partial(self.settings.raster, domain)))
 
     def _identity(self, tile: int, channels: tuple[str, ...] | None, /) -> Outcome[str]:
         """Tells a bake of one tile from any other before a texel is measured, blank where a slot holds more than a design, which alone states what it forms."""
