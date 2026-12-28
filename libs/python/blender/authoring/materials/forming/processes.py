@@ -7,19 +7,19 @@ from functools import cache, reduce
 from inspect import cleandoc, Parameter, Signature
 from itertools import starmap
 from math import tau
-from typing import Annotated, get_type_hints, override, Self, TypeGuard
+from typing import Annotated, get_type_hints, override, Self
 
 import bpy
 import msgspec
 
-from rasm.materials.forming.fields import Amount, Angle, Direction, draws, fading, in_meters, Length, Offset, Place, profile, Relief, resolved, Share, Variation, Years
+from rasm.materials.forming.fields import Amount, Angle, Direction, draws, fading, in_meters, inputs, Length, Offset, Place, profile, Relief, resolved, Share, usual, Variation, Years
 from rasm.materials.surfaces.inputs import Color, Ior
 from rasm.materials.surfaces.normals import shading_vector, uv_frame
 from rasm.nodes.expressions.conditions import menu_switches
 from rasm.nodes.expressions.values import clamp, combine_color, combine_xyz, Expr, Input, math, mix, positive, vector_math, vector_rotate
 from rasm.nodes.expressions.zones import combine_bundle, separate_bundle
 from rasm.nodes.groups.definitions import GroupFunction, node_group
-from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
+from rasm.nodes.interfaces.controls import item_key, replace_controls
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -57,20 +57,14 @@ class Substance(msgspec.Struct, frozen=True, kw_only=True):
         """States a mineral, paste or film by its color and roughness."""
         return cls(color=colored(color), roughness=number(roughness), ior=number(ior))
 
-    def toned(self, factor: Expr, /) -> Self:
-        """The same substance in a lighter or darker tone."""
-        return msgspec.structs.replace(self, color=self.color * factor)
+    def toned(self, change: Input[float], /) -> Self:
+        """The same substance lighter or darker, by the logarithm of what its color is multiplied by."""
+        return msgspec.structs.replace(self, color=self.color * math("EXPONENT", change))
 
     def over(self, lower: "Substance", share: Expr, /) -> "Substance":
         """This substance over a share of another."""
-        slopes = mix(share, lower.roughness**4.0, self.roughness**4.0)
-        return Substance(
-            color=mix(share, lower.color, self.color),
-            roughness=slopes**0.25,
-            ior=mix(share, lower.ior, self.ior),
-            metalness=mix(share, lower.metalness, self.metalness),
-            edge_tint=mix(share, lower.edge_tint, self.edge_tint),
-        )
+        held = {name: mix(share, getattr(lower, name), getattr(self, name)) for name in self.__struct_fields__}
+        return Substance(**{**held, "roughness": mix(share, lower.roughness**4.0, self.roughness**4.0) ** 0.25})
 
 
 class Layer(msgspec.Struct, frozen=True, kw_only=True):
@@ -111,10 +105,10 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True):
 class Solid(msgspec.Struct, frozen=True, kw_only=True):
     """What a body is like beside its color."""
 
-    roughness: Annotated[Share, msgspec.Meta(description="Roughness of its dry face, inside the finest relief", extra={"usual": (0.05, 0.95)})] = 0.8
+    roughness: Annotated[Share, msgspec.Meta(description="Roughness of its dry face, inside the finest relief"), usual(0.05, 0.95)] = 0.8
     ior: Ior = 1.5
     hardness: Annotated[Share, msgspec.Meta(description="Resistance to wear, Mohs over 10")] = 0.5
-    pores: Annotated[Share, msgspec.Meta(description="Open share, which water darkens", extra={"usual": (0.0, 0.5)})] = 0.0
+    pores: Annotated[Share, msgspec.Meta(description="Open share, which water darkens"), usual(0.0, 0.5)] = 0.0
 
 
 class Coating(msgspec.Struct, frozen=True, kw_only=True):
@@ -122,7 +116,7 @@ class Coating(msgspec.Struct, frozen=True, kw_only=True):
 
     color: Color = (0.5, 0.48, 0.45, 1.0)
     roughness: Share = 0.9
-    hiding: Annotated[Length, msgspec.Meta(description="Thickness that hides what lies beneath", extra={"usual": (0.000002, 0.0002)})] = 0.0001
+    hiding: Annotated[Length, msgspec.Meta(description="Thickness that hides what lies beneath"), usual(0.000002, 0.0002)] = 0.0001
 
     def layer(self, thickness: Input[float], /) -> Layer:
         """The film at a thickness."""
@@ -224,16 +218,7 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def condition(self) -> dict[str, Input]:
         """What its history left of a place, for a bake to keep and a control to follow."""
-        return {
-            "edge_distance": self.edge_distance,
-            "hardness": self.hardness,
-            "heat": self.heat,
-            "age": self.age,
-            "pores": self.pores,
-            "moisture": self.moisture,
-            "water": self.water,
-            "deposit": self.deposit,
-        }
+        return {name: getattr(self, name) for name in ("edge_distance", "hardness", "heat", "age", "pores", "moisture", "water", "deposit")}
 
     # --- [PIECES]
 
@@ -289,9 +274,9 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
         first, second, third = (layer if layer is _NOTHING else msgspec.structs.replace(layer, substance=change(layer.substance)) for layer in self.layers)
         return msgspec.structs.replace(self, body=change(self.body), layers=(first, second, third))
 
-    def toned(self, factor: Expr, /) -> Self:
-        """The same surface in a lighter or darker tone, through every layer."""
-        return self.changed(lambda substance: substance.toned(factor))
+    def toned(self, change: Input[float], /) -> Self:
+        """The same surface lighter or darker, through every layer, by the logarithm of what its color is multiplied by."""
+        return self.changed(lambda substance: substance.toned(change))
 
     @property
     def bare(self) -> Expr:
@@ -316,7 +301,7 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
 
     def mottled(self, variation: Variation, place: Expr, seed: Input[float], /) -> Self:
         """The same surface with its tone changing from place to place, through every layer."""
-        return self.toned(variation.factor(place, seed))
+        return self.toned(variation.at(place, seed))
 
     def coated(self, layer: Layer, /) -> Self:
         """Adds a film or skin that keeps the relief beneath it, the deepest of three earlier layers joining the body."""
@@ -447,13 +432,8 @@ class _Body:
 
 def picked[R: msgspec.Struct](kind: type[Enum], choice: Enum | Expr, custom: R, /) -> R:
     """Record a named case holds, one menu selecting every control of it, a case that holds none taking the custom one."""
-    rows = {case: tuple(part.value for _, part in controls(custom if case.value is None else case.value) if _fills(part.value)) for case in kind}
-    return replace_controls(custom, dict(zip((key for key, _ in controls(custom)), menu_switches(choice, rows), strict=True)))
-
-
-def _fills(value: object, /) -> TypeGuard[Input]:
-    """Whether a value can fill a socket, as every control of a named case does."""
-    return isinstance(value, Expr | float | tuple)
+    rows = {case: tuple(inputs(custom if case.value is None else case.value).values()) for case in kind}
+    return replace_controls(custom, dict(zip(inputs(custom), menu_switches(choice, rows), strict=True)))
 
 
 def summary(documented: object, /) -> str:

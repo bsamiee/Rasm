@@ -112,18 +112,16 @@ class _Placement(msgspec.Struct, frozen=True):
     ) -> Outcome[tuple[bpy.types.Node, ...]]:
         """Places items behind each other, on stock of their own where the tree shades no surface yet."""
 
-        def added(done: Outcome[tuple[bpy.types.Node, ...]], item: Process | GroupFunction[...], /) -> Outcome[tuple[bpy.types.Node, ...]]:
-            def behind(nodes: tuple[bpy.types.Node, ...], /) -> Outcome[tuple[bpy.types.Node, ...]]:
-                lead = next((node for node in reversed(nodes) if SURFACE_CHAIN.socket(node, output=True) is not None), None)
-                return self.joined(item, lead or after, None if lead else before).map(lambda node: (*nodes, node))
+        def lead(nodes: tuple[bpy.types.Node, ...], /) -> bpy.types.Node | None:
+            return next((node for node in reversed(nodes) if SURFACE_CHAIN.socket(node, output=True) is not None), None)
 
-            return done.bind(behind)
+        def added(done: Outcome[tuple[bpy.types.Node, ...]], item: Process | GroupFunction[...], /) -> Outcome[tuple[bpy.types.Node, ...]]:
+            return done.bind(lambda nodes: self.joined(item, lead(nodes) or after, None if lead(nodes) else before).map(lambda node: (*nodes, node)))
 
         if _shaded(self.tree) is not None:
             return reduce(added, given, Ok(()))
-        stated = bool(given) and isinstance(given[0], Stock)
-        opened = self.opened(material, given[0] if stated else Stock())
-        return reduce(added, given[1:] if stated else given, opened.map(lambda stock: (stock,)))
+        opening, further = (given[0], given[1:]) if given and isinstance(given[0], Stock) else (Stock(), given)
+        return reduce(added, further, self.opened(material, opening).map(lambda stock: (stock,)))
 
     def opened(self, material: bpy.types.Material, opening: Process | GroupFunction[...], /) -> Outcome[bpy.types.Node]:
         """Starts a chain below whatever the tree holds: stock, the node that shades it, and the material output, relief kept in the shading until a mesh is divided for it."""
@@ -482,30 +480,15 @@ def rain_on(receiver: bpy.types.Object, /, *, attribute: str | None = None, mete
     """Rains on an object, and wets its materials with what runs, soaks in and dries.
 
     The storm is a modifier and the wetting a Water process in each material, all under one attribute,
-    so each can be changed alone and an object can hold several storms, the rain and what falls from a
-    gutter. Objects that share a material share its Water process, which leaves those without a storm dry.
-
-    Args:
-        receiver: Object it rains on.
-        attribute: Name the water is kept under, `water` or the next free one when none is given.
-        meters_per_unit: Meters in one unit of the scene.
-        scope: Holds the undo steps when given.
+    `water` or the next free name when none is given. Each can be changed alone, and an object can hold
+    several storms, the rain and what falls from a gutter. Objects that share a material share its Water
+    process, which leaves those without a storm dry.
 
     Returns:
         The modifier, whose inputs are the weather, and a fault for each material that cannot show it.
     """
-    name = attribute or _free(receiver, "water")
-    first = min((scene.frame_start for scene in receiver.users_scene), default=1)
-
-    def ahead(held: tuple[bpy.types.NodesModifier, tuple[Fault, ...]], /) -> Outcome[tuple[bpy.types.NodesModifier, tuple[Fault, ...]]]:
-        """Puts the storm before the modifiers that divide the mesh beside cracks, whose parts would hold its water apart."""
-        drawn = (index for index, item in enumerate(receiver.modifiers) if isinstance(item, bpy.types.NodesModifier) and _is_from(item.node_group, trace_distances))
-        place = next(drawn, None)
-        return Ok(held) if place is None else bpy_call(receiver, receiver.modifiers.move, receiver.modifiers.find(held[0].name), place).map(lambda _: held)
-
-    with ExitStack() as rollback:
-        rained = _written(receiver, storm, {"attribute": name, "frame_start": first}, Water(attribute=name), meters_per_unit, rollback)
-        return commit(rained.bind(ahead), rollback, scope)
+    name, first = attribute or _free(receiver, "water"), min((scene.frame_start for scene in receiver.users_scene), default=1)
+    return _written(receiver, storm, {"attribute": name, "frame_start": first}, Water(attribute=name), meters_per_unit, scope)
 
 
 def crack_along(
@@ -514,48 +497,53 @@ def crack_along(
     """Opens drawn curves as cracks in an object, those of up to three objects as three generations, the widest first.
 
     The distances are a modifier and the cracks a Fractures process in each material, all under one
-    attribute, `drawn_cracks` or the next free one when none is given. The process grows none of its own
-    until its Share is raised.
+    attribute, `drawn_cracks` or the next free name when none is given. The process grows none of its
+    own until its Share is raised.
 
     Returns:
         The modifier, whose inputs name the curves, and a fault for each material that cannot show them.
     """
     if not 0 < len(curves) <= 3:
         return Error(Fault.of(Reason.OUTSIDE, receiver, len(curves), member="one to three objects of curves"))
-    name = attribute or _free(receiver, "drawn_cracks")
-    inputs: dict[Identifier, Value | bpy.types.ID] = {"attribute": name, **dict(zip(("primary", "secondary", "tertiary"), curves, strict=False))}
-    return _written(receiver, trace_distances, inputs, Fractures(attribute=name, share=0.0, aperture=0.002, depth=0.003, soaking=0.001), meters_per_unit, scope)
+    name, drawn = attribute or _free(receiver, "drawn_cracks"), zip(("primary", "secondary", "tertiary"), curves, strict=False)
+    return _written(receiver, trace_distances, {"attribute": name, **dict(drawn)}, Fractures(attribute=name, share=0.0, aperture=0.002, depth=0.003, soaking=0.001), meters_per_unit, scope)
 
 
-def _is_from(tree: bpy.types.NodeTree | None, group: GroupFunction[...], /) -> bool:
-    """Whether a tree is some version of a definition."""
-    return option.of_optional(tree).bind(partial(OwnershipTag.read, NAMESPACE)).filter(lambda tag: tag.key.startswith(group.key)).is_some()
+def _kept(receiver: bpy.types.Object, /) -> dict[int, tuple[str, object]]:
+    """Definition and attribute of every modifier that keeps something on the mesh, by its place in the stack."""
+    used = ((place, item, held) for place, item in enumerate(receiver.modifiers) if isinstance(item, bpy.types.NodesModifier) for held in KeyedTree.used_by(item, NAMESPACE).to_option().to_list())
+    return {place: (tag.key, name) for place, item, held in used for tag in OwnershipTag.read(NAMESPACE, held.tree).to_list() for name in held.value(item, "attribute").to_option().to_list()}
 
 
 def _free(receiver: bpy.types.Object, stem: str, /) -> str:
     """The name, numbered where a modifier of the object keeps something under it."""
-    users = ((modifier, KeyedTree.used_by(modifier, NAMESPACE)) for modifier in receiver.modifiers if isinstance(modifier, bpy.types.NodesModifier))
-    held = {value for modifier, used in users for keyed in used.to_option().to_list() for value in keyed.value(modifier, "attribute").to_option().to_list()}
-    return next(name for name in chain((stem,), (f"{stem}_{index}" for index in count(2))) if name not in held)
+    taken = {name for _, name in _kept(receiver).values()}
+    return next(name for name in chain((stem,), (f"{stem}_{index}" for index in count(2))) if name not in taken)
 
 
 def _written(
     receiver: bpy.types.Object, group: GroupFunction[...], inputs: Mapping[Identifier, Value | bpy.types.ID], reading: Process, meters_per_unit: float, scope: ExitStack | None, /
 ) -> Outcome[tuple[bpy.types.NodesModifier, tuple[Fault, ...]]]:
-    """Gives an object a modifier that writes an attribute, and every material on it that processes form the one that reads it."""
+    """Gives an object a modifier that writes an attribute, before those whose divided mesh would hold water apart, and every material that processes form the one that reads it."""
     materials = tuple(dict.fromkeys(slot.material for slot in receiver.material_slots if slot.material is not None))
 
     def reads(tree: bpy.types.NodeTree, /) -> bool:
         return any(Placed.read(node) == Some(Placed.of(reading)) for inner in nested((tree,)) for node in inner.nodes)
 
     with ExitStack() as rollback:
-        trees = tuple((material, tree) for material in materials for tree in tree_of(material).to_option().to_list())
-        formed = tuple(material for material, tree in trees if material.is_editable and _shaded(tree) is not None and not reads(tree))
+        blind = {material: tree for material in materials for tree in tree_of(material).to_option().to_list() if not reads(tree)}
+        formed = tuple(material for material, tree in blind.items() if material.is_editable and _shaded(tree) is not None)
+        faults = chain.from_iterable(Fault.of(Reason.ABSENT, material, member="process that shows this") for material in blind if material not in formed)
         placed = completed(place_processes(holder, (reading,), meters_per_unit=meters_per_unit, scope=rollback) for holder in (formed if materials else (receiver,)))
-        blind = tuple(chain.from_iterable(Fault.of(Reason.ABSENT, material, member="process that shows this") for material, tree in trees if material not in formed and not reads(tree)))
+        divided = next((place for place, (key, _) in _kept(receiver).items() if key.startswith(trace_distances.key)), None)
+
+        def ahead(modifier: bpy.types.NodesModifier, /) -> Outcome[None]:
+            stack = receiver.modifiers
+            return Ok(None) if divided is None else bpy_call(receiver, stack.move, stack.find(modifier.name), divided)
+
         installed = placed.bind(lambda _: group.group.install(NAMESPACE, versioned=True, scope=rollback)).bind(partial(typed, bpy.types.GeometryNodeTree, receiver))
         attached = installed.bind(lambda tree: attach_modifier(tree, receiver, NAMESPACE, _in_scene(group.group, inputs, meters_per_unit), scope=rollback))
-        return commit(attached.map(lambda modifier: (modifier, blind)), rollback, scope)
+        return commit(attached.bind(lambda modifier: ahead(modifier).map(lambda _: (modifier, tuple(faults)))), rollback, scope)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

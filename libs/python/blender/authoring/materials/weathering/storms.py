@@ -5,7 +5,7 @@ from typing import Annotated, Final, override
 import bpy
 import msgspec
 
-from rasm.materials.forming.fields import Amount, Length, profile, ruggedness, Share
+from rasm.materials.forming.fields import Amount, Length, profile, ruggedness, Share, usual
 from rasm.materials.forming.processes import Coating, number, Process, SurfaceState
 from rasm.materials.weathering.transport import Exposed, Flow, Packet, Pores, prefixed, Seconds, Solute, transport, Wetting
 from rasm.nodes.expressions.conditions import compare, switch
@@ -28,9 +28,9 @@ _FALL: Final = "storm_fall"
 class Salt(Coating, frozen=True, kw_only=True):
     """Crystals water leaves where it dries."""
 
-    loading: Annotated[Amount, msgspec.Meta(description="Salt on every place, beside what a storm left", extra={"unit": "kg/m2", "usual": (0.0, 0.5)})] = 0.0
+    loading: Annotated[Amount, msgspec.Meta(description="Salt on every place, beside what a storm left", extra={"unit": "kg/m2"}), usual(0.0, 0.5)] = 0.0
     density: Annotated[Input[float], msgspec.Meta(ge=1.0, description="Density of the crust with its air", extra={"unit": "kg/m3"})] = 900.0
-    crystal: Annotated[Length, msgspec.Meta(description="Size of a crystal", extra={"usual": (0.0002, 0.003)})] = 0.0009
+    crystal: Annotated[Length, msgspec.Meta(description="Size of a crystal"), usual(0.0002, 0.003)] = 0.0009
     gathering: Annotated[Share, msgspec.Meta(description="How far crystals stand apart instead of forming a film")] = 0.7
 
 
@@ -40,7 +40,7 @@ class Water(Process, frozen=True, kw_only=True):
     `attribute` names the storm on the mesh to read, empty for none. Each control adds to it.
     """
 
-    film: Annotated[Length, msgspec.Meta(description="Depth of water on the face", extra={"usual": (0.0, 0.001)})] = 0.0
+    film: Annotated[Length, msgspec.Meta(description="Depth of water on the face"), usual(0.0, 0.001)] = 0.0
     moisture: Annotated[Share, msgspec.Meta(description="Share of the pores that hold water")] = 0.0
     pooling: Annotated[Share, msgspec.Meta(description="How far a film leaves crests for the hollows beside them")] = 0.6
     strength: Annotated[Amount, msgspec.Meta(description="Factor on what the storm left, 1 as it was simulated")] = 1.0
@@ -70,7 +70,7 @@ class Source(msgspec.Struct, frozen=True, kw_only=True):
 
     origin: Annotated[Input, bpy.types.NodeSocketObject, msgspec.Meta(description="Mesh, edges, points or curve the water leaves. Its faces also keep the rain off")] = None
     mask: Annotated[Input, bpy.types.NodeSocketString, msgspec.Meta(description="Attribute of it that says where it leaks, empty for all of it")] = ""
-    rate: Annotated[Amount, msgspec.Meta(description="Water all of it lets go", extra={"unit": "m3/s", "usual": (0.0, 0.0001)})] = 0.0
+    rate: Annotated[Amount, msgspec.Meta(description="Water all of it lets go", extra={"unit": "m3/s"}), usual(0.0, 0.0001)] = 0.0
     concentration: Annotated[Amount, msgspec.Meta(description="Salt or metal that water carries", extra={"unit": "kg/m3"})] = 0.0
     storm: Annotated[
         Input, bpy.types.NodeSocketString, msgspec.Meta(description="Name of a storm on it, whose water comes over as, when and as fast as it runs off, in place of Mask, Rate and Concentration")
@@ -78,9 +78,7 @@ class Source(msgspec.Struct, frozen=True, kw_only=True):
     velocity: Annotated[
         Input, bpy.types.NodeSocketVector, msgspec.Meta(description="Way and speed it leaves with, beside the speed a storm gave it, in the world. 0 lets it drip", extra={"unit": "m/s"})
     ] = (0.0, 0.0, 0.0)
-    spread: Annotated[
-        Length, msgspec.Meta(description="Distance to this mesh a drip still runs onto, and below its faces over which one does. 0 lets every drop fall clear", extra={"usual": (0.02, 2.0)})
-    ] = 0.3
+    spread: Annotated[Length, msgspec.Meta(description="Distance to this mesh a drip still runs onto, and below its faces over which one does. 0 lets every drop fall clear"), usual(0.02, 2.0)] = 0.3
 
 
 class Fall(msgspec.Struct, frozen=True, kw_only=True):
@@ -102,24 +100,22 @@ def storm(
     geometry: Annotated[Expr, bpy.types.NodeSocketGeometry],
     /,
     *,
-    rain: Annotated[Length, msgspec.Meta(description="Depth of rain that falls on open level ground", extra={"usual": (0.001, 0.08)})] = 0.012,
+    rain: Annotated[Length, msgspec.Meta(description="Depth of rain that falls on open level ground"), usual(0.001, 0.08)] = 0.012,
     duration: Annotated[Seconds, msgspec.Meta(description="Time it falls over, after which the mesh dries")] = 1800.0,
     moment: Annotated[Seconds, msgspec.Meta(description="Time since the first drop at which the mesh is shown, read where Pace is 0")] = 1800.0,
-    pace: Annotated[
-        Amount, msgspec.Meta(description="Seconds of weather in each second of animation, played from Frame Start on. 0 shows one moment, whatever the frame", extra={"usual": (0.0, 1000.0)})
-    ] = 0.0,
+    pace: Annotated[Amount, msgspec.Meta(description="Seconds of weather in each second of animation, played from Frame Start on. 0 shows one moment, whatever the frame"), usual(0.0, 1000.0)] = 0.0,
     frame_start: Annotated[int | Expr, bpy.types.NodeSocketInt, msgspec.Meta(description="Frame the first drop falls at, read where Pace is above 0. A render can begin at any later one")] = 1,
     wind: Annotated[Input, bpy.types.NodeSocketVector, msgspec.Meta(description="Meters water drifts sideways for each meter it falls, in the world")] = (0.0, 0.0, 0.0),
     gusts: Annotated[Share, msgspec.Meta(description="Share of it gusts throw against upright faces")] = 0.25,
     evaporation: Annotated[Amount, msgspec.Meta(description="Depth a wet face loses in a second", extra={"unit": "m/s"})] = 6.0e-8,
-    step: Annotated[Seconds, msgspec.Meta(description="Longest step of the simulation, in which water crosses one face at most. Shorter follows fast water", extra={"usual": (0.1, 30.0)})] = 10.0,
+    step: Annotated[Seconds, msgspec.Meta(description="Longest step of the simulation, in which water crosses one face at most. Shorter follows fast water"), usual(0.1, 30.0)] = 10.0,
     shelter: Annotated[Input, bpy.types.NodeSocketObject, msgspec.Meta(description="Roof, sill or neighbor that keeps water off")] = None,
     reach: Annotated[Length, msgspec.Meta(description="Farthest shelter or source that counts")] = 10.0,
     attribute: Annotated[Input, bpy.types.NodeSocketString, msgspec.Meta(description="Name the Water process of a material reads the storm by")] = "water",
     guides: Annotated[
         Input, bpy.types.NodeSocketObject, msgspec.Meta(description="Curves drawn down the mesh. Water that lands near the head of one runs into it, and water beside it follows it")
     ] = None,
-    hold: Annotated[Length, msgspec.Meta(description="Distance from a curve at which it takes hold of the water", extra={"usual": (0.005, 0.2)})] = 0.04,
+    hold: Annotated[Length, msgspec.Meta(description="Distance from a curve at which it takes hold of the water"), usual(0.005, 0.2)] = 0.04,
     source: Source = Source(),
     flow: Flow = Flow(),
     wetting: Wetting = Wetting(),

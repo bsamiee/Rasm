@@ -7,7 +7,7 @@ from typing import Annotated, override
 
 import msgspec
 
-from rasm.materials.forming.fields import Amount, Angle, Body, Courses, Coverage, deviate, Length, Offset, Place, Population, profile, Relief, ruggedness, Share, Strokes, Variation, Years
+from rasm.materials.forming.fields import Amount, Angle, Body, Courses, Coverage, deviate, Length, Offset, Place, Population, profile, Relief, ruggedness, Share, Strokes, usual, Variation, Years
 from rasm.materials.forming.processes import Layer, number, picked, Process, Solid, Substance, SurfaceState
 from rasm.materials.surfaces.inputs import Color
 from rasm.nodes.expressions.values import combine_xyz, Expr, math, mix, positive, vector_math, vector_rotate
@@ -47,19 +47,19 @@ class Bond(Enum):
 class Tolerance(msgspec.Struct, frozen=True, kw_only=True):
     """Standard deviations by which units miss their place, size and plane."""
 
-    shift: Annotated[Length, msgspec.Meta(description="Departure of a bed or a head joint from its line", extra={"usual": (0.0, 0.003)})] = 0.0012
-    tilt: Annotated[Angle, msgspec.Meta(description="Slope of a unit's face", extra={"usual": (0.0, 0.04)})] = 0.008
-    thickness: Annotated[Length, msgspec.Meta(description="How far a unit stands proud", extra={"usual": (0.0, 0.005)})] = 0.0008
+    shift: Annotated[Length, msgspec.Meta(description="Departure of a bed or a head joint from its line"), usual(0.0, 0.003)] = 0.0012
+    tilt: Annotated[Angle, msgspec.Meta(description="Slope of a unit's face"), usual(0.0, 0.04)] = 0.008
+    thickness: Annotated[Length, msgspec.Meta(description="How far a unit stands proud"), usual(0.0, 0.005)] = 0.0008
     outline: Annotated[Relief, msgspec.Meta(description="Departure of an outline from its straight line")] = Relief(height=0.0009, wavelength=0.06)
 
 
 class EdgeSection(msgspec.Struct, frozen=True, kw_only=True):
     """Shape a face takes toward its edge."""
 
-    width: Annotated[Length, msgspec.Meta(description="Distance from the edge at which the face starts to fall", extra={"usual": (0.0, 0.01)})] = 0.003
-    depth: Annotated[Length, msgspec.Meta(description="Fall of the face at the edge", extra={"usual": (0.0, 0.01)})] = 0.0022
+    width: Annotated[Length, msgspec.Meta(description="Distance from the edge at which the face starts to fall"), usual(0.0, 0.01)] = 0.003
+    depth: Annotated[Length, msgspec.Meta(description="Fall of the face at the edge"), usual(0.0, 0.01)] = 0.0022
     fullness: Annotated[Amount, msgspec.Meta(description="Exponent of the section: 1 chamfered, 2 eased, more squarer")] = 2.0
-    corner: Annotated[Length, msgspec.Meta(description="Radius of a corner seen from the front", extra={"usual": (0.0, 0.02)})] = 0.003
+    corner: Annotated[Length, msgspec.Meta(description="Radius of a corner seen from the front"), usual(0.0, 0.02)] = 0.003
 
 
 class Units(Process, frozen=True, kw_only=True):
@@ -67,9 +67,9 @@ class Units(Process, frozen=True, kw_only=True):
 
     length: Annotated[Length, msgspec.Meta(description="Length of a unit")] = 0.215
     height: Annotated[Length, msgspec.Meta(description="Height of a unit")] = 0.065
-    bed_joint: Annotated[Length, msgspec.Meta(description="Gap between courses", extra={"usual": (0.0, 0.02)})] = 0.01
-    head_joint: Annotated[Length, msgspec.Meta(description="Gap between units beside each other", extra={"usual": (0.0, 0.02)})] = 0.01
-    depth: Annotated[Length, msgspec.Meta(description="Depth of the gap where nothing fills it", extra={"usual": (0.002, 0.05)})] = 0.02
+    bed_joint: Annotated[Length, msgspec.Meta(description="Gap between courses"), usual(0.0, 0.02)] = 0.01
+    head_joint: Annotated[Length, msgspec.Meta(description="Gap between units beside each other"), usual(0.0, 0.02)] = 0.01
+    depth: Annotated[Length, msgspec.Meta(description="Depth of the gap where nothing fills it"), usual(0.002, 0.05)] = 0.02
     angle: Annotated[Angle, msgspec.Meta(description="Turn of the whole layout")] = 0.0
     origin: Annotated[Place, msgspec.Meta(description="Place of the first unit")] = (0.0, 0.0, 0.0)
     cut: Annotated[Place, msgspec.Meta(description="Size of the raw block units are cut from, 0 leaves each where it lies")] = (4.0, 4.0, 4.0)
@@ -163,9 +163,9 @@ class Breaks(Process, frozen=True, kw_only=True):
     """Knocks chips off the edges of units, through whatever skin and coats they reach."""
 
     chips: Annotated[Population, msgspec.Meta(description="Breaks, whose share is that of the edge they took")] = Population(size=0.022, share=0.12, raggedness=0.35)
-    slope: Annotated[Amount, msgspec.Meta(description="Depth of a break over its radius", extra={"usual": (0.2, 0.6)})] = 0.36
-    jag: Annotated[Share, msgspec.Meta(description="Roughness of a broken face over the depth of its break", extra={"usual": (0.1, 0.4)})] = 0.2
-    raggedness: Annotated[Share, msgspec.Meta(description="Height each halving keeps on a broken face", extra={"usual": (0.5, 0.6)})] = 0.55
+    slope: Annotated[Amount, msgspec.Meta(description="Depth of a break over its radius"), usual(0.2, 0.6)] = 0.36
+    jag: Annotated[Share, msgspec.Meta(description="Roughness of a broken face over the depth of its break"), usual(0.1, 0.4)] = 0.2
+    raggedness: Annotated[Share, msgspec.Meta(description="Height each halving keeps on a broken face"), usual(0.5, 0.6)] = 0.55
 
     @override
     def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
@@ -189,11 +189,11 @@ class Breaks(Process, frozen=True, kw_only=True):
 class Joint(msgspec.Struct, frozen=True, kw_only=True):
     """Section the mortar is struck to."""
 
-    recess: Annotated[Offset, msgspec.Meta(description="Depth behind the faces, overfilled below 0", extra={"usual": (0.0, 0.01)})] = 0.003
-    hollow: Annotated[Offset, msgspec.Meta(description="Further depth at the middle, a bead below 0", extra={"usual": (-0.005, 0.005)})] = 0.0012
+    recess: Annotated[Offset, msgspec.Meta(description="Depth behind the faces, overfilled below 0"), usual(0.0, 0.01)] = 0.003
+    hollow: Annotated[Offset, msgspec.Meta(description="Further depth at the middle, a bead below 0"), usual(-0.005, 0.005)] = 0.0012
     fullness: Annotated[Amount, msgspec.Meta(description="Exponent of the hollow: 1 a V, 2 round, more flatter")] = 2.0
-    splay: Annotated[Offset, msgspec.Meta(description="Fall from the side it sheds toward to the other, struck below 0", extra={"usual": (-0.006, 0.006)})] = 0.0
-    feather: Annotated[Amount, msgspec.Meta(description="Slope at which mortar thins over a unit's face, less smears it further", extra={"usual": (0.2, 4.0)})] = 2.5
+    splay: Annotated[Offset, msgspec.Meta(description="Fall from the side it sheds toward to the other, struck below 0"), usual(-0.006, 0.006)] = 0.0
+    feather: Annotated[Amount, msgspec.Meta(description="Slope at which mortar thins over a unit's face, less smears it further"), usual(0.2, 4.0)] = 2.5
 
 
 class Mortar(msgspec.Struct, frozen=True, kw_only=True):
@@ -214,9 +214,9 @@ class Pointing(Process, frozen=True, kw_only=True):
     mortar: Mortar = Mortar()
     joint: Joint = Joint()
     missing: Annotated[Coverage, msgspec.Meta(description="Parts of the joint its mortar fell out of")] = Coverage(share=0.02, size=0.06, raggedness=0.6, border=0.2)
-    cavity: Annotated[Length, msgspec.Meta(description="Depth left where it fell out", extra={"usual": (0.005, 0.03)})] = 0.012
-    smear: Annotated[Share, msgspec.Meta(description="Share of the arris mortar was left on", extra={"usual": (0.0, 0.2)})] = 0.12
-    reach: Annotated[Length, msgspec.Meta(description="Distance a smear spreads from the joint", extra={"usual": (0.004, 0.03)})] = 0.012
+    cavity: Annotated[Length, msgspec.Meta(description="Depth left where it fell out"), usual(0.005, 0.03)] = 0.012
+    smear: Annotated[Share, msgspec.Meta(description="Share of the arris mortar was left on"), usual(0.0, 0.2)] = 0.12
+    reach: Annotated[Length, msgspec.Meta(description="Distance a smear spreads from the joint"), usual(0.004, 0.03)] = 0.012
     tooling: Annotated[Share, msgspec.Meta(description="How firmly a jointer compacts the paste and drags its sand")] = 0.4
     age: Annotated[Years, msgspec.Meta(description="Time since it was pointed, less than the wall's own after a repair")] = 100.0
 
@@ -259,14 +259,9 @@ class Pointing(Process, frozen=True, kw_only=True):
         dragged = reduce(lambda sum_, mark: sum_ + mark.pressure, Strokes(share=0.3, length=0.03, width=sand.size).drawn(held.site, seed + 7.0), number(0.0))
         loosened = 1.0 - self.tooling * 0.7
         struck = mortar.relief.at(held.site, seed + 5.0) * loosened - fallen * self.cavity - dragged * self.tooling * (sand.size * 0.25)
-
-        def bedded(state: SurfaceState, grain: tuple[int, Body], /) -> SurfaceState:
-            index, body = grain
-            breadth, cover = sand.size * 0.5**index, body.cover(sand.size * 0.15)
-            shown = msgspec.structs.replace(state, body=Substance.of(mix(body.shade, mortar.dark, mortar.pale), 0.6).over(state.body, cover))
-            return shown.raised(cover * body.dome * breadth * 0.35 * loosened, breadth, deviation=breadth * 0.08)
-
-        return reduce(bedded, enumerate(sand.strewn(flat.stock, seed)), flat.raised(struck, 0.01, deviation=mortar.relief.height))
+        cover, rise, shade = sand.cover(flat.stock, seed, sand.size * 0.15)
+        bedded = msgspec.structs.replace(flat, body=Substance.of(mix(shade, mortar.dark, mortar.pale), 0.6).over(flat.body, cover))
+        return bedded.raised(struck, 0.01, deviation=mortar.relief.height).raised(rise * loosened, sand.size, deviation=sand.size * 0.08)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

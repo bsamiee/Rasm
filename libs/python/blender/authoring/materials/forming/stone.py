@@ -7,7 +7,7 @@ from typing import Annotated, override
 import bpy
 import msgspec
 
-from rasm.materials.forming.fields import allotted, Amount, Angle, Body, Courses, Coverage, deviate, draws, fading, Length, likened, Offset, Population, profile, Relief, ruggedness, Share, Variation
+from rasm.materials.forming.fields import allotted, Amount, Angle, Body, Courses, Coverage, deviate, draws, fading, Length, likened, Population, profile, Relief, ruggedness, Share, usual, Variation
 from rasm.materials.forming.processes import number, Process, Solid, Substance, SurfaceState
 from rasm.materials.surfaces.inputs import Color, Ior
 from rasm.nodes.expressions.textures import Voronoi, WhiteNoise
@@ -48,19 +48,19 @@ class Attitude(msgspec.Struct, frozen=True, kw_only=True):
 class Beds(msgspec.Struct, frozen=True, kw_only=True):
     """Layers laid one on another, each of its own tone."""
 
-    thickness: Annotated[Length, msgspec.Meta(description="Mean thickness", extra={"usual": (0.005, 0.5)})] = 0.05
+    thickness: Annotated[Length, msgspec.Meta(description="Mean thickness"), usual(0.005, 0.5)] = 0.05
     variation: Annotated[Share, msgspec.Meta(description="Difference in thickness between them")] = 0.6
     contrast: Annotated[Share, msgspec.Meta(description="Difference in tone between them")] = 0.35
-    lamina: Annotated[Length, msgspec.Meta(description="Mean thickness of the finer layers inside a bed", extra={"usual": (0.0005, 0.02)})] = 0.004
+    lamina: Annotated[Length, msgspec.Meta(description="Mean thickness of the finer layers inside a bed"), usual(0.0005, 0.02)] = 0.004
     striping: Annotated[Share, msgspec.Meta(description="Difference in tone between those")] = 0.3
-    slant: Annotated[Angle, msgspec.Meta(description="Steepest angle they lie at in a bed, as current or wind left them", extra={"usual": (0.0, 0.6)})] = 0.25
+    slant: Annotated[Angle, msgspec.Meta(description="Steepest angle they lie at in a bed, as current or wind left them"), usual(0.0, 0.6)] = 0.25
 
 
 class Partings(msgspec.Struct, frozen=True, kw_only=True):
     """Films of clay or iron on the contacts between beds."""
 
     color: Annotated[Color, msgspec.Meta(description="Color of the film")] = (0.16, 0.115, 0.07, 1.0)
-    thickness: Annotated[Length, msgspec.Meta(description="Thickness of the film", extra={"usual": (0.0, 0.01)})] = 0.0006
+    thickness: Annotated[Length, msgspec.Meta(description="Thickness of the film"), usual(0.0, 0.01)] = 0.0006
     share: Annotated[Share, msgspec.Meta(description="Share of the contacts that hold one")] = 0.4
     suture: Annotated[Relief, msgspec.Meta(description="Teeth pressure dissolved into a contact")] = Relief(height=0.002, wavelength=0.008, raggedness=0.7)
 
@@ -73,7 +73,7 @@ class Banded(Process, frozen=True, kw_only=True):
     solid: Solid = Solid(roughness=0.72, ior=1.55, hardness=0.35, pores=0.14)
     softening: Annotated[Share, msgspec.Meta(description="Difference in hardness between beds, which weather then hollows")] = 0.2
     mottle: Annotated[Variation, msgspec.Meta(description="Tone from place to place in a bed")] = Variation(amount=0.14)
-    recession: Annotated[Length, msgspec.Meta(description="Depth the softest bed stands back on a split or worn face", extra={"usual": (0.0, 0.03)})] = 0.0
+    recession: Annotated[Length, msgspec.Meta(description="Depth the softest bed stands back on a split or worn face"), usual(0.0, 0.03)] = 0.0
     attitude: Attitude = Attitude()
     folds: Annotated[Relief, msgspec.Meta(description="How far pressure folded the layers")] = Relief(height=0.004, wavelength=0.5, raggedness=0.35)
     beds: Beds = Beds()
@@ -136,7 +136,7 @@ class Shells(Process, frozen=True, kw_only=True):
             half = 1.0 - profile((place["X"] + (other["Green"] - 0.5) * 0.6) * (other["Blue"] < self.broken), (0.0, 0.08))
             inside = (1.0 - profile(out, (0.92, 1.0))) * half * (body.inside > body.radius * -0.5)
             walled = inside * profile(out - (1.0 - self.wall), (-0.06, 0.02))
-            grown = math("EXPONENT", math("SINE", out * 34.0 + other["Red"] * tau) * self.rings * 0.5 + deviate(body.shade) * self.shade)
+            grown = math("SINE", out * 34.0 + other["Red"] * tau) * self.rings * 0.5 + deviate(body.shade) * self.shade
             left = other["Red"] < self.emptied
             shell = Substance.of(self.color, state.body.roughness * 0.75, ior=state.body.ior).toned(grown)
             whole = msgspec.structs.replace(state, body=shell.over(state.body, walled * (1.0 - left)))
@@ -153,9 +153,9 @@ class Ground(msgspec.Struct, frozen=True, kw_only=True):
 
     color: Annotated[Color, msgspec.Meta(description="Color of the rock")] = (0.80, 0.79, 0.765, 1.0)
     impurity: Annotated[Color, msgspec.Meta(description="Color of the mineral that clouds it")] = (0.30, 0.33, 0.35, 1.0)
-    share: Annotated[Share, msgspec.Meta(description="Mean share of that mineral", extra={"usual": (0.0, 0.5)})] = 0.12
+    share: Annotated[Share, msgspec.Meta(description="Mean share of that mineral"), usual(0.0, 0.5)] = 0.12
     clouds: Annotated[Variation, msgspec.Meta(description="Change of that share between clouds")] = Variation(amount=0.9, wavelength=0.12, raggedness=0.55)
-    stretch: Annotated[Input[float], msgspec.Meta(ge=1.0, le=40.0, description="Length of a cloud along the layers over its thickness", extra={"usual": (1.0, 12.0)})] = 4.0
+    stretch: Annotated[Input[float], msgspec.Meta(ge=1.0, le=40.0, description="Length of a cloud along the layers over its thickness"), usual(1.0, 12.0)] = 4.0
     veils: Annotated[Variation, msgspec.Meta(description="The same between fine veils along the layers")] = Variation(amount=0.6, wavelength=0.008, raggedness=0.55)
     attitude: Attitude = Attitude(rise=0.7)
     folds: Annotated[Relief, msgspec.Meta(description="How far pressure folded the layers")] = Relief(height=0.03, wavelength=0.45, raggedness=0.35)
@@ -174,15 +174,15 @@ class Vein(msgspec.Struct, frozen=True, kw_only=True):
 
     color: Annotated[Color, msgspec.Meta(description="Color of the filling")] = (0.42, 0.40, 0.37, 1.0)
     opacity: Annotated[Share, msgspec.Meta(description="Share of the rock it hides")] = 0.8
-    spacing: Annotated[Length, msgspec.Meta(description="Distance between them", extra={"usual": (0.02, 1.0)})] = 0.18
-    width: Annotated[Length, msgspec.Meta(description="Width of the widest", extra={"usual": (0.0003, 0.05)})] = 0.005
+    spacing: Annotated[Length, msgspec.Meta(description="Distance between them"), usual(0.02, 1.0)] = 0.18
+    width: Annotated[Length, msgspec.Meta(description="Width of the widest"), usual(0.0003, 0.05)] = 0.005
     share: Annotated[Share, msgspec.Meta(description="Share of their length that opened")] = 0.45
     bend: Annotated[Relief, msgspec.Meta(description="Departure from a plane, over the distance in which one opens and closes")] = Relief(height=0.03, wavelength=0.5, raggedness=0.5)
     banding: Annotated[Share, msgspec.Meta(description="Difference in tone between layers that grew from its walls inward")] = 0.3
     bleach: Annotated[Color, msgspec.Meta(description="Tint of the rock beside it, where fluid soaked in")] = (0.72, 0.70, 0.66, 1.0)
-    reach: Annotated[Length, msgspec.Meta(description="Distance that soaked", extra={"usual": (0.0, 0.05)})] = 0.006
-    slip: Annotated[Throw, msgspec.Meta(description="Distance one side moved along it", extra={"usual": (-0.05, 0.05)})] = 0.006
-    relief: Annotated[Offset, msgspec.Meta(description="Height the filling stands proud", extra={"usual": (-0.001, 0.001)})] = 0.0
+    reach: Annotated[Length, msgspec.Meta(description="Distance that soaked"), usual(0.0, 0.05)] = 0.006
+    slip: Annotated[Throw, msgspec.Meta(description="Distance one side moved along it"), usual(-0.05, 0.05)] = 0.006
+    relief: Annotated[Throw, msgspec.Meta(description="Height the filling stands proud"), usual(-0.001, 0.001)] = 0.0
     attitude: Attitude = Attitude(rise=-0.8)
 
     def section(self, stock: Expr, seed: Expr, /) -> "Section":
@@ -201,7 +201,7 @@ class Vein(msgspec.Struct, frozen=True, kw_only=True):
         grown = ruggedness(combine_xyz(distance / half * 2.0, marks["Blue"] * 9.0, plane["X"] * 0.3), 1.0, seed=seed + 4.0, octaves=2.0)
         support = self.spacing * 0.4
         moved = ((gap > 0.0) - 0.5) * opened * (1.0 - profile(distance, (0.0, support))) * self.slip
-        return Section(stock=stock + trace * moved, fill=fill * (half > 0.00002), beside=fading(distance - half, self.reach) * opened, tone=math("EXPONENT", grown * self.banding), vein=self)
+        return Section(stock=stock + trace * moved, fill=fill * (half > 0.00002), beside=fading(distance - half, self.reach) * opened, tone=grown * self.banding, vein=self)
 
 
 class Section(msgspec.Struct, frozen=True, kw_only=True):
@@ -226,7 +226,7 @@ class Veined(Process, frozen=True, kw_only=True):
     veins: tuple[Vein, ...] = (Vein(), Vein(color=(0.66, 0.61, 0.52, 1.0), spacing=0.3, width=0.0022, share=0.35, slip=0.003, attitude=Attitude(rise=0.35, lean=0.3)))
     solid: Solid = Solid(roughness=0.32, ior=1.58, hardness=0.32, pores=0.01)
     scattering: Annotated[Share, msgspec.Meta(description="Share of light that scatters inside the clear rock")] = 0.3
-    free_path: Annotated[Length, msgspec.Meta(description="Distance it travels there", extra={"usual": (0.0001, 0.005)})] = 0.0005
+    free_path: Annotated[Length, msgspec.Meta(description="Distance it travels there"), usual(0.0001, 0.005)] = 0.0005
 
     @override
     def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
@@ -265,20 +265,20 @@ class Mineral(msgspec.Struct, frozen=True, kw_only=True):
 class Crystals(Process, frozen=True, kw_only=True):
     """Grows a body into interlocking crystals: the one it is given, as marble sugar or the spangle of dipped zinc, or the several minerals of a melt, as granite."""
 
-    size: Annotated[Length, msgspec.Meta(description="Breadth of a crystal", extra={"usual": (0.0002, 0.04)})] = 0.0008
+    size: Annotated[Length, msgspec.Meta(description="Breadth of a crystal"), usual(0.0002, 0.04)] = 0.0008
     spread: Annotated[Share, msgspec.Meta(description="How far they are from an even row")] = 0.95
-    raggedness: Annotated[Share, msgspec.Meta(description="Departure of a border from a straight one, over the size", extra={"usual": (0.0, 0.6)})] = 0.12
+    raggedness: Annotated[Share, msgspec.Meta(description="Departure of a border from a straight one, over the size"), usual(0.0, 0.6)] = 0.12
     shade: Annotated[Share, msgspec.Meta(description="Standard deviation of tone between them")] = 0.07
     glint: Annotated[Share, msgspec.Meta(description="Change of roughness between them, which makes some of them flash")] = 0.15
-    border: Annotated[Share, msgspec.Meta(description="How far the border between two darkens", extra={"usual": (0.0, 0.6)})] = 0.12
-    step: Annotated[Length, msgspec.Meta(description="Standard deviation of height between them", extra={"usual": (0.0, 0.0002)})] = 0.000002
+    border: Annotated[Share, msgspec.Meta(description="How far the border between two darkens"), usual(0.0, 0.6)] = 0.12
+    step: Annotated[Length, msgspec.Meta(description="Standard deviation of height between them"), usual(0.0, 0.0002)] = 0.000002
     figure: Annotated[Share, msgspec.Meta(description="Change of tone within a crystal")] = 0.0
     minerals: tuple[Mineral, ...] = ()
     gathering: Annotated[Share, msgspec.Meta(description="How far crystals of one mineral come in groups")] = 0.35
-    cluster: Annotated[Length, msgspec.Meta(description="Distance between those groups", extra={"usual": (0.005, 0.2)})] = 0.02
+    cluster: Annotated[Length, msgspec.Meta(description="Distance between those groups"), usual(0.005, 0.2)] = 0.02
     ior: Annotated[Ior, msgspec.Meta(description="Refractive index of the minerals")] = 1.54
-    porosity: Annotated[Share, msgspec.Meta(description="Open share between the minerals, which water darkens", extra={"usual": (0.0, 0.03)})] = 0.008
-    free_path: Annotated[Length, msgspec.Meta(description="Distance light travels inside a clear mineral", extra={"usual": (0.0001, 0.005)})] = 0.0008
+    porosity: Annotated[Share, msgspec.Meta(description="Open share between the minerals, which water darkens"), usual(0.0, 0.03)] = 0.008
+    free_path: Annotated[Length, msgspec.Meta(description="Distance light travels inside a clear mineral"), usual(0.0001, 0.005)] = 0.0008
 
     @override
     def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
@@ -292,18 +292,16 @@ class Crystals(Process, frozen=True, kw_only=True):
         kept = 1.0 - profile(held.footprint, (self.size * 0.5, self.size * 2.0))
         seam = (1.0 - profile(border, (0.0, 0.09))) * self.border * kept
         inside = ruggedness(held.stock, self.size * 0.3, 0.6, seed=seed + 6.0) * self.figure
-        toned = grown.body.toned(math("EXPONENT", deviate(marks["Red"]) * self.shade * kept + inside) * (1.0 - seam))
-        body = msgspec.structs.replace(toned, roughness=clamp(toned.roughness * math("EXPONENT", deviate(marks["Green"]) * self.glint * 2.0), 0.01, 1.0))
+        toned = grown.body.toned(deviate(marks["Red"]) * self.shade * kept + inside)
+        body = msgspec.structs.replace(toned, color=toned.color * (1.0 - seam), roughness=clamp(toned.roughness * math("EXPONENT", deviate(marks["Green"]) * self.glint * 2.0), 0.01, 1.0))
         return msgspec.structs.replace(grown, body=body).raised(deviate(marks["Blue"]) * self.step, self.size, deviation=self.step)
 
     def _melted(self, held: SurfaceState, marks: Expr, seed: Expr, /) -> SurfaceState:
         """Gives each crystal a mineral, drawn toward those of the crystals around it."""
         place = ruggedness(held.stock, self.cluster, 0.5, seed=seed + 5.0, octaves=2.0)
-        read = allotted(likened(marks["Red"], place, self.gathering), (mineral.weight for mineral in self.minerals))
-        shade = math("EXPONENT", deviate(marks["Green"]) * read(mineral.shade for mineral in self.minerals))
-        solid = Solid(roughness=read(mineral.roughness for mineral in self.minerals), ior=self.ior, hardness=read(mineral.hardness for mineral in self.minerals), pores=self.porosity)
-        rock = held.made(read(mineral.color for mineral in self.minerals), solid).toned(shade)
-        return msgspec.structs.replace(rock, scattering=read(mineral.scattering for mineral in self.minerals), free_path=combine_xyz(1.0, 0.9, 0.8) * self.free_path)
+        mineral, _ = allotted(likened(marks["Red"], place, self.gathering), self.minerals)
+        rock = held.made(mineral.color, Solid(roughness=mineral.roughness, ior=self.ior, hardness=mineral.hardness, pores=self.porosity)).toned(deviate(marks["Green"]) * mineral.shade)
+        return msgspec.structs.replace(rock, scattering=number(mineral.scattering), free_path=combine_xyz(1.0, 0.9, 0.8) * self.free_path)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
