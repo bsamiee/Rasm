@@ -1,6 +1,7 @@
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
+internal import Interface
 internal import MemberwiseInit
 internal import ShadingLayout
 public import SwiftUI
@@ -9,6 +10,7 @@ public import SwiftUI
 
 internal enum LayerFunction: String, EffectFunction {
     case body = "effect_layer_body"
+    case styles = "effect_layer_styles"
 
     var name: String { "\(rawValue)_view" }
     var textureName: String? { rawValue }
@@ -24,26 +26,54 @@ public enum LayerOutline: Equatable, Sendable {
 }
 
 @MemberwiseInit(.public) public struct LayerBody: DrawnEffect {
-    public var outline: LayerOutline = .bounds
-    public var surface: LayerSurface = LayerSurface()
+    internal struct Lowered {
+        let record: effect_layer_body
+        let rows: Data
+        let colors: [SIMD4<Float>]
+        let image: Image?
+        let reach: Float
+    }
 
-    public var drivers: EffectDriver { (surface.lighting?.drivers ?? []).union(surface.profile.center.drivers) }
-    public var authoredColors: Set<Color> { (surface.lighting ?? LayerLighting()).colors }
-    public var degradesOnReduceTransparency: Bool { surface.material.surface.transmission.w > 0 }
+    public var outline: LayerOutline = .bounds
+    public var surface: LayerSurface? = LayerSurface()
+    public var styles: [LayerStyle] = []
+
+    public var drivers: EffectDriver {
+        styles.reduce((surface?.lighting?.drivers ?? []).union(surface?.profile.center.drivers ?? [])) { held, style in held.union(style.drivers) }
+    }
+    public var authoredColors: Set<Color> { styles.reduce(surface?.lighting?.colors ?? LayerLighting().colors) { held, style in held.union(style.authoredColors) } }
+    public var degradesOnReduceTransparency: Bool { surface.map { surface in surface.material.surface.transmission.w > 0 } ?? false }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
+        let lowered = lowered(in: frame)
+        let (record, reach) = (lowered.record, CGSize.square(max(lowered.reach, Float(frame.context.pixelLength))))
+        switch surface {
+        case .some: return EffectDraw(LayerFunction.body, record, payload: lowered.rows, colors: lowered.colors, images: [lowered.image], reach: reach)
+        case nil:
+            let styles = effect_layer_styles(
+                source: record.outline.source, flow: record.outline.flow, origin: record.light.origin, regions: record.regions, styles: record.styles, lines: record.lines, lamps: record.light.lamps)
+            return EffectDraw(LayerFunction.styles, styles, payload: lowered.rows, colors: lowered.colors, images: [lowered.image], reach: reach)
+        }
+    }
+
+    internal func lowered(in frame: EffectFrame) -> Lowered {
         let (size, context) = (frame.bounds.size, frame.context)
-        let lighting = surface.lighting ?? LayerLighting()
-        let lamps = lighting.lamps.filter { lamp in lamp.intensity > 0 }.prefix(Int(effect_layer_most_lamps)).map { lamp in lamp.record(in: size, context: context) }
+        let lighting = surface?.lighting ?? context.lighting ?? LayerLighting()
+        let origin = surface?.lighting == nil && context.lighting != nil ? frame.bounds.origin : .zero
+        let lamps = Array(lighting.lamps.filter { lamp in lamp.intensity > 0 }.prefix(Int(effect_layer_most_lamps)).map { lamp in lamp.record(in: size, context: context) })
         let edge = outline.edge(in: size, isRTL: context.isRTL)
+        let laid = styles.lowered(in: context, lamps: lamps)
         let light = effect_layer_light(
-            room: lighting.room.record(in: context), surroundings: SIMD2(min(max(lighting.room.surroundings, 0), 1), Float(max(lighting.room.reach, 0))), origin: .zero, white: 100,
-            lamps: UInt32(lamps.count))
+            room: lighting.room.record(in: context), surroundings: SIMD2(min(max(lighting.room.surroundings, 0), 1), Float(max(lighting.room.reach, 0))),
+            origin: SIMD2(Float(origin.x), Float(origin.y)), white: 100, lamps: UInt32(lamps.count))
+        let drawn = surface ?? LayerSurface(backing: LayerBacking(opacity: 0))
         let record = effect_layer_body(
-            material: surface.material.surface, backing: surface.backing.record, light: light, outline: surface.profile.record(source: edge.source, flow: edge.flow, in: size, following: context),
-            front: surface.front, back: surface.back, glints: surface.material.glints, content: surface.content, regions: UInt32(edge.regions.count), reserved: (0, 0, 0))
-        return EffectDraw(
-            LayerFunction.body, record, payload: Data(elements: edge.regions) + Data(elements: Array(lamps)), images: [edge.image], reach: .square(max(record.reach, Float(context.pixelLength))))
+            material: drawn.material.surface, backing: drawn.backing.record, light: light, outline: drawn.profile.record(source: edge.source, flow: edge.flow, in: size, following: context),
+            front: drawn.front, back: drawn.back, glints: drawn.material.glints, content: drawn.content, regions: UInt32(edge.regions.count), styles: UInt32(laid.styles.count),
+            lines: UInt32(laid.lines.count), reserved: 0)
+        return Lowered(
+            record: record, rows: Data(elements: edge.regions) + Data(elements: laid.styles) + Data(elements: laid.lines) + Data(elements: lamps) + Data(elements: laid.knots), colors: laid.colors,
+            image: edge.image, reach: max(surface == nil ? 0 : record.reach, laid.reach))
     }
 }
 
@@ -77,4 +107,23 @@ extension effect_layer_body {
         let softness = max(front.relief.softness, back.relief.softness)
         return material.transmission.w > 0 ? max(shift + 3 * (bend - 1) * rough, softness, light.surroundings.x > 0 ? light.surroundings.y : 0) : softness
     }
+}
+
+// --- [SCENES]
+
+private struct SurfaceLighting: ViewModifier {
+    let lighting: LayerLighting
+    let interaction: SurfaceInteraction
+
+    @State private var space = UUID()
+    @State private var size = CGSize.zero
+
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: CGSize.self, of: \.size) { next in size = next }.coordinateSpace(.named(space)).environment(
+            \.sceneLighting, SceneLighting(lighting: lighting.placed(in: size, following: interaction), space: space))
+    }
+}
+
+extension View {
+    public func surfaceLighting(_ lighting: LayerLighting) -> some View { followingPointer { interaction in SurfaceLighting(lighting: lighting, interaction: interaction) } }
 }
