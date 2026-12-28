@@ -156,20 +156,8 @@ MEANING("Level of a line at a turn of its wave, from its trough to 1 at a crest"
     return wave.trough + (1.0F - wave.trough) * pulse_level(wave.pulse, turns);
 }
 
-MEANING("Straight color of a line a share of the way from the first of its own premultiplied colors to the last") static inline simd_float4 effect_layer_line_tone(
-    const simd_float4* const colors, const uint32_t count, const float share) {
-    const float place = (share < 0.0F ? 0.0F : share > 1.0F ? 1.0F : share) * STATIC_CAST(float, count - 1U);
-    const uint32_t low = STATIC_CAST(uint32_t, place);
-#pragma clang unsafe_buffer_usage begin
-    const simd_float4 first = colors[low];
-    const simd_float4 last = colors[low + 1U < count ? low + 1U : low];
-#pragma clang unsafe_buffer_usage end
-    const float part = place - STATIC_CAST(float, low);
-    const float alpha = first.w + (last.w - first.w) * part;
-    const float gain = alpha > 0.0F ? 1.0F / alpha : 0.0F;
-    const simd_float4 tone = {gain * (first.x + (last.x - first.x) * part), gain * (first.y + (last.y - first.y) * part), gain * (first.z + (last.z - first.z) * part), alpha};
-    return tone;
-}
+MEANING("Straight color of a line a share of the way from the first of its own premultiplied colors to the last, or clear with no colors") [[gnu::nothrow]] simd_float4 effect_layer_line_tone(
+    const simd_float4* colors, uint32_t count, float share);
 
 MEANING("Straight color of a line at a turn of its wave, with its light, as red runs behind green there and blue ahead") static inline simd_float4 effect_layer_line_shown(
     const effect_layer_line line, const simd_float4* const colors, const uint32_t count, const float turns) {
