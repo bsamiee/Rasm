@@ -235,6 +235,11 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
             Expect.Close(new(0.5f, 0.4f, 0.35f, 1f), texel.Values(material_property.color), 5e-3f);
             Expect.Close([0.1f, 0f], [texel.surface.roughness, texel.surface.haze[3]], 5e-3f);
         }
+
+        MaterialMaps shared = MaterialMaps.Of(maps.Values.With(material_property.haze_within, [0.5f])).ThrowIfFail();
+        material_texel apart = Sampled((await ReturnedAsync(new MaterialX(), shared, "maple.mtlx")).Maps, 0);
+        Expect.Close(new(0.5f, 0.45f, 0.425f, 1f), apart.Values(material_property.color), 5e-3f);
+        Expect.Close([0.1f, 0.2f, 0.6f, 0f], [apart.surface.roughness, apart.surface.haze[3], apart.surface.haze_roughness, apart.surface.haze_within], 5e-3f);
     }
 
     // --- [MATERIALX]

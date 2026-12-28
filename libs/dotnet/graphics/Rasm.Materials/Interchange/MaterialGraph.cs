@@ -274,7 +274,7 @@ internal sealed class MaterialGraph {
            let written = FidelityTable.OpenPbr.Stated.Add(material_property.visibility).Filter(property => property switch {
                material_property.visibility => shaded,
                material_property.slope_variance or material_property.slope_covariance or material_property.coat_slope_variance or material_property.coat_slope_covariance
-                   or material_property.coat_thickness or material_property.coat_height => false,
+                   or material_property.coat_thickness or material_property.coat_height or material_property.haze_within => false,
                material_property.height => height.IsSome,
                material_property.haze or material_property.haze_roughness or material_property.haze_anisotropy => layered,
                _ => true,
