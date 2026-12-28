@@ -20,7 +20,8 @@
 
 typedef enum __attribute__((enum_extensibility(closed))) shading_distance_field : uint32_t {
     shading_distance_field_empty,
-    shading_distance_field_ellipse MEANING("Half its size, the exponent of its outline, 2 for an ellipse, and the share of its shorter half side left open in the middle. The next pair narrows one tip from -1 to 1 and bends the positive tip sideways in half widths"),
+    shading_distance_field_ellipse MEANING("Half its size, the exponent of its outline, 2 for an ellipse, and the share of its shorter half side left open in the middle. The next pair narrows one "
+                                           "tip from -1 to 1 and bends the positive tip sideways in half widths"),
     shading_distance_field_box MEANING("Half its size, the radius of its corners as a share of its shorter half side, then their smoothness, 0 for round corners and 1 for continuous ones"),
     shading_distance_field_polygon,
     shading_distance_field_cross,
@@ -597,8 +598,14 @@ inline auto Shape_sample<Number>::outlined(const float line) const -> Shape_samp
 
 // --- [FIGURES]
 
-static inline auto superellipse(const float2 extent, const float exponent, const float hole = 0.0F) {
-    return [=](const auto x, const auto y) {
+template <typename Number>
+static inline auto reshaped(const Shape_sample<Dual<2>>& local, const float scale, const Number x, const Number y) -> Shape_sample<Number> {
+    const Dual<2> rate = length(gradient(local.distance));
+    return {chained(rate.value > 0.0F ? local.distance / rate : local.distance * scale, x, y), local.width * scale, local.gap * scale};
+}
+
+static inline auto superellipse(const float2 extent, const float exponent, const float hole = 0.0F, const float2 profile = 0.0F) {
+    const auto oval = [=](const auto x, const auto y) {
         using metal::abs;
         const float2 inverse = 1.0F / extent;
         const float interior = metal::min(extent.x, extent.y);
@@ -622,21 +629,15 @@ static inline auto superellipse(const float2 extent, const float exponent, const
         const Shape_sample whole{primal(longest) > 0.0F ? measured() : decltype(measured())(-interior), 2.0F * interior};
         return hole > 0.0F ? Shape_sample{whole.distance + 0.5F * band, whole.width - band}.outlined(band) : whole;
     };
-}
-
-static inline auto bent_oval(const float4 figure, const float2 profile) {
-    const auto oval = superellipse(figure.xy, figure.z, figure.w);
     return [=](const auto x, const auto y) {
         const auto bent = [&] {
             const Dual<2> up(primal(y), float2(0.0F, 1.0F));
             const Dual<2> across(primal(x), float2(1.0F, 0.0F));
-            const Dual<2> along = max(-1.0F, min(up / figure.y, 1.0F));
+            const Dual<2> along = max(-1.0F, min(up / extent.y, 1.0F));
             const Dual<2> tip = max(along, 0.0F);
             const Dual<2> width = max(1.0F - profile.x * along, FLT_EPSILON);
-            const auto point = oval((across - figure.x * profile.y * tip * tip * tip) / width, up);
-            const Dual<2> rate = length(gradient(point.distance));
-            const Dual<2> distance = rate.value > 0.0F ? point.distance / rate : point.distance;
-            return Shape_sample{chained(distance, x, y), point.width * width.value, point.gap * width.value};
+            const float scale = metal::min(extent.x * width.value, extent.y) / metal::min(extent.x, extent.y);
+            return reshaped(oval((across - extent.x * profile.y * tip * tip * tip) / width, up), scale, x, y);
         };
         return metal::any(metal::abs(profile) > 0.0F) ? bent() : oval(x, y);
     };
@@ -702,8 +703,7 @@ static inline auto stretched(const Shape shape, const float2 extent) {
         const auto even = [&] { return shape(x * inverse.x, y * inverse.x).scaled(narrow); };
         const auto uneven = [&] {
             const auto drawn = shape(Dual<2>(primal(x) * inverse.x, float2(inverse.x, 0.0F)), Dual<2>(primal(y) * inverse.y, float2(0.0F, inverse.y)));
-            const Dual<2> steepness = length(gradient(drawn.distance));
-            return Shape_sample{chained(steepness.value > 0.0F ? drawn.distance / steepness : drawn.distance * narrow, x, y), drawn.width * narrow, drawn.gap * narrow};
+            return reshaped(drawn, narrow, x, y);
         };
         return scale.x == scale.y ? even() : uneven();
     };
@@ -941,7 +941,7 @@ template <typename Number, typename Pictures = No_pictures>
         case shading_distance_field_empty:
             return {};
         case shading_distance_field_ellipse:
-            return drawn(bent_oval(first, second.xy));
+            return drawn(superellipse(first.xy, first.z, first.w, second.xy));
         case shading_distance_field_box:
             return drawn(Rounded_rectangle{first.xy, float4(first.z * narrow), first.w});
         case shading_distance_field_polygon:
