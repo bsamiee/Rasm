@@ -5,7 +5,6 @@ using Rasm.Drafting.Linework;
 using Rasm.Drafting.Scales;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
-using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;

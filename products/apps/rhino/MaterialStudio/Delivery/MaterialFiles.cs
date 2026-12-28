@@ -6,7 +6,6 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
-using Rasm.Materials.Metal;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -153,13 +152,9 @@ internal static class MaterialFiles {
            select unit;
 
     private static IO<Unit> Streamed(RhinoDoc doc, MaterialFinish finish, int texels, FilePath file)
-        => from design in DesignMaterial.Resolve(finish.Design, doc)
-           from library in IO.lift(design.Library)
-           from extent in IO.lift(PixelExtent.Validated(texels, texels))
-           from saved in MaterialBake.InBackground((from program in use(library.Compile(design))
-                                                    from raster in use(program.Raster(new MaterialDomain.Tile(extent) { Width = Some(finish.Formed) }))
-                                                    from written in FilePublication.Write(file, stream => raster.Archive(stream), durability: Durability.Atomic)
-                                                    select written).Bracket())
+        => from forming in IO.lift(static () => DesignMaterial.Forming)
+           from design in DesignMaterial.Resolve(finish.Design, doc)
+           from saved in MaterialBake.InBackground(FilePublication.Write(file, stream => forming.Write(finish with { Design = design }, texels, stream), durability: Durability.Atomic))
            select saved;
 
     // --- [OBJECTS]
