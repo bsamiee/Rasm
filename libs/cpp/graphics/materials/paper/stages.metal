@@ -18,6 +18,7 @@ MATERIAL_STAGE(material_marbling);
 MATERIAL_STAGE(material_impression);
 MATERIAL_STAGE(material_tearing);
 MATERIAL_STAGE(material_corrugation);
+MATERIAL_SPACINGS(material_corrugation);
 MATERIAL_STAGE(material_board_edge);
 MATERIAL_STAGE(material_cockling);
 MATERIAL_STAGE(material_foxing);
