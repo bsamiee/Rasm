@@ -19,10 +19,12 @@ namespace Rasm.Grasshopper.Components;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal interface IDeclaredHost : IAnimatableObject, IStateHost {
+internal interface IDeclaredHost : IAnimatableObject, IStateHost, IBakeAware {
     public ComponentHost Host { get; }
 
     Fin<StateSource<TState>> IStateHost.State<TState>() => Host.State<TState>();
+
+    string[] IBakeAware.BakeShapes(BakeContext context, BakeUpdateMode mode) => Host.Baked(context, mode);
 
     bool IAnimatableObject.CanAnimate => Host.Animates;
 
@@ -33,7 +35,7 @@ internal interface IDeclaredHost : IAnimatableObject, IStateHost {
     IObjectState IAnimatableObject.Animate(IObjectState start, IObjectState end, long currentFrame, long totalFrames) => Host.Posed(start, end, currentFrame, totalFrames);
 }
 
-internal sealed class ModularHost<TDefinition> : ModularComponent, ICustomIoId, IPinCushion, IBakeAware, IDeclaredHost
+internal sealed class ModularHost<TDefinition> : ModularComponent, ICustomIoId, IPinCushion, IDeclaredHost
     where TDefinition : IDefined<ObjectDefinition> {
     private static readonly ComponentDefinition s_definition = (ComponentDefinition)ObjectDeclaration<TDefinition>.Definition;
     private static readonly PortSet s_ports = s_definition.Layout.ThrowIfFail();
@@ -85,12 +87,10 @@ internal sealed class ModularHost<TDefinition> : ModularComponent, ICustomIoId, 
 
     protected override void PopulateDisplay(SolutionData result, DisplayBag bag, CancellationToken token) => _ = Host.Displayed(result, bag, base.PopulateDisplay, token);
 
-    string[] IBakeAware.BakeShapes(BakeContext context, BakeUpdateMode mode) => Host.Baked(context, mode);
-
     public override void AppendToInputPanel(InputPanel panel) => _ = Host.Panelled(panel, base.AppendToInputPanel);
 }
 
-internal sealed class VariableHost<TDefinition> : Component, ICustomIoId, IPinCushion, IBakeAware, IDeclaredHost
+internal sealed class VariableHost<TDefinition> : Component, ICustomIoId, IPinCushion, IDeclaredHost
     where TDefinition : IDefined<ObjectDefinition> {
     private static readonly ComponentDefinition s_definition = (ComponentDefinition)ObjectDeclaration<TDefinition>.Definition;
     private static readonly PortSet s_ports = s_definition.Layout.ThrowIfFail();
@@ -163,8 +163,6 @@ internal sealed class VariableHost<TDefinition> : Component, ICustomIoId, IPinCu
         => _ = Host.Cache(data, rules, base.UpdateDisplay, token);
 
     protected override void PopulateDisplay(SolutionData result, DisplayBag bag, CancellationToken token) => _ = Host.Displayed(result, bag, base.PopulateDisplay, token);
-
-    string[] IBakeAware.BakeShapes(BakeContext context, BakeUpdateMode mode) => Host.Baked(context, mode);
 
     public override void AppendToInputPanel(InputPanel panel) => _ = Host.Panelled(panel, base.AppendToInputPanel);
 
