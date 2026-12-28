@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Drawing;
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -13,6 +14,7 @@ using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal;
@@ -59,6 +61,9 @@ public sealed partial class RenderGuide {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class FrameImaging {
+    internal static IO<PixelFrame> Subject(PixelFrame light)
+        => OperatingSystem.IsMacOS() ? ForegroundMask.Read(light) : IO.fail<PixelFrame>(Fault.Of(RhinoReason.Unsupported, nameof(ForegroundMask)));
+
     public static PixelContent Light(Gamut working) => new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.Linear(working));
 
     // --- [FRAMES]
@@ -102,10 +107,13 @@ public static class FrameImaging {
     extension(PixelView view) {
         [SupportedOSPlatform("macos")]
         public Fin<TextureLease> Upload(TexturePool textures)
-            => textures.Leased(new TextureShape(PixelExtent.Validated(view.Size.Width, view.Size.Height).ThrowIfFail(), view.Format.Map(
-                rgba32f: MTLPixelFormat.RGBA32Float, rgba16f: MTLPixelFormat.RGBA16Float,
-                rgba8: MTLPixelFormat.RGBA8Unorm, bgra8: MTLPixelFormat.BGRA8Unorm), MTLTextureUsage.ShaderRead),
-                view.Bytes.AsSpan2D(0, view.Size.Height, view.Size.Width * view.Format.Bytes, view.Stride - view.Size.Width * view.Format.Bytes), view.BottomUp);
+            => PixelExtent.Validated(view.Size.Width, view.Size.Height) switch {
+                Fin<PixelExtent>.Fail(var error) => error,
+                Fin<PixelExtent>.Succ(var extent) => textures.Leased(new TextureShape(extent, view.Format.Map(
+                    rgba32f: MTLPixelFormat.RGBA32Float, rgba16f: MTLPixelFormat.RGBA16Float,
+                    rgba8: MTLPixelFormat.RGBA8Unorm, bgra8: MTLPixelFormat.BGRA8Unorm), MTLTextureUsage.ShaderRead),
+                    view.Bytes.AsSpan2D(0, extent.Height, view.Row(0).Length, view.Stride - view.Row(0).Length), view.BottomUp),
+            };
     }
 
     extension(CameraView view) {
@@ -173,6 +181,9 @@ public static class FrameImaging {
 
     private static Fin<Option<Transfer.Gamma>> Signal(Option<float> gamma) => gamma.Traverse(static exponent => Transfer.Gamma.Of(exponent)).As();
 
+}
+
+public static class SceneImaging {
     // --- [LIGHTS]
 
     extension(LightingSetup setup) {
@@ -200,22 +211,23 @@ public static class FrameImaging {
     }
 
     private static Fin<Seq<RigLight>> Standing(LightingSetup plain)
-        => (plain.Lamps.Map(static (lamp, index) => Colored(lamp.Temperature, lamp.Gel, lamp.Light).Map(color => Lit(lamp, index, color)))
+        => (plain.Lamps.Map(static (lamp, index) => Colored(lamp.Temperature, lamp.Gel, lamp.Light).Bind(color => Lit(lamp, index, color)))
             + (plain.Sky.Level > 0f
                 ? Seq(Colored(plain.Sky.Temperature, plain.Sky.Gel, plain.Sky.Light).Map(color => new RigLight(nameof(LightingSetup.Sky), nameof(LightingSetup.Sky), new RigEmitter.AmbientLight(),
-                    Angle.Zero, Angle.Zero, 0d, Angle.Zero, double.Log2(plain.Sky.Level), color, Rhino.Geometry.Light.ConstantAttenuationVector)))
+                    Angle.Zero, Angle.Zero, 0d, Angle.Zero, double.Log2(plain.Sky.Level), color, Light.ConstantAttenuationVector)))
                 : [])).Traverse(identity).As();
 
-    private static RigLight Lit(LightRigLamp lamp, int index, LightColor color) {
-        RigEmitter emitter = lamp.Shape switch {
+    private static Fin<RigLight> Lit(LightRigLamp lamp, int index, LightColor color) {
+        Fin<RigEmitter> emitter = lamp.Shape switch {
             LampShape.Distant => new RigEmitter.DirectionalLight(),
             LampShape.Tube => new RigEmitter.LinearLight(Angle.FromRadians(2d * double.Atan(double.Tan((double)lamp.Size.Radians / 2d) / lamp.Aspect))),
-            _ when lamp.Coned => new RigEmitter.SpotLight(lamp.Beam / 2, 1d - lamp.Blend),
+            LampShape.Rectangle or LampShape.Ellipse or LampShape.Sphere when lamp.Coned => new RigEmitter.SpotLight(lamp.Beam / 2, 1d - lamp.Blend),
             LampShape.Rectangle or LampShape.Ellipse => new RigEmitter.RectangularLight(lamp.Aspect),
             LampShape.Sphere => new RigEmitter.PointLight(),
+            _ => Fault.Of(RhinoReason.Unsupported, lamp.Shape),
         };
-        return new($"{lamp.Role}{index}", lamp.Role.ToString(), emitter, lamp.Azimuth, lamp.Elevation, lamp.Distance, lamp.Size, lamp.Stops, color,
-            emitter is RigEmitter.DirectionalLight ? Rhino.Geometry.Light.ConstantAttenuationVector : Rhino.Geometry.Light.InverseSquaredAttenuationVector);
+        return emitter.Map(source => new RigLight(string.Create(CultureInfo.InvariantCulture, $"{lamp.Role}{index}"), lamp.Role.ToString(), source, lamp.Azimuth, lamp.Elevation, lamp.Distance, lamp.Size, lamp.Stops, color,
+            source is RigEmitter.DirectionalLight ? Light.ConstantAttenuationVector : Light.InverseSquaredAttenuationVector));
     }
 
     private static Option<LightRigLamp> Lamp(RigLight light)
@@ -244,9 +256,9 @@ public static class FrameImaging {
     extension(Rectangle3d sheet) {
         public Widget Contour(PixelExtent extent, DistanceField.Placed boundary, WidgetStyle? style = null, Option<UnitRect> clip = default) {
             Rectangle3d region = clip.Map(area => sheet.Cropped(area)).IfNone(sheet);
-            Rhino.Geometry.Plane plane = sheet.Plane with { Origin = sheet.PointAt(0d, 1d) };
-            Transform mapped = Transform.PlaneToPlane(Rhino.Geometry.Plane.WorldXY, plane)
-                * Transform.Scale(Rhino.Geometry.Plane.WorldXY, sheet.Width / extent.Width, -sheet.Height / extent.Height, 1d);
+            Plane plane = sheet.Plane with { Origin = sheet.PointAt(0d, 1d) };
+            Transform mapped = Transform.PlaneToPlane(Plane.WorldXY, plane)
+                * Transform.Scale(Plane.WorldXY, sheet.Width / extent.Width, -sheet.Height / extent.Height, 1d);
             return region is not { IsValid: true, Width: > 0d, Height: > 0d } ? Widget.Empty : new WidgetPart(new Primitive.Built((mapped, boundary, region), conditions => IO.lift(() =>
                 Contours(boundary, mapped, region, conditions.Tolerances.Absolute)))) {
                 Role = WidgetRole.Line, Style = style ?? WidgetStyle.Empty,
@@ -272,7 +284,7 @@ public static class FrameImaging {
 
     private static Seq<Func<Curve?>> Curves(DistanceField field)
         => field switch {
-            DistanceField.Shape({ Exponent: 2f } shape, var half) when shape.Kind == ShapeKind.Ellipse => [() => new Ellipse(Rhino.Geometry.Plane.WorldXY, half.X, half.Y).ToNurbsCurve()],
+            DistanceField.Shape({ Exponent: 2f } shape, var half) when shape.Kind == ShapeKind.Ellipse => [() => new Ellipse(Plane.WorldXY, half.X, half.Y).ToNurbsCurve()],
             DistanceField.Shape({ Exponent: 1f } shape, var half) when shape.Kind == ShapeKind.Ellipse => [
                 () => new PolylineCurve([new Point3d(half.X, 0d, 0d), new Point3d(0d, half.Y, 0d), new Point3d(-half.X, 0d, 0d),
                     new Point3d(0d, -half.Y, 0d), new Point3d(half.X, 0d, 0d)]),
@@ -281,7 +293,7 @@ public static class FrameImaging {
                 => [() => BoxCurve(half, rounding * float.Min(half.X, half.Y))],
             DistanceField.Shape({ Exponent: 2f, Inset: > 0f and var inset } shape, var half) when shape.Kind == ShapeKind.Ring && half.X.Equals(half.Y)
                 => Seq(half.X, half.X * (1f - inset)).Filter(static radius => radius > 0f)
-                    .Map<Func<Curve?>>(static radius => () => new Circle(Rhino.Geometry.Plane.WorldXY, radius).ToNurbsCurve()),
+                    .Map<Func<Curve?>>(static radius => () => new Circle(Plane.WorldXY, radius).ToNurbsCurve()),
             DistanceField.Shape({ Apex: var apex, Roundness: 0f } shape, var half) when shape.Kind == ShapeKind.Triangle => [() => new PolylineCurve([
                 new Point3d(-half.X, -half.Y, 0d), new Point3d(half.X, -half.Y, 0d), new Point3d(apex * half.X, half.Y, 0d), new Point3d(-half.X, -half.Y, 0d),
             ])],
@@ -301,11 +313,11 @@ public static class FrameImaging {
     }
 
     private static Curve? BoxCurve(Vector2 half, float radius) {
-        Rectangle3d bounds = new(Rhino.Geometry.Plane.WorldXY, new Interval(-half.X, half.X), new Interval(-half.Y, half.Y));
+        Rectangle3d bounds = new(Plane.WorldXY, new Interval(-half.X, half.X), new Interval(-half.Y, half.Y));
         return radius switch {
             0f => bounds.ToNurbsCurve(),
             _ when radius < float.Min(half.X, half.Y) => Curve.CreateArcCornerRectangle(bounds, radius),
-            _ when half.X.Equals(half.Y) => new ArcCurve(new Circle(Rhino.Geometry.Plane.WorldXY, radius)),
+            _ when half.X.Equals(half.Y) => new ArcCurve(new Circle(Plane.WorldXY, radius)),
             _ => Capsule(half - new Vector2(radius), radius),
         };
     }

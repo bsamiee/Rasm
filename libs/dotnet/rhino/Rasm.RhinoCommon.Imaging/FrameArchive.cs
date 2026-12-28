@@ -7,7 +7,6 @@ using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
-using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Documents;
@@ -57,8 +56,7 @@ public sealed class FrameArchive : IRenderedFrame {
     public static IO<FrameArchive> Read(FilePath layers) => s_read.Read(layers.To());
 
     private static IO<FrameArchive> Opened(FilePath file)
-        => from key in Generation(file)
-           from read in PictureFile.Exr.Open(file.To(), source => IO.lift(
+        => Generation(file).Bind(key => PictureFile.Exr.Open(file.To(), source => IO.lift(
                from light in source.Planes.Find(static plane => plane.Name == Some(RenderChannel.Rgba.Channel.ToString())).ToFin(Fault.Of(RhinoReason.Missing, (file, RenderChannel.Rgba.Channel)))
                from extent in light.DisplayExtent.ToFin(Fault.Of(RhinoReason.Missing, (file, nameof(ExrPlane.DisplayExtent))))
                from working in light.Content.Encoding.Map(static encoding => encoding.Gamut).ToFin(Fault.Of(RhinoReason.Missing, (file, nameof(Working))))
@@ -70,8 +68,7 @@ public sealed class FrameArchive : IRenderedFrame {
                from stamp in Decoded<DocumentStamp>(fields, nameof(DocumentStamp))
                from previous in Decoded<CameraView>(fields, nameof(PreviousCamera))
                from time in Decoded<NodaTime.Duration>(fields, nameof(Time))
-               select new FrameArchive(file, key, extent, working, camera, window, guides) { Owners = owners.IfNone([]), Stamp = stamp, PreviousCamera = previous, Time = time }))
-           select read;
+               select new FrameArchive(file, key, extent, working, camera, window, guides) { Owners = owners.IfNone([]), Stamp = stamp, PreviousCamera = previous, Time = time })));
 
     private static IO<UInt128> Generation(FilePath file)
         => FileStamp.Of(file).Map(stamp => stamp.AppendDigest(new XxHash128().Text(file.To())).GetCurrentHashAsUInt128());
@@ -97,16 +94,16 @@ public sealed class FrameArchive : IRenderedFrame {
 
     [Description("Share of each pixel that belongs to the subject. Its size is the finder's own")]
     internal Picture Subject
-        => Deferred(nameof(Subject), new PixelContent.Values(), None, this.Plane(RenderChannel.Rgba, FrameImaging.Light(Working)).Bind(static light => ForegroundMask.Read(light.Rebased())));
+        => Deferred(nameof(Subject), new PixelContent.Values(), None, this.Plane(RenderChannel.Rgba, FrameImaging.Light(Working)).Bind(static light => FrameImaging.Subject(light.Rebased())));
 
-    private Picture Deferred(string plane, PixelContent content, Option<Rectangle> region, IO<PixelFrame> read)
+    private Picture.Image Deferred(string plane, PixelContent content, Option<Rectangle> region, IO<PixelFrame> read)
         => new Picture.Image(new PixelSource.Deferred(new XxHash128().Integer(Key).Text(plane)
             .Optional(region, static (digest, area) => digest.Integer(area.X).Integer(area.Y).Integer(area.Width).Integer(area.Height)).GetCurrentHashAsUInt128(),
             content, read.Map(static frame => (PixelReader)frame)));
 
     [Description("The shot as effects read it. A frame comes from the smallest file that holds the size asked for, so a preview and the full picture read one file where they ask for one size")]
     internal static IO<Shot> Shot(FrameSequence frames, PixelExtent drawn, Func<FrameArchive, Option<PixelExtent>, Fin<(Picture Input, EffectContext Context)>> build)
-        => toSeq(frames.Files).MapM(Environment.ProcessorCount, static row => row.Value.MapM(Read).Map(saved => (row.Key, Saved: toSeq(saved.OrderBy(static file => file.Extent.Width)).Strict())))
+        => frames.Files.AsIterable().ToSeq().MapM(Environment.ProcessorCount, static row => row.Value.MapM(Read).Map(saved => (row.Key, Saved: toSeq(saved.OrderBy(static file => file.Extent.Width)).Strict())))
             .Map(rows => {
                 HashMap<int, Seq<FrameArchive>> held = toHashMap(rows);
                 return new Shot(

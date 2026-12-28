@@ -117,7 +117,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            from foreground in subject.Traverse(static read => read).As()
            from shown in IO.lift(foreground.Traverse(mask => window.Filter(_ => mask.Size != source && mask.Size.ShortSide > 1).Match(
                Some: area => Enlarged(Picture.Of(mask), mask.Size, source, area),
-               None: () => Fin.Succ(Windowed(Picture.Of(mask), mask.Size, size, Resampling.Linear, window.Filter(_ => mask.Size == source))))).As())
+               None: () => Windowed(Picture.Of(mask), mask.Size, size, Resampling.Linear, window.Filter(_ => mask.Size == source)))).As())
            let started = new EffectContext(size, Working, Display) {
                Window = window.Map(area => (source, area.Location)),
                Depth = Depth,
@@ -322,7 +322,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            let target = size.Map(extent.Fitted).IfNone(extent)
            let run = this with { Working = source.Working, OwnerIds = original.Owners.Map(_ => source.RenderIds) || OwnerIds, Camera = Camera || frame.View }
            from clean in Cleans ? run.Cleaned(source) : IO.pure(Option<PixelFrame>.None)
-           from graph in run.Graph(chain, extent, target, source.Roles, ForegroundMask.Read(source.Light), input: clean.Map(Picture.Of))
+           from graph in run.Graph(chain, extent, target, source.Roles, FrameImaging.Subject(source.Light), input: clean.Map(Picture.Of))
            select (graph, source.Pixels(target));
 
     // --- [NOISE]
@@ -338,7 +338,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                              from placed in Stack.TryInsert(cleaning.Effects[0])
                              from stack in placed.Stack.Applied(new EffectEdit.Move(placed.Edit.Effect.Id, To: 0))
                              select this with { Stack = stack, SourceDenoise = None },
-            None: () => Fin.Succ(this));
+            None: () => this);
 
     private Seq<RenderGuide> Wanted(EffectChain chain)
         => (chain.Guides + Cleaning.Map(static denoise => denoise.Guides.Roles.Choose(RenderGuide.For)).IfNone([])).Distinct().Strict();
@@ -387,7 +387,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            from file in layers.Match(
                Some: held => (held with { Working = Working }).Read(view).Bind(beside => Layered(path, depth, held.Naming, picture, drawn.Value.Encoding, beside)),
                None: () => IO.lift(PictureFile.Of(picture, path.To(), depth)))
-           let stated = metadata.IfNone(() => FileMetadata.Empty with { Density = PrintWidth.Map(width => picture.Extent.Width / width.Inches) })
+           let stated = metadata.IfNone(() => FileMetadata.Empty with { Density = PrintWidth.Map(width => picture.Extent.Width / (double)width.Inches) })
            from saved in file.Save(path.To(), drawn.Value.Encoding.Transfer is Transfer.Pq or Transfer.Hlg ? stated with { Mastered = stated.Mastered | Some(drawn.Value.Display) } : stated)
            select saved;
 
@@ -465,7 +465,7 @@ internal sealed record FrameOverview(PixelExtent Extent, Picture Light, IO<Pixel
     internal static FrameOverview Of(IRenderedFrame frame, PixelExtent size, Gamut working, Seq<RenderGuide> guides) {
         byte[] key = Guid.NewGuid().ToByteArray();
         IO<PixelFrame> light = Read(RenderChannel.Rgba, FrameImaging.Light(working), Resampling.Linear);
-        return new(size, Plane(RenderChannel.Rgba, FrameImaging.Light(working), light), light.Bind(static pixels => ForegroundMask.Read(pixels)),
+        return new(size, Plane(RenderChannel.Rgba, FrameImaging.Light(working), light), light.Bind(FrameImaging.Subject),
             toHashMap(guides.Map(guide => (guide.Plane, Plane(guide.Channel, new PixelContent.Values(), Read(guide.Channel, new PixelContent.Values(), StackRun.Sampled(guide.Plane)))))));
 
         Picture Plane(RenderChannel.Standard channel, PixelContent content, IO<PixelFrame> read)
