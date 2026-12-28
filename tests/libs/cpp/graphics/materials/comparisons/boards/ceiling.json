@@ -4,14 +4,50 @@
         "reference": "Ceiling Interior_Poly Haven",
         "width": 2.0,
         "formed": [
-            { "stage": "material_plaster", "base": "sand_float", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.2, 0.158, 0.13], "roughness": 0.76 }, "relief": 0.00031, "pitch": 0.01 } } } } },
-            { "stage": "material_application", "base": "brush", "pass": [0.18, 0.1] }
+            {
+                "stage": "material_plaster",
+                "base": "stucco_coarse",
+                "coats": {
+                    "undercoat": { "mix": { "matrix": { "body": { "color": [0.161, 0.13, 0.106] } } } },
+                    "finish": {
+                        "mix": {
+                            "matrix": { "body": { "color": [0.2, 0.158, 0.13], "roughness": 0.76 }, "relief": 0.002, "pitch": 0.043, "mottle": 0.02 },
+                            "aggregate": {
+                                "packing": {
+                                    "grading": {
+                                        "sieves": [
+                                            { "opening": 0.045, "passing": 1 },
+                                            { "opening": 0.012, "passing": 0 }
+                                        ]
+                                    }
+                                }
+                            }
+                        },
+                        "tool": { "pass": [0.084, 0.056], "bead": 0.0012, "stipple": [0.032, 0.024], "relief": 0.00069, "missed": 0 },
+                        "thickness": 0.005,
+                        "tear": 0.002,
+                        "struck": 0.74
+                    },
+                    "brown": { "mix": { "matrix": { "body": { "color": [0.187, 0.146, 0.122] } } } }
+                }
+            }
         ]
     },
     {
         "name": "ambientcg-office-ceiling-005",
         "reference": "Office Ceiling 005_ambientCG#procedural",
         "width": 13.0,
-        "formed": [{ "stage": "material_acoustic_tile", "base": "fissured", "body": { "body": { "color": [0.89, 0.89, 0.89] } }, "tiles": { "size": [0.62, 0.62], "joint": [0.03, 0.03] }, "rail": { "color": [0.8, 0.8, 0.8] }, "fitting": { "color": [0.13, 0.13, 0.13], "roughness": 0.3, "ior": 1.5 }, "fittings": [5, 5] }]
+        "formed": [
+            {
+                "stage": "material_acoustic_tile",
+                "base": "fissured",
+                "body": { "body": { "color": [0.89, 0.89, 0.89] }, "mottle": 0.005, "relief": 0.00009 },
+                "tiles": { "size": [0.62, 0.62], "joint": [0.03, 0.03], "depth": 0.002 },
+                "rail": { "color": [0.727, 0.727, 0.727] },
+                "fitting": { "color": [0.13, 0.13, 0.13], "roughness": 0.3, "ior": 1.5 },
+                "fittings": [5, 5],
+                "fissures": { "opacity": 0.2 }
+            }
+        ]
     }
 ]
