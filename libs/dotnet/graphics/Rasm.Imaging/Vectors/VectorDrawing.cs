@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
+using Rasm.Geometry.Paths;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Vectors;
