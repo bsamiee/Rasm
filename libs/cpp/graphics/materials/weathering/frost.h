@@ -11,7 +11,7 @@ enum { material_frost_orders = 4 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(wear, 0.2F) material_frost {
+typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost {
     material_fronts growth MEANING("Nuclei and the reach of their crystals, the dose being hours of frost");
     float hours PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Hours of frost, 0 for none");
     float stems PARAMETER(parameter_unit_one, 1.0F, 12.0F, "Stems leaving a nucleus");
@@ -36,8 +36,9 @@ typedef struct ROLE(wear, 0.2F) material_frost {
     STAGE
 } material_frost;
 
-typedef struct ROLE(wear, 0.2F) material_frost_damage {
-    float frosts PARAMETER(parameter_unit_one, 0.0F, 100000.0F, "Times it froze and thawed while wet") USUAL(0.0F, 1000.0F);
+typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
+    float frosts PARAMETER(parameter_unit_one, 0.0F, 366.0F, "Days a year that freeze and thaw it while wet") USUAL(0.0F, 100.0F);
+    float years PARAMETER(parameter_unit_year, 0.0F, 10000.0F, "Time it stood in them, a face opened later having had less") USUAL(0.0F, 300.0F);
     float endurance PARAMETER(parameter_unit_one, 1.0F, 100000.0F, "Frosts after which half of a soaked face with no hardness has scaled once") USUAL(5.0F, 200.0F);
     float critical PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Fill of the pores past which ice has no room to grow in, 0.917 by the volume of ice and lower where water moves slowly")
         USUAL(0.7F, 0.95F);
@@ -50,7 +51,7 @@ typedef struct ROLE(wear, 0.2F) material_frost_damage {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the fresh break");
     float softening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its hardness the ground under a scale lost to fine cracks") USUAL(0.0F, 0.6F);
     float crumbs PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of what broke off that lies loose on the break until water takes it") USUAL(0.0F, 0.1F);
-    uint32_t seed MEANING("Draw of the scales");
+    uint32_t seed SEED("Draw of the scales");
     WEAR
 } material_frost_damage;
 
@@ -149,7 +150,7 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
 
 [[gnu::always_inline]] inline auto material_frost_damage::lost(const Surface_state held) const -> Dual<2> {
     constexpr float most_scales = 4.0F;
-    const float scaled = metal::min(M_LN2_F * frosts / endurance, most_scales);
+    const float scaled = metal::min(M_LN2_F * frosts * metal::min(years, held.age) / endurance, most_scales);
     const float soaked = metal::saturate(safe_div(held.moisture.value - critical, 1.0F - critical));
     const float inward = metal::max(metal::min(-held.edge.value, held.boundary_distance), 0.0F);
     const float cornered = metal::exp(-safe_div(inward, arris, INFINITY));
@@ -175,15 +176,13 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
 [[gnu::always_inline]] inline auto material_frost_damage::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     const float bared = metal::saturate(safe_div(taken.value, 0.25F * thickness * least * breadth));
     const Dual<2> left = taken.without_unresolved_variance() * crumbs;
-    const Dual<2> loose = held.surroundings.loose + left;
-    const float3 grains = held.surroundings.loose.value * held.surroundings.matter + left.value * held.surface.base.rgb;
     return held.with<&Surface_state::surface, &Surface_state::coat, &Surface_state::hardness, &Surface_state::deposit, &Surface_state::surroundings>(
         with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
             held.surface, metal::mix(held.surface.roughness, metal::max(roughness, held.surface.roughness), bared), metal::mix(held.surface.diffuse_roughness, 1.0F, bared)),
         held.coat + left,
         held.hardness * (1.0F - softening * bared),
         held.deposit * (1.0F - bared),
-        with<&Surface_surroundings::loose, &Surface_surroundings::matter>(held.surroundings, loose, safe_div(grains, float3(loose.value), held.surroundings.matter)));
+        held.surroundings.settled(left, held.surface.base.rgb));
 }
 
 #endif

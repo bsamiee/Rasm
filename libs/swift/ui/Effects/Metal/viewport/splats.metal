@@ -1,6 +1,6 @@
 #include "graphics/effects/viewport.h"
 #include "graphics/shading/camera.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/viewport/view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -117,6 +117,6 @@ static inline auto spherical_color(const device packed_half3* const coefficients
 
 [[fragment]] float4 viewport_splat_fragment(const Splat_vertex in [[stage_in]], const constant shader_splat_view& settings [[buffer(0)]]) {
     const float r2 = metal::length_squared(in.gaussian);
-    const auto shaded = [&] { return shading::with_coverage(float4(in.color.rgb, 1.0F), in.color.a * metal::max(metal::exp(-0.5F * r2) - in.rest, 0.0F)); };
+    const auto shaded = [&] { return with_coverage(float4(in.color.rgb, 1.0F), in.color.a * metal::max(metal::exp(-0.5F * r2) - in.rest, 0.0F)); };
     return r2 < settings.support * settings.support ? shaded() : float4(0.0F);
 }

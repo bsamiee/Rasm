@@ -1,21 +1,30 @@
-internal import Color
+public import Color
 internal import Darwin
 public import ImagingLayout
 internal import Rendering
 public import ShadingLayout
-internal import simd
+public import simd
 
 // --- [GRADING] -------------------------------------------------------------------------
 
-extension Affine_parameters { public static let neutral = Self(matrix: .identity) }
+extension Affine_parameters {
+    public static let neutral = Self(matrix: .identity)
+
+    public init(_ matrix: simd_float3x3, offset: SIMD3<Float> = .zero) {
+        let (x, y, z) = matrix.columns
+        self.init(matrix: .init(rows: (SIMD4(x, 0), SIMD4(y, 0), SIMD4(z, 0), SIMD4(offset, 1))))
+    }
+
+    public init(from source: Gamut, to target: Gamut) {
+        self.init(simd_float3x3([SIMD3<Double>(1, 0, 0), SIMD3(0, 1, 0), SIMD3(0, 0, 1)].map { axis in SIMD3<Float>(source.convert(axis, to: target)) }))
+    }
+}
 
 extension Range_parameters { public static let neutral = Self(gain: 1, offset: 0, low: -.infinity, high: .infinity) }
 
 extension Cdl_parameters {
     public static let neutral = Self(forward: 1, clamps: 0, slope: .init(.one), offset: .init(.zero), power: .init(.one), saturation: 1, luma: .init(Gamut.sRGB.luminanceWeights))
 }
-
-extension Exponent_parameters { public static let neutral = Self(mon_curve: 0, mirror: 1, passthrough: 0, forward: 1, power: .init(.one), offset: .init(.zero)) }
 
 extension Primary_parameters {
     public static let neutral = Self(
@@ -40,12 +49,6 @@ extension Grading_style_parameters {
     }()
 }
 
-extension Hue_weight_parameters {
-    public static let neutral = Self(center: .init(.zero), width: .init(SIMD3(repeating: .infinity)), softness: .init(.zero), style: .video, luminance: .init(Gamut.sRGB.luminanceWeights))
-}
-
-extension Hue_range_parameters { public static let neutral = Self(within: .neutral, shift: 0, saturation: 1, gain: 1, tint: .zero, isolated: 0) }
-
 extension Tone_parameters { public static let neutral = Self(zones: .init(), style: .video, zone_count: 0) }
 
 extension Rgb_curve_parameters { public static let standard = Self(curves: .init(), style: .video, preserve_hue: 1) }
@@ -60,10 +63,21 @@ extension Channels_parameters {
 }
 
 extension Channel_curve_parameters {
-    public init(_ table: ImageColorTable, domain: ClosedRange<Float> = 0...1) {
+    public init(length: Int, domain: ClosedRange<Float> = 0...1) {
         self.init(
             table: .init(), domain_minimum: .init(SIMD3(repeating: domain.lowerBound)), domain_maximum: .init(SIMD3(repeating: domain.upperBound)), red: .init(), green: .init(), blue: .init(),
-            length: UInt32(table.count), flags: [], hue_adjust: 0)
+            length: UInt32(length), flags: [], hue_adjust: 0)
+    }
+}
+
+extension Cube_parameters {
+    public init(
+        size: Int, minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: Lut_interpolation_code = .lut_interpolation_code_tetrahedral, keptTone: Float = 0, keptColor: Float = 0,
+        isExtended: Bool = false
+    ) {
+        self.init(
+            interpolation: interpolation, size: UInt32(size), domain_minimum: .init(minimum), domain_maximum: .init(maximum), lattice: .init(), volume: .init(), kept_tone: min(max(keptTone, 0), 1),
+            kept_color: min(max(keptColor, 0), 1), extended: isExtended ? 1 : 0, reserved: 0)
     }
 }
 
@@ -99,17 +113,34 @@ extension Log_curve_parameters {
 
 extension Dynamic_range_parameters { public static let standard = Self(white: 203, peak: 1000) }
 
-extension Log_parameters { public static let standard = Self(curve: .acescct, inverted: 0) }
+extension shading_transfer {
+    public static let linear = Self()
+    public static let sRGB = power(2.4, offset: 0.055)
+    public static let acescct = logarithmic(.acescct)
 
-extension Transfer_gamma_parameters { public static let standard = Self(transfer: .init(inverted: 0), exponent: 2.4, offset: 0.055) }
+    public static func power(_ exponent: Float, offset: Float = 0, below: shading_transfer_below = .mirrored) -> Self {
+        var curve = Self()
+        (curve.law, curve.below, curve.exponent, curve.offset) = (.power, below, .init(SIMD3(repeating: exponent)), .init(SIMD3(repeating: offset)))
+        return curve
+    }
 
-extension Transfer_pq_parameters { public static let standard = Self(transfer: .init(inverted: 0), range: .standard) }
+    public static func logarithmic(_ logarithm: Log_curve_parameters, below: shading_transfer_below = .continued) -> Self {
+        var curve = Self()
+        (curve.law, curve.below, curve.logarithm) = (.logarithmic, below, logarithm)
+        return curve
+    }
 
-extension Transfer_hlg_parameters { public static let standard = Self(transfer: .init(inverted: 0), range: .standard, luminance: .init(Gamut.rec2020.luminanceWeights), black: 0) }
+    public static func pq(_ range: Dynamic_range_parameters = .standard) -> Self {
+        var curve = Self()
+        (curve.law, curve.range) = (.pq, range)
+        return curve
+    }
 
-extension Transfer_log_parameters {
-    public static let standard = Self(
-        transfer: .init(inverted: 0), curve: .acescct, has_lower_segment: 0, lower: .lower_segment_code_logarithmic, joint: 0, below: .acescct, scale: 1, shift: 0, exponent: 1)
+    public static func hlg(_ range: Dynamic_range_parameters = .standard, black: Float = 0) -> Self {
+        var curve = Self()
+        (curve.law, curve.range, curve.black, curve.luminance) = (.hlg, range, black, .init(Gamut.rec2020.luminanceWeights))
+        return curve
+    }
 }
 
 // --- [TONE_CURVES] ---------------------------------------------------------------------
@@ -189,10 +220,10 @@ extension Quantized {
 // --- [FILM] ----------------------------------------------------------------------------
 
 extension Picture_grain {
-    public init(_ stock: film_stock_code, pixelMicrometers: Float, amount: SIMD3<Float> = .one, chroma: Float = 1, origin: metal_grid_origin = .init(), seed: UInt32 = 0, frame: UInt32 = 0) {
+    public init(_ stock: Film_stock, pixelMicrometers: Float, amount: SIMD3<Float> = .one, chroma: Float = 1, origin: metal_grid_origin = .init(), seed: UInt32 = 0, frame: UInt32 = 0) {
         self.init(
-            scan: .init(), grain: .init(frame: .init(gauge: .init(), stage: .camera, index: frame, reel: seed, pixel: pixelMicrometers, origin: origin), amount: .init(amount)), stock: stock,
-            chroma: chroma)
+            scan: .init(), grain: .init(frame: .init(gauge: .init(), stage: .camera, index: frame, reel: seed, pixel: pixelMicrometers, origin: origin), amount: .init(amount)), crystals: stock.grain,
+            ceiling: film_ceilings(stock), image: stock.image, chroma: chroma)
     }
 }
 
@@ -208,12 +239,6 @@ extension Lens_focus {
     }
 }
 
-extension Defocus_radius {
-    public init(through lens: Lens, sharp zone: SIMD2<Float> = .zero, strength: SIMD2<Float> = .one, scale: Float = 1, least: Float = 0, limit: Float) {
-        self.init(scale: .init(coverage: .init(), value: scale, least: least), lens: lens, zone: zone, strength: strength, limit: limit, reserved: 0)
-    }
-}
-
 extension World_position_parameters { public init(camera: shading_camera_pose) { self.init(camera: camera, axes: .identity) } }
 
 // --- [OVERLAYS] ------------------------------------------------------------------------
@@ -222,15 +247,15 @@ extension Difference_parameters {
     public static let standard = Self(reference: .init(), reach: .init(), gain: 1, low: 0, high: 0, floor: 0, midpoint: 0.5, alpha_base: 1, alpha_limit: 1, alpha_slope: 0, scaled: 0, pad: 0)
 }
 
-extension Overlay {
+extension imaging_overlay {
     public static let contours = Self(
-        field: .init(), above: .init(), below: .init(), hatch: .init(), luminance: .init(Gamut.sRGB.luminanceWeights), reference: 0.18, origin: 0, spacing: 1, origin_width: 3, line_width: 1.5,
-        above_opacity: 1, below_opacity: 1, kept_from: .infinity, saturation: 1, dim: 1, hatched_from: .infinity, hatch_opacity: 0, hatch_phase: 0, hatch_duty: 0.5, hatch_filter: 0,
-        hatch_wave: Self.hatch(pitch: 8))
+        field: .init(), above: .init(), below: .init(), hatch: .init(), scale: .init(), alpha: .premultiplied, measure: .light, light: Light_weights(Gamut.sRGB.luminanceWeights), reference: 0.18,
+        detail: 0, origin: 0, spacing: 1, origin_width: 3, line_width: 1.5, above_opacity: 1, below_opacity: 1, kept_from: .infinity, saturation: 1, dim: 1, hatched_from: .infinity,
+        hatched_span: 0, hatch_opacity: 0, hatch_phase: 0, hatch_duty: 0.5, hatch_filter: 0, hatch_wave: Self.hatch(pitch: 8), scale_low: 0, scale_high: 0, scale_opacity: 0)
     public static let isolation = Self(
-        field: .init(), above: .init(), below: .init(), hatch: .init(), luminance: .init(Gamut.sRGB.luminanceWeights), reference: 0, origin: 0.5, spacing: 0, origin_width: 1.5, line_width: 0,
-        above_opacity: 0, below_opacity: 1, kept_from: 0.5, saturation: 0, dim: 0.5, hatched_from: 0.5, hatch_opacity: 0, hatch_phase: 0, hatch_duty: 0.5, hatch_filter: 0,
-        hatch_wave: Self.hatch(pitch: 8))
+        field: .init(), above: .init(), below: .init(), hatch: .init(), scale: .init(), alpha: .premultiplied, measure: .red, light: Light_weights(Gamut.sRGB.luminanceWeights), reference: 0,
+        detail: 0, origin: 0.5, spacing: 0, origin_width: 1.5, line_width: 0, above_opacity: 0, below_opacity: 1, kept_from: 0.5, saturation: 0, dim: 0.5, hatched_from: 0.5,
+        hatched_span: 0, hatch_opacity: 0, hatch_phase: 0, hatch_duty: 0.5, hatch_filter: 0, hatch_wave: Self.hatch(pitch: 8), scale_low: 0, scale_high: 0, scale_opacity: 0)
 
     public static func hatch(pitch: Float, turn: Float = 0) -> SIMD2<Float> { SIMD2(cos(turn) - sin(turn), cos(turn) + sin(turn)) / pitch }
 }
@@ -238,5 +263,3 @@ extension Overlay {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Light_weights { public init(_ weights: SIMD3<Float>) { self.init(rgb: .init(weights)) } }
-
-extension SIMD4<Float> { fileprivate static func channels(_ share: Float) -> Self { Self(share.squareRoot(), share.squareRoot(), share.squareRoot(), (1 - share).squareRoot()) } }

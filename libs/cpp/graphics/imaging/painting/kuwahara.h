@@ -6,7 +6,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
 #else
@@ -42,10 +42,10 @@ typedef struct Kuwahara_finish_parameters {
     Canvas_weave_parameters weave;
 } Kuwahara_finish_parameters;
 
-typedef struct Kuwahara_sectors_parameters {
+typedef struct SUBJECT(pattern) Kuwahara_sectors_parameters {
     metal_varying_parameters radius MEANING("Pixels from the middle of a brush to its rim");
-    float sharpness PARAMETER("1", 0.0F, 64.0F, "Power by which the calmest sector outweighs the others. High values cut the picture into flat patches") USUAL(1.0F, 16.0F);
-    float eccentricity PARAMETER("1", -0.9F, 4.0F, "How far a brush stretches along the form. 0 keeps it round and reads no structure, below 0 it lies across") USUAL(0.0F, 1.0F);
+    float sharpness PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Power by which the calmest sector outweighs the others. High values cut the picture into flat patches") USUAL(1.0F, 16.0F);
+    float eccentricity PARAMETER(parameter_unit_one, -0.9F, 4.0F, "How far a brush stretches along the form. 0 keeps it round and reads no structure, below 0 it lies across") USUAL(0.0F, 1.0F);
     Kuwahara_finish_parameters finish;
 } Kuwahara_sectors_parameters;
 
@@ -56,7 +56,7 @@ typedef struct Brush_resolve_parameters {
     float bristle MEANING("Texels between hairs");
 } Brush_resolve_parameters;
 
-typedef struct imaging_kuwahara {
+typedef struct SUBJECT(pattern) imaging_kuwahara {
     float radius PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Distance from the middle of a brush to its rim") USUAL(0.002F, 0.03F);
     float least PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that radius where the picture of radii is black");
     float sharpness PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Power by which the calmest side of the brush outweighs the others. High values cut the picture into flat patches") USUAL(1.0F, 16.0F);

@@ -4,18 +4,22 @@
 
 #include <bit>
 #include <cmath>
+#include <cstddef>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/relief/measurement.h"
-#include "graphics/materials/fields/surroundings.h"
+#include "graphics/materials/fields/reading.h"
+#include "graphics/scheduling/plan.h"
 
 using graphics::scheduling::bytes;
 using graphics::scheduling::filled;
 using graphics::scheduling::Range;
 using graphics::scheduling::required;
+using graphics::scheduling::viewed;
 
 namespace graphics::materials {
 
@@ -53,16 +57,23 @@ namespace {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto erosion_bytes(const Domain& domain, const Relief_erosion& stated) -> Held_bytes {
-    constexpr auto pyramid_share = 4.0 / 3.0;
-    constexpr auto half4 = 4.0 * sizeof(std::uint16_t);
+    const auto bit = [](imaging_erosion_role role) static { return std::uint64_t{1U} << role; };
     const imaging_erosion asked{.domain = domain.relief, .process = stated};
-    const auto levels = imaging_erosion_levels_of(&asked, static_cast<std::uint32_t>(domain.raster.width), static_cast<std::uint32_t>(domain.raster.height));
-    const auto coarse = std::ldexp(1.0, -2 * static_cast<int>(levels.finest));
-    const auto crust = simd_reduce_max(simd_make_float2(stated.ground.dissolving.x, stated.ground.dissolving.y)) > 0.0F ? 1.0 : 0.0;
-    return {
-        .kept = sizeof(simd_float4) + coarse * (half4 + sizeof(std::uint32_t) + crust * sizeof(simd_float2)),
-        .working = pyramid_share * (half4 + coarse * (2.0 * (sizeof(simd_float4) + half4 + crust * sizeof(simd_float4)) + half4))
+    const scheduling_request request{
+        .width = static_cast<std::uint32_t>(domain.raster.width),
+        .height = static_cast<std::uint32_t>(domain.raster.height),
+        .wanted = bit(imaging_erosion_role_ground) | bit(imaging_erosion_role_runoff) | bit(imaging_erosion_role_soil)
     };
+    std::vector<std::max_align_t> storage(imaging_erosion_plan(&asked, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t) + 1U);
+    const auto size = imaging_erosion_plan(&asked, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr);
+    const auto planned = size > 0U ? *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan))) : scheduling_plan{};
+    const auto held = [&](scheduling_source source) {
+        const auto taken = [&](const scheduling_resource& plane) {
+            return plane.source == source ? static_cast<double>(plane.extent[0]) * plane.extent[1] * static_cast<double>(texel_bytes(static_cast<MTLPixelFormat>(plane.format))) : 0.0;
+        };
+        return std::ranges::fold_left(viewed(planned.resources, planned.resource_count) | std::views::transform(taken), 0.0, std::plus{}) / (static_cast<double>(request.width) * request.height);
+    };
+    return {.kept = held(scheduling_source_caller), .working = held(scheduling_source_scratch)};
 }
 
 auto reads_heights(const Relief_requests& requests, const Relief_survey& survey) -> bool {
@@ -336,7 +347,15 @@ auto Surveys::planes_of(std::size_t index) const -> std::vector<material_plane> 
             .lane_count = 4U
         },
         material_plane{.texture = (__bridge void*)made.bed, .lanes = {{.property = material_property_base}}},
-        material_plane{.texture = (__bridge void*)made.grains, .lanes = {{.property = material_property_matter}}},
+        material_plane{
+            .texture = (__bridge void*)made.grains,
+            .lanes =
+                {{.property = material_property_matter, .lane = 0U},
+                    {.property = material_property_matter, .lane = 1U},
+                    {.property = material_property_matter, .lane = 2U},
+                    {.property = material_property_rain}},
+            .lane_count = 4U
+        },
         material_plane{.texture = (__bridge void*)made.relief, .lanes = {{.property = material_property_coat_height}}},
         material_plane{.texture = (__bridge void*)made.taken, .lanes = {{.property = requests.wash ? requests.wash->property : material_property_base}}},
         material_plane{.texture = (__bridge void*)made.divided, .lanes = {{.property = requests.grouping ? requests.grouping->property : material_property_base}}}
@@ -416,10 +435,11 @@ auto Surveys::finish(std::size_t index, const Window& over, const Window& need) 
     };
     const auto weathered = [&](id<MTLTexture> levels) {
         const auto mesh = borrowed(around.mesh);
-        const auto lane = [&](MTLTextureSwizzle channel) {
-            const MTLTextureSwizzleChannels channels{.red = channel, .green = MTLTextureSwizzleZero, .blue = MTLTextureSwizzleZero, .alpha = MTLTextureSwizzleOne};
-            return levels_of(made.matter, 0U, 1U, channels);
+        const auto lane_of = [](id<MTLTexture> plane, MTLTextureSwizzle channel) static {
+            const MTLTextureSwizzleChannels channels{.red = channel, .green = MTLTextureSwizzleOne, .blue = MTLTextureSwizzleZero, .alpha = MTLTextureSwizzleOne};
+            return levels_of(plane, 0U, 1U, channels);
         };
+        const auto lane = [&](MTLTextureSwizzle channel) { return lane_of(made.matter, channel); };
         const auto openness = [&] {
             constexpr MTLTextureSwizzleChannels channels{.alpha = MTLTextureSwizzleBlue};
             return required(levels_of(mesh, 0U, 1U, channels), "the mesh has no view of sky openness");
@@ -430,7 +450,7 @@ auto Surveys::finish(std::size_t index, const Window& over, const Window& need) 
             raster,
             {{imaging_erosion_role_levels, levels},
                 {imaging_erosion_role_sky, sky == nil && mesh != nil ? recorder.storing.kept(openness) : sky},
-                {imaging_erosion_role_supply, borrowed(around.supply)},
+                {imaging_erosion_role_supply, around.supply != nullptr ? borrowed(around.supply) : lane_of(made.grains, MTLTextureSwizzleAlpha)},
                 {imaging_erosion_role_hardness, around.hardness != nullptr ? borrowed(around.hardness) : lane(MTLTextureSwizzleRed)},
                 {imaging_erosion_role_pores, lane(MTLTextureSwizzleGreen)},
                 {imaging_erosion_role_damp, lane(MTLTextureSwizzleBlue)},

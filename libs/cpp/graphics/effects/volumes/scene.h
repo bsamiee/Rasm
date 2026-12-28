@@ -3,9 +3,9 @@
 #include "fire.h"
 #include "froxels.h"
 #include "graphics/shading/camera.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/pictures.h"
-#include "graphics/shading/fields/field.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/light/transport.h"
@@ -24,10 +24,11 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum {
-    effect_volume_most = 8,
+    effect_volume_most = 64,
+    effect_volume_most_filled = 8,
+    effect_volume_most_fires = 8,
     effect_volume_most_grids = 16,
     effect_volume_most_lamps = 64,
-    effect_volume_most_masks = 64,
     effect_volume_most_pictures = 16,
     effect_volume_most_shades = 8,
     effect_volume_most_cells = 64,
@@ -43,7 +44,7 @@ enum {
 extern "C" {
 #endif
 
-typedef enum effect_volume_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(open))) effect_volume_role : uint32_t {
     effect_volume_role_picture MEANING("The scene seen through its volumes, premultiplied linear light") = 0,
     effect_volume_role_scene MEANING("What lies behind them, premultiplied linear light, which the caller gives") = 1,
     effect_volume_role_depth MEANING("Depth of the scene, coded as the camera states, which cuts shafts and hides what lies beyond. The caller gives it") = 2,
@@ -58,9 +59,9 @@ typedef enum effect_volume_role : uint32_t {
     effect_volume_role_froxel_fluence_state = 11,
     effect_volume_role_glow MEANING("Light of each fire by temperature, a row for each effect_fire_row and volume") = 12,
     effect_volume_role_grid MEANING("Volumes the caller gives, one role for each number a field names from here on") = 13,
-    effect_volume_role_lamp MEANING("Pictures and profiles of the lamps and pictures of the masks, one role for each number a lamp or a mask names from here on") = effect_volume_role_grid
+    effect_volume_role_lamp MEANING("Pictures and profiles of the lamps and pictures of the masks, one role for each number they name from here on") = effect_volume_role_grid
         + effect_volume_most_grids,
-    effect_volume_role_shade MEANING("Depth of the scene drawn from a lamp, one role for each number a lamp names from here on") = effect_volume_role_lamp + effect_volume_most_pictures
+    effect_volume_role_shade MEANING("Depth of the scene drawn from a lamp, one role for each shade from here on") = effect_volume_role_lamp + effect_volume_most_pictures
 } effect_volume_role;
 
 // --- [MATTER]
@@ -87,7 +88,7 @@ typedef struct effect_volume {
     packed_float3 drift PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Way the noise has travelled through the box, as wind carries it") SUBJECT(motion);
     float turnover PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Place of the noise along its fourth dimension, which turns it over in time") SUBJECT(motion);
     packed_float3 shear PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Way the noise has travelled further for each meter above the base, which leans and lengthens its strands") SUBJECT(motion);
-    packed_float3 along MEANING("Unit direction its strands run in") SUBJECT(variation);
+    packed_float3 along PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Unit direction its strands run in") SUBJECT(variation);
     float stretch PARAMETER(parameter_unit_one, 1.0F, 64.0F, "Length of a strand over its width, 1 for round billows") USUAL(1.0F, 20.0F) SUBJECT(variation);
     float calm PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Height above the base over which the variation grows from none, as a bank of fog lies even under its wisps. 0 for the same everywhere")
         SUBJECT(variation);
@@ -109,22 +110,11 @@ typedef struct effect_volume {
 
 // --- [LIGHT]
 
-typedef struct effect_volume_mask {
-    light_mask mask MEANING("A window, a blind or leaves that stand in the scene and cut shafts. Its picture stays null here and is named below");
-    uint32_t picture MEANING("Number of its picture among those the caller gives, counted from 1");
-    uint32_t reserved;
-} effect_volume_mask;
-
-typedef struct effect_volume_lamp {
-    metal_light light MEANING("A lamp, a screen, a softbox or the sun, as it lights a surface. Its picture, profile and masks stay null here and are named below");
-    uint32_t picture MEANING("Number of the picture its face shows among those the caller gives, counted from 1. 0 for an even face");
-    uint32_t profile MEANING("Number of the profile of a luminaire, counted from 1. 0 for the beam its focus states");
-    uint32_t mask MEANING("Number of the first of its masks in the scene, counted from 1. The light states how many follow, 0 for none");
-    uint32_t shade MEANING("Number of the depth of the scene drawn from the lamp, counted from 1, which cuts shafts into its light. 0 for none");
-    shading_camera_view view MEANING("Camera at the lamp that drew that depth. An equirectangular lens takes in every side at once");
+typedef struct effect_volume_shade {
+    shading_camera_view view MEANING("Camera at the lamp that drew the depth. An equirectangular lens takes in every side at once");
+    uint32_t lamp MEANING("Place of that lamp among the lamps, counted from 0");
     float bias PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Depth behind a surface where its shadow starts") USUAL(0.0F, 0.05F);
-    uint32_t reserved;
-} effect_volume_lamp;
+} effect_volume_shade;
 
 // --- [SCENE]
 
@@ -135,7 +125,9 @@ typedef struct effect_volume_view {
     packed_float3 up MEANING("Unit direction away from the ground");
     metal_contact_parameters contact MEANING("How surfaces in the picture itself cut shafts. Equal bias and thickness cut none");
     float contact_reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance over which such a surface throws its shaft, 0 for none");
-    float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Farthest distance drawn, 0 for the far side of the volumes");
+    effect_froxels froxels MEANING("Distance drawn, 0 for the far side of the volumes, and how its slices are cut");
+    uint32_t slices PARAMETER(parameter_unit_one, 1, effect_volume_most_slices, "Slices of the froxels") USUAL(48, 128);
+    uint32_t pixels PARAMETER(parameter_unit_pixel, 1, 64, "Width of a froxel") USUAL(4, 16);
     uint32_t shadow_samples PARAMETER(parameter_unit_one, 1, effect_volume_most_shadow_samples, "Steps through a volume toward a light") USUAL(4, 32);
     float shadow_growth PARAMETER(parameter_unit_one, 0.125F, 8.0F, "Exponent of distance over those steps") USUAL(1.0F, 3.0F);
     uint32_t cells PARAMETER(parameter_unit_one, 8, effect_volume_most_cells, "Cells along the longest side of a volume that hold the light reaching it from flames") USUAL(24, 48);
@@ -143,9 +135,6 @@ typedef struct effect_volume_view {
     uint32_t near_samples PARAMETER(
         parameter_unit_one, 0, effect_volume_most_shadow_samples, "Steps at full detail over the nearest two cells before the stored depth takes over, which keep the creases of a plume dark")
         USUAL(2, 8) SUBJECT(quality);
-    uint32_t slices PARAMETER(parameter_unit_one, 1, effect_volume_most_slices, "Slices of the froxels") USUAL(48, 128);
-    uint32_t pixels PARAMETER(parameter_unit_pixel, 1, 64, "Width of a froxel") USUAL(4, 16);
-    float slice_growth PARAMETER(parameter_unit_one, 0.125F, 8.0F, "Exponent of distance over the slices") USUAL(1.0F, 3.0F);
     float refractivity PARAMETER(parameter_unit_one, 0.0F, 0.01F, "Refractive index of the air above 1, which bends light where air is hot. 0 leaves it straight") USUAL(0.0F, 0.0003F);
     float backdrop PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance from the volumes to what a parallel view shows behind them, over which a bent ray strays") USUAL(0.0F, 20.0F);
     metal_seed_parameters seed;
@@ -156,8 +145,7 @@ static_assert(sizeof(effect_volume_role) == 4U && sizeof(effect_volume_form) == 
 static_assert(sizeof(effect_volume) == 1024U && alignof(effect_volume) == 8U);
 static_assert(__builtin_offsetof(effect_volume, form) == 512U && __builtin_offsetof(effect_volume, noise) == 576U && __builtin_offsetof(effect_volume, medium) == 776U
               && __builtin_offsetof(effect_volume, flame) == 916U);
-static_assert(sizeof(effect_volume_mask) == 56U && alignof(effect_volume_mask) == 8U && __builtin_offsetof(effect_volume_mask, picture) == 48U);
-static_assert(sizeof(effect_volume_lamp) == 280U && alignof(effect_volume_lamp) == 8U && __builtin_offsetof(effect_volume_lamp, view) == 112U);
+static_assert(sizeof(effect_volume_shade) == 168U && alignof(effect_volume_shade) == 4U);
 static_assert(
     sizeof(effect_volume_view) == 308U && alignof(effect_volume_view) == 4U && __builtin_offsetof(effect_volume_view, contact) == 212U && __builtin_offsetof(effect_volume_view, seed) == 292U);
 
@@ -167,20 +155,26 @@ static_assert(
 
 typedef struct effect_volume_scene {
     effect_volume_view view;
-    uint32_t volume_count PARAMETER(parameter_unit_one, 0, effect_volume_most, "Volumes in the scene, which may overlap");
+    uint32_t volume_count PARAMETER(
+        parameter_unit_one, 0, effect_volume_most, "Volumes in the scene, which may overlap. Up to 8 hold matter and the rest are flames of up to 8 kinds, as candles of one kind are measured once");
     const effect_volume* _Nullable volumes;
-    const effect_volume_lamp* _Nullable lamps;
-    const effect_volume_mask* _Nullable masks;
+    const metal_light* _Nullable lamps MEANING("Lamps, screens, softboxes and the sun, as they light a surface. The handles of a picture and a profile hold their numbers among the pictures the "
+                                               "caller gives, counted from 1, 0 for none. "
+                                               "Their own masks stay empty, as those below stand before them all");
+    const light_mask* _Nullable masks MEANING("Windows, blinds, leaves and dark cards that cut shafts, as a light rig holds them. Each hides every lamp behind it. The handle of a picture holds its "
+                                              "number as that of a lamp does, 0 for a card");
+    const effect_volume_shade* _Nullable shades MEANING("Depths of the scene drawn from lamps, which cut shafts into their light, one role for each");
     uint32_t lamp_count PARAMETER(parameter_unit_one, 0, effect_volume_most_lamps, "Lamps, the sun among them");
-    uint32_t mask_count PARAMETER(parameter_unit_one, 0, effect_volume_most_masks, "Masks, those of one lamp in a row");
+    uint32_t mask_count PARAMETER(parameter_unit_one, 0, light_most_masks, "Masks");
+    uint32_t shade_count PARAMETER(parameter_unit_one, 0, effect_volume_most_shades, "Depths drawn from lamps");
     metal_accumulation accumulation MEANING("How froxels average over the frames of a stream. A half life of 0 draws each frame alone");
     Froxel_grid previous MEANING("Camera of the frame before, and the reach and growth effect_volume_froxels gave for it");
 } effect_volume_scene;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Passes that light and draw volumes, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for a scene it cannot draw") size_t
-    effect_volume_plan(const effect_volume_scene* scene, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that light and draw volumes, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for a scene it cannot draw") size_t effect_volume_plan(
+    const effect_volume_scene* scene, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Slices the froxels of that plan are cut into, which their reader takes") effect_froxels effect_volume_froxels(const effect_volume_scene* scene);
 

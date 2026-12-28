@@ -16,10 +16,9 @@
 #include "graphics/materials/structure/impressions.h"
 #include "graphics/materials/weathering/liquids.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/fields/symmetry.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/dual.h"
@@ -35,7 +34,7 @@
 
 // --- [REINFORCEMENT]
 
-typedef struct ROLE(substance, 0.3F) material_chips {
+typedef struct SUBJECT(form) material_chips {
     material_strands chips MEANING("Bundles of parallel fibers pressed over one another");
     material_fiber fiber;
     packed_float3 color COLOR("Color of a dry mass of the fibers, linear Rec.709");
@@ -48,10 +47,9 @@ typedef struct ROLE(substance, 0.3F) material_chips {
 
     auto pressed(const Surface_state held) const -> Cloth_layer;
 #endif
-    STAGE
 } material_chips;
 
-typedef struct material_honeycomb {
+typedef struct SUBJECT(form) material_honeycomb {
     float cell PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Distance between opposite walls of a cell") USUAL(0.003F, 0.0128F);
     float wall PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of the paper or foil, doubled where two ribbons are glued") USUAL(0.00002F, 0.0002F);
     packed_float3 color COLOR("Color of that paper or foil, linear Rec.709");
@@ -68,7 +66,7 @@ typedef struct material_honeycomb {
 
 // --- [PLATE]
 
-typedef struct ROLE(substance, 0.3F) material_composite {
+typedef struct ROLE(substance, 0.3F) SUBJECT(form) material_composite {
     material_layup layup MEANING("Sheets of the cloth, mats of the chopped bundles and cores, with the cured resin between them");
     material_weave cloth MEANING("Tows and draft of the sheets");
     material_chips chopped MEANING("Bundles of the mats");
@@ -178,12 +176,6 @@ inline auto material_chips::pressed(const Surface_state held) const -> Cloth_lay
             .with<&Surface_state::surface, &Surface_state::element>(surface, cover > 0.5F ? sample.element : held.element),
         sample.area()
     };
-}
-
-inline auto material_chips::operator()(const Surface_state held) const -> Surface_state {
-    const Cloth_layer layer = pressed(held);
-    const float share = layer.opacity.value;
-    return layer.state.with<&Surface_state::surface, &Surface_state::constituent>(phase_mixed(held.surface, layer.state.surface, share), share > 0.5F ? 1U : held.constituent);
 }
 
 // --- [HONEYCOMB]

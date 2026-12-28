@@ -1,8 +1,12 @@
+#include "graphics/effects/scene.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/light/transport.h"
+#include "graphics/shading/light/optics.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
+#include "graphics/shading/visibility.h"
 #include "precipitation.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -11,27 +15,159 @@ constexpr constant metal::array<uint2, 3> sheet_axes{{uint2(2U, 1U), uint2(0U, 2
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct View_ray {
-    float3 eye;
-    float3 offset;
-    float3 direction;
-    float2 breadth;
+// --- [OPTICS]
 
-    static auto through(const constant effect_precipitation_frame& frame, const float2 position) -> View_ray {
-        const shading_camera_pose camera = frame.view.camera;
-        const float2 at = metal::fma(position, float2(frame.pitch), float2(frame.corner)) - float2(frame.view.jitter);
-        const Ray ray = world_ray(camera, at);
-        const Ray right = world_ray(camera, at + float2(frame.pitch.x, 0.0F));
-        const Ray below = world_ray(camera, at + float2(0.0F, frame.pitch.y));
-        const auto apart = [](const float3 first, const float3 second, const float3 third) { return metal::max(metal::distance(first, second), metal::distance(first, third)); };
-        const float3 eye = float4(camera.view_to_world.rows[3]).xyz;
-        return {eye, ray.origin - eye, ray.direction, float2(apart(ray.origin, right.origin, below.origin), apart(ray.direction, right.direction, below.direction))};
+struct Water_sphere {
+    static auto mirrored(const float cosine) -> float { return dielectric_fresnel(metal::sqrt(metal::saturate(0.5F - 0.5F * cosine)), water_index) * 0.25F * M_1_PI_F; }
+
+    static auto refracted(const float cosine) -> float {
+        const float bend = metal::sqrt(metal::saturate(0.5F + 0.5F * cosine));
+        const float entering = water_index * bend - 1.0F;
+        const float squared = metal::fma(water_index, water_index - 2.0F * bend, 1.0F);
+        const auto passed = [&] {
+            const float open = 1.0F - dielectric_fresnel(entering * metal::rsqrt(squared), water_index);
+            return open * open * water_index * water_index * entering * (water_index - bend) / (4.0F * M_PI_F * bend * squared * squared);
+        };
+        return entering > 0.0F ? passed() : 0.0F;
     }
 
-    auto pixel(const float distance) const -> float { return 0.65F * metal::fma(breadth.y, distance, breadth.x); }
+    static auto returned(const float cosine) -> float3 {
+        constexpr float3 bow(2.4016F, 2.4094F, 2.4243F);
+        constexpr float power = 0.01F;
+        constexpr float softened = 0.009F;
+        const float3 inside = metal::acos(metal::clamp(cosine, -1.0F, 1.0F)) - bow;
+        return power * metal::smoothstep(float3(0.0F), float3(softened), inside) * metal::rsqrt(metal::max(inside, 0.25F * softened));
+    }
 
-    auto across(const float3 vector) const -> float3 { return vector - direction * metal::dot(vector, direction); }
+    static auto scattered(const float cosine) -> float3 { return mirrored(cosine) + refracted(cosine) + returned(cosine); }
+
+    static auto turned(const float3 ray, const float3 toward) -> float3 {
+        const float sine = metal::min(metal::length(toward), 1.0F);
+        const float inner = sine / water_index;
+        const float2 entering(metal::sqrt(1.0F - sine * sine), sine);
+        const float2 within(metal::sqrt(1.0F - inner * inner), inner);
+        const float2 half_turn(metal::dot(entering, within), wedge(within, entering));
+        const float2 turn(half_turn.x * half_turn.x - half_turn.y * half_turn.y, 2.0F * half_turn.x * half_turn.y);
+        return turn.x * ray + turn.y * safe_normalize(toward);
+    }
 };
+
+// --- [CRYSTALS]
+
+enum class Crystal_habit : uint { plate, column, star };
+
+struct Snow_crystal {
+    Crystal_habit habit;
+    metal::float2x2 plane;
+    float2 center;
+    float size;
+
+    static auto habit_at(const float temperature, const float draw) -> Crystal_habit {
+        const auto near = [&](const float peak, const float breadth) {
+            const float away = (temperature - peak) / breadth;
+            return metal::exp(-away * away);
+        };
+        const float column = near(267.5F, 1.8F) + 0.35F * metal::smoothstep(252.0F, 246.0F, temperature);
+        const float star = near(258.0F, 2.6F);
+        const float plate = 0.15F + near(271.0F, 1.6F) + near(261.5F, 1.6F) + 0.3F * metal::smoothstep(254.0F, 248.0F, temperature);
+        const float at = draw * (column + star + plate);
+        return at < star ? Crystal_habit::star : at < star + column ? Crystal_habit::column : Crystal_habit::plate;
+    }
+
+    auto cover(const float2 point, const float pixel) const -> float {
+        const float2 at = plane * (point - center) / size;
+        const float blur = metal::max(pixel / size, 1e-3F);
+        const auto filled = [&](const float distance) { return metal::saturate(0.5F - distance / blur); };
+        constexpr float2 rib(0.8660254F, 0.5F);
+        const auto sector = [&] {
+            const float2 half_plane = metal::abs(at);
+            return half_plane.y > half_plane.x * 0.57735027F ? float2(metal::dot(half_plane, rib.yx), metal::abs(wedge(rib.yx, half_plane))) : half_plane;
+        };
+        switch (habit) {
+        case Crystal_habit::plate: {
+            const float2 folded = sector();
+            const float edge = folded.x - 0.9F;
+            const float ribs = metal::min(folded.y, metal::abs(folded.x - 0.55F)) - 0.02F;
+            return filled(edge) * metal::mix(0.45F, 1.0F, metal::max(filled(ribs), filled(-edge - 0.05F)));
+        }
+        case Crystal_habit::column: {
+            constexpr float half_width = 0.18F;
+            return filled(metal::length(float2(metal::max(metal::abs(at.x) - (1.0F - half_width), 0.0F), at.y)) - half_width);
+        }
+        case Crystal_habit::star: {
+            constexpr float spacing = 0.17F;
+            const float2 folded = sector();
+            const float foot = folded.x - 0.57735027F * folded.y;
+            const float along = 1.1547005F * folded.y;
+            const float beside = metal::abs(metal::fract(foot / spacing + 0.5F) - 0.5F) * spacing * 0.8660254F;
+            const float reach = 0.52F * metal::max(1.0F - foot, 0.0F) * metal::saturate(4.0F * foot);
+            const float branch = metal::max(beside - 0.02F, along - reach);
+            const float stem = metal::max(folded.y - 0.035F, folded.x - 1.0F);
+            const float heart = folded.x - 0.13F;
+            return metal::max(filled(metal::min(stem, branch)), filled(heart));
+        }
+        }
+    }
+};
+
+struct Flake {
+    int4 site;
+    uint key;
+    float radius;
+    float moment;
+    float temperature;
+    bool rimed;
+
+    auto turns(const float start, const float draw) const -> float { return metal::fract(start + metal::floor(8.0F + 56.0F * draw) * moment / float(effect_precipitation_cycle)); }
+
+    auto swing(const float4 draw, const float reach) const -> metal::float2x3 {
+        const float cycles = metal::floor(24.0F + 72.0F * draw.w);
+        const float turn = metal::fract(draw.z + cycles * moment / float(effect_precipitation_cycle));
+        const float3 heading = float3(bearing(math_tau * draw.y), 0.0F).xzy;
+        const float rate = math_tau * cycles / float(effect_precipitation_cycle);
+        return metal::float2x3(reach * metal::sinpi(2.0F * turn) * heading, rate * reach * metal::cospi(2.0F * turn) * heading);
+    }
+
+    auto normal(const float4 draw) const -> float3 {
+        const float2 turn = bearing(math_tau * turns(draw.y, draw.z));
+        const float lean = 0.6F * draw.x;
+        return metal::normalize(float3(lean * turn.x, 1.0F, lean * turn.y));
+    }
+
+    auto solid() const -> float { return rimed ? 0.77F : 0.45F; }
+
+    auto cover(const float2 point, const float pixel) const -> float {
+        constexpr uint most_crystals = 5U;
+        constexpr float crystal_width = 0.0015F;
+        constexpr float rocking = 0.2F;
+        constexpr float fraying = 0.12F;
+        const float4 shape = unit_draws(site, branch(key, 2U));
+        const float wide = 2.0F * radius / crystal_width;
+        const uint count = uint(metal::clamp(metal::ceil(wide), 1.0F, float(most_crystals)));
+        const bool alone = count == 1U;
+        const float slender = rimed ? metal::mix(0.64F, 0.94F, shape.x) : metal::mix(0.47F, 0.93F, shape.x);
+        const float leaned = metal::copysign(1.5F - metal::sqrt(2.25F - 2.0F * metal::fract(2.0F * shape.y)), shape.y - 0.5F);
+        const float2 level = rotation(-M_PI_2_F * leaned - rocking * metal::sinpi(2.0F * turns(shape.z, shape.w))) * point / float2(1.0F, alone && !rimed ? 1.0F : slender);
+        const float ragged = rimed ? 0.0F : fraying * metal::saturate(wide / float(most_crystals) - 1.0F) * frequency_clamp(0.5F * wide * pixel);
+        const auto strayed = [&](const uint lane) { return gradient_noise(0.5F * wide * level + 64.0F * shape.xy, branch(key, 13U + lane)); };
+        const float2 at = level + (ragged > 0.0F ? ragged * float2(strayed(0U), strayed(1U)) : float2(0.0F));
+        const auto crystal = [&](const uint index, const float held) {
+            const float4 first = unit_draws(site, branch(key, 3U + 2U * index));
+            const float4 second = unit_draws(site, branch(key, 4U + 2U * index));
+            const metal::float2x2 lying(1.0F, 0.0F, 0.0F, 1.0F / metal::mix(alone ? 0.35F : 0.6F, 1.0F, first.z));
+            const Snow_crystal grown{
+                Snow_crystal::habit_at(temperature, second.x),
+                rotation(math_tau * (alone ? turns(first.w, second.y) : first.w)) * lying * rotation(math_tau * first.y),
+                alone ? float2(0.0F) : 0.5F * metal::sqrt(first.x) * bearing(math_tau * second.z),
+                alone ? 1.0F : metal::mix(0.45F, 0.7F, second.w)
+            };
+            return held + (1.0F - held) * grown.cover(at, pixel);
+        };
+        return rimed ? metal::saturate(0.5F - (metal::length(at) - 1.0F) / metal::max(pixel, 1e-3F)) : fold(Steps<most_crystals>(count), 0.0F, crystal);
+    }
+};
+
+// --- [SHEETS]
 
 struct Drop_sheet {
     Cell_window<2> window;
@@ -61,69 +197,24 @@ struct Streak {
     float shown;
 };
 
-struct Flake {
-    int4 site;
-    uint key;
-    float radius;
-    float moment;
-    float temperature;
-
-    auto turns(const float start, const float draw) const -> float { return metal::fract(start + metal::floor(8.0F + 56.0F * draw) * moment / float(effect_precipitation_cycle)); }
-
-    auto swing(const float4 draw, const float reach) const -> metal::float2x3 {
-        const float cycles = metal::floor(24.0F + 72.0F * draw.w);
-        const float turn = metal::fract(draw.z + cycles * moment / float(effect_precipitation_cycle));
-        const float3 heading = float3(bearing(math_tau * draw.y), 0.0F).xzy;
-        const float rate = math_tau * cycles / float(effect_precipitation_cycle);
-        return metal::float2x3(reach * metal::sinpi(2.0F * turn) * heading, rate * reach * metal::cospi(2.0F * turn) * heading);
-    }
-
-    auto normal(const float4 draw) const -> float3 {
-        const float2 turn = bearing(math_tau * turns(draw.y, draw.z));
-        const float lean = 0.6F * draw.x;
-        return metal::normalize(float3(lean * turn.x, 1.0F, lean * turn.y));
-    }
-
-    auto cover(const float2 point, const float pixel) const -> float {
-        constexpr uint most_crystals = 5U;
-        constexpr float crystal_width = 0.0015F;
-        const uint count = uint(metal::clamp(metal::ceil(2.0F * radius / crystal_width), 1.0F, float(most_crystals)));
-        const auto crystal = [&](const uint index, const float held) {
-            const float4 first = unit_draws(site, branch(key, 2U + 2U * index));
-            const float4 second = unit_draws(site, branch(key, 3U + 2U * index));
-            const bool alone = count == 1U;
-            const float lying = metal::mix(0.35F, 1.0F, first.z);
-            const metal::float2x2 leaned(1.0F, 0.0F, 0.0F, 1.0F / lying);
-            const Snow_crystal grown{
-                Snow_crystal::habit_at(temperature, second.x),
-                rotation(math_tau * turns(first.w, second.y)) * leaned * rotation(math_tau * first.y),
-                alone ? float2(0.0F) : 0.5F * metal::sqrt(first.x) * bearing(math_tau * second.z),
-                alone ? 1.0F : metal::mix(0.45F, 0.7F, second.w)
-            };
-            return held + (1.0F - held) * grown.cover(point, pixel);
-        };
-        return fold(Steps<most_crystals>(count), 0.0F, crystal);
-    }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto flake_scattered(const float cosine) -> float { return 0.25F * M_1_PI_F * metal::fma(0.6F, cosine, 1.0F); }
 
 static inline auto melted_width(const constant effect_precipitation_population& drops, const float draw) -> float {
     const float span = -expm1(-drops.slope * (drops.widths.y - drops.widths.x));
     return drops.widths.x - metal::log(1.0F - draw * span) / drops.slope;
 }
 
-static inline auto drop_radius(const constant effect_precipitation_frame& frame, const shading_weather_form form, const float melted) -> float {
-    return 0.5F * frame.width * (form == shading_weather_form_snow ? shading_weather_flake_width(melted) : melted);
+static inline auto across(const float3 direction, const float3 vector) -> float3 { return vector - direction * metal::dot(vector, direction); }
+
+static inline auto blur_at(const constant effect_precipitation_frame& frame, const float pixel, const float distance) -> float {
+    return metal::length(float2(pixel, 0.5F * frame.aperture * metal::abs(distance * frame.inverse_focus - 1.0F)));
 }
 
-static inline auto streaked(const constant effect_precipitation_frame& frame, const View_ray sight, const float distance, const float radius, const float3 toward, const float3 velocity) -> Streak {
+static inline auto streaked(const constant effect_precipitation_frame& frame, const float blur, const float radius, const float3 toward, const float3 moving) -> Streak {
     const effect_precipitation_streak look = frame.streak;
-    const float pixel = sight.pixel(distance);
-    const float unfocused = 0.5F * frame.aperture * metal::abs(distance * frame.inverse_focus - 1.0F);
-    const float blur = metal::sqrt(pixel * pixel + unfocused * unfocused);
-    const float spread = metal::sqrt(radius * radius + blur * blur);
-    const float3 moving = sight.across(velocity);
+    const float spread = metal::length(float2(radius, blur));
     const float speed = metal::length(moving);
     const float3 heading = safe_div(moving, float3(speed));
     const float length = 0.5F * metal::min(speed * frame.shutter, look.longest);
@@ -151,25 +242,27 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
 
 [[kernel]] void effect_precipitation_gusts(metal::texture3d<float, metal::access::write> output [[texture(0)]], constant effect_precipitation_air& air [[buffer(0)]]) {
     const uint3 cell = grid_index();
-    const shading_camera_pose camera = air.camera;
-    const shading_weather_wind wind = air.wind;
-    const Ray ray = world_ray(camera, metal::fma(float2(cell.xy) + 0.5F, float2(air.pitch), float2(air.corner)));
+    const effect_storm_wind winds = air.wind;
+    const Ray ray = world_ray(air.camera, shading::sample_position(cell.xy) * extent_of(air.camera.lens) / float2(texture_extent(output)));
     const float3 point = ray.origin + ray.direction * (air.nearest * metal::exp2(0.5F * float(cell.z)));
-    const float3 mean(shading_weather_wind_at(wind, point.y));
-    const auto swept = [&] {
-        constexpr float upright = 0.2F;
-        const float3 place = (point - float3(wind.velocity) * air.time) * float3(1.0F, upright, 1.0F) / wind.gust_length;
-        const float deviation = gradient_noise(float4(place, safe_div(air.time, wind.gust_life)), branch(wind.seed, 6U)) / noise_deviation;
-        return metal::exp(air.curtains * (deviation - 0.5F * air.curtains));
+    const auto blown = [&](const shading_weather_wind wind, const float time) {
+        const auto swept = [&] {
+            constexpr float upright = 0.2F;
+            const float3 place = (point - float3(wind.velocity) * time) * float3(1.0F, upright, 1.0F) / wind.gust_length;
+            return metal::exp(air.curtains * (gradient_noise(float4(place, safe_div(time, wind.gust_life)), branch(wind.seed, 6U)) - 0.5F * air.curtains));
+        };
+        const float3 swing = wind.gustiness > 0.0F ? wind(point, time) - float3(shading_weather_wind_at(wind, point.y)) : float3(0.0F);
+        return float4(swing, air.curtains > 0.0F ? swept() : 1.0F);
     };
-    output.write(float4(wind.gustiness > 0.0F ? wind(point, air.time) - mean : float3(0.0F), air.curtains > 0.0F ? swept() : 1.0F), cell);
+    const float4 now = blown(winds.wind, winds.since);
+    output.write(winds.share < 1.0F ? metal::mix(blown(winds.before, winds.begun), now, winds.share) : now, cell);
 }
 
 [[kernel]] void effect_precipitation_light(metal::texture2d<float, metal::access::write> refracted [[texture(0)]],
     metal::texture2d<float, metal::access::write> diffused [[texture(1)]],
-    metal::texture2d<float> levels [[texture(2)]],
+    metal::texture2d<float> light [[texture(2)]],
     constant effect_precipitation_frame& frame [[buffer(0)]],
-    constant uint& level [[buffer(1)]]) {
+    constant shading_camera_view& whole [[buffer(1)]]) {
     struct Gathered {
         float4 refracted;
         float4 diffused;
@@ -177,27 +270,28 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
     };
 
     constexpr uint most_sources = 4096U;
+    constexpr uint gathered_levels = 7U;
     const uint2 position = grid_position();
-    const float2 whole = float2(texture_extent(levels));
-    const uint2 sources = texture_extent(levels, level);
-    const shading_camera_pose camera = frame.view.camera;
-    const auto toward = [&](const float2 share) { return world_ray(camera, metal::fma(share * whole, float2(frame.pitch), float2(frame.corner))).direction; };
-    const float3 sight = toward((float2(position) + 0.5F) / float2(texture_extent(refracted)));
+    const shading_camera_view seen = frame.seen;
+    const uint levels = light.get_num_mip_levels();
+    const uint level = metal::subsat(levels, gathered_levels);
+    const uint2 sources = texture_extent(light, level);
+    const auto toward = [&](const float2 texel) { return world_ray(seen, texel * extent_of(seen.camera.lens) / float2(sources)).direction; };
+    const float3 sight = world_ray(whole, shading::sample_position(position) * extent_of(whole.camera.lens) / float2(texture_extent(refracted))).direction;
     const Gathered found = fold(Steps<most_sources>(sources.x * sources.y), Gathered{}, [&](const uint index, const Gathered held) {
         const uint2 source(index % sources.x, index / sources.x);
-        const float3 direction = toward((float2(source) + 0.5F) / float2(sources));
-        const float3 beside = toward((float2(source) + float2(1.5F, 0.5F)) / float2(sources)) - direction;
-        const float3 below = toward((float2(source) + float2(0.5F, 1.5F)) / float2(sources)) - direction;
-        const float solid_angle = metal::length(metal::cross(beside, below));
+        const float2 middle = shading::sample_position(source);
+        const float3 direction = toward(middle);
+        const float solid_angle = metal::length(metal::cross(toward(middle + float2(1.0F, 0.0F)) - direction, toward(middle + float2(0.0F, 1.0F)) - direction));
         const float cosine = metal::dot(direction, sight);
         const float2 share = solid_angle * float2(Water_sphere::mirrored(cosine) + Water_sphere::refracted(cosine), flake_scattered(cosine));
-        const float4 color = levels.read(source, level);
-        const bool valid = present(share.x) && present(share.y);
-        return valid ? Gathered{held.refracted + share.x * color, held.diffused + share.y * color, held.seen + share} : held;
+        const float4 color = light.read(source, level);
+        return present(share) ? Gathered{held.refracted + share.x * color, held.diffused + share.y * color, held.seen + share} : held;
     });
-    const auto around = [&](const float4 light, const float seen, const float solid_angle) {
-        const auto lit = [&] { return light + metal::max(1.0F - seen, 0.0F) * float4(shading::Environment{frame.surroundings}.radiance(sight, solid_angle), 1.0F); };
-        return metal::is_null_texture(frame.surroundings.radiance) ? safe_div(light, float4(seen)) : lit();
+    const float4 mean = light.read(uint2(0U), levels - 1U);
+    const auto around = [&](const float4 gathered, const float share, const float solid_angle) {
+        const auto lit = [&] { return gathered + metal::max(1.0F - share, 0.0F) * float4(shading::Environment{frame.surroundings}.radiance(sight, solid_angle), 1.0F); };
+        return metal::is_null_texture(frame.surroundings.radiance) ? safe_div(gathered, float4(share), mean) : lit();
     };
     refracted.write(around(found.refracted, found.seen.x, 1.0F), position);
     diffused.write(around(found.diffused, found.seen.y, math_tau), position);
@@ -208,43 +302,51 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
     metal::texture2d<float, metal::access::read> depth [[texture(2)]],
     metal::texture2d<float> cover [[texture(3)]],
     metal::texture2d<float, metal::access::read> shelter [[texture(4)]],
-    metal::texture2d<float> levels [[texture(5)]],
+    metal::texture2d<float> light [[texture(5)]],
     metal::texture2d<float> refracted [[texture(6)]],
     metal::texture2d<float> diffused [[texture(7)]],
     metal::texture3d<float> gusts [[texture(8)]],
     constant effect_precipitation_frame& frame [[buffer(0)]],
     constant effect_precipitation_population* const populations [[buffer(1)]],
     constant metal_light* const lamps [[buffer(2)]]) {
-    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear);
     constexpr float seam = 0.8F;
     const uint2 position = grid_position();
-    const uint2 size = texture_extent(output);
-    const float2 uv = shading::sample_position(position) / float2(size);
-    const View_ray sight = View_ray::through(frame, shading::sample_position(position));
-    const float4 base = metal::is_null_texture(scene) ? float4(0.0F) : scene.sample(smooth, uv, metal::level(0.0F));
-    const float shown = metal::is_null_texture(cover) ? 1.0F : metal::saturate(cover.sample(smooth, uv).r);
-    const auto measured = [&] {
-        const uint2 extent = texture_extent(depth);
-        return shading::surface_distance(frame.view, {sight.eye + sight.offset, sight.direction}, depth, metal::min(uint2(uv * float2(extent)), extent - 1U));
-    };
-    const float far = metal::is_null_texture(depth) ? frame.farthest : metal::min(measured(), 1e6F);
-    const float4 sent = metal::is_null_texture(refracted) ? float4(1.0F) : refracted.sample(smooth, uv);
-    const float4 spread = metal::is_null_texture(diffused) ? float4(1.0F) : diffused.sample(smooth, uv);
-    const float3 facing = metal::abs(sight.direction);
+    const float2 at = shading::sample_position(position);
+    const Scene_picture picture{frame.view, frame.seen, -INFINITY, depth, light, {}};
+    const shading_camera_pose camera = picture.view.camera;
+    const float2 uv = at / float2(texture_extent(output));
+    const float2 whole_uv = metal::fma(uv, float4(frame.placed).zw, float4(frame.placed).xy);
+    const Ray sight = picture.ray(at);
+    const Ray right = picture.ray(at + float2(1.0F, 0.0F));
+    const Ray below = picture.ray(at + float2(0.0F, 1.0F));
+    const float3 direction = sight.direction;
+    const float3 eye = float4(camera.view_to_world.rows[3]).xyz;
+    const float3 aside = sight.origin - eye;
+    const float narrow = metal::max(metal::distance(direction, right.direction), metal::distance(direction, below.direction));
+    const float broad = metal::max(metal::distance(sight.origin, right.origin), metal::distance(sight.origin, below.origin));
+    const auto pixel = [&](const float distance) { return 0.65F * metal::fma(narrow, distance, broad); };
+
+    const float4 base = metal::is_null_texture(scene) ? float4(0.0F) : scene.sample(scene_light, uv, metal::level(0.0F));
+    const float shown = metal::is_null_texture(cover) ? 1.0F : metal::saturate(cover.sample(scene_light, uv, metal::level(0.0F)).r);
+    const float far = metal::is_null_texture(depth) ? frame.farthest : metal::min(picture.distance(sight, at), 1e6F);
+    const float4 sent = metal::is_null_texture(refracted) ? float4(1.0F) : refracted.sample(scene_light, whole_uv, metal::level(0.0F));
+    const float4 spread = metal::is_null_texture(diffused) ? float4(1.0F) : diffused.sample(scene_light, whole_uv, metal::level(0.0F));
+    const float3 facing = metal::abs(direction);
     const float greatest = metal::max3(facing.x, facing.y, facing.z);
     const uint first = facing.x == greatest ? 0U : facing.y == greatest ? 1U : 2U;
     const uint2 others(first == 0U ? 1U : 0U, first == 2U ? 1U : 2U);
     const uint3 faces(first, facing[others.x] >= facing[others.y] ? others : others.yx);
-    const uint near = 1U + uint(facing[faces.y] > seam * greatest) + uint(facing[faces.z] > seam * greatest);
+    const bool parallel = camera.lens.kind == shading_camera_projection_orthographic;
+    const uint near = parallel ? 1U : 1U + uint(facing[faces.y] > seam * greatest) + uint(facing[faces.z] > seam * greatest);
     const uint sheets = frame.sheets + 1U;
-    const shading_camera_depth sheltered = frame.shelter.depth;
+    const shading::Depth_shade above{frame.shelter, shelter, 0.0F};
 
     const auto opened = [&](const uint group) __attribute__((always_inline)) {
         const uint population = group / (near * sheets);
         const uint face = faces[group / sheets % near];
         const constant uint2& axes = sheet_axes[face];
         const constant effect_precipitation_population& drops = populations[population];
-        const float heading = sight.direction[face];
+        const float heading = direction[face];
         const bool ahead = heading > 0.0F;
         const float inside = ahead ? drops.place[face][2] : 1.0F - drops.place[face][2];
         const float straight = facing[face];
@@ -252,24 +354,23 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
         const float away = (number - inside) * drops.pitch;
         const float2 ends = float2(away - drops.start * straight, metal::min(2.0F * drops.start, frame.farthest) * straight - away) / drops.pitch + 0.5F;
         const float opacity = metal::saturate(ends.x) * metal::saturate(ends.y);
-        const float distance = (metal::copysign(away, heading) - sight.offset[face]) / heading;
+        const float distance = (metal::copysign(away, heading) - aside[face]) / heading;
         const auto met = [&]() __attribute__((always_inline)) {
             const float slice = 2.0F * metal::log2(metal::max(distance / frame.nearest, 1.0F)) + 0.5F;
-            const float4 gust = metal::is_null_texture(gusts) ? float4(0.0F, 0.0F, 0.0F, 1.0F) : gusts.sample(smooth, float3(uv, slice / float(gusts.get_depth())));
+            const float4 gust = metal::is_null_texture(gusts) ? float4(0.0F, 0.0F, 0.0F, 1.0F) : gusts.sample(scene_light, float3(whole_uv, slice / float(gusts.get_depth())), metal::level(0.0F));
             const float3 velocity = float3(drops.velocity) + gust.xyz;
-            const float radius = drop_radius(frame, drops.form, drops.widths.y);
-            const float unfocused = 0.5F * frame.aperture * metal::abs(distance * frame.inverse_focus - 1.0F);
-            const float reach = metal::sqrt(radius * radius + unfocused * unfocused + sight.pixel(distance) * sight.pixel(distance)) / metal::abs(heading);
-            const float swung = drops.form == shading_weather_form_snow ? frame.sway : 0.0F;
-            const float3 slid = velocity - sight.direction * (velocity[face] / heading);
-            const float open = 0.5F * metal::min(frame.shutter, safe_div(frame.streak.longest, metal::length(sight.across(velocity)), INFINITY));
+            const float radius = 0.5F * frame.width * effect_precipitation_width(drops.kind, drops.widths.y);
+            const float reach = metal::length(float2(radius, blur_at(frame, pixel(distance), distance))) / metal::abs(heading);
+            const float swung = drops.kind == effect_precipitation_kind_flake ? frame.sway : 0.0F;
+            const float3 slid = velocity - direction * (velocity[face] / heading);
+            const float open = 0.5F * metal::min(frame.shutter, safe_div(frame.streak.longest, metal::length(across(direction, velocity)), INFINITY));
             const float shear = face == 0U ? drops.slant.y : face == 2U ? drops.slant.x : 0.0F;
             const float2 cell = face == 1U ? float2(drops.side) : float2(drops.cell);
-            const float3 point = sight.offset + sight.direction * distance - gust.xyz * frame.carried;
+            const float3 point = aside + direction * distance - gust.xyz * frame.carried;
             const float2 place(drops.place[face][0], drops.place[face][1]);
-            const float2 at = float2(point[axes.x] + shear * point.y, point[axes.y]) / cell + place;
+            const float2 center = float2(point[axes.x] + shear * point.y, point[axes.y]) / cell + place;
             const float2 half_window = (metal::abs(float2(slid[axes.x] + shear * slid.y, slid[axes.y])) * open + reach * float2(metal::sqrt(1.0F + shear * shear), 1.0F) + swung) / cell;
-            const auto window = Cell_window<2>::between(int2(metal::floor(at - half_window)), int2(metal::floor(at + half_window)), effect_precipitation_widest_window);
+            const auto window = Cell_window<2>::between(int2(metal::floor(center - half_window)), int2(metal::floor(center + half_window)), effect_precipitation_widest_window);
             const int sheet = drops.cells[face][2] + (ahead ? int(number) : 1 - int(number));
             return Drop_sheet{window, gust, place, shear, metal::copysign(away, heading), distance, opacity, sheet, population, face, window.count()};
         };
@@ -292,73 +393,61 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
                 return uint(axis) == sheet.face ? sheet.depth : uint(axis) == axes.x ? along.x - sheet.shear * height + in_sheet[axis] : along.y + in_sheet[axis];
             });
             const float3 away = metal::abs(lying);
-            const bool owned = away[int(sheet.face)] >= metal::max(away[int(axes.x)], away[int(axes.y)]);
+            const bool owned = parallel || away[int(sheet.face)] >= metal::max(away[int(axes.x)], away[int(axes.y)]);
             const float gap = metal::abs(sheet.depth) + (draw.z - 0.5F) * drops.pitch;
             const auto drawn = [&]() __attribute__((always_inline)) {
                 const float4 second = unit_draws(site, branch(drops.key, 1U));
-                const bool snow = drops.form == shading_weather_form_snow;
-                const float radius = drop_radius(frame, drops.form, melted_width(drops, second.x));
-                const Flake flake{site, drops.key, radius, frame.moment, frame.temperature};
-                const metal::float2x3 swing = snow ? flake.swing(second, frame.sway) : metal::float2x3(0.0F);
+                const float radius = 0.5F * frame.width * effect_precipitation_width(drops.kind, melted_width(drops, second.x));
+                const Flake flake{site, drops.key, radius, frame.moment, drops.temperature, drops.kind == effect_precipitation_kind_graupel};
+                const metal::float2x3 swing = drops.kind == effect_precipitation_kind_flake ? flake.swing(second, frame.sway) : metal::float2x3(0.0F);
                 const float3 drop = lying + swing[0];
-                const float3 toward = sight.across(drop - sight.offset);
-                const Streak streak = streaked(frame, sight, sheet.distance, radius, toward, float3(drops.velocity) + sheet.gust.xyz + swing[1]);
+                const float3 toward = across(direction, drop - aside);
+                const Streak streak = streaked(frame, blur_at(frame, pixel(sheet.distance), sheet.distance), radius, toward, across(direction, float3(drops.velocity) + sheet.gust.xyz + swing[1]));
 
-                const auto dry = [&] {
-                    const Projected above = camera_pixel(frame.shelter, float4(sight.eye + drop, 1.0F));
-                    const float2 extent(frame.shelter.camera.lens.width, frame.shelter.camera.lens.height);
-                    const float2 place = above.point / extent;
-                    const bool seen = present(place) && metal::all(place >= 0.0F && place < 1.0F);
-                    return seen && above.depth > sheltered(shelter.read(uint2(place * float2(texture_extent(shelter)))).r);
-                };
                 const auto rain = [&]() __attribute__((always_inline)) {
                     constexpr float magnified = 1.7F;
                     const float turned = magnified * (streak.blur + streak.half_length) / radius;
                     const auto inverted = [&] {
-                        const float3 heading = Water_sphere::turned(sight.direction, toward / radius);
-                        const float2 seen = (camera_pixel(frame.view, float4(heading, 0.0F)).point - float2(frame.corner)) / float2(frame.pitch);
-                        const float2 at = seen / float2(size);
-                        const bool pictured = present(at) && metal::all(at > 0.0F && at < 1.0F);
-                        const float level = metal::log2(metal::max(turned / metal::max(sight.breadth.y, FLT_MIN), 1.0F));
+                        const float3 heading = Water_sphere::turned(direction, toward / radius);
+                        const float2 place = picture.place(camera_pixel(picture.seen, float4(heading, 0.0F)));
                         const auto beyond = [&] {
                             return metal::is_null_texture(frame.surroundings.radiance) ? sent.rgb : shading::Environment{frame.surroundings}.radiance(heading, turned * turned);
                         };
-                        const float3 light = pictured ? levels.sample(smooth, at, metal::level(level)).rgb : beyond();
+                        const float3 passed = Scene_picture::holds(place) ? picture.shown(place, turned, narrow).rgb : beyond();
                         const float sine = metal::min(metal::length_squared(toward) / (radius * radius), 1.0F);
-                        const float mirrored = dielectric_fresnel(metal::sqrt(1.0F - sine), Water_sphere::index);
-                        return metal::mix(metal::mix(light, sent.rgb, mirrored), sent.rgb, metal::smoothstep(0.6F, 1.2F, turned));
+                        const float mirrored = dielectric_fresnel(metal::sqrt(1.0F - sine), water_index);
+                        return metal::mix(metal::mix(passed, sent.rgb, mirrored), sent.rgb, metal::smoothstep(0.6F, 1.2F, turned));
                     };
                     constexpr float oscillation = 0.02416F;
                     const float ringing = oscillation * metal::rsqrt(radius * radius * radius) * safe_div(-streak.before, streak.speed);
                     const float beaded = 1.0F + frame.ringing * metal::cos(ringing + math_tau * second.y);
-                    const float3 passing = turned < 1.2F && !metal::is_null_texture(levels) ? inverted() : sent.rgb;
-                    const float3 lit = lamplight(lamps, frame.lamps, sight.eye + drop, [&](const float3 lamp) { return Water_sphere::scattered(metal::dot(lamp, sight.direction)); });
+                    const float3 passing = turned < 1.2F && !metal::is_null_texture(light) ? inverted() : sent.rgb;
+                    const float3 lit = lamplight(lamps, frame.lamps, eye + drop, [&](const float3 lamp) { return Water_sphere::scattered(metal::dot(lamp, direction)); });
                     return float4(passing + beaded * lit, 1.0F);
                 };
-                const auto fluff = [&]() __attribute__((always_inline)) {
-                    constexpr float filled = 0.45F;
+                const auto snow = [&]() __attribute__((always_inline)) {
                     constexpr float facet = 0.02F;
                     const float detail = streak.half_length < radius ? metal::smoothstep(1.0F, 2.5F, radius / streak.blur) : 0.0F;
-                    const metal::float3x3 plane = shading::basis(safe_normalize(drop));
+                    const metal::float3x3 plane = shading::basis(safe_normalize(drop), float3(drop.z, 0.0F, -drop.x));
                     const auto formed = [&] { return flake.cover(-float2(metal::dot(toward, plane[0]), metal::dot(toward, plane[1])) / radius, streak.blur / radius); };
-                    const float solid = metal::mix(filled, detail > 0.0F ? formed() : 0.0F, detail);
+                    const float solid = metal::mix(flake.solid(), detail > 0.0F ? formed() : 0.0F, detail);
                     const float3 normal = flake.normal(second);
-                    const float3 lit = lamplight(lamps, frame.lamps, sight.eye + drop, [&](const float3 lamp) {
-                        const float along_normal = metal::dot(safe_normalize(lamp - sight.direction), normal);
+                    const float3 lit = lamplight(lamps, frame.lamps, eye + drop, [&](const float3 lamp) {
+                        const float along_normal = metal::dot(safe_normalize(lamp - direction), normal);
                         const float squared = metal::max(along_normal * along_normal, FLT_EPSILON);
-                        const float flash = 0.01F * M_1_PI_F / facet * metal::exp((1.0F - 1.0F / squared) / facet) / (squared * squared);
-                        return flake_scattered(metal::dot(lamp, sight.direction)) + flash;
+                        const float flash = flake.rimed ? 0.0F : 0.01F * M_1_PI_F / facet * metal::exp((1.0F - 1.0F / squared) / facet) / (squared * squared);
+                        return flake_scattered(metal::dot(lamp, direction)) + flash;
                     });
                     return float4(spread.rgb + lit, solid);
                 };
 
                 const float share = metal::saturate(streak.shown * drops.stands_for * sheet.opacity * shown);
                 const auto added = [&]() __attribute__((always_inline)) {
-                    const float4 light = snow ? fluff() : rain();
-                    const float closed = share * light.a;
-                    return Drops_passed{held.light + held.transmission * closed * light.rgb, held.transmission * (1.0F - closed)};
+                    const float4 own = drops.kind == effect_precipitation_kind_drop ? rain() : snow();
+                    const float closed = share * own.a;
+                    return Drops_passed{held.light + held.transmission * closed * own.rgb, held.transmission * (1.0F - closed)};
                 };
-                return share > 0.0F && (metal::is_null_texture(shelter) || !dry()) ? added() : held;
+                return share > 0.0F && above(eye + drop) > 0.5F ? added() : held;
             };
             return owned && gap < far * facing[int(sheet.face)] ? drawn() : held;
         };
@@ -370,8 +459,8 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
     const float2 lost = shown * float2(frame.mist * far, frame.veil * beyond);
     const float passed = metal::exp(-lost.x - lost.y);
     const float3 veil = metal::mix(sent.rgb, spread.rgb, safe_div(metal::fma(lost.y, frame.frozen, lost.x), lost.x + lost.y));
-    const float3 light = float3(frame.light) * fallen.light + fallen.transmission * (1.0F - passed) * veil;
+    const float3 added = float3(frame.light) * fallen.light + fallen.transmission * (1.0F - passed) * veil;
     const float open = fallen.transmission * passed;
-    const float4 color(base.rgb * open + light, 1.0F - open * (1.0F - base.a));
+    const float4 color(base.rgb * open + added, 1.0F - open * (1.0F - base.a));
     output.write(display_encoded(metal::min(color, float(HALF_MAX)), frame.encoding), position);
 }

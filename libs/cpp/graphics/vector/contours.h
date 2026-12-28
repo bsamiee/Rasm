@@ -32,7 +32,7 @@ static_assert(sizeof(vector_contour_counts) == 16U);
 
 #ifndef __METAL_VERSION__
 
-typedef struct vector_contours {
+typedef struct SUBJECT(form) vector_contours {
     metal_packed_float3x2 frame MEANING("Pixels of the field to units of the paths");
     packed_float4 channels MEANING("Weight of each channel of the field in the value traced");
     const float* levels MEANING("Values to trace, ascending. With slopes they mirror about 0, as the middles of rows at 0 and their edges at 0.5 do");
@@ -50,9 +50,9 @@ typedef struct vector_contours {
 
 typedef enum __attribute__((enum_extensibility(closed))) vector_contours_role : uint32_t {
     vector_contours_role_field MEANING("The picture traced, of the size requested. A pixel that is not finite holds no line"),
-    vector_contours_role_slopes MEANING(
-        "Change of the field to the next pixel on the right and below, in red and green, for rows solved along a form. A pixel whose slope points against its neighbor's "
-        "is read with both negated, and no line passes a corner whose blue in the field is 2"),
+    vector_contours_role_slopes
+    MEANING("Change of the field to the next pixel on the right and below, in red and green, for rows solved along a form. A pixel whose slope points against its neighbor's "
+            "is read with both negated, and no line passes a corner whose blue in the field is 2"),
     vector_contours_role_paths MEANING("One vector_path for each line, in reading order of the pixels where lines begin. Closed lines end in vector_verb_close"),
     vector_contours_role_verbs,
     vector_contours_role_points,
@@ -67,7 +67,7 @@ static_assert(offsetof(vector_contours, levels) == 40U && offsetof(vector_contou
 
 [[gnu::nothrow]] MEANING("Traces the lines on which a field takes a value and joins them into vector_paths. A line follows one side of its level, with the higher values on its right as seen in the "
                          "picture, and one along solved rows runs either way. It ends at the border of the field, at a missing pixel and where a wrapped field turns about a point") size_t
-    vector_contours_plan(const vector_contours* contours, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+vector_contours_plan(const vector_contours* contours, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #endif
 

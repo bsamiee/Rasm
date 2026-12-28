@@ -16,7 +16,7 @@ enum { effect_indirect_light_level_limit = 8, effect_indirect_light_ray_limit = 
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct effect_indirect_light {
+typedef struct SUBJECT(light) effect_indirect_light {
     float threshold PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light from which a pixel is a source, 0 for every pixel") USUAL(0.0F, 4.0F);
     float knee PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light around the threshold over which it eases in") USUAL(0.0F, 1.0F);
     float shade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its brightness by which a source holds back the light of others. 0 glows as gas does, brighter the deeper it is");

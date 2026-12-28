@@ -24,6 +24,7 @@ MATERIAL_LOSS(material_wiping);
 // --- [ENVIRONMENTAL_EXPOSURE]
 
 MATERIAL_LOSS(material_weathering);
+MATERIAL_STAGE(material_eaves);
 MATERIAL_STAGE(material_fading);
 MATERIAL_LOSS(material_rising_damp);
 MATERIAL_STAGE(material_frost);

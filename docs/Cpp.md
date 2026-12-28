@@ -304,6 +304,8 @@ Member options from `package.cmake`:
 - LLVM clang takes `-Wno-lifetime-safety-lifetimebound-violation`, since it reports borrows through `std::expected` and range adaptors falsely
 - Lint trees verify public and private file sets with `VERIFY_<SCOPE>_HEADER_SETS`
 - An explicit source `LANGUAGE` wins there. Otherwise `.h` takes C, and `.hpp` takes Objective-C++ in a target with `.mm` units and C++ in others
+- `-Wno-align-mismatch` accepts packed vectors in templates, which drop the alignment of the typedef. Loads from a 4-byte address are safe on x86-64 and arm64
+- Sanitizer presets still stop at a reference to such a vector off its 8-byte boundary. Pass the vector by value there
 - Header units skip the `clang_module` set, which holds the module map and API notes
 - `-Wno-empty-translation-unit` accepts shader-only headers, which leave a C unit empty
 - Reuse precompiled headers between targets with the same language and compile options. Give declarations consumed without the SDK their own interface target when that lets C++ consumers use them independently
@@ -450,6 +452,8 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - `libs/cpp/graphics/shading/listing/` lists the records of a package from its headers and the JSON beside them: controls, limits, units, presets, chains and C interface. `package_listing` runs it, and `listing.sh <output> <include root> <package>[:<package>...] [<package it draws from>...]` needs only `clang` and `jq`
 - `target_listing(<target> PACKAGES <targets>... EXPORTS <prefixes>...)` writes `<target>.json` beside a library, with the records of its packages and its C interface
 - `target_presets(<target> <folder>...)` gives C and C++ the looks a folder states in JSON as constants, included as `<folder>/presets.h` and named `<record>_<look>`
+- `presets.h` ends in a list of its looks, `<FOLDER>_PRESETS(APPLY)`. An output named `*.swift` holds them as static members, importing the modules in `LISTING_MODULES`
+- Looks that follow a field or hold a picture stay out of both, with a line in the build output
 - Other hosts read a look by its name from the listing
 - A package adds facts of its own through a `listing.jq` beside its headers, as materials do for stages and channels
 - Presets, checkouts and `nx check` share each compiled shader through one store keyed by the content of every file read and the flags

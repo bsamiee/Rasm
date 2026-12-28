@@ -146,7 +146,7 @@ struct Band_spectrum {
 
 // --- [OBSERVATION]
 
-typedef struct metal_spectral_observer {
+typedef struct SUBJECT(light) metal_spectral_observer {
     float shortest PARAMETER(parameter_unit_micrometer, 0.3F, 0.4F, "Wavelength of the first row");
     float interval PARAMETER(parameter_unit_micrometer, 0.001F, 0.01F, "Step between rows");
     packed_float3 matching MEANING("CIE color matching functions as XYZ")[81];
@@ -155,7 +155,7 @@ typedef struct metal_spectral_observer {
 #endif
 } metal_spectral_observer;
 
-typedef struct metal_spectral_quadrature {
+typedef struct SUBJECT(light) metal_spectral_quadrature {
     float shortest PARAMETER(parameter_unit_micrometer, 0.36F, 0.83F, "Least wavelength integrated");
     float longest PARAMETER(parameter_unit_micrometer, 0.36F, 0.83F, "Greatest wavelength integrated");
     uint32_t count PARAMETER(parameter_unit_one, 4, metal_spectral_most_wavelengths, "Wavelengths evaluated, in fours");
@@ -174,20 +174,20 @@ typedef struct shading_air_light {
 
 // --- [EMITTERS]
 
-typedef struct metal_thermal_emitter {
+typedef struct SUBJECT(light) metal_thermal_emitter {
     float temperature PARAMETER(parameter_unit_kelvin, 0.0F, 1.0e+5F, "Temperature of the glowing matter") USUAL(800.0F, 1.2e+4F);
     float optical_depth PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Absorption along the view at 0.55 um. 100 is a blackbody") USUAL(0.01F, 10.0F);
     float absorption_exponent PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Power of wavelength by which absorption falls, 0 for a gray body") USUAL(1.0F, 1.6F);
     SPECTRUM
 } metal_thermal_emitter;
 
-typedef struct metal_daylight {
+typedef struct SUBJECT(light) metal_daylight {
     float temperature PARAMETER(parameter_unit_kelvin, 4000.0F, 25000.0F, "Correlated color temperature of the CIE D series");
     float luminance PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, 2.0e+9F, "Luminance under the CIE 1931 observer");
     SPECTRUM
 } metal_daylight;
 
-typedef struct metal_line_spectrum {
+typedef struct SUBJECT(light) metal_line_spectrum {
     packed_float4 lengths MEANING("Wavelengths of the lines in um, 0 for an unused place")[4];
     packed_float4 radiances MEANING("Radiance of each line in W/(m2 sr) from levels all equally filled")[4];
     packed_float4 energies MEANING("Energy in eV of the level each line leaves, above the lowest of them. 0 keeps the radiance as stated")[4];
@@ -197,7 +197,7 @@ typedef struct metal_line_spectrum {
 
 // --- [SPECTRAL_MATERIALS]
 
-typedef struct metal_sampled_spectrum {
+typedef struct SUBJECT(light) metal_sampled_spectrum {
     float shortest PARAMETER(parameter_unit_micrometer, 0.1F, 10.0F, "Wavelength of the first value");
     float interval PARAMETER(parameter_unit_micrometer, 0.001F, 1.0F, "Step between values");
     float values PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Quantity at each wavelength, evenly spaced from the first")[16];
@@ -211,14 +211,14 @@ typedef enum __attribute__((enum_extensibility(closed))) lamp_spectrum : uint32_
     lamp_spectrum_sampled MEANING("Power measured at even steps: tube, diode, discharge")
 } lamp_spectrum;
 
-typedef struct fluorescence {
+typedef struct SUBJECT(light) fluorescence {
     packed_float3 color COLOR("Color of the light given off, linear Rec.709");
     float yield PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Photons given off for each one absorbed");
     float center PARAMETER(parameter_unit_micrometer, 0.3F, 0.7F, "Wavelength absorbed most") USUAL(0.36F, 0.55F);
     float width PARAMETER(parameter_unit_micrometer, 0.0F, 0.2F, "Standard deviation of the band absorbed around it") USUAL(0.01F, 0.04F);
 } fluorescence;
 
-typedef struct lamp_emitter {
+typedef struct SUBJECT(light) lamp_emitter {
     lamp_spectrum spectrum MEANING("Where the power at each wavelength comes from");
     float temperature PARAMETER(parameter_unit_kelvin, 0.0F, 25000.0F, "Temperature of a glowing body, or the color temperature of daylight") USUAL(1800.0F, 7500.0F);
     metal_sampled_spectrum sampled MEANING("Power of a measured lamp in any unit, none outside its steps");
@@ -238,7 +238,7 @@ typedef struct lamp_rendering {
 #endif
 } lamp_rendering;
 
-typedef struct Viewing_lamp {
+typedef struct SUBJECT(light) Viewing_lamp {
     lamp_emitter emitter MEANING("Lamp a thing is seen under, with its ultraviolet where measured. Daylight of 6504 K where left out");
     float adaptation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the lamp's own color that eyes take for white") USUAL(0.6F, 1.0F);
 } Viewing_lamp;
@@ -248,12 +248,12 @@ typedef struct lamp_source {
     lamp_rendering rendering MEANING("What that spectrum makes of colors, from shading_lamp_rendering");
 } lamp_source;
 
-typedef struct metal_color_spectrum {
+typedef struct SUBJECT(light) metal_color_spectrum {
     packed_float3 coefficients PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Quadratic in wavelength under a sigmoid, constant first");
     SPECTRUM
 } metal_color_spectrum;
 
-typedef struct metal_dye {
+typedef struct SUBJECT(light) metal_dye {
     metal_color_spectrum color MEANING("Light passed by one depth of the dyed matter");
     float depth PARAMETER(parameter_unit_meter, 1.0e-7F, 100.0F, "Thickness that passes the color") USUAL(1.0e-5F, 0.1F);
     SPECTRUM
@@ -271,7 +271,7 @@ typedef struct metal_dielectric {
     metal_sampled_spectrum absorption MEANING("Absorption in 1/m, with an interval of 0 where its source gives the index alone");
 } metal_dielectric;
 
-typedef struct metal_conductor {
+typedef struct SUBJECT(light) metal_conductor {
     metal_sampled_spectrum index;
     metal_sampled_spectrum extinction;
     packed_float3 reflectance PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color of the bare metal seen head-on, linear Rec.709, where gold and copper pass 1 in red");
@@ -285,7 +285,7 @@ typedef struct metal_conductor {
 
 // --- [INTERFERENCE]
 
-typedef struct metal_film_layer {
+typedef struct SUBJECT(light) metal_film_layer {
     float thickness PARAMETER(parameter_unit_micrometer, 0.0F, 100.0F, "Thickness of the layer") USUAL(0.02F, 1.5F);
     float index PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index at the helium d line");
     float dispersion PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Reciprocal Abbe number");
@@ -295,7 +295,7 @@ typedef struct metal_film_layer {
 #endif
 } metal_film_layer;
 
-typedef struct metal_grating {
+typedef struct SUBJECT(light) metal_grating {
     float period PARAMETER(parameter_unit_micrometer, 0.3F, 1000.0F, "Distance between grooves");
     float depth PARAMETER(parameter_unit_micrometer, 0.0F, 10.0F, "Height of the ridges");
     float duty PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the period that is ridge");

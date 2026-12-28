@@ -3,12 +3,11 @@
 #import <Metal/MTLBuffer.h>
 #include <objc/objc.h>
 
-#include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 
 #include "domain.hpp"
 #include "graphics/shading/kernel.h"
@@ -23,7 +22,10 @@ namespace graphics::materials {
 
 struct Tile_seam {
     id<MTLBuffer> _Nullable path{};
-    metal_grid_origin extent{};
+    std::uint32_t places{};
+    float spacing{};
+    float width{};
+    float feather{};
 };
 
 struct Seams {
@@ -35,8 +37,12 @@ struct Seams {
 
     Recorder& recorder;
     Stages& stages;
-    const Seams* _Nullable finer{};
+    std::array<Tile_seam, 2U> cuts{};
     bool found{};
+
+    auto strip(std::uint32_t axis) const -> float;
+
+    auto pitch() const -> float;
 
     auto extents() const -> std::array<metal_grid_origin, 2U>;
 
@@ -44,27 +50,13 @@ struct Seams {
 
     auto form(const Tile& tile, std::size_t count) -> id<MTLBuffer>;
 
-    auto follow(const Seams& first) -> void {
-        cuts_ = first.cuts_;
-        found = first.found;
-    }
-
-    auto forget() -> void {
-        cuts_ = {};
-        found = false;
-    }
+    auto stays(const Program& earlier, std::size_t unchanged) const -> bool;
 
 private:
-    auto coarsened(const Seams& first, std::uint32_t axis, metal_grid_origin cut) -> Tile_seam;
-    auto searched(std::uint32_t axis, metal_grid_origin cut) -> Tile_seam;
+    auto feather(std::uint32_t axis) const -> float;
+    auto closed(const Tile& tile, std::uint32_t axis) const -> std::optional<Tile>;
     auto blended(const Tile& tile, std::uint32_t axis, std::uint32_t row, const std::function<id<MTLBuffer>(const Tile&, std::uint32_t)>& make) -> id<MTLBuffer>;
     auto across(const Tile& tile, std::uint32_t row, std::size_t count) -> id<MTLBuffer>;
-
-    std::array<Tile_seam, 2U> cuts_{};
-    float feather_{[](const material_domain& bounds) static {
-        const auto widest = static_cast<float>(std::min({std::uint32_t{material_cut_columns}, bounds.width / 2U, bounds.height / 2U}));
-        return std::max(1.0F, std::min(bounds.feather / bounds.placement.texel, std::floor(0.5F * (widest - float{clearance}))));
-    }(recorder.domain.bounds)};
 };
 
 }

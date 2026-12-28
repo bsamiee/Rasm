@@ -96,6 +96,7 @@ public final class MaterialViewport: Sendable {
         let opened = try await placed(shapes, texels: isRested ? quality.resting : quality.moving)
         let targets = try targets(on: opened.library.device, width: width, height: height)
         let denoises = opened.library.supports(.denoised)
+        let settles = denoises && quality.settling > 0
 
         func render(_ scene: MaterialScene, _ method: material_method, samples: UInt32, into texture: any MTLTexture, pace: scheduling_pace) async throws(RenderingError) {
             let shots = try framing.shots(of: scene, width: width, height: height).map { stated in
@@ -107,9 +108,9 @@ public final class MaterialViewport: Sendable {
         }
         func shown(_ texture: any MTLTexture, isFinished: Bool = false) async { await show(Picture(texture: texture, isFinished: isFinished, number: state.withLock { held in held.counted() })) }
 
-        let opening: (method: material_method, samples: UInt32, texture: any MTLTexture) = denoises ? (.denoised, 2, targets.live) : (.traced, 8, targets.gathered)
+        let opening: (method: material_method, samples: UInt32, texture: any MTLTexture) = (denoises ? .denoised : .formed, denoises ? 2 : 1, targets.live)
         try await render(opened, opening.method, samples: opening.samples, into: opening.texture, pace: scheduling_pace_frame)
-        await shown(opening.texture)
+        await shown(opening.texture, isFinished: isRested && !settles && quality.samples == 0)
         let scene = isRested ? opened : try await placed(shapes, texels: quality.resting)
         state.withLock { held in held.rested = programs }
 
@@ -119,6 +120,10 @@ public final class MaterialViewport: Sendable {
                 try await render(scene, .denoised, samples: 2, into: targets.live, pace: scheduling_pace_frame)
                 await shown(targets.live, isFinished: quality.samples == 0 && frame == quality.settling - 1)
                 return .settling(frame + 1)
+            case .settling(0) where quality.samples == 0 && !isRested:
+                try await render(scene, .formed, samples: 1, into: targets.live, pace: scheduling_pace_frame)
+                await shown(targets.live, isFinished: true)
+                return nil
             case .settling: return quality.samples == 0 ? nil : .gathering(samples: 0)
             case .gathering(let samples):
                 try await render(scene, .traced, samples: 8, into: targets.gathered, pace: scheduling_pace_shared)

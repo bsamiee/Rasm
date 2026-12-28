@@ -6,35 +6,7 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct PlotDomainTests {
-    @Test(arguments: [0, 5, -3, 1e-30, 1e30, .greatestFiniteMagnitude, .leastNonzeroMagnitude] as [Float]) func aSeriesOfOneValueIsDrawnInTheMiddle(_ value: Float) throws {
-        let axis = try (value...value).axis()
-        #expect(axis.y.isNormal)
-        #expect(abs((value - axis.x) / axis.y - 0.5) < 0.001)
-    }
-
-    @Test(arguments: [(2...6, SIMD2(2, 4)), (0...0.001, SIMD2(0, 0.001)), (-1e30...1e30, SIMD2(-1e30, 2e30))] as [(ClosedRange<Float>, SIMD2<Float>)]) func aSpanWithAnExtentIsKept(
-        _ span: ClosedRange<Float>, _ axis: SIMD2<Float>
-    ) throws { #expect(try span.axis() == axis) }
-
-    @Test(arguments: [1...(1 as Float).nextUp, 0...Float.leastNonzeroMagnitude, 16_777_216...(16_777_216 as Float).nextUp]) func aSpanTooSmallToDivideByIsDrawnAsOneValue(
-        _ span: ClosedRange<Float>
-    ) throws {
-        let axis = try span.axis()
-        #expect(axis.y > span.upperBound * 0.05)
-        #expect(axis.x < span.lowerBound)
-    }
-
-    @Test(arguments: [-.infinity...0, 0...(.infinity), -.greatestFiniteMagnitude...(.greatestFiniteMagnitude)] as [ClosedRange<Float>]) func aSpanWithoutMeaningIsRefused(_ span: ClosedRange<Float>) {
-        #expect(throws: RenderingError.unmet(.parameters)) { try span.axis() }
-    }
-
     @Test func aRampWithoutColorsDrawsNothing() throws { #expect(try VisualizationRamp([]).stops == [.zero]) }
-
-    @Test func aLightWithoutADirectionAddsNoLight() throws {
-        let light = try RasterVisualization.TerrainLight(toward: .zero, weight: 2)
-        #expect(light.weight == 0)
-        #expect(light.toward == SIMD3(0, 0, 1))
-    }
 
     @Test(arguments: [(0...0, 0, 0), (0...0, 3, 1), (0...10, 5, 0.5), (0...10, 25, 2.5), (-.infinity...5, 1, 0)] as [(ClosedRange<Float>, Float, Float)]) func aGoalOfZeroIsFullOnceAnythingIsDone(
         _ goal: ClosedRange<Float>, _ done: Float, _ share: Float

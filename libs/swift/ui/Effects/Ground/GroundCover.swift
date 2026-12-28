@@ -1,0 +1,54 @@
+public import EffectsLayout
+internal import MemberwiseInit
+@unsafe @preconcurrency public import Metal
+public import Rendering
+internal import SchedulingLayout
+internal import ShadingLayout
+internal import simd
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@MemberwiseInit(.public) public struct GroundCover: Sendable {
+    @Init(label: "_") public var plants: [effect_ground_plant] = [.meadow]
+    @Init(label: "over") public var cover: effect_ground_cover = .meadow
+    @Init(label: "in") public var storm: Storm
+    public var snow: effect_ground_snow = .fresh
+    public var light: effect_ground_light
+    public var terrain: (any MTLTexture)? = nil
+    public var density: (any MTLTexture)? = nil
+    public var sunlight: (any MTLTexture)? = nil
+
+    public func plan(over picture: any MTLTexture, depth: any MTLTexture, from camera: Camera, at time: Double) throws(RenderingError) -> Pass.Plan {
+        let (clip, eye) = try placed(camera, over: picture)
+        let comparison: scheduling_comparison =
+            switch camera.order {
+            case .forward: .less_equal
+            case .reversed: .greater_equal
+            }
+        let fields: [effect_ground_cover_role: (any MTLTexture)?] = [.depth: depth, .terrain: terrain, .density: density, .sunlight: sunlight]
+        let weather = storm.record()
+        return Pass.Plan(
+            size: SIMD2(picture.width, picture.height), reading: fields.mapValues { image in image.map { image in .texture(image) } }, writing: [.picture: .texture(picture)],
+            library: .bundle(EffectLibrary.bundle)
+        ) { [plants, cover, snow, light] request, storage, bytes, refusal in
+            plants.withUnsafeBufferPointer { plants in
+                var scene = unsafe effect_ground_cover_scene()
+                unsafe (scene.storm, scene.time, scene.cover, scene.snow, scene.light) = (weather, time, cover, snow, light)
+                unsafe (scene.plants, scene.plant_count) = (plants.baseAddress, UInt32(clamping: plants.count))
+                unsafe (scene.clip, scene.eye, scene.comparison) = (clip, eye, comparison)
+                return withUnsafePointer(to: scene) { scene in unsafe effect_ground_cover_plan(scene, request, storage, bytes, refusal) }
+            }
+        }
+    }
+
+    private func placed(_ camera: Camera, over picture: any MTLTexture) throws(RenderingError) -> (clip: metal_packed_float4x4, eye: packed_float3) {
+        switch camera.clipFromScene {
+        case let clip?:
+            let eye = try camera.placed(width: picture.width, height: picture.height).camera.view_to_world.rows.3
+            let columns = clip.columns
+            let origin = clip * SIMD4(-SIMD3<Float>(camera.origin), 1)
+            return (metal_packed_float4x4(rows: (columns.0, columns.1, columns.2, origin)), packed_float3(simd_make_float3(eye)))
+        case nil: throw .unmet(.parameters)
+        }
+    }
+}

@@ -1,7 +1,6 @@
 #include "waves.h"
 
 #include <memory>
-#include <optional>
 #include <utility>
 #include <vector>
 
@@ -28,8 +27,7 @@ public:
     struct State {
         scheduling::Stream frames{};
         id<MTLTexture> _Nullable surface{};
-        id<MTLTexture> _Nullable openness{};
-        std::shared_ptr<const Lease> enclosed{};
+        Standing standing{};
         std::vector<std::shared_ptr<const Lease>> leases{};
     };
 
@@ -141,32 +139,18 @@ auto Waves::called(const Scene& scene, double interval) const -> Call {
 }
 
 auto Waves::solved(Step& step, const Scene& scene, const State& before, double interval) const -> std::expected<State, Failure> {
-    Fresh standing{step.pool};
-    auto next = step.begins ? State{.frames = before.frames} : before;
-    next.leases.clear();
-    const bool walls = (step.begins || scene.bodies.moving) && !scene.bodies.held.empty();
-    next.openness = walls ? standing.image(volume(MTLPixelFormatRGBA16Float, cells_)) : next.openness;
-    return standing.lease()
-        .and_then([&](const std::shared_ptr<const Lease>& lease) {
-            next.enclosed = walls ? lease : next.enclosed;
-            next.leases.append_range(walls ? std::optional{lease} : std::nullopt);
-            const auto enclosed = [&] {
-                return walled(domain_, scene.bodies, {.faces = next.openness}, {.time = step.moment.start(), .interval = step.moment.interval}).and_then([&](const scheduling::Pass& pass) {
-                    return step.schedule.run(pass);
-                });
-            };
-            return walls ? enclosed() : std::expected<void, Failure>{};
-        })
-        .and_then([&] {
-            auto call = called(scene, interval);
-            call.resources[simulation_wave_role_openness].resource = next.openness;
-            call.resources[simulation_wave_role_raised].resource = step.begins ? scene.raised : nil;
-            return step.run(Plan::operation(call.record, call.resources, 0U, &next.frames)).transform([&](const std::shared_ptr<const Lease>& lease) {
-                next.surface = static_cast<id<MTLTexture>>(call.resources[simulation_wave_role_surface].resource);
-                next.leases.push_back(lease);
-                return std::move(next);
-            });
+    State next{.frames = before.frames};
+    return stood(step, domain_, scene.bodies, cells_, Skins::none, before.standing, next.leases).and_then([&](const Standing& standing) {
+        next.standing = standing;
+        auto call = called(scene, interval);
+        call.resources[simulation_wave_role_openness].resource = standing.enclosure.faces;
+        call.resources[simulation_wave_role_raised].resource = step.begins ? scene.raised : nil;
+        return step.run(Plan::operation(call.record, call.resources, 0U, &next.frames)).transform([&](const std::shared_ptr<const Lease>& lease) {
+            next.surface = static_cast<id<MTLTexture>>(call.resources[simulation_wave_role_surface].resource);
+            next.leases.push_back(lease);
+            return std::move(next);
         });
+    });
 }
 
 // --- [FIELDS] --------------------------------------------------------------------------
@@ -185,7 +169,7 @@ auto Waves::field(const State& state, simulation_wave_quantity quantity, double 
             {.texture = motion, .unit = parameter_unit_meter, .first = 0U},
             {.texture = motion, .unit = parameter_unit_meter_per_second, .first = 1U},
             {.texture = state.surface, .unit = parameter_unit_one, .first = 1U, .lanes = 3U},
-            {.texture = state.openness, .unit = parameter_unit_one, .first = 3U},
+            {.texture = state.standing.enclosure.faces, .unit = parameter_unit_one, .first = 3U},
         }};
         const auto& [texture, unit, first, lanes] = rows[quantity];
         return required(texture, nil, "nothing stands in these waves", Cause::missing).transform([&](id<MTLTexture> held) {

@@ -36,7 +36,7 @@ typedef enum __attribute__((enum_extensibility(closed))) Video_wiring : uint32_t
 
 typedef enum __attribute__((enum_extensibility(closed))) Video_scan_mode : uint32_t { video_scan_mode_progressive = 1U, video_scan_mode_top_first, video_scan_mode_bottom_first } Video_scan_mode;
 
-typedef struct Video_raster {
+typedef struct SUBJECT(tone) Video_raster {
     float line PARAMETER(parameter_unit_second, 1e-6F, 1e-3F, "Time from one line to the next, the width of every signal texture");
     float picture PARAMETER(parameter_unit_second, 1e-6F, 1e-3F, "Part of a line that holds picture");
     float lead PARAMETER(parameter_unit_second, 0.0F, 1e-3F, "Time from the sync edge, where a line starts, to the picture");
@@ -53,15 +53,15 @@ typedef struct Video_carrier {
     uint32_t run MEANING("Lines in that run");
 } Video_carrier;
 
-typedef struct Video_band {
+typedef struct SUBJECT(tone) Video_band {
     float luma PARAMETER(parameter_unit_hertz, 0.0F, 1e9F, "Luma bandwidth at half amplitude, 0 without limit");
-    packed_float2 chroma MEANING("Bandwidth of the wide and the narrow color axis in Hz at half amplitude, 0 without limit");
+    packed_float2 chroma PARAMETER(parameter_unit_hertz, 0.0F, 1e9F, "Bandwidth of the wide and the narrow color axis at half amplitude, 0 without limit") LANES("wide", "narrow") USUAL(3e5F, 1.5e6F);
     float axis PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the wide color axis from V, 33 degrees for I and Q");
     float lobes PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Half cycles of ringing kept on each side of an edge, up to 1 none and more a sharper cutoff");
     float delay PARAMETER(parameter_unit_second, -1e-5F, 1e-5F, "Time color lags behind luma") USUAL(0.0F, 6e-7F);
 } Video_band;
 
-typedef struct Video_standard {
+typedef struct SUBJECT(tone) Video_standard {
     Video_raster raster;
     Video_carrier carrier;
     Video_band band MEANING("Bandwidth of the signal the camera sends");
@@ -78,7 +78,7 @@ typedef struct Video_signal {
 
 // --- [CAMERA]
 
-typedef struct Video_camera {
+typedef struct SUBJECT(tone) Video_camera {
     float exposure PARAMETER(parameter_unit_one, -20.0F, 20.0F, "Stops the scene is exposed by") USUAL(-4.0F, 4.0F);
     float clip PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Signal level highlights are cut at, picture white at 1 and 0 without limit") USUAL(0.8F, 1.2F);
     float setup PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Level of black over blanking, 0.075 in North America");
@@ -86,13 +86,13 @@ typedef struct Video_camera {
     float detail_time PARAMETER(parameter_unit_second, 0.0F, 1e-5F, "Width of those outlines along a line") USUAL(1e-7F, 6e-7F);
     float lag PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time a pickup tube takes to let go of 1 - 1/e of the last picture, 0 for a chip") USUAL(0.0F, 0.2F);
     float noise PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Noise of the camera over picture white") USUAL(0.0F, 0.05F);
-    packed_float2 red MEANING("Shift of the red tube against the green one, right and down in picture heights");
-    packed_float2 blue MEANING("Shift of the blue tube against the green one");
+    packed_float2 red PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of the red tube against the green one in picture heights") LANES("right", "down") USUAL(-0.01F, 0.01F);
+    packed_float2 blue PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of the blue tube against the green one in picture heights") LANES("right", "down") USUAL(-0.01F, 0.01F);
 } Video_camera;
 
 // --- [PATCH]
 
-typedef struct Video_patch {
+typedef struct SUBJECT(tone) Video_patch {
     float gain PARAMETER(parameter_unit_one, -9.0F, 7.0F, "Gain of the signal and its sync less 1, -1 silencing it and -2 turning it upside down") USUAL(-2.0F, 2.0F);
     float bias PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Level added, picture white at 1 and the tip of sync at -0.4") USUAL(-0.5F, 0.5F);
     float fold PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Level the waveform turns back from on both sides of black, 0 for none") USUAL(0.2F, 1.0F);
@@ -111,7 +111,7 @@ typedef struct Video_patch {
 
 // --- [CHANNEL]
 
-typedef struct Video_channel {
+typedef struct SUBJECT(tone) Video_channel {
     Video_wiring wiring MEANING("Wires between two devices, which decide what color and luma share");
     float loss PARAMETER(parameter_unit_one, -8.0F, 20.0F, "Halvings of the signal on the way") USUAL(0.0F, 2.0F);
     float carrier_noise PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Receiver noise over the carrier, more than 1 an empty channel") USUAL(0.0F, 0.3F);
@@ -128,7 +128,7 @@ typedef struct Video_channel {
 
 // --- [DECODER]
 
-typedef struct Video_decoder {
+typedef struct SUBJECT(tone) Video_decoder {
     Video_band band;
     float comb PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of color averaged with neighboring lines");
     float comb_luma PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the carrier the comb takes from luma, a trap taking the rest");
@@ -139,22 +139,28 @@ typedef struct Video_decoder {
 
 // --- [TAPE]
 
-typedef struct Video_transport {
+typedef struct SUBJECT(motion) Video_transport {
     float head_step PARAMETER(parameter_unit_second, -3e-5F, 3e-5F, "Time a line jumps by where one head takes over from the other, which stretched tape gives back over the field");
     float head_lines PARAMETER(parameter_unit_one, 0.0F, 2048.0F, "Lines before the end of a field where one head takes over from the other, at any height of the picture") USUAL(0.0F, 20.0F);
+    float head_bow PARAMETER(parameter_unit_second, -3e-5F, 3e-5F, "Time lines lean the other way in the middle of a pass, as where the guide that presses tape to the heads stands wrong")
+        USUAL(-1e-5F, 1e-5F);
+    float switch_sway PARAMETER(parameter_unit_one, 0.0F, 2048.0F, "Deviation in lines of the place where the heads change, as with a servo that hunts") USUAL(0.0F, 40.0F);
+    float switch_rate PARAMETER(parameter_unit_hertz, 0.0F, 60.0F, "Swings of that place a second") USUAL(1.0F, 8.0F);
+    uint32_t passes PARAMETER(parameter_unit_one, 0U, 64U, "Passes of a head that write one field, 0 or 1 for a slanted track and more for quadruplex tape, whose heads cross it") USUAL(1.0F, 20.0F);
+    uint32_t heads PARAMETER(parameter_unit_one, 0U, 8U, "Heads that take turns, 0 for 2") USUAL(2.0F, 4.0F);
     float jitter PARAMETER(parameter_unit_second, 0.0F, 1e-5F, "Deviation of line timing");
     float wow PARAMETER(parameter_unit_second, 0.0F, 3e-5F, "Slow swing of line timing from stretched tape");
     float wow_lines PARAMETER(parameter_unit_one, 1.0F, 1000.0F, "Lines one swing spans");
     float tracking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Signal lost where the head leaves its track");
     float tracking_position PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Height of that band down the field");
     float tracking_height PARAMETER(parameter_unit_one, 1e-4F, 1.0F, "Extent of that band as a share of the field");
-    float clog PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Signal lost by one of the two heads, which leaves every other pass from switch to switch in noise");
+    float clog PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Signal lost by one of the heads, which leaves each of its passes in noise");
     float correction PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the timing error a time base corrector takes out");
     float driven_time PARAMETER(parameter_unit_second, -1e-4F, 1e-4F, "Time a line is moved by where the driving picture is white along it") USUAL(-1e-5F, 1e-5F);
     float driven_tracking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Signal lost where the driving picture is white");
 } Video_transport;
 
-typedef struct Video_tape {
+typedef struct SUBJECT(age) Video_tape {
     Video_decoder input MEANING("How the deck tells color from luma on composite or separate wires");
     Video_band band;
     Video_transport transport;
@@ -174,7 +180,7 @@ typedef struct Video_tape {
 
 // --- [RECEIVER]
 
-typedef struct Video_receiver {
+typedef struct SUBJECT(tone) Video_receiver {
     Video_decoder decoder;
     float leveling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a wrong level the set takes out, which it reads from the depth of sync");
     float color_gain PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Most gain given to weak color to bring its burst back, 0 without color control") USUAL(1.0F, 8.0F);
@@ -186,7 +192,10 @@ typedef struct Video_receiver {
     float gamma PARAMETER(parameter_unit_one, 0.1F, 10.0F, "Exponent from signal to light of the set");
     float flywheel PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Lines the horizontal oscillator takes to follow an error") USUAL(1.0F, 40.0F);
     float horizontal_slip PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Lines a free horizontal oscillator gains on each line") USUAL(-0.02F, 0.02F);
-    float vertical_slip PARAMETER(parameter_unit_one, -200.0F, 200.0F, "Lines a free field lasts past a true one, less than 0 out of reach of sync") USUAL(0.0F, 30.0F);
+    float vertical_flywheel PARAMETER(
+        parameter_unit_one, 0.0F, 1000.0F, "Fields the vertical oscillator takes to follow an error, by which a picture that lost its hold eases back to its place. 0 ends a sweep at the pulse itself")
+        USUAL(0.0F, 20.0F);
+    float vertical_slip PARAMETER(parameter_unit_one, -200.0F, 200.0F, "Lines a free field lasts past a true one, less than 0 out of reach of a pulse that ends the sweep itself") USUAL(0.0F, 30.0F);
     float vertical_roll PARAMETER(parameter_unit_one, -1000.0F, 1000.0F, "Fields the picture stands away from its place");
 } Video_receiver;
 
@@ -201,7 +210,7 @@ typedef enum __attribute__((enum_extensibility(closed))) Video_drive : uint32_t 
     video_drive_shown MEANING("The picture the set drew a frame before")
 } Video_drive;
 
-typedef struct Video_link {
+typedef struct SUBJECT(tone) Video_link {
     Video_patch patch MEANING("Bend of the signal before it leaves");
     Video_channel channel MEANING("Wires or air it crosses");
     Video_tape tape MEANING("Tape it is copied to at their end, played into the wires of the next link, or of this one where it is the last");
@@ -209,7 +218,7 @@ typedef struct Video_link {
     uint32_t copies PARAMETER(parameter_unit_one, 0U, video_copy_limit, "Times the signal goes through the link, each on the result of the one before. 0 leaves the link out");
 } Video_link;
 
-typedef struct Video_path {
+typedef struct SUBJECT(tone) Video_path {
     Video_standard standard;
     Video_camera camera;
     Video_link links[video_link_limit];
@@ -224,11 +233,11 @@ static_assert(sizeof(Video_camera) == 44U && alignof(Video_camera) == 4U);
 static_assert(sizeof(Video_patch) == 56U && alignof(Video_patch) == 4U);
 static_assert(sizeof(Video_channel) == 48U && alignof(Video_channel) == 4U);
 static_assert(sizeof(Video_decoder) == 44U && alignof(Video_decoder) == 4U);
-static_assert(sizeof(Video_receiver) == 92U && alignof(Video_receiver) == 4U);
-static_assert(sizeof(Video_transport) == 48U && alignof(Video_transport) == 4U);
-static_assert(sizeof(Video_tape) == 164U && alignof(Video_tape) == 4U);
-static_assert(sizeof(Video_link) == 276U && alignof(Video_link) == 4U);
-static_assert(sizeof(Video_path) == 2424U && alignof(Video_path) == 4U);
+static_assert(sizeof(Video_receiver) == 96U && alignof(Video_receiver) == 4U);
+static_assert(sizeof(Video_transport) == 68U && alignof(Video_transport) == 4U);
+static_assert(sizeof(Video_tape) == 184U && alignof(Video_tape) == 4U);
+static_assert(sizeof(Video_link) == 296U && alignof(Video_link) == 4U);
+static_assert(sizeof(Video_path) == 2588U && alignof(Video_path) == 4U);
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -469,7 +478,7 @@ constexpr constant float uniform_width = 3.46410162F;
 constexpr constant float settling = 4.15888308F;
 constexpr constant uint ticks_per_line = 1U << 16U;
 
-enum class Disturbance : uint { camera, receiver, cable, jitter, wow, carrier, dropout, hue, count };
+enum class Disturbance : uint { camera, receiver, cable, jitter, wow, head_switch, carrier, dropout, hue, count };
 
 static inline auto phasor(const float turns) -> float2 {
     float cosine;
@@ -862,20 +871,27 @@ struct Head_pass {
     uint head;
     float share;
 
-    [[gnu::always_inline]] static auto of(const Raster_clock clock, const float head_lines, const uint line) -> Head_pass {
+    [[gnu::always_inline]] static auto of(const Raster_clock clock, const Video_transport transport, const uint line) -> Head_pass {
+        constexpr float slowest = 0.2F;
         const uint field = clock.field(line);
-        const float passes = (float(clock.within(line)) + 0.5F + head_lines) / float(clock.field_lines(field));
+        const uint count = metal::max(transport.passes, 1U);
+        const float swing = 0.5F / (metal::max(transport.switch_rate, slowest) * clock.signal.standard.raster.line);
+        const float place = transport.head_lines + clock.wander(Disturbance::head_switch, transport.switch_sway, swing, clock.field_start(field));
+        const float passes = (float(clock.within(line)) + 0.5F + place) * float(count) / float(clock.field_lines(field));
         const float ended = metal::floor(passes);
-        return {clock.signal.frame * clock.fields() + field + uint(ended), passes - ended};
+        return {(clock.signal.frame * clock.fields() + field) * count + uint(int(ended)), passes - ended};
     }
+
+    auto clogged(const Video_transport transport) const -> bool { return head % metal::max(transport.heads, 2U) == 1U; }
+
+    auto error(const Video_transport transport) const -> float { return (1.0F - share) * (transport.head_step - 4.0F * share * transport.head_bow); }
 };
 
 [[gnu::always_inline]] static inline auto tracked(const Raster_clock clock, const Video_transport transport, const uint line, const float driving) -> float {
     const float away = (float(clock.within(line)) + 0.5F) / float(clock.field_lines(clock.field(line))) - transport.tracking_position;
     const float reach = 2.0F * metal::abs(away - metal::rint(away)) / metal::max(transport.tracking_height, FLT_EPSILON);
-    const bool clogged = (Head_pass::of(clock, transport.head_lines, line).head & 1U) != 0U;
     const float strength = (1.0F - transport.tracking * (1.0F - metal::smoothstep(0.0F, 1.0F, reach))) * (1.0F - transport.driven_tracking * metal::saturate(driving));
-    return clogged ? strength * (1.0F - transport.clog) : strength;
+    return Head_pass::of(clock, transport, line).clogged(transport) ? strength * (1.0F - transport.clog) : strength;
 }
 
 [[gnu::always_inline]] static inline auto dropout(const Raster_clock clock, const Video_tape tape, const float rate, const int column, const uint line) -> uint {
@@ -940,7 +956,7 @@ struct Head_pass {
     };
     const Filter filter{-pass.reach(), metal::max(pass.reach(), tape.emphasis > 0.0F ? int(metal::min(settling * lag, float(2 * video_reach_limit))) : 0), response};
     const float envelope = metal::max(tracked(clock, transport, at.line, driving), FLT_EPSILON);
-    const float error = transport.head_step * (1.0F - Head_pass::of(clock, transport.head_lines, at.line).share) + clock.wander(Disturbance::wow, transport.wow, transport.wow_lines, at.line)
+    const float error = Head_pass::of(clock, transport, at.line).error(transport) + clock.wander(Disturbance::wow, transport.wow, transport.wow_lines, at.line)
                         + clock.wander(Disturbance::jitter, transport.jitter / (envelope * envelope), 1.0F, at.line) + transport.driven_time * driving;
     const float period = clock.signal.standard.raster.line;
     const float late = metal::clamp((1.0F - transport.correction) * error, -period, period);
@@ -964,34 +980,50 @@ struct Head_pass {
 struct Oscillators {
     float phase;
     float down;
+    float end;
     uint field;
     float2 levels;
     float2 burst;
 
     [[gnu::always_inline]] static auto resting(const Raster_clock clock, const uint line) -> Oscillators {
-        return {0.0F, float(clock.within(line)), clock.field(line), float2(sync_level, 0.0F), clock.burst()};
+        return {0.0F, float(clock.within(line)) - 1.0F, float(clock.field_lines(clock.field(line))), clock.field(line), float2(sync_level, 0.0F), clock.burst()};
     }
 
     static auto depth(const float2 levels) -> float { return metal::max(levels.y - levels.x, 0.02F); }
 
-    [[gnu::always_inline]] auto followed(const Raster_clock clock, const Video_receiver receiver, const float4 pulse, const float2 color) const -> Oscillators {
+    template <typename Pulses>
+    [[gnu::always_inline]] auto followed(const Raster_clock clock, const Video_receiver receiver, const uint line, const Pulses pulses) const -> Oscillators {
         constexpr float level_lines = 16.0F;
         constexpr float burst_lines = 8.0F;
         constexpr float pull_in = 0.85F;
+        const float4 pulse = pulses(0U, line);
         const float firmness = metal::saturate((pulse.z - pulse.y) / depth(levels));
         const float2 seen = metal::mix(levels, pulse.yz, firmness / level_lines);
-        const float deep = depth(seen);
         const float away = pulse.x - phase;
         const float next = phase + receiver.horizontal_slip + firmness * (away - metal::rint(away)) / (1.0F + receiver.flywheel);
-        const bool broad = seen.y - pulse.w > 0.5F * deep;
+        const auto broad = [&](const uint at) { return seen.y - pulses(0U, at).w > 0.5F * depth(seen); };
+        const uint raster_lines = clock.signal.standard.raster.lines;
         const float lines = float(clock.field_lines(field));
-        const bool turned_over = down + 1.0F >= lines + receiver.vertical_slip || (broad && down + 1.0F > pull_in * lines);
-        return {next - metal::rint(next), turned_over ? 0.0F : down + 1.0F, turned_over ? (field + 1U) % clock.fields() : field, seen, metal::mix(burst, color, 1.0F / burst_lines)};
+        const float place = down + 1.0F;
+        const bool ending = place > 0.5F * lines;
+        const bool heard = (receiver.vertical_flywheel > 0.0F || place > pull_in * lines) && broad(line) && !broad((line + raster_lines - 1U) % raster_lines);
+        const float ends = heard ? lines + (place - (ending ? lines : 0.0F)) / (1.0F + receiver.vertical_flywheel) : end;
+        const uint swept = heard ? (clock.field(line) + (ending ? clock.fields() - 1U : 0U)) % clock.fields() : field;
+        const uint following = (swept + 1U) % clock.fields();
+        const bool turned_over = place >= ends;
+        return {
+            next - metal::rint(next),
+            turned_over ? place - ends : place,
+            turned_over ? float(clock.field_lines(following)) + receiver.vertical_slip : ends,
+            turned_over ? following : swept,
+            seen,
+            metal::mix(burst, pulses(1U, line).xy, 1.0F / burst_lines)
+        };
     }
 
     [[gnu::always_inline]] auto row(const Raster_clock clock, const float roll) const -> int {
         const float lines = float(clock.field_lines(field));
-        const float place = metal::floor(down + roll * lines);
+        const float place = metal::floor(down + roll * lines + 0.5F);
         const int within = int(place - lines * metal::floor(place / lines)) - int(clock.top(field));
         return within >= 0 ? within * int(clock.fields()) + int(clock.parity(field)) : -1;
     }

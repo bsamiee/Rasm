@@ -62,7 +62,7 @@
         const Deposit seen = pen.laid(sheet, at, flat, request.stroke, heights).covering(coverage);
         const float2 toward = ground.onto(flat, bearing(place.w));
         return Laid{
-            seen, pen.water > 0.0F ? pen.deposit(at, Contact_relief{}).covering(coverage) : seen, float4(reach.x, safe_div(reach.y, reach.z), stroke.y, metal::precise::atan2(toward.y, toward.x))
+            seen, pen.water > 0.0F ? pen.deposit(at, Paper_relief{}).covering(coverage) : seen, float4(reach.x, safe_div(reach.y, reach.z), stroke.y, metal::precise::atan2(toward.y, toward.x))
         };
     };
     const Laid added = coverage > 0.0F ? laid() : Laid{Deposit{}, Deposit{}, float4(0.0F)};

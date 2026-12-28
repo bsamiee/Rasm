@@ -30,7 +30,8 @@ enum { metal_most_lamps = 256, light_most_masks = 8 };
 typedef enum metal_light_shape : uint32_t { metal_light_shape_rectangle, metal_light_shape_ellipse, metal_light_shape_sphere, metal_light_shape_tube, metal_light_shape_distant } metal_light_shape;
 
 typedef struct light_mask {
-    metal_filtered_texture picture MEANING("Light each part lets pass, in color, as a window, a blind or leaves. Its rim goes on outside");
+    metal_filtered_texture picture
+        MEANING("Light each part lets pass, in color, as a window, a blind or leaves. Its rim goes on outside. Null for a dark card, which passes nothing inside its rim and hides nothing outside");
     packed_float3 center PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Where the middle of the picture stands, in meters");
     uint32_t repeats MEANING("1 to repeat the picture over the whole plane in place of its rim");
     packed_float3 across PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Half its width in meters. Its direction is the right of the picture");
@@ -49,9 +50,12 @@ typedef struct metal_light {
         parameter_unit_meter, -INFINITY, INFINITY, "Half the width of a face in meters, half the length of a tube, or the radius of a sphere. Its direction is the right of the picture");
     uint32_t mask_count PARAMETER(parameter_unit_one, 0U, light_most_masks, "Masks before it, which lie in a row");
     packed_float3 up PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Half the height of a face in meters, or the radius of a tube. A face shines along across × up");
-    uint32_t reserved;
+    float edge PARAMETER(
+        parameter_unit_one, -1.0F, 0.5F, "Light at the rim over that in the middle, less 1, at the same power. 0 shines evenly, -0.6 as a softbox fades toward its rim, 0.3 as tubes around a frame");
     packed_float3 radiance PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Light each point of the source sends into each direction");
     uint32_t emitter ENTRY("emitters", "Place of its spectrum in the list of lamp_source that follows the lamps, counted from 1. 0 for a lamp known by its color alone");
+    float fade PARAMETER(parameter_unit_one, -1.0F, 1.0F, "How much the light rises toward the end across points to and falls toward the other, as a share of its mean, at the same power");
+    uint32_t reserved;
 } metal_light;
 
 typedef struct metal_environment {
@@ -77,7 +81,7 @@ typedef struct metal_studio {
 static_assert(sizeof(metal_studio) == 56U && alignof(metal_studio) == 4U);
 static_assert(sizeof(metal_filtered_texture) == 8U && alignof(metal_filtered_texture) == 8U);
 static_assert(sizeof(light_mask) == 48U && alignof(light_mask) == 8U && __builtin_offsetof(light_mask, across) == 24U);
-static_assert(sizeof(metal_light) == 96U && alignof(metal_light) == 8U);
+static_assert(sizeof(metal_light) == 104U && alignof(metal_light) == 8U);
 static_assert(__builtin_offsetof(metal_light, center) == 32U && __builtin_offsetof(metal_light, radiance) == 80U);
 static_assert(sizeof(metal_environment) == 48U && __builtin_offsetof(metal_environment, gain) == 32U);
 
@@ -304,30 +308,111 @@ struct Seen_lamp {
     auto fluoresced(const fluorescence body, const float3 passed) const -> float3 { return body.yield > 0.0F ? source.emitter.fluoresced(body, radiance * passed) : float3(0.0F); }
 };
 
+struct Face {
+    float3 middle;
+    float3 across;
+    float3 up;
+
+    auto at(const float2 place) const -> float3 { return middle + place.x * across + place.y * up; }
+
+    auto normal() const -> float3 { return metal::cross(across, up); }
+
+    auto placed(const float3 offset) const -> float2 {
+        const float3 axis = normal();
+        const float3 place = offset - middle;
+        const float2 projected(metal::dot(place, metal::cross(up, axis)), metal::dot(place, metal::cross(axis, across)));
+        return safe_div(projected, float2(metal::length_squared(axis)), float2(INFINITY));
+    }
+
+    auto reach(const float3 direction) const -> float { return safe_div(metal::dot(middle, normal()), metal::dot(direction, normal()), -1.0F); }
+};
+
+struct Masks {
+    const device light_mask* held;
+    uint count;
+    bool endless = true;
+
+    static constexpr constant uint looks = 16U;
+    static constexpr constant float card_texels = 8.0F;
+
+    struct Crossing {
+        float2 place;
+        float texels;
+        bool between;
+    };
+
+    auto crossed(const light_mask mask, const float3 point, const float3 covered, const float3 offset) const -> Crossing {
+        const Face plane{float3(mask.center) - point, float3(mask.across), float3(mask.up)};
+        const float reach = plane.reach(offset);
+        const float2 size = metal::is_null_texture(mask.picture) ? float2(card_texels) : float2(texture_extent(mask.picture));
+        const float narrowing = metal::length(plane.up) / metal::length(plane.across);
+        const float finest = metal::max(size.x * size.x * narrowing, size.y * size.y / narrowing);
+        const float spread = reach * reach * metal::abs(safe_div(metal::dot(covered, offset), metal::dot(plane.normal(), offset)));
+        return {float2(0.5F, -0.5F) * plane.placed(reach * offset) + 0.5F, 0.25F * spread * finest, reach > 0.0F && (endless || reach < 1.0F)};
+    }
+
+    auto finest(const float3 point, const float3 covered, const float3 offset, const float least) const -> float {
+        return fold(Steps<light_most_masks>(count), least, [&](const uint index, const float most) {
+            const Crossing crossing = crossed(held[index], point, covered, offset);
+            return crossing.between ? metal::max(most, crossing.texels) : most;
+        });
+    }
+
+    auto passed(const float3 point, const float3 covered, const float3 offset, const float3 half_run = float3(0.0F)) const -> float3 {
+        const auto through = [&](const uint index, const float3 kept) {
+            const light_mask mask = held[index];
+            const Crossing crossing = crossed(mask, point, covered, offset);
+            const auto place = [&](const float3 step) { return crossed(mask, point + step, covered, endless ? offset : offset - step).place; };
+            const float2 travel = metal::any(half_run != 0.0F) ? place(half_run) - place(-half_run) : float2(0.0F);
+            const auto pictured = [&] {
+                constexpr metal::sampler around(metal::filter::linear, metal::mip_filter::linear, metal::address::repeat, metal::max_anisotropy(16));
+                constexpr metal::sampler rimmed(metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge, metal::max_anisotropy(16));
+                const float2 size(texture_extent(mask.picture));
+                const float texel = metal::sqrt(metal::max(crossing.texels, 1.0F));
+                const float2 heading = metal::any(travel != 0.0F) ? metal::normalize(travel * size) : float2(1.0F, 0.0F);
+                const metal::gradient2d steps((metal::length(travel * size) + texel) * heading / size, texel * float2(-heading.y, heading.x) / size);
+                return (mask.repeats != 0U ? mask.picture.sample(around, crossing.place, steps) : mask.picture.sample(rimmed, crossing.place, steps)).rgb;
+            };
+            const auto carded = [&] {
+                const float2 width = metal::max(metal::abs(travel) + metal::sqrt(crossing.texels) / card_texels, FLT_EPSILON);
+                const float2 covering = metal::saturate((metal::min(crossing.place + 0.5F * width, 1.0F) - metal::max(crossing.place - 0.5F * width, 0.0F)) / width);
+                return float3(1.0F - covering.x * covering.y);
+            };
+            return !crossing.between ? kept : kept * (metal::is_null_texture(mask.picture) ? carded() : pictured());
+        };
+        return fold(Steps<light_most_masks>(count), float3(1.0F), through);
+    }
+};
+
+template <typename Room>
+struct Masked_room {
+    Room room;
+    Masks masks;
+    float3 point;
+
+    auto arriving(const Mirror_lobe lobe) const -> float3 {
+        const auto looked = [&] {
+            const auto to_cosine = lobe.to_cosine();
+            return fold(Steps<Masks::looks>(), float3(0.0F), [&](const uint index, const float3 sum) {
+                const float2 drawn = fibonacci_point(index, Masks::looks, float2(0.5F)).square;
+                const float3 toward = safe_normalize(lobe.from_cosine(cap_direction(bearing(math_tau * drawn.y), 1.0F - metal::sqrt(1.0F - drawn.x))));
+                const float covered = 1.0F / (float(Masks::looks) * metal::max(lobe.density(to_cosine * toward), FLT_EPSILON));
+                return sum + masks.passed(point, covered * toward, toward) * room.radiance(toward, covered) / float(Masks::looks);
+            });
+        };
+        return masks.count > 0U ? looked() : room.arriving(lobe);
+    }
+};
+
+template <typename Room>
+Masked_room(Room, Masks, float3) -> Masked_room<Room>;
+
 struct Light {
     metal_light held;
 
     static constexpr constant uint most_corners = 24U;
     static constexpr constant uint most_points = 16U;
-
-    struct Face {
-        float3 middle;
-        float3 across;
-        float3 up;
-
-        auto at(const float2 place) const -> float3 { return middle + place.x * across + place.y * up; }
-
-        auto normal() const -> float3 { return metal::cross(across, up); }
-
-        auto placed(const float3 offset) const -> float2 {
-            const float3 axis = normal();
-            const float3 place = offset - middle;
-            const float2 projected(metal::dot(place, metal::cross(up, axis)), metal::dot(place, metal::cross(axis, across)));
-            return safe_div(projected, float2(metal::length_squared(axis)), float2(INFINITY));
-        }
-
-        auto reach(const float3 direction) const -> float { return safe_div(metal::dot(middle, normal()), metal::dot(direction, normal()), -1.0F); }
-    };
+    static constexpr constant float graded_points = 12.0F;
 
     struct Part {
         float2 mean;
@@ -342,12 +427,6 @@ struct Light {
     struct Sight {
         float share;
         float3 heading;
-    };
-
-    struct Crossing {
-        float2 place;
-        float texels;
-        bool between;
     };
 
     auto distant() const -> bool { return held.shape == metal_light_shape_distant; }
@@ -383,6 +462,17 @@ struct Light {
         return (held.focus > 0.0F ? metal::powr(cosine, held.focus) : 1.0F) * (metal::is_null_texture(held.profile) ? float3(1.0F) : measured());
     }
 
+    auto masks() const -> Masks { return {held.masks, held.mask_count, distant()}; }
+
+    auto graded() const -> bool { return held.edge != 0.0F || held.fade != 0.0F; }
+
+    auto graded(const float2 at) const -> float {
+        const float2 squared = at * at;
+        const float2 rim = round() ? float2(squared.x + squared.y, 0.5F) : float2(squared.x + squared.y - squared.x * squared.y, 5.0F / 9.0F);
+        const float2 light = metal::fma(float2(held.edge), rim, float2(1.0F));
+        return light.x / light.y * metal::fma(held.fade, at.x, 1.0F);
+    }
+
     auto pictured() const -> float { return metal::is_null_texture(held.picture) ? 0.0F : float(held.picture.get_width()) * float(held.picture.get_height()); }
 
     auto patterned(const Face face, const float2 at, const float covered = 0.0F) const -> float3 {
@@ -390,33 +480,7 @@ struct Light {
         const float cosine = metal::max(metal::dot(safe_normalize(face.normal()), toward), 0.0F);
         const float texels = pictured();
         const auto shown = [&] { return filtered_radiance(held.picture, float2(0.5F, -0.5F) * at + 0.5F, 0.5F * metal::log2(metal::max(covered * texels, 1.0F))); };
-        return beamed(face, toward, cosine) * (texels > 0.0F ? shown() : float3(1.0F));
-    }
-
-    // --- [MASKS]
-
-    auto crossed(const light_mask mask, const float3 point, const float3 covered, const float3 offset) const -> Crossing {
-        const Face plane{float3(mask.center) - point, float3(mask.across), float3(mask.up)};
-        const float reach = plane.reach(offset);
-        const float2 size = float2(texture_extent(mask.picture));
-        const float narrowing = metal::length(plane.up) / metal::length(plane.across);
-        const float finest = metal::max(size.x * size.x * narrowing, size.y * size.y / narrowing);
-        const float spread = reach * reach * metal::abs(safe_div(metal::dot(covered, offset), metal::dot(plane.normal(), offset)));
-        return {float2(0.5F, -0.5F) * plane.placed(reach * offset) + 0.5F, 0.25F * spread * finest, reach > 0.0F && (distant() || reach < 1.0F)};
-    }
-
-    auto masked(const float3 point, const float3 covered, const float3 offset) const -> float3 {
-        const auto passed = [&](const uint index, const float3 kept) {
-            const light_mask mask = held.masks[index];
-            const Crossing crossing = crossed(mask, point, covered, offset);
-            const auto shown = [&] {
-                constexpr metal::sampler around(metal::filter::linear, metal::mip_filter::linear, metal::address::repeat);
-                const float level = 0.5F * metal::log2(metal::max(crossing.texels, 1.0F));
-                return mask.repeats != 0U ? mask.picture.sample(around, crossing.place, metal::level(level)).rgb : filtered_radiance(mask.picture, crossing.place, level);
-            };
-            return crossing.between ? kept * shown() : kept;
-        };
-        return fold(Steps<light_most_masks>(held.mask_count), float3(1.0F), passed);
+        return graded(at) * beamed(face, toward, cosine) * (texels > 0.0F ? shown() : float3(1.0F));
     }
 
     // --- [SAMPLING]
@@ -431,13 +495,20 @@ struct Light {
         const float distance = metal::sqrt(squared);
         const float facing = -metal::dot(area(face), offset);
         const auto lit = [&] {
-            const float3 passed = patterned(face, at) * masked(point, float3(0.0F), offset);
+            const float3 passed = patterned(face, at) * masks().passed(point, float3(0.0F), offset);
             return Light_sample{offset / distance, float3(held.radiance) * passed, distant() ? INFINITY : distance, squared * distance / facing, passed};
         };
         return facing > 0.0F ? lit() : Light_sample::absent(safe_normalize(offset));
     }
 
     auto sample(const float3 point, const float2 random) const -> Light_sample { return shone(point, seen_from(point), spot(random)); }
+
+    auto sample(const float3 point, const float2 random, const float3 middle, const float3 half_run) const -> Light_sample {
+        const Face face = seen_from(middle);
+        const Light_sample open = Light{with<&metal_light::mask_count>(held, 0U)}.sample(point, random);
+        const float3 through = open.density > 0.0F ? masks().passed(middle, area(face), face.middle, half_run) : float3(1.0F);
+        return with<&Light_sample::radiance, &Light_sample::passed>(open, open.radiance * through, open.passed * through);
+    }
 
     auto found(const float3 point, const float3 direction) const -> Light_sample {
         const Face face = seen_from(point);
@@ -487,7 +558,7 @@ struct Light {
     }
 
     auto part_seen(const Face face, const Mirror_lobe shown, const float3 heading) const -> Part {
-        const float widths = held.mask_count > 0U || pictured() > 0.0F ? 2.0F : 1.5F;
+        const float widths = held.mask_count > 0U || pictured() > 0.0F || graded() ? 2.0F : 1.5F;
         const float2 met = face.placed(face.reach(heading) * heading);
         const float2 mean = round() ? met / metal::max(metal::length(met), 1.0F) : metal::clamp(met, -1.0F, 1.0F);
         const auto to_cosine = shown.to_cosine();
@@ -514,10 +585,7 @@ struct Light {
             constexpr float outside = 0x1p-20F;
             const Part part = part_seen(face, lobe.leaving(), sight.heading);
             const float3 whole = 4.0F * part.area() * face.normal();
-            const float finest = fold(Steps<light_most_masks>(held.mask_count), part.area() * pictured(), [&](const uint index, const float most) {
-                const Crossing crossing = crossed(held.masks[index], point, whole, face.at(part.mean));
-                return crossing.between ? metal::max(most, crossing.texels) : most;
-            });
+            const float finest = masks().finest(point, whole, face.at(part.mean), part.area() * metal::max(pictured(), graded() ? graded_points : 0.0F));
             const Steps<most_points> points(metal::max(finest, float(Response::fewest)));
             const float share = 1.0F / float(points.count);
             const auto to_cosine = lobe.to_cosine();
@@ -532,7 +600,7 @@ struct Light {
                 const float nearness = middle / distance;
                 const float weight = nearness * nearness * nearness * (covers(at) ? 1.0F : outside);
                 const Incidence met{.outside = toward, .inside = within, .radius = breadth / distance, .density = lobe.density(to_cosine * within)};
-                const float3 passed = patterned(face, at, share * part.area()) * masked(point, share * whole, offset);
+                const float3 passed = patterned(face, at, share * part.area()) * masks().passed(point, share * whole, offset);
                 return Gathered{before.answered + weight * response(met) * passed, before.passed + weight * met.density * passed, before.whole + weight * met.density};
             });
             const float scale = safe_div(sight.share, sum.whole);
@@ -592,9 +660,10 @@ struct Lamps {
     }
 
     template <typename Transmission>
-    auto balanced(const float3 point, const float3 direction, const float2 interval, const float density, const float whole, const Transmission carried) const -> float3 {
+    auto balanced(const float3 point, const float3 direction, const float2 interval, const float density, const float whole, const bool viewed, const Transmission carried) const -> float3 {
         return fold(Steps<Most>(count), float3(0.0F), [&](const uint lamp, const float3 sum) {
-            const Light_sample light = Light{held[lamp]}.found(point, direction);
+            const Light source{held[lamp]};
+            const Light_sample light = !viewed || source.distant() ? source.found(point, direction) : Light_sample::absent(direction);
             const auto weighed = [&] {
                 const float weight = whole > 0.0F ? safe_div(density, density + light.density * strength(lamp, point) / whole) : 1.0F;
                 return weight * lamp_seen(lamp).lit(light.passed * carried(light.distance - interval.x), float4(0.0F));

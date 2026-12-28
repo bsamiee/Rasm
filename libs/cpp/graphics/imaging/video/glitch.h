@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/imaging/color/luminance.h"
+#include "graphics/imaging/color/measures.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
@@ -43,7 +43,7 @@ struct Glitch_place {
 };
 #endif
 
-typedef struct Glitch {
+typedef struct SUBJECT(age) Glitch {
     metal_scatter_parameters blocks MEANING("Damaged blocks over the frame, in short sides of it from its center. Gain is the strength of their damage");
     imaging_glitch_layout layout;
     float divided PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of nested blocks that divide in four again, down to the finest level");
@@ -213,7 +213,7 @@ template <typename Read, typename Drag>
         const float start = unit_draws(int4(0), field).x;
         return tear * (wave_form(1.0F, 0.0F, 0.0F).averaged(line / bands + start, Blur::of(float2(pixel / bands, 0.0F), 0.0F)).level - 0.5F);
     };
-    const auto drifted = [&] { return drift * gradient_noise(lattice_at(line, 1.0F / bands), branch(field, 0U)); };
+    const auto drifted = [&] { return drift * perlin_noise(lattice_at(line, 1.0F / bands), branch(field, 0U)); };
     const auto apart = [&] {
         constexpr uint stream = 2U;
         const float height = metal::max(strip, pixel);

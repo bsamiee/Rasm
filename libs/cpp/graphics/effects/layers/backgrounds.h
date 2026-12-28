@@ -11,9 +11,11 @@
 #include "graphics/shading/parameter.h"
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
+#include "graphics/imaging/color/records.h"
+#include "graphics/imaging/patterns/density.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -45,7 +47,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_background_mixin
     effect_background_mixing_encoded MEANING("As drawing programs mix stored values, with grayed colors between opposite hues")
 } effect_background_mixing;
 
-typedef struct effect_background_grain {
+typedef struct SUBJECT(variation) effect_background_grain {
     float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the grain in stored values. 0.002 hides banding, 0.06 shows as paper does") USUAL(0.0F, 0.1F);
     float size PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points across a grain, a pixel at least") USUAL(0.0F, 4.0F);
     float color PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which red, green and blue vary apart");
@@ -56,7 +58,7 @@ typedef struct effect_background_point {
     packed_float2 position MEANING("Share of the bounds the color of the same index sits at");
 } effect_background_point;
 
-typedef struct effect_background_points {
+typedef struct SUBJECT(pattern) effect_background_points {
     effect_background_grain grain;
     effect_background_mixing mixing;
     float falloff PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Rate at which a color fades from its point, per square of the shorter side") USUAL(1.0F, 16.0F);
@@ -65,13 +67,13 @@ typedef struct effect_background_points {
 
 // --- [ORNAMENT]
 
-typedef struct effect_background_wave {
+typedef struct SUBJECT(pattern) effect_background_wave {
     packed_float2 origin MEANING("Points right and down from the corner of the layer to where it starts");
     float elapsed MEANING("Seconds since it started");
     float strength PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light of the wave") USUAL(0.0F, 2.0F);
 } effect_background_wave;
 
-typedef struct effect_background_ornament {
+typedef struct SUBJECT(pattern) effect_background_ornament {
     shading_ornament_strap strap MEANING("Look of the straps, or of the joints between cells");
     packed_float2 origin MEANING("Points right and down from the corner of the layer to where the pattern starts");
     float size PARAMETER(parameter_unit_drawing, 1.0F, INFINITY, "Points along the side of a tile") USUAL(8.0F, 256.0F);
@@ -88,7 +90,7 @@ typedef struct effect_background_ornament {
 
 // --- [SCENES]
 
-typedef struct effect_background_studio {
+typedef struct SUBJECT(light) effect_background_studio {
     effect_background_grain grain;
     effect_background_mixing mixing;
     packed_float2 pool MEANING("Share of the bounds the light on the floor sits at");
@@ -101,7 +103,7 @@ typedef struct effect_background_studio {
     float blend PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light in the color of the floor");
 } effect_background_studio;
 
-typedef struct effect_background_curtains {
+typedef struct SUBJECT(pattern) effect_background_curtains {
     float altitude MEANING("Share of the height at which the first curtain ends");
     float height PARAMETER(parameter_unit_one, 0.0001F, INFINITY, "Share of the height over which a curtain fades upward") USUAL(0.02F, 0.6F);
     float folds PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Folds across the width") USUAL(0.5F, 12.0F);
@@ -123,13 +125,13 @@ typedef struct effect_background_curtains {
     metal_octaves_parameters octaves;
 } effect_background_curtains;
 
-typedef struct effect_background_bend {
+typedef struct SUBJECT(pattern) effect_background_bend {
     float depth PARAMETER(parameter_unit_one, 0.0F, INFINITY, "How far the bends shift a fold: shares of the height for the wide ones, radians for the narrow") USUAL(0.0F, 4.0F);
     float rate PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Bends across the height") USUAL(0.5F, 12.0F);
     float drift PARAMETER(parameter_unit_one, 0.0F, INFINITY, "How far they wander over a loop") USUAL(0.0F, 2.0F);
 } effect_background_bend;
 
-typedef struct effect_background_silk {
+typedef struct SUBJECT(pattern) effect_background_silk {
     effect_background_grain grain;
     effect_background_mixing mixing;
     uint32_t colors PARAMETER(parameter_unit_one, 1, effect_background_most_colors, "Colors from the trough of a fold to its crest, evenly spaced and as sharp as they are stated");
@@ -150,7 +152,7 @@ typedef struct effect_background_silk {
     float contrast PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the colors the folds run through");
 } effect_background_silk;
 
-typedef struct effect_background_strands {
+typedef struct SUBJECT(pattern) effect_background_strands {
     float spread PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Share of the height the strands cover") USUAL(0.0F, 1.0F);
     float amplitude MEANING("Share of the height a strand swings");
     float width PARAMETER(parameter_unit_one, 0.0001F, INFINITY, "Share of the height of a strand") USUAL(0.0005F, 0.02F);
@@ -169,7 +171,7 @@ typedef struct effect_background_strands {
     packed_float2 last MEANING("The same for the last strand");
 } effect_background_strands;
 
-typedef struct effect_background_ridges {
+typedef struct SUBJECT(pattern) effect_background_ridges {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of each octave the next one keeps");
     float haze PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Optical depth of the air to the farthest ridge") USUAL(0.0F, 4.0F);
     float frequency PARAMETER(parameter_unit_one, 0.0001F, INFINITY, "Peaks across the width") USUAL(0.5F, 8.0F);
@@ -311,6 +313,10 @@ static inline auto laid(const Site at, const float4 color) -> Lit_layer { return
 
 // --- [SCENES]
 
+[[gnu::always_inline]] static inline auto drawn(const thread imaging_density_picture& record, const Site at) -> float4 {
+    return at.shown(density_layer(at.linear(at.color), at.texel(), record, Table_texels::of(at.payload, 0), Table_texels::of(at.payload, 1)));
+}
+
 static inline auto drawn(const thread effect_background_studio& record, const Site at) -> Lit_layer {
     const float2 uv = at.uv();
     const float2 plane = (uv - float2(record.pool)) * float2(at.extent().x / at.extent().y, 1.0F);
@@ -331,10 +337,10 @@ static inline auto drawn(const thread effect_background_curtains& record, const 
         const float crest = record.altitude - record.spacing * index + record.ripple * metal::sinpi(2.0F * (record.ripple_rate * uv.x + record.phase)) - uv.y;
         const auto hung = [&] {
             const uint field = branch(record.seed, place);
-            const auto sheet = fbm(field, record.octaves)(float3(uv.x * record.folds, loop));
+            const auto sheet = perlin_noise(field, record.octaves)(float3(uv.x * record.folds, loop));
             const float height = crest + record.noise * sheet.value;
             const float edgewise = metal::length(float2(1.0F, record.noise * record.folds * sheet.slope.x));
-            const float shade = 1.0F - record.ray_depth * metal::saturate(0.5F + 0.5F * gradient_noise(float3(uv.x * record.folds * record.rays, loop), branch(field, 1U)));
+            const float shade = 1.0F - record.ray_depth * metal::saturate(0.5F + 0.5F * perlin_noise(float3(uv.x * record.folds * record.rays, loop), branch(field, 1U)));
             const float light = edgewise * shade * metal::smoothstep(record.hem.x, record.hem.y, height) * metal::exp(-metal::max(height, 0.0F) / record.height) / (1.0F + record.attenuation * index);
             return height > record.hem.x ? premultiply(Background_mixing{record.mixing}(at.ink(1U), at.ink(2U), metal::saturate(height / record.height)), light) : float4(0.0F);
         };
@@ -349,7 +355,7 @@ static inline auto drawn(const thread effect_background_curtains& record, const 
     const float2 plane = frame * ((at.uv() - 0.5F) * float2(at.extent().x / at.extent().y, 1.0F));
     const float2 loop = bearing(math_tau * record.phase);
     const auto bent = [&](const effect_background_bend bend, const uint seed) {
-        const float4 noise = gradient_noise<float4>(float3(plane * bend.rate, 0.0F) + bend.drift * float3(loop, 0.0F), seed);
+        const float4 noise = perlin_noise<float4>(float3(plane * bend.rate, 0.0F) + bend.drift * float3(loop, 0.0F), seed);
         return bend.depth * float3(bend.rate * noise.xy, noise.w);
     };
     const float3 wide = bent(record.wide, record.seed);
@@ -377,7 +383,7 @@ static inline auto drawn(const thread effect_background_curtains& record, const 
 static inline auto drawn(const thread effect_background_strands& record, const Site at) -> Lit_layer {
     const float2 uv = at.uv();
     const auto wave = [&](const float2 bends, const uint seed) {
-        const float4 noise = gradient_noise<float4>(float3(uv.x * bends.x, bends.y * bearing(math_tau * record.phase)), seed);
+        const float4 noise = perlin_noise<float4>(float3(uv.x * bends.x, bends.y * bearing(math_tau * record.phase)), seed);
         return float2(noise.w, bends.x * noise.x);
     };
     const float2 first = wave(record.first, record.seed);
@@ -409,7 +415,7 @@ static inline auto drawn(const thread effect_background_strands& record, const S
         const float rate = 1.0F + record.parallax * depth;
         const float2 place((uv.x * rate + record.travel / rate) * record.frequency, float(index));
         const float height =
-            gradient_noise(branch(record.seed, index))
+            perlin_noise(branch(record.seed, index))
                 .octaves(Octaves<metal_fractal_code_ridged_multifractal>{.spectrum = {.detail = 2.0F, .roughness = record.roughness, .lacunarity = 2.0F}, .offset = 1.0F, .gain = 1.0F})(place)
                 .value;
         const float ridge = record.horizon - depth * record.rise - record.relief * height;

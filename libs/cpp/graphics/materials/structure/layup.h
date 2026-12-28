@@ -1,7 +1,7 @@
 #pragma once
 
 #include "constituents.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "roughness.h"
@@ -9,8 +9,8 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/stage.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
@@ -25,7 +25,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_ply_body : uin
     material_ply_body_core MEANING("Honeycomb or another light body between the skins")
 } material_ply_body;
 
-typedef struct material_ply {
+typedef struct SUBJECT(pattern) material_ply {
     material_ply_body body MEANING("What it is made of");
     uint32_t count PARAMETER(parameter_unit_one, 0, 1024, "Plies alike laid one under another, a single one below 2") USUAL(1, 24) SUBJECT(pattern);
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Thickness of one of them once pressed or cured, a flake's or a tow's in a mat") USUAL(0.0001F, 0.02F) SUBJECT(form);
@@ -51,7 +51,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_layup_symmetry
     material_layup_symmetry_odd MEANING("Turned back within its last ply, as skins about one core or veneers about the middle one")
 } material_layup_symmetry;
 
-typedef struct material_layup {
+typedef struct SUBJECT(pattern) material_layup {
     material_ply_rows plies MEANING("Plies from the face inward, each row a run of equal ones");
     uint32_t repeats PARAMETER(parameter_unit_one, 0, 1024, "Times the order is laid before it turns back, once below 2") USUAL(1, 12) SUBJECT(pattern);
     material_layup_symmetry symmetry MEANING("Whether the other half mirrors this one, as in a panel that stays flat");

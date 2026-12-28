@@ -3,7 +3,7 @@
         "name": "ambientcg-onyx-015",
         "reference": "Onyx 015_ambientCG",
         "formed": [
-            { "stage": "material_banded_stone", "base": "onyx" },
+            { "stage": "material_rock", "base": "onyx" },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -13,13 +13,12 @@
         "width": 2.5,
         "formed": [
             {
-                "stage": "material_banded_stone",
+                "stage": "material_rock",
                 "base": "cipollino",
                 "slabs": { "turn": 1.05 },
                 "minerals": { "calcite": { "body": { "color": [0.27, 0.29, 0.19], "free_path": [0.0003, 0.0003, 0.0002] } }, "chlorite": { "body": { "color": [0.1, 0.135, 0.055] } }, "ochre": { "body": { "color": [0.25, 0.085, 0.02] } }, "mica": { "body": { "color": [0.16, 0.19, 0.105] } } },
                 "strata": { "schist": { "content": [0.42, 0.02, 0.3] } },
                 "layering": { "laminae": { "thickness": 0.003 }, "folds": { "minor": { "amplitude": 0.05, "wavelength": 0.4 }, "crenulation": { "amplitude": 0.06, "wavelength": 1.2 } } },
-                "inclusions": [{ "name": "knots", "spacing": 0.22, "elongation": 2.6, "size": 0.45, "occupancy": 0.12, "gathering": 1.5, "cluster": 8, "raggedness": 0.35, "draping": 1, "concentration": 0.8, "scales": 2, "mineral": "calcite" }],
                 "partings": [{ "name": "seams", "seam": { "thickness": 0.0022, "occupancy": 0.03, "reach": 0.12, "swelling": 2.5 }, "mineral": "ochre" }]
             },
             { "stage": "material_abrasion", "base": "polished" }
@@ -30,7 +29,7 @@
         "reference": "Onyx Polished Stone, Red Amber_13160_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_banded_stone", "base": "onyx_amber", "slabs": { "turn": 1.78 } },
+            { "stage": "material_rock", "base": "onyx_amber", "slabs": { "turn": 1.78 } },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -40,7 +39,7 @@
         "width": 2.5,
         "formed": [
             {
-                "stage": "material_banded_stone",
+                "stage": "material_rock",
                 "base": "onyx_amber",
                 "slabs": { "turn": 0.9 },
                 "minerals": {
@@ -62,7 +61,7 @@
         "width": 2.5,
         "formed": [
             {
-                "stage": "material_banded_stone",
+                "stage": "material_rock",
                 "base": "palissandro",
                 "slabs": { "turn": 0.5 },
                 "minerals": {
@@ -73,8 +72,24 @@
                 },
                 "mottle": { "contrast": 0.87 },
                 "strata": { "cream": { "content": [0.5, 0.18, 0.12] }, "tan": { "content": [0.5, 0.18, 0.12] }, "brown": { "content": [0.5, 0.18, 0.12] }, "blue": { "content": [0.5, 0.18, 0.12] } },
-                "inclusions": { "knots": { "spacing": 0.3, "elongation": 1.9, "size": 0.6, "occupancy": 0.16, "gathering": 2, "cluster": 6, "raggedness": 0.7, "rim": 0.004, "concentration": 0.95, "scales": 3 } },
-                "veins": { "fault": { "fractures": { "network": { "aperture": 0 } } } }
+                "veins": { "fault": { "fractures": { "network": { "aperture": 0 } } } },
+                "inclusions": {
+                    "knots": {
+                        "bodies": {
+                            "grading": {
+                                "sieves": [
+                                    { "opening": 0.342, "passing": 1.0 },
+                                    { "opening": 0.0427, "passing": 0.0 }
+                                ]
+                            },
+                            "shape": { "flatness": 0.53 },
+                            "volume": 0.022,
+                            "film": 0.09,
+                            "patch": 3.4
+                        },
+                        "outline": { "amplitude": 0.018, "wavelength": 0.18 }
+                    }
+                }
             },
             { "stage": "material_abrasion", "base": "polished" }
         ]
@@ -84,7 +99,7 @@
         "reference": "Quartzite Honed Banded Stone_13184_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "material_banded_stone", "base": "quartzite_banded" },
+            { "stage": "material_rock", "base": "quartzite_banded" },
             { "stage": "material_abrasion", "base": "honed" }
         ]
     }

@@ -14,7 +14,7 @@ enum { shader_most_lamps = 32, shader_shadow_deviations = 3 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct shader_illumination {
+typedef struct SUBJECT(light) shader_illumination {
     metal_studio studio MEANING("Room a surface mirrors, its sky toward the top of the screen");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the surface") USUAL(0.05F, 0.5F);
     uint32_t lamps PARAMETER(parameter_unit_one, 0.0F, shader_most_lamps, "Lights read after the record of the effect");
@@ -30,7 +30,7 @@ static_assert(sizeof(shader_illumination) == 84U && alignof(shader_illumination)
 #endif
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/lobes.h"

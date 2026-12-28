@@ -9,16 +9,21 @@
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
 #include "graphics/imaging/color/gain_maps.h"
-#include "graphics/imaging/filters/antialiasing.h"
+#include "graphics/imaging/filters/artifacts.h"
 #include "graphics/imaging/filters/blur.h"
-#include "graphics/imaging/filters/debanding.h"
+#include "graphics/imaging/filters/edges.h"
 #include "graphics/imaging/filters/guided.h"
 #include "graphics/imaging/filters/local_tone.h"
 #include "graphics/imaging/painting/hatching.h"
+#include "graphics/imaging/painting/kuwahara.h"
 #include "graphics/imaging/video/glitch.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/textures.h"
 #endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { effect_grade_most_answers = 16 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,20 +31,23 @@ typedef struct effect_image {
     shading_color_encoding encoding MEANING("Form of the colors of the picture, premultiplied");
 } effect_image;
 
-typedef struct effect_grade {
-    uint32_t count PARAMETER(parameter_unit_one, 0U, color_program_limit_steps, "Steps that follow the record, each an Imaging_color_step with its own record and tables");
+typedef struct SUBJECT(tone) effect_grade {
+    uint32_t count PARAMETER(parameter_unit_one,
+        0U,
+        color_program_limit_steps,
+        "Steps that follow the record, each an imaging_color_step with its own record and tables. Their numbers follow fields as those of the effect do, up to effect_grade_most_answers of them");
 } effect_grade;
 
 typedef struct effect_display {
     Display_view view MEANING("How the display is looked at. Its imaging_display follows the record");
 } effect_display;
 
-typedef struct effect_mosaic {
+typedef struct SUBJECT(pattern) effect_mosaic {
     float block PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Side of a tile, evened out so whole tiles fill the layer") USUAL(4.0F, 64.0F);
-    Mosaic_finish finish MEANING("Joint, bevel and light of a tile, in points. The first color of the effect fills the joints");
+    imaging_mosaic_setting setting MEANING("Joint, rim and lamp of the tiles. The first color of the effect fills the joints");
 } effect_mosaic;
 
-typedef struct effect_glyph_mosaic {
+typedef struct SUBJECT(pattern) effect_glyph_mosaic {
     float pitch PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Side of the cell of a glyph, evened out so whole cells fill the layer") USUAL(6.0F, 64.0F);
     float follow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which a glyph turns along the edge it lies on");
     uint32_t tinted PARAMETER(parameter_unit_one, 0U, 1U, "1 to draw glyphs in the first color of the effect, 0 in the color of the picture under them");
@@ -48,7 +56,7 @@ typedef struct effect_glyph_mosaic {
 static_assert(sizeof(effect_image) == 4U && alignof(effect_image) == 2U);
 static_assert(sizeof(effect_grade) == 4U && alignof(effect_grade) == 4U);
 static_assert(sizeof(effect_display) == 88U && alignof(effect_display) == 4U);
-static_assert(sizeof(effect_mosaic) == 20U && alignof(effect_mosaic) == 4U);
+static_assert(sizeof(effect_mosaic) == 152U && alignof(effect_mosaic) == 4U);
 static_assert(sizeof(effect_glyph_mosaic) == 12U && alignof(effect_glyph_mosaic) == 4U);
 
 #ifdef __METAL_VERSION__
@@ -95,8 +103,9 @@ static inline auto drawn(const effect_image record, const Site at) -> float4 {
 
 // --- [COLOR]
 
-static inline auto drawn(const thread effect_grade& record, const Site at) -> float4 {
-    return imaging_color_run(at.color, {at.texel(), at.extent() / at.pixel}, at.encoding, at.payload, record.count);
+template <typename Read>
+[[gnu::always_inline]] static inline auto drawn(const thread effect_grade& record, const Site at, const Effect_elements<Read> elements) -> float4 {
+    return imaging_color_run(at.color, {at.texel(), at.extent() / at.pixel}, at.encoding, at.payload, record.count, elements.template rows<effect_grade_most_answers>(at.position));
 }
 
 static inline auto drawn(const Gain_decode record, const Site at) -> float4 {
@@ -125,6 +134,26 @@ template <typename Layer>
 template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const Nearby_tone record, const Layer_site<Layer> at) -> float4 {
     return filtered(at, true, [&](const float4 center, const auto around) __attribute__((always_inline)) { return toning::viewed(center, record, around); });
+}
+
+template <typename Layer>
+[[gnu::always_inline]] static inline auto drawn(const Adaptive_sharpen_parameters record, const Layer_site<Layer> at) -> float4 {
+    return filtered(at, true, [&](const float4 center, const auto around) __attribute__((always_inline)) { return sharpened_detail(center, record, around); });
+}
+
+template <typename Layer, typename Read>
+[[gnu::always_inline]] static inline auto drawn(const imaging_kuwahara record, const Layer_site<Layer> at, const Effect_mask<Read> mask) -> float4 {
+    const Site site = at;
+    const float side = site.side();
+    const Kuwahara_brush brush{side * mask.amount * record.radius, record.sharpness, record.eccentricity, side * record.uniformity};
+    return filtered(at, brush.radius > 0.0F, [&](const float4, const auto around) __attribute__((always_inline)) { return kuwahara(brush, site.pixel, around); });
+}
+
+template <typename Layer>
+[[gnu::always_inline]] static inline auto drawn(const thread Edge_matte& record, const Layer_site<Layer> at) -> float4 {
+    const Site site = at;
+    const auto read = [&](const float2 texel) __attribute__((always_inline)) { return site.linear(at.clamped(metal::fma(texel, float2(site.pixel), site.bounds.xy))); };
+    return site.shown(edge_matted(read, site.texel(), record));
 }
 
 template <typename Layer>
@@ -208,12 +237,22 @@ template <uint Most, typename Layer>
 }
 
 template <typename Layer>
-[[gnu::always_inline]] static inline auto drawn(const effect_mosaic record, const Layer_site<Layer> at) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const thread effect_mosaic& record, const Layer_site<Layer> at) -> float4 {
     const Site site = at;
     const Mosaic_cell cell = Mosaic_cell::of(site, record.block);
-    const Mosaic_finish finish{record.finish.grout / site.pixel, record.finish.bevel / site.pixel, record.finish.light};
-    const auto grout = [&] { return site.ink(0U); };
-    const auto tiled = [&] { return site.shown(tiled_color(site.linear(site.color), area_mean<6U>(at, cell.center, cell.pitch), grout, cell_seam(cell.local, cell.pitch / site.pixel), finish)); };
+    const float2 size = cell.pitch / site.pixel;
+    const float2 edge = (0.5F - metal::abs(cell.local)) * size;
+    const float2 inward = -metal::copysign(float2(1.0F), cell.local);
+    const auto tiled = [&] {
+        const bool beside = edge.x < edge.y;
+        const uint2 number = uint2((cell.center - site.bounds.xy) / cell.pitch);
+        const float2 slope = Mosaic_piece::visibility(metal::min(size.x, size.y)) * (beside ? float2(inward.x, 0.0F) : float2(0.0F, inward.y));
+        const Mosaic_piece piece{1U + number.y * uint(metal::rint(site.extent().x / cell.pitch.x)) + number.x, beside ? edge.x : edge.y, slope, 0.0F};
+        const float4 grout = site.ink(0U);
+        const imaging_mosaic_setting setting = with<&imaging_mosaic_setting::grout, &imaging_mosaic_setting::covering>(record.setting, packed_float3(grout.rgb), grout.a);
+        const float4 mean = unpremultiply(area_mean<6U>(at, cell.center, cell.pitch));
+        return site.shown(associated(float4(Set_piece::of(piece, setting, float4(mean.rgb, setting.metal), site.side() / site.pixel, site.centered() / site.side()).light(), site.color.a)));
+    };
     return site.color.a > 0.0F ? tiled() : site.color;
 }
 
@@ -309,22 +348,21 @@ template <typename Layer>
 
 // --- [FAULTS]
 
-template <typename Layer>
-[[gnu::always_inline]] static inline auto drawn(const thread Glitch& record, const Layer_site<Layer> at) -> float4 {
-    const shading_color_encoding codes{shading_color_primaries_rec709, shading_color_transfer_srgb};
+template <typename Layer, typename Element>
+[[gnu::always_inline]] static inline auto drawn(const thread Glitch& record, const Layer_site<Layer> at, const Effect_elements<Element> elements) -> float4 {
     const Site site = at;
-    const bool coded = site.encoding.transfer != shading_color_transfer_linear;
+    const shading_color_encoding codes{site.encoding.primaries, shading_color_transfer_srgb};
+    const Glitch glitch = with<&Glitch::light>(record, Light_weights{packed_float3(luminance_weights(gamut_of(site.encoding)))});
     const float2 extent = site.extent() / site.pixel;
-    const device shader_coverage* const follows = site.items<shader_coverage>();
-    const shader_scatter blocks{.density = follows[0], .size = follows[1], .gain = follows[2], .attractor = follows[3], .elements = record.blocks};
-    const auto read = scatter_reader(blocks, site, [&](const float2 sample) { return at.clamped(sample); }, site.middle(), site.pixel * record.scale(extent));
-    const auto tap = [&](const float2 point) {
-        const float3 place = wrapped_point(record.wrap, record.wrap, point, extent, 0.5F * extent);
-        const float4 color = at.clamped(site.bounds.xy + site.pixel * place.xy) * place.z;
-        return coded ? color : display_encoded(color, codes);
+    const float2 point = site.centered() / site.pixel;
+    const auto read = element_scatter<&Glitch::blocks>(elements, site.middle(), site.pixel * glitch.scale(extent));
+    const auto field = shading::Motion_reader::over(site.image.texture, glitch.motion, extent);
+    const auto drag = [&](const float2 place) { return field(place + 0.5F * extent, 1.0F); };
+    const auto tap = [&](const float2 place) {
+        const float3 wrapped = wrapped_point(glitch.wrap, glitch.wrap, place, extent, 0.5F * extent);
+        return convert_display_encoding(at.clamped(site.bounds.xy + site.pixel * wrapped.xy) * wrapped.z, site.encoding, codes);
     };
-    const float4 shown = record(site.centered() / site.pixel, extent, read, tap);
-    return coded ? shown : display_decoded(shown, codes);
+    return convert_display_encoding(glitch.shown(point, extent, glitch.place(point, extent, read, drag), tap), codes, site.encoding);
 }
 
 #endif

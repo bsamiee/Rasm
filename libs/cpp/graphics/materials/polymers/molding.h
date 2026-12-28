@@ -3,16 +3,16 @@
 #include "compounds.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/strands.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/ridges.h"
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/guides.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
@@ -23,7 +23,7 @@
 
 // --- [MOLD]
 
-typedef struct material_mold_component {
+typedef struct SUBJECT(form) material_mold_component {
     packed_float2 position PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Middle of a gate, an ejector pin or a core pin");
     packed_float2 pitch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance to the next one like it, to the right and down, 0 for one alone. Each comes round with a repeating tile")
         USUAL(0.0F, 0.2F);
@@ -38,20 +38,17 @@ typedef struct material_mold_component {
     float halo PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Reach of the strained or sheared skin around it") USUAL(0.001F, 0.015F);
     float dulling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness that skin adds beside it");
     float scattering PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Light that skin scatters over what the sound body does") USUAL(0.0F, 2.0F);
-#ifdef __METAL_VERSION__
-    auto from(const Dual_vector<2, 2> place, const Pattern_period period, const float2 beyond = 0.0F) const -> Dual_vector<2, 2>;
-#endif
 } material_mold_component;
 
 ROWS(material_mold_component);
 
-typedef struct material_mold_ribs {
+typedef struct SUBJECT(pattern) material_mold_ribs {
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between ribs behind the face, 0 for none") USUAL(0.01F, 0.1F);
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Thickness of a rib at its root") USUAL(0.0005F, 0.003F);
     float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction across the ribs");
 } material_mold_ribs;
 
-typedef struct material_mold_split {
+typedef struct SUBJECT(joints) material_mold_split {
     packed_float2 center PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Middle of a parting line");
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between parting lines that run on, 0 for one");
     float length PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of a line that ends, as around an insert, 0 for lines that run on");
@@ -64,7 +61,7 @@ typedef struct material_mold_split {
 
 // --- [SHOT]
 
-typedef struct material_jetting {
+typedef struct SUBJECT(relief) material_jetting {
     float length PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of the thread that shot in before the cavity filled, 0 for a front that spread") USUAL(0.01F, 0.1F);
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Width of that thread") USUAL(0.001F, 0.004F);
     float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction it shot in from its gate");
@@ -73,7 +70,7 @@ typedef struct material_jetting {
     float dulling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the thread's cold skin over that of the face");
 } material_jetting;
 
-typedef struct ROLE(finish, 0.2F) material_molding {
+typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_molding {
     material_mold_component_rows components MEANING("Gates that feed the cavity, pins that push the part out and cores that leave holes, in any order");
     material_mold_ribs ribs;
     material_mold_split split;
@@ -94,7 +91,7 @@ typedef struct ROLE(finish, 0.2F) material_molding {
     material_strands splay MEANING("Bubbles of steam or gas drawn out from each gate, none at a density of 0");
     float silvering PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Light those bubbles scatter over what the sound body does") USUAL(0.0F, 4.0F);
     material_jetting jet MEANING("Thread each gate threw in");
-    uint32_t seed MEANING("Draw of the shot");
+    uint32_t seed SEED("Draw of the shot");
     STAGE
 #ifdef __METAL_VERSION__
     auto reached(const Dual_vector<2, 2> place, const Pattern_period period) const -> struct Melt_fronts;
@@ -123,23 +120,14 @@ struct Melt_fronts {
 
 // --- [FILLING]
 
-inline auto material_mold_component::from(const Dual_vector<2, 2> place, const Pattern_period period, const float2 beyond) const -> Dual_vector<2, 2> {
-    const float2 stated(pitch);
-    return from_nearest(place - float2(position), metal::select(period.length, Lattice_repeat::fitted(period, stated).pitch, stated > 0.0F), beyond);
-}
-
 inline auto material_molding::reached(const Dual_vector<2, 2> place, const Pattern_period period) const -> Melt_fronts {
-    constexpr uint copies = 4U;
     return fold(Steps<field_rows_limit>(components.count), Melt_fronts{}, [&](const uint index, const Melt_fronts found) {
         const material_mold_component gate = components.first[index];
         const auto entered = [&] {
-            return fold(Steps<copies>(), found, [&](const uint copy, const Melt_fronts ahead) {
-                const float2 beyond(uint2(copy, copy >> 1U) & 1U);
-                const auto offset = gate.from(place, period, beyond);
+            return over_copies(place - float2(gate.position), copy_steps(period, float2(gate.pitch)), found, [&](const Dual_vector<2, 2> offset, const Melt_fronts ahead) {
                 const Melt_front front{length(offset) / gate.rate + gate.delay, offset, gate.rate, index};
-                const bool stands = metal::all(metal::max(period.length, float2(gate.pitch)) >= FLT_MIN * beyond);
                 const auto met = [&] { return front.time.value < ahead.second.time.value ? Melt_fronts{ahead.first, front} : ahead; };
-                return !stands ? ahead : front.time.value < ahead.first.time.value ? Melt_fronts{front, ahead.first} : met();
+                return front.time.value < ahead.first.time.value ? Melt_fronts{front, ahead.first} : met();
             });
         };
         return gate.rate > 0.0F ? entered() : found;
@@ -219,7 +207,7 @@ inline auto material_molding::reached(const Dual_vector<2, 2> place, const Patte
     const auto left = [&](const uint index, const Surface_state so) {
         constexpr float faint = 4.0F;
         const material_mold_component part = components.first[index];
-        const auto offset = part.from(place, held.period);
+        const auto offset = from_nearest(place - float2(part.position), copy_steps(held.period, float2(part.pitch)));
         const Dual<2> beyond = length(offset) - part.radius;
         const auto trailed = [&] {
             const Dual<2> along = dot(offset, toward);

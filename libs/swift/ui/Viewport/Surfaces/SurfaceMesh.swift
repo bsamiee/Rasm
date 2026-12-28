@@ -51,18 +51,19 @@ public struct SurfaceMesh: Sendable {
     public let triangleCount: Int
     public let slotCount: Int
     let storage: any MTLBuffer
-    private let columns: (triangles: Int, normals: Int?, coordinates: Int?, slots: Int?, parts: Int?)
+    private let columns: (triangles: Int, normals: Int?, coordinates: Int?, slots: Int?, parts: Int?, colors: Int?)
 
     @concurrent public init(
-        positions: MeshPositions, triangles: [UInt32], normals: MeshAttribute<SIMD3<Float>>? = nil, coordinates: MeshAttribute<SIMD2<Float>>? = nil, slots: [UInt32] = [], parts: [UInt32] = [],
-        on device: any MTLDevice
+        positions: MeshPositions, triangles: [UInt32], normals: MeshAttribute<SIMD3<Float>>? = nil, coordinates: MeshAttribute<SIMD2<Float>>? = nil, colors: MeshAttribute<SIMD4<Float>>? = nil,
+        slots: [UInt32] = [], parts: [UInt32] = [], on device: any MTLDevice
     ) async throws(RenderingError) {
         try RenderingError.checkCancellation()
         let (origin, places) = positions.local
         let count = triangles.count / 3
         let isPlaced = places.allSatisfy { place in place.x.isFinite && place.y.isFinite && place.z.isFinite }
         let isDrawn = count > 0 && triangles.count.isMultiple(of: 3) && triangles.allSatisfy { corner in corner < places.count }
-        let isStated = normals?.fits(vertices: places.count, corners: triangles.count) ?? true && coordinates?.fits(vertices: places.count, corners: triangles.count) ?? true
+        func fits(_ attribute: MeshAttribute<some BitwiseCopyable & Sendable>?) -> Bool { attribute?.fits(vertices: places.count, corners: triangles.count) ?? true }
+        let isStated = fits(normals) && fits(coordinates) && fits(colors)
         try RenderingError.require(isPlaced && isDrawn && isStated && [slots, parts].allSatisfy { column in column.isEmpty || column.count == count }, .parameters)
 
         let order = Self.grouping(parts)
@@ -77,7 +78,7 @@ public struct SurfaceMesh: Sendable {
         let lengths: [Int?] = [
             MemoryLayout<packed_float3>.stride * places.count, MemoryLayout<UInt32>.stride * corners.count, normals.map { _ in MemoryLayout<packed_float3>.stride * corners.count },
             coordinates.map { _ in MemoryLayout<SIMD2<Float>>.stride * corners.count }, slots.isEmpty ? nil : MemoryLayout<UInt32>.stride * count,
-            parts.isEmpty ? nil : MemoryLayout<UInt32>.stride * count
+            parts.isEmpty ? nil : MemoryLayout<UInt32>.stride * count, colors.map { _ in MemoryLayout<SIMD4<Float>>.stride * corners.count }
         ]
         let starts = lengths.reductions(0) { start, length in start + ((length ?? 0) + 15) / 16 * 16 }
         let held = zip(lengths, starts).map { length, start in length.map { _ in start } }
@@ -100,6 +101,7 @@ public struct SurfaceMesh: Sendable {
         writeCorners(coordinates, at: starts[3]) { place in place }
         write(slots, at: starts[4])
         write(parts, at: starts[5])
+        writeCorners(colors, at: starts[6]) { color in color }
 
         let slotCount = Int(slots.max() ?? 0) + 1
         let faces = MeshFaces(places: places, keys: places.map(MeshFaces.key), corners: corners, slots: slots, slotCount: slotCount)
@@ -107,7 +109,7 @@ public struct SurfaceMesh: Sendable {
         let measured = ranges.map { range in faces.part(range, id: parts.isEmpty ? 0 : parts[range.lowerBound], from: origin) }
         (self.origin, self.order, self.storage, self.slotCount) = (origin, order, storage, slotCount)
         (vertexCount, triangleCount) = (places.count, count)
-        columns = (starts[1], held[2], held[3], held[4], held[5])
+        columns = (starts[1], held[2], held[3], held[4], held[5], held[6])
         self.parts = measured
         bounds = measured.reduce(.empty) { held, part in held.union(part.bounds) }
     }
@@ -120,18 +122,20 @@ public struct SurfaceMesh: Sendable {
 
     public var isClosed: Bool { parts.allSatisfy(\.isClosed) }
 
+    public var hasColors: Bool { columns.colors != nil }
+
     public var partCount: Int { Int(parts.lazy.map(\.id).max() ?? 0) + 1 }
 
     // --- [READING]
 
     var placement: simd_double4x4 { simd_double4x4(SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(origin, 1)) }
 
-    func addresses(from triangle: Int = 0) -> (positions: UInt64, triangles: UInt64, normals: UInt64, slots: UInt64, parts: UInt64) {
+    func addresses(from triangle: Int = 0) -> (positions: UInt64, triangles: UInt64, normals: UInt64, slots: UInt64, parts: UInt64, colors: UInt64) {
         func address(_ start: Int?, stride: Int) -> UInt64 { start.map { start in storage.gpuAddress + UInt64(start + triangle * stride) } ?? 0 }
         let index = MemoryLayout<UInt32>.stride
         return (
             storage.gpuAddress, address(columns.triangles, stride: 3 * index), address(columns.normals, stride: 3 * MemoryLayout<packed_float3>.stride), address(columns.slots, stride: index),
-            address(columns.parts, stride: index)
+            address(columns.parts, stride: index), address(columns.colors, stride: 3 * MemoryLayout<SIMD4<Float>>.stride)
         )
     }
 

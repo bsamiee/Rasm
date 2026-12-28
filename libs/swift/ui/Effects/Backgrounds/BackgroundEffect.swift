@@ -10,6 +10,7 @@ public protocol BackgroundEffect: DrawnEffect {}
 internal enum BackgroundFunction: String, EffectFunction {
     case points = "effect_background_points"
     case ornament = "effect_background_ornament"
+    case density = "effect_background_density"
     case studio = "effect_background_studio"
     case curtains = "effect_background_curtains"
     case silk = "effect_background_silk"

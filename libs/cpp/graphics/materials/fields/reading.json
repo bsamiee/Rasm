@@ -1,1 +1,35 @@
-{ "material_reading": { "height": { "property": "height" }, "firing_heat": { "property": "heat" }, "moisture": { "property": "moisture" }, "pores": { "property": "pores" }, "hardness": { "property": "hardness" }, "age": { "property": "age" } } }
+{
+    "material_reading": {
+        "height": { "property": "height" },
+        "firing_heat": { "property": "heat" },
+        "moisture": { "property": "moisture" },
+        "pores": { "property": "pores" },
+        "hardness": { "property": "hardness" },
+        "age": { "property": "age" }
+    },
+    "material_identity": {
+        "piece_by_piece": { "source": "element" },
+        "gathered": { "source": "element", "reach": 1.2, "coherence": 0.7 },
+        "batch": { "source": "lot" },
+        "fragment": { "source": "piece" },
+        "panel": { "source": "object" }
+    },
+    "material_shelter": {
+        "joint": { "radius": 0.01 },
+        "course": { "radius": 0.1 },
+        "eave": { "radius": 1.0 }
+    },
+    "material_curvature": {
+        "grain": { "radius": 0.001 },
+        "arris": { "radius": 0.005 },
+        "unit": { "radius": 0.05 }
+    },
+    "material_facing": {
+        "up": {},
+        "down": { "lean": 3.1415927 },
+        "driving_rain": { "lean": 0.7 }
+    },
+    "material_edge": {
+        "rim": {}
+    }
+}

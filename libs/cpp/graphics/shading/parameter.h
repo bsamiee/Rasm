@@ -57,9 +57,14 @@
 
 #define PARAMETER_SCALAR(name, type) parameter_scalar_##name ANNOTATED("scalar", #type),
 
+#define PARAMETER_SIZE(name, type) parameter_size_##name = sizeof(type),
+
 typedef enum parameter_scalar : uint32_t { PARAMETER_SCALARS(PARAMETER_SCALAR) } parameter_scalar;
 
+enum : uint32_t { PARAMETER_SCALARS(PARAMETER_SIZE) };
+
 #undef PARAMETER_SCALAR
+#undef PARAMETER_SIZE
 
 typedef enum parameter_subject : uint32_t {
     parameter_subject_form MEANING("Size and shape of the thing itself"),
@@ -131,9 +136,9 @@ static_assert(sizeof(metal_step_header) == 16U && alignof(metal_step_header) == 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline uint32_t parameter_scalar_size(const parameter_scalar scalar) {
-#define PARAMETER_SIZE(name, type) scalar == parameter_scalar_##name ? (uint32_t)sizeof(type):
-    return PARAMETER_SCALARS(PARAMETER_SIZE) 0U;
-#undef PARAMETER_SIZE
+#define PARAMETER_MATCH(name, type) scalar == parameter_scalar_##name ? parameter_size_##name:
+    return PARAMETER_SCALARS(PARAMETER_MATCH) 0U;
+#undef PARAMETER_MATCH
 }
 
 #ifdef __METAL_VERSION__

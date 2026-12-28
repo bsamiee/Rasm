@@ -18,7 +18,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_shell_growth {
+typedef struct SUBJECT(form) material_shell_growth {
     packed_float2 umbo PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Place the shell began to grow from");
     float heading PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction it grew toward most, for a wound shell that of a growing edge one meter out");
     float eccentricity PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Share of the growth that went that way alone, 0 for rings around the start") USUAL(0.0F, 0.85F);
@@ -29,7 +29,7 @@ typedef struct material_shell_growth {
 #endif
 } material_shell_growth;
 
-typedef struct ROLE(finish, 0.05F) material_nacre {
+typedef struct ROLE(finish, 0.05F) SUBJECT(light) material_nacre {
     material_layering layers MEANING("Layers the tablets were laid in. A face at a slant to them shows their edges as growth lines, one straight across them keeps no luster");
     material_dispersion evenness MEANING("Change of the thickness of a tablet from layer to layer, which colors those lines, and in places drawn out along the layers");
     float weight PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face that keeps its tablets in order, 0 for a body without them");
@@ -44,7 +44,7 @@ typedef struct ROLE(finish, 0.05F) material_nacre {
     STAGE
 } material_nacre;
 
-typedef struct ROLE(substance, 0.1F) material_shell {
+typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_shell {
     material_shell_growth growth MEANING("Growth of the wall, which later stages follow too: along the growing edge, out from the start, then into the wall");
     material_layering lines MEANING("Strong lines as beds and fine ones as laminae. Leaning them into the wall shows it cut through");
     material_constituent body MEANING("Matter laid through most of the year");

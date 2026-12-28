@@ -19,7 +19,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_stones {
+typedef struct SUBJECT(pattern) material_stones {
     material_aggregate aggregate;
     material_exposure exposure MEANING("Depth of open gaps down to what holds or bears the stones, and which fell out of it");
     material_roughness face MEANING("Relief of a stone's own broken or worn face");
@@ -36,7 +36,7 @@ typedef struct material_stones {
 #endif
 } material_stones;
 
-typedef struct ROLE(substance, 1.0F) material_bed {
+typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_bed {
     material_matrix fines MEANING("Sand, silt and clay, or the mastic of asphalt, its skin the film of binder that is black until weather and wheels take it");
     material_roughness swell MEANING("Rise and fall of the ground as it was laid");
     material_stones stones MEANING("Gravel, crumbs or crushed rock in the fines, none for a bed of sand");
@@ -74,12 +74,8 @@ typedef struct ROLE(substance, 1.0F) material_bed {
     const float dry = 1.0F - fines.moisture;
     const Particle_bed spread = fines.formed(held, {.diameter = stones.aggregate.packing.grading.diameter(), .standing = dry});
     const Surface_state level = spread.state.with<&Surface_state::constituent>(0U).raised(swell(held.stock, branch(fines.seed, 3U)));
-    const Surface_state paved = stones.settled(with<&Particle_bed::state>(spread, level), stones.exposure.recess, stones.exposure.hold);
-    const thread Surface_surroundings& around = paved.surroundings;
-    const float free = loose * dry;
-    const Dual<2> lying = around.loose + free;
-    const float3 matter = metal::mix(around.matter, spread.host, safe_div(free, lying.value));
-    return paved.with<&Surface_state::surroundings, &Surface_state::height>(with<&Surface_surroundings::loose, &Surface_surroundings::matter>(around, lying, matter), paved.height - free);
+    const Surface_state paved = stones.settled(with<&Particle_bed::state>(spread, level), max(stones.exposure.recess - max(held.surroundings.worn, 0.0F), 0.0F), stones.exposure.hold);
+    return paved.with<&Surface_state::surroundings>(paved.surroundings.settled(loose * dry, spread.host));
 }
 
 #endif

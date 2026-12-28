@@ -11,10 +11,8 @@
 #include "graphics/effects/effect.h"
 #include "graphics/effects/transitions/wipe.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/outlines.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #endif
@@ -33,7 +31,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_scrim_measure : 
     effect_scrim_measure_level MEANING("One luminance for the whole layer")
 } effect_scrim_measure;
 
-typedef struct effect_scrim {
+typedef struct SUBJECT(form) effect_scrim {
     packed_float3 tint COLOR("Color of the scrim in linear Rec.709");
     float bound MEANING("Luminance the scrim holds the content under where its color is darker than that, and over where it is lighter");
     packed_float2 opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Least and greatest opacity of the scrim");
@@ -52,7 +50,7 @@ typedef struct effect_scrim {
 
 // --- [MAGNIFICATION]
 
-typedef struct effect_loupe {
+typedef struct SUBJECT(form) effect_loupe {
     simd_float4 grid MEANING("Color of the lines between pixels, its opacity in the last lane");
     simd_float4 mark MEANING("Color of the frame around the marked pixel");
     simd_float4 backing MEANING("Color behind what a loupe shows, seen past the edge of the layer and through its clear parts");
@@ -63,7 +61,7 @@ typedef struct effect_loupe {
     uint32_t reserved[3];
 } effect_loupe;
 
-typedef struct effect_loupe_lens {
+typedef struct SUBJECT(form) effect_loupe_lens {
     packed_float2 center MEANING("Point of the layer the loupe looks at");
     packed_float2 anchor MEANING("Point of the layer it shows there");
     packed_float2 marked MEANING("Pixels from the one looked at to the marked one");
@@ -85,7 +83,7 @@ typedef struct effect_level_surface {
     packed_float2 ends MEANING("Points to its left, looking down, at which the surface meets the walls");
 } effect_level_surface;
 
-typedef struct effect_level {
+typedef struct SUBJECT(form) effect_level {
     simd_float4 rim MEANING("Color of the line along the surface");
     effect_level_surface surface;
     packed_float2 lengths PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points from crest to crest of the two waves");
@@ -111,7 +109,7 @@ typedef struct effect_level {
 
 // --- [PROGRESS]
 
-typedef struct effect_front {
+typedef struct SUBJECT(form) effect_front {
     effect_transition_wipe wipe MEANING("When the front passes each place, as in a transition between pictures, with lengths in shares of the short side");
     simd_float4 fill MEANING("Color of what the front has passed");
     simd_float4 crest MEANING("Color of the front and of the grid");
@@ -127,7 +125,7 @@ typedef struct effect_front {
     float guides PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity of the grid");
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the whole mark that shows");
     uint32_t pictured PARAMETER(parameter_unit_one, 0U, 1U, "1 where a picture holds the edges of the content in red and the number of its regions in green");
-    uint32_t seed MEANING("Draw of every random choice of the wipe");
+    uint32_t seed SEED("Draw of every random choice of the wipe");
     effect_layer_outline_source source;
     float flow MEANING("Points over which regions run together");
     uint32_t regions PARAMETER(parameter_unit_one, 0U, effect_layer_most_regions, "effect_layer_region rows after the record");
@@ -136,7 +134,7 @@ typedef struct effect_front {
 
 // --- [ATTENTION]
 
-typedef struct effect_spotlight {
+typedef struct SUBJECT(light) effect_spotlight {
     simd_float4 dim MEANING("Color laid over what lies outside");
     simd_float4 rim MEANING("Color of the light just past the outline");
     float feather PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points past the outline over which the outside comes in") USUAL(0.0F, 48.0F);
@@ -151,7 +149,7 @@ typedef struct effect_spotlight {
 
 // --- [ACTIVITY]
 
-typedef struct effect_orb {
+typedef struct SUBJECT(light) effect_orb {
     simd_float4 color;
     simd_float4 ribbon MEANING("Color of the light where two sheets cross");
     packed_float3 bands MEANING("Loudness of low, middle and high tones, which light the core, the middle and the shell");
@@ -197,17 +195,14 @@ static inline float effect_scrim_encoded(const float light) { return light <= 0.
 
 static inline float effect_scrim_decoded(const float level) { return level <= 0.04045F ? level / 12.92F : __builtin_powf((level + 0.055F) / 1.055F, 2.4F); }
 
-MEANING("Luminance to hold the content under for light text that is partly clear, from the last such luminance found")
-
-static inline float effect_scrim_under(const float ink, const float opacity, const float ratio, const float behind) {
+MEANING("Luminance to hold the content under for light text that is partly clear, from the last such luminance found") static inline float effect_scrim_under(
+    const float ink, const float opacity, const float ratio, const float behind) {
     const float flare = 0.05F;
     const float blended = effect_scrim_decoded(opacity * effect_scrim_encoded(ink) + (1.0F - opacity) * effect_scrim_encoded(behind));
     return __builtin_fmaxf((blended + flare) / ratio - flare, 0.001F);
 }
 
-MEANING("Black or white, whichever stands farther from text of this color")
-
-static inline packed_float3 effect_scrim_pole(const simd_float4 text) {
+MEANING("Black or white, whichever stands farther from text of this color") static inline packed_float3 effect_scrim_pole(const simd_float4 text) {
     const float flare = 0.05F;
     const packed_float3 color = {text.x, text.y, text.z};
     const float lit = effect_scrim_luminance(color) + flare;
@@ -216,11 +211,10 @@ static inline packed_float3 effect_scrim_pole(const simd_float4 text) {
     return found;
 }
 
-MEANING(
-    "The scrim with the luminance it has to hold for text of this color to keep a WCAG 2 contrast ratio over it. A clear part of the text counts with what lies behind it, blended as a display does. "
-    "Its own color is deepened or paled, hue kept, as far as that ratio asks")
-
-static inline effect_scrim effect_scrim_legible(const effect_scrim style, const simd_float4 text, const float ratio) {
+MEANING("The scrim with the luminance it has to hold for text of this color to keep a WCAG 2 contrast ratio over it. A clear part of the text counts with what lies behind it, blended as a display "
+        "does. "
+        "Its own color is deepened or paled, hue kept, as far as that ratio asks") static inline effect_scrim
+effect_scrim_legible(const effect_scrim style, const simd_float4 text, const float ratio) {
     const float flare = 0.05F;
     const float palest_bound = 0.999F;
     const float wanted = __builtin_fmaxf(ratio, 1.0F);
@@ -411,7 +405,7 @@ static inline auto level_waves(const float2 lengths, const float across, const f
             return meniscus * (metal::exp(metal::min(wall.distance, 0.0F) / meniscus) * metal::abs(metal::dot(safe_normalize(wall.slope), sideways)) - 2.0F * meniscus / span);
         };
         const float climbed = meniscus > 0.0F && wall.distance < INFINITY ? climbing() : 0.0F;
-        const auto stirred = [&] { return record.noise * gradient_noise(float3(across / metal::max(lengths.x, lengths.y), bearing(math_tau * record.phase[0])), record.seed); };
+        const auto stirred = [&] { return record.noise * perlin_noise(float3(across / metal::max(lengths.x, lengths.y), bearing(math_tau * record.phase[0])), record.seed); };
         const float shift = record.noise > 0.0F && amplitude > 0.0F ? stirred() : 0.0F;
         const auto above = [&](const float2 waves) { return (surface.height - waves.x - climbed - fallen) * metal::rsqrt(1.0F + waves.y * waves.y); };
         const float near = above(level_waves(lengths, across, span, float2(record.phase), shift, amplitude));
@@ -431,8 +425,10 @@ static inline auto level_waves(const float2 lengths, const float across, const f
 struct Mark_pictures {
     Site at;
 
-    auto coverage(const shader_coverage guide, const float2 uv) const -> float {
-        return covered(guide, with<&Site::position>(at, at.bounds.xy + uv * at.extent()), [color = at.color] { return color; });
+    auto guided(const float2 light, const float2 uv) const -> float {
+        const auto lit = [&] { return (srgb_encoded(float3(luminance(at.linear(at.color)))).x - light.x) / (light.y - light.x); };
+        const auto pictured = [&] { return at.image.held() ? at.image.sample(uv).r : 0.0F; };
+        return metal::saturate(light.x != light.y ? lit() : pictured());
     }
 };
 
@@ -477,7 +473,10 @@ struct Mark_pictures {
 
 // --- [ATTENTION]
 
-static inline auto light_falling(const float share, const float power) -> float { return coverage_falloff(1.0F - metal::smoothstep(0.0F, 1.0F, share), power); }
+static inline auto light_falling(const float share, const float power) -> float {
+    const float left = 1.0F - metal::smoothstep(0.0F, 1.0F, share);
+    return left > 0.0F ? metal::powr(left, power) : 0.0F;
+}
 
 template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_spotlight& record, const Layer_site<Layer> at) -> float4 {
@@ -501,7 +500,7 @@ template <typename Layer>
     const float2 around = rotation(record.swirl * (1.0F + record.agitation) * (1.0F - radius) + loop.y) * at.xz;
     const float3 spun = record.frequency * (1.0F + record.agitation) * float3(around.x, at.y, around.y);
     const float3 drift(0.0F, loop);
-    const float2 waves(gradient_noise(spun + drift, record.seed), gradient_noise(spun.yzx - drift, branch(record.seed, 1U)));
+    const float2 waves(perlin_noise(spun + drift, record.seed), perlin_noise(spun.yzx - drift, branch(record.seed, 1U)));
     const float2 across = waves * safe_div(record.turbulence, record.sheet);
     const float2 sheets = record.sheet > 0.0F ? metal::exp(-across * across) : float2(0.0F);
     const float3 shells = metal::saturate(1.0F - metal::abs(2.0F * radius - float3(0.0F, 1.0F, 2.0F)));

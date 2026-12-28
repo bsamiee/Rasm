@@ -52,7 +52,9 @@ auto built(const Catalog& catalog, const Document& document) -> std::expected<Bu
 
 auto bound(const material_design& design, std::span<void* _Nullable const> textures, std::size_t count) -> std::expected<Built, Refusal>;
 
-auto composed(const Catalog& catalog, Built made, std::span<const material_node> given) -> std::expected<Built, Refusal>;
+auto textured(Built made, std::span<void* _Nullable const> textures) -> Built;
+
+auto composed(const Catalog& catalog, const Graph& graph, std::span<const material_node> given) -> std::expected<Built, Refusal>;
 
 }
 

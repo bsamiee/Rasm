@@ -7,17 +7,52 @@
         "drove": { "cut": { "feed": 0.0029, "nose": 0.0005, "flank": 0.45, "runout": 8e-5 }, "share": 1.0, "bridging": 0.2 }
     },
     "material_dressing": {
-        "disc_sawn": { "blades": ["disc_saw"], "place": { "share": 1.0 }, "bruising": 1.0, "seed": 2 },
-        "frame_sawn": { "base": "disc_sawn", "blades": ["frame_saw"] },
-        "wire_sawn": { "base": "disc_sawn", "blades": ["wire_saw"], "bruising": 0.6 },
-        "flamed": { "breaking": { "amplitude": 0.0008, "wavelength": 0.012, "hurst": 0.8, "ductility": 0.2 }, "depth": 0.002, "splitting": 0.45, "bruising": 1.2, "place": { "share": 1.0 }, "seed": 4 },
-        "split": { "base": "flamed", "breaking": { "amplitude": 0.012, "wavelength": 0.25, "ductility": 0.1 }, "depth": 0.03, "splitting": 0.8, "bruising": 0.6, "seed": 5 },
-        "bush_hammered": { "blows": [{ "share": 2.0, "size": 0.0051, "least": 1.0, "depth": 0.235, "spread": 0.5, "easing": 1.0, "ridge": 5e-5, "seed": 6 }], "reference": 0.65, "splitting": 0.9, "bruising": 2.0, "place": { "share": 1.0 }, "seed": 6 },
+        "disc_sawn": { "source": "studies/evidence/masonry/stone.md, flamed_relief: a sawn face of granite has bumps 4 to 5 mm apart. The rise between arcs and the bruising are estimates", "blades": ["disc_saw"], "place": { "share": 1.0 }, "bruising": 1.0, "seed": 2 },
+        "frame_sawn": { "base": "disc_sawn", "source": "An estimate", "blades": ["frame_saw"] },
+        "wire_sawn": { "base": "disc_sawn", "source": "An estimate", "blades": ["wire_saw"], "bruising": 0.6 },
+        "flamed": {
+            "source": "studies/evidence/masonry/stone.md, flamed_relief: bumps 9 to 13 mm apart, 0.35 mm high and 0.68 mm from lowest to highest on granite, 0.14 mm in deviation, shared here by the burst and by crystals of 3 mm. Bruising is an estimate",
+            "breaking": { "amplitude": 0.0001, "wavelength": 0.012, "hurst": 0.8, "ductility": 0.2 },
+            "depth": 0.002,
+            "splitting": 0.12,
+            "bruising": 1.2,
+            "place": { "share": 1.0 },
+            "seed": 4
+        },
+        "split": {
+            "base": "flamed",
+            "source": "studies/evidence/masonry/stone.md, rockfaced_blocks and split_relief: 4 mm RMS once the bulge of the block is taken off, 80 mm from wave to wave, exponent 0.76, and a root mean square slope of 0.35 up close. Depth clears that relief",
+            "breaking": { "amplitude": 0.004, "wavelength": 0.12, "hurst": 0.76, "ductility": 0.1 },
+            "depth": 0.012,
+            "splitting": 0.35,
+            "bruising": 0.6,
+            "seed": 5
+        },
+        "bush_hammered": {
+            "source": "studies/evidence/masonry/stone.md, finish_granite_ra: 84 µm over 2.56 mm, too smooth for crystals parted along steep planes. Teeth 5 mm apart are an estimate",
+            "blows": [{ "share": 2.0, "size": 0.0051, "least": 1.0, "depth": 0.235, "spread": 0.5, "easing": 1.0, "ridge": 5e-5, "seed": 6 }],
+            "reference": 0.65,
+            "splitting": 0.1,
+            "bruising": 2.0,
+            "place": { "share": 1.0 },
+            "seed": 6
+        },
         "fine_bush_hammered": { "base": "bush_hammered", "blows": [{ "share": 2.0, "size": 0.0038, "least": 1.0, "depth": 0.21, "spread": 0.5, "easing": 1.0, "ridge": 5e-5, "seed": 6 }] },
         "coarse_bush_hammered": { "base": "bush_hammered", "blows": [{ "share": 2.0, "size": 0.0089, "least": 1.0, "depth": 0.18, "spread": 0.5, "easing": 1.0, "ridge": 5e-5, "seed": 6 }] },
-        "pointed": { "base": "bush_hammered", "blows": [{ "share": 4.6, "size": 0.057, "least": 1.0, "halvings": 2, "abundance": 0.75, "nesting": 1.0, "depth": 0.21, "spread": 0.6, "easing": 0.8, "stretch": 1.0, "turn": 0.35, "ridge": 0.0002, "seed": 7 }], "lay": 0.6, "bruising": 1.5 },
-        "boasted": { "blades": ["boaster"], "bruising": 0.8, "place": { "share": 1.0 }, "seed": 9 },
-        "tooled": { "base": "boasted", "blades": ["drove"] },
-        "drafted": { "base": "pointed", "margin": { "blades": [{ "base": "boaster", "lay": { "direction": 1.5708 } }], "width": 0.038, "depth": 0.006, "shoulder": 0.004 } }
+        "pointed": {
+            "base": "bush_hammered",
+            "source": "studies/evidence/masonry/stone.md, point_marks: pits 12.5 to 25 mm apart by the rule of the trade, 6 to 13 mm left standing. A point set upright shatters granite, so crystals part as in a split face",
+            "blows": [{ "share": 4.6, "size": 0.057, "least": 1.0, "halvings": 2, "abundance": 0.75, "nesting": 1.0, "depth": 0.21, "spread": 0.6, "easing": 0.8, "stretch": 1.0, "turn": 0.35, "ridge": 0.0002, "seed": 7 }],
+            "splitting": 0.35,
+            "lay": 0.6,
+            "bruising": 1.5
+        },
+        "boasted": { "source": "studies/evidence/masonry/stone.md, chisel_marks: blades 40 to 50 mm wide. The advance between strokes and the bruising are estimates", "blades": ["boaster"], "bruising": 0.8, "place": { "share": 1.0 }, "seed": 9 },
+        "tooled": { "base": "boasted", "source": "studies/evidence/masonry/stone.md, chisel_marks: lines carried across the stone, 2.5 to 3.2 mm apart", "blades": ["drove"] },
+        "drafted": {
+            "base": "pointed",
+            "source": "studies/evidence/masonry/stone.md, drafted_margin: a margin of 40 to 60 mm with scores square to its edge, the panel 15 mm proud on the walls of Sardis",
+            "margin": { "blades": [{ "base": "boaster", "lay": { "direction": 1.5708 } }], "width": 0.05, "depth": 0.015, "shoulder": 0.004 }
+        }
     }
 }

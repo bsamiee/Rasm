@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/values.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -19,7 +19,7 @@ typedef struct material_contribution {
 
 ROWS(material_contribution);
 
-typedef struct ROLE(wear, 0.2F) material_adjustment {
+typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_adjustment {
     material_property property MEANING("Stored property it states. An age of 0 is a face laid or cleaned just now");
     field_operation operation MEANING("How the value meets what the surface holds");
     packed_float4 value PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Value in the unit of that property, one number for each of its lanes");
@@ -27,7 +27,7 @@ typedef struct ROLE(wear, 0.2F) material_adjustment {
     STAGE
 } material_adjustment;
 
-typedef struct ROLE(join, 1.0F) material_mixture {
+typedef struct ROLE(join, 1.0F) SUBJECT(pattern) material_mixture {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Area the second material takes");
     float contrast PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Sharpness of the border, from a gradual blend at 0 to a cut at 1");
     float relief PARAMETER(parameter_unit_per_meter, 0.0F, 100000.0F, "Share the higher surface gains per meter it stands above the other") USUAL(0.0F, 1000.0F);
@@ -36,7 +36,7 @@ typedef struct ROLE(join, 1.0F) material_mixture {
     JOIN
 } material_mixture;
 
-typedef struct ROLE(join, 1.0F) material_layer {
+typedef struct ROLE(join, 1.0F) SUBJECT(form) material_layer {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Area the second material covers");
     float thickness PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Height of the second material over what it lies on") USUAL(-0.02F, 0.02F);
     float leveling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the second material fills the relief below, from following it at 0 to a level surface at 1");
@@ -51,8 +51,7 @@ static_assert(sizeof(material_contribution) == 8U && sizeof(material_adjustment)
 
 #include "graphics/materials/fields/reading.h"
 #include "graphics/shading/color/spectra.h"
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/field.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/properties.h"

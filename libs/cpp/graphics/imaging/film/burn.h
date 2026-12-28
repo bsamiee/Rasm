@@ -5,8 +5,8 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
@@ -39,7 +39,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_film_burn_role 
     MEANING("Light the film lets through, 1 for no film, with the share of film in alpha. Another picture shows through the hole where its light is laid under by that share")
 } imaging_film_burn_role;
 
-typedef struct Imaging_film_burn_lamp {
+typedef struct SUBJECT(age) Imaging_film_burn_lamp {
     packed_float2 center PARAMETER(parameter_unit_micrometer, -1.0e+5F, 1.0e+5F, "Hottest place of the lamp from the middle of the frame");
     float beam PARAMETER(parameter_unit_micrometer, 100.0F, 1.0e+5F, "Deviation of the lamp's spot on the film") USUAL(500.0F, 1.0e+4F);
     float pace PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Speed of the burn against the clock") USUAL(0.25F, 8.0F);
@@ -53,7 +53,7 @@ typedef struct Imaging_film_burn_lamp {
     float unevenness_size PARAMETER(parameter_unit_micrometer, 10.0F, 1.0e+5F, "Size of those places");
 } Imaging_film_burn_lamp;
 
-typedef struct Imaging_film_burn_dyes {
+typedef struct SUBJECT(age) Imaging_film_burn_dyes {
     packed_float3 failing PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Heat at which half of the cyan, magenta and yellow dye is gone");
     packed_float3 residue PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of each dye that no heat takes");
     float crusting PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Deviation of that heat from crust to crust") USUAL(0.0F, 0.5F);
@@ -63,7 +63,7 @@ typedef struct Imaging_film_burn_dyes {
     float streaks PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the brown in streaks that run toward the hottest place") USUAL(0.0F, 0.6F);
 } Imaging_film_burn_dyes;
 
-typedef struct Imaging_film_burn_blisters {
+typedef struct SUBJECT(pattern) Imaging_film_burn_blisters {
     float boiling PARAMETER(parameter_unit_one, 0.01F, 2.0F, "Heat at which the first blisters rise");
     float bursting PARAMETER(parameter_unit_one, 0.01F, 2.0F, "Heat at which the last wall between two blisters has broken");
     float size PARAMETER(parameter_unit_micrometer, 1.0F, 5000.0F, "Median diameter of the largest blisters") USUAL(30.0F, 400.0F);
@@ -76,7 +76,7 @@ typedef struct Imaging_film_burn_blisters {
     float crumbling PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Density of that net") USUAL(0.0F, 1.0F);
 } Imaging_film_burn_blisters;
 
-typedef struct Imaging_film_burn_emulsion {
+typedef struct SUBJECT(age) Imaging_film_burn_emulsion {
     float loosening PARAMETER(parameter_unit_one, 0.01F, 2.0F, "Heat at which the emulsion comes off the base inside a thin dark line, where blisters crowd and their walls thicken");
     float melting PARAMETER(parameter_unit_one, 0.01F, 2.0F, "Heat at which the emulsion melts and its blisters press against each other");
     float clearing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the melted emulsion that runs off and leaves clear base");
@@ -89,7 +89,7 @@ typedef struct Imaging_film_burn_emulsion {
     float grain PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Density of the grain a softened emulsion shows");
 } Imaging_film_burn_emulsion;
 
-typedef struct Imaging_film_burn_support {
+typedef struct SUBJECT(age) Imaging_film_burn_support {
     float softening PARAMETER(parameter_unit_one, 0.01F, 2.0F, "Heat at which the film softens and buckles. It leaves focus there, and has settled back by the heat of the first blisters");
     float swelling PARAMETER(parameter_unit_micrometer, 0.0F, 5000.0F, "Height the softened film swells out of focus") USUAL(0.0F, 500.0F);
     float defocus PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Blur for each um out of focus, the reciprocal of the f-number");
@@ -113,7 +113,7 @@ typedef struct Imaging_film_burn {
     Imaging_film_burn_support support;
 } Imaging_film_burn;
 
-typedef struct Imaging_film_burning {
+typedef struct SUBJECT(age) Imaging_film_burning {
     double seconds PARAMETER(parameter_unit_second, 0.0F, 1.0e+5F, "Time of the shot at which the picture is seen");
     double before PARAMETER(
         parameter_unit_second, 0.0F, 1.0e+5F, "Time of the shot in the picture drawn before this one, whose burn goes on here. A time after this one makes the burn from its start");
@@ -408,7 +408,7 @@ template <typename Show>
     const float3 stain = float3(burn.dyes.browning) * before.browned() + float3(burn.emulsion.soot) * (burn.emulsion.opacity * before.charred() * (1.0F - dark));
     const float passed = metal::dot(metal::saturate(light_through(show, state(place + pass.crept() / pitch, 1U), dyes_left(burn, before.cooked), 1.0F - dark, stain)), float3(1.0F / 3.0F));
     const auto drawn = [&](const float finer, const uint stream) { return gradient_noise(finer * at / burn.lamp.unevenness_size, branch(field, stream)); };
-    const float strays = (drawn(1.0F, 0U) + 0.5F * drawn(2.3F, 1U)) / (metal::sqrt(1.25F) * noise_deviation);
+    const float strays = (drawn(1.0F, 0U) + 0.5F * drawn(2.3F, 1U)) / metal::sqrt(1.25F);
     const float uneven = metal::max(1.0F + burn.lamp.unevenness * strays, 0.0F);
     const float2 apart = (at - float2(burn.lamp.center)) / burn.lamp.beam;
     const float film = metal::saturate(0.5F + before.edge);
@@ -535,10 +535,10 @@ template <typename Cooked, typename Thick>
             const float weight = metal::exp(-24.0F * apart / support.shards);
             return held + weight * float2(metal::min(grid.pitch() * state(grid.cell(site)).w, smooth + apart), 1.0F);
         });
-        return metal::mix(smooth, pieces.x / pieces.y, support.facets) + 0.02F * support.shards * gradient_noise(at / (0.2F * support.shards), branch(field, 21U));
+        return metal::mix(smooth, pieces.x / pieces.y, support.facets) + 0.02F * support.shards * perlin_noise(at / (0.2F * support.shards), branch(field, 21U));
     };
     const float edge = smooth < 2.0F * support.shards + support.roll ? torn() : smooth;
-    const float hanging = support.lip * (0.1F + 2.6F * metal::max(gradient_noise(0.7F * at / support.shards, branch(field, 15U)), 0.0F));
+    const float hanging = support.lip * (0.1F + 2.6F * metal::max(perlin_noise(0.7F * at / support.shards, branch(field, 15U)), 0.0F));
     return {edge, shape_coverage(edge, window), metal::exp(metal::min(edge, 0.0F) / hanging)};
 }
 
@@ -557,7 +557,7 @@ template <typename Dyes, typename Show>
     const auto shown = [&]() __attribute__((always_inline)) {
         constexpr float flattest = 0.25F;
         const uint field = pass.field();
-        const auto noise = [&](const float size, const uint stream) { return pixel < size ? frequency_clamp(pixel / size) * gradient_noise(at / size, branch(field, stream)) : 0.0F; };
+        const auto noise = [&](const float size, const uint stream) { return pixel < size ? frequency_clamp(pixel / size) * perlin_noise(at / size, branch(field, stream)) : 0.0F; };
         const float level = film.cooked;
         const float size = burn.blisters.size;
         const float shards = burn.support.shards;
@@ -600,11 +600,11 @@ template <typename Dyes, typename Show>
         const float crumbled = burn.blisters.crumbling * net * (1.0F - formed) * smootherstep(burn.blisters.boiling, burn.emulsion.loosening, level);
         const float2 outward = at - float2(burn.lamp.center);
         const float reach = metal::max(metal::length(outward), FLT_MIN);
-        const float streak = gradient_noise(float3(burn.lamp.beam / size * outward / reach, reach / (6.0F * size)), branch(field, 32U)) / noise_deviation;
+        const float streak = gradient_noise(float3(burn.lamp.beam / size * outward / reach, reach / (6.0F * size)), branch(field, 32U));
         const float streaked = metal::max(1.0F + burn.dyes.streaks * streak, 0.0F);
 
         const float line = (level - burn.emulsion.loosening) / metal::max(metal::length(rise), FLT_MIN) / (0.35F * size * (0.6F + metal::saturate(0.5F + noise(1.4F * size, 28U))));
-        const float4 fold_line = gradient_noise<float4>(at / (3.5F * shards) + 0.12F * buckle, branch(field, 5U));
+        const float4 fold_line = perlin_noise<float4>(at / (3.5F * shards) + 0.12F * buckle, branch(field, 5U));
         const float across = 3.5F * shards * metal::abs(fold_line.w) / metal::max(metal::length(fold_line.xy), 0.05F) / burn.support.crease_width;
         const float creased = smootherstep(burn.support.softening, burn.blisters.boiling + 0.3F * burn.support.softening, level) * metal::smoothstep(0.0F, 0.15F, noise(2.2F * shards, 6U))
                               * (1.0F - film.charred()) * metal::exp(-across * across);

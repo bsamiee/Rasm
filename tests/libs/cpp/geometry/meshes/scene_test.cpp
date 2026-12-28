@@ -64,8 +64,8 @@ TEST_CASE("a mirrored frame scales the shape to meters and keeps its outside out
     packed_float4 place{};
     packed_float4 normal{};
     REQUIRE(mesh_sites_read(stage.scene.get(), &site, 1UZ, mesh_space_scene, &place, &normal, nullptr, nullptr) == mesh_status_done);
-    CHECK_THAT(place.x, Catch::Matchers::WithinAbs(5.0, 1.0e-5));
-    CHECK_THAT(normal.x, Catch::Matchers::WithinAbs(1.0, 1.0e-5));
+    CHECK_THAT(float{place.x}, Catch::Matchers::WithinAbs(5.0, 1.0e-5));
+    CHECK_THAT(float{normal.x}, Catch::Matchers::WithinAbs(1.0, 1.0e-5));
 }
 
 TEST_CASE("a part keeps its identity while the body moves and another part changes") {

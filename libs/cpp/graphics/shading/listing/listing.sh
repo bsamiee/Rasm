@@ -10,7 +10,7 @@ shift 3
 folder=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
-compiler=(clang -x c -std=c2y -w "-I${include}")
+compiler=(clang -x c -std=c2y -w "-Dstatic_assert(...)=" "-I${include}")
 cd -- "${include}"
 realpath -- "${own[@]}" >"${work}/own"
 realpath -- "${own[@]}" "$@" >"${work}/packages"
@@ -54,11 +54,12 @@ facts=(--slurpfile documents "${work}/documents.json" --rawfile places "${work}/
 case ${output} in
     *.schema.json) kind=schema ;;
     *.h) kind=constants ;;
+    *.swift) kind=swift ;;
     *) kind=facts ;;
 esac
-"${filter[@]}" "${facts[@]}" --arg output "${kind}" --arg interface "$(<"${INTERFACE_DIGEST:-/dev/null}")" --arg digest "$(<"${LISTING_DIGEST:-/dev/null}")" --arg exports "${LISTING_EXPORTS:-}" "${work}/declarations.json" >"${work}/${kind}"
+"${filter[@]}" "${facts[@]}" --arg output "${kind}" --arg interface "$(<"${INTERFACE_DIGEST:-/dev/null}")" --arg digest "$(<"${LISTING_DIGEST:-/dev/null}")" --arg exports "${LISTING_EXPORTS:-}" --arg modules "${LISTING_MODULES:-}" --arg package "${own[*]#"${include}"/}" "${work}/declarations.json" >"${work}/${kind}"
 case ${kind} in
-    schema) cat -- "${work}/schema" >"${output}" ;;
+    schema | swift) cat -- "${work}/${kind}" >"${output}" ;;
     constants)
         find "${own[@]}" -type f -name '*.h' | LC_ALL=C sort | sed "s|^${include}/||; s|.*|#include \"&\"|" >"${work}/own.h"
         cat -- <(echo '#pragma once') "${work}/own.h" "${work}/constants" >"${output}"

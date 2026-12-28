@@ -83,14 +83,14 @@ public:
     auto steps(std::span<const Operation> operations) const -> std::expected<Recording, Failure>;
     auto prepare(std::span<const Operation> operations) const -> std::expected<double, Failure>;
     auto run(std::span<const Operation> operations, const Submission& submission = {}) const -> std::expected<void, Failure>;
-    auto record(std::span<const Operation> operations, scheduling_commands& commands, id<NSObject> _Nullable __strong& retained) const -> std::expected<void, Failure>;
+    auto record(std::span<const Operation> operations, scheduling_commands& commands) const -> Lent;
 
 private:
     class Cache;
     class Lowering;
 
-    auto recorded(std::span<const Operation> operations, bool marked) const -> std::expected<Recording, Failure>;
-    auto lowered(std::span<const Operation> operations, bool ahead) const -> std::expected<std::shared_ptr<Lowering>, Failure>;
+    auto recorded(std::span<const Operation> operations, bool marked, bool lent = false) const -> std::expected<Recording, Failure>;
+    auto lowered(std::span<const Operation> operations, bool ahead, bool lent = false) const -> std::expected<std::shared_ptr<Lowering>, Failure>;
 
     std::shared_ptr<Queue> queue_;
     std::shared_ptr<Cache> cache_;

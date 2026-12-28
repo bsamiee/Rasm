@@ -2,18 +2,21 @@
     "chains": {
         "water_gilding": {
             "synonyms": ["burnished gilding"],
-            "source": "studies/evidence/masonry/coats.md 6: 15 to 20 coats of gesso, 3 to 5 of bole, yellow first and then red, then leaf",
+            "source": "studies/evidence/masonry/coats.md 6",
             "width": 0.2,
             "stages": [
-                {
-                    "stage": "material_paint",
-                    "coats": [
-                        { "name": "gesso", "base": "gesso" },
-                        { "name": "yellow", "base": "yellow_bole", "film": { "coats": 2 } },
-                        { "name": "red", "base": "red_bole", "film": { "coats": 3 } }
-                    ]
-                },
+                { "stage": "material_paint", "base": "gilding_ground" },
                 { "stage": "material_metal_leaf", "base": "burnished_gold" }
+            ]
+        },
+        "antique_gilding": {
+            "synonyms": ["rubbed gilding", "distressed gilding"],
+            "source": "studies/evidence/masonry/coats.md 6",
+            "width": 0.2,
+            "stages": [
+                { "stage": "material_paint", "base": "gilding_ground" },
+                { "stage": "material_metal_leaf", "base": "rubbed_gold" },
+                { "stage": "material_paint", "name": "toning", "coats": [{ "name": "toning", "base": "toning" }] }
             ]
         },
         "oil_gilding": {
@@ -31,37 +34,14 @@
                 { "stage": "material_metal_leaf", "base": "matte_gold" }
             ]
         },
-        "antique_gilding": {
-            "synonyms": ["rubbed gilding", "distressed gilding"],
-            "source": "studies/evidence/masonry/coats.md 6: 15 to 20 coats of gesso, 3 to 5 of bole, yellow first and then red, then leaf",
-            "width": 0.2,
-            "stages": [
-                {
-                    "stage": "material_paint",
-                    "coats": [
-                        { "name": "gesso", "base": "gesso" },
-                        { "name": "yellow", "base": "yellow_bole", "film": { "coats": 2 } },
-                        { "name": "red", "base": "red_bole", "film": { "coats": 3 } }
-                    ]
-                },
-                { "stage": "material_metal_leaf", "base": "rubbed_gold" },
-                { "stage": "material_paint", "name": "toning", "coats": [{ "name": "toning", "base": "toning" }] }
-            ]
-        },
         "silver_gilding": {
             "synonyms": ["silver leaf"],
-            "source": "studies/evidence/masonry/coats.md 6: 15 to 20 coats of gesso, 3 to 5 of bole, yellow first and then red, then leaf",
+            "source": "studies/evidence/masonry/coats.md 6",
             "width": 0.2,
             "stages": [
-                {
-                    "stage": "material_paint",
-                    "coats": [
-                        { "name": "gesso", "base": "gesso" },
-                        { "name": "bole", "base": "black_bole" }
-                    ]
-                },
+                { "stage": "material_paint", "base": "gilding_ground", "coats": { "yellow": null, "red": { "base": "black_bole" } } },
                 { "stage": "material_metal_leaf", "base": "silver" },
-                { "stage": "material_paint", "name": "varnish", "coats": [{ "name": "varnish", "base": "varnish", "film": { "coats": 1 }, "pigments": { "colorants": [] } }] }
+                { "stage": "material_paint", "name": "varnish", "coats": [{ "name": "varnish", "film": { "base": "varnish", "coats": 1 }, "strokes": "brush" }] }
             ]
         },
         "mecca_gilding": {
@@ -69,13 +49,7 @@
             "source": "Silver under a yellow varnish, sold for gold",
             "width": 0.2,
             "stages": [
-                {
-                    "stage": "material_paint",
-                    "coats": [
-                        { "name": "gesso", "base": "gesso" },
-                        { "name": "bole", "base": "red_bole" }
-                    ]
-                },
+                { "stage": "material_paint", "base": "gilding_ground", "coats": { "yellow": null } },
                 { "stage": "material_metal_leaf", "base": "silver" },
                 { "stage": "material_paint", "name": "varnish", "coats": [{ "name": "varnish", "base": "gold_varnish" }] }
             ]
@@ -93,6 +67,101 @@
         "limewashed_brick": { "synonyms": ["whitewashed brick"], "source": "studies/evidence/masonry/coats.md 1", "width": 1.0, "stages": [{ "chain": "flush_pointed_brick" }, { "stage": "material_paint", "base": "limewash" }] },
         "worn_limewashed_brick": { "synonyms": ["old whitewashed brick"], "source": "studies/evidence/masonry/coats.md 1 to 3", "width": 1.0, "stages": [{ "chain": "flush_pointed_brick" }, { "stage": "material_paint", "base": "worn_limewash" }] },
         "flaking_limewashed_brick": { "synonyms": ["peeling whitewashed brick"], "source": "studies/evidence/masonry/coats.md 1 to 3", "width": 1.0, "stages": [{ "chain": "flush_pointed_brick" }, { "stage": "material_paint", "base": "flaking_limewash" }] },
+        "repainted_limewashed_wall": {
+            "synonyms": ["layers of limewash", "old whitewashed house", "patched whitewash", "flaking under a sill"],
+            "source": "studies/evidence/masonry/coats.md 1 to 3. Six coats, the third let go where a sill keeps the sky off, the fourth rubbed off the arrises, one patch a year old. Years are a choice",
+            "width": 2.025,
+            "fields": {
+                "sky": { "stage": "material_shelter", "radius": 0.4 },
+                "patch": {
+                    "stage": "field_stroke",
+                    "waypoints": [
+                        { "name": "left", "position": [0.5, 1.2, 0.0], "width": 0.22, "facing": [0.0, 0.0, 1.0], "smoothness": 1.0, "from": 4294967295 },
+                        { "name": "right", "position": [1.1, 1.3, 0.0], "width": 0.26, "facing": [0.0, 0.0, 1.0], "smoothness": 1.0, "from": 0 }
+                    ],
+                    "width": 1.0,
+                    "reach": 0.5,
+                    "corner": 0.5
+                }
+            },
+            "stages": [
+                {
+                    "stage": "material_fired_clay",
+                    "base": "soft_red",
+                    "units": {
+                        "bond": {
+                            "base": "corbel_band",
+                            "divisions": {
+                                "6": {
+                                    "name": "plain",
+                                    "axis": "up",
+                                    "joint": "bed",
+                                    "units": [
+                                        { "span": [0.0, 1.0, 0.0], "inside": "stretchers" },
+                                        { "span": [0.0, 1.0, 0.0], "inside": "lapped" }
+                                    ]
+                                },
+                                "courses": {
+                                    "units": [
+                                        { "span": [0.0, 24.0, 0.0], "inside": "plain" },
+                                        { "span": [0.0, 3.0, 0.0], "inside": "corbel" }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                },
+                { "stage": "material_pointing", "base": "lime", "joint": "flush" },
+                {
+                    "stage": "material_paint",
+                    "coats": [
+                        { "name": "first", "base": "limewash", "film": { "coats": 1 }, "pigments": "ochre_lime" },
+                        { "name": "second", "base": "limewash", "film": { "coats": 1 } },
+                        {
+                            "name": "third",
+                            "base": "limewash",
+                            "film": { "coats": 1 },
+                            "loss": {
+                                "base": "damp_flaking",
+                                "age": {
+                                    "field": "sky",
+                                    "knots": [
+                                        [0.6, 40.0],
+                                        [0.85, 0.0]
+                                    ],
+                                    "blend": "linear"
+                                }
+                            }
+                        },
+                        { "name": "fourth", "base": "limewash", "film": { "coats": 1 }, "loss": "rubbed_off" },
+                        { "name": "fifth", "base": "limewash", "film": { "coats": 1 }, "strokes": { "missed": 0.1 } },
+                        { "name": "sixth", "base": "limewash", "film": { "coats": 1 }, "pigments": "lime", "strokes": { "missed": 0.1 }, "loss": { "base": "rubbed_off", "age": 8.0 } }
+                    ]
+                },
+                {
+                    "stage": "material_paint",
+                    "name": "patch",
+                    "coats": [
+                        {
+                            "name": "patch",
+                            "base": "limewash",
+                            "pigments": "lime",
+                            "strokes": {
+                                "area": {
+                                    "field": "patch",
+                                    "knots": [
+                                        [-1.0, 1.0],
+                                        [1.0, -1.0]
+                                    ],
+                                    "blend": "linear"
+                                }
+                            },
+                            "loss": { "age": 1.0 }
+                        }
+                    ]
+                }
+            ]
+        },
         "flaking_limewashed_plaster": {
             "synonyms": ["peeling lime plaster"],
             "source": "studies/evidence/masonry/coats.md 2, Lime-painted plaster wall",
@@ -109,6 +178,55 @@
             "stages": [
                 { "stage": "material_plaster", "base": "sand_float" },
                 { "stage": "material_paint", "base": "peeling_plaster" }
+            ]
+        },
+        "aerosol_paint": {
+            "synonyms": ["graffiti", "spray can", "sprayed edge", "dripping paint"],
+            "source": "Scans of aerosol paint: an edge of drops, runs from a funnel and tongues that hang from its lower border. Load along the stroke is an estimate",
+            "width": 0.6,
+            "fields": {
+                "stroke": {
+                    "stage": "field_stroke",
+                    "waypoints": [
+                        { "name": "start", "position": [0.12, 0.2, 0.0], "width": 0.04, "facing": [0.0, 0.0, 1.0], "smoothness": 1.0, "from": 4294967295 },
+                        { "name": "middle", "position": [0.3, 0.26, 0.0], "width": 0.045, "facing": [0.0, 0.0, 1.0], "smoothness": 1.0, "from": 0 },
+                        { "name": "end", "position": [0.48, 0.18, 0.0], "width": 0.04, "facing": [0.0, 0.0, 1.0], "smoothness": 1.0, "from": 1 }
+                    ],
+                    "width": 1.0,
+                    "reach": 0.4,
+                    "corner": 0.5
+                }
+            },
+            "stages": [
+                { "stage": "material_plaster", "base": "sand_float" },
+                {
+                    "stage": "material_paint",
+                    "base": "sprayed",
+                    "coats": {
+                        "color": {
+                            "pigments": "black",
+                            "strokes": {
+                                "area": {
+                                    "field": "stroke",
+                                    "knots": [
+                                        [-0.4, 0.4],
+                                        [0.4, -0.4]
+                                    ],
+                                    "blend": "linear"
+                                }
+                            },
+                            "load": {
+                                "field": "stroke",
+                                "knots": [
+                                    [-0.03, 3.0],
+                                    [0.0, 1.0]
+                                ],
+                                "blend": "linear"
+                            },
+                            "runs": "drips"
+                        }
+                    }
+                }
             ]
         },
         "peeling_painted_boards": {

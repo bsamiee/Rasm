@@ -70,7 +70,7 @@
             },
             "kept": 0.008
         },
-        "deckled": { "base": "antique_laid", "size": [0.42, 0.31], "deckle": 0.008 }
+        "deckled": { "base": "antique_laid", "size": [0.42, 0.31], "center": [0.22, 0.165], "deckle": 0.008 }
     },
     "material_paper_inclusion": {
         "bark": { "strands": "bark_bundle", "color": [0.86, 0.84, 0.78], "scattering": 14.0, "cover": 0.15, "lift": 0.6 },
@@ -225,6 +225,22 @@
         },
         "gray_board": { "source": "Nominal 1250 g/m2 at 2 mm of binder's gray board. Scattering, color and formation estimated", "pulp": "recycled_board", "tooth": { "base": "felted", "amplitude": 1.4e-5, "wavelength": 0.0012 }, "sizing": 0.3, "roughness": 0.85, "diffuse_roughness": 0.8, "remaining": 1.0, "seed": 13 }
     },
+    "material_paper_coating": {
+        "gloss": {
+            "source": "A profiler read a tenth of the fine relief of copy paper on coated sheets and half of its longer waves (Nanovea, paper surface finish). Weight and scattering estimated",
+            "color": [0.9, 0.9, 0.87],
+            "weight": 0.02,
+            "density": 1500.0,
+            "scattering": 180.0,
+            "leveling": 0.9,
+            "reach": 0.002,
+            "roughness": 0.24,
+            "sides": 2,
+            "brightener": 0.4
+        },
+        "matt": { "base": "gloss", "weight": 0.014, "density": 1300.0, "scattering": 210.0, "roughness": 0.5 },
+        "white_top": { "base": "matt", "weight": 0.024, "leveling": 0.6, "sides": 1, "brightener": 0.0 }
+    },
     "chains": {
         "copy_paper": {
             "width": 0.05,
@@ -287,6 +303,49 @@
                 { "stage": "material_calendering", "base": "plate" }
             ]
         },
+        "watermarked_paper": {
+            "source": "Three crescents, the mark of Venetian paper made for the Ottoman trade, bent in wire of 0.8 mm. Sizes estimated",
+            "synonyms": ["tre lune", "watermark"],
+            "width": 0.44,
+            "fields": {
+                "wire": {
+                    "stage": "field_shape",
+                    "figures": [
+                        { "base": "oval", "shape": { "first": [0.017, 0.017, 2.0, 0.0], "frame": { "rows": { "[2]": [0.031, 0.0] } } } },
+                        { "base": "oval", "shape": { "first": [0.0153, 0.0153, 2.0, 0.0], "frame": { "rows": { "[2]": [0.02386, 0.0] } } } },
+                        { "shape": { "operation": "difference" } },
+                        { "base": "oval", "shape": { "first": [0.014, 0.014, 2.0, 0.0], "frame": { "rows": { "[2]": [-0.003, 0.0] } } } },
+                        { "base": "oval", "shape": { "first": [0.0126, 0.0126, 2.0, 0.0], "frame": { "rows": { "[2]": [-0.00888, 0.0] } } } },
+                        { "shape": { "operation": "difference" } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "oval", "shape": { "first": [0.011, 0.011, 2.0, 0.0], "frame": { "rows": { "[2]": [-0.03, 0.0] } } } },
+                        { "base": "oval", "shape": { "first": [0.0099, 0.0099, 2.0, 0.0], "frame": { "rows": { "[2]": [-0.03462, 0.0] } } } },
+                        { "shape": { "operation": "difference" } },
+                        { "shape": { "operation": "union" } },
+                        { "shape": { "operation": "banded", "first": [0.0008, 0.0, 0.0, 0.0] } }
+                    ],
+                    "place": { "origin": [0.325, 0.165, 0.0] },
+                    "depth": 3
+                }
+            },
+            "stages": [
+                {
+                    "stage": "material_paper",
+                    "base": "laid_sheet",
+                    "mold": {
+                        "base": "deckled",
+                        "watermark": {
+                            "field": "wire",
+                            "knots": [
+                                [-0.0002, 4.5e-5],
+                                [0.0002, 0.0]
+                            ],
+                            "blend": "linear"
+                        }
+                    }
+                }
+            ]
+        },
         "marbled_paper": {
             "width": 0.2,
             "stages": [
@@ -307,7 +366,7 @@
                         { "stage": "material_marbling", "base": "nonpareil" }
                     ]
                 },
-                { "stage": "material_paper_aging", "base": "rag" }
+                { "stage": "material_dye", "base": "rag_browned" }
             ]
         }
     }

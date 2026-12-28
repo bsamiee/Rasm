@@ -30,24 +30,24 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_shape_measur
     simulation_shape_measure_distance MEANING("The field gives the meters to a surface, below 0 inside it")
 } simulation_shape_measure;
 
-typedef struct simulation_shape {
+typedef struct SUBJECT(form) simulation_shape {
     uint32_t field ENTRY("fields", "Field that cuts a shape out of its box, as a picture, a stroke, a volume or a noise does. 0 fills the whole box");
     field_lane lane MEANING("Lane of that field, as the fourth of a picture with an alpha");
     simulation_shape_measure measure;
     float radius PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Rounding of the box. Half the extent on every axis gives a ball");
     packed_float3 center PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Middle of the box in the scene");
     packed_float3 extent PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Half the size of the box");
-    metal_packed_quaternion turn MEANING("Rotation of the box about its center. All zeros leave it upright");
+    metal_packed_quaternion turn PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Rotation of the box about its center. All zeros leave it upright");
 } simulation_shape;
 
-typedef struct simulation_domain {
+typedef struct SUBJECT(form) simulation_domain {
     packed_float3 origin PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "First corner of the box in the scene, in which shapes, forces and results are placed");
     packed_float3 size PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Extent of the box. Cells divide it evenly, and a grid one cell deep is flat");
     simulation_side lower MEANING("What holds matter in at the start of each axis")[3];
     simulation_side upper MEANING("What holds matter in at the end of each axis")[3];
 } simulation_domain;
 
-typedef struct simulation_body {
+typedef struct SUBJECT(form) simulation_body {
     simulation_shape shape;
     packed_float3 velocity PARAMETER(parameter_unit_meter_per_second, -__FLT_MAX__, __FLT_MAX__, "Travel of the body");
     packed_float3 spin PARAMETER(parameter_unit_radian_per_second, -__FLT_MAX__, __FLT_MAX__, "Turning rate about its center");
@@ -56,7 +56,7 @@ typedef struct simulation_body {
     float warming PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "How quickly matter beside it takes that temperature. 0 for a body that gives no heat") USUAL(0.0F, 50.0F);
 } simulation_body;
 
-typedef struct simulation_standing {
+typedef struct SUBJECT(form) simulation_standing {
     simulation_domain domain;
     uint32_t bodies PARAMETER(parameter_unit_one, 0, simulation_most_bodies, "Bodies bound beside the record");
     float time PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time fields are read at");
@@ -180,6 +180,19 @@ static inline auto dithered(const float4 value, const uint4 place, const uint tu
     return float4(half4(value + float(HALF_EPSILON) * magnitude * (draws - 0.5F)));
 }
 
+// --- [PICTURES]
+
+static inline auto is_open(const Grid_cells openness, const uint3 cell) -> bool { return metal::is_null_texture(openness) || openness.read(cell).w > 0.5F; }
+
+static inline auto pictured(const Grid_field picture, const Grid grid, const float3 place, const float4 otherwise) -> float4 {
+    const auto read = [&] {
+        const float3 margin = 0.5F / float3(metal::min(uint3(grid.cells), Grid::extent(picture)));
+        const float3 share = place / float3(grid.cells);
+        return picture.sample(grid_linear, metal::select(metal::clamp(share, margin, 1.0F - margin), share, grid.joined));
+    };
+    return metal::is_null_texture(picture) ? otherwise : read();
+}
+
 // --- [DERIVATIVES]
 
 static inline auto axis_unit(const uint axis) -> int3 { return int3(axis == 0U, axis == 1U, axis == 2U); }
@@ -207,7 +220,7 @@ static inline auto laplacian(const Grid grid, const Read read) {
 // --- [SHAPES]
 
 static inline auto occupied(const simulation_shape shape, const float3 point, const float width, const float4 followed = float4(1.0F)) -> float {
-    const float3 local = inverse_rotated(float4(shape.turn), point - float3(shape.center));
+    const float3 local = shading::inverse_rotated(float4(shape.turn), point - float3(shape.center));
     const float3 beyond = metal::abs(local) - (float3(shape.extent) - shape.radius);
     const float box = metal::length(metal::max(beyond, 0.0F)) + metal::min(metal::max3(beyond.x, beyond.y, beyond.z), 0.0F) - shape.radius;
     const float given = shape.field != 0U ? Field_sample(followed).lane(shape.lane).value : 1.0F;

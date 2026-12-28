@@ -33,7 +33,7 @@ internal struct Picture: Sendable {
 
     internal subscript(x: Int, y: Int) -> SIMD4<Float> { texels[x, y] }
 
-    internal subscript(clamping x: Int, y: Int) -> SIMD3<Float> { texels[min(max(x, 0), texels.width - 1), min(max(y, 0), texels.height - 1)].rgb }
+    internal func linearSRGB(_ x: Int, _ y: Int) -> SIMD3<Float> { simd_float3x3.sRGBFromDisplayP3 * texels[min(max(x, 0), texels.width - 1), min(max(y, 0), texels.height - 1)].rgb }
 
     // --- [MEASURES]
 
@@ -128,13 +128,13 @@ extension SIMD4<Float> { internal var rgb: SIMD3<Float> { SIMD3(x, y, z) } }
 
 extension SIMD3<Float> {
     internal var luminance: Float { simd_dot(self, SIMD3(0.2126, 0.7152, 0.0722)) }
-    internal var displayP3Luminance: Float { simd_dot(self, SIMD3(0.228_974_6, 0.691_738_5, 0.079_286_9)) }
 
     internal func mapped(_ transform: (Float) -> Float) -> Self { Self(transform(x), transform(y), transform(z)) }
 }
 
 extension simd_float3x3 {
     internal static let sRGBFromDisplayP3 = Self(rows: [SIMD3(1.224_940_18, -0.224_940_18, 0), SIMD3(-0.042_056_95, 1.042_056_95, 0), SIMD3(-0.019_637_55, -0.078_636_05, 1.098_273_6)])
+    internal static let displayP3FromSRGB = sRGBFromDisplayP3.inverse
 }
 
 internal func equals(
@@ -152,8 +152,7 @@ internal func maps(
 ) -> @Sendable (_ source: Picture, _ output: Picture) -> [Claim] { equals(within: tolerance, over: share) { source, x, y in formula(source[x, y].rgb) } }
 
 internal func grades(within tolerance: Float = 0.004, _ formula: @escaping @Sendable (SIMD3<Float>) -> SIMD3<Float>) -> @Sendable (_ source: Picture, _ output: Picture) -> [Claim] {
-    let displayP3FromSRGB = simd_float3x3.sRGBFromDisplayP3.inverse
-    return maps(within: tolerance) { color in displayP3FromSRGB * formula(simd_float3x3.sRGBFromDisplayP3 * color) }
+    maps(within: tolerance) { color in simd_float3x3.displayP3FromSRGB * formula(simd_float3x3.sRGBFromDisplayP3 * color) }
 }
 
 internal func changes(

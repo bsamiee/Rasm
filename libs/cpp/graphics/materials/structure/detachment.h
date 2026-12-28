@@ -9,9 +9,9 @@
 #ifdef __METAL_VERSION__
 #include "constituents.h"
 #include "graphics/shading/fields/boolean_model.h"
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/gaussian_field.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
@@ -35,6 +35,7 @@ struct Layer_loss {
     float since MEANING("Years since the face was bared, infinite where it never was") = INFINITY;
     Dual<2> loosened MEANING("Share of the area standing off, broken or not") = 0.0F;
     Dual<2> standing MEANING("Years since it lifted here, 0 where it still holds") = 0.0F;
+    float pace MEANING("Meters its broken edge moves in a year here, 0 for one that stays") = 0.0F;
 
     auto beside(const float reach) const -> Dual<2> { return reach > 0.0F && metal::isfinite(inside.value) ? exp(max(inside, 0.0F) * (-1.0F / reach)) : Dual<2>(); }
 
@@ -46,14 +47,34 @@ struct Layer_loss {
             max(lift, other.lift),
             twice ? metal::max(since, other.since) : metal::min(since, other.since),
             max(loosened, other.loosened),
-            max(standing, other.standing)
+            max(standing, other.standing),
+            other.inside.value < inside.value ? other.pace : pace
         };
+    }
+
+    auto before(const float years) const -> Layer_loss {
+        constexpr float mean_age = 0.25F;
+        const Dual<2> edge = inside + pace * years;
+        const float grown = metal::saturate(1.0F - safe_div(mean_age * years, standing.value, 1.0F));
+        const auto shrunk = [&](const Dual<2> area) { return 1.0F - powr(max(1.0F - area, FLT_MIN), grown * grown * grown); };
+        const auto receded = [&]() -> Layer_loss {
+            return {
+                min(shape_coverage(edge), shrunk(share)),
+                edge,
+                lift,
+                since >= years ? since - years : INFINITY,
+                min(positive_share(standing - years), shrunk(loosened)),
+                max(standing - years, 0.0F),
+                pace
+            };
+        };
+        return pace * years > 0.0F ? receded() : since < years ? Layer_loss{} : *this;
     }
 };
 
 #endif
 
-typedef struct material_blisters {
+typedef struct SUBJECT(relief) material_blisters {
     float spacing PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between places where a layer can stand off its ground");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those places that lifted");
     float radius PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Radius of the largest place") USUAL(0.001F, 0.3F);
@@ -66,7 +87,7 @@ typedef struct material_blisters {
 #endif
 } material_blisters;
 
-typedef struct material_detachment {
+typedef struct SUBJECT(age) material_detachment {
     material_fronts fronts MEANING("Where bare places start and how far they spread in a year. Its preference names the borders, crests, hollows, damp and running water that hurry them");
     material_patches torn MEANING("Places torn away at once when its age began, by a form, a blow or frost, their border the width over which such a break thins out");
     float age PARAMETER(parameter_unit_year, 0.0F, 1000000.0F, "Time the layer has been letting go, 0 for one that holds") USUAL(0.0F, 60.0F);
@@ -78,13 +99,14 @@ typedef struct material_detachment {
     float holding_spread PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Octaves from the median of that time to the shortest and longest, drawn for each place") USUAL(0.0F, 2.0F);
     float breakage PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Layer wears away along its fronts at 0 and leaves in whole plates between its cracks at 1");
     float scatter PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance ahead of a front at which weak plates leave and strong ones stay behind it") USUAL(0.0F, 0.03F);
-    float crazing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance around a bare place over which the layer cracked, 0 for cracks all over") USUAL(0.0F, 0.3F);
+    float crazing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance around a bare place over which the layer came loose, so it cracks and stands off there, 0 for cracks all over")
+        USUAL(0.0F, 0.3F);
+    float lift PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Height it stands off its ground at a broken edge, falling to 1/e over that distance") USUAL(0.0F, 0.03F);
     float edge PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Width over which its broken edge slopes or rolls back, over the thickness of the layer, 0 for a square break") USUAL(0.0F, 2.0F);
     float crumbling PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Size of the crumbs that edge breaks in, 0 for a clean one") USUAL(0.0F, 0.004F);
     float sheet PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Thickness of one sheet where the layer leaves sheet by sheet, 0 where it leaves whole") USUAL(0.0F, 0.002F);
     float tread PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance each sheet draws back from the one beneath it") USUAL(0.0005F, 0.02F);
-    uint32_t seed MEANING("Draw of the plates and crumbs");
-    uint32_t reserved;
+    uint32_t seed SEED("Draw of the plates and crumbs");
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return age > 0.0F || torn.share > 0.0F; }
 
@@ -104,7 +126,7 @@ typedef struct material_detachment {
 
 static_assert(sizeof(material_blisters) == 28U && sizeof(material_detachment) == sizeof(material_fronts) + sizeof(material_patches) + 64U && alignof(material_detachment) == 8U);
 
-typedef struct ROLE(wear, 0.5F) material_rind {
+typedef struct ROLE(wear, 0.5F) SUBJECT(age) material_rind {
     packed_float3 tint TINT("Color of the outer skin that still stands, over that of the matter beneath");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Depth to which matter lets go, through every coat within it, baring what lies there") USUAL(0.0001F, 0.02F);
     material_detachment loss MEANING("How it goes, its plates those the cracks before it left");
@@ -188,14 +210,15 @@ inline auto material_detachment::lost(const Surface_state ground, const Layer_ho
     const Front front = failing ? receded() : Front{};
     const float closed = holding * metal::exp2(holding_spread * (2.0F * front.draws.z - 1.0F));
     const bool blistered = front.since > 0.0F && front.since <= closed;
-    const Dual<2> pace = front.age.value > FLT_MIN ? front.depth / front.age : Dual<2>(fronts.sites.speed);
+    const Dual<2> pace = front.depth.value * front.age.value > FLT_MIN ? front.depth / front.age : Dual<2>(fronts.sites.speed);
     const Dual<2> broken = closed > 0.0F ? front.covered * positive_share(front.age - closed) : front.covered;
     const Layer_loss worn{
         .share = broken,
         .inside = failing && !blistered ? closed * pace - front.depth : Dual<2>(INFINITY),
         .since = broken.value > 0.0F ? metal::max(front.age.value - closed, 0.0F) : INFINITY,
         .loosened = front.covered,
-        .standing = max(front.age, 0.0F)
+        .standing = max(front.age, 0.0F),
+        .pace = pace.value
     };
     const auto parted = [&] {
         const Dual<2> level = torn.level(ground.stock);
@@ -207,7 +230,8 @@ inline auto material_detachment::lost(const Surface_state ground, const Layer_ho
                 .loosened = share,
                 .standing = share.value > 0.0F ? age : 0.0F});
     };
-    return torn.share * torn.size > 0.0F ? parted() : worn;
+    const Layer_loss gone = torn.share * torn.size > 0.0F ? parted() : worn;
+    return lift > 0.0F ? with<&Layer_loss::lift>(gone, gone.beside(crazing) * (1.0F - gone.share) * lift) : gone;
 }
 
 inline auto material_detachment::profile(const Layer_loss gone, const Dual<2> thickness, const Dual<2> rim) const -> Dual<2> {

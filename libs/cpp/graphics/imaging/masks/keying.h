@@ -1,6 +1,5 @@
 #pragma once
 
-#include "graphics/imaging/color/luminance.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -20,7 +19,7 @@ typedef struct Peak_key {
     float within MEANING("Stops below the brightest light a peak can still be");
 } Peak_key;
 
-typedef struct Chroma_key {
+typedef struct SUBJECT(color) Chroma_key {
     packed_float3 screen MEANING("Light of the screen behind the subject");
     float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the screen that goes");
     float width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Turns of hue around the screen's that go in full");
@@ -35,7 +34,7 @@ typedef struct Chroma_key {
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_screen_key_limit : uint32_t { imaging_screen_key_limit_backings = 4U } imaging_screen_key_limit;
 
-typedef struct imaging_screen_key {
+typedef struct SUBJECT(color) imaging_screen_key {
     metal_table_texture plate MEANING("The backing alone, lit as it is in the shot, at any size. None keys by the colors below");
     metal_table_texture ground MEANING("Light the new ground throws on the subject, as a blurred picture of it gives, at any size. None takes the light below");
     metal_table_texture core MEANING("Where everything is subject whatever its color, in red");

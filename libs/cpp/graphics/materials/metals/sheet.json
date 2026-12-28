@@ -97,6 +97,24 @@
             },
             "gauge": 0.00046
         },
+        "broad_corrugated": {
+            "source": "Lysaght Custom Orb: 762 mm cover over 10 corrugations 16 mm deep, 0.42 mm steel before its zinc, side laps of 1.5 corrugations, end laps of at least 150 mm, screws through the crests. Bends and the 1.2 m between supports are estimates",
+            "base": "corrugated",
+            "section": {
+                "corners": [
+                    { "height": -0.0032, "radius": 0.02 },
+                    { "place": 0.0381, "height": 0.0192, "radius": 0.02 }
+                ]
+            },
+            "sheet_length": 6.0,
+            "sheet_width": 0.762,
+            "end_lap": 0.15,
+            "side_lap": 0.1143,
+            "pitch": 0.0762,
+            "gauge": 0.00047,
+            "fasteners": { "base": "crest_screws", "spacing": 1.2 },
+            "seed": 13
+        },
         "trapezoidal": {
             "section": {
                 "corners": [
@@ -274,6 +292,34 @@
         "engraved_lozenges": { "rows": { "spacing": [0.006, 0.0052], "stagger": 0.5 }, "section": { "base": "lug", "corners": [{ "place": -0.55, "height": -0.55 }, {}] }, "gauge": 0.0003, "extent": [0.0056, 0.0011], "taper": 1.0, "turn": 0.785398, "alternate": [1.570796, 1.570796] },
         "teardrop": { "rows": { "spacing": [0.0385, 0.0385] }, "section": "lug", "gauge": 0.0024, "extent": [0.031, 0.0085], "taper": 0.95, "turn": 0.785398, "alternate": [1.570796, 1.570796], "worn": 0.0003, "traffic": 0.5 }
     },
+    "material_interlacing": {
+        "hexagonal_netting": {
+            "ways": [
+                {
+                    "name": "wires",
+                    "section": "wire",
+                    "path": {
+                        "corners": [
+                            { "place": 0.16667, "height": 0.1443, "radius": 0.02 },
+                            { "place": 0.33333, "height": -0.1443, "radius": 0.02 },
+                            { "place": 0.66667, "height": -0.1443, "radius": 0.02 },
+                            { "place": 0.83333, "height": 0.1443, "radius": 0.02 }
+                        ]
+                    },
+                    "width": 0.0008,
+                    "thickness": 0.0008,
+                    "pitch": 0.0125,
+                    "direction": 1.5708,
+                    "wavelength": 0.0433,
+                    "advance": 0.5,
+                    "sway": 1.0,
+                    "twist": 0.0072,
+                    "tolerance": 0.0002
+                }
+            ],
+            "seed": 8
+        }
+    },
     "material_mesh": {
         "crimped": {
             "source": "Wire cloth of 1/2 in. openings in 0.120 in. wire, ASTM E2016",
@@ -377,36 +423,7 @@
                 "seed": 7
             }
         },
-        "hexagonal": {
-            "source": "25 mm netting in 0.8 mm wire, EN 10223-2. Neighbors twist together along the upright sides",
-            "strands": {
-                "ways": [
-                    {
-                        "name": "wires",
-                        "section": "wire",
-                        "path": {
-                            "corners": [
-                                { "place": 0.16667, "height": 0.1443, "radius": 0.02 },
-                                { "place": 0.33333, "height": -0.1443, "radius": 0.02 },
-                                { "place": 0.66667, "height": -0.1443, "radius": 0.02 },
-                                { "place": 0.83333, "height": 0.1443, "radius": 0.02 }
-                            ]
-                        },
-                        "width": 0.0008,
-                        "thickness": 0.0008,
-                        "pitch": 0.0125,
-                        "direction": 1.5708,
-                        "wavelength": 0.0433,
-                        "advance": 0.5,
-                        "sway": 1.0,
-                        "twist": 0.0072,
-                        "tolerance": 0.0002
-                    }
-                ],
-                "seed": 8
-            },
-            "coil": 4.0
-        },
+        "hexagonal": { "source": "25 mm netting in 0.8 mm wire, EN 10223-2. Neighbors twist together along the upright sides", "strands": "hexagonal_netting", "coil": 4.0 },
         "chain_link": {
             "source": "2 in. mesh in 9 gauge wire (0.148 in.), ASTM A392. Every wire is a flattened coil hooked through the next",
             "strands": {

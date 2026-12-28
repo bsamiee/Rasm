@@ -1,7 +1,5 @@
 #pragma once
 
-#include <algorithm>
-#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <expected>
@@ -37,6 +35,14 @@ struct Seen_scene {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+inline auto softened(scheduling::Plan& plan, scheduling::Resource picture) -> scheduling::Resource {
+    return imaging::leveled(plan,
+        picture,
+        plan.picture(scheduling_format_rgba16_float),
+        std::numeric_limits<std::uint32_t>::max(),
+        {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .restraint = 0.0F});
+}
+
 inline auto seen_scene(scheduling::Plan& plan, const shading_camera_view& stated, const shading_camera_view& whole, const scheduling_request& request, const Scene_roles& roles, bool mirrors)
     -> Seen_scene {
     const auto view = shading_camera_part(stated, {}, request.width, request.height);
@@ -44,11 +50,6 @@ inline auto seen_scene(scheduling::Plan& plan, const shading_camera_view& stated
     const bool wide = plan.holds(roles.whole) && (!roles.whole_depth || plan.holds(*roles.whole_depth) || !plan.holds(roles.depth));
     const auto picture = plan.supplied(roles.scene);
     const auto depth = plan.supplied(roles.depth);
-    const auto levels = static_cast<std::uint32_t>(std::bit_width(std::max(request.width, request.height)));
-    const auto softened = [&] {
-        const auto light = plan.picture(scheduling_format_rgba16_float);
-        return imaging::leveled(plan, picture, light, levels, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .restraint = 0.0F});
-    };
     return {
         .view = view,
         .whole = entire,
@@ -57,7 +58,7 @@ inline auto seen_scene(scheduling::Plan& plan, const shading_camera_view& stated
         .depth = depth,
         .light = !mirrors                  ? scheduling::Resource::none
                  : wide                    ? plan.supplied(roles.whole)
-                 : plan.holds(roles.scene) ? softened()
+                 : plan.holds(roles.scene) ? softened(plan, picture)
                                            : scheduling::Resource::none,
         .beyond = !wide               ? depth
                   : roles.whole_depth ? plan.supplied(*roles.whole_depth)
@@ -72,10 +73,9 @@ inline auto placed_in(const shading_camera_lens& whole, const shading_camera_len
 }
 
 inline auto accepted(const shading_camera_view& view) -> std::expected<void, scheduling_refusal> {
-    constexpr auto widest = std::numeric_limits<std::uint32_t>::max();
-    return scheduling::within("view.camera.lens.width", view.camera.lens.width, 1U, widest).and_then([&] {
-        return scheduling::within("view.camera.lens.height", view.camera.lens.height, 1U, widest);
-    });
+    using scheduling::greatest_finite;
+    using scheduling::within;
+    return scheduling::every(within("view.camera.lens.width", view.camera.lens.width, 1U, greatest_finite), within("view.camera.lens.height", view.camera.lens.height, 1U, greatest_finite));
 }
 
 inline auto wrapped(double time, double cycle) -> float { return static_cast<float>(time - (cycle * std::floor(time / cycle))); }

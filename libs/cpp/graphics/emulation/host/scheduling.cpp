@@ -115,7 +115,7 @@ auto bound(const Pass& pass, std::vector<Argument>& arguments) -> std::expected<
     bindings.origin = counts_of(pass.origin);
     std::ranges::for_each(pass.memory, [&](const Group_memory& memory) { bindings.memory[memory.slot] = memory.bytes; });
     std::ranges::for_each(pass.kernel.constants, [&](const Constant& constant) { bindings.state(constant.index, constant.value); });
-    std::ranges::for_each(std::views::zip(bindings.textures, pass.textures), [](const auto& bound) static {
+    std::ranges::for_each(std::views::zip(bindings.textures, pass.textures), [](const auto& bound) static -> void {
         const auto& [slot, texture] = bound;
         slot = texture != nil ? &texture.object()->image() : nullptr;
     });
@@ -181,17 +181,16 @@ struct Queue::State {
     scheduling_memory memory;
     std::chrono::steady_clock::time_point (*now)() noexcept {std::chrono::steady_clock::now};
     id<MTLDevice> device{shared_device()};
-    id<MTL4Compiler> _Nullable compiler{};
     id<MTLLibrary> library{std::make_shared<MTLLibrary>()};
     id<MTLComputePipelineState> pipeline{std::make_shared<MTLComputePipelineState>()};
     mutable std::mutex lock{};
     std::map<Kernel, Timings> timings{};
     scheduling_usage usage{};
 
-    auto known(const Kernel& kernel) const -> std::optional<const Timings&> {
+    auto known(const Kernel& kernel) -> std::optional<Timings&> {
         const std::unique_lock held{lock};
         const auto found = timings.find(kernel);
-        return found != timings.end() ? std::optional<const Timings&>{found->second} : std::nullopt;
+        return found != timings.end() ? std::optional<Timings&>{found->second} : std::nullopt;
     }
 
     auto find(const Kernel& kernel) -> std::expected<std::reference_wrapper<Timings>, Failure> {
@@ -214,8 +213,6 @@ struct Queue::State {
 auto Queue::open(id<MTL4CommandQueue>, const Opening& opening) -> std::expected<std::shared_ptr<Queue>, Failure> { return std::make_shared<Queue>(std::make_shared<State>(opening.memory)); }
 
 auto Queue::device() const -> id<MTLDevice> { return state_->device; }
-
-auto Queue::compiler() const -> id<MTL4Compiler> { return state_->compiler; }
 
 auto Queue::memory() const -> Memory { return {device(), state_->memory}; }
 
@@ -244,7 +241,7 @@ auto Queue::pipeline(const Kernel& kernel) const -> std::expected<id<MTLComputeP
 
 auto Queue::demand(std::span<const Step> steps) const -> std::expected<Demand, Failure> {
     const auto add = [&](Demand held, const Pass& pass) {
-        const auto cost = state_->known(pass.kernel).transform([&](const Timings& known) { return known.cost(pass.workload); }).value_or(scheduling_cost{});
+        const auto cost = state_->known(pass.kernel).transform([&](Timings& known) { return known.timing(pass.workload)->read(); }).value_or(scheduling_cost{});
         const auto seconds = known(cost) ? scheduling_cost_estimate(cost, work_of(pass)) : 0.0;
         held.seconds += seconds;
         held.indivisible = std::max(held.indivisible, seconds);
@@ -258,24 +255,34 @@ auto Queue::prepare(std::span<const Step> steps, const Submission& submission) c
     return each(passes_of(steps), [&](const Pass& pass) { return prepare(std::span{&pass.kernel, 1UZ}, borrowed(submission.cancelled)); }).and_then([&] { return demand(steps); });
 }
 
-auto Queue::encode(std::span<const Step> steps, id<NSObject>, scheduling_pace) const -> std::expected<id<NSObject> _Nullable, Failure> {
-    return prepare(steps).and_then([](const Demand&) static->std::expected<id<NSObject> _Nullable, Failure> { return failure(Cause::unsupported, "work written into a command buffer needs a GPU"); });
+auto Queue::encode(std::span<const Step>, scheduling_commands&, std::shared_ptr<const void>) const -> Lent {
+    return {.outcome = failure(Cause::unsupported, "work written into a command buffer needs a GPU")};
 }
 
 // --- [SCHEDULE]
 
-class Schedule::Recorder {
+Schedule::~Schedule() = default;
+
+namespace {
+
+class Recorder final : public Schedule {
 public:
     Recorder(Queue::State& state, const Submission& submission)
         : state_{state}, submission_{submission} {}
 
-    auto run(const auto& steps, Portion portion) -> std::expected<void, Failure> {
+    auto run(std::span<const Pass> passes, Portion portion) -> std::expected<void, Failure> override { return perform(passes, portion); }
+
+    auto run(std::span<const Step> steps, Portion portion) -> std::expected<void, Failure> override { return perform(steps, portion); }
+
+    auto wait() -> std::expected<void, Failure> override { return {}; }
+
+private:
+    auto perform(const auto& steps, Portion portion) -> std::expected<void, Failure> {
         return each(steps, [&](const auto& step) { return proceeds(borrowed(submission_.cancelled)).and_then([&] { return perform(step); }); }).transform([&] {
             std::ranges::for_each(borrowed(submission_.share), [&](double& into) { std::atomic_ref{into}.store(portion.last, std::memory_order_relaxed); });
         });
     }
 
-private:
     auto perform(const Pass& pass) -> std::expected<void, Failure> {
         const auto work = work_of(pass);
         auto arguments = pass.arguments;
@@ -314,16 +321,11 @@ private:
     const Submission& submission_;
 };
 
-auto Schedule::run(std::span<const Pass> passes, Portion portion) -> std::expected<void, Failure> { return recorder_.run(passes, portion); }
-
-auto Schedule::run(std::span<const Step> steps, Portion portion) -> std::expected<void, Failure> { return recorder_.run(steps, portion); }
-
-auto Schedule::wait() -> std::expected<void, Failure> { return {}; }
+}
 
 auto Queue::perform(const std::function<std::expected<void, Failure>(Schedule&)>& record, const Submission& submission) const -> std::expected<void, Failure> {
-    Schedule::Recorder recorder{*state_, submission};
-    Schedule schedule{recorder};
-    return contain([&] { return std::invoke(record, schedule); });
+    Recorder recorder{*state_, submission};
+    return contain([&] { return std::invoke(record, recorder); });
 }
 
 // --- [RESOURCES]

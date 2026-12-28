@@ -93,7 +93,16 @@
             "seed": 2
         },
         "masonry_roller": { "source": "A roller with a long nap, loaded with thick masonry paint. An estimate", "base": "roller", "bead": 5e-5, "relief": 0.0003, "compliance": 0.015 },
-        "spray": { "stipple": [0.0025, 0.0025], "relief": 4e-5, "hurst": 0.8, "peaking": 0.4, "seed": 3 },
+        "spray": {
+            "source": "Scans of aerosol paint: cover falls to 83% at 3 mm past the solid film, 46% at 7.5, 14% at 15 and 2% at 42, in drops mostly under 0.15 mm and a few of 0.5 to 1. Relief is an estimate",
+            "stipple": [0.0025, 0.0025],
+            "relief": 4e-5,
+            "hurst": 0.8,
+            "peaking": 0.4,
+            "feather": 0.014,
+            "drops": 0.001,
+            "seed": 3
+        },
         "trowel": {
             "source": "Takenaka technical report 80 (2024), 2.3.2: five master plasterers press the trowel into the wall before it moves and come back over the pass on its other edge. It prints no speed, load or angle, so every number is an estimate",
             "marks": "trowel_edge",

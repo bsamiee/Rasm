@@ -14,23 +14,6 @@
         "wet": { "base": "settled", "density": 380.0, "repose": [0.7, 1.15], "drifting": 0.1, "color": [0.72, 0.74, 0.77], "sparkle": 0.0 },
         "windblown": { "base": "fresh", "density": 260.0, "drifting": 2.0, "drift": 1.6, "raggedness": 0.45, "relief": 0.3 }
     },
-    "effect_ground_weather": {
-        "shower": {
-            "wind": { "velocity": [3.0, 0.0, 1.0], "roughness": 0.03, "gustiness": 0.15, "gust_length": 25.0, "gust_life": 12.0, "seed": 1 },
-            "fall": { "rate": 8.0, "frozen": 0.0, "temperature": 270.0, "mist": 0.0, "seed": 1 },
-            "duration": 1200.0,
-            "since": 0.0,
-            "drying": 0.3,
-            "turbidity": 8.0,
-            "soil": "asphalt",
-            "snow": "fresh"
-        },
-        "first_drops": { "base": "shower", "fall": { "rate": 3.0 }, "duration": 60.0 },
-        "downpour": { "base": "shower", "fall": { "rate": 45.0 }, "duration": 1800.0, "turbidity": 20.0 },
-        "after_rain": { "base": "shower", "since": 1500.0 },
-        "drying_pavement": { "base": "shower", "since": 7200.0, "drying": 0.6, "soil": "paving" },
-        "dusting": { "base": "shower", "fall": { "rate": 0.5, "frozen": 1.0, "temperature": 262.0 }, "duration": 1000.0 },
-        "snowfall": { "base": "dusting", "fall": { "rate": 1.5 }, "duration": 14400.0 },
-        "blizzard": { "base": "snowfall", "wind": { "velocity": [16.0, 0.0, 5.0] }, "fall": { "rate": 3.0 }, "snow": "windblown" }
-    }
+    "effect_ground_light": {},
+    "effect_ground": { "street": { "soil": "asphalt", "snow": "fresh", "turbidity": 8.0 }, "pavement": { "base": "street", "soil": "paving" }, "field": { "base": "street", "soil": "loam", "snow": "windblown", "turbidity": 40.0 }, "yard": { "base": "street", "soil": "gravel", "turbidity": 20.0 } }
 }

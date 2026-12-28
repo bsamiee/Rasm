@@ -32,7 +32,7 @@ typedef enum __attribute__((enum_extensibility(closed))) film_light_code : uint3
 
 // --- [PROCESSING]
 
-typedef struct Film_process {
+typedef struct SUBJECT(tone) Film_development {
     film_image_code image MEANING("Crystals that take the dye. The other choice than the stock's own is a cross process");
     float push PARAMETER(parameter_unit_one, -2.0F, 4.0F, "Longer development, shorter below 0, in stops") USUAL(-1.0F, 2.0F);
     float seconds PARAMETER(parameter_unit_second, 0.0F, 1.0e+5F, "Time in the developer, 0 for the published one");
@@ -42,14 +42,14 @@ typedef struct Film_process {
     float retained_silver PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Silver left beside the dye when the bleach is skipped");
     packed_float3 tint COLOR("Light a dyed base passes, 1 for a clear one");
     packed_float3 tone COLOR("Light a unit of image passes beyond its own color, 1 for an image that was not toned");
-} Film_process;
+} Film_development;
 
-typedef struct Film_lamp {
+typedef struct SUBJECT(light) Film_lamp {
     float temperature PARAMETER(parameter_unit_kelvin, 0.0F, 25000.0F, "Color temperature, 0 for the light the stock is balanced for") USUAL(2000.0F, 10000.0F);
     Film_spectrum spectrum MEANING("Measured relative power, used in place of the temperature where it holds values");
 } Film_lamp;
 
-typedef struct Film_stage {
+typedef struct SUBJECT(tone) Film_stage {
     Film_stock stock MEANING("Stock exposed here, one without layers to leave the stage out");
     float crystal_size PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Size of the crystals against their stock's, as a narrower gauge shows them larger") USUAL(0.5F, 3.0F);
     float halation_size PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Size of the halo against its stock's") USUAL(0.5F, 3.0F);
@@ -58,10 +58,10 @@ typedef struct Film_stage {
     float seconds PARAMETER(parameter_unit_second, 0.0F, 1.0e+5F, "Duration of the exposure. Film loses effect past one second");
     float flash PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Even light given beside the picture as a share of the exposure for middle gray") USUAL(0.0F, 0.1F);
     float backing PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Antihalation backing against the published stock, 0 once it is removed");
-    Film_process process;
+    Film_development development;
 } Film_stage;
 
-typedef struct Film_printing {
+typedef struct SUBJECT(tone) Film_printing {
     packed_float3 points PARAMETER(parameter_unit_one, -25.0F, 25.0F, "Red, green and blue printer lights over the timed ones, 12 points to a stop");
     float timing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the exposure and color error of a gray card that the printer lights correct");
     float tracking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the drift from gray between shadows and highlights that the printer or scanner corrects");
@@ -69,7 +69,7 @@ typedef struct Film_printing {
     float enlargement PARAMETER(parameter_unit_one, 0.1F, 100.0F, "Size of the print over the film it is made from, by which the frame of the print is larger") USUAL(1.0F, 20.0F);
 } Film_printing;
 
-typedef struct Film_projection {
+typedef struct SUBJECT(light) Film_projection {
     Film_lamp lamp MEANING("Light the last stage is seen by");
     float adaptation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the lamp's color the eye takes for white");
     float stops PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Light over the one that shows a clear base as white");
@@ -95,14 +95,14 @@ typedef struct Film_spread {
     uint32_t vertical;
 } Film_spread;
 
-typedef struct Film_exposure {
+typedef struct SUBJECT(tone) Film_exposure {
     film_light_code light MEANING("What the picture holds: a color, the exposure of each layer, or a slice for each wavelength with the reflectance or the radiant exposure in J/(m2 um)");
     float shortest PARAMETER(parameter_unit_micrometer, 0.3F, 1.0F, "Wavelength of the first slice");
     float interval PARAMETER(parameter_unit_micrometer, 0.0F, 0.1F, "Step between slices");
     float flicker PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Exposure of this frame over the others, in stops") USUAL(-0.1F, 0.1F);
 } Film_exposure;
 
-typedef struct Film_finish {
+typedef struct SUBJECT(tone) Film_finish {
     float color PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the film's own color and tone, 0 keeps the color of the picture and takes the texture of the film alone");
 } Film_finish;
 
@@ -110,14 +110,14 @@ typedef struct Film_parameters {
     metal_table_texture table MEANING("Output of imaging_film_table");
 } Film_parameters;
 
-static_assert(sizeof(Film_process) == 52U && sizeof(Film_lamp) == 340U && sizeof(Film_stage) == 3596U && sizeof(Film_printing) == 28U && sizeof(Film_projection) == 368U);
+static_assert(sizeof(Film_development) == 52U && sizeof(Film_lamp) == 340U && sizeof(Film_stage) == 3596U && sizeof(Film_printing) == 28U && sizeof(Film_projection) == 368U);
 static_assert(sizeof(Film_tables) == 7660U && alignof(Film_tables) == 4U);
 static_assert(sizeof(Film_spread) == 52U && sizeof(Film_exposure) == 16U && sizeof(Film_finish) == 4U && sizeof(Film_parameters) == 8U);
 
 // --- [DEFAULTS]
 
-PRESET Film_process film_process_published = {.image = film_image_code_published, .agitation = 1.0F, .inhibition = 1.0F, .tint = {1.0F, 1.0F, 1.0F}, .tone = {1.0F, 1.0F, 1.0F}};
-PRESET Film_stage film_stage_metered = {.crystal_size = 1.0F, .halation_size = 1.0F, .backing = 1.0F, .process = film_process_published};
+PRESET Film_development film_development_published = {.image = film_image_code_published, .agitation = 1.0F, .inhibition = 1.0F, .tint = {1.0F, 1.0F, 1.0F}, .tone = {1.0F, 1.0F, 1.0F}};
+PRESET Film_stage film_stage_metered = {.crystal_size = 1.0F, .halation_size = 1.0F, .backing = 1.0F, .development = film_development_published};
 PRESET Film_printing film_printing_timed = {.timing = 1.0F, .tracking = 0.8F, .grade = 1.0F, .enlargement = 1.0F};
 PRESET Film_projection film_projection_xenon = {.lamp = {.temperature = 5400.0F}, .adaptation = 1.0F, .flare = 0.002F, .lens = 3.7F};
 
@@ -125,12 +125,13 @@ PRESET Film_projection film_projection_xenon = {.lamp = {.temperature = 5400.0F}
 
 // --- [PUBLISHED_LAWS]
 
-MEANING("Development given against the published one, from its time, temperature, agitation and push") static inline float film_dose(const Film_development published, const Film_process process) {
-    const float seconds = process.seconds > 0.0F ? process.seconds / published.seconds : 1.0F;
-    const float temperature = process.temperature > 0.0F ? process.temperature : published.temperature;
+MEANING("Development given against the published one, from its time, temperature, agitation and push") static inline float film_dose(
+    const Film_developer published, const Film_development development) {
+    const float seconds = development.seconds > 0.0F ? development.seconds / published.seconds : 1.0F;
+    const float temperature = development.temperature > 0.0F ? development.temperature : published.temperature;
     const float thermal = __builtin_expf(published.activation * (1.0F / published.temperature - 1.0F / temperature));
-    const float stirred = published.still + (1.0F - published.still) * process.agitation;
-    const float dose = seconds * thermal * stirred * __builtin_exp2f(process.push * published.push_step);
+    const float stirred = published.still + (1.0F - published.still) * development.agitation;
+    const float dose = seconds * thermal * stirred * __builtin_exp2f(development.push * published.push_step);
     return dose > 0x1p-8F ? dose : 0x1p-8F;
 }
 
@@ -138,20 +139,29 @@ MEANING("Contrast of a layer against the published one after a dose of developme
     return completion > 1.0e-3F ? (1.0F - __builtin_expf(-completion * dose)) / (1.0F - __builtin_expf(-completion)) : dose;
 }
 
-MEANING("Deviation in um over which by-products of development spread, wider in a bath nothing stirs")
-
-static inline float film_inhibitor_reach(const float published, const Film_process process) { return published * (1.0F + 3.0F * (1.0F - process.agitation)); }
+MEANING("Deviation in um over which by-products of development spread, wider in a bath nothing stirs") static inline float film_inhibitor_reach(
+    const float published, const Film_development development) {
+    return published * (1.0F + 3.0F * (1.0F - development.agitation));
+}
 
 MEANING("Deviation in um of the cloud one crystal leaves") static inline float film_cloud_radius(const float mass, const float cloud_density) {
     return __builtin_sqrtf(mass / (6.2831853F * cloud_density));
 }
 
-MEANING("Radius in um at which the base returns light that spreads evenly over a hemisphere, for the share of that light inside it")
-
-static inline float film_halation_radius(const float thickness, const float share) { return 2.0F * thickness * __builtin_sqrtf(share / (1.0F - share)); }
+MEANING("Radius in um at which the base returns light that spreads evenly over a hemisphere, for the share of that light inside it") static inline float film_halation_radius(
+    const float thickness, const float share) {
+    return 2.0F * thickness * __builtin_sqrtf(share / (1.0F - share));
+}
 
 MEANING("Distance at which a spread of that deviation ends, wider with the halo of a lens") static inline float film_spread_end(const float deviation, const float halo_width) {
     return 3.0F * halo_width * deviation;
+}
+
+MEANING("Most image a layer forms in the published development") static inline float film_ceiling(const Film_characteristic curve) { return curve.contrast * (curve.shoulder - curve.toe); }
+
+MEANING("Most image each layer of a stock forms in its published development") static inline packed_float4 film_ceilings(const Film_stock stock) {
+    const packed_float4 most = {film_ceiling(stock.layers[0].curve), film_ceiling(stock.layers[1].curve), film_ceiling(stock.layers[2].curve), film_ceiling(stock.layers[3].curve)};
+    return most;
 }
 
 #ifdef __METAL_VERSION__
@@ -226,7 +236,7 @@ static inline auto bisect_exposure(const float4 low, const float4 high, const Be
 
 struct Film_curve {
     const constant Film_stock* stock;
-    Film_process process;
+    Film_development development;
     float grade = 1.0F;
     float4 pivot = 0.0F;
 
@@ -260,17 +270,17 @@ struct Film_curve {
 
     // --- [DEVELOPMENT]
 
-    auto image() const -> film_image_code { return process.image == film_image_code_published ? stock->image : process.image; }
+    auto image() const -> film_image_code { return development.image == film_image_code_published ? stock->image : development.image; }
 
     auto unexposed() const -> bool { return image() == film_image_code_unexposed; }
 
-    auto dose() const -> float { return film_dose(stock->development, process); }
+    auto dose() const -> float { return film_dose(stock->developer, development); }
 
     auto vigor() const -> float4 {
         return lanes_of<film_layer_limit, float>([&, given = dose()](const int layer) { return film_vigor(stock->layers[layer].completion, given); });
     }
 
-    auto speed() const -> float { return stock->development.speed_gain * metal::log2(dose()); }
+    auto speed() const -> float { return stock->developer.speed_gain * metal::log2(dose()); }
 
     auto contrast() const -> float4 { return vigor() * knee<&Film_characteristic::contrast>(); }
 
@@ -280,7 +290,11 @@ struct Film_curve {
         return unexposed() ? toe + (published - toe) / vigor() : published;
     }
 
-    auto ceiling() const -> float4 { return contrast() * (shoulder() - knee<&Film_characteristic::toe>()); }
+    auto gain() const -> float4 { return unexposed() ? float4(1.0F) : vigor(); }
+
+    auto ceiling() const -> float4 {
+        return gain() * lanes_of<film_layer_limit, float>([&](const int layer) { return film_ceiling(stock->layers[layer].curve); });
+    }
 
     auto developed(const float4 exposure) const -> float4 {
         const float4 seen = pivot + grade * (exposure - pivot) + speed();
@@ -315,13 +329,13 @@ struct Film_curve {
     // --- [INHIBITION]
 
     auto inhibition() const -> metal::float4x4 {
-        const auto lost = [&](const int layer) { return process.inhibition * float4(stock->layers[layer].inhibition); };
+        const auto lost = [&](const int layer) { return development.inhibition * float4(stock->layers[layer].inhibition); };
         return {lost(0), lost(1), lost(2), lost(3)};
     }
 
-    auto released() const -> metal::float4x4 { return inhibition() + metal::float4x4((1.0F - process.agitation) * stock->development.exhaustion); }
+    auto released() const -> metal::float4x4 { return inhibition() + metal::float4x4((1.0F - development.agitation) * stock->developer.exhaustion); }
 
-    auto inhibitor_reach() const -> float { return film_inhibitor_reach(stock->inhibitor_reach, process); }
+    auto inhibitor_reach() const -> float { return film_inhibitor_reach(stock->inhibitor_reach, development); }
 
     auto compensated(const float4 target) const -> float4 {
         const metal::float4x4 lost = inhibition();
@@ -340,9 +354,9 @@ struct Film_curve {
     }
 
     auto response(const float wavelength, const float4 light) const -> Film_response {
-        const float toned = colored_density(process.tone, wavelength);
+        const float toned = colored_density(development.tone, wavelength);
         const float3 absorbed = lanes_of<film_dye_count, float>([&](const int dye) { return spectral_value(stock->dyes[dye], wavelength); });
-        return {light, float4(absorbed + toned, spectral_value(stock->support.density, wavelength) + colored_density(process.tint, wavelength))};
+        return {light, float4(absorbed + toned, spectral_value(stock->support.density, wavelength) + colored_density(development.tint, wavelength))};
     }
 
     auto passed(const float4 density) const -> float4 {
@@ -358,7 +372,7 @@ struct Film_curve {
     auto silver(const float3 dye) const -> float {
         const float3 taken = float3(forming() * float4(1.0F) > 0.0F);
         const float3 left = unexposed() ? dyes(ceiling()) : dye;
-        return process.retained_silver * safe_div(metal::dot(left, taken), metal::dot(taken, float3(1.0F)));
+        return development.retained_silver * safe_div(metal::dot(left, taken), metal::dot(taken, float3(1.0F)));
     }
 };
 
@@ -373,21 +387,21 @@ struct Film_crystals {
     float cloud_density;
     bool unexposed;
 
-    [[gnu::always_inline]] static auto of(const Film_curve film) -> Film_crystals {
-        const constant Film_layer_crystals* const layers = film.stock->grain.layers;
-        const float4 gain = film.unexposed() ? float4(1.0F) : film.vigor();
-        const auto mass = [&](const int speed) { return gain * lanes_of<film_layer_limit, float>([&](const int layer) { return layers[layer].speeds[speed].mass; }); };
-        const auto part = [&](const int speed) { return lanes_of<film_layer_limit, float>([&](const int layer) { return layers[layer].speeds[speed].share; }); };
+    [[gnu::always_inline]] static auto of(const Film_curve film) -> Film_crystals { return of(film.stock->grain, film.gain(), film.ceiling(), film.unexposed()); }
+
+    [[gnu::always_inline]] static auto of(const Film_granularity grain, const float4 gain, const float4 ceiling, const bool unexposed) -> Film_crystals {
+        const auto mass = [&](const int speed) { return gain * lanes_of<film_layer_limit, float>([&](const int layer) { return grain.layers[layer].speeds[speed].mass; }); };
+        const auto part = [&](const int speed) { return lanes_of<film_layer_limit, float>([&](const int layer) { return grain.layers[layer].speeds[speed].share; }); };
         const float4 whole = part(0) + part(1) + part(2);
         const auto share = [&](const int speed) { return safe_div(part(speed), whole); };
         return {
             {mass(0), mass(1), mass(2)},
             {share(0), share(1), share(2)},
-            film.ceiling(),
-            gain * gain * lanes_of<film_layer_limit, float>([&](const int layer) { return layers[layer].fog; }),
-            film.stock->grain.size_spread,
-            film.stock->grain.cloud_density,
-            film.unexposed()
+            ceiling,
+            gain * gain * lanes_of<film_layer_limit, float>([&](const int layer) { return grain.layers[layer].fog; }),
+            grain.size_spread,
+            grain.cloud_density,
+            unexposed
         };
     }
 

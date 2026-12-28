@@ -49,6 +49,29 @@
             "soot_growth": 20.0,
             "weight": 1.59
         },
+        "propane": {
+            "base": "gas",
+            "synonyms": ["LPG", "camping gas", "sand burner"],
+            "source": "The 37 cm gas fire of https://github.com/MaCFP/macfp-db/tree/master/Liquid_Pool_Fires/NIST_Pool_Fires/Documentation, 34.4 kW. Oxygen and weight follow from C3H8. The soot is an estimate, to be set by the height and heat measured there",
+            "heat": 4.63e7,
+            "oxygen": 3.64,
+            "ignition": 743.0,
+            "soot_yield": 0.02,
+            "soot_growth": 20.0,
+            "soot_burning": 10.0,
+            "weight": 1.52
+        },
+        "methanol": {
+            "base": "alcohol",
+            "synonyms": ["wood alcohol", "pool fire"],
+            "source": "The 100 cm pool fire of https://github.com/MaCFP/macfp-db/tree/master/Liquid_Pool_Fires/NIST_Pool_Fires/Documentation, 249 kW and without soot. Oxygen and weight follow from CH3OH",
+            "heat": 1.99e7,
+            "oxygen": 1.5,
+            "ignition": 658.0,
+            "soot_yield": 0.0,
+            "soot_growth": 0.0,
+            "weight": 1.11
+        },
         "hydrogen": { "base": "gas", "source": "Ignition at 500 C from https://www.engineeringtoolbox.com/fuels-ignition-temperatures-d_171.html. Heat, oxygen and weight follow from H2", "heat": 1.2e8, "heat_capacity": 1500.0, "oxygen": 7.94, "ignition": 773.0, "weight": 0.07 },
         "sodium": { "base": "alcohol", "source": "Alcohol with a salt in it, whose color is the light's" },
         "calcium": { "base": "alcohol", "source": "Alcohol with a salt in it, whose color is the light's" },

@@ -110,8 +110,14 @@ template <typename Change>
             reach);
     };
     const auto lit = metal::any(light.transmitted > 0.0F) ? sheet() : body();
+    const auto quenched = [&] {
+        const Pigment own = metal::any(light.transmitted > 0.0F) ? layer_of(light, surface.metamerism) : Pigment::from(Band_spectrum::reflecting(surface.base.rgb, surface.metamerism));
+        return metal::min(safe_div(own.absorption.shorter.x, change(own).absorption.shorter.x, 1.0F), 1.0F);
+    };
     const bool deep = surface.transmission.a * surface.transmission_depth > 0.0F && metal::any(surface.scattering.rgb > 0.0F);
-    return with<&metal_surface_properties::fuzz>(deep ? clouded(lit) : lit, surface.fuzz.a > 0.0F ? float4(changed(surface.fuzz.rgb, 0.0F).opaque().color(), surface.fuzz.a) : surface.fuzz);
+    return with<&metal_surface_properties::fuzz, &metal_surface_properties::fluorescence>(deep ? clouded(lit) : lit,
+        surface.fuzz.a > 0.0F ? float4(changed(surface.fuzz.rgb, 0.0F).opaque().color(), surface.fuzz.a) : surface.fuzz,
+        surface.fluorescence.a > 0.0F ? surface.fluorescence * float4(float3(1.0F), quenched()) : surface.fluorescence);
 }
 
 // --- [MOISTURE]

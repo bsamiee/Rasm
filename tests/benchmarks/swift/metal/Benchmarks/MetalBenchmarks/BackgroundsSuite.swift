@@ -1,4 +1,5 @@
 internal import Effects
+internal import ShadingLayout
 internal import SwiftUI
 
 // --- [FIXTURES] ------------------------------------------------------------------------

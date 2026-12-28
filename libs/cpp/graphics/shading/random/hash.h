@@ -149,11 +149,20 @@ template <int L>
 
 // --- [LATTICES]
 
+template <int L>
+static inline auto whole_turns(const metal::vec<int, L> cell, const metal::vec<int, L> period) -> metal::vec<int, L> {
+    const metal::vec<int, L> size = metal::max(period, 1);
+    const metal::vec<int, L> near(metal::floor(metal::vec<float, L>(cell) / metal::vec<float, L>(size)));
+    const metal::vec<int, L> left = cell - near * size;
+    return metal::select(metal::vec<int, L>(0), near + metal::vec<int, L>(left >= size) - metal::vec<int, L>(left < 0), period > 0);
+}
+
 template <bool Tiled, int L>
-static inline auto wrapped_cell(const metal::vec<int, L> cell, const metal::vec<int, L> period) -> metal::vec<int, L> {
+static inline auto wrapped_cell(const metal::vec<int, L> cell, const metal::vec<int, L> period, const int slant = 0) -> metal::vec<int, L> {
     if constexpr (Tiled) {
-        const metal::vec<float, L> size = metal::vec<float, L>(metal::max(period, 1));
-        return metal::select(cell, cell - metal::vec<int, L>(metal::floor((metal::vec<float, L>(cell) + 0.5F) / size) * size), period > 0);
+        const int moved = slant * whole_turns(cell, period)[1];
+        const metal::vec<int, L> straight = cell - lanes_of<L, int>([&](const int axis) { return axis == 0 ? moved : 0; });
+        return straight - whole_turns(straight, period) * period;
     } else {
         return cell;
     }
@@ -167,8 +176,9 @@ struct Lattice {
     metal::vec<float, lanes> origin;
     metal::vec<float, lanes> local;
     metal::vec<int, lanes> period;
+    int slant MEANING("Cells the first axis has moved over each time the second comes round") = 0;
 
-    static auto at(const metal::vec<float, lanes> point, const metal::vec<int, lanes> cells = metal::vec<int, lanes>(0)) -> Lattice {
+    static auto at(const metal::vec<float, lanes> point, const metal::vec<int, lanes> cells = metal::vec<int, lanes>(0), const int aside = 0) -> Lattice {
 #pragma METAL fp math_mode(safe)
         const auto finite = lanes_of<lanes, float>([&](const int axis) { return axis < Rank && metal::isfinite(point[axis]) ? point[axis] : 0.0F; });
         const metal::vec<float, lanes> whole = metal::floor(finite);
@@ -178,7 +188,7 @@ struct Lattice {
                 return as_type<int>(wrap_hash_cell<uint>(prior));
             });
         };
-        return {metal::all(metal::abs(whole) < 0x1p31F) ? metal::vec<int, lanes>(whole) : hash(), whole, finite - whole, cells};
+        return {metal::all(metal::abs(whole) < 0x1p31F) ? metal::vec<int, lanes>(whole) : hash(), whole, finite - whole, cells, aside};
     }
 
     auto shifted(const metal::vec<float, lanes> travel) const -> Lattice {
@@ -186,24 +196,33 @@ struct Lattice {
         const Lattice step = at(travel);
         const metal::vec<float, lanes> sum = local + step.local;
         const metal::vec<float, lanes> carry = metal::floor(sum);
-        return {neighbor(step.neighbor(metal::vec<int, lanes>(carry))), origin + step.origin + carry, sum - carry, period};
+        return {neighbor(step.neighbor(metal::vec<int, lanes>(carry))), origin + step.origin + carry, sum - carry, period, slant};
     }
 
     template <bool Tiled = false>
     auto neighbor(const metal::vec<int, lanes> offset) const -> metal::vec<int, lanes> {
         const metal::vec<int, lanes> near = as_type<metal::vec<int, lanes>>(as_type<metal::vec<uint, lanes>>(cell) + as_type<metal::vec<uint, lanes>>(offset));
-        return wrapped_cell<Tiled>(near, period);
+        return wrapped_cell<Tiled>(near, period, slant);
     }
 
     template <bool Tiled>
     auto row(const metal::vec<int, lanes> corner, const uint field) const -> uint4 {
         constexpr int last = Rank - 1;
         const auto base = neighbor(corner);
-        const auto first = as_type<metal::vec<uint, lanes>>(wrapped_cell<Tiled>(base, period));
-        const uint4 cells = as_type<uint>(base[last]) + uint4(0U, 1U, 2U, 3U);
-        const uint4 across = as_type<uint4>(wrapped_cell<Tiled>(as_type<int4>(cells), int4(period[last])));
-        const uint prefix = unrolled<0, last>(cell_root(field), [&](const int axis, const uint held) { return mixed_word(held + first[axis]); });
-        return unrolled<Rank, lanes>(mixed_word(prefix + across), [&](const int axis, const uint4 held) { return mixed_word(held + first[axis]); });
+        const auto first = as_type<metal::vec<uint, lanes>>(wrapped_cell<Tiled>(base, period, slant));
+        const int4 along = as_type<int4>(as_type<uint>(base[last]) + uint4(0U, 1U, 2U, 3U));
+        const auto wrapped = [&](const int4 cells, const int axis) {
+            const int4 size(period[axis]);
+            return as_type<uint4>(Tiled ? cells - whole_turns(cells, size) * size : cells);
+        };
+        const auto prefix = [&] {
+            if constexpr (Tiled && Rank == 2) {
+                return mixed_word(cell_root(field) + wrapped(int4(base[0]) - slant * whole_turns(along, int4(period[1])), 0));
+            } else {
+                return unrolled<0, last>(cell_root(field), [&](const int axis, const uint held) { return mixed_word(held + first[axis]); });
+            }
+        };
+        return unrolled<Rank, lanes>(mixed_word(prefix() + wrapped(along, last)), [&](const int axis, const uint4 held) { return mixed_word(held + first[axis]); });
     }
 };
 

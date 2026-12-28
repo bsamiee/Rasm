@@ -4,6 +4,9 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/iteration.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -59,6 +62,34 @@ static_assert(sizeof(imaging_carried_lane) == 20U && sizeof(imaging_carried_plan
 #ifdef __METAL_VERSION__
 
 // --- [SHADER_TYPES] --------------------------------------------------------------------
+
+struct Covered_nearest {
+    const device packed_ushort2* sites;
+    uint width;
+
+    auto operator()(const uint2 at) const -> uint2 {
+        const uint2 site = sites != nullptr ? uint2(ushort2(sites[at.y * width + at.x])) : at;
+        return site.x != USHRT_MAX ? site : at;
+    }
+};
+
+struct Chart_texels {
+    metal::texture2d<uint, metal::access::read> charts;
+    Covered_nearest covered;
+
+    auto chart(const uint2 at) const -> uint { return metal::is_null_texture(charts) ? 0U : charts.read(covered(at)).x; }
+
+    template <typename Visit>
+    auto each_run(const uint2 first, const uint2 step, const uint length, const Visit visit) const -> void {
+        fold(Steps<uint(SHRT_MAX)>(length), uint2(0U, chart(first)), [&](const uint place, const uint2 run) {
+            const uint end = place + 1U;
+            const uint next = end < length ? chart(first + end * step) : run.y;
+            const bool ends = end == length || next != run.y;
+            ends ? visit(run.x, end - run.x) : void();
+            return ends ? uint2(end, next) : run;
+        });
+    }
+};
 
 struct Chart_turn {
     float2 across;

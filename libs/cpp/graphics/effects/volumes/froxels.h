@@ -11,6 +11,11 @@
 typedef struct effect_froxels {
     float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance from the eye to the far face of the last slice");
     float growth PARAMETER(parameter_unit_one, 0.125F, 8.0F, "Exponent of distance over the slices. 1 keeps them even, 2 lengthens each by the same amount") USUAL(1.0F, 3.0F);
+#ifdef __METAL_VERSION__
+    auto edge(const float share) const -> float { return reach * shading::step_edge(share, growth); }
+
+    auto share(const float distance) const -> float { return shading::step_edge(metal::saturate(distance / reach), 1.0F / growth); }
+#endif
 } effect_froxels;
 
 static_assert(sizeof(effect_froxels) == 8U && alignof(effect_froxels) == 4U);
@@ -22,12 +27,11 @@ struct Froxels {
     metal::texture3d<float> transmission;
     effect_froxels record;
 
-    auto filled(const float distance) const -> float { return float(light.get_depth()) * shading::step_edge(metal::saturate(distance / record.reach), 1.0F / record.growth); }
-
     auto operator()(const float2 screen, const float distance) const -> shading::Transported<> {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        const float passed = filled(distance);
-        const float3 at(screen, (passed - 0.5F) / float(light.get_depth()));
+        const float slices(light.get_depth());
+        const float passed = slices * record.share(distance);
+        const float3 at(screen, (passed - 0.5F) / slices);
         const float4 lit = light.sample(linear, at, metal::level(0.0F));
         const float4 left = transmission.sample(linear, at, metal::level(0.0F));
         const float entered = metal::saturate(passed);
@@ -50,9 +54,7 @@ struct Froxel_light {
 
     auto operator()(const float2 screen, const float distance) const -> float4 {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        const float slices(fluence.get_depth());
-        const float passed = slices * shading::step_edge(metal::saturate(distance / record.reach), 1.0F / record.growth);
-        return fluence.sample(linear, float3(screen, passed / slices), metal::level(0.0F));
+        return fluence.sample(linear, float3(screen, record.share(distance)), metal::level(0.0F));
     }
 };
 

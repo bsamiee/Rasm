@@ -9,7 +9,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(wear, 0.3F) material_tearing {
+typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_tearing {
     field_stroke path MEANING("Line the sheet was torn along. What lies to its right stays");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet torn out where a label, tape or a hand pulled, 0 for none");
     float size PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance from one such place to the next across the fibers") USUAL(0.01F, 0.3F);
@@ -33,13 +33,14 @@ typedef struct ROLE(wear, 0.3F) material_tearing {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
-#include "optics.h"
+#include "graphics/shading/surfaces/sheets.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -76,7 +77,7 @@ inline auto material_tearing::operator()(const Surface_state held) const -> Surf
         const float past = fringe > 0.0F && fibers.density > 0.0F && kept.value < 1.0F ? standing() : 0.0F;
         const auto broken = face(held.surface, bared.value);
         const bool divides = broken.thin_wall >= 1.0F && broken.conductor.a <= 0.0F && broken.transmission.a <= 0.0F && left.value < 1.0F;
-        const auto thinned = [&] { return lit_through(broken, (Sheet_body::of(sheet_light(broken)) * metal::max(metal::mix(left.value, loose, past), thinnest)).light()); };
+        const auto thinned = [&] { return shading::repigmented(broken, [&](const Pigment own) { return own * metal::max(metal::mix(left.value, loose, past), thinnest); }); };
         const auto surface = with<&metal_surface_properties::opacity, &metal_surface_properties::thickness>(
             divides ? thinned() : broken, broken.opacity * (depth < 1.0F ? 1.0F : kept.value + past), broken.thickness * left.value);
         const Dual<2> lip = lift > 0.0F ? exp(-max(distance, 0.0F) / curl) * kept * lift : Dual<2>();

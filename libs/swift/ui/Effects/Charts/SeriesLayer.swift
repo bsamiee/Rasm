@@ -92,7 +92,7 @@ extension SeriesLayer {
         let stated = lines.enumerated().map { index, line in
             var ribbon = vector_ribbon()
             (ribbon.path, ribbon.stroke, ribbon.paint, ribbon.identity) = (UInt32(index), UInt32(index), UInt32(index), UInt32(index + 1))
-            let beneath = line.halo == nil ? UInt32(vector_none) : UInt32(lines.count + index)
+            let beneath = line.halo == nil ? UInt32(vector_shape.absentIndex) : UInt32(lines.count + index)
             (ribbon.beneath, ribbon.beneath_paint) = (beneath, beneath)
             return ribbon
         }

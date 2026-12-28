@@ -3,6 +3,7 @@
 #ifdef __METAL_VERSION__
 
 #include "exposure.h"
+#include "fronts.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
@@ -135,7 +136,7 @@ template <typename Pictures>
             return float4(held.w * after <= 0.0F && held.w != after ? crossed() : held.xyz, after);
         }).xyz;
     });
-    const auto hung = [&] {
+    const auto hung = [&]() -> Sheet_layer {
         constexpr float edge_on = 0.05F;
         const Pleat pleat = drape.pleat(found.z);
         const Drape_point point = pleat(found.y);
@@ -146,16 +147,26 @@ template <typename Pictures>
         const float3 front(-point.tangent.y * heading, point.tangent.x);
         const float groove = 0.5F * pleat.size.y;
         const float sky = groove / metal::length(float2(groove, metal::max(pleat.curve.crest() * pleat.size.x - point.place.y, 0.0F)));
-        return lit(scene, pictures.first(at.frame_uv(source) - steps * at.jitter, steps), front.z < 0.0F ? -front : front, sight.toward(), 1.0F, metal::mix(1.0F, sky, light.shadow));
+        const Sheet_view seen{
+            .normal = front.z < 0.0F ? -front : front,
+            .ways = sheet_ways(heading, float3(heading * point.tangent.x, point.tangent.y), float3(-heading.y, heading.x, 0.0F)),
+            .toward = sight.toward(),
+            .reverse = front.z < 0.0F,
+            .opacity = 1.0F - left(scene.camera.dissolve, at.progress),
+            .sky = metal::mix(1.0F, sky, light.shadow)
+        };
+        return sheet_layer(scene, at, at.frame_uv(source) - steps * at.jitter, steps, seen, pictures);
     };
-    const auto bared = [&] {
+    const Sheet_layer sheet = found.x >= 0.0F ? hung() : Sheet_layer{};
+    const auto behind = [&] {
         const Lamp lamp = Lamp::leaving(light, at.progress);
         const float height = 0.5F * drape.crest() * size;
         const float along = (metal::dot(seen + lamp.slide(height), heading) - origin) / size - drape.start;
         const float shade = lamp.shaded(metal::min(along, drape.share - along) * size, lamp.travel(height), at.step().y + 0.5F * height);
-        return dimmed(printed(at, sight.perspective, [](const Eye_ray eye) { return eye.point; }, pictures.second), shade);
+        const auto second = [&](const float2 uv, const metal::float2x2 steps) { return pictures.second(uv + sheet.beyond, steps); };
+        return bared(scene, at, printed(at, sight.perspective, [](const Eye_ray eye) { return eye.point; }, second), sheet.left * shade);
     };
-    return found.x >= 0.0F ? hung() : bared();
+    return sheet.open() ? sheet.over(behind()) : sheet.color;
 }
 
 #endif

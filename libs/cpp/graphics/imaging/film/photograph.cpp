@@ -72,7 +72,7 @@ struct Exposed_strip {
 // --- [PROCESS]
 
 auto widest_cloud(const Film_stage& stage) -> float {
-    const auto dose = film_dose(stage.stock.development, stage.process);
+    const auto dose = film_dose(stage.stock.developer, stage.development);
     const auto& grain = stage.stock.grain;
     const auto clouds = std::views::zip_transform(
         [dose](const Film_layer& layer, const Film_layer_crystals& crystals) {
@@ -86,7 +86,7 @@ auto widest_cloud(const Film_stage& stage) -> float {
 auto reach_of(const Film_stage& stage) -> Film_reach {
     return {
         .scatter = std::ranges::max(stage.stock.layers, {}, &Film_layer::scatter).scatter,
-        .inhibitor = film_inhibitor_reach(stage.stock.inhibitor_reach, stage.process),
+        .inhibitor = film_inhibitor_reach(stage.stock.inhibitor_reach, stage.development),
         .cloud = widest_cloud(stage),
         .support = stage.halation_size * stage.stock.halation.thickness
     };

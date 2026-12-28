@@ -2,6 +2,7 @@
 
 #include "graphics/imaging/print/sheet_light.h"
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/paper.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
@@ -34,7 +35,7 @@ typedef enum imaging_paint_table : uint32_t { imaging_paint_table_side = 33U, im
 
 // --- [PAINT]
 
-typedef struct imaging_paint_pigment {
+typedef struct SUBJECT(color) imaging_paint_pigment {
     metal_pigment body;
     float share PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Volume of its grains in a volume of the dry paint") USUAL(0.1F, 0.7F);
     float grain PARAMETER(parameter_unit_micrometer, 0.01F, 200.0F, "Diameter of its grains. Coarse ones sink into the tooth, fine ones ride with the water to the edge") USUAL(0.05F, 10.0F);
@@ -42,7 +43,7 @@ typedef struct imaging_paint_pigment {
     float staining PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share the sheet holds at once, which no water lifts again");
 } imaging_paint_pigment;
 
-typedef struct imaging_paint_palette {
+typedef struct SUBJECT(color) imaging_paint_palette {
     imaging_paint_pigment pigments[imaging_paint_limit_pigments];
     uint32_t count PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Pigments on it");
     float binder PARAMETER(parameter_unit_one, 1.0F, 2.0F, "Refractive index of what holds the grains once dry, near 1 for a chalky paint and 1.5 for oil") USUAL(1.2F, 1.55F);
@@ -50,19 +51,18 @@ typedef struct imaging_paint_palette {
     float body PARAMETER(parameter_unit_micrometer, 0.0F, 1000.0F, "Pigment in a full layer of paint that covers, 0 for one that lets the sheet show as far as a color asks") USUAL(0.0F, 100.0F);
 } imaging_paint_palette;
 
-typedef struct imaging_paint_sheet {
+typedef struct SUBJECT(relief) imaging_paint_sheet {
     packed_float3 color COLOR("Color of the bare sheet, linear Rec.709");
     float pixel PARAMETER(parameter_unit_meter, 1.0e-6F, 0.1F, "Side of a pixel on the sheet") USUAL(2.0e-5F, 5.0e-4F);
-    packed_float2 relief_size MEANING("Width and height the picture of its relief covers, meters. The picture repeats beyond them");
-    float relief_angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of that picture on the sheet");
-    float tooth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Height of one unit of that picture, 1 for a picture that holds meters") USUAL(2.0e-5F, 5.0e-4F);
+    paper_tooth tooth MEANING("Height of the bare sheet, unless its relief is handed over in meters");
+    float grain PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of that tooth on the painting");
     float sizing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its pores the size closes. A sheet with little drinks a wash, lets it bleed past its edge and dries without a rim")
         USUAL(0.6F, 1.0F);
 } imaging_paint_sheet;
 
 // --- [WATER]
 
-typedef struct imaging_paint_water {
+typedef struct SUBJECT(pattern) imaging_paint_water {
     float viscosity PARAMETER(parameter_unit_pascal_second, 5.0e-4F, 1.0e+7F, "Viscosity of the wet paint at rest, 0.001 for water and over 1000 for paint that holds a brush mark")
         USUAL(1.0e-3F, 1.0e+4F);
     float drying PARAMETER(parameter_unit_second, 1.0F, 1.0e+8F, "Time a film 100 um deep takes to dry") USUAL(200.0F, 2000.0F);
@@ -72,7 +72,7 @@ typedef struct imaging_paint_water {
     float straying PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Unevenness of the way water takes, at every size, which breaks fronts and rims") USUAL(0.2F, 0.9F);
     float tilt PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Angle the sheet is tilted by") USUAL(0.0F, 0.6F);
     float fall PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction downhill on the sheet, from the right toward the bottom");
-    uint32_t seed MEANING("Draw of the ways water takes");
+    uint32_t seed SEED("Draw of the ways water takes");
 } imaging_paint_water;
 
 typedef struct imaging_paint_round {
@@ -85,8 +85,9 @@ typedef struct imaging_paint_round {
 
 // --- [WORK]
 
-typedef struct imaging_paint_wash {
-    packed_float4 mix MEANING("Share of each of the palette's pigments in the paint of a drawing, or micrometers of each in a wash with neither drawing nor picture")[2];
+typedef struct SUBJECT(form) imaging_paint_wash {
+    packed_float4 mix PARAMETER(
+        parameter_unit_one, 0.0F, INFINITY, "Share of each of the palette's pigments in the paint of a drawing, or micrometers of each in a wash with neither drawing nor picture")[2];
     float strength PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Factor on the pigment, 0 for clean water") USUAL(0.0F, 2.0F);
     float water PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth of water laid with it. A drawing states its own, up to this") USUAL(3.0e-5F, 1.0e-3F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which that depth varies from place to place") USUAL(0.0F, 0.8F);
@@ -95,11 +96,12 @@ typedef struct imaging_paint_wash {
     float bare PARAMETER(parameter_unit_micrometer, 0.0F, 100.0F, "Pigment under which a picture leaves the sheet dry") USUAL(0.0F, 0.1F);
     float stirring PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the loose pigment below that the brush stirs up again");
     float blotting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the water, and of what floats in it, taken away again");
-    uint32_t seed MEANING("Draw of the pools");
+    uint32_t seed SEED("Draw of the pools");
 } imaging_paint_wash;
 
-typedef struct imaging_paint_brush {
-    packed_float4 mix MEANING("Share of each of the palette's pigments in the paint of a brush that follows a drawing. A brush that paints a picture mixes its own for each stroke")[2];
+typedef struct SUBJECT(form) imaging_paint_brush {
+    packed_float4 mix PARAMETER(
+        parameter_unit_one, 0.0F, INFINITY, "Share of each of the palette's pigments in the paint of a brush that follows a drawing. A brush that paints a picture mixes its own for each stroke")[2];
     float width PARAMETER(parameter_unit_meter, 1.0e-4F, 0.5F, "Width of the mark under full pressure") USUAL(5.0e-4F, 0.05F);
     float film PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth of wet paint a full brush lays, 0 for a clean brush that only moves what lies there") USUAL(2.0e-5F, 1.5e-3F);
     float pigment PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Volume of pigment in that wet paint. A palette that does not cover thins it by itself where it paints a picture") USUAL(0.005F, 0.4F);
@@ -111,8 +113,10 @@ typedef struct imaging_paint_brush {
     float rounding PARAMETER(
         parameter_unit_one, 0.0F, 1.0F, "How much lighter its sides press than its middle, 0 for a flat brush held flat, near 1 for a round or worn one. A drying stroke opens there first");
     float lifting PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Pressure at which the last bristle comes down. A light touch below it paints with some of them") USUAL(0.0F, 0.7F);
-    packed_float2 pickup MEANING("Share of the wet paint under it the brush takes up, 0 to 1, under the lightest touch and under full pressure");
-    packed_float2 mingling MEANING("Share of what it took up that it lays down again in its mark, 0 to 1, under the lightest touch and under full pressure");
+    packed_float2 pickup LANES("light", "full")
+        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the wet paint under it the brush takes up, 0 to 1, under the lightest touch and under full pressure");
+    packed_float2 mingling LANES("light", "full")
+        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of what it took up that it lays down again in its mark, 0 to 1, under the lightest touch and under full pressure");
     float carrying PARAMETER(parameter_unit_meter, 1.0e-4F, 10.0F, "Distance over which it keeps what it took up") USUAL(2.0e-3F, 0.1F);
     float stacking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the paint below that the mark covers without mixing, 0 for a wash and 1 for stiff paint");
     float length PARAMETER(parameter_unit_one, 1.0F, 16.0F, "Longest stroke that paints a picture, over the width") USUAL(3.0F, 8.0F);
@@ -121,10 +125,11 @@ typedef struct imaging_paint_brush {
     float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of the hand where the picture has no form of its own");
     float following PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which strokes turn along the form of the picture");
     float swing PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Largest turn of a stroke from that direction") USUAL(0.0F, 0.6F);
-    packed_float3 variation MEANING("Largest change of lightness, of chroma as a share and of hue in radians from stroke to stroke");
+    packed_float3 variation LANES("lightness", "chroma", "hue")
+        PARAMETER(parameter_unit_one, 0.0F, 6.2832F, "Largest change of lightness, of chroma as a share and of hue in radians from stroke to stroke");
     uint32_t refill PARAMETER(parameter_unit_one, 1.0F, 64.0F, "Strokes painted before the brush is loaded again") USUAL(1.0F, 8.0F);
     float dirt PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the last stroke's color still in the brush when it starts the next one");
-    uint32_t seed MEANING("Draw of the hand");
+    uint32_t seed SEED("Draw of the hand");
 } imaging_paint_brush;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_paint_step_kind : uint32_t {
@@ -133,7 +138,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_paint_step_kind
     imaging_paint_step_kind_glaze MEANING("The dry painting becomes the ground of the layers after it, out of reach of their water")
 } imaging_paint_step_kind;
 
-typedef struct imaging_paint_step {
+typedef struct SUBJECT(form) imaging_paint_step {
     imaging_paint_step_kind kind;
     uint32_t drawing MEANING("Drawn stroke it follows, counted from 1. 0 follows the picture, or covers the sheet where there is none");
     float seconds PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time the paint then runs before the next step, infinite until it is dry. A glaze is dry already");
@@ -157,7 +162,7 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_paint_role : uint
     imaging_paint_role_painted_before MEANING("A painting to go on from"),
     imaging_paint_role_ground_before,
     imaging_paint_role_picture MEANING("Picture to paint from, premultiplied linear Rec.709"),
-    imaging_paint_role_relief MEANING("Relief of the bare sheet in its first lane"),
+    imaging_paint_role_relief MEANING("Height of the bare sheet over the painting in meters, as a formed sheet or a print gives it, or the prepared picture its tooth repeats"),
     imaging_paint_role_regions MEANING("A number for each region. Paint stays inside its own"),
     imaging_paint_role_form MEANING("Direction of form as a structure tensor, for strokes that turn along another form than that of the picture"),
     imaging_paint_role_air MEANING("Air over the wet sheet, meters per second to the right and down"),
@@ -168,8 +173,8 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_paint_role : uint
 } imaging_paint_role;
 
 static_assert(sizeof(imaging_paint_pigment) == sizeof(metal_pigment) + 16U && sizeof(imaging_paint_palette) == 8U * sizeof(imaging_paint_pigment) + 16U && alignof(imaging_paint_palette) == 4U);
-static_assert(
-    sizeof(imaging_paint_sheet) == 36U && sizeof(imaging_paint_water) == 36U && sizeof(imaging_paint_round) == 20U && sizeof(imaging_paint_wash) == 68U && sizeof(imaging_paint_brush) == 144U);
+static_assert(sizeof(imaging_paint_sheet) == 24U + sizeof(paper_tooth) && sizeof(imaging_paint_water) == 36U && sizeof(imaging_paint_round) == 20U && sizeof(imaging_paint_wash) == 68U
+              && sizeof(imaging_paint_brush) == 144U);
 static_assert(sizeof(imaging_paint_step) == 12U + sizeof(imaging_paint_wash) + sizeof(imaging_paint_brush) && alignof(imaging_paint_step) == 4U);
 static_assert(imaging_paint_role_drawings + 2U * imaging_paint_limit_drawings <= 64U);
 
@@ -314,7 +319,7 @@ static inline auto paint_contact(const float prominence, const float reach) -> f
 
 #else
 
-typedef struct imaging_paint_work {
+typedef struct SUBJECT(form) imaging_paint_work {
     imaging_paint_palette palette;
     imaging_paint_sheet sheet;
     imaging_paint_water water;

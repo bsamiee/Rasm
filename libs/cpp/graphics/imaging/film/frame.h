@@ -10,7 +10,7 @@
 
 typedef enum __attribute__((enum_extensibility(closed))) film_stage_code : uint32_t { film_stage_code_camera, film_stage_code_print } film_stage_code;
 
-typedef struct Film_gauge {
+typedef struct SUBJECT(form) Film_gauge {
     packed_float2 picture PARAMETER(parameter_unit_micrometer, 1000.0F, 3.0e+5F, "Width and height of the picture on the film") LANES("width", "height");
     float pitch PARAMETER(parameter_unit_micrometer, 1000.0F, 3.0e+5F, "Travel of the film from one picture to the next");
     float travel PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction in the picture in which the next frame lies, 0 below it and a quarter turn beside it");
@@ -29,7 +29,7 @@ struct Film_picture {
 };
 #endif
 
-typedef struct Film_frame {
+typedef struct SUBJECT(form) Film_frame {
     Film_gauge gauge;
     film_stage_code stage MEANING("Film the frame lies on, the one in the camera or its print");
     int32_t index MEANING("Number of the frame on the strip, which runs on both ways from 0");
@@ -53,7 +53,7 @@ typedef struct Film_frame {
 #endif
 } Film_frame;
 
-typedef struct Film_span {
+typedef struct SUBJECT(form) Film_span {
     int32_t first MEANING("Frame it begins at");
     uint32_t count MEANING("Frames it lasts, 0 to the end of the reel");
     float fade PARAMETER(parameter_unit_one, 0.0F, 1.0e+5F, "Frames over which it comes in, and over which it goes") USUAL(0.0F, 48.0F);
@@ -63,7 +63,7 @@ typedef struct Film_span {
 #endif
 } Film_span;
 
-typedef struct imaging_film_stop {
+typedef struct SUBJECT(form) imaging_film_stop {
     float start PARAMETER(parameter_unit_second, 0.0F, 1.0e+5F, "Time of the shot at which the film stops in the gate");
     float length PARAMETER(parameter_unit_second, 0.0F, 1.0e+5F, "Time it stands there before it runs on, 0 to the end of the shot") USUAL(0.0F, 30.0F);
     float crawl PARAMETER(parameter_unit_micrometer, -1.0e+5F, 1.0e+5F, "Um a second at which the stopped film creeps on at first, above 0 toward the next frame") USUAL(0.0F, 3000.0F);

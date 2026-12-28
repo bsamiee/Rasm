@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
@@ -21,13 +21,13 @@ enum { scan_key_limit = 64 };
 
 // --- [SCANNER]
 
-typedef struct Scan_debris {
+typedef struct SUBJECT(age) Scan_debris {
     packed_float3 color COLOR("Color of dust and hair");
     Scattered_marks dust;
     Scattered_marks hairs MEANING("Hairs and fibers");
 } Scan_debris;
 
-typedef struct Scan_key {
+typedef struct SUBJECT(tone) Scan_key {
     float travel PARAMETER(parameter_unit_meter, -2.0F, 2.0F, "Place of the lamp, from the middle of the scan, at which the sheet lies so");
     packed_float2 slip PARAMETER(parameter_unit_meter, -2.0F, 2.0F, "Way the sheet was moved by then. Moved with the lamp the picture stretches, against it a part is read twice")
         LANES("across", "along");
@@ -36,7 +36,7 @@ typedef struct Scan_key {
 
 ROWS(Scan_key);
 
-typedef struct Imaging_scan {
+typedef struct SUBJECT(tone) Imaging_scan {
     packed_float3 lid COLOR("Color seen past the edge of the sheet");
     float texel_size SUPPLIED("Width of sheet one pixel shows, meters");
     packed_float2 size SUPPLIED("Width and height of the sheet on the glass, meters");
@@ -68,7 +68,7 @@ typedef struct Imaging_scan {
 
 // --- [PHOTOGRAPH]
 
-typedef struct Page_shadow {
+typedef struct SUBJECT(tone) Page_shadow {
     packed_float2 center PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Middle of the phone, hand or head over the page") LANES("across", "down");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Its width and height, 0 for none") LANES("width", "height");
     float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Its turn over the page");
@@ -77,7 +77,7 @@ typedef struct Page_shadow {
     float darkness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the lamp's light it takes away");
 } Page_shadow;
 
-typedef struct Imaging_page_photograph {
+typedef struct SUBJECT(tone) Imaging_page_photograph {
     packed_float2 size SUPPLIED("Width and height of the page or the open spread, meters");
     packed_float2 aim PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Place on the page in the middle of the photograph") LANES("across", "down");
     float distance PARAMETER(parameter_unit_meter, 0.02F, 10.0F, "Distance from the lens to that place") USUAL(0.15F, 0.8F);
@@ -96,7 +96,7 @@ typedef struct Imaging_page_photograph {
 
 // --- [COPIER]
 
-typedef struct Photocopier {
+typedef struct SUBJECT(tone) Photocopier {
     float texel_size SUPPLIED("Width of sheet one pixel shows, meters");
     float blur PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Spread of the lens and the charge on the drum");
     float exposure PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Darkness of the original from which toner sticks. Low values print dark");

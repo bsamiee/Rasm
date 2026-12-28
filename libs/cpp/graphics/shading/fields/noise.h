@@ -1,5 +1,6 @@
 #pragma once
 
+#include "field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
@@ -11,6 +12,7 @@
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/surfaces/location.h"
+#include "repeats.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -61,7 +63,7 @@ typedef enum metal_octaves_limit : uint32_t { metal_octaves_limit_count = 24U, m
 
 typedef enum metal_noise_limit : uint32_t { metal_noise_limit_stages = 4U, metal_noise_limit_shards = 8U } metal_noise_limit;
 
-typedef struct metal_octaves_parameters {
+typedef struct SUBJECT(pattern) metal_octaves_parameters {
     float detail PARAMETER(parameter_unit_one, 0.0F, metal_octaves_limit_count - 1U, "Octaves over the first, the last of them faded in by its fraction") USUAL(0.0F, 8.0F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Height of an octave over the one below it") USUAL(0.3F, 0.7F);
     float lacunarity PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Frequency of an octave over the one below it") USUAL(1.8F, 2.2F);
@@ -70,26 +72,26 @@ typedef struct metal_octaves_parameters {
     float turn PARAMETER(parameter_unit_radian, -6.2832F, 6.2832F, "Turn of an octave against the one below it");
 } metal_octaves_parameters;
 
-typedef struct metal_perlin_parameters {
+typedef struct SUBJECT(pattern) metal_perlin_parameters {
     metal_fractal_code fractal;
-    float offset;
-    float gain;
+    float offset PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Level added to each octave before the next multiplies it, for the kinds that multiply. It raises the valleys") USUAL(0.0F, 2.0F);
+    float gain PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Weight a high octave gives the one above it, for ridges and hybrids") USUAL(0.0F, 4.0F);
 } metal_perlin_parameters;
 
-typedef struct metal_voronoi_parameters {
+typedef struct SUBJECT(pattern) metal_voronoi_parameters {
     metal_voronoi_feature_code feature;
-    float exponent;
-    float randomness;
-    float smoothness;
+    float exponent PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Exponent of the distance: 1 for diamonds, 2 for round cells, more toward squares") USUAL(0.5F, 8.0F);
+    float randomness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the points stray from a square grid");
+    float smoothness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How softly neighboring cells run together");
 } metal_voronoi_parameters;
 
-typedef struct metal_gabor_parameters {
-    float frequency;
-    float anisotropy;
-    float orientation;
+typedef struct SUBJECT(pattern) metal_gabor_parameters {
+    float frequency PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Waves in one cell") USUAL(1.0F, 8.0F);
+    float anisotropy PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How closely the waves keep to one heading, 0 for every heading");
+    float orientation PARAMETER(parameter_unit_radian, -6.2832F, 6.2832F, "Heading of the waves");
 } metal_gabor_parameters;
 
-typedef struct metal_shard_parameters {
+typedef struct SUBJECT(pattern) metal_shard_parameters {
     float sharpness PARAMETER(parameter_unit_one, 0.015625F, 1000.0F, "Steepness of a break over that of the ground around it") USUAL(2.0F, 30.0F);
     uint32_t count PARAMETER(parameter_unit_one, 1, metal_noise_limit_shards, "Breaks that start in a cell");
 } metal_shard_parameters;
@@ -98,21 +100,21 @@ typedef struct metal_magic_parameters {
     uint32_t depth;
 } metal_magic_parameters;
 
-typedef struct metal_wave_noise_parameters {
+typedef struct SUBJECT(pattern) metal_wave_noise_parameters {
     metal_wave_type_code type;
     metal_wave_profile_code profile;
-    float phase;
-    float detail_scale;
+    float phase PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Place along a wave at which the pattern starts") USUAL(-3.1416F, 3.1416F);
+    float detail_scale PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Frequency of the noise that bends the waves, over theirs") USUAL(0.0F, 4.0F);
 } metal_wave_noise_parameters;
 
-typedef struct metal_noise_source_parameters {
-    float scale_x;
-    float scale_y;
-    float drift_x;
-    float drift_y;
-    float evolution;
+typedef struct SUBJECT(pattern) metal_noise_source_parameters {
+    float scale_x PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance from one swell or cell to the next across");
+    float scale_y PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "The same distance down");
+    float drift_x PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Length the pattern has moved across");
+    float drift_y PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Length it has moved down");
+    float evolution PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Patterns it has turned through");
     metal_octaves_parameters octaves;
-    float distortion;
+    float distortion PARAMETER(parameter_unit_one, 0.0F, INFINITY, "How far another noise pulls it out of place, in lengths of a swell") USUAL(0.0F, 1.0F);
     uint32_t stages PARAMETER(parameter_unit_one, 0, metal_noise_limit_stages, "Times the distortion is bent by itself. 0 and 1 bend once");
     int32_t dimensions;
     metal_noise_basis_code basis;
@@ -144,6 +146,42 @@ typedef struct metal_tiled_parameters {
     metal_seed_parameters seed;
 } metal_tiled_parameters;
 
+typedef struct LANES("level", "rank", "phase", "draw") SUBJECT(pattern) field_noise {
+    field_placement place;
+    packed_float3 wavelength PARAMETER(parameter_unit_drawing,
+        0.0F,
+        INFINITY,
+        "Distance from one swell, cell or wave to the next along each axis of its place, 0 to leave an axis out so the pattern runs on along it. Where the place repeats it is fitted to close at the "
+        "edge") SUBJECT(pattern);
+    packed_float3 drift PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Length it travels a second along each axis") SUBJECT(motion);
+    float evolution PARAMETER(parameter_unit_hertz, 0.0F, INFINITY, "Times a second it turns into another pattern, 0 to keep one") USUAL(0.0F, 4.0F) SUBJECT(motion);
+    float period PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time in which its patterns come back to the first, 0 for never") USUAL(0.0F, 30.0F) SUBJECT(motion);
+    uint32_t clock FIELD("Field whose seconds it moves by, counted from 1, 0 for the time of the picture");
+    uint32_t seed SEED("Another draw of the same pattern");
+    float distortion PARAMETER(
+        parameter_unit_one, 0.0F, INFINITY, "How far another noise pulls it out of place, as a standard deviation in wavelengths. Magic noise bends each of its turns by it instead") USUAL(0.0F, 1.0F)
+        SUBJECT(pattern);
+    uint32_t stages PARAMETER(parameter_unit_one, 0, metal_noise_limit_stages, "Times the pull is bent by itself. 0 and 1 bend once") SUBJECT(pattern);
+    metal_noise_basis_code basis MEANING("Perlin, Gabor and shards answer with a level in standard deviations about 0 and its rank, the share of the area that lies below it");
+    metal_octaves_parameters octaves;
+    metal_perlin_parameters perlin;
+    metal_voronoi_parameters voronoi;
+    uint32_t drawn MEANING("1 for the draw of the nearest Voronoi cell in the fourth lane too, which takes a second search");
+    metal_gabor_parameters gabor;
+    uint32_t impulses PARAMETER(parameter_unit_one, 1, 8, "Gabor wavelets in a cell, few leave it patchy") SUBJECT(quality);
+    metal_magic_parameters magic;
+    metal_wave_noise_parameters wave;
+    metal_shard_parameters shard;
+#ifdef __METAL_VERSION__
+    template <typename Read>
+    auto placed(Field_site at, Read read) const -> struct Noise_place;
+    template <metal_noise_basis_code Basis, typename At>
+    auto answered(At at, uint field) const -> Field_sample;
+    template <typename Read>
+    auto operator()(Field_site at, Read read) const -> Field_sample;
+#endif
+} field_noise;
+
 static_assert(sizeof(metal_octaves_parameters) == 24U && alignof(metal_octaves_parameters) == 4U);
 static_assert(sizeof(metal_perlin_parameters) == 12U && alignof(metal_perlin_parameters) == 4U);
 static_assert(sizeof(metal_voronoi_parameters) == 16U && alignof(metal_voronoi_parameters) == 4U);
@@ -152,6 +190,7 @@ static_assert(sizeof(metal_shard_parameters) == 8U && alignof(metal_shard_parame
 static_assert(sizeof(metal_magic_parameters) == 4U && alignof(metal_magic_parameters) == 4U);
 static_assert(sizeof(metal_wave_noise_parameters) == 16U && alignof(metal_wave_noise_parameters) == 4U);
 static_assert(sizeof(metal_noise_source_parameters) == 128U && alignof(metal_noise_source_parameters) == 4U);
+static_assert(sizeof(field_noise) == 180U && alignof(field_noise) == 4U && __builtin_offsetof(field_noise, clock) == 60U);
 static_assert(sizeof(metal_noise_parameters) == 168U && alignof(metal_noise_parameters) == 4U);
 static_assert(sizeof(metal_normals_parameters) == 20U && alignof(metal_normals_parameters) == 4U);
 static_assert(sizeof(metal_tiled_parameters) == 48U && alignof(metal_tiled_parameters) == 8U);
@@ -160,7 +199,7 @@ static_assert(sizeof(metal_tiled_parameters) == 48U && alignof(metal_tiled_param
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr constant float noise_deviation = 0.28F;
+constexpr constant float noise_reach = 1.0F / 0.28F;
 constexpr constant float finest_relief = 1.0e-4F;
 constexpr constant float brownian = 0.5F;
 constexpr constant uint wander_octaves = 12U;
@@ -176,6 +215,9 @@ struct Lattice_kernel {
 constexpr constant metal::array<Lattice_kernel, 4> lattice_quadratures{
     {{2.688810F, 0.103949F, 1.570664F}, {2.812040F, 0.115659F, 1.264103F}, {2.772671F, 0.121110F, 1.159131F}, {2.797117F, 0.124183F, 1.105957F}}
 };
+
+constexpr constant float gradient_steepness = (0.5F + lattice_quadratures[2].falloff / 3.0F) / lattice_quadratures[2].width;
+constexpr constant float facet_steepness = 5.0F;
 
 struct Impulse_kernel {
     float energy;
@@ -253,9 +295,10 @@ struct Wave_profile {
     auto averaged(const float x, const Blur blur) const -> Response<float> { return profile().averaged(phase(x), blur); }
 };
 
+template <int N = 2>
 struct Relief_bands {
-    Dual<2> height;
-    Dual<2> support;
+    Dual<N> height;
+    Dual<N> support;
 };
 
 struct Wander {
@@ -319,14 +362,15 @@ static inline auto unit_gradient(const uint4 words, const uint phase) -> metal::
     }
 }
 
-template <int Rank, int Axis = 0, int Corner = 0, typename Reached, int L, typename Blend>
-[[gnu::always_inline]] static inline auto blended_corners(const Reached reached, const uint held, const metal::array<metal::vec<uint, L>, 2> cells, const Blend blend) {
-    if constexpr (Axis == L) {
-        return reached(cell_words(held), lanes_of<L, float>([](const int axis) { return Corner >> axis & 1; }));
+template <int Rank, int Axis = 0, int Corner = 0, typename Reached, typename Named, typename Blend>
+[[gnu::always_inline]] static inline auto blended_corners(const Reached reached, const uint held, const Named named, const Blend blend) {
+    if constexpr (Axis == Lattice<Rank>::lanes) {
+        return reached(cell_words(held), lanes_of<Lattice<Rank>::lanes, float>([](const int axis) { return Corner >> axis & 1; }));
     } else {
         const auto side = [&](const auto far) __attribute__((always_inline)) {
             constexpr int Far = decltype(far)::value;
-            return blended_corners<Rank, Axis + 1, Corner | (Far << Axis)>(reached, mixed_word(held + cells[Far][Axis]), cells, blend);
+            constexpr int Met = Corner | (Far << Axis);
+            return blended_corners<Rank, Axis + 1, Met>(reached, named(held, metal::integral_constant<int, Axis>{}, metal::integral_constant<int, Met>{}), named, blend);
         };
         const auto near = side(metal::integral_constant<int, 0>{});
         if constexpr (Axis < Rank) {
@@ -343,8 +387,8 @@ template <int Rank, bool Tiled = false, typename Value = Dual<Lattice<Rank>::lan
     constexpr int L = Lattice<Rank>::lanes;
     constexpr float fade_reach = 5.0F / 42.0F;
     constexpr float falloff = 1.0F / (float(Rank) * fade_reach);
-    constexpr float gain = noise_deviation * lattice_quadratures[Rank - 1].gain;
-    const auto height = [](const auto bits) { return noise_deviation * metal::sqrt(3.0F) * (2.0F * metal::fract(0x1p-20F * bits) - 1.0F); };
+    constexpr float gain = lattice_quadratures[Rank - 1].gain;
+    const auto height = [](const auto bits) { return metal::sqrt(3.0F) * (2.0F * metal::fract(0x1p-20F * bits) - 1.0F); };
     const auto sampled = [](const Dual<L> sample) __attribute__((always_inline)) {
         if constexpr (metal::is_same_v<Value, float>) {
             return sample.value;
@@ -370,11 +414,27 @@ template <int Rank, bool Tiled = false, typename Value = Dual<Lattice<Rank>::lan
             return low + fade * step;
         }
     };
-    const auto side = [&](const int far) { return as_type<metal::vec<uint, L>>(lattice.template neighbor<Tiled>(lanes_of<L, int>([&](const int axis) { return axis < Rank ? far : 0; }))); };
-    const metal::array<metal::vec<uint, L>, 2> cells{{side(0), side(1)}};
+    constexpr bool leaning = Tiled && Rank > 1;
+    const auto corner = [&](const int across, const int far) {
+        return as_type<metal::vec<uint, L>>(lattice.template neighbor<Tiled>(lanes_of<L, int>([&](const int axis) { return axis == 0 ? across : axis < Rank ? far : 0; })));
+    };
+    const metal::array<metal::vec<uint, L>, 2> cells{{corner(0, 0), corner(1, 1)}};
+    const uint4 across = [&] {
+        if constexpr (leaning) {
+            return uint4(cells[0].x, corner(1, 0).x, corner(0, 1).x, cells[1].x);
+        } else {
+            return uint2(cells[0].x, cells[1].x).xyxy;
+        }
+    }();
     if constexpr (Rank == 2 && metal::is_same_v<Value, float>) {
-        const uint2 columns = mixed_word(cell_root(field) + uint2(cells[0].x, cells[1].x));
-        const uint4 words = cell_word(mixed_word(columns.xyxy + uint2(cells[0].y, cells[1].y).xxyy), 0);
+        const uint4 columns = [&] {
+            if constexpr (leaning) {
+                return mixed_word(cell_root(field) + across);
+            } else {
+                return mixed_word(cell_root(field) + across.xy).xyxy;
+            }
+        }();
+        const uint4 words = cell_word(mixed_word(columns + uint2(cells[0].y, cells[1].y).xxyy), 0);
         const float4 level = height(float4(as_type<int4>(words)));
         const float4 turn = 0x1p-31F * float4(as_type<int4>(words + phase));
         const float4 x = lattice.local.x - float4(0.0F, 1.0F, 0.0F, 1.0F);
@@ -385,16 +445,26 @@ template <int Rank, bool Tiled = false, typename Value = Dual<Lattice<Rank>::lan
         const float2 rows = metal::mix(values.xy, values.zw, fade.y);
         return metal::mix(rows.x, rows.y, fade.x);
     } else {
-        return blended_corners<Rank>(reached, cell_root(field), cells, blend);
+        const auto named = [&](const uint held, const auto axis, const auto met) __attribute__((always_inline)) -> uint {
+            constexpr int Own = decltype(axis)::value;
+            constexpr int Met = decltype(met)::value;
+            if constexpr (leaning && Own == 0) {
+                return held;
+            } else {
+                const uint begun = leaning && Own == 1 ? mixed_word(held + across[Met & 3]) : held;
+                return mixed_word(begun + cells[uint(Met >> Own & 1)][Own]);
+            }
+        };
+        return blended_corners<Rank>(reached, cell_root(field), named, blend);
     }
 }
 
 static inline auto gradient_noise(const uint seed) {
     return field_of([](const auto at) __attribute__((always_inline)) {
         constexpr int rank = decltype(at)::rank;
-        const Spectrum spectrum{0.0F, noise_deviation * noise_deviation, lattice_quadratures[rank - 1].width, lattice_quadratures[rank - 1].falloff};
+        const Spectrum spectrum{0.0F, 1.0F, lattice_quadratures[rank - 1].width, lattice_quadratures[rank - 1].falloff};
         const auto gradient = [](const auto& place) __attribute__((always_inline)) {
-            return lattice_gradient<rank, decltype(at)::repeats>(Lattice<rank>::at(place.at.value(), place.period), place.stream, place.phase);
+            return lattice_gradient<rank, decltype(at)::repeats>(Lattice<rank>::at(place.at.value(), place.period, place.slant), place.stream, place.phase);
         };
         return at.resolved(spectrum, [&]() __attribute__((always_inline)) { return at.local(gradient); });
     }).branched(seed);
@@ -404,6 +474,15 @@ template <typename Value = float, typename Point>
 [[gnu::always_inline]] static inline auto gradient_noise(const Point point, const uint field) -> Value {
     const auto lattice = lattice_at(point);
     return lattice_gradient<decltype(lattice)::rank, false, Value>(lattice, field);
+}
+
+static inline auto perlin_noise(const uint seed) {
+    return gradient_noise(seed).then([](const auto level, const auto) __attribute__((always_inline)) { return level * (1.0F / noise_reach); });
+}
+
+template <typename Value = float, typename Point>
+[[gnu::always_inline]] static inline auto perlin_noise(const Point point, const uint field) -> Value {
+    return gradient_noise<Value>(point, field) * (1.0F / noise_reach);
 }
 
 static inline auto frequency_clamp(const float span) -> float { return 1.0F - metal::smoothstep(0.5F, 1.0F, span); }
@@ -438,7 +517,7 @@ template <int Rank, uint Most, typename T, typename At, typename Emit>
     constexpr int L = At::lanes;
     constexpr uint4 stride(1U, 3U, 9U, 27U);
     constexpr uint rows = stride[Rank - 1];
-    const auto lattice = Lattice<Rank>::at(at.at.value(), at.period);
+    const auto lattice = Lattice<Rank>::at(at.at.value(), at.period, at.slant);
     return fold(impulses, initial, [&](const uint impulse, const T& held) {
         const uint stream = branch(at.stream, impulse);
         const auto offset = [&](const uint index) { return lanes_of<L, int>([&](const int axis) { return axis < Rank ? int(index / stride[axis] % 3U) - 1 : 0; }); };
@@ -523,7 +602,7 @@ struct Octaves {
         const auto raised = [&](const Terrain held, const Octave octave) __attribute__((always_inline)) {
             const auto scaled = octave.placed(at);
             const auto carried = spectrum.advection != 0.0F ? scaled.moved(scaled.at + gradient(held.relief) * spectrum.advection) : scaled;
-            const auto aimed = Tiled || spectrum.turn == 0.0F ? carried : carried.moved(carried.at.template turned<Rank>(bearing(spectrum.turn * float(octave.index))));
+            const auto aimed = spectrum.turn == 0.0F || metal::any(at.period > 0) ? carried : carried.moved(carried.at.template turned<Rank>(bearing(spectrum.turn * float(octave.index))));
             const Dual<L> noise = source(aimed);
             const Dual<L> eased = spectrum.damping != 0.0F ? eased_by(held.relief.slope_energy()) : Dual<L>(1.0F);
             const Dual<L> relief = held.relief + noise * octave.share();
@@ -538,12 +617,13 @@ struct Octaves {
                 return Terrain{held.level * (held.control + (noise + offset) * share), 1.0F, relief};
             } else {
                 const Dual<L> own = Law == metal_fractal_code_turbulence ? aimed.magnitude(noise) : noise;
-                return Terrain{held.level + own * share, held.control + octave.share(), relief};
+                return Terrain{held.level + own * share, held.control + octave.share() * (Law == metal_fractal_code_fbm ? octave.share() : 1.0F), relief};
             }
         };
         const Terrain start{float(multiplying), float(feeding || Law == metal_fractal_code_multifractal), 0.0F};
         const Terrain formed = octave_fold<Most>(start, spectrum, raised);
-        return feeding || multiplying ? formed.level : formed.level * safe_div(1.0F, formed.control.value);
+        const float total = formed.control.value;
+        return feeding || multiplying ? formed.level : formed.level * safe_div(1.0F, Law == metal_fractal_code_fbm ? metal::sqrt(total) : total);
     }
 };
 
@@ -582,6 +662,17 @@ struct Cascade {
 };
 
 static inline auto fbm(const uint seed, const metal_octaves_parameters spectrum) { return gradient_noise(seed).octaves(Octaves<>{spectrum}); }
+
+template <uint Most = metal_octaves_limit_count>
+static inline auto normalized_deviation(const metal_octaves_parameters spectrum) -> float {
+    const float2 summed = octave_fold<Most>(float2(0.0F), spectrum, [](const float2 sum, const Octave octave) { return sum + octave.share() * float2(1.0F, octave.share()); });
+    return safe_div(metal::sqrt(summed.y), summed.x);
+}
+
+static inline auto perlin_noise(const uint seed, const metal_octaves_parameters spectrum) {
+    const float scale = normalized_deviation(spectrum) / noise_reach;
+    return fbm(seed, spectrum).then([scale](const auto level, const auto) __attribute__((always_inline)) { return level * scale; });
+}
 
 template <typename Point>
 static inline auto fbm(const Point point, const metal_octaves_parameters spectrum, const uint field, const float footprint = 0.0F) -> float {
@@ -626,7 +717,7 @@ struct Wavelets {
             metal::matrix<float, L, L> lost_slope;
         };
 
-        const float gain = noise_deviation / metal::sqrt(0.5F * float(metal::max(Steps<Most>(impulses).count, 1U)) * envelope.energy);
+        const float gain = metal::rsqrt(0.5F * float(metal::max(Steps<Most>(impulses).count, 1U)) * envelope.energy);
         const Packet summed = splatted<L>(Packet{}, place, Steps<Most>(impulses), [&](const Packet sum, const Impulse<L> impulse) __attribute__((always_inline)) {
             const float4 draw = unit_draws(pcg(impulse.words));
             const metal::vec<float, L> wave = aimed(draw, impulse.site.xy);
@@ -646,7 +737,7 @@ struct Wavelets {
             };
             return Packet{kept > 0.0F ? lit() : sum.wave, energy, sum.lost_slope + slopes * missing};
         });
-        const float normalization = Filtered ? safe_div(noise_deviation * noise_deviation, summed.energy.y) : 0.0F;
+        const float normalization = Filtered ? safe_div(1.0F, summed.energy.y) : 0.0F;
         const Dual<L> lost(0.0F, 0.0F, metal::matrix<float, L, L>(0.0F), normalization * summed.energy.x, summed.lost_slope * normalization);
         return Dual_vector<2, N>::made([&](const int part) __attribute__((always_inline)) { return composed<Rank>(summed.wave[part] + lost, at.at); });
     }
@@ -657,16 +748,18 @@ static inline auto gabor_noise(const Wavelets<Heading, Most> wavelets, const uin
     return field_of([wavelets](const auto& at) __attribute__((always_inline)) { return wavelets(at)[1]; }).branched(seed);
 }
 
+template <int N>
+static inline auto phase_of(const Dual_vector<2, N> wave) -> Dual<N> {
+    const Dual<N> phase = turn(wave[0], wave[1]);
+    const float resolved = metal::length_squared(wave.value());
+    const float hidden = 0.5F * (wave[0].variance + wave[1].variance);
+    const float coherence = metal::sqrt(safe_div(resolved, resolved + hidden, 1.0F));
+    return {phase.value, phase.slope * coherence, phase.curvature * coherence, phase.variance, phase.slope_covariance};
+}
+
 template <typename Heading, uint Most>
 static inline auto phasor_noise(const Wavelets<Heading, Most> wavelets, const uint seed) {
-    return field_of([wavelets](const auto& at) __attribute__((always_inline)) {
-        const auto wave = wavelets(at);
-        const auto phase = turn(wave[0], wave[1]);
-        const float resolved = metal::length_squared(wave.value());
-        const float hidden = 0.5F * (wave[0].variance + wave[1].variance);
-        const float coherence = metal::sqrt(safe_div(resolved, resolved + hidden, 1.0F));
-        return decltype(phase){phase.value, phase.slope * coherence, phase.curvature * coherence, phase.variance, phase.slope_covariance};
-    }).branched(seed);
+    return field_of([wavelets](const auto& at) __attribute__((always_inline)) { return phase_of(wavelets(at)); }).branched(seed);
 }
 
 // --- [SHARDS]
@@ -700,10 +793,10 @@ static inline auto shard_noise(const float sharpness, const uint seed, const uin
         constexpr int rank = decltype(at)::rank;
         const Impulse_kernel envelope = impulse_quadratures[rank - 1];
         const float contrast = sharpness * sharpness * envelope.width;
-        const float gain = noise_deviation * metal::sqrt((1.0F + contrast) / (contrast * envelope.energy * float(shards.count)));
+        const float gain = metal::sqrt((1.0F + contrast) / (contrast * envelope.energy * float(shards.count)));
         const auto summed = [&](const auto place) __attribute__((always_inline)) {
             constexpr int L = decltype(place)::lanes;
-            const auto lattice = Lattice<rank>::at(place.at.value(), place.period);
+            const auto lattice = Lattice<rank>::at(place.at.value(), place.period, place.slant);
             const auto row = [&](const Dual<L>& sum, const uint4 mixed, const auto offset, const float3 squared) __attribute__((always_inline)) {
                 const auto added = [&]() __attribute__((always_inline)) {
                     const auto normal = [&](const int lane) { return unit_gradient<rank>(pcg(cell_words(mixed[lane])), place.phase); };
@@ -715,15 +808,20 @@ static inline auto shard_noise(const float sharpness, const uint seed, const uin
                                    __attribute__((always_inline)) { return impulse_rows<decltype(place)::repeats>(lattice, branch(place.stream, index), held, row); };
             return fold(shards, Dual<L>(), splat) * gain;
         };
-        return at.resolved({0.0F, noise_deviation * noise_deviation, envelope.width, 1.0F}, [&]() __attribute__((always_inline)) { return at.local(summed); });
+        return at.resolved({0.0F, 1.0F, envelope.width, 1.0F}, [&]() __attribute__((always_inline)) { return at.local(summed); });
     }).branched(seed);
 }
 
 // --- [LATTICE_TILING]
 
+struct Tiling_start {
+    float2 ahead = float2(0.0F);
+    int2 cell = int2(0);
+};
+
 template <typename Sample, typename Value>
-static inline auto stochastic_tiling(const float2 point, const float sharpness, const uint seed, const Value mean, const Sample sample) -> Value {
-    const float2 skewed = float2(point.x, 0.0F) + point.y * metal::rsqrt(3.0F) * float2(-1.0F, 2.0F);
+static inline auto stochastic_tiling(const float2 point, const Tiling_start start, const float sharpness, const uint seed, const Value mean, const Sample sample) -> Value {
+    const float2 skewed = float2(point.x, 0.0F) + point.y * metal::rsqrt(3.0F) * float2(-1.0F, 2.0F) + start.ahead;
     const float2 local = metal::fract(skewed);
     const int2 cell = int2(metal::floor(skewed));
     const bool upper = local.x + local.y > 1.0F;
@@ -731,14 +829,17 @@ static inline auto stochastic_tiling(const float2 point, const float sharpness, 
     const float3 share = metal::powr(metal::max(float3(1.0F - near.x - near.y, near), 0.0F), metal::max(sharpness, 1.0F));
     const Value sum = unrolled<0, 3>(Value(0.0F), [&](const int corner, const Value held) {
         const int2 site = cell + metal::select(int2(corner == 1, corner == 2), int2(upper), corner == 0);
-        return held + share[corner] * (sample(unit_draws(site, seed)) - mean);
+        const int2 numbered = as_type<int2>(as_type<uint2>(site) + as_type<uint2>(start.cell));
+        const float2 away = float2(site) - start.ahead;
+        return held + share[corner] * (sample(unit_draws(numbered, seed), float2(away.x + 0.5F * away.y, 0.5F * metal::sqrt(3.0F) * away.y)) - mean);
     });
     return mean + sum * metal::rsqrt(metal::length_squared(share));
 }
 
 template <typename Sample>
-static inline auto stochastic_tiling(const float2 point, const float sharpness, const uint seed, const Normal_scores histogram, const Sample scored, const float4 hidden = 0.0F) -> float4 {
-    return histogram.restored(stochastic_tiling(point, sharpness, seed, float4(0.0F), scored), hidden);
+static inline auto stochastic_tiling(
+    const float2 point, const Tiling_start start, const float sharpness, const uint seed, const Normal_scores histogram, const Sample scored, const float4 hidden = 0.0F) -> float4 {
+    return histogram.restored(stochastic_tiling(point, start, sharpness, seed, float4(0.0F), scored), hidden);
 }
 
 // --- [CELLULAR_NOISE]
@@ -750,7 +851,7 @@ static inline auto voronoi_noise(const metal_voronoi_parameters record, const me
         constexpr float least_exponent = 0x1p-5F;
         const float extent = 0.5F + 0.5F * record.randomness;
         const float exponent = metal::max(record.exponent, least_exponent);
-        const float scale = metal::powr(float(rank), -1.0F / exponent) / extent;
+        const float scale = metal::powr(float(rank), -1.0F / exponent) / extent * normalized_deviation<most>(octaves);
         const Cells<Euclidean_norm, 1U> polygons{{}, record.randomness, 0.0F};
         const Cells<Minkowski_norm> cells{{exponent}, record.randomness, 0.0F};
         const Octaves<metal_fractal_code_fbm, most> summed{octaves};
@@ -838,7 +939,7 @@ template <typename At>
     constexpr float turns_per_unit = math_tau / 20.0F;
     const auto across = record.type == metal_wave_type_code_rings && At::rank > 1 ? length(at.at[0], at.at[1]) : at.at[0];
     const auto steady = across + (periods - across.value);
-    const auto bent = [&]() __attribute__((always_inline)) { return steady + fbm(seed, octaves).scaled(turns_per_unit * record.detail_scale)(at) * (distortion / math_tau); };
+    const auto bent = [&]() __attribute__((always_inline)) { return steady + perlin_noise(seed, octaves).scaled(turns_per_unit * record.detail_scale)(at) * (distortion / math_tau); };
     const auto phase = distortion != 0.0F ? bent() : steady;
     return with_profile(record.profile, [&](const auto wave) { return at.averaged(wave, phase); });
 }
@@ -879,7 +980,7 @@ static inline auto white_noise(const uint seed) {
         constexpr int L = decltype(at)::lanes;
         constexpr int N = decltype(at)::variables;
         const auto steps = at.footprint();
-        const auto lattice = Lattice<rank>::at(at.at.value(), at.period);
+        const auto lattice = Lattice<rank>::at(at.at.value(), at.period, at.slant);
         const auto reach = 0.5F * (metal::abs(steps[0]) + metal::abs(steps[1]));
         const float seen = frequency_clamp(0.5F * noise_footprint(steps));
         const auto low = metal::vec<int, L>(metal::floor(lattice.local - reach));
@@ -914,20 +1015,21 @@ template <metal_noise_basis_code Basis, typename At>
     } else if constexpr (Basis == metal_noise_basis_code_wave) {
         return wave_noise(still, source.wave, source.octaves, source.distortion, periods, branch(field, 0U));
     } else {
-        const auto at = domain_warped(still, source.distortion, source.stages, field);
+        const auto at = domain_warped(still, source.distortion / noise_reach, source.stages, field);
         if constexpr (Basis == metal_noise_basis_code_perlin) {
-            const auto level = gradient_noise(branch(field, 1U)).octaves(Cascade{source.octaves, source.perlin})(at);
-            return source.perlin.fractal == metal_fractal_code_fbm ? 0.5F + 0.5F * level : level;
+            const auto level = perlin_noise(branch(field, 1U)).octaves(Cascade{source.octaves, source.perlin})(at);
+            return source.perlin.fractal == metal_fractal_code_fbm ? 0.5F + level * (0.5F * normalized_deviation(source.octaves)) : level;
         } else if constexpr (Basis == metal_noise_basis_code_voronoi) {
             return voronoi_noise(source.voronoi, source.octaves, field)(at);
         } else if constexpr (Basis == metal_noise_basis_code_gabor) {
             constexpr uint impulses = 8U;
             const Wavelets<> wavelets{.frequency = source.gabor.frequency, .spread = 1.0F - source.gabor.anisotropy, .impulses = impulses, .heading = {source.gabor.orientation}};
-            return 0.5F + 0.5F * gabor_noise(wavelets, field)(at);
+            return 0.5F + gabor_noise(wavelets, field)(at) * (0.5F / noise_reach);
         } else if constexpr (Basis == metal_noise_basis_code_shard) {
             constexpr float dullest = 0x1p-6F;
             const Octaves<metal_fractal_code_fbm, metal_octaves_limit_cells> octaves{source.octaves};
-            return 0.5F + 0.5F * shard_noise(metal::max(source.shard.sharpness, dullest), branch(field, 1U), source.shard.count).octaves(octaves)(at);
+            const float scale = normalized_deviation<metal_octaves_limit_cells>(source.octaves) / noise_reach;
+            return 0.5F + shard_noise(metal::max(source.shard.sharpness, dullest), branch(field, 1U), source.shard.count).octaves(octaves)(at) * (0.5F * scale);
         } else {
             return white_noise(field)(at);
         }
@@ -949,19 +1051,19 @@ template <typename Value, metal_noise_basis_code Basis, int Rank>
 }
 
 template <typename Then>
-[[gnu::always_inline]] static inline auto with_noise(const metal_noise_source_parameters source, const Then then) {
+[[gnu::always_inline]] static inline auto with_basis(const metal_noise_basis_code basis, const int dimensions, const Then then) {
     return chosen<metal_noise_basis_code_perlin,
         metal_noise_basis_code_voronoi,
         metal_noise_basis_code_gabor,
         metal_noise_basis_code_magic,
         metal_noise_basis_code_wave,
         metal_noise_basis_code_shard,
-        metal_noise_basis_code_white>(source.basis, [&](const auto basis) { return chosen<1, 2, 3, 4>(metal::max(source.dimensions, 1), [&](const auto rank) { return then(basis, rank); }); });
+        metal_noise_basis_code_white>(basis, [&](const auto known) { return chosen<1, 2, 3, 4>(metal::max(dimensions, 1), [&](const auto rank) { return then(known, rank); }); });
 }
 
 template <typename Value = Dual<2>, typename Pixel = float>
 [[gnu::always_inline]] static inline auto basis_sample(const metal_noise_source_parameters source, const float4 point, const uint field, const Pixel pixel = 0.0F) -> Value {
-    return with_noise(source, [&](const auto basis, const auto rank) {
+    return with_basis(source.basis, source.dimensions, [&](const auto basis, const auto rank) {
         constexpr int axes = decltype(rank)::value;
         const float distance = source.wave.type == metal_wave_type_code_rings ? metal::length(point.xy) : point.x;
         return source_level<Value, decltype(basis)::value, axes>(source, point, float3(distance, point.z, axes == 4 ? point.w : 0.0F), field, metal::float2x2(pixel));
@@ -991,11 +1093,13 @@ template <typename Value, metal_noise_basis_code Basis, int Rank>
 
 template <typename Value = Dual<2>, typename Pixel = float>
 [[gnu::always_inline]] static inline auto noise_sample(const metal_noise_source_parameters source, const float4 point, const uint field, const Pixel pixel = 0.0F) -> Value {
-    return with_noise(source, [&](const auto basis, const auto rank) { return noise_sample<Value, decltype(basis)::value, decltype(rank)::value>(source, point, field, metal::float2x2(pixel)); });
+    return with_basis(source.basis, source.dimensions, [&](const auto basis, const auto rank) {
+        return noise_sample<Value, decltype(basis)::value, decltype(rank)::value>(source, point, field, metal::float2x2(pixel));
+    });
 }
 
 [[gnu::always_inline]] static inline auto noise_pair(const metal_noise_source_parameters source, const float4 point, const uint2 fields, const float footprint = 0.0F) -> float2 {
-    return with_noise(source, [&](const auto basis, const auto rank) {
+    return with_basis(source.basis, source.dimensions, [&](const auto basis, const auto rank) {
         constexpr auto code = decltype(basis)::value;
         const auto sample = [&](const uint field) { return noise_sample<float, code, decltype(rank)::value>(source, point, field, metal::float2x2(footprint)); };
         const float first = sample(fields.x);
@@ -1012,27 +1116,44 @@ static inline auto summed_octaves(const float ratio, const float octaves) -> flo
     return safe_div(1.0F - last, 1.0F - ratio, whole) + (octaves - whole) * (octaves - whole) * last;
 }
 
-template <uint Most = metal_octaves_limit_count>
-static inline auto self_affine(const Dual_vector<3, 2> at, const float3 wavelength, const float hurst, const uint seed, const float finest = finest_relief, const float span = 0.0F) -> Relief_bands {
+static inline auto facet_noise(const uint seed) {
+    return field_of([](const auto at) __attribute__((always_inline)) {
+        return at.local([](const auto place) __attribute__((always_inline)) -> Dual<3> {
+            constexpr float gain = 2.7386128F;
+            const auto lattice = Lattice<3>::at(place.at.value() + unit_draws(pcg(uint3(place.stream, 0U, 0U))), place.period, place.slant);
+            const float3 x = lattice.local;
+            const bool3 after(x.y > x.x, x.z > x.x, x.z > x.y);
+            const int3 before(int(after.x) + int(after.y), int(!after.x) + int(after.z), int(!after.y) + int(!after.z));
+            const float4 levels =
+                lanes_of<4, float>([&](const int corner) { return gain * signed_draws(hashed(lattice.template neighbor<decltype(place)::repeats>(int3(before < corner)), place.stream)).x; });
+            const float3 slope = lanes_of<3, float>([&](const int axis) { return levels[before[axis] + 1] - levels[before[axis]]; });
+            return {levels.x + metal::dot(x, slope), slope};
+        });
+    }).branched(seed);
+}
+
+template <uint Most, int N, typename Noise>
+[[gnu::always_inline]] static inline auto self_affine(
+    const Place<3, N, true> at, const metal::float2x2 sides, const float3 wavelength, const float hurst, const float finest, const float span, const float steepness, const Noise noise)
+    -> Relief_bands<N> {
     struct Drawn {
-        Dual<2> level;
-        Dual<2> support;
+        Dual<N> level;
+        Dual<N> support;
         float power;
         float steepness;
     };
 
-    constexpr Lattice_kernel support = lattice_quadratures[2];
-    constexpr float steepness = (0.5F + support.falloff / 3.0F) / support.width;
     const float shortest = metal::max(finest, finest_relief);
-    const float3 frequency = 1.0F / metal::max(wavelength, shortest);
-    const auto scaled = Place<3, 2, true>{at, metal::float2x2(1.0F), int3(0), 0U, 0U}.scaled(frequency);
+    const float3 longest = metal::max(wavelength, shortest);
+    const float3 frequency = 1.0F / longest;
+    const auto scaled = at.repeating(sides, longest);
     const auto across = scaled.displacement(0);
     const auto down = scaled.displacement(1);
     const auto x = length_squared(across);
     const auto y = length_squared(down);
     const auto projected = 0.5F * (x + y + length(x - y, 2.0F * dot(across, down)));
     const float spread = metal::max3(scaled.at[0].variance, scaled.at[1].variance, scaled.at[2].variance);
-    const Dual<2> width = sqrt(max(projected, 12.0F * spread));
+    const Dual<N> width = sqrt(max(projected, 12.0F * spread));
     const float rate = metal::max3(frequency.x, frequency.y, frequency.z);
     const float drawable = metal::clamp(1.0F - metal::log2(rate * shortest), 1.0F, float(Most));
     const float persistence = metal::exp2(-hurst);
@@ -1040,7 +1161,6 @@ static inline auto self_affine(const Dual_vector<3, 2> at, const float3 waveleng
     const float power = 1.0F / summed_octaves(lasting, drawable);
     const auto sampled = [&] {
         const float count = metal::min(-metal::log2(metal::max(width.value, FLT_MIN)), drawable);
-        const auto noise = gradient_noise(seed);
         return octave_fold<Most>(Drawn{}, {.detail = count - 1.0F, .roughness = persistence, .lacunarity = 2.0F}, [&](const Drawn sum, const Octave octave) {
             const auto visible = smootherstep(saturate(2.0F * (1.0F - width * octave.frequency)));
             const auto weight = visible * (octave.amplitude * metal::min(drawable - float(octave.index), 1.0F));
@@ -1053,21 +1173,30 @@ static inline auto self_affine(const Dual_vector<3, 2> at, const float3 waveleng
     const Drawn drawn = width.value < 1.0F ? sampled() : Drawn{};
     const float lost = metal::saturate(1.0F - power * drawn.power);
     const float finer = steepness * power * metal::fdim(summed_octaves(4.0F * lasting, drawable), drawn.steepness);
-    const auto unresolved = hidden(scaled.at[0], finer) + hidden(scaled.at[1], finer) + hidden(scaled.at[2], finer);
-    const float scale = metal::sqrt(power) / noise_deviation;
-    return {drawn.level * scale + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), lost, unresolved.slope_covariance), drawn.support.without_unresolved_variance() * scale};
+    const auto unresolved = unrolled<0, 3>(metal::matrix<float, N, N>(0.0F),
+        [&](const int axis, const metal::matrix<float, N, N> sum) { return sum + (scaled.at[axis].slope_covariance + Dual<N>::outer(scaled.at[axis].slope, scaled.at[axis].slope)) * finer; });
+    const float scale = metal::sqrt(power);
+    return {drawn.level * scale + Dual<N>(0.0F, 0.0F, metal::matrix<float, N, N>(0.0F), lost, unresolved), drawn.support.without_unresolved_variance() * scale};
 }
 
-static inline auto relief_bands(const Place<3, 2, true> at, const float3 pitch, const float persistence, const uint seed, const float span = 0.0F) -> Relief_bands {
-    return self_affine(at.at, pitch, -metal::log2(persistence), seed, finest_relief, span);
+template <uint Most = metal_octaves_limit_count>
+static inline auto self_affine(const Dual_vector<3, 2> at,
+    const float3 wavelength,
+    const float hurst,
+    const uint seed,
+    const float finest = finest_relief,
+    const float span = 0.0F,
+    const metal::float2x2 sides = metal::float2x2(0.0F)) -> Relief_bands<> {
+    return self_affine<Most>(Place<3, 2, true>{at, metal::float2x2(1.0F), int3(0), 0U, 0U}, sides, wavelength, hurst, finest, span, gradient_steepness, gradient_noise(seed));
 }
 
-static inline auto ruggedness(const Surface_location at, const float3 pitch, const float persistence, const uint seed) -> Dual<2> {
-    return self_affine(at.coordinates(), pitch, -metal::log2(persistence), seed, finest_relief, 0.0F).height;
+template <uint Most = metal_octaves_limit_count>
+static inline auto self_affine(const Surface_location at, const float3 wavelength, const float hurst, const uint seed, const float finest = finest_relief, const float span = 0.0F) -> Relief_bands<> {
+    return self_affine<Most>(at.coordinates(), wavelength, hurst, seed, finest, span, metal::float2x2(at.sides[0].xy, at.sides[1].xy));
 }
 
 static inline auto undulation(const Surface_location at, const float3 pitch, const uint seed) -> Dual<2> {
-    return along(gradient_noise(seed).scaled(1.0F / metal::max(pitch, finest_relief))(at), at) * (1.0F / noise_deviation);
+    return along(gradient_noise(seed).repeating(metal::float2x2(at.sides[0].xy, at.sides[1].xy), metal::max(pitch, finest_relief))(at), at);
 }
 
 template <uint Most = wander_octaves>
@@ -1213,4 +1342,86 @@ static inline auto self_affine_fields(const Surface_location at,
 static inline auto uneven(const float3 at, const float size, const float hurst, const float deviation, const float blur, const uint seed) -> float {
     return deviation > 0.0F && size > 0.0F ? wander(at, size, hurst, 1.0F, blur, seed).uneven(0)(deviation) : 1.0F;
 }
+
+// --- [NOISE_FIELDS]
+
+struct Noise_place {
+    float4 at;
+    metal::float2x4 steps;
+    float4 hidden;
+    int4 period;
+    int rank;
+
+    template <int Rank>
+    [[gnu::always_inline]] auto place() const -> Place<Rank, 2, true, true> {
+        constexpr int L = Place<Rank, 2>::lanes;
+        const auto axes =
+            Dual_vector<L, 2>::made([&](const int axis) { return axis < Rank ? Dual<2>(at[axis], float2(steps[0][axis], steps[1][axis]), metal::float2x2(0.0F), hidden[axis]) : Dual<2>(); });
+        return {axes, metal::float2x2(1.0F), lanes_of<L, int>([&](const int axis) { return axis < Rank ? period[axis] : 0; }), 0U, 0U};
+    }
+};
+
+template <typename Read>
+[[gnu::always_inline]] inline auto field_noise::placed(const Field_site at, const Read read) const -> Noise_place {
+    const Field_site laid = place(read.placed(read.timed(at, clock), place.basis));
+    const float4 rate(safe_div(float3(1.0F), float3(wavelength)), evolution);
+    const float4 whole(laid.period(), period);
+    const float4 laps = whole * rate;
+    const float4 cells = lanes_of<4, float>([&](const int axis) { return laps[axis] > 0.0F ? metal::max(pattern_repeat_count(laps[axis], metal::floor(laps[axis])), 1.0F) : 0.0F; });
+    const float4 fitted = metal::select(rate, safe_div(cells, whole), cells > 0.0F);
+    const uint4 varying = uint4(fitted > 0.0F);
+    const uint4 before(0U, varying.x, varying.x + varying.y, varying.x + varying.y + varying.z);
+    const auto packed = [&](const float4 along) { return lanes_of<4, float>([&](const int lane) { return metal::dot(along, float4(varying * uint4(before == uint(lane)))); }); };
+    const float4 travel(float3(drift), -1.0F);
+    const float4 swept = travel * laid.shutter * fitted;
+    return {
+        packed((float4(laid.point, 0.0F) - travel * laid.time) * fitted),
+        metal::float2x4(packed(float4(laid.dx, 0.0F) * fitted), packed(float4(laid.dy, 0.0F) * fitted)),
+        packed(swept * swept / 12.0F),
+        int4(packed(cells)),
+        metal::max(int(before.w + varying.w), 1)
+    };
+}
+
+template <metal_noise_basis_code Basis, typename At>
+[[gnu::always_inline]] inline auto field_noise::answered(const At at, const uint field) const -> Field_sample {
+    const auto ranked_level = [](const Dual<2> level) { return Field_sample(beyond_slope(level), beyond_slope(ranked(level))); };
+    if constexpr (Basis == metal_noise_basis_code_perlin) {
+        return ranked_level(gradient_noise(field).octaves(Cascade{octaves, perlin})(at));
+    } else if constexpr (Basis == metal_noise_basis_code_gabor) {
+        const Wavelets<> wavelets{.frequency = gabor.frequency, .spread = 1.0F - gabor.anisotropy, .impulses = impulses, .heading = {gabor.orientation}};
+        const auto waves = wavelets(at.branched(field));
+        return Field_sample(beyond_slope(waves[1]), beyond_slope(ranked(waves[1])), beyond_slope(phase_of(waves)));
+    } else if constexpr (Basis == metal_noise_basis_code_shard) {
+        constexpr float dullest = 0x1p-6F;
+        return ranked_level(shard_noise(metal::max(shard.sharpness, dullest), field, shard.count).octaves(Octaves<metal_fractal_code_fbm, metal_octaves_limit_cells>{octaves})(at));
+    } else if constexpr (Basis == metal_noise_basis_code_voronoi) {
+        const auto own = [&] {
+            return Cells<Minkowski_norm, 1U>{{voronoi.exponent}, voronoi.randomness, 0.0F}(at.branched(field).branched(0U).moved(at.at + 0.5F * (1.0F - voronoi.randomness))).level();
+        };
+        return Field_sample(beyond_slope(voronoi_noise(voronoi, octaves, field)(at)), Dual<2>(), Dual<2>(), drawn != 0U ? own() : Dual<2>());
+    } else if constexpr (Basis == metal_noise_basis_code_wave) {
+        const float bending = safe_div(distortion * math_tau * noise_reach, normalized_deviation(octaves));
+        return beyond_slope(wave_noise(wave, octaves, bending, field)(at));
+    } else if constexpr (Basis == metal_noise_basis_code_magic) {
+        constexpr float repeat = math_tau / 5.0F;
+        return beyond_slope(magic_noise(magic.depth, distortion)(at.moved(at.at * repeat)));
+    } else {
+        return white_noise(field)(at);
+    }
+}
+
+template <metal_noise_basis_code Basis, int Rank>
+[[gnu::noinline]] static inline auto noise_answer(const thread field_noise& noise, const thread Noise_place& laid) -> Field_sample {
+    constexpr bool bends = Basis != metal_noise_basis_code_wave && Basis != metal_noise_basis_code_magic;
+    const uint field = branch(noise.seed, 0U);
+    return noise.template answered<Basis>(domain_warped(laid.template place<Rank>(), bends ? noise.distortion : 0.0F, noise.stages, field), branch(field, 1U));
+}
+
+template <typename Read>
+[[gnu::always_inline]] inline auto field_noise::operator()(const Field_site at, const Read read) const -> Field_sample {
+    const Noise_place laid = placed(at, read);
+    return with_basis(basis, laid.rank, [&](const auto known, const auto rank) { return noise_answer<decltype(known)::value, decltype(rank)::value>(*this, laid); });
+}
+
 #endif

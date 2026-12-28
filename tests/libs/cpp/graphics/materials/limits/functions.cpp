@@ -88,7 +88,11 @@ auto sawn(const Board& board, const std::array<float, 3> at) -> std::array<float
 }
 
 auto damp_height(const Wall wall, const float years) -> float {
-    return material_capillary_height({.thickness = wall.thickness, .suction = wall.suction, .water_content = wall.water_content, .evaporation = wall.evaporation}, years, 0.0F, 0.0F);
+    return material_capillary_height(
+        {.thickness = wall.thickness, .suction = wall.suction, .water_content = wall.water_content, .evaporation = packed_float2(wall.evaporation, 0.0F), .open = packed_float2(1.0F, 0.0F)},
+        years,
+        0.0F,
+        0.0F);
 }
 
 auto fading_dose(const float lightfastness, const float filtered) -> float { return material_fading_dose(lightfastness, filtered); }

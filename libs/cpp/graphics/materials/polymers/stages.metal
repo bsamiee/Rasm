@@ -3,7 +3,6 @@
 #include "compounds.h"
 #include "foams.h"
 #include "graphics/materials/forming.h"
-#include "graphics/materials/stated_steps.h"
 #include "molding.h"
 #include "pressing.h"
 #include "printing.h"
@@ -12,9 +11,7 @@
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 MATERIAL_STAGE(material_stress_whitening);
-MATERIAL_STAGE(material_photoaging);
 MATERIAL_STAGE(material_bloom);
-MATERIAL_STAGE(material_chips);
 MATERIAL_STAGE(material_composite);
 MATERIAL_STAGE(material_compound);
 MATERIAL_STAGE(material_foaming);

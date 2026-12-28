@@ -1,8 +1,8 @@
 {
-    "material_paper_aging": {
-        "shelved": { "color": [0.8, 0.62, 0.34], "yellowing": 0.35, "rim": 0.9, "reach": 0.012 },
-        "rag": { "base": "shelved", "color": [0.86, 0.73, 0.48], "yellowing": 0.25, "rim": 0.6, "seed": 1 },
-        "acid_newsprint": { "base": "shelved", "color": [0.72, 0.5, 0.24], "yellowing": 1.3, "rim": 2.2, "reach": 0.02, "seed": 3 }
+    "material_dye": {
+        "shelf_browned": { "source": "Browning of a page by its own acid, and more at the rim. Colors and depths estimated", "synonyms": ["toned paper", "browned paper", "yellowed paper"], "color": [0.8, 0.62, 0.34], "depth": 0.35, "rim": 0.9, "rim_reach": 0.012 },
+        "rag_browned": { "base": "shelf_browned", "color": [0.86, 0.73, 0.48], "depth": 0.25, "rim": 0.6, "seed": 1 },
+        "acid_browned": { "base": "shelf_browned", "synonyms": ["old newsprint"], "color": [0.72, 0.5, 0.24], "depth": 1.3, "rim": 2.2, "rim_reach": 0.02, "seed": 3 }
     },
     "material_foxing": {
         "iron": {

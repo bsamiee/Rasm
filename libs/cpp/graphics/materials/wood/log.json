@@ -564,15 +564,7 @@
             "youth": 0.5,
             "youth_reach": 0.06
         },
-        "uneven": {
-            "rhythm": { "thickness": 1.0, "variation": 0.7, "correlation": 0.35, "extent": 40.0, "pinching": 0.6, "doublings": 5 },
-            "latewood": { "contrast": 0.35, "coherence": 0.2 },
-            "extractives": { "contrast": 1.6, "coherence": 0.2 },
-            "density": { "contrast": 0.2, "coherence": 0.3 },
-            "vigor": 0.5,
-            "youth": 0.8,
-            "youth_reach": 0.1
-        },
+        "uneven": { "base": "even", "rhythm": { "variation": 0.7, "pinching": 0.6 }, "extractives": { "contrast": 1.6, "coherence": 0.2 }, "vigor": 0.5, "youth": 0.8, "youth_reach": 0.1 },
         "northern": {
             "rhythm": { "thickness": 1.0, "variation": 0.55, "correlation": 0.45, "extent": 60.0, "pinching": 0.3, "doublings": 5 },
             "latewood": { "contrast": 0.45, "coherence": 0.3 },
@@ -590,7 +582,7 @@
         "conifer": {
             "years": "northern",
             "swells": { "amplitude": 0.0025, "wavelength": 0.08, "hinge": 0.35, "persistence": 0.08, "roughness": 0.42, "octaves": 4 },
-            "branches": { "color": [0.24, 0.095, 0.035], "stain": 0.5, "spacing": 0.32, "stagger": 0.25, "count": 5, "size": 0.075, "spread": 1.8, "rise": 0.17, "lead": 0.1, "life": 0.09, "shed": 0.16, "collar": 1.6, "bark": 0.0009, "trail": 0.8 },
+            "branches": { "limbs": [{ "name": "whorls", "spacing": 0.32, "stagger": 0.25, "count": 5, "size": 0.075, "spread": 1.8, "rise": 0.17, "life": 0.09, "shed": 0.16 }], "color": [0.24, 0.095, 0.035], "stain": 0.5, "lead": 0.1, "collar": 1.6, "bark": 0.0009, "trail": 0.8 },
             "radius": 0.17,
             "taper": 0.011,
             "eccentricity": 0.1,
@@ -601,19 +593,19 @@
         "limby": {
             "years": "even",
             "swells": { "amplitude": 0.006, "wavelength": 0.09, "hinge": 0.25, "persistence": 0.09, "roughness": 0.5, "octaves": 4 },
-            "branches": { "color": [0.13, 0.06, 0.028], "stain": 0.7, "spacing": 0.5, "stagger": 0.25, "count": 2, "size": 0.13, "spread": 1.4, "rise": 0.5, "lead": 0.1, "life": 0.14, "shed": 0.3, "collar": 1.6, "bark": 0.0012, "trail": 1.5 },
+            "branches": { "limbs": [{ "name": "whorls", "spacing": 0.5, "stagger": 0.25, "count": 2, "size": 0.13, "spread": 1.4, "rise": 0.5, "life": 0.14, "shed": 0.3 }], "color": [0.13, 0.06, 0.028], "stain": 0.7, "lead": 0.1, "collar": 1.6, "bark": 0.0012, "trail": 1.5 },
             "radius": 0.3,
             "taper": 0.012,
             "eccentricity": 0.18,
             "sweep": 0.016,
             "sweep_span": 0.8
         },
-        "one_limb": { "base": "broadleaf", "branches": { "placed": [{ "base": "sound", "height": 0.3 }], "color": [0.13, 0.06, 0.028], "stain": 0.7, "lead": 0.1, "collar": 1.6, "trail": 1.5, "bark": 0.0012 } },
+        "one_limb": { "base": "broadleaf", "branches": { "limbs": [{ "base": "sound", "height": 0.3 }], "color": [0.13, 0.06, 0.028], "stain": 0.7, "lead": 0.1, "collar": 1.6, "trail": 1.5, "bark": 0.0012 } },
         "burl": { "years": "even", "swells": { "amplitude": 0.012, "wavelength": 0.07, "hinge": 0.07, "persistence": 0.06, "roughness": 0.5, "octaves": 4 }, "radius": 0.3, "taper": 0.01, "eccentricity": 0.12, "sweep": 0.012, "sweep_span": 0.9, "branches": { "color": [0.12, 0.06, 0.034] } },
         "forked": {
             "years": "even",
             "swells": { "amplitude": 0.005, "wavelength": 0.08, "hinge": 0.2, "persistence": 0.08, "roughness": 0.5, "octaves": 4 },
-            "branches": { "spacing": 3.0, "stagger": 0.25, "count": 1, "size": 0.92, "rise": 1.12, "life": 5.0, "shed": 5.0, "collar": 0.8 },
+            "branches": { "limbs": [{ "name": "whorls", "spacing": 3.0, "stagger": 0.25, "count": 1, "size": 0.92, "rise": 1.12, "life": 5.0, "shed": 5.0 }], "collar": 0.8 },
             "radius": 0.3,
             "taper": 0.01,
             "eccentricity": 0.1,

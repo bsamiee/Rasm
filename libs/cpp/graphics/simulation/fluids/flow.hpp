@@ -18,8 +18,8 @@
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/simulation/domain.hpp"
+#include "graphics/simulation/followed_rows.hpp"
 #include "graphics/simulation/potentials/poisson.hpp"
-#include "graphics/simulation/rows.hpp"
 #include "graphics/simulation/world.hpp"
 
 #pragma clang assume_nonnull begin
@@ -48,7 +48,7 @@ public:
         std::shared_ptr<const Kept_fields> follows;
         std::uint32_t tracked;
         bool fenced;
-        bool warming;
+        Skins skins;
         bool colored;
         bool curled;
         std::vector<Drive> drives;
@@ -71,8 +71,7 @@ public:
         simulation_air air;
         simulation_fuel fuel;
         float interval{};
-        Enclosure enclosure{};
-        std::shared_ptr<const Lease> enclosed{};
+        Standing standing{};
         std::vector<std::shared_ptr<const Lease>> leases{};
     };
 
@@ -131,7 +130,6 @@ private:
     auto direct(bool fenced) const -> bool;
     auto transformed(const Level& finest) const -> std::vector<scheduling::Pass>;
     auto furnished(Fresh& fresh, const Scene& scene) const -> State;
-    auto enclosed(Step& step, const Scene& scene, State state) const -> std::expected<State, scheduling::Failure>;
     auto lowered(const Scene& scene, Field_moment moment) const -> std::expected<Lowered, scheduling::Failure>;
     auto stated(const Lowered& lowered, Span span, float rebased = 0.0F, std::uint32_t part = 0U) const -> simulation_fluid_step;
     auto divided(const Scene& scene, const Lowered& lowered, const Drafts& drafts, const State& from, const State& into, Span span) const -> std::vector<scheduling::Step>;

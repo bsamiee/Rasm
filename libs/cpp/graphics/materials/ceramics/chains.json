@@ -15,10 +15,11 @@
             "synonyms": ["rising damp under a damp-proof course", "damp brick wall foot"],
             "source": "A line that wanders by up to 12 cm and ends at the bed joint eight courses down, where a damp-proof course lies. Heights are a choice",
             "fields": {
-                "line": { "stage": "field_ramp", "start": [0.0, 0.66, 0.0], "end": [0.0, 1.66, 0.0] },
+                "line": { "stage": "field_ramp", "start": [0.0, 0.6519, 0.0], "end": [0.0, 1.6519, 0.0] },
                 "course": { "stage": "field_ramp", "start": [0.0, 0.6, 0.0], "end": [0.0, 1.6, 0.0] },
-                "patches": { "stage": "field_patches", "reach": 0.4, "finest": 0.004, "exponent": 3.0, "share": 0.6, "rise": 1.0, "seed": 11 },
-                "swing": { "stage": "field_combination", "operation": "product", "first": "patches", "other": 0.12, "share": 1.0 },
+                "patches": { "stage": "field_noise", "wavelength": [0.4, 0.4, 0.0], "octaves": { "detail": 6.64, "roughness": 0.7071, "lacunarity": 2.0 }, "seed": 11 },
+                "rising": { "stage": "field_combination", "operation": "greatest", "first": "patches", "other": -0.2533, "share": 1.0 },
+                "swing": { "stage": "field_combination", "operation": "product", "first": "rising", "other": 0.032, "share": 1.0 },
                 "drawn": { "stage": "field_combination", "operation": "sum", "first": "line", "second": "swing", "share": 1.0 },
                 "damp": { "stage": "field_combination", "operation": "least", "first": "drawn", "second": "course", "share": 1.0 }
             },

@@ -10,9 +10,13 @@ public import SwiftUI
 
 internal enum FilterFunction: String, EffectFunction {
     case blur = "imaging_blur"
+    case guided = "Imaging_guided"
+    case tone = "Nearby_tone"
+    case sharpen = "Adaptive_sharpen_parameters"
+    case kuwahara = "imaging_kuwahara"
 
     var name: String { "\(rawValue)_view" }
-    var textureName: String? { nil }
+    var textureName: String? { self == .sharpen ? rawValue : nil }
     var usage: Shader.UsageType { .layerEffect }
     var dithersColor: Bool { true }
 }

@@ -36,9 +36,9 @@ constexpr auto rounded = [](Threshold_code source, std::int32_t offset) static {
         .amount = 1,
         .evenness = 0,
         .kept_hue = 0,
-        .curve = {.kind = code_curve_code_power, .exponent = 1, .offset = 0},
+        .curve = {},
         .mixture = 0,
-        .dither = {.thresholds = {}, .weights = {}, .offset = offset, .period = 0, .frames = 1, .doublings = 3, .source = source, .cell = 1}
+        .dither = {.thresholds = {}, .offset = offset, .period = 0, .frames = 1, .doublings = 3, .source = source, .cell = 1}
     };
 };
 

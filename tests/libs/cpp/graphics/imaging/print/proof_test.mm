@@ -1,6 +1,7 @@
 #import <Metal/Metal.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <array>
@@ -49,8 +50,7 @@ auto proof_of(std::span<const Print_plate> plates) -> Print_proof {
                         .density = 1250.0F,
                         .scattering = 70.0F,
                         .spread = 4.0e-5F,
-                        .tooth_size = 6.0e-5F,
-                        .fiber_aspect = 3.0F,
+                        .tooth = {.size = {1.8e-4F, 6.0e-5F}},
                         .formation_size = 3.0e-3F,
                         .roughness = 0.35F,
                         .relaxation = 0.02F,
@@ -58,7 +58,6 @@ auto proof_of(std::span<const Print_plate> plates) -> Print_proof {
         .plates = {.first = plates.data(), .count = static_cast<std::uint32_t>(plates.size())},
         .columns = side,
         .rows = side,
-        .rounds = 1U,
         .sheet = {
             .paper = {.size = {side * 1.0e-3F, side * 1.0e-3F}, .contact = 1.0F, .age = {.color = {1.0F, 1.0F, 1.0F}, .edge_reach = 0.01F}, .light = {.toward = {0.0F, 0.0F, 1.0F}, .ambient = 1.0F}}
         }
@@ -142,9 +141,9 @@ TEST_CASE("An ink refused by wet ink prints nothing over it and prints in full o
         constexpr std::size_t cyan_alone = 1U;
         constexpr std::size_t both = 3U;
         const auto charted = [](float refusal, std::uint32_t run) {
-            const std::array plates{
-                Print_plate{.ink = ink_offset_cyan, .press = {.film = 1.0e-6F}}, Print_plate{.ink = ink_offset_magenta, .press = {.film = 1.0e-6F, .refusal = refusal}, .run = run}
-            };
+            auto beneath = ink_offset_cyan;
+            beneath.refusal = refusal;
+            const std::array plates{Print_plate{.ink = beneath, .press = {.film = 1.0e-6F}}, Print_plate{.ink = ink_offset_magenta, .press = {.film = 1.0e-6F}, .run = run}};
             const auto proof = proof_of(plates);
             return test::metal::Operation_stage{2U, 2U}.picture(imaging_print_plan, proof, print_role_chart);
         };
@@ -152,6 +151,35 @@ TEST_CASE("An ink refused by wet ink prints nothing over it and prints in full o
         CHECK_THAT(wet[both], Catch::Matchers::RangeEquals(wet[cyan_alone], test::Tolerance{1.0e-5}));
         CHECK_THAT(charted(1.0F, 1U)[both], Catch::Matchers::RangeEquals(charted(0.0F, 0U)[both], test::Tolerance{1.0e-5}));
     }
+}
+
+TEST_CASE("A poster takes every ruling whose solved rows fit in one picture, turned plates by the rows they share", "[print]") {
+    const auto bytes = [](std::int32_t run, float ruling) {
+        const std::array plates{Print_plate{
+            .ink = ink_carbon_black, .screen = {.ruling = ruling, .layout = screen_layout_form, .lattice = screen_lattice_square, .mark = screen_mark_euclidean, .run = run}, .press = {.film = 1.0e-6F}
+        }};
+        auto proof = proof_of(plates);
+        proof.process.size = {0.841F, 1.189F};
+        proof.sheet.paper.size = {0.841F, 1.189F};
+        const scheduling_request request{
+            .width = side, .height = side, .held = std::uint64_t{1} << std::to_underlying(print_role_picture), .wanted = std::uint64_t{1} << std::to_underlying(print_role_edges)
+        };
+        scheduling_refusal refusal{};
+        return imaging_print_plan(&proof, &request, nullptr, 0U, &refusal);
+    };
+    CHECK(bytes(0, 85.0F) > 0U);
+    CHECK(bytes(0, 200.0F) == 0U);
+    CHECK(bytes(3, 200.0F) > 0U);
+}
+
+TEST_CASE("Two screens repeat their figure after the size their angle was taken from, on any lattice", "[print]") {
+    const auto lattice = GENERATE(screen_lattice_square, screen_lattice_hexagonal);
+    const auto figure = GENERATE(0.003F, 0.02F);
+    const Print_screen first{.ruling = 85.0F, .angle = 0.3F, .lattice = lattice, .mark = screen_mark_euclidean};
+    auto second = first;
+    const float finest = 85.0F * (lattice.stagger > 0.0F ? 2.0F / std::numbers::sqrt3_v<float> : 1.0F);
+    second.angle += imaging_screen_turn(finest, figure);
+    CHECK_THAT(imaging_screen_figure(first, second), Catch::Matchers::WithinRel(figure, 0.01F));
 }
 
 TEST_CASE("A plate image holds the first dot of a row in the highest bit", "[gpu][print]") {

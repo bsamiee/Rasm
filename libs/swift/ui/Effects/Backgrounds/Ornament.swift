@@ -150,7 +150,6 @@ extension shading_ornament_strap {
         contact: .pi / 6, width: 0.085, swell: 0, inner: 0, outer: 0, gap: 0.045, weave: 0.8, dip: 0, crown: 2, rim: 0, inlay: 0, cords: 0, beads: 0, phase: 0, contrast: 0, wander: 0, wander_reach: 1,
         raggedness: 0, second: 0, seed: 0)
     public static let truchet = girih.with { strap in (strap.width, strap.gap, strap.weave, strap.beads, strap.contrast, strap.second) = (0.115, 0.03, 1, 3, 0.48, 0.2) }
-    public static let joint = girih.with { strap in (strap.width, strap.gap, strap.weave) = (0.04, 0, 0) }
 
     public func with(_ edit: (inout Self) -> Void) -> Self {
         var copy = self
@@ -164,7 +163,7 @@ extension shading_ornament_strap {
 extension SurfaceEffect where Self == Ornament {
     public static var girih: Self { Self() }
     public static var truchet: Self { Self(design: .truchet, strap: .truchet, size: 44, upper: .orange, lower: .orange, lipLight: 0.15, beadsPerSecond: 0.48) }
-    public static var hexPulse: Self { Self(design: .cells(), strap: .joint, size: 26, active: .cyan, upper: .black, lower: .black, resting: 0.06, facets: 6) }
+    public static var hexPulse: Self { Self(design: .cells(), strap: .girih.with { strap in (strap.width, strap.gap, strap.weave) = (0.04, 0, 0) }, size: 26, active: .cyan, upper: .black, lower: .black, resting: 0.06, facets: 6) }
 }
 
 // --- [ROWS]
@@ -177,7 +176,7 @@ extension OrnamentDesign {
 
     private static let made = Mutex(BoundedCache<Key, Data>(capacity: 64, costLimit: 16 << 20) { _, rows in (cost: rows.count, pinned: false) })
 
-    fileprivate func rows(for strap: shading_ornament_strap) -> Data {
+    internal func rows(for strap: shading_ornament_strap) -> Data {
         let still = strap.with { look in (look.phase, look.contrast) = (0, 0) }
         return Self.made.withLock { cache in cache.value(forKey: Key(design: self, strap: Data(elements: [still]))) { built(for: still) } }
     }
@@ -208,14 +207,16 @@ extension OrnamentDesign {
     }
 
     private static func rows(of design: shading_ornament_design, strap: shading_ornament_strap) -> Data {
-        unsafe withUnsafePointer(to: design) { design in
-            unsafe withUnsafePointer(to: strap) { strap in
-                let needed = unsafe shading_ornament_build(design, strap, nil)
-                var rows = Data(count: needed.reason == 0 ? needed.bytes : 0)
-                _ = rows.withUnsafeMutableBytes { bytes in unsafe bytes.baseAddress.map { start in unsafe shading_ornament_build(design, strap, start) } }
-                return needed.reason == 0 ? rows : Data(elements: [shading_ornament_rows()])
-            }
-        }
+        unsafe withUnsafePointer(to: design) { design in unsafe withUnsafePointer(to: strap) { strap in unsafe Data(ornament: { block in unsafe shading_ornament_build(design, strap, block) }) } }
+    }
+}
+
+extension Data {
+    internal init(ornament make: (UnsafeMutableRawPointer?) -> field_made) {
+        let needed = unsafe make(nil)
+        var rows = needed.reason == 0 ? Data(count: needed.bytes) : Data(elements: [shading_ornament_rows()])
+        _ = needed.reason == 0 ? rows.withUnsafeMutableBytes { bytes in unsafe bytes.baseAddress.map { start in unsafe make(start) } } : nil
+        self = rows
     }
 }
 

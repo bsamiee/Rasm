@@ -25,7 +25,6 @@ using graphics::scheduling::Bound;
 using graphics::scheduling::Cause;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
-using graphics::scheduling::filled;
 using graphics::scheduling::Operation;
 using graphics::scheduling::Queue;
 using graphics::scheduling::reported;
@@ -56,10 +55,8 @@ constexpr unsigned char embedded[]{
 
 namespace {
 
-auto resources_of(const graphics_operation& operation [[clang::lifetimebound]]) -> std::span<graphics_resource> { return viewed(operation.resources, operation.resource_count); }
-
 template <std::invocable<std::span<const Operation>> Work>
-auto performed(const graphics_operation* operations, std::size_t count, Work work) -> std::invoke_result_t<Work, std::span<const Operation>> {
+auto performed(std::span<const graphics_operation> stated, Work work) -> std::invoke_result_t<Work, std::span<const Operation>> {
     constexpr auto bound = [](const graphics_resource& given) static {
         return Bound{.resource = given.object, .offset = given.offset, .version = given.version, .passed = given.passed, .format = given.format};
     };
@@ -74,21 +71,21 @@ auto performed(const graphics_operation* operations, std::size_t count, Work wor
             .stream = operation.stream != nullptr ? &operation.stream->frames : nullptr
         };
     };
-    constexpr auto handed = [](const auto& row) static {
-        const auto& [given, made] = row;
+    constexpr auto handed = [](graphics_resource& given, const Bound& made) static {
         given.object = given.object == nil && made.resource != nil ? (__bridge id<MTLResource>)(__bridge_retained void*)made.resource : given.object;
     };
-    const auto stated = viewed(operations, count);
+    constexpr auto resources_of = [](const graphics_operation& operation) static { return viewed(operation.resources, operation.resource_count); };
     auto resources = stated
                      | std::views::transform([&](const graphics_operation& operation) { return resources_of(operation) | std::views::transform(bound) | std::ranges::to<std::vector>(); })
                      | std::ranges::to<std::vector>();
     const auto ready = std::views::zip_transform(entered, stated, resources) | std::ranges::to<std::vector>();
-    auto outcome = std::invoke(std::move(work), std::span{ready});
-    std::ranges::for_each(std::views::zip(stated, resources) | std::views::filter([&](const auto&) { return outcome.has_value(); }), [&](const auto& row) {
-        const auto& [operation, made] = row;
-        std::ranges::for_each(std::views::zip(resources_of(operation), made), handed);
+    return std::invoke(std::move(work), std::span{ready}).transform([&](auto... made) {
+        std::ranges::for_each(std::views::zip(stated, resources), [&](const auto& row) -> void {
+            const auto& [operation, places] = row;
+            std::ranges::for_each(std::views::zip(resources_of(operation), places), [&](const auto& pair) -> void { handed(std::get<0>(pair), std::get<1>(pair)); });
+        });
+        return (made, ...);
     });
-    return outcome;
 }
 
 }
@@ -125,7 +122,7 @@ auto graphics_session_open(METAL_OBJECT(MTL4CommandQueue) queue, const graphics_
 auto graphics_session_prepare(graphics_session* session, const graphics_operation* operations, size_t count, double* _Nullable seconds, void* _Nullable* _Nullable error) noexcept
     -> scheduling_status {
     return reported(error, [&] {
-        return performed(operations, count, [&](std::span<const Operation> stated) { return session->executor.prepare(stated); }).transform([&](double predicted) {
+        return performed(viewed(operations, count), [&](std::span<const Operation> stated) { return session->executor.prepare(stated); }).transform([&](double predicted) {
             std::ranges::for_each(viewed(seconds, 1U), [predicted](double& into) { into = predicted; });
         });
     });
@@ -135,7 +132,8 @@ auto graphics_session_run(graphics_session* session, const graphics_operation* o
     -> scheduling_status {
     return reported(error, [&] {
         const auto given = submission != nullptr ? *submission : graphics_submission{};
-        return performed(operations, count, [&](std::span<const Operation> stated) { return session->executor.run(stated, {.pace = given.pace, .cancelled = given.cancelled, .share = given.share}); });
+        return performed(
+            viewed(operations, count), [&](std::span<const Operation> stated) { return session->executor.run(stated, {.pace = given.pace, .cancelled = given.cancelled, .share = given.share}); });
     });
 }
 
@@ -144,9 +142,14 @@ auto graphics_session_record(
     -> scheduling_status {
     return reported(error, [&] {
         id<NSObject> held = nil;
+        const auto record = [&](std::span<const Operation> stated) {
+            const auto written = session->executor.record(stated, *commands);
+            held = written.retained;
+            return written.outcome;
+        };
         const auto outcome = valid({{.holds = retained != nullptr || [commands->current conformsToProtocol:@protocol(MTLCommandBuffer)],
                                        .reason = "commands other than a Metal 3 command buffer need a place for what they retain"}})
-                                 .and_then([&] { return performed(operations, count, [&](std::span<const Operation> stated) { return session->executor.record(stated, *commands, held); }); });
+                                 .and_then([&] { return performed(viewed(operations, count), record); });
         std::ranges::for_each(viewed(retained, 1U), [&](void* _Nullable& into) { into = (__bridge_retained void*)held; });
         return outcome;
     });

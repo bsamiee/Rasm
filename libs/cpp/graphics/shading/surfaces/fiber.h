@@ -30,7 +30,7 @@ constexpr constant metal::float2x3 melanin_absorption(float3(0.419F, 0.697F, 1.3
 
 // --- [FIBER_PARAMETERS]
 
-typedef struct metal_fiber {
+typedef struct SUBJECT(light) metal_fiber {
     float roughness PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Spread of light along the fiber: filament silk low, scaled wool high") USUAL(0.15F, 0.6F);
     float spread PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Spread of light around the fiber, a clean cylinder low and a crushed or pithy one high") USUAL(0.2F, 0.7F);
     float ior PARAMETER(parameter_unit_one, 1.0F, 2.5F, "Refractive index") USUAL(1.46F, 1.64F);

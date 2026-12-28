@@ -17,7 +17,7 @@ typedef struct Gamut_compression_parameters {
     uint32_t inverted;
 } Gamut_compression_parameters;
 
-typedef struct Imaging_gamut_fit {
+typedef struct SUBJECT(color) Imaging_gamut_fit {
     metal_working_gamut source MEANING("Primaries of the picture");
     metal_working_gamut target MEANING("Primaries it is converted to");
     float onset PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way from gray to the edge of the target that keeps its chroma. Beyond it, the edge of the source lands on that of the target")

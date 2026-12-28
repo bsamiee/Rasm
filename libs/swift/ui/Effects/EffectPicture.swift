@@ -1,6 +1,8 @@
+internal import Algorithms
 internal import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
+internal import Imaging
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import ShadingLayout
@@ -111,3 +113,27 @@ extension effect_placement {
 }
 
 extension Field { internal func image(in frame: EffectFrame) throws(InlinePass.Requirement) -> Image { try EffectDraw(showing: .following(Following(self))).image(in: frame) } }
+
+// --- [FIELDS]
+
+extension PassGraph {
+    internal mutating func prepared(
+        _ field: Field, over source: (any MTLTexture)?, like texture: any MTLTexture, format: MTLPixelFormat, in frame: EffectFrame
+    ) throws(RenderingError) -> any MTLTexture {
+        let target = try effectTexture(like: texture, format: format, label: "Effects.Field")
+        let read = field.readsContent ? source : nil
+        let content = try read.map { source throws(RenderingError) in try FieldPicture.texture(lightened(source, in: frame.context), holds: .color) }
+        let (size, margin) = (frame.bounds.size.extent, frame.margin)
+        let box = FieldBox(size + margin.lowHalf + margin.highHalf, at: -margin.lowHalf)
+        let passes = try Pass.fields([FieldTarget(field, into: target)], over: box, extent: size, time: frame.context.time, content: content).passes
+        try EffectLibrary.encode(passes, into: &self, label: "Effects.Field")
+        return target
+    }
+
+    internal mutating func lightened(_ source: any MTLTexture, in context: EffectContext) throws(RenderingError) -> any MTLTexture {
+        let light = try effectTexture(like: source, format: .rgba16Float, label: "Effects.Field.Content")
+        let stored = metal_pixel_encoding(space: context.destination.stored(in: source.pixelFormat))
+        try encode(ImagePresentation.copy(source, into: light, color: .init(from: stored, to: metal_pixel_encoding(space: .extendedLinearSRGB, alpha: .straight))))
+        return light
+    }
+}

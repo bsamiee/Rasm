@@ -35,7 +35,8 @@ internal import SimulationLayout
 
     public func field(_ reading: Reading, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field {
         let grid = try space.grid(in: frame)
-        let (state, last, share) = try evolved(over: grid, to: frame.context.time, session: textures.session.shared.instance(id), into: &graph)
+        let content = try textures.content(for: [raised, pushed, speedShare, walls], in: frame, into: &graph)
+        let (state, last, share) = try evolved(over: grid, to: frame.context.time, showing: content, session: textures.session.shared.instance(id), into: &graph)
         let surface = last.states(in: state.surfaces)
         switch reading {
         case .height: return grid.field(of: surface, share: share, lanes: 0..<1, unit: parameter_unit_meter)
@@ -52,7 +53,7 @@ internal import SimulationLayout
     // --- [STEPS]
 
     private func evolved(
-        over grid: SimulationSpace.Grid, to time: Double, session: ComputeEffectSession, into graph: inout PassGraph
+        over grid: SimulationSpace.Grid, to time: Double, showing content: FieldPicture?, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) -> (state: State, last: SimulationStep, share: Double) {
         try session.evolve(
             Self.self, for: (space.across, space.down, space.inward), over: grid.extent, clock: clock, to: time, into: &graph,
@@ -70,8 +71,7 @@ internal import SimulationLayout
                     (simulation_wave_role_raised, step.index == 0 ? raised : nil, .r16Float), (simulation_wave_role_forcing, pushed, .r16Float),
                     (simulation_wave_role_speeds, speedShare, .r8Unorm), (simulation_wave_role_openness, walls?.inverted, .rgba8Unorm)
                 ]
-                let supplied = try grid.volumes(followed.compactMap { role, field, format in field.map { field in (role, field, format) } }, at: step, into: &graph)
-                try graph.encode(plan(of: step, on: state, over: grid, reading: supplied))
+                try graph.encode(plan(of: step, on: state, over: grid, reading: grid.volumes(followed, at: step, showing: content, into: &graph)))
             })
     }
 

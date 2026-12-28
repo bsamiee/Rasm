@@ -1,10 +1,10 @@
 [
-    { "name": "sandstone-cliff", "reference": "Eroded Sandstone Cliff_13497_Poliigon", "width": 24.0, "formed": [{ "stage": "material_banded_stone", "base": "sandstone_cliff" }] },
+    { "name": "sandstone-cliff", "reference": "Eroded Sandstone Cliff_13497_Poliigon", "width": 24.0, "formed": [{ "stage": "material_rock", "base": "sandstone_cliff" }] },
     {
         "name": "polyhaven-rock-face-03",
         "reference": "Rock Face 03_Poly Haven",
         "formed": [
-            { "stage": "material_banded_stone", "base": "ironstone" },
+            { "stage": "material_rock", "base": "ironstone" },
             { "stage": "material_rind", "base": "spalled" },
             { "stage": "material_rind", "base": "patina" },
             { "stage": "material_fractures", "base": "joints" }
@@ -14,7 +14,7 @@
         "name": "polyhaven-sandstone-cracks",
         "reference": "Sandstone Cracks_Poly Haven",
         "formed": [
-            { "stage": "material_banded_stone", "base": "sandstone_weathered" },
+            { "stage": "material_rock", "base": "sandstone_weathered" },
             { "stage": "material_rind", "base": "spalled" },
             { "stage": "material_fractures", "base": "weathering" }
         ]
@@ -25,7 +25,7 @@
         "reference": "Ironstone Bedrock_12161_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_banded_stone", "base": "ironstone" },
+            { "stage": "material_rock", "base": "ironstone" },
             { "stage": "material_rind", "base": "spalled" },
             { "stage": "material_rind", "base": "patina" }
         ]
@@ -36,7 +36,7 @@
         "width": 2.0,
         "formed": [
             {
-                "stage": "material_banded_stone",
+                "stage": "material_rock",
                 "base": "ironstone",
                 "minerals": { "siderite": { "body": { "color": [0.045, 0.024, 0.018] } }, "goethite": { "body": { "color": [0.036, 0.0192, 0.0144] } }, "hematite": { "body": { "color": [0.0315, 0.0168, 0.0126] } }, "quartz": { "body": { "color": [0.099, 0.0528, 0.0396] } } }
             },
@@ -60,7 +60,7 @@
         "reference": "Rock Pitted Mossy_Poly Haven",
         "width": 1.0,
         "formed": [
-            { "stage": "material_banded_stone", "base": "sandstone_weathered", "minerals": { "quartz": { "body": { "color": [0.58, 0.34, 0.2] } }, "iron": { "body": { "color": [0.261, 0.153, 0.09] } }, "clay": { "body": { "color": [0.435, 0.255, 0.15] } }, "feldspar": { "body": { "color": [0.667, 0.391, 0.23] } } } },
+            { "stage": "material_rock", "base": "sandstone_weathered", "minerals": { "quartz": { "body": { "color": [0.58, 0.34, 0.2] } }, "iron": { "body": { "color": [0.261, 0.153, 0.09] } }, "clay": { "body": { "color": [0.435, 0.255, 0.15] } }, "feldspar": { "body": { "color": [0.667, 0.391, 0.23] } } } },
             { "stage": "material_rind", "base": "spalled" },
             { "stage": "material_fractures", "base": "joints" },
             { "stage": "material_growth", "base": "lichen", "matter": { "fresh": { "color": [0.42, 0.33, 0.2] }, "aged": { "color": [0.2, 0.2, 0.18] } }, "fronts": { "sites": { "spacing": 0.03 } }, "age": 22.0 }

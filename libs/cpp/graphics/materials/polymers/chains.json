@@ -31,15 +31,68 @@
                 { "stage": "material_composite", "base": "honeycomb_panel" }
             ]
         },
-        "wrapped_carton": {
-            "source": "Kraft liner under hand film, as a wrapped pallet shows its cartons",
-            "width": 0.8,
+        "labeled_carton": {
+            "synonyms": ["shipping label", "worn label"],
+            "source": "Label of 100 by 150 mm on kraft liner, rubbed through its print and its paper to the board. Layout and wear assumed",
+            "width": 0.3,
+            "fields": {
+                "label": { "stage": "field_shape", "figures": [{ "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-0.14, -0.115] } }, "first": [0.05, 0.075, 0.0, 0.0] } }] },
+                "print": {
+                    "stage": "field_shape",
+                    "figures": [
+                        { "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-0.132, -0.062] } }, "first": [0.028, 0.006, 0.0, 0.0] } },
+                        { "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-0.145, -0.082] } }, "first": [0.04, 0.0011, 0.0, 0.0] } },
+                        { "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-0.145, -0.089] } }, "first": [0.04, 0.0011, 0.0, 0.0] } },
+                        { "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-0.145, -0.096] } }, "first": [0.04, 0.0011, 0.0, 0.0] } },
+                        { "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-0.112, -0.168] } }, "first": [0.0011, 0.016, 0.0, 0.0] } },
+                        { "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-0.1165, -0.168] } }, "first": [0.0004, 0.016, 0.0, 0.0] } },
+                        { "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-0.1225, -0.168] } }, "first": [0.0018, 0.016, 0.0, 0.0] } },
+                        { "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-0.129, -0.168] } }, "first": [0.0007, 0.016, 0.0, 0.0] } },
+                        { "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-0.1335, -0.168] } }, "first": [0.0004, 0.016, 0.0, 0.0] } },
+                        { "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-0.14, -0.168] } }, "first": [0.0014, 0.016, 0.0, 0.0] } },
+                        { "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-0.146, -0.168] } }, "first": [0.0004, 0.016, 0.0, 0.0] } },
+                        { "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-0.153, -0.168] } }, "first": [0.0018, 0.016, 0.0, 0.0] } },
+                        { "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-0.16, -0.168] } }, "first": [0.0007, 0.016, 0.0, 0.0] } },
+                        { "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-0.1665, -0.168] } }, "first": [0.0011, 0.016, 0.0, 0.0] } }
+                    ]
+                },
+                "rubbed": { "stage": "material_patches", "share": 0.22, "size": 0.05, "hurst": 0.6, "border": 0.02, "seed": 21 }
+            },
             "stages": [
                 { "stage": "material_paper", "base": "kraft" },
-                { "stage": "material_sheeting", "base": "pallet_wrap" },
-                { "stage": "material_tension", "base": "wound_film" }
+                {
+                    "stage": "material_layer",
+                    "name": "label",
+                    "share": {
+                        "field": "label",
+                        "knots": [
+                            [-5e-5, 1.0],
+                            [5e-5, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "thickness": 8e-5,
+                    "leveling": 0.4,
+                    "with": [
+                        { "stage": "material_paper", "base": "copy" },
+                        {
+                            "stage": "material_impression",
+                            "base": "offset",
+                            "cover": {
+                                "field": "print",
+                                "knots": [
+                                    [-3e-5, 1.0],
+                                    [3e-5, 0.0]
+                                ],
+                                "blend": "linear"
+                            }
+                        }
+                    ]
+                },
+                { "stage": "material_abrasion", "passes": [{ "tool": { "share": 1.0, "removal": 0.00013, "bridging": 0.004 }, "roughness": 0.65 }], "load": { "field": "rubbed" }, "seed": 22 }
             ]
         },
+        "wrapped_carton": { "synonyms": ["wrapped pallet"], "source": "The same carton under hand film, as a pallet ships", "width": 0.8, "stages": [{ "chain": "labeled_carton" }, { "stage": "material_sheeting", "base": "pallet_wrap" }, { "stage": "material_tension", "base": "wound_film" }] },
         "glossy_abs": {
             "synonyms": ["glossy plastic", "piano white plastic"],
             "width": 0.1,
@@ -67,7 +120,7 @@
                 { "stage": "material_etching", "base": "sand" },
                 { "stage": "material_marks", "base": "vdi_12" },
                 { "stage": "material_molding", "base": "pinpoint_gate" },
-                { "stage": "material_photoaging", "base": "window_sill" },
+                { "stage": "material_fading", "base": "window_sill" },
                 { "stage": "material_scratches", "base": "nicks", "name": "nicks" },
                 { "stage": "material_scratches", "base": "hairlines", "name": "hairlines" },
                 { "stage": "material_bloom", "base": "rubbed", "name": "rubbed" }
@@ -133,7 +186,7 @@
                 { "stage": "material_compound", "base": "polypropylene_green" },
                 { "stage": "material_etching", "base": "sand" },
                 { "stage": "material_molding", "base": "crate", "components": [{ "base": "torn" }] },
-                { "stage": "material_photoaging", "base": "garden" },
+                { "stage": "material_fading", "base": "garden" },
                 { "stage": "material_scratches", "base": "nicks", "name": "nicks" }
             ]
         },
@@ -159,7 +212,7 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_compound", "base": "acrylic" },
-                { "stage": "material_photoaging", "base": "skylight" },
+                { "stage": "material_fading", "base": "skylight" },
                 { "stage": "material_scratches", "base": "nicks", "name": "nicks" },
                 { "stage": "material_scratches", "base": "hairlines", "name": "hairlines" }
             ]
@@ -240,7 +293,8 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_compound", "base": "polylactide_white" },
-                { "stage": "material_printing", "base": "top" }
+                { "stage": "material_printing", "base": "top" },
+                { "stage": "material_hairs", "base": "nozzle_hairs" }
             ]
         },
         "printed_resin": {
@@ -248,7 +302,8 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_compound", "base": "photopolymer_gray" },
-                { "stage": "material_printing", "base": "cured" }
+                { "stage": "material_printing", "base": "cured" },
+                { "stage": "material_stress_whitening", "base": "support_scars" }
             ]
         },
         "sintered_nylon": {
@@ -299,7 +354,7 @@
                 { "stage": "material_tread_face", "base": "road" },
                 { "stage": "material_tread_face", "base": "sipes", "name": "sipes" },
                 { "stage": "material_abrasion", "base": "worn_tread" },
-                { "stage": "material_photoaging", "base": "sidewalk" },
+                { "stage": "material_fading", "base": "sidewalk" },
                 { "stage": "material_bloom", "base": "antiozonant", "name": "antiozonant" }
             ]
         },
@@ -366,17 +421,17 @@
                 { "stage": "material_marks", "base": "vdi_45" }
             ]
         },
-        "handled_abs_housing": {
-            "synonyms": ["polished-by-hand plastic", "worn keyboard case"],
-            "width": 0.1,
+        "silver_housing": {
+            "synonyms": ["remote control plastic", "camera body plastic"],
+            "width": 0.25,
             "stages": [
-                { "stage": "material_compound", "base": "abs_black" },
+                { "stage": "material_compound", "base": "abs_silver" },
                 { "stage": "material_embossing", "base": "grained", "with": [{ "stage": "material_hide", "base": "haircell" }] },
                 { "stage": "material_marks", "base": "vdi_24" },
-                { "stage": "material_molding", "base": "pinpoint_gate" },
-                { "stage": "material_abrasion", "base": "handled" }
+                { "stage": "material_molding", "base": "housing" }
             ]
         },
+        "handled_housing": { "synonyms": ["polished-by-hand plastic", "worn keyboard case"], "width": 0.25, "stages": [{ "chain": "silver_housing" }, { "stage": "material_fading", "base": "window_sill" }, { "stage": "material_abrasion", "base": "handled" }, { "stage": "material_bloom", "base": "rubbed" }] },
         "sanded_print": {
             "synonyms": ["sanded 3D print"],
             "width": 0.1,

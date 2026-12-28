@@ -5,6 +5,8 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
+#else
+#include "graphics/scheduling/plan.h"
 #endif
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -23,6 +25,13 @@ typedef struct imaging_distance_transform {
     packed_float2 texel_size MEANING("Width and height of a texel in the unit of the distance");
 } imaging_distance_transform;
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_distance_role : uint32_t {
+    imaging_distance_role_mask MEANING("Picture whose channels mark the sites"),
+    imaging_distance_role_sites MEANING("Nearest site of the first set in red and green and of the second in blue and alpha, as (column + 1, row + 1) / 65,535, 0 for none"),
+    imaging_distance_role_field
+    MEANING("Distance to the edge between the sets in red, below 0 on the first, and the direction away from that edge in green and blue. 65,504 either way where a set is empty")
+} imaging_distance_role;
+
 static_assert(sizeof(imaging_distance_transform) == 32U && alignof(imaging_distance_transform) == 4U);
 static_assert(__builtin_offsetof(imaging_distance_transform, across) == 16U && __builtin_offsetof(imaging_distance_transform, texel_size) == 24U);
 
@@ -37,6 +46,9 @@ static inline uint64_t imaging_distance_bytes(const imaging_distance_transform t
     const uint64_t texels = width;
     return texels * height * imaging_distance_sets(transform) * (4U * imaging_distance_laps(transform.down) + 2U);
 }
+
+[[gnu::nothrow]] MEANING("Passes that find the nearest site of each set, or the distance to the edge between two") size_t imaging_distance_plan(
+    const imaging_distance_transform* _Nonnull transform, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

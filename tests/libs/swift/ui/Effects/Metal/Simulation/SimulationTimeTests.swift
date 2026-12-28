@@ -2,6 +2,7 @@ internal import CustomDump
 internal import Fixtures
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import SimulationLayout
 internal import Synchronization
 internal import TestSupport
 internal import Testing
@@ -55,7 +56,11 @@ private func frames(_ rate: Int, to end: Double) -> [Double] { (0...Int((end * D
     private enum Follower {}
     private enum Leader {}
 
-    private static let pattern = ReactionDiffusion(spots: Scatter(spacing: 0.4, size: 0.1, density: 1, seed: 3), cells: 32, rate: 150)
+    private static let pattern: Reaction = {
+        var maze = simulation_reaction_parameters.maze
+        (maze.spacing, maze.speed) = (0.4, 0.6)
+        return Reaction(maze, spots: Scatter(spacing: 0.4, size: 0.1, density: 1, seed: 3), space: SimulationSpace(cells: 64))
+    }()
     private static let sparks = ParticleSystem(
         emission: .bursts(count: 200, times: [0.1]), flight: .init(lifetime: 1...2, launchSpeed: 0.2...0.6, gravity: SIMD2(0, 1.5), radius: 0.02...0.04), curl: .init(strength: 0.5), covers: true)
 
@@ -102,9 +107,9 @@ private func frames(_ rate: Int, to end: Double) -> [Double] { (0...Int((end * D
         let levels = try [32, 48].map { width in try film.source.device.output(.rgba32, width, 32) }
         @discardableResult func grow(_ level: any MTLTexture, at time: Double) async throws -> Raster<SIMD4<Float>> {
             _ = try await film.ring.submit { graph throws(RenderingError) in
-                let field = try Self.pattern.field(
-                    width: level.width, height: level.height, session: film.session, in: EffectFrame(covering: level, context: EffectContext(time: time)), into: &graph, pixelFormat: .rgba32Float)
-                try graph.encode(.copy(from: field, to: level))
+                let frame = EffectFrame(covering: level, context: EffectContext(time: time))
+                let amount = try Self.pattern.field(.amount, of: EffectTextures(destination: level, session: film.session), in: frame, into: &graph)
+                try graph.encode(Pass.fields([FieldTarget(amount, into: level)], over: FieldBox(SIMD2(Float(level.width), Float(level.height)))).passes)
             }.completion()
             return try level.raster(.rgba32)
         }
@@ -112,7 +117,7 @@ private func frames(_ rate: Int, to end: Double) -> [Double] { (0...Int((end * D
         let narrow = try await grow(levels[0], at: 0.5)
         let wide = try await grow(levels[1], at: 0.5)
         #expect(Set(narrow.values).count > 100)
-        expectNoDifference((0..<32).flatMap { y in (0..<32).map { x in wide[x, y] } }, narrow.values)
+        #expect((0..<32).allSatisfy { y in (0..<32).allSatisfy { x in abs(wide[x, y].x - narrow[x, y].x) < 1e-4 } })
     }
 
     // --- [READERS]

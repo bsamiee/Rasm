@@ -1,5 +1,6 @@
 #import <Metal/Metal.h>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
@@ -132,6 +133,23 @@ TEST_CASE("Iris mass sums to the area of the opening, and drawn points fall in e
         const double stratum = std::sqrt(expected) / side;
         CHECK_THAT(result, Catch::Matchers::RangeEquals(drawn, test::Tolerance{.absolute = box_perimeter * stratum + 1e-6}));
     });
+}
+
+TEST_CASE("An opening takes its shape and turn from the stops measured on its lens, and keeps its area", "[iris]") {
+    const imaging_iris_closing closing{.stops = {{.f_number = 2.0F}, {.f_number = 4.0F, .roundness = -0.4F, .turn = 0.2F}, {.f_number = 8.0F, .roundness = 0.6F, .turn = 0.5F}}, .count = 3};
+    const auto [f_number, roundness, turn] =
+        GENERATE(table<float, double, double>({{1.4F, 0.0, 0.0}, {2.0F, 0.0, 0.0}, {2.828427F, -0.2, 0.1}, {4.0F, -0.4, 0.2}, {6.727171F, 0.35, 0.425}, {8.0F, 0.6, 0.5}, {22.0F, 0.6, 0.5}}));
+    const auto blades = GENERATE(5, 10, 15);
+    CAPTURE(f_number, blades);
+    const auto iris = imaging_iris_closed({.blades = blades, .rotation = 0.3F, .roundness = 0.9F, .squeeze = 1.0F, .circumradius = 1.0F, .seed = 3U}, closing, f_number);
+    CHECK_THAT(double{iris.roundness}, WithinAbs(roundness, 1e-5));
+    CHECK_THAT(double{iris.rotation}, WithinAbs(0.3 + turn, 1e-5));
+    CHECK(iris.seed == 3U);
+    const double chord = 2.0 * std::sin(std::numbers::pi / blades);
+    const double arc = 2.0 * std::asin(0.5 * roundness * chord);
+    const double segment = std::abs(roundness) > 0.0 ? 0.5 * (arc - std::sin(arc)) / (roundness * roundness) : 0.0;
+    const double unit_area = blades * (0.5 * std::sin(2.0 * std::numbers::pi / blades) + segment);
+    CHECK_THAT(unit_area * double{iris.circumradius} * double{iris.circumradius}, WithinRel(std::numbers::pi, 1e-5));
 }
 
 }

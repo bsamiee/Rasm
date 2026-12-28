@@ -6,18 +6,30 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum PictureFunction: String, EffectFunction {
+    case picture = "effect_image"
+    case grade = "effect_grade"
     case gainMap = "effect_gain_decode"
+    case edges = "effect_edge_matte"
     case deband = "effect_deband"
     case antialias = "effect_antialias"
     case hatching = "effect_hatching"
+    case glitch = "effect_glitch"
+    case mosaic = "effect_mosaic"
+    case glyphs = "effect_glyph_mosaic"
 
     var name: String { "\(rawValue)_view" }
-    var textureName: String? { rawValue }
+
+    var textureName: String? {
+        switch self {
+        case .picture, .grade, .gainMap, .edges, .deband, .antialias, .hatching, .glitch: rawValue
+        case .mosaic, .glyphs: nil
+        }
+    }
 
     var usage: Shader.UsageType {
         switch self {
-        case .gainMap, .hatching: .colorEffect
-        case .deband, .antialias: .layerEffect
+        case .picture, .grade, .gainMap, .hatching: .colorEffect
+        case .edges, .deband, .antialias, .glitch, .mosaic, .glyphs: .layerEffect
         }
     }
 }

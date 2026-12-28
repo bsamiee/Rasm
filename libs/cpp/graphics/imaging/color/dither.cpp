@@ -41,12 +41,13 @@ auto carried(const imaging_dither& dither, const scheduling_request& request) ->
             .and_then([&] { return within("rounding.dither.offset", threshold.offset, 0.0, dither.columns - 1U); });
     };
     const auto screened = [&] {
+        const bool held = holds(imaging_dither_role_thresholds);
         const bool reads = threshold.source == threshold_code_screen || threshold.source == threshold_code_picture;
-        return every(within("thresholds", holds(imaging_dither_role_thresholds) ? 1.0 : 0.0, reads ? 1.0 : 0.0, 1.0), within("mask.frames", dither.mask.frames, 1.0, noise_mask_limit_texels))
-            .and_then([&] {
-                const auto texels = std::uint64_t{dither.mask_side} * dither.mask_side * dither.mask.frames;
-                return within("mask_side", texels, threshold.source == threshold_code_masks ? 1.0 : 0.0, noise_mask_limit_texels);
-            });
+        const double least = threshold.source == threshold_code_masks && !held ? 1.0 : 0.0;
+        return every(within("thresholds", held ? 1.0 : 0.0, reads ? 1.0 : 0.0, 1.0), within("mask.frames", dither.mask.frames, least, noise_mask_limit_texels)).and_then([&] {
+            const auto texels = std::uint64_t{dither.mask_side} * dither.mask_side * dither.mask.frames;
+            return within("mask_side", texels, least, noise_mask_limit_texels);
+        });
     };
     return every(within("width", request.width, 1.0, longest_side), within("height", request.height, 1.0, longest_side))
         .and_then([&] { return within("scene", holds(imaging_dither_role_scene) ? 1.0 : 0.0, 1.0, 1.0); })

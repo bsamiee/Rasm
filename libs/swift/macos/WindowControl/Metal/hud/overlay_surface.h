@@ -8,8 +8,7 @@
 #include "graphics/effects/layers/regions.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/random/sequences.h"
 #include "overlays.h"
 

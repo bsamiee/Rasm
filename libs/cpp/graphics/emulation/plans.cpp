@@ -188,10 +188,10 @@ auto run(const scheduling_plan& plan, std::span<const Supplied> supplied, std::u
         };
         switch (resource.source) {
         case scheduling_source_scratch:
+        case scheduling_source_next:
             return std::expected<void, std::string>{}.transform(own);
         case scheduling_source_caller:
         case scheduling_source_previous:
-        case scheduling_source_next:
             return given ? std::expected<void, std::string>{}.transform(own) : std::unexpected{std::format("the plan reads role {}, which nothing supplies", resource.role)};
         case scheduling_source_prepared:
             return given || resource.made == nullptr ? std::expected<void, std::string>{}.transform(own) : prepared(*resource.made);

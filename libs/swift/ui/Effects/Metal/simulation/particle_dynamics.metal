@@ -2,7 +2,7 @@
 
 #include "graphics/effects/particles.h"
 #include "graphics/effects/particles/flight.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/simulation/particles/neighbors.h"

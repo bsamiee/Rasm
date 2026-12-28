@@ -139,7 +139,7 @@ struct Lamp {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Place, typename Shown>
-static inline auto printed(const Transition_location at, const float perspective, const Place place, const Shown shown) -> float4 {
+[[gnu::always_inline]] static inline auto printed(const Transition_location at, const float perspective, const Place place, const Shown shown) {
     const auto source = [&](const float2 offset) { return at.frame_uv(place(Eye_ray::through(at, perspective, offset))); };
     const float2 center = source(float2(0.0F));
     return shown(center, metal::float2x2(source(float2(1.0F, 0.0F)) - center, source(float2(0.0F, 1.0F)) - center));
@@ -149,7 +149,9 @@ static inline auto extent_along(const float2 heading, const float2 half_size) ->
 
 static inline auto place_at(const Ray ray, const float height) -> float2 { return ray.origin.xy + ray.direction.xy * safe_div(height - ray.origin.z, ray.direction.z); }
 
-static inline auto backed(const float4 color, const float4 back) -> float4 { return float4(metal::mix(color.rgb, back.rgb * color.a, back.a), color.a); }
+static inline auto sheet_ways(const float2 heading, const float3 along, const float3 across) -> metal::float2x3 {
+    return metal::float2x3(heading.x * along - heading.y * across, heading.y * along + heading.x * across);
+}
 
 // --- [SOLIDS]
 
@@ -179,7 +181,7 @@ template <typename Walk>
 }
 
 template <typename Solid, typename Shown>
-[[gnu::always_inline]] static inline auto printed(const Transition_location at, const float perspective, const Traced<Solid> found, const Shown shown) -> float4 {
+[[gnu::always_inline]] static inline auto printed(const Transition_location at, const float perspective, const Traced<Solid> found, const Shown shown) {
     return printed(at, perspective, [&](const Eye_ray eye) { return found.solid.source(eye.met(found.hit.normal, found.point), found.hit.face); }, shown);
 }
 

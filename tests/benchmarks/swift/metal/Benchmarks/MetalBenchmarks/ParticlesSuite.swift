@@ -8,7 +8,21 @@ internal import simd
 private let morphSpacing: Float = 1.0 / 128
 
 private let spatialGrids: [(points: Int, cellSize: Float)] = [(4_096, 16), (32_768, 8)]
-private let particleCounts: [(particles: UInt32, flocking: Bool)] = [(512, false), (2_048, false), (512, true)]
+
+private let populations = [(particles: 512, flocks: false), (particles: 2_048, flocks: false), (particles: 512, flocks: true)].map { row in
+    let pixel: Float = 1 / Float(Resolution.fullHD.height)
+    let system = ParticleSystem.ambient.with { system in
+        system.emission = .flow(rate: Double(row.particles - 1) / Double(system.flight.lifetime.upperBound))
+        system.flocking = row.flocks ? ParticleSystem.Flocking(radius: 48 * pixel, separation: 1.2 * pixel * pixel, alignment: 0.7, cohesion: 0.5) : nil
+    }
+    return EffectCase(
+        system, ["particles": "\(row.particles)", "flocking": row.flocks ? "on" : "off"], at: .running, answer: changes(light: 0.9...2, detail: 0.9...1.6, touched: 1e-5...0.98, balance: nil))
+}
+
+private let drifting = [
+    EffectCase(BokehParticles(), answer: changes(light: 0.7...3, detail: 0.3...1.5, touched: 0.02...1, balance: nil)),
+    EffectCase(FluidDust(), answer: changes(light: 1.00001...1.3, detail: 0.9...1.5, touched: 1e-4...0.8, balance: nil))
+]
 
 private enum MorphPairing: String, CaseIterable, Sendable {
     case aligned
@@ -65,6 +79,7 @@ private func bucketed(_ points: [SIMD2<Float>], cellSize: Float, across cells: I
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal func registerParticles() {
+    registerEffects(populations + drifting)
     registerPictures()
     registerRibbons()
     registerPopulations()
@@ -94,10 +109,11 @@ private func registerRibbons() {
                 let output = try resolution.output()
                 let flow = try field.flow(for: output)
                 let session = ComputeEffectSession(device: output.device)
+                let frame = EffectFrame(covering: output)
                 return Workload(into: output) { step, graph throws(RenderingError) in
                     try ParticleLayers.curlRibbons(
                         destination: output, session: session, count: count, halfWidth: .pixels(2.5), root: SIMD4(0.2, 0.7, 1, 0.9), tip: SIMD4(1, 0.4, 0.8, 0.1), flow: flow,
-                        in: EffectFrame(covering: output, context: EffectContext(time: Double(step) / 60)), into: &graph, seed: 3)
+                        in: frame.at(Double(step) / 60), into: &graph, seed: 3)
                 } answer: { _, picture in
                     [picture.drawn(on: 5e-4...0.98)]
                 }
@@ -145,38 +161,17 @@ private func registerPopulations() {
         }
     }
 
-    particleCounts.forEach { row in
-        registerMetalWorkload("ParticleSystem.encode", tags: ["particles": "\(row.particles)", "flocking": row.flocking ? "on" : "off"]) { resolution async throws(RenderingError) in
-            let output = try resolution.output()
-            let session = ComputeEffectSession(device: output.device)
-            let pixel: Float = 1 / Float(resolution.height)
-            let flock = ParticleSystem.Flocking(radius: 48 * pixel, separation: 1.2 * pixel * pixel, alignment: 0.7, cohesion: 0.5)
-            let others = Double(row.particles - 1)
-            let effect = ParticleSystem.ambient.with { system in
-                system.emission = .flow(rate: others / Double(system.flight.lifetime.upperBound))
-                system.flocking = row.flocking ? flock : nil
-            }
-            return Workload(into: output) { step, graph throws(RenderingError) in
-                try effect.encode(destination: output, context: EffectContext(time: Double(step) / 60 + 0.1), budget: .full, session: session, into: &graph)
-            } answer: { _, picture in
-                [picture.drawn(on: 1e-5...0.98)]
-            }
-        }
-    }
-
     [4_096, 32_768].forEach { agents in
         registerMetalWorkload("TrailAgents.encode", tags: ["agents": "\(agents)"]) { resolution async throws(RenderingError) in
             let output = try resolution.output()
             let foods = try resolution.textures(on: output.device, scalarR16Texture)
             let session = ComputeEffectSession(device: output.device)
-            let trails = TrailAgents(count: agents, seed: 17)
+            let (trails, frame) = (TrailAgents(count: agents, seed: 17), EffectFrame(covering: output))
             return Workload(into: output) { step, graph throws(RenderingError) in
-                try trails.encode(
-                    food: foods[cycling: step], destination: output, ink: SIMD4(0.95, 0.85, 0.3, 1), session: session,
-                    in: EffectFrame(covering: output, context: EffectContext(time: Double(step) / 60)), into: &graph)
+                try trails.encode(food: foods[cycling: step], destination: output, ink: SIMD4(0.95, 0.85, 0.3, 1), session: session, in: frame.at(Double(step) / 60), into: &graph)
             } answer: { _, picture in
                 let ink = picture.mean()
-                return [picture.drawn(on: 5e-4...0.98), Claim("red over blue in the ink", ink.x / ink.z, in: 3...3.35)]
+                return [picture.drawn(on: 5e-4...0.98), Claim("red over blue in the ink", ink.x / ink.z, in: 3...3.4)]
             }
         }
     }

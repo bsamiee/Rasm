@@ -3,6 +3,7 @@ internal import Effects
 internal import EffectsLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import ShadingLayout
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -65,9 +66,16 @@ internal func registerTransitions() {
     register(GenieTransition(target: region(0.46, 0.08)), as: "GenieTransition.encode", [:])
     register(ContainerTransition(from: region(0.1, 0.4), to: region(0.35, 0.55)), as: "ContainerTransition.encode", [:])
 
-    register(PictureTransition<effect_transition_morph>.motionMorph, ["preset": "motionMorph"]) { resolution, device throws(RenderingError) in
-        let motion = try resolution.textures(on: device, motionTexture)
-        return TransitionMaps(motion: motion[0], returning: motion[1], confidence: try scalarR16Texture(device: device, width: resolution.width, height: resolution.height, frame: 0))
+    registerMetalWorkload("PictureTransition.encode", tags: ["preset": "motionMorph"]) { resolution async throws(RenderingError) in
+        let surfaces = try sharedSurfaces(resolution)
+        let motion = try resolution.textures(on: surfaces.device, motionTexture)
+        let shares = motion_field(across: SIMD2(Float(resolution.width), 0), down: SIMD2(0, Float(resolution.height)), span: 1, moment: 0, confident: 0, fit: .stretched)
+        let morph = PictureTransition<effect_transition_morph>.motionMorph.with { morph in
+            morph.scene.motion = shares
+            morph.scene.returning = shares
+            morph.scene.returning.span = -1
+        }
+        return crossing(morph, on: surfaces, reading: TransitionMaps(motion: motion[0], returning: motion[1]))
     }
 
     register(PictureTransition<FlatGeometry>.depth.with { push in push.scene.camera.steps = 8 }, ["preset": "depth", "steps": "8"]) { resolution, device throws(RenderingError) in
@@ -75,10 +83,10 @@ internal func registerTransitions() {
         return TransitionMaps(sourceDepth: depths[0], destinationDepth: depths[1])
     }
 
-    [32, 192].forEach { count in
-        registerMetalWorkload("ShardTransition.encode", tags: ["shards": "\(count)"]) { resolution async throws(RenderingError) in
-            let surfaces = try sharedSurfaces(resolution)
-            return crossing(try await ShardTransition(count: count, seed: 7).prepare(on: surfaces.device), on: surfaces, reading: TransitionMaps())
-        }
+    [UInt32(8), 16].forEach { radials in
+        let pane = PictureTransition<effect_transition_shatter>.breakingPane.with { pane in pane.geometry.cracks.radials = radials }
+        register(pane, ["preset": "breakingPane", "radials": "\(radials)"])
     }
+
+    register(PictureTransition<effect_transition_shatter>.blast, ["preset": "blast"])
 }

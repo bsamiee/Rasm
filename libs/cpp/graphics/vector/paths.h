@@ -42,7 +42,7 @@ typedef struct vector_path {
     uint32_t revision MEANING("Raised by the caller when the path changes, so an update compares no points");
 } vector_path;
 
-typedef struct vector_pen_sample {
+typedef struct SUBJECT(form) vector_pen_sample {
     float distance MEANING("Distance along the path, which counts on through its contours");
     float pressure PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Pressure of the hand");
     float altitude PARAMETER(parameter_unit_radian, 0.0F, 1.5707964F, "Angle between the pen and the page, a quarter turn upright");
@@ -84,7 +84,7 @@ typedef struct vector_arc {
 typedef struct vector_piece {
     uint32_t placed;
     uint32_t curve;
-    uint32_t dash MEANING("Number of the dash along its contour, 0 for a fill or a solid stroke");
+    uint32_t dash MEANING("Number of the dash along its contour, 0 for a fill or a solid stroke and vector_none for the arrowhead at its end");
     float start MEANING("Distance along the contour, minus infinity where the line runs on over the seam of a closed path");
     float end MEANING("Distance along the contour, infinity where the line runs on over the seam");
 } vector_piece;
@@ -97,13 +97,13 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_join : uint16_t 
 
 typedef enum __attribute__((enum_extensibility(closed))) vector_width_space : uint16_t { vector_width_space_path, vector_width_space_pixels } vector_width_space;
 
-typedef struct vector_width {
+typedef struct SUBJECT(form) vector_width {
     float position MEANING("Share of the contour's length");
     float left PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Half width on the left, 1 at the stroke's own width");
     float right PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Half width on the right, 1 at the stroke's own width");
 } vector_width;
 
-typedef struct vector_stroke {
+typedef struct SUBJECT(form) vector_stroke {
     float width MEANING("Lengths of a stroke are units of the path or pixels, as its space says");
     float offset MEANING("Distance of the stroke's middle from the path, positive on its left");
     float miter_limit PARAMETER(parameter_unit_one, 1.0F, 1000.0F, "Longest miter as a multiple of the width, a bevel beyond it");
@@ -120,6 +120,9 @@ typedef struct vector_stroke {
     vector_cap end_cap;
     vector_join join;
     vector_width_space space;
+    packed_float2 arrow MEANING("Half the width and half the length of an arrowhead whose tip is the end of the path, 0 for none") LANES("width", "length");
+    float arrow_lean PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Side its tip lies to, -1 over its right corner and 1 over its left");
+    float dash_fade MEANING("Length over which the ends of a dash fade on a ribbon. Outlines keep them sharp");
 } vector_stroke;
 
 static_assert(sizeof(vector_verb) == 1U && sizeof(vector_path) == 16U && alignof(vector_path) == 4U);
@@ -130,7 +133,7 @@ static_assert(sizeof(vector_span) == 20U && alignof(vector_span) == 4U);
 static_assert(sizeof(vector_piece) == 20U && alignof(vector_piece) == 4U);
 static_assert(sizeof(vector_arc) == 28U && alignof(vector_arc) == 4U);
 static_assert(sizeof(vector_width) == 12U && alignof(vector_width) == 4U);
-static_assert(sizeof(vector_stroke) == 56U && alignof(vector_stroke) == 4U);
+static_assert(sizeof(vector_stroke) == 72U && alignof(vector_stroke) == 4U);
 static_assert(__builtin_offsetof(vector_stroke, first_dash) == 32U && __builtin_offsetof(vector_stroke, start_cap) == 48U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -138,12 +141,16 @@ static_assert(__builtin_offsetof(vector_stroke, first_dash) == 32U && __builtin_
 static inline float vector_stroke_reach(const vector_stroke stroke) {
     const float square = 1.41421356F;
     const float corner = stroke.join == vector_join_miter && stroke.miter_limit > square ? stroke.miter_limit : square;
-    return ((stroke.offset < 0.0F ? -stroke.offset : stroke.offset) + 0.5F * stroke.width) * corner + stroke.bristle_length;
+    const float line = ((stroke.offset < 0.0F ? -stroke.offset : stroke.offset) + 0.5F * stroke.width) * corner + stroke.bristle_length;
+    const float arrow = 2.0F * (stroke.arrow[0] + stroke.arrow[1]);
+    return line > arrow ? line : arrow;
 }
 
 static inline bool vector_stroke_measured(const vector_stroke stroke) { return stroke.dash_count != 0U || stroke.width_count != 0U || stroke.start_taper > 0.0F || stroke.end_taper > 0.0F; }
 
 #ifndef __METAL_VERSION__
+
+#if __STDC_HOSTED__
 
 // --- [CURVES]
 
@@ -164,6 +171,8 @@ static inline vector_curve vector_conic(const simd_float2 start, const simd_floa
 }
 
 static inline vector_curve vector_line(const simd_float2 start, const simd_float2 end) { return vector_cubic(start, start + (end - start) / 3.0F, end + (start - end) / 3.0F, end); }
+
+#endif
 
 // --- [PATHS]
 
@@ -203,14 +212,14 @@ vector_paths_measure(const vector_curve* _Nullable curves,
     const vector_contour* _Nullable contours,
     uint32_t contour_count,
     uint32_t first_contour,
-    simd_float3x3 transform,
+    metal_packed_float3x3 transform,
     vector_span* _Nullable spans);
 
 #pragma clang assume_nonnull begin
 
 // --- [HANDS]
 
-typedef struct vector_smoothing {
+typedef struct SUBJECT(quality) vector_smoothing {
     float window PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time over which a place is averaged. 0 keeps every place the hand was seen at. It needs the times of the samples") USUAL(0.0F, 0.4F);
     float trimmed PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of the places in the window that lie farthest out and are left out of the average") USUAL(0.0F, 0.4F);
     float returned PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the wobble taken out that is given back") USUAL(0.0F, 0.5F);
@@ -219,7 +228,7 @@ typedef struct vector_smoothing {
     uint32_t closed MEANING("1 where the end joins the start");
 } vector_smoothing;
 
-typedef struct vector_hand {
+typedef struct SUBJECT(variation) vector_hand {
     float unit PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Meters of paper for one unit of the paths");
     float duration PARAMETER(parameter_unit_second, 0.0F, 600.0F, "Time a straight line of 0.1 m takes") USUAL(0.2F, 0.5F);
     float lengthening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Power by which that time grows with the length. 1 draws at one speed, 0 in one time") USUAL(0.24F, 0.56F);
@@ -268,7 +277,7 @@ vector_paths_draw_by_hand(const vector_paths* paths, const vector_hand* hand, vo
 
 enum : uint32_t { vector_marks_width_count = 18U };
 
-typedef struct vector_hatch {
+typedef struct SUBJECT(pattern) vector_hatch {
     hatch_family family MEANING("Direction, spacing and dashes of the lines. Unevenness moves a whole line and leaning turns it, dashed and solid ones too. The stroke that draws them states their "
                                 "width, pressure and tone");
     float drift PARAMETER(parameter_unit_radian, 0.0F, 0.5F, "Deviation of a slow turn that builds over ten lines") USUAL(0.0F, 0.044F);
@@ -277,14 +286,17 @@ typedef struct vector_hatch {
         USUAL(0.0F, 0.11F);
     float bow PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Height of the arc a line bends into, as a share of its length") USUAL(0.0F, 0.012F);
     float same_side PARAMETER(parameter_unit_one, 0.5F, 1.0F, "Share of the lines that bend to one side") USUAL(0.7F, 1.0F);
+    float joined PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the solid lines from which the pen goes on into the next, turning back at the edge. 0 lifts it after each, 1 draws one zigzag");
+    float rounding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roundness of those turns, 0 for a sharp one and 1 for a half circle, which passes the edge by half a gap");
     uint32_t seed SEED("Which lines stray, and how");
+    double start MEANING("Where the pattern truly starts, seen from the place the area is measured from, so a hatch on a large site matches its view")[2];
 } vector_hatch;
 
-static_assert(sizeof(vector_hatch) == sizeof(hatch_family) + 32U && alignof(vector_hatch) == 4U);
+static_assert(sizeof(vector_hatch) == sizeof(hatch_family) + 60U && alignof(vector_hatch) == 8U);
 
 [[gnu::nothrow]] MEANING("Covers an area with ruled families and returns the bytes that takes. Storage of that size, aligned to 8 bytes, starts with the vector_paths made. Every line is a path that "
                          "ends on the outline, one contour for each of its dashes, and a dot is a contour without length. Dashes count from the origin of the family, so they line up from row to "
-                         "row and from area to area. All lines run one way") size_t
+                         "row and from area to area. All lines run one way, but for those a pen draws to and fro as one path") size_t
 vector_paths_hatch(const vector_hatch* _Nullable hatches, size_t count, const vector_paths* area, vector_fill_rule rule, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Fills vector_marks_width_count rows for the width_count of the stroke that draws a hatch, so each loose line presses and tapers as the marks of its family do where "
@@ -321,10 +333,12 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_length_unit : ui
     vector_length_unit_viewport_long_side
 } vector_length_unit;
 
+#if __STDC_HOSTED__
 static inline float vector_length_in_pixels(const float length, const vector_length_unit unit, const simd_uint2 viewport) {
     const simd_float2 extent = simd_float(viewport);
     const simd_float4 sides = {extent.x, extent.y, simd_reduce_min(extent), simd_reduce_max(extent)};
     return unit == vector_length_unit_pixels ? length : length * sides[unit - vector_length_unit_viewport_width];
 }
+#endif
 
 #endif

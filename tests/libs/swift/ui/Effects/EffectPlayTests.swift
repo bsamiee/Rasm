@@ -23,7 +23,7 @@ struct EffectPlayTests {
 
     @Test(arguments: [.max, 1000, 0, -1]) func aPlayHoldsAViewToSixtyFourEffects(_ limit: Int) {
         let play = EffectPlay(origin: .center, onTap: false, limit: limit, margin: 0) { events in
-            EffectChain.buildArray(events.map { _ in EffectChain.buildExpression(BlurEffect.Backdrop(radius: 4)) })
+            EffectChain.buildArray(events.map { _ in EffectChain.buildExpression(Blur(radius: 4)) })
         }
         let events = (0..<200).map { index in EffectEvent(start: Double(index)) }
         let most = min(max(0, limit), 64)

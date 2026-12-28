@@ -1,14 +1,21 @@
 #include "convolution.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <iterator>
+#include <limits>
+#include <numeric>
 #include <optional>
 #include <ranges>
+#include <span>
+#include <utility>
+#include <vector>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -20,11 +27,14 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::each_row;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::least_normal;
+using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
+using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::unlimited;
@@ -76,7 +86,122 @@ struct Tiling {
     }
 };
 
+struct Sweep {
+    imaging_correlation_filter filter;
+    std::vector<float> weights;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [CORRELATION]
+
+auto taps_of(const imaging_correlation_filter& filter) -> std::size_t { return std::size_t{filter.width} * filter.height; }
+
+auto window_of(std::span<const imaging_correlation_filter> filters) -> imaging_correlation_filter {
+    const auto right = [](const imaging_correlation_filter& filter) static { return filter.left + static_cast<std::int32_t>(filter.width); };
+    const auto bottom = [](const imaging_correlation_filter& filter) static { return filter.top + static_cast<std::int32_t>(filter.height); };
+    const auto left = std::ranges::min(filters | std::views::transform(&imaging_correlation_filter::left));
+    const auto top = std::ranges::min(filters | std::views::transform(&imaging_correlation_filter::top));
+    return {
+        .width = static_cast<std::uint32_t>(std::ranges::max(filters | std::views::transform(right)) - left),
+        .height = static_cast<std::uint32_t>(std::ranges::max(filters | std::views::transform(bottom)) - top),
+        .left = left,
+        .top = top
+    };
+}
+
+auto laid(std::span<const imaging_correlation_filter> filters, std::span<const float> weights) -> Sweep {
+    const auto window = window_of(filters);
+    std::vector<std::size_t> starts{};
+    std::transform_exclusive_scan(filters.begin(), filters.end(), std::back_inserter(starts), 0UZ, std::plus{}, taps_of);
+    const auto tap = [&](std::size_t at) {
+        const auto place = at / taps_of(window);
+        const auto& filter = filters[place];
+        const auto column = static_cast<std::int32_t>(at % window.width) + window.left - filter.left;
+        const auto row = static_cast<std::int32_t>(at % taps_of(window) / window.width) + window.top - filter.top;
+        const bool own = column >= 0 && std::cmp_less(column, filter.width) && row >= 0 && std::cmp_less(row, filter.height);
+        return own ? weights[starts[place] + static_cast<std::size_t>(row) * filter.width + static_cast<std::size_t>(column)] : 0.0F;
+    };
+    return {.filter = window, .weights = std::views::indices(filters.size() * taps_of(window)) | std::views::transform(tap) | std::ranges::to<std::vector>()};
+}
+
+auto swept(const Sweep& whole) -> std::vector<Sweep> {
+    const auto [width, height, left, top] = whole.filter;
+    const std::span<const float> weights{whole.weights};
+    const auto middle = static_cast<std::size_t>(std::ranges::distance(weights.begin(), std::ranges::max_element(weights, {}, [](float weight) static { return std::abs(weight); })));
+    const auto peak = weights[middle];
+    const auto across = weights.subspan(middle / width * width, width);
+    const auto down = std::views::indices(std::size_t{height}) | std::views::transform([&](std::size_t row) { return weights[row * width + middle % width] / peak; }) | std::ranges::to<std::vector>();
+    const auto matches = [&](std::size_t at) { return std::abs(weights[at] - across[at % width] * down[at / width]) <= 4.0F * std::numeric_limits<float>::epsilon() * std::abs(peak); };
+    const bool parts = std::size_t{width} + height < weights.size() && std::ranges::all_of(std::views::indices(weights.size()), matches);
+    return parts
+               ? std::
+                     vector{Sweep{.filter = {.width = width, .height = 1U, .left = left, .top = 0}, .weights = {std::from_range, across}}, Sweep{.filter = {.width = 1U, .height = height, .left = 0, .top = top}, .weights = down}}
+               : std::vector{whole};
+}
+
+auto group_of(const imaging_correlation_filter& filter) -> std::array<std::uint32_t, 2> {
+    constexpr auto room = std::size_t{convolution_tile_bytes} / sizeof(packed_float4);
+    const auto group = filter.width == 1U && filter.height > 1U ? std::array{8U, 32U} : std::array{32U, 8U};
+    return (std::size_t{group[0]} + filter.width - 1U) * (group[1] + filter.height - 1U) <= room ? group : std::array{0U, 0U};
+}
+
+auto carried(const imaging_correlation& correlation) -> std::expected<void, scheduling_refusal> {
+    constexpr double most_taps = convolution_tap_limit;
+    constexpr double farthest = std::numeric_limits<std::int16_t>::max();
+    const auto filters = listed(correlation.filters, correlation.filter_count);
+    const auto weights = listed(correlation.weights, correlation.weight_count);
+    const auto stated = std::transform_reduce(filters.begin(), filters.end(), 0UZ, std::plus{}, taps_of);
+    return every(within("filter_count", correlation.filter_count, 1.0, most_taps), within("gain", correlation.gain, -greatest_finite, greatest_finite))
+        .and_then([&] {
+            return each_row(filters, [&](const imaging_correlation_filter& filter, std::uint32_t row) {
+                return every(within("filters.width", filter.width, 1.0, most_taps, row),
+                    within("filters.height", filter.height, 1.0, most_taps, row),
+                    within("filters.left", filter.left, -farthest, farthest, row),
+                    within("filters.top", filter.top, -farthest, farthest, row));
+            });
+        })
+        .and_then([&] {
+            const auto window = window_of(filters);
+            return every(within("weight_count", correlation.weight_count, stated, stated),
+                within("filters", static_cast<double>(window.width) * window.height * static_cast<double>(filters.size()), 1.0, most_taps));
+        })
+        .and_then([&] { return each_row(weights, [](float weight, std::uint32_t row) static { return within("weights", weight, -greatest_finite, greatest_finite, row); }); });
+}
+
+auto planned(const imaging_correlation& correlation, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    return carried(correlation).transform([&] {
+        Plan plan{request, imaging_correlation_role_answer};
+        const auto whole = laid(listed(correlation.filters, correlation.filter_count), listed(correlation.weights, correlation.weight_count));
+        const auto count = static_cast<std::uint32_t>(correlation.filter_count);
+        const auto sweeps = correlation.joining == imaging_correlation_joining_sum && count == 1U ? swept(whole) : std::vector{whole};
+        const bool wraps = correlation.across == metal_wrap_mode_code_periodic || correlation.down == metal_wrap_mode_code_periodic;
+        const scheduling_constant joining{.index = convolution_constant_joining, .value = correlation.joining, .type = scheduling_constant_type_uint};
+        const auto weighed = [&](Resource read, const Sweep& sweep) {
+            const auto& filter = sweep.filter;
+            const bool last = &sweep == &sweeps.back();
+            const auto farthest = [](std::int32_t first, std::uint32_t taps) static {
+                return static_cast<std::uint16_t>(std::max(std::abs(first), std::abs(first + static_cast<std::int32_t>(taps) - 1)));
+            };
+            const auto [columns, rows] = group_of(filter);
+            const imaging_correlation_window window{.filter = filter, .count = count, .gain = last ? correlation.gain : 1.0F, .across = correlation.across, .down = correlation.down};
+            return plan.run({.function = "imaging_correlation_taps",
+                                .constants = &joining,
+                                .constant_count = 1U,
+                                .group = {columns, rows, columns == 0U ? 0U : 1U},
+                                .cut = scheduling_axis_flags_all,
+                                .weight = static_cast<float>(sweep.weights.size())},
+                last ? as_role(imaging_correlation_role_answer, plan.picture(scheduling_format_any)) : plan.picture(scheduling_format_rgba32_float),
+                {.resources = {read},
+                    .records = {Record{window}, Record{sweep.weights}},
+                    .reach = wraps ? std::vector<Reach>{} : std::vector{Reach{.across = farthest(filter.left, filter.width), .down = farthest(filter.top, filter.height)}}});
+        };
+        static_cast<void>(std::ranges::fold_left(sweeps, plan.supplied(imaging_correlation_role_picture), weighed));
+        return plan;
+    });
+}
+
+// --- [CONVOLUTION]
 
 // --- [TILES]
 
@@ -314,4 +439,9 @@ extern "C" auto imaging_convolution_plan(const imaging_convolution* convolution,
 extern "C" auto imaging_deconvolution_plan(const imaging_deconvolution* deconvolution, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::imaging::planned(*deconvolution, *request); }, storage, size, refusal);
+}
+
+extern "C" auto imaging_correlation_plan(const imaging_correlation* correlation, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
+    -> std::size_t {
+    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*correlation, *request); }, storage, size, refusal);
 }

@@ -8,10 +8,8 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/boolean_model.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/gaussian_field.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -24,7 +22,7 @@ enum { material_mark_halvings = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.2F) material_marks {
+typedef struct ROLE(finish, 0.2F) SUBJECT(pattern) material_marks {
     material_clustering clustering;
     float share PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Area under all of them over the area struck, past 1 where they land on each other and 0 for none") USUAL(0.01F, 4.0F);
     float size PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Length of the largest") USUAL(0.0001F, 0.1F);
@@ -38,12 +36,9 @@ typedef struct ROLE(finish, 0.2F) material_marks {
     float ridge PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height over which the ridge between two that overlap rounds off") USUAL(0.000001F, 0.00005F);
     float nesting PARAMETER(
         parameter_unit_one, 0.0F, 1.0F, "Share of the depth of longer ones that shorter ones inside them add to, 0 where the deepest alone shows and 1 for shot that strikes the floor of each");
-    float evenness PARAMETER(parameter_unit_one,
-        0.0F,
-        1.0F,
-        "How evenly each is set beside the last. 0 where they fall at random, as hail and shot do. Above it one lands in every place of a staggered grid, anywhere in it near 0, as blow beside blow "
-        "by "
-        "hand shows no row, and in the middle of it at 1, as a machine strikes") USUAL(0.0F, 0.2F);
+    float evenness PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "0 where they fall at random, as hail does. Above it one lands in each place of a staggered grid, anywhere in it near 0 as by hand, in its middle at 1")
+        USUAL(0.0F, 0.2F);
     uint32_t halvings PARAMETER(parameter_unit_one, 0, material_mark_halvings, "Halvings from the longest grade to the shortest");
     uint32_t seed SEED("Draw of the marks");
     STAGE

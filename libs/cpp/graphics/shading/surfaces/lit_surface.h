@@ -64,6 +64,7 @@ struct Surface_relief {
     float coat_depth = 0.0F;
     float4 wall = float4(0.0F);
     float wall_depth = 0.0F;
+    float wall_share = 1.0F;
 };
 
 // --- [SURFACES]
@@ -129,7 +130,7 @@ struct Lit_surface {
                 const float roughness = surface.ior * relief.wall.w * relief.wall.w;
                 return {
                     safe_normalize(toward + level - metal::sqrt(metal::max(rising, 0.0F)) * upright),
-                    dielectric_fresnel(metal::abs(metal::dot(inside, face)), 1.0F / surface.ior),
+                    relief.wall_share * dielectric_fresnel(metal::abs(metal::dot(inside, face)), 1.0F / surface.ior),
                     float(fall > 0.0F && rising > 0.0F),
                     roughness * roughness
                 };
@@ -195,7 +196,8 @@ struct Lit_surface {
             const auto parted = [&]() -> Foreground {
                 const float rim = metal::acos(metal::sqrt(1.0F - seen));
                 const float away = metal::acos(metal::clamp(metal::dot(shown.axis, open), -1.0F, 1.0F));
-                const float spread = metal::atan(metal::max(shown.slope(), Mirror_lobe::narrowest));
+                const float3 way = safe_normalize(open - metal::dot(open, shown.axis) * shown.axis);
+                const float spread = metal::atan(metal::max(metal::any(way != 0.0F) ? shown.breadth(way) : shown.slope(), Mirror_lobe::narrowest));
                 const float share = metal::smoothstep(-spread, spread, rim - away);
                 return {lobe, float3(share), contribution((1.0F - share) * returned * reaching, [&] { return around.received(opened(outward), Cosine_response{}).radiance; })};
             };

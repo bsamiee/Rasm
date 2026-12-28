@@ -3,7 +3,7 @@
 #include "forming.h"
 #include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/symmetry.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
@@ -17,7 +17,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_piece_selection {
+typedef struct SUBJECT(pattern) material_piece_selection {
     uint32_t kind WORD("Kind of piece, every kind where none is stated");
     uint32_t lot WORD("Lot of pieces, every lot where none is stated");
     uint32_t sides PARAMETER(parameter_unit_one, 0, 7, "Sides of such a piece, 1 the laid face, 2 the ends and 4 the beds added together, 0 for all");
@@ -30,7 +30,7 @@ typedef struct material_piece_selection {
 #endif
 } material_piece_selection;
 
-typedef struct material_cut_tile {
+typedef struct SUBJECT(form) material_cut_tile {
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length and height of the tile pieces were cut from after its fire, 0 for pieces fired in their own shape") USUAL(0.0F, 0.3F);
     uint32_t rejoined PARAMETER(
         parameter_unit_one, 0, 1, "1 where the pieces of one tile lie side by side again, its glaze and its drawing running on across their joints, 0 where each comes from a tile of its own");
@@ -41,7 +41,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_motif_frame : 
     material_motif_frame_panel MEANING("Drawn once over the panel at its own size, each tile holding its part")
 } material_motif_frame;
 
-typedef struct material_motif {
+typedef struct SUBJECT(pattern) material_motif {
     material_guide shape PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Distance from the edge of its drawing, below 0 inside. The whole face where it follows no field");
     material_piece_selection pieces MEANING("Pieces it is on");
     material_motif_frame frame;

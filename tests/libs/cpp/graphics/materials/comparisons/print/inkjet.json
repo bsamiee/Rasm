@@ -7,7 +7,7 @@
         "missing": "Dyes of an inkjet. The colors are those of offset inks",
         "formed": [
             { "stage": "picture", "file": "pictures/parrots.jpg", "width": 0.18 },
-            { "stage": "print_process", "base": "offset", "stock": { "reflectance": "reflectance_office_paper", "weight": 0.09, "density": 800, "spread": 8e-5, "tooth": 5e-6, "tooth_size": 0.00011, "roughness": 0.9 } },
+            { "stage": "print_process", "base": "offset", "stock": { "reflectance": "reflectance_office_paper", "weight": 0.09, "density": 800, "spread": 8e-5, "tooth": { "height": 5e-6, "size": [0.00033, 0.00011] }, "roughness": 0.9 } },
             {
                 "stage": "print_plates",
                 "base": "offset",

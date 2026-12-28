@@ -1,33 +1,22 @@
 {
     "material_place": {
         "town_wall": { "climate": "london", "since": 1926, "until": 2026, "bearing": 3.1416, "shelter": 0.6 },
-        "roman_house": { "climate": "rome", "since": 1726, "until": 2026, "bearing": 0.7854, "shelter": 0.6, "overhang": 0.6, "roof": 9.0 },
+        "roman_house": { "climate": "rome", "since": 1726, "until": 2026, "bearing": 0.7854, "shelter": 0.6 },
         "garden_wall": { "climate": "yazd", "since": 1850, "until": 2026, "bearing": 3.1416, "shelter": 0.4 },
-        "harbor_warehouse": { "climate": "hamburg_harbor", "since": 1905, "until": 2026, "bearing": 4.7124, "shelter": 0.2 }
+        "harbor_warehouse": { "climate": "hamburg_harbor", "since": 1905, "until": 2026, "bearing": 4.7124, "shelter": 0.2 },
+        "smoky_street": { "climate": "london_smoke", "since": 1850, "until": 1956, "bearing": 3.1416, "shelter": 0.6 },
+        "gallery": { "climate": "museum_room", "since": 1956, "until": 2026 }
     },
     "material_setting": {
         "years": { "places": ["town_wall"], "quantity": "years" },
         "light": { "base": "years", "quantity": "light" },
-        "filtered": { "base": "years", "quantity": "filtered" },
         "drying": { "base": "years", "quantity": "drying" },
-        "drying_behind": { "base": "years", "quantity": "drying_behind" },
-        "drying_season": { "base": "years", "quantity": "drying_season" },
         "rain": { "base": "years", "quantity": "rain" },
-        "past": { "base": "years", "quantity": "past" },
-        "washed": { "base": "years", "quantity": "washed" },
-        "storms": { "base": "years", "quantity": "storms" },
-        "rains": { "base": "years", "quantity": "rains" },
-        "frosts": { "base": "years", "quantity": "frosts" },
-        "wet": { "base": "years", "quantity": "wet" },
-        "temperature": { "base": "years", "quantity": "temperature" },
-        "humidity": { "base": "years", "quantity": "humidity" },
-        "sulfur": { "base": "years", "quantity": "sulfur" },
-        "chloride": { "base": "years", "quantity": "chloride" },
-        "dust": { "base": "years", "quantity": "dust" },
-        "sulfide": { "base": "years", "quantity": "sulfide" },
-        "humidity_midwinter": { "base": "humidity", "season": -1.0 },
-        "humidity_midsummer": { "base": "humidity", "season": 1.0 },
-        "temperature_midwinter": { "base": "temperature", "season": -1.0 },
-        "temperature_midsummer": { "base": "temperature", "season": 1.0 }
+        "storm": { "base": "years", "quantity": "storm" },
+        "frost": { "base": "years", "quantity": "frost" },
+        "air": { "base": "years", "quantity": "air" },
+        "air_midwinter": { "base": "air", "season": -1.0 },
+        "air_midsummer": { "base": "air", "season": 1.0 },
+        "fallout": { "base": "years", "quantity": "fallout" }
     }
 }

@@ -1,0 +1,125 @@
+public import EffectsLayout
+internal import MemberwiseInit
+@unsafe @preconcurrency public import Metal
+public import Rendering
+public import ShadingLayout
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@MemberwiseInit(.public) public struct Sky: ComputeEffect {
+    @MemberwiseInit(.public) public struct Body: Sendable {
+        @Init(label: "_") public var form: effect_sky_body
+        public var face: (any MTLTexture)? = nil
+    }
+
+    @MemberwiseInit(.public) public struct Night: Sendable {
+        @Init(label: "_") public var form: effect_sky_night = effect_sky_night_clear
+        public var stars: (any MTLBuffer)? = nil
+        public var galaxy: (any MTLTexture)? = nil
+    }
+
+    @Init(label: "through") public var air: effect_sky_air = effect_sky_air_earth
+    public var bodies: [Body] = [Body(effect_sky_body_sun)]
+    public var towns: [effect_sky_town] = []
+    public var fogs: [effect_sky_fog] = []
+    public var clouds: Clouds? = nil
+    public var night: Night? = nil
+    public var aurora: AuroraCurtains? = nil
+    public var cover: (any MTLTexture)? = nil
+    public var showsBodies: Bool = true
+    public var samples: Int = 32
+    public var exposure: Float = 1.27e-5
+    @Init(label: "in") public var scene: EffectScene = EffectScene()
+
+    public var drivers: EffectDriver { (night?.form.twinkle ?? 0) > 0 || clouds?.isMoving == true || aurora?.isMoving == true ? .clock : [] }
+
+    public init(over place: effect_sky_place, at night: Night? = Night(), in scene: EffectScene = EffectScene()) {
+        var turned = night ?? Night()
+        let stated = unsafe withUnsafePointer(to: place) { place in
+            unsafe withUnsafeMutablePointer(to: &turned.form) { form in unsafe effect_sky_scene_read(place, night.map { _ in unsafe form }) }
+        }
+        let bodies = withUnsafeBytes(of: stated.bodies) { rows in unsafe rows.bindMemory(to: effect_sky_body.self).prefix(Int(stated.count)).map { Body($0) } }
+        self.init(through: stated.air, bodies: bodies, night: night.map { _ in turned }, samples: Int(stated.samples), exposure: stated.exposure, in: scene)
+    }
+
+    // --- [PASSES]
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let linear = shading_color_encoding()
+        let light = try textures.source.map { _ throws(RenderingError) in try textures.working(in: linear, of: frame, into: &graph).picture }
+        let target = try graph.effectTexture(like: textures.destination, format: .rgba16Float, label: "Effects.Sky")
+        let view = try scene.views(of: target).seen
+        let curtains = try aurora.map { aurora throws(RenderingError) -> any MTLTexture in
+            let light = try graph.effectTexture(like: target, label: "Effects.Aurora")
+            _ = try graph.encode(aurora.with { curtains in (curtains.exposure, curtains.radius) = (exposure, air.radius) }.plan(seen: view, at: frame.context.time, writing: [.light: .texture(light)]))
+            return light
+        }
+        let given: [effect_sky_role: Pass.Plan.Resource?] = [.scene: light.map { .texture($0) }, .depth: scene.depth.map { .texture($0) }, .aurora: curtains.map { .texture($0) }]
+        let stream = try textures.session.resources(of: Self.self, for: (target.width, target.height), in: graph) { _ in Pass.Plan.Stream() }
+        _ = try graph.encode(plan(seen: view, at: frame.context.time, reading: given, writing: [.picture: .texture(target)], following: stream))
+        try textures.present(target, as: metal_pixel_encoding(encoding: linear, alpha: .premultiplied), in: frame, into: &graph)
+    }
+
+    public func plan(
+        seen view: shading_camera_view, at time: Double = 0, size: SIMD2<Int>? = nil, reading given: [effect_sky_role: Pass.Plan.Resource?] = [:],
+        writing: [effect_sky_role: Pass.Plan.Resource], encoding: shading_color_encoding = shading_color_encoding(), following stream: Pass.Plan.Stream? = nil
+    ) throws(RenderingError) -> Pass.Plan {
+        try RenderingError.require(aurora == nil || (given[.aurora] ?? nil) != nil, .requiredInput)
+        let bound = try clouds?.bound(at: time, on: writing.values.firstNonNil { made in made.texture?.device })
+        let numbered = [effect_sky_role.faces: bodies.prefix(Int(effect_sky_most_bodies)).map(\.face), .cloud_textures: bound?.textures.map(Optional.some) ?? []].flatMap { first, pictures in
+            pictures.enumerated().compactMap { index, picture in
+                effect_sky_role(rawValue: first.rawValue + UInt32(index)).map { role in (role, picture.map { Pass.Plan.Resource.texture($0) }) }
+            }
+        }
+        let own: [effect_sky_role: Pass.Plan.Resource?] = [
+            .cover: cover.map { .texture($0) }, .galaxy: night?.galaxy.map { .texture($0) }, .stars: night?.stars.map { .buffer($0) }
+        ]
+        let reading = own.merging(numbered) { _, picture in picture }.merging(given) { own, given in given ?? own }
+        let most = writing.values.contains { $0.texture?.pixelFormat == .rgba16Float } ? Float(Float16.greatestFiniteMagnitude) : .infinity
+        return Pass.Plan(size: size, reading: reading, writing: writing, stream: stream, library: .bundle(EffectLibrary.bundle)) { [self] request, storage, bytes, refusal in
+            withScene(seen: view, at: time, under: bound, encoding: encoding, most: most) { scene in unsafe effect_sky_plan(scene, request, storage, bytes, refusal) }
+        }
+    }
+
+    public func lamps(seen view: shading_camera_view) -> [metal_light] {
+        withScene(seen: view, at: 0, under: nil, encoding: shading_color_encoding(), most: .infinity) { scene in
+            unsafe Array(unsafeUninitializedCapacity: Int(effect_sky_most_bodies)) { lights, count in
+                count = unsafe lights.baseAddress.map { lights in unsafe Int(effect_sky_lights_read(scene, lights)) } ?? 0
+            }
+        }
+    }
+
+    private func withScene<Answer>(
+        seen view: shading_camera_view, at time: Double, under bound: Clouds.Bound?, encoding: shading_color_encoding, most: Float, _ read: (UnsafePointer<effect_sky_scene>) -> Answer
+    ) -> Answer {
+        var scene = effect_sky_scene()
+        (scene.air, scene.view, scene.encoding, scene.time) = (air, view, encoding, Float(time))
+        (scene.count, scene.town_count) = (Self.lay(bodies.map(\.form), in: &scene.bodies), Self.lay(towns, in: &scene.towns))
+        (scene.discs, scene.samples, scene.exposure, scene.most) = (showsBodies ? 1 : 0, UInt32(clamping: samples), exposure, most)
+        var stars = night?.form ?? effect_sky_night()
+        (stars.count, stars.time) = (UInt32(clamping: (night?.stars?.length ?? 0) / MemoryLayout<effect_sky_star>.stride), Float(time))
+        return unsafe fogs.withUnsafeBufferPointer { fogs in
+            unsafe withUnsafePointer(to: stars) { stars in
+                unsafe (scene.fogs, scene.fog_count, scene.night) = (fogs.baseAddress, UInt32(clamping: fogs.count), night.map { _ in unsafe stars })
+                switch (clouds, bound) {
+                case let (clouds?, bound?):
+                    return unsafe clouds.withDrawing(bound, at: time) { drawing in
+                        unsafe scene.clouds = drawing
+                        return unsafe withUnsafePointer(to: scene, read)
+                    }
+                case (nil, _), (_, nil): return unsafe withUnsafePointer(to: scene, read)
+                }
+            }
+        }
+    }
+
+    private static func lay<Row: BitwiseCopyable, Rows>(_ rows: [Row], in held: inout Rows) -> UInt32 {
+        withUnsafeMutableBytes(of: &held) { held in
+            rows.withUnsafeBytes { rows in
+                let laid = unsafe UnsafeRawBufferPointer(rebasing: rows.prefix(held.count))
+                unsafe held.copyMemory(from: laid)
+                return UInt32(clamping: laid.count / MemoryLayout<Row>.stride)
+            }
+        }
+    }
+}

@@ -7,13 +7,13 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/layouts/joints.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
@@ -22,7 +22,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_terrazzo_mix {
+typedef struct SUBJECT(pattern) material_terrazzo_mix {
     material_guide figure PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Distance from the edge of a figure it fills over the panels, below 0 inside. Where it follows no field it fills panels");
     float outline PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the strip bent around that figure, 0 where the figure meets the floor") USUAL(0.0F, 0.0127F);
     uint32_t kind WORD("Kind of panel it fills, every kind where none is stated. A figure is a panel of this kind");
@@ -99,18 +99,16 @@ struct Terrazzo_floor {
 [[gnu::always_inline]] inline auto material_terrazzo_mix::filling(const Surface_state bed) const -> Surface_state {
     const auto poured = [&] {
         const Dual<2> worn = max(bed.surroundings.worn, 0.0F);
-        const Dual<2> depth = worn + exposure.cut;
         const Dual<2> washed = max(exposure.recess - worn, 0.0F);
         const Surface_location face = exposure.section(bed.stock);
-        const Surface_state opened = bed.with<&Surface_state::stock, &Surface_state::surroundings>(face, with<&Surface_surroundings::worn>(bed.surroundings, depth));
+        const Surface_state opened = bed.with<&Surface_state::stock, &Surface_state::surroundings>(face, with<&Surface_surroundings::worn>(bed.surroundings, worn + exposure.cut));
         const Particle_bed paste = with<&material_matrix::body>(matrix, matrix.body.pigmented(pigments)).formed(opened, {.diameter = chips.packing.grading.diameter(), .lost = washed});
         const Aggregate_sample bubbles = air.volume > 0.0F ? air.pores(face) : Aggregate_sample{};
         const Dual<2> pores = mix(paste.state.pores, 1.0F, bubbles.occupied_share());
-        const Surface_state porous = paste.state.with<&Surface_state::stock, &Surface_state::constituent, &Surface_state::pores, &Surface_state::pore_depth>(
-            face.moved(face.normal(), depth), 0U, pores, safe_div(max(-bubbles.relief, 0.0F), pores));
-        const Surface_state filled = chips(with<&Particle_bed::state, &Particle_bed::grains>(paste, porous, paste.grains + bubbles.relief),
-            {.settings = with<&material_exposure::cut>(exposure, depth.value), .depth = washed, .level = (depth.value - depth).without_unresolved_variance(), .clearance = -bed.edge});
-        return filled.with<&Surface_state::stock, &Surface_state::surroundings>(filled.constituent < 2U ? face : filled.stock, bed.surroundings);
+        const Surface_state porous = paste.state.with<&Surface_state::constituent, &Surface_state::pores, &Surface_state::pore_depth>(0U, pores, safe_div(max(-bubbles.relief, 0.0F), pores));
+        return chips(with<&Particle_bed::state, &Particle_bed::grains>(paste, porous, paste.grains + bubbles.relief),
+            {.settings = with<&material_exposure::cut>(exposure, 0.0F), .depth = washed, .clearance = -bed.edge})
+            .with<&Surface_state::surroundings>(bed.surroundings);
     };
     const auto cloven = [&] {
         const uint index = chips.mineral(bed.element);

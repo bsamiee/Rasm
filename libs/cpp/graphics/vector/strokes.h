@@ -2,7 +2,7 @@
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/bezier.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
@@ -519,7 +519,7 @@ struct Dash_pattern {
         fold(Steps<vector_curve_pieces>(held_whole ? count : 0.0F), Walk{first, 0U, 0.0F}, [&](const uint, const Walk at) {
             const float2 held = span(at);
             const float2 kept(wraps && held.x <= 0.0F ? -INFINITY : metal::max(held.x, 0.0F), wraps && held.y >= whole ? INFINITY : metal::min(held.y, whole));
-            const uint number = as_type<uint>(int(at.cycle)) * pairs + at.pair;
+            const uint number = (as_type<uint>(int(at.cycle)) * pairs + at.pair) & (vector_none >> 1U);
             const bool lasting = held.x < held.y && whole > 0.0F;
             kept.x < kept.y || (kept.x == kept.y && !lasting) ? emit(kept, number) : void();
             return next(at);
@@ -602,9 +602,22 @@ template <typename Emit>
             emit(closed ? float2(-INFINITY, INFINITY) : float2(0.0F, place.whole), 0U);
             return true;
         };
+        const bool pointed = metal::all(float2(stroke.arrow) > 0.0F) && !closed && place.next == vector_none && place.whole > 0.0F;
+        pointed ? emit(float2(place.whole), uint(vector_none)) : void();
         return pattern.period > 0.0F ? dashed() : solid();
     };
     return (extended || dot) && region.meets(curve, reach, frame.shown) ? drawn() : true;
+}
+
+template <typename Emit>
+[[gnu::noinline]] static inline auto arrow_outline(const thread vector_stroke& stroke, const Boundary tip, const thread Projection& projection, const thread Emit& emit) -> void {
+    const float2 size(stroke.arrow);
+    const float2 across = size.x * float2(-tip.heading.y, tip.heading.x);
+    const float2 base = tip.point - 2.0F * size.y * tip.heading - stroke.arrow_lean * across;
+    const auto side = [&](const float2 from, const float2 to) { emit_line(projection.point(from), projection.point(to), emit); };
+    side(base - across, tip.point);
+    side(tip.point, base + across);
+    side(base + across, base - across);
 }
 
 template <typename Emit>
@@ -650,7 +663,8 @@ template <typename Emit>
         joined.x,
         joined.y
     };
-    run_outline(stroke, curve, body, banding, branch(branch(seed, index), piece.dash), shown, tolerance, emit);
+    const auto drawn = [&] { run_outline(stroke, curve, body, banding, branch(branch(seed, index), piece.dash), shown, tolerance, emit); };
+    piece.dash == vector_none ? arrow_outline(stroke, Boundary{curve.end, curve.direction(1.0F)}, shown, emit) : drawn();
     const auto join = [&] {
         const Cubic_curve following = moved(place.next);
         join_outline(stroke, Corner{curve.end, curve.direction(1.0F), following.start, following.direction(0.0F)}, banding(1.0F), continuous, shown, tolerance, emit);

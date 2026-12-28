@@ -6,7 +6,7 @@ public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import ShadingLayout
+public import ShadingLayout
 public import SwiftUI
 internal import simd
 
@@ -19,13 +19,7 @@ internal import simd
 
     fileprivate var share: Float { coherence.share(or: 0.5) }
 
-    fileprivate func measured(
-        from source: any MTLTexture, guides: [imaging_structure_role: any MTLTexture] = [:], scale: Float, in graph: inout PassGraph
-    ) throws(RenderingError) -> (tensor: any MTLTexture, pass: Pass) {
-        let tensor = try graph.effectTexture(like: source, format: .rgba16Float, label: "Lines.StructureTensor")
-        let structure = imaging_structure(deviation: scale * (max(0, baseSigma) + max(0, coherenceScale) * share))
-        return (tensor, .plan(structure.plan(of: guides.merging([.picture: source]) { guide, _ in guide }, into: tensor)))
-    }
+    fileprivate func record(scale: Float) -> imaging_structure { imaging_structure(deviation: scale * (max(0, baseSigma) + max(0, coherenceScale) * share)) }
 }
 
 @MemberwiseInit(.public) public struct Contours: ComputeEffect, Equatable {
@@ -52,9 +46,10 @@ internal import simd
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, graph throws(RenderingError) in
             let response = try graph.effectTexture(like: input, format: .rgba16Float, label: "Lines.Response")
-            let (tensor, measuring) = try structure.measured(from: input, scale: scale, in: &graph)
+            let tensor = try graph.effectTexture(like: input, format: .rgba16Float, label: "Lines.StructureTensor")
             return [
-                measuring, Pass("imaging_line_response", bindings: Pass.bindings([response, input, tensor], buffers: [record]), library: .imaging),
+                .plan(structure.record(scale: scale).plan(of: [.picture: input], into: tensor)),
+                Pass("imaging_line_response", bindings: Pass.bindings([response, input, tensor], buffers: [record]), library: .imaging),
                 Pass("imaging_coherent_lines", bindings: Pass.bindings([output, input, response], buffers: [record]), library: .imaging)
             ]
         }
@@ -69,23 +64,39 @@ internal import simd
         fileprivate var kind: Hatch_relief { self == .height ? hatch_relief_height : hatch_relief_normal }
     }
 
+    @MemberwiseInit(.public) public struct Subject: Equatable, Sendable {
+        public var pictures: [imaging_hatching_role: any MTLTexture] = [:]
+        public var grounds: [(form: (any MTLTexture)?, area: (any MTLTexture)?)] = []
+        public var motion: (picture: any MTLTexture, field: motion_field)? = nil
+        public var slack: Float = 0.5
+        public var clock: SimulationClock = SimulationClock(stepsPerSecond: 24)
+
+        private var held: [ObjectIdentifier?] { (grounds.flatMap { ground in [ground.form, ground.area] } + [motion?.picture]).map { picture in picture.map { ObjectIdentifier($0) } } }
+
+        public static func == (left: Self, right: Self) -> Bool {
+            left.pictures.mapValues { ObjectIdentifier($0) } == right.pictures.mapValues { ObjectIdentifier($0) } && left.held == right.held
+                && identical(left.motion?.field ?? motion_field(), right.motion?.field ?? motion_field()) && (left.slack, left.clock) == (right.slack, right.clock)
+        }
+    }
+
     public var layers: [Hatch_layer]
     public var ink: Color
     public var paper: Color
     public var fallbackAngle: Angle = .zero
     public var orientationStrength: Float = 1
     public var structure: StructureTensor = StructureTensor()
-    public var guides: [imaging_structure_role: any MTLTexture] = [:]
+    public var subject: Subject? = nil
     public var relief: Relief = .height
     public var map: Image? = nil
     public var bend: Float = 0
     public var toning: Float = 0
     public var seed: UInt32 = 0
 
+    public var drivers: EffectDriver { subject?.motion == nil ? [] : .clock }
     public var authoredColors: Set<Color> { [ink, paper] }
 
     private var following: Float { layers.isEmpty ? 0 : orientationStrength.share(or: 1) }
-    private var isStraight: Bool { following == 0 && layers.allSatisfy { layer in layer.crowding == .zero } }
+    private var isStraight: Bool { following == 0 && subject == nil && layers.allSatisfy { layer in layer.crowding == .zero } }
     private var isDrawable: Bool {
         layers.count <= Int(hatch_most_layers) && layers.allSatisfy { layer in layer.spacing.isFinite && layer.spacing > 0 && layer.pitch.isFinite && layer.pitch > 0 && layer.angle.isFinite }
     }
@@ -112,39 +123,37 @@ internal import simd
 
     private func solve(_ source: any MTLTexture, in frame: EffectFrame, writing textures: EffectTextures, into graph: inout PassGraph) throws(RenderingError) {
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, graph throws(RenderingError) in try solved(from: input, bentBy: textures.picture, into: output, in: frame.context, for: source, &graph)
+            input, output, graph throws(RenderingError) in try solved(from: input, into: output, by: textures, in: frame.context, for: source, &graph)
         }
     }
 
     private func solved(
-        from input: any MTLTexture, bentBy relief: (any MTLTexture)?, into output: any MTLTexture, in context: EffectContext, for source: any MTLTexture, _ graph: inout PassGraph
+        from input: any MTLTexture, into output: any MTLTexture, by textures: EffectTextures, in context: EffectContext, for source: any MTLTexture, _ graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
-        let (scale, working) = (context.pixelScale, context.working(for: source))
+        let (scale, working, subject) = (context.pixelScale, context.working(for: source), subject ?? Subject())
         let layers = layers.map { layer in
             var scaled = layer
             scaled.spacing = max(1, scale * layer.spacing)
             return scaled
         }
-        let form = try following > 0 ? structure.measured(from: input, guides: guides, scale: scale, in: &graph) : nil
-        let rows = try layers.map { layer throws(RenderingError) in
-            try rows(layer, weighing: working.gamut.luminanceWeights).map { field throws(RenderingError) in
-                try field.solved(over: SIMD2(input.width, input.height), following: form?.tensor, tone: layer.crowding == .zero ? nil : input, outlines: guides[.outlines]) {
-                    grid throws(RenderingError) in try graph.effectTexture(like: input, extent: grid, format: .rgba32Float, label: "Lines.Rows")
-                }
-            }
-        }
-        func slots(_ textures: [(any MTLTexture)?]) -> [(any MTLTexture)?] { textures + repeatElement(nil, count: Int(hatch_most_layers) - textures.count) }
         let record = record(scale: scale, ink: context.light(ink, in: working), paper: context.light(paper, in: working), weights: working.gamut.luminanceWeights)
-        let bindings = Pass.bindings(
-            [output, input, relief] + slots(rows.map { row in row?.stripes }) + slots(rows.map { row in row?.waves }) + [guides[.outlines]] + slots([]), buffers: [.value(record), .array(layers)])
-        return [form?.pass].compactMap(\.self) + rows.compactMap { row in row?.pass } + [Pass("imaging_hatching", bindings: bindings, library: .imaging)]
-    }
-
-    private func rows(_ layer: Hatch_layer, weighing weights: SIMD3<Float>) -> imaging_stripe_field? {
-        let rows = Stripes(
-            spacing: layer.spacing, pitch: layer.pitch, stagger: layer.stagger, angle: layer.angle, hand: fallbackAngle.turned, following: following, crowding: layer.crowding, middle: 0.5, reach: 4,
-            tone: SIMD4(-weights, 0), ground: 1, slack: 0, interval: 0, level: 0)
-        return following > 0 || layer.crowding != .zero ? imaging_stripe_field(rows: rows, motion: motion_field()) : nil
+        let own: [imaging_hatching_role: (any MTLTexture)?] = [.picture: input, .relief: textures.picture, .motion: subject.motion?.picture]
+        let pictures = subject.pictures.merging(own.compactMapValues(\.self)) { _, own in own }
+        func plan(into drawing: any MTLTexture, at step: SimulationStep = .first, on stream: Pass.Plan.Stream? = nil) throws(RenderingError) -> Pass.Plan {
+            try record.plan(
+                of: pictures, in: layers, over: subject.grounds, along: structure.record(scale: scale), moving: subject.motion?.field ?? motion_field(), slack: subject.slack,
+                interval: Float(step.seconds), into: drawing, on: stream, step: stream.map { _ in step.index })
+        }
+        func plan(of step: SimulationStep, on pictures: StreamedPictures) throws(RenderingError) -> Pass.Plan { try plan(into: step.states(in: pictures.shown).after, at: step, on: pictures.stream) }
+        switch subject.motion {
+        case nil: return [.plan(try plan(into: output))]
+        case .some:
+            let (streamed, last, share) = try textures.session.evolve(
+                Self.self, for: (input.pixelFormat, layers.map(\.spacing)), over: [input.width, input.height], clock: subject.clock, to: context.time, into: &graph,
+                make: { allocator throws(RenderingError) in try StreamedPictures(like: input, by: allocator) { step, pictures throws(RenderingError) in try plan(of: step, on: pictures) } },
+                step: { pictures, step, graph throws(RenderingError) in _ = try graph.encode(plan(of: step, on: pictures)) })
+            return try ImagePresentation.copy(streamed.picture(at: last, share: share), into: output)
+        }
     }
 }
 

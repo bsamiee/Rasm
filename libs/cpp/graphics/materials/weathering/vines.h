@@ -7,8 +7,8 @@
 #include "growth.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/field.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -22,7 +22,7 @@ enum { material_vine_forks = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_vine_paths {
+typedef struct SUBJECT(pattern) material_vine_paths {
     float foot PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Distance of the line the stems start from, from the origin of the material along gravity, where no object states what it stands on");
     float start PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Distance to the right of the origin at which the wall of the first plant begins");
     uint32_t plants PARAMETER(parameter_unit_one, 0U, 65536U, "Plants side by side from there, as one at the corner of a house, 0 where they follow one another all along") USUAL(0U, 12U);
@@ -54,7 +54,7 @@ typedef struct ROLE(field, 1.0F) material_vine_reading {
 #endif
 } material_vine_reading;
 
-typedef struct ROLE(wear, 2.0F) material_vines {
+typedef struct ROLE(wear, 2.0F) SUBJECT(pattern) material_vines {
     material_vine_paths paths;
     material_strands body MEANING("Section, shoulders and curl of a stem, and how stiffly old wood bridges a joint. Its width, height and length come from its path and its age");
     material_tone shoot MEANING("Bark of a tip");

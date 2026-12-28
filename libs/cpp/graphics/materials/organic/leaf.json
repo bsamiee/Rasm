@@ -14,19 +14,45 @@
         "pale_wood": { "chlorophyll": 4e-5, "carotenoid": 1.5e-5, "browning": 0.05, "air": 0.66 },
         "dry_wood": { "chlorophyll": 2e-6, "carotenoid": 6e-6, "browning": 0.35, "air": 0.74 }
     },
-    "material_leaf_outline": {
-        "chestnut": { "foot": [0.125, 0.225], "direction": -1.5708, "length": 0.2, "width": 0.068, "widest": 0.52, "slimness": 0.75, "bow": 0.004, "stalk": 0.02, "stalk_bend": 0.25, "stalk_foot": 0.7, "lobes": 1, "narrowing": 1.0, "tooth": 0.0035, "teeth": 1, "hook": 0.55 },
-        "maple": { "foot": [0.125, 0.19], "direction": -1.5708, "length": 0.13, "width": 0.07, "widest": 0.52, "slimness": 0.85, "bow": 0.006, "stalk": 0.055, "stalk_bend": 0.4, "stalk_foot": 0.9, "lobes": 5, "spread": 0.8, "dwindling": 0.82, "webbing": 0.52, "narrowing": 1.0, "tooth": 0.013, "teeth": 1, "hook": 0.2 },
-        "oak": { "foot": [0.125, 0.2], "direction": -1.5708, "length": 0.12, "width": 0.074, "widest": 0.62, "slimness": 0.8, "bow": 0.005, "stalk": 0.006, "stalk_bend": -0.2, "stalk_foot": 0.5, "lobes": 1, "notch": 0.52, "narrowing": 1.7, "teeth": 1 },
-        "birch": { "foot": [0.125, 0.155], "direction": -1.5708, "length": 0.055, "width": 0.043, "widest": 0.26, "slimness": 1.1, "bow": 0.0015, "stalk": 0.02, "stalk_bend": 0.35, "stalk_foot": 0.5, "lobes": 1, "narrowing": 1.0, "tooth": 0.0024, "teeth": 4, "lesser": 0.5, "hook": 0.6 },
-        "laurel": { "foot": [0.125, 0.18], "direction": -1.5708, "length": 0.1, "width": 0.036, "widest": 0.5, "slimness": 0.85, "bow": -0.002, "stalk": 0.01, "stalk_bend": 0.15, "stalk_foot": 0.3, "lobes": 1, "narrowing": 1.0, "teeth": 1 },
-        "ivy": { "foot": [0.125, 0.155], "direction": -1.5708, "length": 0.055, "width": 0.042, "widest": 0.32, "slimness": 0.75, "stalk": 0.03, "stalk_bend": -0.45, "stalk_foot": 0.4, "lobes": 5, "spread": 0.85, "dwindling": 0.72, "webbing": 0.78, "narrowing": 1.0, "teeth": 1 },
-        "dumb_cane": { "foot": [0.125, 0.225], "direction": -1.5708, "length": 0.2, "width": 0.096, "widest": 0.45, "slimness": 0.72, "bow": 0.004, "stalk": 0.02, "stalk_bend": 0.1, "stalk_foot": 0.2, "lobes": 1, "narrowing": 1.0, "teeth": 1 },
-        "ginkgo": { "foot": [0.125, 0.17], "direction": -1.5708, "length": 0.07, "width": 0.062, "widest": 0.84, "slimness": 1.05, "stalk": 0.05, "stalk_bend": 0.5, "stalk_foot": 0.5, "lobes": 2, "spread": 0.72, "dwindling": 1.0, "webbing": 0.55, "narrowing": 1.0, "tooth": 0.0006, "teeth": 1, "hook": 0.0 },
-        "hosta": { "foot": [0.125, 0.225], "direction": -1.5708, "length": 0.2, "width": 0.13, "widest": 0.34, "slimness": 0.7, "bow": 0.004, "stalk": 0.02, "stalk_bend": 0.12, "stalk_foot": 0.3, "lobes": 1, "narrowing": 1.0, "teeth": 1 },
-        "magnolia": { "foot": [0.125, 0.205], "direction": -1.5708, "length": 0.16, "width": 0.07, "widest": 0.52, "slimness": 0.75, "bow": 0.003, "stalk": 0.018, "stalk_bend": -0.2, "stalk_foot": 0.8, "lobes": 1, "narrowing": 1.0, "teeth": 1 },
-        "lilac": { "foot": [0.125, 0.18], "direction": -1.5708, "length": 0.1, "width": 0.072, "widest": 0.27, "slimness": 0.62, "bow": 0.002, "stalk": 0.025, "stalk_bend": -0.35, "stalk_foot": 0.5, "lobes": 1, "narrowing": 1.0, "teeth": 1 },
-        "olive": { "foot": [0.125, 0.16], "direction": -1.5708, "length": 0.068, "width": 0.014, "widest": 0.52, "slimness": 0.9, "bow": 0.002, "stalk": 0.005, "stalk_bend": 0.1, "stalk_foot": 0.3, "lobes": 1, "narrowing": 1.0, "teeth": 1 }
+    "material_leaf_form": {
+        "chestnut": { "length": 0.2, "width": 0.068, "widest": 0.52, "slimness": 0.75, "bow": 0.004, "stalk": 0.02, "stalk_bend": 0.25, "stalk_foot": 0.7, "tooth": 0.0035, "hook": 0.55, "cup": 0.002, "wavelength": 0.04, "quilting": 0.0005 },
+        "maple": { "length": 0.13, "width": 0.07, "widest": 0.52, "slimness": 0.85, "bow": 0.006, "stalk": 0.055, "stalk_bend": 0.4, "stalk_foot": 0.9, "lobes": 5, "spread": 0.8, "dwindling": 0.82, "webbing": 0.52, "tooth": 0.013, "hook": 0.2, "cup": 0.004, "ripple": 0.002, "wavelength": 0.05, "quilting": 0.0004 },
+        "oak": { "length": 0.12, "width": 0.074, "widest": 0.62, "slimness": 0.8, "bow": 0.005, "stalk": 0.006, "stalk_bend": -0.2, "stalk_foot": 0.5, "notch": 0.52, "narrowing": 1.7, "cup": 0.013, "ripple": 0.006, "wavelength": 0.045, "quilting": 0.0012 },
+        "birch": { "length": 0.055, "width": 0.043, "widest": 0.26, "slimness": 1.1, "bow": 0.0015, "stalk": 0.02, "stalk_bend": 0.35, "stalk_foot": 0.5, "tooth": 0.0024, "teeth": 4, "lesser": 0.5, "hook": 0.6, "cup": 0.001, "wavelength": 0.02, "quilting": 0.00025 },
+        "laurel": { "length": 0.1, "width": 0.036, "widest": 0.5, "slimness": 0.85, "bow": -0.002, "stalk": 0.01, "stalk_bend": 0.15, "stalk_foot": 0.3, "cup": 0.0008, "ripple": 0.0012, "wavelength": 0.022, "quilting": 0.0002 },
+        "ivy": { "length": 0.055, "width": 0.042, "widest": 0.32, "slimness": 0.75, "stalk": 0.03, "stalk_bend": -0.45, "stalk_foot": 0.4, "lobes": 5, "spread": 0.85, "dwindling": 0.72, "webbing": 0.78, "cup": 0.001, "ripple": 0.0006, "wavelength": 0.025, "quilting": 0.00015 },
+        "dumb_cane": { "length": 0.2, "width": 0.096, "widest": 0.45, "slimness": 0.72, "bow": 0.004, "stalk": 0.02, "stalk_bend": 0.1, "stalk_foot": 0.2, "cup": 0.005, "ripple": 0.003, "wavelength": 0.08, "quilting": 0.0008 },
+        "ginkgo": { "length": 0.07, "width": 0.062, "widest": 0.84, "slimness": 1.05, "stalk": 0.05, "stalk_bend": 0.5, "stalk_foot": 0.5, "lobes": 2, "spread": 0.72, "dwindling": 1.0, "webbing": 0.55, "tooth": 0.0006, "cup": 0.002, "ripple": 0.0015, "wavelength": 0.02, "quilting": 3e-5 },
+        "hosta": { "length": 0.2, "width": 0.13, "widest": 0.34, "slimness": 0.7, "bow": 0.004, "stalk": 0.02, "stalk_bend": 0.12, "stalk_foot": 0.3, "cup": 0.009, "ripple": 0.002, "wavelength": 0.07, "quilting": 0.0016 },
+        "magnolia": { "length": 0.16, "width": 0.07, "widest": 0.52, "slimness": 0.75, "bow": 0.003, "stalk": 0.018, "stalk_bend": -0.2, "stalk_foot": 0.8, "cup": 0.003, "ripple": 0.001, "wavelength": 0.05, "quilting": 0.0005 },
+        "lilac": { "length": 0.1, "width": 0.072, "widest": 0.27, "slimness": 0.62, "bow": 0.002, "stalk": 0.025, "stalk_bend": -0.35, "stalk_foot": 0.5, "cup": 0.003, "wavelength": 0.04, "quilting": 0.0003 },
+        "olive": { "length": 0.068, "width": 0.014, "widest": 0.52, "slimness": 0.9, "bow": 0.002, "stalk": 0.005, "stalk_bend": 0.1, "stalk_foot": 0.3, "cup": -0.0008, "wavelength": 0.02, "ripple": 0.0012, "quilting": 0.0002 },
+        "beech": { "base": "chestnut", "length": 0.1, "width": 0.0635, "widest": 0.46, "slimness": 0.72, "bow": 0.003, "stalk": 0.012, "tooth": 0.0004, "cup": 0.004, "ripple": 0.0025, "wavelength": 0.026, "quilting": 0.0007 },
+        "grass_blade": { "length": 0.06, "width": 0.0035, "widest": 0.25, "slimness": 0.45, "bow": 0.012, "stalk": 0.0, "cup": 0.0006, "ripple": 0.0, "quilting": 0.0, "wavelength": 0.07 },
+        "seed_leaf": { "base": "laurel", "length": 0.012, "width": 0.0075, "widest": 0.6, "slimness": 0.55, "bow": 0.0004, "stalk": 0.004, "tooth": 0.0, "cup": 0.0008 },
+        "plantain": { "base": "hosta", "length": 0.07, "width": 0.045, "widest": 0.4, "slimness": 0.7, "bow": 0.002, "stalk": 0.055, "stalk_bend": 0.0, "stalk_foot": 0.6, "tooth": 0.0, "cup": 0.003, "ripple": 0.0015, "wavelength": 0.03, "quilting": 0.0006 },
+        "clover": {
+            "base": "birch",
+            "length": 0.015,
+            "width": 0.012,
+            "widest": 0.62,
+            "slimness": 0.5,
+            "bow": 0.0,
+            "stalk": 0.06,
+            "stalk_bend": 0.3,
+            "stalk_foot": 0.0,
+            "lobes": 3,
+            "spread": 1.5,
+            "dwindling": 1.0,
+            "webbing": 0.0,
+            "tooth": 0.0003,
+            "teeth": 1,
+            "hook": 0.6,
+            "cup": 0.0008,
+            "wavelength": 0.01,
+            "quilting": 0.0001
+        },
+        "poplar": { "base": "birch", "length": 0.07, "width": 0.058, "widest": 0.42, "slimness": 0.6, "bow": 0.003, "stalk": 0.07, "lobes": 3, "spread": 0.75, "dwindling": 0.62, "webbing": 0.7, "tooth": 0.003, "stalk_bend": 0.7, "stalk_foot": 0.8, "cup": 0.003 }
     },
     "material_venation": {
         "chestnut": { "midrib": 0.0018, "spacing": 0.0095, "side": 0.0006, "angle": 0.9, "curl": 12.0, "alternation": 0.8, "rung": 0.0024, "cross": 0.00014, "mesh": 0.0011, "net": 6e-5, "meshes": 2, "ratio": 0.45, "disorder": 0.25, "seed": 3 },
@@ -40,7 +66,13 @@
         "hosta": { "course": "parallel", "midrib": 0.0032, "spacing": 0.0085, "side": 0.0007, "angle": 0.8, "rung": 0.0035, "cross": 9e-5, "mesh": 0.0011, "net": 4e-5, "meshes": 1, "ratio": 0.5, "disorder": 0.2, "seed": 23 },
         "magnolia": { "midrib": 0.0018, "spacing": 0.0125, "side": 0.00055, "angle": 1.05, "curl": 16.0, "alternation": 0.8, "looping": 0.15, "rung": 0.0045, "cross": 0.00024, "mesh": 0.0021, "net": 0.00013, "meshes": 3, "ratio": 0.5, "disorder": 0.5, "seed": 29 },
         "lilac": { "midrib": 0.0012, "spacing": 0.0125, "side": 0.0004, "angle": 0.85, "curl": 22.0, "alternation": 0.4, "looping": 0.18, "rung": 0.0042, "cross": 0.00012, "mesh": 0.0014, "net": 5e-5, "meshes": 2, "ratio": 0.5, "disorder": 0.4, "seed": 31 },
-        "olive": { "midrib": 0.0007, "spacing": 0.006, "side": 0.00012, "angle": 0.6, "alternation": 0.6, "looping": 0.3, "rung": 0.003, "cross": 5e-5, "mesh": 0.001, "net": 3e-5, "meshes": 2, "ratio": 0.5, "disorder": 0.5, "seed": 37 }
+        "olive": { "midrib": 0.0007, "spacing": 0.006, "side": 0.00012, "angle": 0.6, "alternation": 0.6, "looping": 0.3, "rung": 0.003, "cross": 5e-5, "mesh": 0.001, "net": 3e-5, "meshes": 2, "ratio": 0.5, "disorder": 0.5, "seed": 37 },
+        "beech": { "base": "birch", "midrib": 0.0011, "spacing": 0.013, "side": 0.0004, "angle": 0.8, "looping": 0.0, "seed": 31 },
+        "grass_blade": { "base": "hosta", "midrib": 0.0003, "spacing": 0.0005, "side": 8e-5, "rung": 0.004, "cross": 0.0, "meshes": 0, "seed": 32 },
+        "seed_leaf": { "base": "laurel", "midrib": 0.0004, "spacing": 0.0022, "side": 0.0001, "rung": 0.001, "cross": 0.0, "meshes": 0, "seed": 33 },
+        "plantain": { "base": "hosta", "midrib": 0.0014, "spacing": 0.007, "side": 0.0009, "seed": 35 },
+        "clover": { "base": "birch", "midrib": 0.0003, "spacing": 0.0014, "side": 0.0001, "rung": 0.001, "cross": 0.0, "meshes": 0, "seed": 36 },
+        "poplar": { "base": "birch", "spacing": 0.011, "midrib": 0.0011, "seed": 34 }
     },
     "material_leaf_colony": {
         "powdery_mildew": { "tissue": "yellow", "color": [0.82, 0.82, 0.78], "growth": 0.72, "killing": 0.12, "share": 0.55, "size": 0.026, "least": 0.2, "raggedness": 0.3, "fade": 0.006, "halo": 0.002, "relief": 4e-5, "seed": 3, "source": "Colonies of Erysiphe on lilac, 5 to 25 mm, that spread over veins" },
@@ -52,218 +84,182 @@
         "from_margin": { "softness": 0.22, "guard": 0.0008, "inward": 3.0, "mottling": 0.5, "mottle": 0.025 },
         "patches": { "softness": 0.3, "guard": 0.0004, "inward": 0.8, "mottling": 1.3, "mottle": 0.02 }
     },
+    "material_leaf_face": { "waxen": { "roughness": 0.45, "relief": -0.2, "covering": [0.62, 0.72, 0.76], "source": "Bloom of wax on a hosta, color assumed" } },
     "material_leaf": {
         "chestnut": {
-            "outline": "chestnut",
+            "form": "chestnut",
             "veins": "chestnut",
-            "form": { "cup": 0.002, "wavelength": 0.04, "quilting": 0.0005 },
-            "faces": [
-                { "name": "upper", "roughness": 0.36, "relief": -0.12 },
-                { "name": "lower", "roughness": 0.62, "relief": 0.75, "covering": [0.62, 0.66, 0.52], "covered": 0.05, "upright": 1.0 }
-            ],
+            "upper": { "roughness": 0.36, "relief": -0.12 },
+            "lower": { "roughness": 0.62, "relief": 0.75, "covering": [0.62, 0.66, 0.52], "covered": 0.05, "upright": 1.0 },
             "living": "summer_green",
-            "variegation": { "tissue": "ivory" },
             "turned": "yellow",
             "dead": "brown",
             "wood": "pale_wood",
+            "variegation": { "tissue": "ivory" },
+            "senescence": "along_veins",
+            "middle": [0.125, 0.125],
+            "direction": -1.5708,
             "mass": 0.075,
             "thickness": 0.0002,
             "palisade": 0.5875,
             "spongy": 0.99,
             "ior": 1.45,
-            "senescence": "along_veins",
-            "source": "Castanea sativa: blade of 16 to 28 by 5 to 9 cm, side veins ending in teeth. Optics fitted to PROSPECT-D"
+            "source": "Castanea sativa: blade of 16 to 28 by 5 to 9 cm. Optics fitted to PROSPECT-D"
         },
-        "chestnut_autumn": {
-            "base": "chestnut",
-            "form": { "cup": 0.006, "ripple": 0.0015 },
-            "senescence": { "fading": 0.62, "dying": 0.14 },
-            "colonies": ["leaf_spot"],
-            "damage": { "grazing": 0.1, "bite": 0.009, "nibbling": 0.35 },
-            "source": "Castanea sativa in October, green kept along the veins, eaten from the margin"
-        },
-        "maple": {
-            "base": "chestnut",
-            "outline": "maple",
-            "veins": "maple",
-            "form": { "cup": 0.004, "ripple": 0.002, "wavelength": 0.05, "quilting": 0.0004 },
-            "faces": { "upper": { "roughness": 0.42, "relief": -0.08 }, "lower": { "roughness": 0.58, "relief": 0.6 } },
-            "turned": "scarlet",
-            "mass": 0.055,
-            "thickness": 0.00014,
-            "senescence": { "base": "patches", "fading": 0.93 },
-            "source": "Acer: five lobes on five main veins, anthocyanin made as the green goes"
-        },
+        "chestnut_autumn": { "base": "chestnut", "form": { "cup": 0.006, "ripple": 0.0015 }, "senescence": { "fading": 0.62, "dying": 0.14 }, "colonies": ["leaf_spot"], "bites": "caterpillar", "nibbling": 0.35, "source": "Castanea sativa in October, green kept along the veins" },
+        "maple": { "base": "chestnut", "form": "maple", "veins": "maple", "upper": { "roughness": 0.42, "relief": -0.08 }, "lower": { "roughness": 0.58, "relief": 0.6 }, "turned": "scarlet", "senescence": { "base": "patches", "fading": 0.93 }, "mass": 0.055, "thickness": 0.00014, "source": "Acer, reddening" },
         "maple_tar_spot": { "base": "maple", "turned": "yellow", "senescence": { "fading": 0.18 }, "colonies": ["tar_spot"], "source": "Acer platanoides with Rhytisma acerinum" },
         "oak": {
             "base": "chestnut",
-            "outline": "oak",
+            "form": "oak",
             "veins": "oak",
-            "form": { "cup": 0.013, "ripple": 0.006, "wavelength": 0.045, "quilting": 0.0012 },
-            "faces": { "upper": { "roughness": 0.52, "relief": 0.1 }, "lower": { "roughness": 0.66, "relief": 0.9 } },
+            "upper": { "roughness": 0.52, "relief": 0.1 },
+            "lower": { "roughness": 0.66, "relief": 0.9 },
             "turned": "tan",
             "wood": "dry_wood",
-            "mass": 0.085,
-            "thickness": 0.00021,
             "senescence": { "base": "from_margin", "fading": 1.0, "dying": 0.82 },
             "colonies": ["leaf_spot"],
-            "source": "Quercus robur in winter: blade of 7 to 14 cm, round lobes between bays, dead and curled"
+            "mass": 0.085,
+            "thickness": 0.00021,
+            "source": "Quercus robur in winter, 7 to 14 cm"
         },
-        "birch": {
-            "base": "chestnut",
-            "outline": "birch",
-            "veins": "birch",
-            "form": { "cup": 0.001, "wavelength": 0.02, "quilting": 0.00025 },
-            "faces": { "upper": { "roughness": 0.4, "relief": -0.05 }, "lower": { "roughness": 0.55, "relief": 0.5 } },
-            "living": "thin_green",
-            "mass": 0.06,
-            "thickness": 0.00013,
-            "senescence": { "fading": 0.7, "guard": 0.0009 },
-            "source": "Betula pendula: blade of 3 to 7 cm, small teeth between those of the side veins"
-        },
-        "laurel": {
-            "base": "chestnut",
-            "outline": "laurel",
-            "veins": "laurel",
-            "form": { "cup": 0.0008, "ripple": 0.0012, "wavelength": 0.022, "quilting": 0.0002 },
-            "faces": { "upper": { "roughness": 0.17, "relief": -0.06 }, "lower": { "roughness": 0.48, "relief": 0.4, "covered": 0.0 } },
-            "living": "evergreen",
-            "mass": 0.12,
-            "thickness": 0.00034,
-            "palisade": 0.68,
-            "spongy": 1.0,
-            "source": "Laurus nobilis: blade of 6 to 12 by 2 to 4 cm, side veins that join in arches within the margin"
-        },
-        "ivy": {
-            "base": "laurel",
-            "outline": "ivy",
-            "veins": "ivy",
-            "form": { "cup": 0.001, "ripple": 0.0006, "wavelength": 0.025, "quilting": 0.00015 },
-            "faces": { "upper": { "roughness": 0.26, "relief": 0.12 } },
-            "living": "ivy_green",
-            "mass": 0.095,
-            "thickness": 0.00033,
-            "palisade": 0.95,
-            "spongy": 0.535,
-            "source": "Hedera helix. Thickness of an adult leaf from Metcalfe 2005. Optics fitted within 0.02 to its reflectance on both faces and its transmittance at 465, 550 and 610 to 670 nm, read from Fig. 2 of Stuckens et al. 2009, Remote Sensing of Environment 113:2560, less 0.04 for the skin"
-        },
+        "birch": { "base": "chestnut", "form": "birch", "veins": "birch", "upper": { "roughness": 0.4, "relief": -0.05 }, "lower": { "roughness": 0.55, "relief": 0.5 }, "living": "thin_green", "senescence": { "fading": 0.7, "guard": 0.0009 }, "mass": 0.06, "thickness": 0.00013, "source": "Betula pendula, 3 to 7 cm" },
+        "laurel": { "base": "chestnut", "form": "laurel", "veins": "laurel", "upper": { "roughness": 0.17, "relief": -0.06 }, "lower": { "roughness": 0.48, "relief": 0.4, "covered": 0.0 }, "living": "evergreen", "mass": 0.12, "thickness": 0.00034, "palisade": 0.68, "spongy": 1.0, "source": "Laurus nobilis" },
+        "ivy": { "base": "laurel", "form": "ivy", "veins": "ivy", "upper": { "roughness": 0.26, "relief": 0.12 }, "living": "ivy_green", "mass": 0.095, "thickness": 0.00033, "palisade": 0.95, "spongy": 0.535, "source": "Hedera helix: optics within 0.02 of Stuckens et al. 2009, thickness of Metcalfe 2005" },
         "ivy_variegated": { "base": "ivy", "variegation": { "reach": 0.0065, "flaming": 0.75 }, "source": "Hedera helix with a pallid margin whose border follows the side veins" },
         "dumb_cane": {
             "base": "laurel",
-            "outline": "dumb_cane",
+            "form": "dumb_cane",
             "veins": "dumb_cane",
-            "form": { "cup": 0.005, "ripple": 0.003, "wavelength": 0.08, "quilting": 0.0008 },
-            "faces": { "upper": { "roughness": 0.3, "relief": -0.1 }, "lower": { "roughness": 0.45, "relief": 0.5 } },
+            "upper": { "roughness": 0.3, "relief": -0.1 },
+            "lower": { "roughness": 0.45, "relief": 0.5 },
             "living": "summer_green",
+            "variegation": { "origin": "midrib", "reach": 0.034, "flaming": 0.35, "tongues": 0.55 },
             "mass": 0.06,
             "thickness": 0.0004,
             "palisade": 0.62,
-            "variegation": { "origin": "midrib", "reach": 0.034, "flaming": 0.35, "tongues": 0.55 },
-            "source": "Dieffenbachia seguine: blade of 20 to 50 by 12 to 24 cm, World Flora Online. 13 to 19 side veins on each side at 40 to 50 degrees, CATE Araceae. Pallid from the midrib out between the side veins, green at the margin"
+            "source": "Dieffenbachia seguine: 20 to 50 by 12 to 24 cm, World Flora Online. 13 to 19 side veins at 40 to 50 degrees, CATE Araceae"
         },
         "ginkgo": {
-            "base": "chestnut",
-            "outline": "ginkgo",
+            "base": "birch",
+            "form": "ginkgo",
             "veins": "ginkgo",
-            "form": { "cup": 0.002, "ripple": 0.0015, "wavelength": 0.02, "quilting": 3e-5 },
-            "faces": { "upper": { "roughness": 0.44, "relief": 0.2 }, "lower": { "roughness": 0.5, "relief": 0.2 } },
-            "living": "thin_green",
+            "upper": { "roughness": 0.44, "relief": 0.2 },
+            "lower": { "roughness": 0.5, "relief": 0.2 },
             "turned": "gold",
+            "senescence": { "base": "patches", "fading": 0.96 },
             "mass": 0.07,
             "thickness": 0.00028,
             "palisade": 0.55,
             "spongy": 0.78,
-            "senescence": { "base": "patches", "fading": 0.96 },
-            "source": "Ginkgo biloba: a fan of 5 to 8 cm split at the tip, veins that fork in two and never join"
+            "source": "Ginkgo biloba, a fan of 5 to 8 cm"
         },
-        "hosta": {
-            "base": "chestnut",
-            "outline": "hosta",
-            "veins": "hosta",
-            "form": { "cup": 0.009, "ripple": 0.002, "wavelength": 0.07, "quilting": 0.0016 },
-            "faces": { "upper": { "roughness": 0.45, "relief": -0.2, "covering": [0.62, 0.72, 0.76], "covered": 0.14 }, "lower": { "roughness": 0.55, "relief": 0.55, "covering": [0.62, 0.72, 0.76], "covered": 0.18, "upright": 0.0 } },
-            "mass": 0.05,
-            "thickness": 0.0003,
-            "source": "Hosta sieboldiana: veins side by side from foot to tip, blue bloom of wax on both faces"
-        },
+        "hosta": { "base": "chestnut", "form": "hosta", "veins": "hosta", "upper": { "base": "waxen", "covered": 0.14 }, "lower": { "base": "waxen", "roughness": 0.55, "relief": 0.55, "covered": 0.18 }, "mass": 0.05, "thickness": 0.0003, "source": "Hosta sieboldiana, wax on both faces" },
         "magnolia_skeleton": {
             "base": "chestnut",
-            "outline": "magnolia",
+            "form": "magnolia",
             "veins": "magnolia",
-            "form": { "cup": 0.003, "ripple": 0.001, "wavelength": 0.05 },
-            "faces": { "upper": { "roughness": 0.6, "relief": 0.45 }, "lower": { "roughness": 0.6, "relief": 0.45, "covered": 0.0 } },
+            "upper": { "roughness": 0.6, "relief": 0.45 },
+            "lower": { "roughness": 0.6, "relief": 0.45, "covered": 0.0 },
             "living": "tan",
             "turned": "tan",
             "wood": "dry_wood",
+            "skeleton": 0.98,
             "mass": 0.03,
             "thickness": 0.0001,
-            "damage": { "skeleton": 0.98 },
-            "source": "Magnolia retted until the tissue between the finest veins is gone"
+            "source": "Magnolia retted down to its veins"
         },
-        "lilac_mildewed": {
-            "base": "chestnut",
-            "outline": "lilac",
-            "veins": "lilac",
-            "form": { "cup": 0.003, "wavelength": 0.04, "quilting": 0.0003 },
-            "faces": { "upper": { "roughness": 0.4, "relief": -0.08 }, "lower": { "roughness": 0.55, "relief": 0.45, "covered": 0.0 } },
-            "colonies": ["powdery_mildew"],
-            "source": "Syringa vulgaris: heart-shaped blade of 5 to 12 cm with powdery mildew"
-        },
-        "olive_beneath": {
-            "base": "laurel",
-            "outline": "olive",
-            "veins": "olive",
-            "form": { "cup": -0.0008, "wavelength": 0.02 },
-            "faces": { "upper": { "roughness": 0.4 }, "lower": { "roughness": 0.7, "relief": 0.35, "covering": [0.8, 0.82, 0.76], "covered": 0.5, "upright": 1.0 } },
-            "mass": 0.2,
-            "thickness": 0.00055,
-            "beneath": 1,
-            "source": "Olea europaea: blade of 4 to 10 by 1 to 3 cm, silver scales over the lower face"
-        },
-        "beech": {
-            "base": "chestnut",
-            "outline": { "length": 0.1, "width": 0.0635, "widest": 0.46, "slimness": 0.72, "bow": 0.003, "stalk": 0.012, "tooth": 0.0004 },
-            "veins": { "base": "birch", "midrib": 0.0011, "spacing": 0.013, "side": 0.0004, "angle": 0.8, "looping": 0.0, "seed": 31 },
-            "form": { "cup": 0.004, "ripple": 0.0025, "wavelength": 0.026, "quilting": 0.0007 },
-            "turned": "tan",
-            "mass": 0.05,
-            "thickness": 0.00012,
-            "senescence": { "base": "from_margin", "fading": 1.0, "dying": 0.6 },
-            "source": "studies/evidence/masonry/ground.md [07]: European beech, blade 50 to 100 by 38 to 64 mm. 5 to 8 pairs of side veins, plantref.org Fagus sylvatica"
-        },
+        "lilac_mildewed": { "base": "chestnut", "form": "lilac", "veins": "lilac", "upper": { "roughness": 0.4, "relief": -0.08 }, "lower": { "roughness": 0.55, "relief": 0.45, "covered": 0.0 }, "colonies": ["powdery_mildew"], "source": "Syringa vulgaris: blade of 5 to 12 cm" },
+        "olive_beneath": { "base": "laurel", "form": "olive", "veins": "olive", "upper": { "roughness": 0.4 }, "lower": { "roughness": 0.7, "relief": 0.35, "covering": [0.8, 0.82, 0.76], "covered": 0.5, "upright": 1.0 }, "mass": 0.2, "thickness": 0.00055, "beneath": 1, "source": "Olea europaea, silver beneath" },
+        "beech": { "base": "chestnut", "form": "beech", "veins": "beech", "turned": "tan", "senescence": { "base": "from_margin", "fading": 1.0, "dying": 0.6 }, "mass": 0.05, "thickness": 0.00012, "source": "European beech, 50 to 100 mm, studies/evidence/masonry/ground.md [07]" },
         "grass_blade": {
-            "base": "hosta",
-            "outline": { "length": 0.06, "width": 0.0035, "widest": 0.25, "slimness": 0.45, "bow": 0.012, "stalk": 0.0 },
-            "veins": { "midrib": 0.0003, "spacing": 0.0005, "side": 8e-5, "rung": 0.004, "cross": 0.0, "meshes": 0, "seed": 32 },
-            "form": { "cup": 0.0006, "ripple": 0.0, "quilting": 0.0 },
-            "faces": { "upper": { "roughness": 0.42, "relief": 0.3, "covered": 0.0 }, "lower": { "roughness": 0.36, "relief": 0.3, "covered": 0.0 } },
-            "living": "thin_green",
-            "turned": "yellow",
+            "base": "birch",
+            "form": "grass_blade",
+            "veins": "grass_blade",
+            "upper": { "roughness": 0.42, "relief": 0.3 },
+            "lower": { "roughness": 0.36, "relief": 0.3, "covered": 0.0 },
             "mass": 0.04,
             "thickness": 0.0002,
             "palisade": 0.5,
-            "source": "studies/evidence/masonry/ground.md [07]: perennial ryegrass, blade 1 to 6 mm wide",
-            "spongy": 0.5
+            "spongy": 0.5,
+            "source": "Perennial ryegrass, masonry/ground.md [07]",
+            "senescence": { "fading": 0.0 }
         },
-        "seed_leaf": {
-            "base": "laurel",
-            "outline": { "length": 0.012, "width": 0.0075, "widest": 0.6, "slimness": 0.55, "bow": 0.0004, "stalk": 0.004, "tooth": 0.0 },
-            "veins": { "midrib": 0.0004, "spacing": 0.0022, "side": 0.0001, "rung": 0.001, "cross": 0.0, "meshes": 0, "seed": 33 },
-            "form": { "cup": 0.0008 },
-            "living": "thin_green",
-            "mass": 0.035,
-            "thickness": 0.0002,
-            "source": "Assumed: the first leaves of a weed or a tree seedling, by eye"
-        },
-        "poplar": {
+        "seed_leaf": { "base": "laurel", "form": "seed_leaf", "veins": "seed_leaf", "living": "thin_green", "mass": 0.035, "thickness": 0.0002, "source": "Assumed: the first leaves of a weed or a tree seedling, by eye" },
+        "plantain": {
             "base": "birch",
-            "outline": { "length": 0.07, "width": 0.058, "widest": 0.42, "slimness": 0.6, "bow": 0.003, "stalk": 0.07, "lobes": 3, "spread": 0.75, "dwindling": 0.62, "webbing": 0.7, "tooth": 0.003, "teeth": 1, "stalk_bend": 0.7, "stalk_foot": 0.8 },
-            "veins": { "spacing": 0.011, "midrib": 0.0011, "seed": 34 },
-            "form": { "cup": 0.003 },
-            "faces": { "upper": { "roughness": 0.32 }, "lower": { "covering": [0.72, 0.73, 0.68], "covered": 0.55, "upright": 1.0 } },
-            "turned": "yellow",
-            "senescence": { "fading": 0.8, "dying": 0.2 },
-            "source": "Cut-out photograph Kaiserbold_cutout_leaves_fallen_001, 37 leaves: 23% of their area shows the white lower face, stalks of 0.5 to 1.5 blades, lengths of 1 to 4"
+            "form": "plantain",
+            "veins": "plantain",
+            "upper": { "roughness": 0.45, "relief": -0.2 },
+            "lower": { "roughness": 0.5, "relief": 0.8 },
+            "living": "summer_green",
+            "senescence": { "fading": 0.0 },
+            "mass": 0.044,
+            "thickness": 0.0003,
+            "source": "Plantago major: blade of 3 to 15 by 1 to 12 cm on a stalk a little shorter, 5 to 9 veins (dempstercountry.org, illinoiswildflowers.info, Flora of Iraq). 22.81 mm2 of leaf to the mg (floraveg.eu). Thickness assumed"
+        },
+        "clover": {
+            "base": "birch",
+            "form": "clover",
+            "veins": "clover",
+            "lower": { "roughness": 0.4, "relief": 0.2 },
+            "senescence": { "fading": 0.0 },
+            "mass": 0.031,
+            "thickness": 0.0002,
+            "source": "Trifolium repens: leaflets of 8 to 20 by 8 to 16 mm on stalks of 5 to 20 cm (Ohio State weed guide, Baidu Baike). 32.07 mm2 of leaf to the mg (floraveg.eu). Thickness assumed, and its pale chevron is not drawn"
+        },
+        "poplar": { "base": "birch", "form": "poplar", "veins": "poplar", "upper": { "roughness": 0.32 }, "lower": { "covering": [0.72, 0.73, 0.68], "covered": 0.55, "upright": 1.0 }, "turned": "yellow", "senescence": { "fading": 0.8, "dying": 0.2 }, "source": "Populus, Kaiserbold cut-outs of 37 leaves" }
+    },
+    "material_marks": { "caterpillar": { "share": 0.1, "size": 0.009, "least": 0.5, "abundance": 0.6, "halvings": 1, "depth": 0.5, "easing": 1.0, "ridge": 1e-6, "source": "Assumed: bites of 4 to 9 mm" } },
+    "material_shoot": {
+        "laurel_shoot": {
+            "leaf": "laurel",
+            "tip": [0.125, 0.03],
+            "direction": 1.5708,
+            "bend": 1.2,
+            "length": 0.2,
+            "width": 0.0014,
+            "thickening": 0.008,
+            "internode": 0.02,
+            "angle": 0.85,
+            "disorder": 0.2,
+            "growth": [
+                [0, 0.3],
+                [4, 1]
+            ],
+            "greening": [
+                [0, 0.3],
+                [5, 1]
+            ],
+            "seed": 1,
+            "source": "Laurus nobilis: leaves by turns, pale and small at the tip. Distances and growth assumed"
+        },
+        "oak_shoot": {
+            "base": "laurel_shoot",
+            "leaf": { "base": "oak", "living": "summer_green", "wood": "pale_wood", "senescence": { "fading": 0.0, "dying": 0.0 }, "colonies": [{ "share": 0.0 }], "bites": "caterpillar", "nibbling": 0.6 },
+            "length": 0.16,
+            "internode": 0.018,
+            "angle": 1.0,
+            "growth": [
+                [0, 0.25],
+                [5, 0.8]
+            ],
+            "greening": [
+                [0, 0.25],
+                [6, 1]
+            ],
+            "lobing": [
+                [0, 0.15],
+                [5, 1]
+            ],
+            "grazing": [
+                [1.5, 0],
+                [1.5, 1],
+                [2.5, 1],
+                [2.5, 0]
+            ],
+            "seed": 2,
+            "source": "Quercus robur in June, young leaves shallow in their bays. One leaf eaten"
         }
     }
 }

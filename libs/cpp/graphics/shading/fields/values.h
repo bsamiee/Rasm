@@ -13,9 +13,9 @@
 // --- [NUMBERS]
 
 typedef struct field_value {
-    packed_float4 value MEANING("Number, vector or color it gives everywhere, a single number in all four lanes");
-    float least MEANING("Least value a slider offers, in its unit");
-    float most MEANING("Greatest value a slider offers");
+    packed_float4 value PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Number, vector or color it gives everywhere, a single number in all four lanes");
+    float least PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Least value a slider offers, in its unit");
+    float most PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Greatest value a slider offers");
     parameter_unit unit;
 #ifdef __METAL_VERSION__
     template <typename Read>
@@ -101,7 +101,7 @@ typedef struct field_combination {
     field_lane first_lane;
     field_lane second_lane;
     field_lane mask_lane;
-    packed_float4 other MEANING("Value taken where the second names no field, a single number in all four lanes");
+    packed_float4 other PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Value taken where the second names no field, a single number in all four lanes");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the answer, the rest staying as the first") SUBJECT(pattern);
     float softness PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Width, in the unit of the fields, over which a comparison turns and a least or a greatest rounds its corner") SUBJECT(pattern);
 #ifdef __METAL_VERSION__

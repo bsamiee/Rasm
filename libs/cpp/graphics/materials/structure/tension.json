@@ -13,16 +13,12 @@
             "span": 0.25,
             "gathering": 1.0,
             "joining": 1.0,
+            "stagger": 0.8,
             "seed": 72
         },
         "eyelets": {
             "source": "Eyelets 1 m apart, mipaindustries.com and hptarp.com. Size of a ring, pull and sag assumed",
-            "ties": [
-                { "place": [0.05, 0.05], "radius": 0.011, "pull": 0.02 },
-                { "place": [1.05, 0.05], "radius": 0.011, "pull": 0.016 },
-                { "place": [1.05, 1.05], "radius": 0.011, "pull": 0.02 },
-                { "place": [0.05, 1.05], "radius": 0.011, "pull": 0.012 }
-            ],
+            "ties": [{ "place": [0.05, 0.05], "pitch": [1.0, 1.0], "radius": 0.011, "pull": 0.016 }],
             "thickness": 0.00022,
             "opening": 0.55,
             "ring": [0.91, 0.92, 0.92],
@@ -30,24 +26,11 @@
             "span": 1.0,
             "gathering": 1.0,
             "joining": 1.0,
+            "stagger": 0.8,
             "sag": 0.02,
             "seed": 73
         },
-        "hooks": {
-            "source": "Cloth of 0.4 mm on hooks 0.12 m apart. Pull and sag assumed",
-            "ties": [
-                { "place": [0.03, 0.02], "radius": 0.004, "pull": 0.05 },
-                { "place": [0.15, 0.02], "radius": 0.004, "pull": 0.05 },
-                { "place": [0.27, 0.02], "radius": 0.004, "pull": 0.05 },
-                { "place": [0.39, 0.02], "radius": 0.004, "pull": 0.05 }
-            ],
-            "thickness": 0.0004,
-            "span": 0.12,
-            "gathering": 1.0,
-            "joining": 1.0,
-            "sag": 0.006,
-            "seed": 74
-        },
+        "hooks": { "source": "Cloth of 0.4 mm on hooks 0.12 m apart. Pull and sag assumed", "ties": [{ "place": [0.03, 0.02], "pitch": [0.12, 0.0], "radius": 0.004, "pull": 0.05 }], "thickness": 0.0004, "span": 0.12, "gathering": 1.0, "joining": 1.0, "stagger": 0.8, "sag": 0.006, "seed": 74 },
         "loose_film": {
             "source": "Film of 11.7 um, held at one corner and left slack. Its folds never join, as in a scan of film at 600 dpi where 3 folds run 110 mm. Places and pull assumed",
             "ties": [{ "place": [0.11, 0.01], "radius": 0.002, "pull": 0.04 }],

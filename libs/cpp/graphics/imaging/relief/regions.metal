@@ -7,6 +7,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
+#include "outlines.h"
 #include "regions.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -30,9 +31,10 @@ struct Member {
 struct Joining {
     metal::texture2d<float, metal::access::read> values;
     metal::texture2d<uint, metal::access::read> elements;
+    metal::texture2d<float, metal::access::read> coverage;
     Region_rule rule;
 
-    auto member(const uint2 at) const -> Member { return {values.read(at)[rule.channel], read_or(elements, at, uint4(0U)).x}; }
+    auto member(const uint2 at) const -> Member { return {read_or(coverage, at, float4(1.0F)).a > 0.0F ? values.read(at)[rule.channel] : NAN, read_or(elements, at, uint4(0U)).x}; }
 
     auto members(const uint2 at, const int2 offset) const -> metal::array<Member, 2> {
         const auto [first, second] = clamped_pair<2, 1>(values, int2(at), offset);
@@ -40,8 +42,14 @@ struct Joining {
             const auto [left, right] = clamped_pair<2, 1>(elements, int2(at), offset);
             return uint2(left.x, right.x);
         };
+        const auto shares = [&] {
+            const auto [left, right] = clamped_pair<2, 1>(coverage, int2(at), offset);
+            return float2(left.a, right.a);
+        };
         const uint2 element = metal::is_null_texture(elements) ? uint2(0U) : kinds();
-        return {{{first[rule.channel], element.x}, {second[rule.channel], element.y}}};
+        const bool2 covered = metal::is_null_texture(coverage) ? bool2(true) : shares() > 0.0F;
+        const float2 value = metal::select(float2(NAN), float2(first[rule.channel], second[rule.channel]), covered);
+        return {{{value.x, element.x}, {value.y, element.y}}};
     }
 
     auto inside(const Member at) const -> bool { return at.value >= rule.low && at.value <= rule.high; }
@@ -102,6 +110,7 @@ inline auto gram_determinant(const long3 moments) -> float {
 [[kernel]] void region_runs(metal::texture2d<float, metal::access::read> values [[texture(0)]],
     metal::texture2d<uint, metal::access::read> elements [[texture(1)]],
     metal::texture2d<uint, metal::access::write> labels [[texture(2)]],
+    metal::texture2d<float, metal::access::read> coverage [[texture(3)]],
     constant Region_rule& rule [[buffer(0)]],
     device uint* counts [[buffer(2)]]) {
     struct Run {
@@ -110,7 +119,7 @@ inline auto gram_determinant(const long3 moments) -> float {
     };
 
     const uint row = grid_position().x;
-    const Joining joining{values, elements, rule};
+    const Joining joining{values, elements, coverage, rule};
     counts[row] = 0U;
     fold(Steps<relief_side>(values.get_width()), Run{{NAN, 0U}, region_numbered}, [&](const uint column, const Run run) {
         const uint2 at(column, row);
@@ -125,9 +134,10 @@ inline auto gram_determinant(const long3 moments) -> float {
 [[kernel]] void region_joins(metal::texture2d<float, metal::access::read> values [[texture(0)]],
     metal::texture2d<uint, metal::access::read> elements [[texture(1)]],
     metal::texture2d<uint, metal::access::read_write> labels [[texture(2)]],
+    metal::texture2d<float, metal::access::read> coverage [[texture(3)]],
     constant Region_rule& rule [[buffer(0)]]) {
     const uint2 at = grid_position();
-    const Joining joining{values, elements, rule};
+    const Joining joining{values, elements, coverage, rule};
     const auto own = joining.members(at, int2(-1, 0));
     const auto above = joining.members(at, int2(-1, -1));
     const bool2 open = at > 0U;
@@ -204,6 +214,7 @@ inline auto gram_determinant(const long3 moments) -> float {
 [[kernel]] void region_seams(metal::texture2d<float, metal::access::read> values [[texture(0)]],
     metal::texture2d<uint, metal::access::read> elements [[texture(1)]],
     metal::texture2d<uint, metal::access::read> labels [[texture(2)]],
+    metal::texture2d<float, metal::access::read> coverage [[texture(3)]],
     constant Region_rule& rule [[buffer(0)]],
     constant Relief_domain& domain [[buffer(1)]],
     coherent(device) device Region_piece* pieces [[buffer(3)]],
@@ -216,7 +227,7 @@ inline auto gram_determinant(const long3 moments) -> float {
     const uint2 at = grid_position();
     const int2 extent = int2(texture_extent(values));
     const uint slot = at.y * uint(metal::max(extent.x, extent.y)) + at.x;
-    const Joining joining{values, elements, rule};
+    const Joining joining{values, elements, coverage, rule};
     const int2 step = int2(int(at.y + 1U), int(at.y)) & 1;
     const int2 from = (extent - 1) * step + int(at.x) * step.yx;
     const int2 beyond = from + step + ((int(at.y / 2U) + 1) % 3 - 1) * step.yx;
@@ -353,9 +364,10 @@ inline auto gram_determinant(const long3 moments) -> float {
 [[kernel]] void imaging_region_texels(metal::texture2d<uint, metal::access::write> output [[texture(0)]],
     metal::texture2d<uint, metal::access::read> labels [[texture(2)]],
     const device Region_piece* pieces [[buffer(3)]],
-    const device Region* regions [[buffer(5)]]) {
+    const device Region* regions [[buffer(5)]],
+    const device packed_ushort2* sites [[buffer(6)]]) {
     const uint2 pixel = grid_position();
-    const uint number = piece_number(labels, labels.read(pixel).x);
+    const uint number = piece_number(labels, labels.read(Covered_nearest{sites, labels.get_width()}(pixel)).x);
     const auto placed = [&] {
         const Region_link region = region_place(pieces, number);
         return uint4(region.piece, as_type<uint2>(int2(region.across, region.down)), regions != nullptr ? regions[region.piece].key + 1U : 0U);

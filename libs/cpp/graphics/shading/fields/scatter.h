@@ -7,13 +7,13 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #ifdef __METAL_VERSION__
-#include "coverage.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/sequences.h"
 #include "noise.h"
 #include "repeats.h"
+#include "shapes.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -28,13 +28,14 @@ enum {
     metal_cluster_knots = 16
 };
 
-typedef struct metal_attitude_parameters {
-    packed_float3 turn MEANING("Heading in the plane, tilt out of it and spin about the element's own axis, in radians");
-    packed_float3 spread MEANING("Farthest an element departs from each angle to either side, in radians");
-    packed_float3 rate MEANING("Fastest tumble about each axis, in radians a second");
+typedef struct SUBJECT(pattern) metal_attitude_parameters {
+    packed_float3 turn PARAMETER(parameter_unit_radian, -__FLT_MAX__, __FLT_MAX__, "Heading in the plane, tilt out of it and spin about the element's own axis") USUAL(-3.1415927F, 3.1415927F)
+        LANES("heading", "tilt", "spin");
+    packed_float3 spread PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Farthest an element departs from each angle to either side") LANES("heading", "tilt", "spin");
+    packed_float3 rate PARAMETER(parameter_unit_radian_per_second, 0.0F, __FLT_MAX__, "Fastest tumble about each axis") LANES("heading", "tilt", "spin");
 } metal_attitude_parameters;
 
-typedef struct metal_scatter_parameters {
+typedef struct SUBJECT(pattern) metal_scatter_parameters {
     metal_varying_parameters density MEANING("Share of cells that hold an element. Few elements over fine cells fall at random, a full lattice is even");
     metal_varying_parameters size MEANING("Radius a draw of 1 takes, in the units of the field");
     metal_varying_parameters gain MEANING("Light or weight a draw of 1 takes");
@@ -44,40 +45,41 @@ typedef struct metal_scatter_parameters {
     metal_table_texture sites MEANING("Periodic tile of relaxed offsets and ranks in place of hashed ones");
     metal_table_texture stream MEANING("Directions elements align to, over the frame");
     metal_attitude_parameters attitude;
-    packed_float4 ranks MEANING("Correlation of size, gain, tint and phase with rank, from -1 to 1. Wider cells hold the rarer ranks");
+    packed_float4 ranks PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Correlation of size, gain, tint and phase with rank. Wider cells hold the rarer ranks") LANES("size", "gain", "tint", "phase");
     metal_seed_parameters seed;
-    packed_float2 variation MEANING("Stops of radius and of gain an element departs by, whatever its rank");
-    packed_float2 travel MEANING("Distance the field has moved");
-    packed_float2 fall MEANING("Distance a constant acceleration carries an element over its life");
-    float spacing PARAMETER("field", 0.0F, __FLT_MAX__, "Distance between cells of the finest level");
-    float separation PARAMETER("field", 0.0F, __FLT_MAX__, "Least distance between two elements of a level. At the spacing they stand still in the middle of their cells, counted from the origin");
-    float evenness PARAMETER("1", 0.0F, 1.0F, "Share of chance taken out of which cells hold an element");
-    float attraction PARAMETER("field", -__FLT_MAX__, __FLT_MAX__, "Farthest an element moves toward the attractor, or away from it when negative");
-    float alignment PARAMETER("1", 0.0F, 1.0F, "Share of the stream's direction an element's heading takes");
-    float launch PARAMETER("field", 0.0F, __FLT_MAX__, "Distance an element flies along its heading over its life");
-    float wander PARAMETER("field", 0.0F, __FLT_MAX__, "Farthest an element drifts about its place");
-    float wander_rate PARAMETER("Hz", 0.0F, __FLT_MAX__, "Turns that drift takes a second");
-    float lifetime PARAMETER("s", 0.0F, __FLT_MAX__, "Time before another element takes the place, 0 for never");
-    float onset PARAMETER("1", 0.0F, 1.0F, "Share of its life an element takes to appear, the rest spent fading");
-    float time PARAMETER("s", -__FLT_MAX__, __FLT_MAX__, "Moment evaluated");
-    float fade PARAMETER("1", 0.0F, 1.0F, "Range of density over which an element appears");
-    float zoom PARAMETER("levels", -__FLT_MAX__, __FLT_MAX__, "Levels the view has flown past");
-    float parallax PARAMETER("octaves", -__FLT_MAX__, __FLT_MAX__, "Doublings of travel from one level to the next");
-    float recession PARAMETER("1", 1.0F, __FLT_MAX__, "Distance of each layer over the one before it");
-    uint32_t levels PARAMETER("1", 0, metal_scatter_levels, "Levels of cells, each twice as wide as the level before it and holding a quarter of its elements");
-    uint32_t layers PARAMETER("1", 0, metal_scatter_layers, "Copies of the field in depth, each farther, smaller and slower");
+    packed_float2 variation PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "Farthest an element departs in radius and in gain, whatever its rank") USUAL(0.0F, 4.0F) LANES("size", "gain");
+    packed_float2 travel PARAMETER(parameter_unit_drawing, -__FLT_MAX__, __FLT_MAX__, "Distance the field has moved");
+    packed_float2 fall PARAMETER(parameter_unit_drawing, -__FLT_MAX__, __FLT_MAX__, "Distance a constant acceleration carries an element over its life");
+    float spacing PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Distance between cells of the finest level");
+    float separation PARAMETER(
+        parameter_unit_drawing, 0.0F, __FLT_MAX__, "Least distance between two elements of a level. At the spacing they stand still in the middle of their cells, counted from the origin");
+    float evenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of chance taken out of which cells hold an element");
+    float attraction PARAMETER(parameter_unit_drawing, -__FLT_MAX__, __FLT_MAX__, "Farthest an element moves toward the attractor, or away from it when negative");
+    float alignment PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the stream's direction an element's heading takes");
+    float launch PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Distance an element flies along its heading over its life");
+    float wander PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Farthest an element drifts about its place");
+    float wander_rate PARAMETER(parameter_unit_hertz, 0.0F, __FLT_MAX__, "Turns that drift takes a second");
+    float lifetime PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time before another element takes the place, 0 for never");
+    float onset PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its life an element takes to appear, the rest spent fading");
+    float time PARAMETER(parameter_unit_second, -__FLT_MAX__, __FLT_MAX__, "Moment evaluated");
+    float fade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Range of density over which an element appears");
+    float zoom PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Levels the view has flown past");
+    float parallax PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Doublings of travel from one level to the next");
+    float recession PARAMETER(parameter_unit_one, 1.0F, __FLT_MAX__, "Distance of each layer over the one before it");
+    uint32_t levels PARAMETER(parameter_unit_one, 0, metal_scatter_levels, "Levels of cells, each twice as wide as the level before it and holding a quarter of its elements");
+    uint32_t layers PARAMETER(parameter_unit_one, 0, metal_scatter_layers, "Copies of the field in depth, each farther, smaller and slower");
     uint32_t flying MEANING("Levels wrap as the view flies past them");
 } metal_scatter_parameters;
 
-typedef struct metal_cluster_parameters {
-    float core PARAMETER("1", 0.0F, 1.0F, "Radius of the dense center as a share of the cluster's");
-    float falloff PARAMETER("1", 0.0F, __FLT_MAX__, "Exponent of density beyond the core. 0 is even, 1 a globular halo, 2 a Plummer sphere") USUAL(0.0F, 4.0F);
-    float flattening PARAMETER("1", 0.0F, 1.0F, "Largest shortening of one axis");
-    float segregation PARAMETER("octaves", 0.0F, __FLT_MAX__, "Halvings of the core from one level to the next, so bright members sink");
-    float knots PARAMETER("1", 0.0F, 1.0F, "Share of members held in smaller clusters inside");
-    float knot_radius PARAMETER("1", 0.0F, 1.0F, "Radius of those as a share of the cluster's");
-    float edge PARAMETER("1", 0.0F, 1.0F, "Outer share of the radius over which members thin to none");
-    uint32_t knot_count PARAMETER("1", 0, metal_cluster_knots, "Smaller clusters inside each cluster");
+typedef struct SUBJECT(pattern) metal_cluster_parameters {
+    float core PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of the dense center as a share of the cluster's");
+    float falloff PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Exponent of density beyond the core. 0 is even, 1 a globular halo, 2 a Plummer sphere") USUAL(0.0F, 4.0F);
+    float flattening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Largest shortening of one axis");
+    float segregation PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Halvings of the core from one level to the next, so bright members sink");
+    float knots PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of members held in smaller clusters inside");
+    float knot_radius PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of those as a share of the cluster's");
+    float edge PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Outer share of the radius over which members thin to none");
+    uint32_t knot_count PARAMETER(parameter_unit_one, 0, metal_cluster_knots, "Smaller clusters inside each cluster");
 } metal_cluster_parameters;
 
 typedef struct metal_population_parameters {
@@ -98,18 +100,12 @@ typedef struct metal_population_visits {
     float members MEANING("Places of members, in every cluster and knot that can overlap there. Fewer members or a wider core lower them");
 } metal_population_visits;
 
-typedef struct metal_scatter_coverage_parameters {
-    metal_scatter_parameters scatter;
-    float softness;
-    uint32_t reserved;
-} metal_scatter_coverage_parameters;
-
 typedef enum __attribute__((enum_extensibility(closed))) field_scatter_reading : uint32_t {
     field_scatter_reading_covered MEANING("Share of the pixel elements cover, each as far as its gain, then the gain, draw and age of the one on top"),
     field_scatter_reading_within MEANING("Place inside the element on top along its own axes, in shares of its radius from its middle, then its draw and its radius, all 0 where none stands")
 } field_scatter_reading;
 
-typedef struct field_scatter {
+typedef struct SUBJECT(pattern) field_scatter {
     metal_scatter_parameters elements MEANING("Elements over the plane of its place, in the lengths of its basis. Its time is added to that of the field");
     field_placement place SUBJECT(pattern);
     uint32_t clock FIELD("Field whose seconds the elements live by, counted from 1, 0 for the time of the picture");
@@ -126,7 +122,6 @@ static_assert(sizeof(metal_attitude_parameters) == 36U && alignof(metal_attitude
 static_assert(sizeof(metal_scatter_parameters) == 304U && alignof(metal_scatter_parameters) == 8U);
 static_assert(sizeof(metal_cluster_parameters) == 32U && alignof(metal_cluster_parameters) == 4U);
 static_assert(sizeof(metal_population_parameters) == 640U && alignof(metal_population_parameters) == 8U);
-static_assert(sizeof(metal_scatter_coverage_parameters) == 312U && alignof(metal_scatter_coverage_parameters) == 8U);
 static_assert(sizeof(field_scatter) == 352U && alignof(field_scatter) == 8U && __builtin_offsetof(field_scatter, clock) == 332U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -366,11 +361,6 @@ struct Scatter_numbers {
 struct Scatter_frame {
     metal::float3x2 within;
 
-    static auto across(const float2 extent) -> Scatter_frame {
-        const float2 share = metal::max(metal::min(extent.x, extent.y), 0.0F) / metal::max(extent, FLT_MIN);
-        return {metal::float3x2(float2(share.x, 0.0F), float2(0.0F, share.y), float2(0.5F))};
-    }
-
     [[gnu::always_inline]] auto operator()(const thread metal_scatter_parameters& scatter, const float2 site) const -> Scatter_numbers {
         const float2 uv = within * float3(site, 1.0F);
         return {varied(scatter.density, uv), varied(scatter.size, uv), varied(scatter.gain, uv), varied(scatter.attractor, uv)};
@@ -388,13 +378,6 @@ struct Scatter_plain {
     }
 
     auto operator()(const metal_table_texture, const float2) const -> float2 { return float2(0.0F); }
-};
-
-struct Scatter_everywhere {
-    template <typename... T>
-    auto operator()(const T...) const -> bool {
-        return true;
-    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -526,12 +509,12 @@ template <typename Read>
 
 [[gnu::noinline]] static inline auto wander_offset(const float time, const float rate, const uint key) -> float2 {
     const auto phase = lattice_at(time, rate);
-    return metal::clamp(float2(gradient_noise(phase, key), gradient_noise(phase, ~key)), -M_SQRT1_2_F, M_SQRT1_2_F);
+    return metal::clamp(float2(perlin_noise(phase, key), perlin_noise(phase, ~key)), -M_SQRT1_2_F, M_SQRT1_2_F);
 }
 
-template <typename Read, typename Keep = Scatter_everywhere, typename Place = Scatter_even>
-[[gnu::always_inline]] static inline auto scatter_element(
-    const Scatter_population drawn, const Scatter_lattice lattice, const int2 cell, const float finest, const Read read, const Keep keep = {}, const Place place = {}) -> Scattered {
+template <typename Read, typename Place = Scatter_even>
+[[gnu::always_inline]] static inline auto scatter_element(const Scatter_population drawn, const Scatter_lattice lattice, const int2 cell, const float finest, const Read read, const Place place = {})
+    -> Scattered {
     const metal_scatter_parameters scatter = drawn.scatter;
     const int2 whole = int2(metal::rint(float2(drawn.period) * (scatter.spacing / lattice.cell)));
     const int3 key = int3(wrapped_cell<true>(as_type<int2>(as_type<uint2>(cell) - as_type<uint2>(lattice.shift)), whole), lattice.layer);
@@ -577,7 +560,7 @@ template <typename Read, typename Keep = Scatter_everywhere, typename Place = Sc
         const float excess = there.density * open - offset.z;
         return excess > 0.0F ? standing(excess, there) : Scattered{};
     };
-    return open > 0.0F && keep(site) ? entered() : Scattered{};
+    return open > 0.0F ? entered() : Scattered{};
 }
 
 template <typename Read>
@@ -636,18 +619,10 @@ static inline auto scatter_facing(const metal_scatter_parameters scatter) -> flo
 
 // --- [TRAVERSAL]
 
-template <typename T, typename Read, typename Paint, typename Near = Scatter_everywhere, typename Place = Scatter_even>
-[[gnu::always_inline]] static inline auto scatter_visited(const Scatter_population drawn,
-    const Scatter_band plan,
-    const uint index,
-    const float2 at,
-    const float finest,
-    const Read read,
-    const T held,
-    const Paint paint,
-    const Near near = {},
-    const Place place = {}) -> T {
-    const Scattered element = scatter_element(drawn, plan.lattice, plan.cell(index), finest, read, [&](const float2 site) __attribute__((always_inline)) { return near(plan, site); }, place);
+template <typename T, typename Read, typename Paint, typename Place = Scatter_even>
+[[gnu::always_inline]] static inline auto scatter_visited(
+    const Scatter_population drawn, const Scatter_band plan, const uint index, const float2 at, const float finest, const Read read, const T held, const Paint paint, const Place place = {}) -> T {
+    const Scattered element = scatter_element(drawn, plan.lattice, plan.cell(index), finest, read, place);
     return element.share > 0.0F ? paint(held, element, at - element.site, plan.lattice) : held;
 }
 
@@ -673,19 +648,14 @@ template <typename Reach>
     return scatter_window(lattice, at, float2(-spread), float2(spread), drawn.jitter, float2(0.0F), 0.0F, spread);
 }
 
-template <typename T, typename Read, typename Plan, typename Paint, typename Near = Scatter_everywhere>
-[[gnu::always_inline]] static inline auto scatter_swept(
-    const Scatter_population drawn, const float2 at, const float finest, const Read read, const T initial, const Plan planned, const Paint paint, const Near near = {}) -> T {
-    const auto opened = [&](const uint stratum) __attribute__((always_inline)) { return planned(scatter_lattice(drawn.scatter, scatter_start(drawn.scatter) + int(stratum))); };
-    return fold_groups(Steps<metal_scatter_visits>(), scatter_strata(drawn.scatter), initial, opened, [&](const Scatter_band plan, const uint index, const T held) __attribute__((always_inline)) {
-        return scatter_visited(drawn, plan, index, at, finest, read, held, paint, near);
-    });
-}
-
 template <typename T, typename Reach, typename Read, typename Paint>
 [[gnu::always_inline]] static inline auto scatter_fold(const Scatter_population drawn, const float2 at, const Reach reach, const float finest, const Read read, const T initial, const Paint paint)
     -> T {
-    return scatter_swept(drawn, at, finest, read, initial, [&](const Scatter_lattice lattice) { return scatter_window(drawn, lattice, at, reach, finest); }, paint);
+    const auto opened = [&](const uint stratum)
+                            __attribute__((always_inline)) { return scatter_window(drawn, scatter_lattice(drawn.scatter, scatter_start(drawn.scatter) + int(stratum)), at, reach, finest); };
+    return fold_groups(Steps<metal_scatter_visits>(), scatter_strata(drawn.scatter), initial, opened, [&](const Scatter_band plan, const uint index, const T held) __attribute__((always_inline)) {
+        return scatter_visited(drawn, plan, index, at, finest, read, held, paint);
+    });
 }
 
 // --- [CLUSTERS]
@@ -923,7 +893,7 @@ template <uint Most = metal_population_budget,
     const auto step = [&](const Population_cursor held, const uint index, const T state) __attribute__((always_inline)) {
         const auto visited = [&]() __attribute__((always_inline)) {
             const Scatter_population drawn = held.place.core == 0.0F ? field : with<&Scatter_population::field>(field, held.place.key);
-            return scatter_visited(drawn, held.band, index, view.at, view.finest, read, state, paint, Scatter_everywhere{}, held.place);
+            return scatter_visited(drawn, held.band, index, view.at, view.finest, read, state, paint, held.place);
         };
         return index < held.band.count ? visited() : averaged(state, held.unseen, held.band.lattice, kept.means[level_at(held.band.lattice, held.place.core > 0.0F)]);
     };
@@ -970,7 +940,7 @@ template <typename Read>
 
     const Field_site laid = place(read.placed(read.timed(at, clock), place.basis));
     const float widest = elements.spacing * metal::exp2(float(metal::max(scatter_levels(elements), 1U) - 1U));
-    const float2 laps = float2(laid.period.xy) / widest;
+    const float2 laps = laid.period().xy / widest;
     const float2 cells = lanes_of<2, float>([&](const int axis) { return laps[axis] > 0.0F ? metal::max(pattern_repeat_count(laps[axis], metal::floor(laps[axis])), 1.0F) : 0.0F; });
     const float2 stretch = metal::select(float2(1.0F), cells / metal::max(laps, FLT_MIN), cells > 0.0F);
     const metal::float2x2 steps(laid.dx.xy * stretch, laid.dy.xy * stretch);

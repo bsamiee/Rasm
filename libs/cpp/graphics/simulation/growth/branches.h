@@ -19,7 +19,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_branch_meeti
     simulation_branch_meeting_stopped MEANING("A tip ends on the branch it runs into, as a crack ends on an older one")
 } simulation_branch_meeting;
 
-typedef struct simulation_branch_parameters {
+typedef struct SUBJECT(pattern) simulation_branch_parameters {
     float spacing PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Distance between the places that draw the finest branches");
     float reach PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Distance from which a tip feels such a place");
     float clearance PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Distance at which a place is reached and draws no more. It keeps branches this far apart");

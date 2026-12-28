@@ -57,6 +57,8 @@ struct Library : std::enable_shared_from_this<Library> {
 
     auto loss_of(std::string_view stage) const -> Material_loss;
 
+    auto remembers(std::string_view stage) const -> bool;
+
 private:
     auto measured_loss(const std::string& stage) const -> Material_loss;
     auto found_losses() const -> std::map<std::string, Material_loss, std::less<>>;
@@ -109,6 +111,7 @@ auto read(id<MTLTexture> texture, std::span<std::byte> texels) -> void;
 // --- [PROGRAMS]
 
 inline constexpr std::string_view weathering_stage = "material_weathering";
+inline constexpr std::string_view film_record = "material_film";
 
 inline auto lost_kernel(const std::string& stage) -> std::string { return stage + "_lost"; }
 
@@ -125,7 +128,7 @@ auto pictured(std::vector<Node> nodes) -> std::vector<Node>;
 
 auto shows(const Library& library, const Node& node) -> std::expected<void, scheduling::Failure>;
 
-auto uploaded(id<MTLDevice> device, const Record_bytes& record) -> std::expected<id<MTLBuffer>, scheduling::Failure>;
+auto uploaded(const scheduling::Memory& memory, const Record_bytes& record) -> std::expected<id<MTLBuffer>, scheduling::Failure>;
 
 auto prepare(const Library& library, std::span<const Node> nodes) -> std::expected<void, scheduling::Failure>;
 

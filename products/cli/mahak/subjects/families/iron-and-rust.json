@@ -58,16 +58,21 @@
         "weathered": [
             { "stage": "material_weathering", "base": "wall_rain", "run": 0.0 },
             {
-                "stage": "material_coating",
-                "base": "enamel",
-                "film": {
-                    "colorants": [
-                        { "pigment": "pigment_titanium_white", "share": 0.15 },
-                        { "pigment": "pigment_yellow_ochre", "share": 0.008 }
-                    ],
-                    "roughness": 0.6
-                },
-                "loss": { "dose": 2.0, "fronts": { "preference": { "shade": -1.2, "runoff": 1.2 }, "seed": 71 }, "rolling": 0.00025 }
+                "stage": "material_paint",
+                "coats": [
+                    {
+                        "name": "repaint",
+                        "base": "enamel",
+                        "film": { "roughness": 0.6 },
+                        "pigments": {
+                            "colorants": [
+                                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.15 },
+                                { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.008 }
+                            ]
+                        },
+                        "loss": { "fronts": { "preference": { "shade": -1.2, "runoff": 1.2 }, "seed": 71 }, "age": 2.0, "edge": 2.8 }
+                    }
+                ]
             },
             {
                 "stage": "material_abrasion",

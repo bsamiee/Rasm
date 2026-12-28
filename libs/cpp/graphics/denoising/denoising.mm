@@ -347,7 +347,7 @@ auto accepted(const denoising_request& request, id<MTLDevice> device) -> std::ex
     };
     return stopped(borrowed(request.cancelled))
                ? failure(Cause::cancelled, "the caller stopped the work")
-               : valid({{.holds = image != nil, .reason = "is missing", .control = "image", .cause = Cause::missing},
+               : valid({{.holds = image != nil, .cause = Cause::missing, .reason = "is missing", .control = "image"},
                            {.holds = request.kind <= denoising_kind_normal, .reason = "is none this library knows", .control = "kind"},
                            {.holds = request.quality <= denoising_quality_high, .reason = "is none this library knows", .control = "quality"},
                            {.holds = request.encoding <= denoising_encoding_srgb, .reason = "is none this library knows", .control = "encoding"},
@@ -355,7 +355,7 @@ auto accepted(const denoising_request& request, id<MTLDevice> device) -> std::ex
                            {.holds = output == nil || output.pixelFormat == image.pixelFormat, .reason = "has another format than the image", .control = "output"},
                            {.holds = beauty || request.albedo == nil, .reason = "guides beauty alone", .control = "albedo"},
                            {.holds = beauty || request.normal == nil, .reason = "guides beauty alone", .control = "normal"},
-                           {.holds = request.albedo != nil || request.normal == nil, .reason = "is missing beside the normals", .control = "albedo", .cause = Cause::missing},
+                           {.holds = request.albedo != nil || request.normal == nil, .cause = Cause::missing, .reason = "is missing beside the normals", .control = "albedo"},
                            {.holds = beauty || request.encoding == denoising_encoding_hdr, .reason = "belongs to beauty alone", .control = "encoding"},
                            {.holds = std::isfinite(request.input_scale) && request.input_scale >= 0.0F, .reason = "must be finite and not negative", .control = "input_scale"},
                            {.holds = beauty || lightmap(request.kind) || request.input_scale == 0.0F, .reason = "must be 0 for albedo and normals", .control = "input_scale"}})

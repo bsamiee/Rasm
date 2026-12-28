@@ -404,7 +404,7 @@ auto enlarges(const reconstruction_effect_support& support, Extent from, Extent 
 
 auto check_texture(id<MTLTexture> _Nullable image, id<MTLDevice> device, Extent size, std::string_view field, bool needed) -> std::expected<void, Failure> {
     return valid(
-        {{.holds = image != nil || !needed, .reason = "is missing", .control = field, .cause = Cause::missing},
+        {{.holds = image != nil || !needed, .cause = Cause::missing, .reason = "is missing", .control = field},
             {.holds = image == nil || image.device == device, .reason = "belongs to another device", .control = field},
             {.holds = image == nil || (image.textureType == MTLTextureType2D && image.storageMode != MTLStorageModeMemoryless),
                 .reason = "must be a two-dimensional texture that stays in memory",
@@ -426,7 +426,7 @@ auto key_of(const reconstruction_frame& frame, reconstruction_commands commands,
     return with_form(effect, [&](const auto& form) {
         const auto runs = [&] {
             const auto usable = commands == reconstruction_commands_metal4 ? support.metal4 : support.metal3;
-            return valid({{.holds = usable != 0U, .reason = "cannot be served, as the device lacks its MetalFX effect for these commands", .control = form.asked, .cause = Cause::unsupported}});
+            return valid({{.holds = usable != 0U, .cause = Cause::unsupported, .reason = "cannot be served, as the device lacks its MetalFX effect for these commands", .control = form.asked}});
         };
         const auto fits = [&] {
             return each(form.inputs, [&](const auto& input) { return check_texture(input.read(frame), device, sizes[std::to_underlying(input.resolution)], input.field, input.needed); });
@@ -737,7 +737,7 @@ auto reconstruction_scaler_encode(
         const auto encode = [&](const Key& key) { return check_values(*frame, key.effect).and_then([&] { return scaler->encode(*frame, key, commands); }); };
         const id<MTLCommandBuffer> keeper = classic ? static_cast<id<MTLCommandBuffer>>(commands) : nil;
         return valid({{.holds = modern || classic, .reason = "must be a command buffer still open for encoding", .control = "commands"},
-                         {.holds = !modern || resources != nullptr, .reason = "must be taken, as a Metal 4 command buffer keeps nothing alive", .control = "resources", .cause = Cause::missing}})
+                         {.holds = !modern || resources != nullptr, .cause = Cause::missing, .reason = "must be taken, as a Metal 4 command buffer keeps nothing alive", .control = "resources"}})
             .and_then([&] { return scaler->key(*frame, modern ? reconstruction_commands_metal4 : reconstruction_commands_metal3); })
             .and_then(encode)
             .transform([&](NSArray* held) { hand_over(held, keeper, resources); });

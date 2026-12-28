@@ -9,19 +9,19 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct simulation_growth_ground {
-    simulation_domain domain MEANING("Box growth stays in, from a first corner at 0. An axis shorter than one step is flat, and one periodic at both ends repeats");
+    simulation_domain domain MEANING("Box growth stays in. A depth shorter than one step leaves a flat sheet, and an axis periodic at both ends repeats");
     uint32_t cells MEANING("Cells of the lists along each axis")[3];
     const float* _Nullable openness MEANING("Share of open ground in each cell, along x, then y, then z. 0 is a wall. Null leaves the whole box open");
     const float* _Nullable opening MEANING("Seconds at which each cell opens to growth, as the arrival of another growth does. Null opens all at the start");
 } simulation_growth_ground;
 
-typedef struct simulation_growth_tip {
-    packed_float3 position PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Where it starts in the box");
+typedef struct SUBJECT(pattern) simulation_growth_tip {
+    packed_float3 position PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Where it starts in the scene");
     packed_float3 heading MEANING("Direction it sets out in. 0 leaves that to what draws it");
     float time PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "When it starts");
 } simulation_growth_tip;
 
-typedef struct simulation_growth_girth {
+typedef struct SUBJECT(pattern) simulation_growth_girth {
     float tip PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Radius of a growing tip");
     float widest PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Radius no branch grows beyond");
     float power PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Radii raised to this power add up at a fork. 2 keeps the area of the cut, as trees do, and 3 the effort of the flow, as vessels do")

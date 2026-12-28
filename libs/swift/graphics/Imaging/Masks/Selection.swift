@@ -9,7 +9,7 @@ public import ShadingLayout
 
 extension imaging_canvas { public static let pixels = Self(extent: .zero, time: 0, shutter: 0) }
 
-extension FieldTypes { fileprivate static let keys = unsafe Self(added: imaging_key_type(), count: 1) }
+extension FieldTypes { package static let keys = unsafe Self(count: 1) { unsafe imaging_key_type() } }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -50,11 +50,16 @@ extension Field {
 extension Field {
     internal func chain(on canvas: imaging_canvas, over target: any MTLTexture, made: (any PictureSource) throws(RenderingError) -> any MTLTexture) throws(RenderingError) -> (
         record: LoweredRecord, pictures: [any MTLTexture]
-    ) {
+    ) { try AuthoredRecord(UInt32.zero, [.field(self, at: \.self)]).chain(on: canvas, over: target, types: .keys, made: made) }
+}
+
+extension AuthoredRecord {
+    internal func chain(
+        on canvas: imaging_canvas, over target: any MTLTexture, types: FieldTypes = .shared, made: (any PictureSource) throws(RenderingError) -> any MTLTexture
+    ) throws(RenderingError) -> (record: LoweredRecord, pictures: [any MTLTexture]) {
         let extent = canvas.extent.min() > 0 ? canvas.extent : SIMD2(Float(target.width), Float(target.height))
         let conditions = FieldConditions(extent: extent, time: Double(canvas.time), shutter: Double(canvas.shutter))
-        let root = AuthoredRecord(UInt32.zero, [.field(self, at: \.self)])
-        let lowered = try Result { () throws(FieldRefusal) in try root.lowered(under: conditions, types: .keys) }.mapError { refusal in RenderingError(refusal) }.get()
+        let lowered = try Result { () throws(FieldRefusal) in try self.lowered(under: conditions, types: types) }.mapError { refusal in RenderingError(refusal) }.get()
         let pictures = try lowered.pictures.map { picture throws(RenderingError) in
             try RenderingError.require(picture.region == nil, .region)
             return try picture.texture(on: target.device, made: made)

@@ -79,7 +79,7 @@
     {
         "name": "ambientcg-chainmail-004",
         "reference": "Chainmail 004_ambientCG",
-        "width": 0.081,
+        "width": 0.062,
         "formed": [
             { "stage": "material_mail", "base": "flat_riveted" },
             { "stage": "material_alloy", "base": "chromium" },

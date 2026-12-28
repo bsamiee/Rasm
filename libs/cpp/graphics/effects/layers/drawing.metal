@@ -5,7 +5,7 @@
 #include "drawing.h"
 #include "finishes.h"
 #include "graphics/effects/effect.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "ink.h"
@@ -49,6 +49,7 @@ INSTANTIATE_EFFECT(effect_layer_tube);
 INSTANTIATE_EFFECT(effect_layer_bleed);
 INSTANTIATE_EFFECT(effect_background_points);
 INSTANTIATE_EFFECT(effect_background_ornament);
+INSTANTIATE_NAMED_EFFECT("effect_background_density", imaging_density_picture);
 INSTANTIATE_EFFECT(effect_background_studio);
 INSTANTIATE_EFFECT(effect_background_curtains);
 INSTANTIATE_EFFECT(effect_background_silk);

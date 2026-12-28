@@ -1,62 +1,43 @@
 #pragma once
 
+#include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(wear, 0.05F) material_pilling {
-    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Area of the pills over that of the cloth") USUAL(0.0F, 0.1F);
-    float size PARAMETER(parameter_unit_meter, 0.0001F, 0.02F, "Diameter of the largest pill") USUAL(0.0005F, 0.004F);
-    float least PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Diameter of the smallest over that of the largest");
+typedef struct ROLE(wear, 0.05F) SUBJECT(age) material_pilling {
+    material_marks pills MEANING("Lumps rubbed fibers wound themselves into, their depth below 0, crowded where the cloth is rubbed most");
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Departure of a pill from a round lump over its radius") USUAL(0.1F, 0.5F);
-    float height PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Height of a pill over its diameter") USUAL(0.2F, 0.6F);
     float fiber PARAMETER(parameter_unit_meter, 0.000001F, 0.001F, "Diameter of the fibers wound into it");
     float pale PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the dye a pill lost");
-    uint32_t seed MEANING("Draw of the pills");
     STAGE
 } material_pilling;
 
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/coatings/dye.h"
-#include "graphics/shading/fields/boolean_model.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_pilling::operator()(const Surface_state held) const -> Surface_state {
-    struct Pills {
-        Dual<2> rise = 0.0F;
-        float cover = 0.0F;
-        float tone = 0.0F;
+[[gnu::always_inline]] inline auto material_pilling::operator()(const Surface_state held) const -> Surface_state {
+    constexpr float strands = 3.0F;
+    constexpr float relief = 0.3F;
+    const auto rolled = [&] {
+        const Surface_location at = held.stock;
+        const auto strayed = [&](const uint axis) { return undulation(at, float3(0.5F * pills.size), branch(pills.seed, 70U + axis)) * (0.25F * raggedness * pills.size); };
+        const Surface_location lumpy = raggedness > 0.0F ? at.moved(float3(1.0F, 0.0F, 0.0F), strayed(0U)).moved(float3(0.0F, 1.0F, 0.0F), strayed(1U)) : at;
+        const Impression lumps = pills.landed(lumpy);
+        const Dual<2> wound = undulation(at, float3(strands * fiber), branch(pills.seed, 72U)) * relief;
+        const float left = metal::mix(1.0F, (1.0F - pale) * metal::exp(-wound.value), lumps.pressed.value);
+        return redyed(held, [&](const Band_spectrum own) { return own * left; }).raised(lumps.rise * (1.0F + wound * metal::abs(pills.depth)));
     };
-
-    const Surface_location at = held.stock;
-    const float strand = 3.0F * fiber;
-    const Dual<2> noise = gradient_noise(branch(seed, 5U))(at.point.xy / strand, at.footprint() / strand);
-    const Dual<2> wound = noise.pulled_back(metal::float2x2(at.dx.xy / strand, at.dy.xy / strand));
-    const auto rolled = [&](const Pills over, const Boolean_element<2> pill) -> Pills {
-        const Dual<2> peer = gradient_noise(branch(seed, 3U))(pill.local.value() + 9.0F * pill.draw.xy);
-        const Dual<2> lump = 1.0F + raggedness * (composed<2>(peer, pill.local) - 0.5F);
-        const Dual<2> inside = 1.0F - length_squared(pill.local) / squared(lump);
-        const auto ball = [&] { return max(over.rise, sqrt(inside) * (1.0F + wound * height) * (2.0F * height * pill.radius)); };
-        const float cover = shape_coverage(-inside).value;
-        return {inside.value > 0.0F ? ball() : over.rise, metal::max(over.cover, cover), cover > over.cover ? noise.value : over.tone};
-    };
-    const Pills pills = boolean_fold<2>(Boolean_model{.share = -metal::log(metal::max(1.0F - share, FLT_EPSILON)), .size = size, .least = least, .stray = 0.5F * raggedness},
-        at,
-        seed,
-        Pills{},
-        rolled,
-        [&](const Pills over, const Pills drawn, const Boolean_level sieve) -> Pills {
-            return {over.rise + drawn.rise * sieve.seen + sieve.bowls(2.0F * height), metal::mix(share, drawn.cover, sieve.seen), drawn.tone * sieve.seen};
-        });
-    return redyed(held, [&](const Band_spectrum own) { return own * metal::mix(1.0F, (1.0F - pale) * metal::exp(-pills.tone), pills.cover); }).raised(pills.rise);
+    return pills.active() ? rolled() : held;
 }
 
 #endif

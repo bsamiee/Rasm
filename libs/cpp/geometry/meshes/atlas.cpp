@@ -13,7 +13,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <limits>
 #include <memory>
 #include <numeric>
 #include <optional>
@@ -26,7 +25,6 @@
 #include "graphics/shading/primitives.h"
 #include "scene.hpp"
 #include "topology.hpp"
-#include "walks.hpp"
 
 namespace geometry::meshes {
 
@@ -58,15 +56,22 @@ auto charted(const Shape& shape) -> std::shared_ptr<const Charts> {
     constexpr auto smooth = 0.2F;
     const auto& edges = shape.edges();
     const auto count = static_cast<std::uint32_t>(shape.triangles.size());
-    auto made =
-        std::make_shared<Charts>(Charts{.numbers = std::vector<std::uint32_t>(count), .regions = std::vector<std::uint32_t>(count), .joined = std::vector(count, std::array{false, false, false})});
-    const auto place = [&](std::uint32_t triangle, std::uint32_t corner) -> Eigen::Vector2f { return shape.coordinates[3UZ * triangle + corner % 3U]; };
+    auto made = std::make_shared<Charts>(
+        Charts{.numbers = std::vector<std::uint32_t>(count), .regions = std::vector<std::uint32_t>(count), .joined = std::vector(count, std::array{false, false, false}), .mirrored = {}});
+    std::vector<float> spans(count);
+    each(count, sites_per_task, [&](std::size_t index) {
+        const auto triangle = static_cast<std::uint32_t>(index);
+        const float span = shape.outward * shape.rates(triangle, shape.mapped(triangle)).determinant;
+        spans[index] = std::isfinite(span) ? span : 0.0F;
+    });
+    const auto place = [&](std::uint32_t triangle, std::uint32_t corner) { return shape.coordinates[3UZ * triangle + corner % 3U]; };
     const auto meets = [&](std::uint32_t triangle, std::uint32_t side) {
         const auto same_places = [&](std::uint32_t corner) {
             const auto other = corner / 3U;
             const auto first = corner % 3U;
             const bool along = shape.triangles[triangle][side] == shape.triangles[other][first];
-            return (place(triangle, side) - place(other, along ? first : first + 1U)).isZero(0.0F) && (place(triangle, side + 1U) - place(other, along ? first + 1U : first)).isZero(0.0F);
+            const bool folded = std::min(spans[triangle], spans[other]) < 0.0F && std::max(spans[triangle], spans[other]) > 0.0F;
+            return !folded && (place(triangle, side) - place(other, along ? first : first + 1U)).isZero(0.0F) && (place(triangle, side + 1U) - place(other, along ? first + 1U : first)).isZero(0.0F);
         };
         return edges.beyond(triangle, side).transform(same_places).value_or(false);
     };
@@ -90,6 +95,9 @@ auto charted(const Shape& shape) -> std::shared_ptr<const Charts> {
         made->numbers[triangle] = root == triangle ? named : made->numbers[root];
         made->regions[triangle] = regions.root(triangle) + 1U;
     });
+    std::vector<double> sums(named + std::size_t{1U});
+    std::ranges::for_each(std::views::indices(std::size_t{count}), [&](std::size_t triangle) { sums[made->numbers[triangle]] += static_cast<double>(spans[triangle]); });
+    made->mirrored = sums | std::views::transform([](double sum) static { return sum < 0.0 ? 1U << 31U : 0U; }) | std::ranges::to<std::vector>();
     return made;
 }
 
@@ -108,13 +116,12 @@ auto touches(const Eigen::Matrix<float, 2, 3>& corners, const Eigen::Vector2f& l
     return !(apart(0) || apart(1) || apart(2));
 }
 
-auto tiles_of(const Shape& shape, std::uint32_t slot) -> std::vector<packed_float2> {
+auto tiles_of(const Shape& shape, std::uint32_t slot) -> std::vector<std::array<float, 2>> {
     constexpr auto farthest = 0x1p20F;
     std::set<std::array<float, 2>> tiles;
     const auto shown = [&](std::uint32_t triangle) { return slot == absent || shape.slot(triangle) == slot; };
     std::ranges::for_each(std::views::indices(static_cast<std::uint32_t>(shape.triangles.size())) | std::views::filter(shown), [&](std::uint32_t triangle) {
-        Eigen::Matrix<float, 2, 3> corners;
-        corners << shape.coordinates[3UZ * triangle], shape.coordinates[3UZ * triangle + 1UZ], shape.coordinates[3UZ * triangle + 2UZ];
+        const auto corners = shape.mapped(triangle);
         const Eigen::Vector2f low = corners.rowwise().minCoeff();
         const Eigen::Vector2f high = corners.rowwise().maxCoeff();
         const bool laid = corners.allFinite() && corners.cwiseAbs().maxCoeff() < farthest && (low.array() < high.array()).all();
@@ -127,7 +134,7 @@ auto tiles_of(const Shape& shape, std::uint32_t slot) -> std::vector<packed_floa
             std::ranges::for_each(span(0) | std::views::filter(covers), [&](long u) { tiles.insert({static_cast<float>(v), static_cast<float>(u)}); });
         });
     });
-    return tiles | std::views::transform([](const std::array<float, 2>& tile) static { return packed_float2{.x = tile[1], .y = tile[0]}; }) | std::ranges::to<std::vector>();
+    return tiles | std::views::transform([](const std::array<float, 2>& tile) static { return std::array{tile[1], tile[0]}; }) | std::ranges::to<std::vector>();
 }
 
 // --- [BINS]
@@ -237,38 +244,23 @@ auto covered(const Eigen::Matrix<float, 2, 3>& corners) -> float {
     return std::abs(beside(0) + beside(1) + beside(2));
 }
 
-auto inner_weights(const Eigen::Matrix<float, 2, 3>& corners, const Eigen::Vector3f& weights) -> Eigen::Vector3f {
-    const Eigen::Vector2f center = corners * weights;
-    const auto along = [&](int from) -> Eigen::Vector3f {
-        const int to = (from + 1) % 3;
-        const Eigen::Vector2f side = corners.col(to) - corners.col(from);
-        const float share = std::clamp(side.dot(center - corners.col(from)) / side.squaredNorm(), 0.0F, 1.0F);
-        return (1.0F - share) * Eigen::Vector3f::Unit(from) + share * Eigen::Vector3f::Unit(to);
-    };
-    const std::array sides{along(0), along(1), along(2)};
-    return weights.minCoeff() >= 0.0F ? weights : *std::ranges::min_element(sides, {}, [&](const Eigen::Vector3f& at) { return (corners * at - center).squaredNorm(); });
+auto touched(const Eigen::Vector2f& low, const Eigen::Vector2f& high, const mesh_window& window) -> mesh_window {
+    const Eigen::Vector2f least{static_cast<float>(window.x), static_cast<float>(window.y)};
+    const Eigen::Vector2f most{static_cast<float>(window.x + window.width), static_cast<float>(window.y + window.height)};
+    const Eigen::Vector2f first = low.array().floor().matrix().cwiseMax(least).cwiseMin(most);
+    const Eigen::Vector2f spans = high.array().ceil().matrix().cwiseMax(least).cwiseMin(most) - first;
+    return {.x = static_cast<std::uint32_t>(first.x()), .y = static_cast<std::uint32_t>(first.y()), .width = static_cast<std::uint32_t>(spans.x()), .height = static_cast<std::uint32_t>(spans.y())};
 }
 
 template <std::invocable<std::uint32_t, std::uint32_t, const Texel_weights&> Visit>
 auto over_texels(const Eigen::Matrix<float, 2, 3>& corners, const mesh_window& window, const Visit& visit) -> void {
-    const Eigen::Vector2f low = corners.rowwise().minCoeff();
-    const Eigen::Vector2f high = corners.rowwise().maxCoeff();
-    const auto clipped = [](float edge, std::uint32_t least, std::uint32_t most) static { return static_cast<std::uint32_t>(std::clamp(edge, static_cast<float>(least), static_cast<float>(most))); };
-    const auto first_column = clipped(std::floor(low.x()), window.x, window.x + window.width);
-    const auto first_row = clipped(std::floor(low.y()), window.y, window.y + window.height);
-    const mesh_window near{
-        .x = first_column,
-        .y = first_row,
-        .width = clipped(std::ceil(high.x()), window.x, window.x + window.width) - first_column,
-        .height = clipped(std::ceil(high.y()), window.y, window.y + window.height) - first_row
-    };
     const Eigen::Vector2f across = corners.col(1) - corners.col(0);
     const Eigen::Vector2f down = corners.col(2) - corners.col(0);
     const float doubled = across.x() * down.y() - across.y() * down.x();
     const Eigen::Vector2f second = Eigen::Vector2f{down.y(), -down.x()} / doubled;
     const Eigen::Vector2f third = Eigen::Vector2f{-across.y(), across.x()} / doubled;
     const Eigen::Vector3f margin = 0.5F * Eigen::Vector3f{(second + third).cwiseAbs().sum(), second.cwiseAbs().sum(), third.cwiseAbs().sum()};
-    each_texel(near, [&](std::uint32_t column, std::uint32_t row) {
+    each_texel(touched(corners.rowwise().minCoeff(), corners.rowwise().maxCoeff(), window), [&](std::uint32_t column, std::uint32_t row) {
         const Eigen::Vector2f center = Eigen::Vector2f{static_cast<float>(column) + 0.5F, static_cast<float>(row) + 0.5F} - corners.col(0);
         std::invoke(visit, column, row, Texel_weights{.center = {1.0F - center.dot(second) - center.dot(third), center.dot(second), center.dot(third)}, .margin = margin});
     });
@@ -296,10 +288,7 @@ auto overlays(const mesh_atlas& atlas) -> std::vector<std::uint8_t> {
 
 // --- [CONTINUATION]
 
-auto next_corner(std::uint32_t border) -> std::uint32_t { return (border % 3U + 1U) % 3U; }
-
 auto displayed(const mesh_atlas& atlas, const Eigen::Vector2f& texel, std::uint32_t triangle) -> bool {
-    const bool inside = texel.x() >= 0.0F && texel.x() < static_cast<float>(atlas.raster.width) && texel.y() >= 0.0F && texel.y() < static_cast<float>(atlas.raster.height);
     const auto chart = atlas.charts->numbers[triangle];
     const auto shown = [&] {
         const mesh_window one{.x = static_cast<std::uint32_t>(texel.x()), .y = static_cast<std::uint32_t>(texel.y()), .width = 1U, .height = 1U};
@@ -307,13 +296,13 @@ auto displayed(const mesh_atlas& atlas, const Eigen::Vector2f& texel, std::uint3
         atlas.draw(atlas.cells(one).front(), one, 0U, site);
         return site.front().body != absent && atlas.charts->numbers[site.front().triangle] == chart;
     };
-    return !inside || atlas.overlaid.get([&] { return overlays(atlas); })[chart] == 0U || shown();
+    return !atlas.lies_within(texel) || atlas.overlaid.get([&] { return overlays(atlas); })[chart] == 0U || shown();
 }
 
 auto followed(const mesh_atlas& atlas, const Beside& beside, const Eigen::Vector2f& center, std::uint32_t body, std::size_t place) -> std::optional<Continued> {
     constexpr std::uint32_t most_crossings = 256U;
     const auto triangle = beside.border / 3U;
-    const Eigen::Vector3f weights = (1.0F - beside.share) * Eigen::Vector3f::Unit(beside.border % 3U) + beside.share * Eigen::Vector3f::Unit(next_corner(beside.border));
+    const Eigen::Vector3f weights = on_side(beside.border % 3U, beside.share);
     const auto metric = atlas.steps(triangle);
     const Eigen::Vector3f away = metric * (center - atlas.texels(triangle) * weights);
     const auto end = walked(*atlas.shape, {.triangle = triangle, .weights = weights, .heading = away.stableNormalized(), .axes = metric, .left = away.norm(), .crossings = most_crossings});
@@ -324,13 +313,14 @@ auto followed(const mesh_atlas& atlas, const Beside& beside, const Eigen::Vector
     const auto made = [&] {
         return Continued{
             .place = place,
-            .site = {.body = body, .triangle = end.triangle, .weights = {.x = end.weights.y(), .y = end.weights.z()}, .coverage = -1.0F},
+            .chart = atlas.charts->stated(triangle),
+            .site = {.body = body, .triangle = end.triangle, .weights = {end.weights.y(), end.weights.z()}, .coverage = -1.0F},
             .row = {
                 .column = static_cast<std::uint32_t>(center.x()),
                 .row = static_cast<std::uint32_t>(center.y()),
-                .texel = {.x = texel.x(), .y = texel.y()},
-                .right = {.x = turn(0, 0), .y = turn(1, 0)},
-                .down = {.x = turn(0, 1), .y = turn(1, 1)}
+                .texel = {texel.x(), texel.y()},
+                .right = {turn(0, 0), turn(1, 0)},
+                .down = {turn(0, 1), turn(1, 1)}
             }
         };
     };
@@ -350,20 +340,12 @@ auto nearest_borders(const mesh_atlas& atlas, const mesh_window& window, std::ui
     const auto claim = [&](std::uint32_t border) {
         const auto corners = atlas.texels(border / 3U);
         const Eigen::Vector2f start = corners.col(border % 3U);
-        const Eigen::Vector2f side = corners.col(next_corner(border)) - start;
-        const float length = side.squaredNorm();
-        const Eigen::Vector2f least = (start.cwiseMin(start + side).array() - limit).floor().matrix();
-        const Eigen::Vector2f most = (start.cwiseMax(start + side).array() + limit).ceil().matrix();
-        const auto clipped = [](float edge, std::uint32_t from, std::uint32_t count) static {
-            return static_cast<std::uint32_t>(std::clamp(edge, static_cast<float>(from), static_cast<float>(from + count)));
-        };
-        const auto column = clipped(least.x(), window.x, window.width);
-        const auto row = clipped(least.y(), window.y, window.height);
-        const mesh_window touched{.x = column, .y = row, .width = clipped(most.x(), window.x, window.width) - column, .height = clipped(most.y(), window.y, window.height) - row};
-        each_texel(touched, [&](std::uint32_t across, std::uint32_t down) {
+        const Eigen::Vector2f end = corners.col((border % 3U + 1U) % 3U);
+        const Eigen::Vector2f margin = Eigen::Vector2f::Constant(limit);
+        each_texel(touched(start.cwiseMin(end) - margin, start.cwiseMax(end) + margin, window), [&](std::uint32_t across, std::uint32_t down) {
             const Eigen::Vector2f center{static_cast<float>(across) + 0.5F, static_cast<float>(down) + 0.5F};
-            const float share = length > 0.0F ? std::clamp(side.dot(center - start) / length, 0.0F, 1.0F) : 0.0F;
-            const Beside found{.distance = (start + share * side - center).norm(), .border = border, .share = share};
+            const float share = share_along<2>(start, end, center);
+            const Beside found{.distance = (start + share * (end - start) - center).norm(), .border = border, .share = share};
             auto& held = nearest[std::size_t{down - window.y} * window.width + (across - window.x)];
             held = std::ranges::min(held, found, {}, &Beside::distance);
         });
@@ -373,9 +355,8 @@ auto nearest_borders(const mesh_atlas& atlas, const mesh_window& window, std::ui
 }
 
 auto landing(const mesh_atlas& atlas, const mesh_continuation& continuation) -> std::optional<std::size_t> {
-    const auto& texel = continuation.texel;
-    const bool inside = texel.x >= 0.0F && texel.x < static_cast<float>(atlas.raster.width) && texel.y >= 0.0F && texel.y < static_cast<float>(atlas.raster.height);
-    return inside ? std::optional{static_cast<std::size_t>(texel.y) * atlas.raster.width + static_cast<std::size_t>(texel.x)} : std::nullopt;
+    const Eigen::Vector2f texel{continuation.texel.x, continuation.texel.y};
+    return atlas.lies_within(texel) ? std::optional{static_cast<std::size_t>(texel.y()) * atlas.raster.width + static_cast<std::size_t>(texel.x())} : std::nullopt;
 }
 
 auto crossed(const mesh_atlas& atlas) -> std::vector<Crossing> {
@@ -463,26 +444,14 @@ auto shared_part(const mesh_window& first, const mesh_window& second) -> mesh_wi
 auto mesh_atlas::shows(std::uint32_t triangle) const -> bool { return raster.slot == geometry::meshes::absent || shape->slot(triangle) == raster.slot; }
 
 auto mesh_atlas::texels(std::uint32_t triangle) const -> Eigen::Matrix<float, 2, 3> {
-    const auto place = [&](std::size_t corner) {
-        const auto& held = shape->coordinates[3UZ * triangle + corner];
-        return Eigen::Vector2f{(held.x() - raster.corner.x) * static_cast<float>(raster.width), (1.0F - (held.y() - raster.corner.y)) * static_cast<float>(raster.height)};
-    };
-    Eigen::Matrix<float, 2, 3> places;
-    places << place(0UZ), place(1UZ), place(2UZ);
-    return places;
+    const Eigen::Vector2f top{raster.corner.x, raster.corner.y + 1.0F};
+    const Eigen::Vector2f scale{static_cast<float>(raster.width), -static_cast<float>(raster.height)};
+    return scale.asDiagonal() * (shape->mapped(triangle).colwise() - top);
 }
 
 auto mesh_atlas::steps(std::uint32_t triangle) const -> Eigen::Matrix<float, 3, 2> {
-    const Eigen::Matrix3f places = shape->corners(triangle);
-    const auto corners = texels(triangle);
-    Eigen::Matrix<float, 3, 2> sides;
-    sides << places.col(1) - places.col(0), places.col(2) - places.col(0);
-    Eigen::Matrix2f spans;
-    spans << corners.col(1) - corners.col(0), corners.col(2) - corners.col(0);
-    Eigen::Matrix2f adjugate;
-    adjugate << spans(1, 1), -spans(0, 1), -spans(1, 0), spans(0, 0);
-    const float determinant = spans.determinant();
-    return determinant != 0.0F ? Eigen::Matrix<float, 3, 2>{sides * adjugate / determinant} : Eigen::Matrix<float, 3, 2>::Zero();
+    const auto [scaled, determinant] = shape->rates(triangle, texels(triangle));
+    return determinant != 0.0F ? Eigen::Matrix<float, 3, 2>{scaled / determinant} : Eigen::Matrix<float, 3, 2>::Zero();
 }
 
 auto mesh_atlas::cell(std::size_t index) const -> mesh_window {
@@ -519,11 +488,11 @@ auto mesh_atlas::draw(std::size_t index, const mesh_window& window, std::uint32_
             auto& held = best[std::size_t{row - part.y} * part.width + (column - part.x)];
             auto& site = sites[place(column, row)];
             const bool nearer = claim > held;
-            const Eigen::Vector3f inner = nearer ? geometry::meshes::inner_weights(corners, weights.center) : weights.center;
+            const Eigen::Vector3f inner = nearer && weights.center.minCoeff() < 0.0F ? geometry::meshes::nearest_on_rim<2>(corners, corners * weights.center) : weights.center;
             site = {
                 .body = nearer ? body : site.body,
                 .triangle = nearer ? triangle : site.triangle,
-                .weights = nearer ? packed_float2{.x = inner.y(), .y = inner.z()} : site.weights,
+                .weights = nearer ? packed_float2{inner.y(), inner.z()} : site.weights,
                 .coverage = std::min(1.0F, site.coverage + area)
             };
             held = std::max(held, claim);
@@ -578,21 +547,25 @@ auto mesh_atlas::reached() const -> const std::vector<std::optional<geometry::me
     });
 }
 
-auto mesh_atlas::windows(const std::vector<std::size_t>& found) const -> std::vector<mesh_window> {
+auto mesh_atlas::windows(const std::function<bool(std::size_t, const geometry::meshes::Cell_reach&)>& changed) const -> std::vector<mesh_window> {
+    const auto& cells = reached();
+    std::vector<std::uint8_t> found(cells.size());
+    geometry::meshes::each(cells.size(), 1UZ, [&](std::size_t index) { found[index] = cells[index].transform([&](const auto& held) { return changed(index, held); }).value_or(false) ? 1U : 0U; });
     const auto beside = [this](std::size_t first, std::size_t second) { return second == first + 1UZ && second % columns() != 0UZ; };
-    return found | std::views::chunk_by(beside) | std::views::transform([this](const auto& run) {
+    const auto listed = std::views::indices(cells.size()) | std::views::filter([&](std::size_t index) { return found[index] != 0U; }) | std::ranges::to<std::vector>();
+    return listed | std::views::chunk_by(beside) | std::views::transform([this](const auto& run) {
         const auto first = cell(run.front());
-        const auto last = cell(*std::ranges::prev(run.end()));
+        const auto last = cell(run.back());
         return mesh_window{.x = first.x, .y = first.y, .width = last.x + last.width - first.x, .height = first.height};
     }) | std::ranges::to<std::vector>();
 }
 
 extern "C" mesh_status mesh_shape_tiles_read(const mesh_shape* shape, uint32_t slot, packed_float2* _Nullable corners, size_t capacity, size_t* count) noexcept {
     return geometry::meshes::boundary([&] {
-        const auto rows = geometry::meshes::elements(corners, capacity);
+        const auto rows = geometry::meshes::elements<2>(corners, capacity);
         return !rows                              ? mesh_status_invalid
                : shape->held->coordinates.empty() ? mesh_status_missing
-                                                  : geometry::meshes::listed<packed_float2>(geometry::meshes::tiles_of(*shape->held, slot), *rows, *count);
+                                                  : geometry::meshes::listed<std::array<float, 2>>(geometry::meshes::tiles_of(*shape->held, slot), *rows, *count);
     });
 }
 
@@ -623,11 +596,12 @@ extern "C" mesh_status mesh_atlas_sites_read(const mesh_atlas* atlas, const mesh
                 atlas->draw(cells[index], part, body, held);
                 std::ranges::for_each(std::views::indices(held.size()), [&](std::size_t texel) {
                     (*rows)[place(texel)] = held[texel];
-                    geometry::meshes::put(numbers, place(texel), [&] { return held[texel].coverage > 0.0F ? atlas->charts->numbers[held[texel].triangle] : 0U; });
+                    geometry::meshes::put(numbers, place(texel), [&] { return held[texel].coverage > 0.0F ? atlas->charts->stated(held[texel].triangle) : 0U; });
                 });
                 std::ranges::for_each(atlas->beyond(part, atlas->raster.reach, body, held), [&](const geometry::meshes::Continued& found) {
                     (*rows)[place(found.place)] = found.site;
                     (*rows)[place(found.place)].coverage = held[found.place].coverage > 0.0F ? held[found.place].coverage : found.site.coverage;
+                    geometry::meshes::put(numbers, place(found.place), [&] { return found.chart; });
                 });
             });
             return mesh_status_done;

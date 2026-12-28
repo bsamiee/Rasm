@@ -3,6 +3,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __OBJC__
+#import <Metal/Metal.h>
+#endif
+
 #include "graphics/scheduling/commands.h"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/plan.h"
@@ -23,8 +27,8 @@ typedef struct graphics_stream graphics_stream;
 
 typedef struct graphics_opening {
     const char* _Nullable archives MEANING("Folder of compiled pipelines the library owns, null to compile them each time");
-    uint64_t prepared_limit MEANING(
-        "Bytes of prepared resources and scratch memory kept between calls, the ones used longest ago given up first. 0 for an eighth of the working set the device recommends");
+    uint64_t prepared_limit
+        MEANING("Bytes of prepared resources and scratch memory kept between calls, the ones used longest ago given up first. 0 for an eighth of the working set the device recommends");
     scheduling_memory memory;
 } graphics_opening;
 
@@ -73,28 +77,28 @@ static_assert(sizeof(graphics_opening) == 32U && sizeof(graphics_resource) == 32
 
 [[gnu::nothrow]] MEANING("Answers done for a caller built against these headers and unsupported for any other") scheduling_status graphics_interface_verify(uint64_t digest);
 
-[[gnu::nothrow]] MEANING("Reads what is at fault from the NSError of any library opened on a queue. Its failure reason names the refused control") graphics_fault
-    graphics_error_read(const void* error);
+[[gnu::nothrow]] MEANING("Reads what is at fault from the NSError of any library opened on a queue. Its failure reason names the refused control") graphics_fault graphics_error_read(
+    const void* error);
 
 // --- [SESSION]
 
-[[gnu::nothrow]] MEANING("Opens the library on a queue the caller owns. Libraries opened on one queue share its order and its clock") scheduling_status
-    graphics_session_open(METAL_OBJECT(MTL4CommandQueue) queue, const graphics_opening* _Nullable opening, graphics_session* _Nullable* _Nonnull session, void* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Opens the library on a queue the caller owns. Libraries opened on one queue share its order and its clock") scheduling_status graphics_session_open(
+    METAL_OBJECT(MTL4CommandQueue) queue, const graphics_opening* _Nullable opening, graphics_session* _Nullable* _Nonnull session, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING(
-    "Compiles every pipeline, makes every prepared resource whose sources are given with their version, and times what this device has never run, on small parts of blank "
-    "pictures of its own. seconds receives a first guess of the GPU time of the operations, which their first run corrects, for choosing to record or to run them") scheduling_status
-    graphics_session_prepare(graphics_session* session, const graphics_operation* operations, size_t count, double* _Nullable seconds, void* _Nullable* _Nullable error);
+[[gnu::nothrow]]
+MEANING("Compiles every pipeline, makes every prepared resource whose sources are given with their version, and times what this device has never run, on small parts of blank "
+        "pictures of its own. seconds receives a first guess of the GPU time of the operations, which their first run corrects, for choosing to record or to run them") scheduling_status
+graphics_session_prepare(graphics_session* session, const graphics_operation* operations, size_t count, double* _Nullable seconds, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Runs the operations in order on the queue of the session, cut to the pace, and returns once the GPU has finished. A failure starts their streams again") scheduling_status
-    graphics_session_run(graphics_session* session, const graphics_operation* operations, size_t count, const graphics_submission* _Nullable submission, void* _Nullable* _Nullable error);
+graphics_session_run(graphics_session* session, const graphics_operation* operations, size_t count, const graphics_submission* _Nullable submission, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING(
-    "Writes the operations into the commands of the caller, after what they hold. It never waits for a run on another thread. retained receives one object to release once the "
-    "last buffer has ended, after a failure too, or null for Metal 3 command buffers, which release it themselves. unsupported answers work that fits no buffer, or that was "
-    "neither prepared nor run before, and leaves the buffer as it was. After any other failure the buffer can hold a part of the work and is not to be committed") scheduling_status
-    graphics_session_record(
-        graphics_session* session, const graphics_operation* operations, size_t count, scheduling_commands* commands, void* _Nullable* _Nullable retained, void* _Nullable* _Nullable error);
+[[gnu::nothrow]]
+MEANING("Writes the operations into the commands of the caller, after what they hold. It never waits for a run on another thread. retained receives one object to release once the "
+        "last buffer has ended, after a failure too, or null for Metal 3 command buffers, which release it themselves. unsupported answers work that fits no buffer, or that was "
+        "neither prepared nor run before, and leaves the buffer as it was. After any other failure the buffer can hold a part of the work and is not to be committed") scheduling_status
+graphics_session_record(
+    graphics_session* session, const graphics_operation* operations, size_t count, scheduling_commands* commands, void* _Nullable* _Nullable retained, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] scheduling_usage graphics_session_usage_read(const graphics_session* session);
 
@@ -102,15 +106,15 @@ static_assert(sizeof(graphics_opening) == 32U && sizeof(graphics_resource) == 32
 
 // --- [SHADERS]
 
-[[gnu::nothrow]] MEANING("Reads a compiled shader library of the caller, whose functions its own plans name") scheduling_status
-    graphics_shaders_create(graphics_session* session, const scheduling_shaders* source, graphics_shaders* _Nullable* _Nonnull shaders, void* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Reads a compiled shader library of the caller, whose functions its own plans name") scheduling_status graphics_shaders_create(
+    graphics_session* session, const scheduling_shaders* source, graphics_shaders* _Nullable* _Nonnull shaders, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void graphics_shaders_destroy(graphics_shaders* _Nullable shaders);
 
 // --- [STREAMS]
 
 [[gnu::nothrow]] MEANING("Holds what operations keep from frame to frame. One thread at a time uses it, and its frames are committed in the order they were recorded. Null where memory ran out")
-    graphics_stream* _Nullable graphics_stream_create();
+graphics_stream* _Nullable graphics_stream_create();
 
 [[gnu::nothrow]] MEANING("Forgets the frames before, as at a cut or after a recorded frame that was never committed") void graphics_stream_clear(graphics_stream* stream);
 

@@ -6,11 +6,24 @@
         "formed": [
             { "stage": "material_units", "base": "wall_tile", "size": [0.5, 0.833], "joint": [0.001, 0.001], "depth": 0.002, "cell": "running", "cut": [1.6, 1.6, 1.6] },
             {
-                "stage": "material_banded_stone",
+                "stage": "material_rock",
                 "base": "travertine_classico",
                 "slabs": { "turn": 1.5708 },
                 "minerals": { "calcite": { "body": { "color": [0.52, 0.405, 0.29] } }, "ochre": { "body": { "color": [0.28, 0.195, 0.125] } }, "clay": { "body": { "color": [0.32, 0.265, 0.2] } }, "spar": { "body": { "color": [0.63, 0.53, 0.41] } } },
-                "inclusions": { "fenestrae": { "spacing": 0.0095 } }
+                "inclusions": {
+                    "fenestrae": {
+                        "bodies": {
+                            "grading": {
+                                "sieves": [
+                                    { "opening": 0.012, "passing": 1.0 },
+                                    { "opening": 0.000748, "passing": 0.0 }
+                                ]
+                            },
+                            "patch": 0.14
+                        },
+                        "outline": { "amplitude": 0.00025, "wavelength": 0.004 }
+                    }
+                }
             },
             { "stage": "material_abrasion", "base": "honed" },
             { "stage": "material_shade_variation", "base": "slight" }
@@ -21,7 +34,7 @@
         "reference": "Polished Travertine Stone Slab, Brown_13448_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_banded_stone", "base": "travertine_noce" },
+            { "stage": "material_rock", "base": "travertine_noce" },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -30,7 +43,7 @@
         "reference": "Polished Travertine Stone Slab_13452_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_banded_stone", "base": "travertine_giallo" },
+            { "stage": "material_rock", "base": "travertine_giallo" },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -39,12 +52,12 @@
         "reference": "Travertine 009_ambientCG",
         "formed": [
             {
-                "stage": "material_banded_stone",
+                "stage": "material_rock",
                 "base": "travertine_navona",
                 "slabs": { "dip": 0 },
                 "minerals": { "calcite": { "body": { "color": [0.83, 0.68, 0.48] } }, "ochre": { "body": { "color": [0.62, 0.48, 0.31] } }, "clay": { "body": { "color": [0.66, 0.56, 0.41] } }, "spar": { "body": { "color": [0.92, 0.82, 0.63] } } },
                 "mottle": { "stretch": 6 },
-                "inclusions": { "fenestrae": { "occupancy": 0 }, "bubbles": { "occupancy": 0 }, "reeds": { "occupancy": 0 } }
+                "inclusions": { "fenestrae": { "bodies": { "volume": 0.0 } }, "bubbles": { "bodies": { "volume": 0.0 } }, "reeds": { "bodies": { "volume": 0.0 } } }
             },
             { "stage": "material_abrasion", "base": "polished" }
         ]
@@ -54,7 +67,24 @@
         "reference": "Travertine Slab 3_Textures",
         "width": 1.5,
         "formed": [
-            { "stage": "material_banded_stone", "base": "travertine_classico", "inclusions": { "fenestrae": { "spacing": 0.0095 } } },
+            {
+                "stage": "material_rock",
+                "base": "travertine_classico",
+                "inclusions": {
+                    "fenestrae": {
+                        "bodies": {
+                            "grading": {
+                                "sieves": [
+                                    { "opening": 0.012, "passing": 1.0 },
+                                    { "opening": 0.000748, "passing": 0.0 }
+                                ]
+                            },
+                            "patch": 0.14
+                        },
+                        "outline": { "amplitude": 0.00025, "wavelength": 0.004 }
+                    }
+                }
+            },
             { "stage": "material_abrasion", "base": "honed" }
         ]
     },
@@ -64,7 +94,24 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_units", "base": "wall_tile", "size": [1.25, 1.12], "joint": [0.002, 0.002], "depth": 0.003, "cell": "running", "cut": [1.6, 1.6, 1.6], "tolerance": { "thickness": 0.0008 } },
-            { "stage": "material_banded_stone", "base": "travertine_classico", "inclusions": { "fenestrae": { "spacing": 0.012 } } },
+            {
+                "stage": "material_rock",
+                "base": "travertine_classico",
+                "inclusions": {
+                    "fenestrae": {
+                        "bodies": {
+                            "grading": {
+                                "sieves": [
+                                    { "opening": 0.0151, "passing": 1.0 },
+                                    { "opening": 0.000945, "passing": 0.0 }
+                                ]
+                            },
+                            "patch": 0.18
+                        },
+                        "outline": { "amplitude": 0.00032, "wavelength": 0.005 }
+                    }
+                }
+            },
             { "stage": "material_abrasion", "base": "rubbed" }
         ]
     },
@@ -75,12 +122,25 @@
         "formed": [
             { "stage": "material_units", "base": "wall_tile", "size": [0.62, 0.41], "joint": [0.005, 0.005], "depth": 0.006, "cell": "running", "cut": [1.6, 1.6, 1.6], "turns": 2, "edge": { "base": "eased", "chips": { "share": 0.3, "size": 0.012, "slope": 0.3, "halvings": 2 } } },
             {
-                "stage": "material_banded_stone",
+                "stage": "material_rock",
                 "base": "travertine_classico",
                 "slabs": { "dip": 1.3 },
                 "minerals": { "calcite": { "body": { "color": [0.42, 0.32, 0.22] } }, "ochre": { "body": { "color": [0.25, 0.15, 0.085] } }, "clay": { "body": { "color": [0.2, 0.17, 0.14] } }, "spar": { "body": { "color": [0.56, 0.46, 0.34] } } },
                 "mottle": { "size": 0.12 },
-                "inclusions": { "fenestrae": { "spacing": 0.02 } }
+                "inclusions": {
+                    "fenestrae": {
+                        "bodies": {
+                            "grading": {
+                                "sieves": [
+                                    { "opening": 0.0252, "passing": 1.0 },
+                                    { "opening": 0.00158, "passing": 0.0 }
+                                ]
+                            },
+                            "patch": 0.3
+                        },
+                        "outline": { "amplitude": 0.00053, "wavelength": 0.0084 }
+                    }
+                }
             },
             { "stage": "material_abrasion", "base": "rubbed" },
             { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.13, 0.12, 0.11] } } }, "joint": { "recess": 0.002 } },

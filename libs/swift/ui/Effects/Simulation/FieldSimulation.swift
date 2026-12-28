@@ -2,6 +2,7 @@ internal import EffectsLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import ShadingLayout
 internal import simd
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -21,10 +22,10 @@ public enum FieldSimulation: Sendable {
         public var advectionCorrection: Float = 1
     }
 
-    public static func fluid(
+    @discardableResult public static func fluid(
         _ fluid: Fluid, deltaTime: Float, force: any MTLTexture, injection: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph,
         obstacles: Coverage? = nil, obstacleImage: (any MTLTexture)? = nil, context: EffectContext = .idle
-    ) throws(RenderingError) {
+    ) throws(RenderingError) -> Warp.Motion {
         try destination.requireExtent(of: [force, injection])
         let settings = [deltaTime, fluid.damping, fluid.dissipation, fluid.lightReach, fluid.shadowDepth, fluid.sourceHeight, fluid.injectionRate]
         try RenderingError.require(
@@ -76,6 +77,8 @@ public enum FieldSimulation: Sendable {
                 EffectLibrary.pass("field_fluid_dust", textures: [destination, nextDye, dye, velocity, injection, predictor, mask], buffers: [.value(transport), .value(lighting)])
             ]
         try EffectLibrary.encode(passes, into: &graph, retiring: field.seeds)
+        let paced = motion_field(across: SIMD2(1, 0), down: SIMD2(0, 1), span: 1, moment: 0, confident: 0, fit: .stretched)
+        return Warp.Motion(vectors: .texture(velocity), field: paced, seconds: Double(deltaTime))
     }
 
     static func mostSweeps(width: Int, height: Int) -> Int { min(256, max(1, (1 << 29) / max(1, width * height))) }

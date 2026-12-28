@@ -2,15 +2,16 @@
 
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/field.h"
-#include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "baking/region.h"
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/shading/fields/evaluation.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "loss.h"
 #include "sampling/pages.h"
 #include "stage.h"
@@ -274,13 +275,12 @@ template <typename... Type>
     const device Material_listed* listed [[buffer(material_listed_buffer), function_constant(material_has_points)]],
     const device uint* slots [[buffer(material_slots_buffer), function_constant(material_has_points)]]) {
     const Bake_pixel texel{region};
-    const auto pages = [&] { return Prepared_pages{table, listed, slots, points[texel.index].object}; };
+    const auto pages = [&] { return Prepared_pages{table, listed, slots, points[texel.index].entry}; };
     const auto past = [&] { return Stage_history{history, texel.index}; };
     const auto run = [&]() __attribute__((always_inline)) {
         const Surface_state held = material_has_losses ? past().given(before[texel.index]) : before[texel.index];
         const bool whole = reach == field_reach_piece && present(float3(held.unit.half_extent));
-        const float2 extent = float2(region.extent.x, region.extent.y) * region.texel;
-        const Material_host<decltype(pages)> host{held, surfaces, region, {pictures, extent}, texel, pages};
+        const Material_host<decltype(pages)> host{held, surfaces, region, {pictures, size_of(region)}, texel, pages};
         const Field_site at(whole ? whole_piece(held) : held.site);
         fields_read(chain, Field_types<Type...>{}, at, host, 0U, [&](const uint count, const auto read, const Field_sample found) __attribute__((always_inline)) {
             const uint place = read.step().result;
@@ -291,6 +291,16 @@ template <typename... Type>
     const bool skips = material_has_losses ? past().skipped() : false;
     skips ? void() : run();
 }
+
+template <typename Record>
+[[kernel]] void material_stated_steps(const device Record& record [[buffer(0)]], device Pattern_steps* steps [[buffer(1)]]) {
+    const Record own = record;
+    const auto stated = own.spacings();
+    static_assert(sizeof(stated) <= material_stated_steps_limit * sizeof(Pattern_steps));
+    each(Steps<material_stated_steps_limit>(), [&](const uint index) { steps[index] = index < uint(stated.size()) ? stated[index] : Pattern_steps{}; });
+}
+
+#define MATERIAL_SPACINGS(record) INSTANTIATE(#record "_spacings", kernel, material_stated_steps, record)
 
 #define MATERIAL_STAGE(stage, ...) INSTANTIATE(#stage, kernel, material_formed, stage, false __VA_OPT__(, ) __VA_ARGS__)
 
@@ -317,5 +327,7 @@ template <typename Stage>
 #define MATERIAL_STAGE(stage, ...) typedef stage material_formed_##stage __VA_OPT__(ANNOTATED("parts", #__VA_ARGS__))
 
 #define MATERIAL_LOSS(stage, ...) typedef stage material_lost_##stage __VA_OPT__(ANNOTATED("parts", #__VA_ARGS__))
+
+#define MATERIAL_SPACINGS(record)
 
 #endif

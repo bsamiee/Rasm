@@ -5,7 +5,7 @@
 #include "graphics/materials/structure/tufts.h"
 #include "graphics/materials/textiles/fibers.h"
 #include "graphics/materials/textiles/hairs.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "marking.h"
@@ -29,7 +29,7 @@ enum { material_fur_depth = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_whorl {
+typedef struct SUBJECT(pattern) material_whorl {
     packed_float2 center PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Its middle along the body and across it, from the origin and the spine");
     float reach PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from its middle over which it turns the hair") USUAL(0.01F, 0.1F);
     float winding PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Angle the hair leaves its middle at, 0 straight out, 1.57 around it and 3.14 straight in");
@@ -37,7 +37,7 @@ typedef struct material_whorl {
 
 ROWS(material_whorl);
 
-typedef struct material_hair_lie {
+typedef struct SUBJECT(pattern) material_hair_lie {
     float lean PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Angle of the hair from upright") USUAL(0.6F, 1.4F);
     float fall PARAMETER(parameter_unit_radian, -1.5708F, 1.5708F, "Turn of the hair out of the line of the spine toward the ground, reached at the belly") USUAL(0.0F, 0.9F);
     float flow PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of a place the hair runs alike in") USUAL(0.03F, 0.5F);
@@ -51,7 +51,7 @@ typedef struct material_hair_lie {
 #endif
 } material_hair_lie;
 
-typedef struct material_coat_marking {
+typedef struct SUBJECT(color) material_coat_marking {
     material_marking_pattern pattern MEANING("Where the marked hairs grow, by their roots");
     material_guide area PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hairs there that take the marking, every one where it follows no field");
     material_hair_color marked MEANING("Colors along a marked hair");
@@ -61,7 +61,7 @@ typedef struct material_coat_marking {
 
 ROWS(material_coat_marking);
 
-typedef struct ROLE(substance, 0.15F) material_fur {
+typedef struct ROLE(substance, 0.15F) SUBJECT(form) material_fur {
     material_anatomy anatomy MEANING("Body the hair grew on");
     material_hair_lie lie MEANING("How the hair lies over it");
     material_hairs wool MEANING("Undercoat next to the skin");
@@ -77,7 +77,7 @@ typedef struct ROLE(substance, 0.15F) material_fur {
     packed_float3 skin COLOR("Color of the skin, linear Rec.709");
     float skinned PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that skin laid over what is beneath, 0 for hair on a hide formed before it");
     float wetness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the space between the hairs that holds water, which draws them into points and lays them flat");
-    uint32_t seed MEANING("Draw of the coat");
+    uint32_t seed SEED("Draw of the coat");
 #ifdef __METAL_VERSION__
     auto worn(float left) const -> struct Worn_locks;
 #endif
@@ -129,7 +129,7 @@ inline auto material_hair_lie::toward(const Coat_frame& body, const float2 step,
     const float2 rearward = safe_normalize(Coat_frame::rise(body.along, step));
     const float2 outward = safe_normalize(Coat_frame::rise(body.across, step));
     const float2 place = body.place(step);
-    const float swayed = flow * sway > 0.0F ? sway / noise_deviation * gradient_noise(place / flow, field) : 0.0F;
+    const float swayed = flow * sway > 0.0F ? sway * gradient_noise(place / flow, field) : 0.0F;
     const float2 combed = bearing(fall * body.region(step).x * metal::sign(place.y) + swayed);
     const float2 turned = fold(Steps<field_rows_limit>(whorls.count), combed, [&](const uint index, const float2 held) {
         const material_whorl own = whorls.first[index];

@@ -7,19 +7,42 @@
         "stipple": { "pitch": 0.0009, "hurst": 1.51, "share": 0.55, "depth": -4e-5, "undercut": 2.0, "seed": 1 },
         "sand": { "pitch": 0.00035, "hurst": 1.74, "share": 0.5, "depth": -2.5e-5, "undercut": 1.5, "seed": 2 }
     },
-    "material_glass_film": {
-        "dichroic": { "ior": 2.35, "thickness": 0.34 },
-        "crinkled": { "base": "dichroic", "drift": 0.16, "reach": 0.012 },
+    "material_glass_coating": {
+        "frit": { "screen": "graded_dots", "body": { "color": [0.82, 0.83, 0.81], "roughness": 0.45 }, "share": 0.96, "thickness": 30.0 },
+        "windshield_band": { "screen": { "pitch": [0.003, 0.0025981], "diameter": [0.0036, 0.0004], "grade": [0.02, 0.06], "stagger": 0.5 }, "body": { "color": [0.012, 0.012, 0.013], "roughness": 0.4 }, "share": 1.0, "thickness": 20.0, "depth": 1.0 },
+        "silver": { "body": { "color": [0.9899, 0.9876, 0.9791], "roughness": 0.02, "metalness": 1.0 }, "share": 1.0, "backing": { "color": [0.2, 0.2, 0.21], "roughness": 0.5 }, "depth": 1.0 },
+        "aluminum": { "base": "silver", "body": { "color": [0.9062, 0.9162, 0.9226] } },
+        "two_way": { "base": "aluminum", "share": 0.6 },
+        "gilded_dots": {
+            "synonyms": ["verre eglomise", "gold leaf behind glass"],
+            "base": "silver",
+            "screen": { "pitch": [0.03, 0.02598], "diameter": [0.016, 0.016], "stagger": 0.5 },
+            "body": { "color": [1.0533, 0.7833, 0.3425], "roughness": 0.12 },
+            "backing": { "color": [0.015, 0.02, 0.03] },
+            "source": "Chosen for leaf laid through a stencil and backed with dark paint"
+        },
+        "old_silver": {
+            "base": "silver",
+            "loss": { "fronts": { "preference": { "seam": 4.0, "reach": 0.02, "clustering": 1.4, "cluster": 0.12 }, "sites": { "spacing": 0.02, "delay": 260.0, "speed": 9e-5, "speed_spread": 2.0, "raggedness": 0.7, "generations": 2 }, "grain": 0.012 }, "age": 110.0 },
+            "halo": 0.004,
+            "tarnish": { "matter": "acanthite", "age": 2.0, "thickness": 0.07, "spread": 0.7, "size": 0.05, "seed": 5 },
+            "veil": 0.12,
+            "backing": { "color": [0.045, 0.035, 0.03], "roughness": 0.7 }
+        },
+        "dichroic": { "film": 0.34, "film_ior": 2.35 },
+        "crinkled": { "base": "dichroic", "film_drift": 0.16, "film_reach": 0.012 },
         "weathered": {
-            "ior": 1.46,
-            "thickness": 0.42,
-            "drift": 0.45,
-            "reach": 0.02,
+            "film": 0.42,
+            "film_ior": 1.46,
+            "film_drift": 0.45,
+            "film_reach": 0.02,
             "loss": { "fronts": { "preference": { "clustering": 1.0, "cluster": 0.05 }, "sites": { "spacing": 0.012, "delay": 120.0, "speed": 4e-5, "speed_spread": 1.5, "raggedness": 0.8, "generations": 2 }, "grain": 0.006 }, "age": 90.0, "seed": 3 }
         }
     },
-    "material_glass_enamel": {
-        "frit": { "color": [0.82, 0.83, 0.81], "opacity": 0.96, "roughness": 0.45, "thickness": 30.0, "screen": "graded_dots" },
-        "windshield_band": { "color": [0.012, 0.012, 0.013], "opacity": 1.0, "roughness": 0.4, "thickness": 20.0, "depth": 1.0, "screen": { "pitch": [0.003, 0.0025981], "diameter": [0.0036, 0.0004], "grade": [0.02, 0.06], "stagger": 0.5 } }
+    "material_glass_edge": {
+        "seamed": { "bevel": { "section": { "width": 0.0008, "depth": 0.0008, "fullness": 1.0 } }, "roughness": 0.6 },
+        "polished": { "bevel": { "section": { "width": 0.001, "depth": 0.001, "fullness": 1.0 } } },
+        "beveled": { "bevel": { "section": { "width": 0.025, "depth": 0.0022, "fullness": 1.0 } }, "roughness": 0.01 },
+        "cut": { "bevel": { "section": { "chips": { "share": 0.12, "size": 0.006, "slope": 0.3, "jag": 0.12, "hurst": 1.0, "halvings": 3 }, "width": 0.0002, "depth": 0.0002, "fullness": 1.0 } } }
     }
 }

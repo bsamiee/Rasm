@@ -6,7 +6,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_set_corner {
+typedef struct SUBJECT(pattern) material_set_corner {
     packed_float2 place PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Corner of the finished outline on the wall, y up");
     float bulge PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Bulge of the side that leaves it: tangent of a quarter of its arc, 0 straight, above 0 away from the material");
     uint16_t ring MEANING("Closed line of its unit it lies on: 0 for the outline, which runs counterclockwise, 1 and on for holes, which run clockwise. The last corner of a line joins its first");
@@ -15,7 +15,7 @@ typedef struct material_set_corner {
 
 ROWS(material_set_corner);
 
-typedef struct material_set_unit {
+typedef struct SUBJECT(pattern) material_set_unit {
     packed_float2 middle PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Middle of the face of the whole unit it came from, y up");
     packed_float2 along PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction of the length of that unit, radial for a voussoir");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length and height of the face of that unit");
@@ -55,7 +55,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_landing : uint
     material_landing_middle MEANING("The middle of a unit stands on the line, and the edges saw what crosses them")
 } material_landing;
 
-typedef struct material_unit_object {
+typedef struct SUBJECT(pattern) material_unit_object {
     packed_float3 origin PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Point where the plumb line, the level line and the face of the wall meet, y up and z into the wall");
     packed_float3 low PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Lower left corner of the wall at its face. An axis whose two corners are equal runs on");
     packed_float3 high PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Upper right corner at its back");
@@ -76,7 +76,7 @@ typedef struct material_unit_site {
 
 typedef struct material_unit_search {
     packed_float3 low MEANING("Corner of the region on the wall");
-    packed_float2 cell MEANING("Sides of a square that is searched at once, no wider than the smallest unit");
+    packed_float2 cell MEANING("Sides of a square that is searched at once");
     uint32_t across MEANING("Axis the squares run along, 0 to 2");
     uint32_t up MEANING("Axis the rows of squares are stacked along");
     uint32_t region;
@@ -101,7 +101,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_unit_listing :
 
 typedef struct material_unit_measure {
     material_unit_listing listing;
-    packed_float3 smallest MEANING("Least sides of an uncut unit, each with the narrowest joint beside it. Of a cell, the sides of the squares it is searched in");
+    packed_float3 square MEANING("Sides of the squares the list is searched in");
     packed_float3 largest MEANING("Longest sides of a unit");
     packed_float3 low MEANING("Corner of what the layout fills on the wall, minus infinity where it runs on");
     packed_float3 high;

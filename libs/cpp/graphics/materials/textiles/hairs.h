@@ -3,20 +3,20 @@
 #include "fibers.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/strands.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_hair_section {
+typedef struct SUBJECT(form) material_hair_section {
     packed_float3 color COLOR("Color of this length of a hair, linear Rec.709");
     float end PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Place along the hair where the next color takes over, the last one running on to the tip");
 } material_hair_section;
 
 ROWS(material_hair_section);
 
-typedef struct material_hair_color {
+typedef struct SUBJECT(color) material_hair_color {
     material_hair_section_rows sections MEANING("Colors along a hair from root to tip, white where none is named");
     float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Length over which one color gives way to the next, over the length of the hair") USUAL(0.03F, 0.3F);
     packed_float3 white COLOR("Color of a hair that grew without pigment, linear Rec.709");
@@ -27,7 +27,7 @@ typedef struct material_hair_color {
 #endif
 } material_hair_color;
 
-typedef struct ROLE(finish, 0.05F) material_hairs {
+typedef struct ROLE(finish, 0.05F) SUBJECT(form) material_hairs {
     material_strands strands MEANING("Loose hairs, by length, width, curl and number");
     material_fiber fiber;
     material_hair_color color;
@@ -46,8 +46,8 @@ typedef struct ROLE(finish, 0.05F) material_hairs {
 #ifdef __METAL_VERSION__
 
 #include "cloth.h"
-#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"

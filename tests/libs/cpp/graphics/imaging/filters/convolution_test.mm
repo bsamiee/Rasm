@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -17,7 +18,6 @@
 #include <vector>
 
 #include "graphics/scheduling/plan.hpp"
-#include "metal/image.hpp"
 #include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
 
@@ -179,59 +179,104 @@ TEST_CASE("A spread of few taps is laid tap by tap, unless its transform is aske
     });
 }
 
-TEST_CASE("Convolution weighs each clamped neighbour by the tap at its offset", "[gpu][optics]") {
-    constexpr int width = 5;
-    constexpr int height = 3;
-    constexpr Convolution window{.width = 3U, .height = 2U, .origin_x = -1, .origin_y = 0, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp};
-    constexpr std::array weights{1.0F / 8, 2.0F / 8, 3.0F / 8, -1.0F / 8, 5.0F / 8, -2.0F / 8};
-    with_image(width, height, [&](const Image& image) {
-        const auto ramp = [](int x, int y) static { return static_cast<float>(x + (2 * width * y)); };
-        const auto input = image.plane(width, height, [&](std::size_t x, std::size_t y) {
-            const float value = ramp(static_cast<int>(x), static_cast<int>(y));
+TEST_CASE("A filter weighs each clamped neighbor by the tap at its offset, in one sweep or in two", "[gpu][filters]") {
+    constexpr std::int32_t width = 5;
+    constexpr std::int32_t height = 3;
+    constexpr imaging_correlation_filter filter{.width = 3U, .height = 2U, .left = -1, .top = 0};
+    const auto [weights, sweeps] = GENERATE(table<std::array<float, 6>, std::size_t>({{{0.125F, 0.25F, 0.375F, -0.125F, 0.625F, -0.25F}, 1U}, {{0.125F, 0.25F, 0.375F, -0.25F, -0.5F, -0.75F}, 2U}}));
+    CAPTURE(sweeps);
+    const imaging_correlation correlation{
+        .filters = &filter,
+        .filter_count = 1U,
+        .weights = weights.data(),
+        .weight_count = weights.size(),
+        .joining = imaging_correlation_joining_sum,
+        .gain = 2.0F,
+        .across = metal_wrap_mode_code_clamp,
+        .down = metal_wrap_mode_code_clamp
+    };
+    const auto ramp = [](std::int32_t x, std::int32_t y) static { return static_cast<float>(x + (2 * width * y)); };
+    @autoreleasepool {
+        const test::metal::Operation_stage stage{std::uint32_t{width}, std::uint32_t{height}};
+        const auto picture = stage.plane([&](std::uint32_t x, std::uint32_t y) {
+            const float value = ramp(static_cast<std::int32_t>(x), static_cast<std::int32_t>(y));
             return std::array{value, 2 * value, -value, 1.0F};
         });
-        const auto actual = image.pass(
-            {.entry = "imaging_correlation",
-                .buffers = {{.index = 0, .buffer = image.uniform(window)}, {.index = 2, .buffer = checked(image.gpu.upload(weights))}},
-                .textures = {{.index = 1, .texture = input}},
-                .threadgroup = MTLSizeMake(4, 2, 1)});
-        image.each_pixel(actual, [&](std::size_t x, std::size_t y, const auto& texel) {
+        const auto actual = stage.picture(imaging_correlation_plan, correlation, imaging_correlation_role_answer, {{.role = imaging_correlation_role_picture, .object = picture}});
+        std::ranges::for_each(std::views::indices(std::int32_t{width * height}), [&](std::int32_t at) {
+            const auto [x, y] = std::pair{at % width, at / width};
             CAPTURE(x, y);
-            const float sum = std::ranges::fold_left(std::views::enumerate(weights), 0.0F, [&](float total, const auto& tap) {
-                const auto [index, weight] = tap;
-                const int u = std::clamp(static_cast<int>(x) + window.origin_x + static_cast<int>(index % window.width), 0, width - 1);
-                const int v = std::clamp(static_cast<int>(y) + window.origin_y + static_cast<int>(index / window.width), 0, height - 1);
-                return total + weight * ramp(u, v);
-            });
-            CHECK_THAT(texel, Catch::Matchers::RangeEquals(std::array{sum, 2 * sum, -sum, 1.0F}, test::Tolerance{1e-5}));
+            const auto weighed = [&](std::int32_t tap) { return weights.at(static_cast<std::size_t>(tap)) * ramp(std::clamp(x + tap % 3 - 1, 0, width - 1), std::clamp(y + tap / 3, 0, height - 1)); };
+            const auto sum = 2.0F * std::ranges::fold_left(std::views::indices(6) | std::views::transform(weighed), 0.0F, std::plus{});
+            const auto coverage = 2.0F * std::ranges::fold_left(weights, 0.0F, std::plus{});
+            CHECK_THAT(actual[static_cast<std::size_t>(at)], Catch::Matchers::RangeEquals(std::array{sum, 2 * sum, -sum, coverage}, test::Tolerance{1e-4}));
         });
-    });
+    }
+    const scheduling_request request{.width = std::uint32_t{width}, .height = std::uint32_t{height}, .kept = 0U, .held = 1ULL << imaging_correlation_role_picture, .wanted = 0U};
+    std::vector<std::max_align_t> storage(imaging_correlation_plan(&correlation, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t) + 1U);
+    REQUIRE(imaging_correlation_plan(&correlation, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr) > 0U);
+    CHECK(static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)))->pass_count == sweeps);
 }
 
-TEST_CASE("Convolution sums every tap of a window deeper than the widest blur a host requests", "[gpu][optics]") {
-    constexpr auto taps = static_cast<std::uint32_t>(Image::table_width);
+TEST_CASE("A filter sums every tap up to the most it may hold", "[gpu][filters]") {
+    constexpr auto taps = std::uint32_t{convolution_tap_limit};
     constexpr auto square = 1U << ((std::bit_width(taps) - 1U) / 2U);
     const auto [across, down] = GENERATE_COPY(table<std::uint32_t, std::uint32_t>({{taps, 1U}, {1U, taps}, {square, square}}));
     CAPTURE(across, down);
-    constexpr auto side = 2UZ;
-    with_image(side, side, [&](const Image& image) {
-        const Convolution window{
-            .width = across,
-            .height = down,
-            .origin_x = -static_cast<std::int32_t>(across / 2U),
-            .origin_y = -static_cast<std::int32_t>(down / 2U),
+    @autoreleasepool {
+        const test::metal::Operation_stage stage{2U, 2U};
+        const imaging_correlation_filter filter{.width = across, .height = down, .left = -static_cast<std::int32_t>(across / 2U), .top = -static_cast<std::int32_t>(down / 2U)};
+        const std::vector weights(taps, 1.0F / static_cast<float>(taps));
+        constexpr std::array white{1.0F, 1.0F, 1.0F, 1.0F};
+        const imaging_correlation correlation{
+            .filters = &filter,
+            .filter_count = 1U,
+            .weights = weights.data(),
+            .weight_count = weights.size(),
+            .joining = imaging_correlation_joining_sum,
+            .gain = 1.0F,
             .across = metal_wrap_mode_code_clamp,
             .down = metal_wrap_mode_code_clamp
         };
-        const auto count = static_cast<std::size_t>(across) * down;
-        const std::vector weights(count, 1.0F / static_cast<float>(count));
-        constexpr std::array white{1.0F, 1.0F, 1.0F, 1.0F};
-        const auto actual = image.pass(
-            {.entry = "imaging_correlation",
-                .buffers = {{.index = 0, .buffer = image.uniform(window)}, {.index = 2, .buffer = checked(image.gpu.upload(weights))}},
-                .textures = {{.index = 1, .texture = image.solid(white, side, side)}}});
-        CHECK_THAT(actual, Catch::Matchers::RangeEquals(std::views::repeat(white, side * side)));
-    });
+        const auto actual = stage.picture(imaging_correlation_plan,
+            correlation,
+            imaging_correlation_role_answer,
+            {{.role = imaging_correlation_role_picture, .object = stage.plane([&](std::uint32_t, std::uint32_t) { return white; })}});
+        CHECK(std::ranges::all_of(actual, [&](const auto& texel) { return std::ranges::equal(texel, white, [](float found, float wanted) static { return std::abs(found - wanted) <= 1e-5F; }); }));
+    }
+}
+
+TEST_CASE("Filters of several sizes answer with the strongest of them or the root of the sum of their squares", "[gpu][filters]") {
+    const auto [joining, both] = GENERATE(table<imaging_correlation_joining, float>({{imaging_correlation_joining_norm, 10.0F}, {imaging_correlation_joining_strongest, 8.0F}}));
+    CAPTURE(joining);
+    constexpr std::int32_t side = 7;
+    constexpr std::int32_t middle = side / 2;
+    constexpr std::array filters{imaging_correlation_filter{.width = 3U, .height = 3U, .left = -1, .top = -1}, imaging_correlation_filter{.width = 1U, .height = 3U, .left = 0, .top = -1}};
+    constexpr std::array weights{3.0F, 3.0F, 3.0F, 3.0F, 3.0F, 3.0F, 3.0F, 3.0F, 3.0F, -4.0F, -4.0F, -4.0F};
+    @autoreleasepool {
+        const test::metal::Operation_stage stage{std::uint32_t{side}, std::uint32_t{side}};
+        const auto dot = stage.plane([](std::uint32_t x, std::uint32_t y) static {
+            const float light = std::cmp_equal(x, middle) && std::cmp_equal(y, middle) ? 1.0F : 0.0F;
+            return std::array{light, light, light, 1.0F};
+        });
+        const imaging_correlation correlation{
+            .filters = filters.data(),
+            .filter_count = filters.size(),
+            .weights = weights.data(),
+            .weight_count = weights.size(),
+            .joining = joining,
+            .gain = 2.0F,
+            .across = metal_wrap_mode_code_clamp,
+            .down = metal_wrap_mode_code_clamp
+        };
+        const auto actual = stage.picture(imaging_correlation_plan, correlation, imaging_correlation_role_answer, {{.role = imaging_correlation_role_picture, .object = dot}});
+        std::ranges::for_each(std::views::indices(side * side), [&](std::int32_t at) {
+            const auto [x, y] = std::pair{std::abs(at % side - middle), std::abs(at / side - middle)};
+            CAPTURE(x, y);
+            const float answer = y > 1 || x > 1 ? 0.0F : x == 0 ? both : 6.0F;
+            CHECK_THAT(actual[static_cast<std::size_t>(at)], Catch::Matchers::RangeEquals(std::array{answer, answer, answer, 1.0F}, test::Tolerance{1e-5}));
+        });
+    }
 }
 
 }

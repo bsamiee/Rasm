@@ -18,7 +18,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { stripes_constant_stage, stripes_rounds = 2 };
+enum { stripes_constant_stage = 0, stripes_rounds = 2, stripes_most_texels = 1 << 14 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,12 +27,12 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_stripes_role : 
     imaging_stripes_role_tone MEANING("Picture whose darkness moves rows and marks closer"),
     imaging_stripes_role_outlines MEANING("Red on the near side of an outline and green on its far side, as the outlines kernels write them, and both on a drawn line. No row passes"),
     imaging_stripes_role_motion MEANING("Motion that carries the rows of the frame before"),
-    imaging_stripes_role_stripes MEANING(
-        "Rows and marks counted at each texel, whole at the middle of a row and of a mark. Blue holds what the corner shared with the right, lower and lower right texels does: 1 "
-        "where a row begins, -1 where one ends, 0.5 where directions turn too far to count and 2 where an outline passes. Alpha is the mean of the row wave nearby"),
-    imaging_stripes_role_waves MEANING(
-        "Rows a texel to the right and down, marks a texel along the row, and in alpha the trust in the direction, plus 2, 4, 8 and 16 where an outline lies on the way to "
-        "the right, left, lower and upper texel")
+    imaging_stripes_role_stripes
+    MEANING("Rows and marks counted at each texel, whole at the middle of a row and of a mark. Blue holds what the corner shared with the right, lower and lower right texels does: 1 "
+            "where a row begins, -1 where one ends, 0.5 where directions turn too far to count and 2 where an outline passes. Alpha is the mean of the row wave nearby"),
+    imaging_stripes_role_waves
+    MEANING("Rows a texel to the right and down, marks a texel along the row, and in alpha the trust in the direction, plus 2, 4, 8 and 16 where an outline lies on the way to "
+            "the right, left, lower and upper texel")
 } imaging_stripes_role;
 
 typedef enum Stripes_stage : uint32_t {
@@ -75,17 +75,19 @@ static_assert(sizeof(imaging_stripe_field) == 104U && alignof(imaging_stripe_fie
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wold-style-cast"
 
-MEANING("Texels a side of the solved pictures takes, where rows crowd at most so many times closer than their spacing in pixels")
-
-static inline uint32_t imaging_stripes_side(const uint32_t side, const float spacing, const float closest) {
-    const float texels = closest > 1.6F ? 2.5F * closest : 4.0F;
-    const float scaled = __builtin_ceilf((texels < spacing ? texels / spacing : 1.0F) * (float)side);
-    return scaled > 1.0F ? (uint32_t)scaled : 1U;
+MEANING("Texels of the solved pictures from row to row, where rows crowd at most so many times closer than their spacing") static inline float imaging_stripes_texels(const float closest) {
+    return closest > 1.6F ? 2.5F * closest : 4.0F;
 }
 
-MEANING("Times closer than their spacing the rows crowd in the darkest places")
+MEANING("Texels a side of the solved pictures takes for a spacing in pixels, more than the picture has where its rows lie closer than those texels, and no more than a picture can "
+        "have") static inline uint32_t
+imaging_stripes_side(const uint32_t side, const float spacing, const float closest) {
+    const float scaled = __builtin_ceilf(imaging_stripes_texels(closest) / spacing * (float)side);
+    const uint32_t most = side > stripes_most_texels ? side : stripes_most_texels;
+    return scaled < 1.0F ? 1U : scaled < (float)most ? (uint32_t)scaled : most;
+}
 
-static inline float imaging_stripes_crowded(const Stripes rows) {
+MEANING("Times closer than their spacing the rows crowd in the darkest places") static inline float imaging_stripes_crowded(const Stripes rows) {
     const float closer = __builtin_powf(rows.middle, -rows.crowding.x);
     return closer < 1.0F ? 1.0F : closer > rows.reach ? rows.reach : closer;
 }

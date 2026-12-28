@@ -96,22 +96,30 @@ struct Operation_stage {
     // --- [RUNS]
 
     template <typename Record>
-    auto run(Plans<Record> auto planner, const Record& record, const Supplied& result, std::initializer_list<Supplied> supplied = {}) const -> void {
-        const auto highest = std::ranges::fold_left(supplied, result.role, [](std::uint32_t most, const Supplied& given) static { return std::max(most, given.role); });
-        std::vector<graphics_resource> resources(highest + 1U);
-        std::ranges::for_each(supplied, [&](const Supplied& given) { resources[given.role].object = given.object; });
-        resources[result.role].object = result.object;
-        const auto held = std::ranges::fold_left(supplied, std::uint64_t{}, [](std::uint64_t bits, const Supplied& given) static { return bits | (1ULL << given.role); });
+    auto run(Plans<Record> auto planner, const Record& record, std::span<const Supplied> results, std::span<const Supplied> supplied, std::span<const id<MTLResource>> reached = {}) const -> void {
+        const auto bits = [](std::span<const Supplied> given) static {
+            return std::ranges::fold_left(given, std::uint64_t{}, [](std::uint64_t held, const Supplied& next) static { return held | (1ULL << next.role); });
+        };
+        const auto given = std::views::concat(supplied, results);
+        std::vector<graphics_resource> resources(std::ranges::max(given | std::views::transform(&Supplied::role)) + 1U);
+        std::ranges::for_each(given, [&](const Supplied& next) { resources[next.role].object = next.object; });
         const graphics_operation operation{
             .planner = std::bit_cast<scheduling_planner>(planner),
             .record = &record,
             .shaders = shaders.get(),
-            .request = {.width = size.width, .height = size.height, .held = held, .wanted = 1ULL << result.role},
+            .request = {.width = size.width, .height = size.height, .held = bits(supplied), .wanted = bits(results)},
             .resources = resources.data(),
             .resource_count = resources.size(),
+            .reached = reached.data(),
+            .reached_count = reached.size(),
             .stream = stream.get()
         };
         REQUIRE(graphics_session_run(session.get(), &operation, 1U, nullptr, nullptr) == scheduling_status_done);
+    }
+
+    template <typename Record>
+    auto run(Plans<Record> auto planner, const Record& record, const Supplied& result, std::initializer_list<Supplied> supplied = {}) const -> void {
+        run(planner, record, std::span{&result, 1UZ}, std::span<const Supplied>{supplied});
     }
 
     template <typename Record>
