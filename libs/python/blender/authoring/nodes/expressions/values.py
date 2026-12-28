@@ -388,6 +388,8 @@ def broadcast(term: Input, socket_type: type[bpy.types.NodeSocket]) -> Input:
             return (x, y, z)
         case (int() | float() as x, int() | float() as y, int() | float() as z), bpy.types.NodeSocketColor:
             return (x, y, z, 1.0)
+        case (int() | float() as x, int() | float() as y), bpy.types.NodeSocketVector | bpy.types.NodeSocketColor:
+            return broadcast((x, y, 0.0), socket_type)
         case (int() | float()) as value, bpy.types.NodeSocketVector:
             return (value, value, value)
         case (int() | float()) as value, bpy.types.NodeSocketColor:
