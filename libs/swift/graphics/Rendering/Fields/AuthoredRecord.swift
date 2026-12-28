@@ -87,6 +87,11 @@ public struct AuthoredRecord: Equatable, Sendable {
     }
 }
 
+public protocol FieldFollower: Editable {
+    associatedtype Record: BitwiseCopyable
+    var members: [FieldMember<Record>] { get set }
+}
+
 public struct FieldMember<Record: BitwiseCopyable>: Sendable {
     fileprivate enum Part: Sendable {
         case member(AuthoredRecord.Member)
@@ -126,6 +131,10 @@ extension FieldMember {
     public static func control(_ control: FieldControl) -> Self { Self(part: .control(control)) }
 
     public static func varying(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> Self { control(FieldControl(member, following: following)) }
+}
+
+extension FieldFollower {
+    public func varying(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> Self { with { holder in holder.members.append(.varying(member, following: following)) } }
 }
 
 extension MemoryLayout where T: BitwiseCopyable {

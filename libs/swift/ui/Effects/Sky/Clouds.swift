@@ -35,13 +35,13 @@ internal struct SkyTextures: Sendable {
     }
 
     mutating func followed<Record: BitwiseCopyable>(
-        _ form: Record, _ follows: [FieldMember<Record>], at time: Double, on device: (any MTLDevice)?
+        _ form: Record, _ members: [FieldMember<Record>], at time: Double, on device: (any MTLDevice)?
     ) throws(RenderingError) -> Followed? {
-        switch (follows.isEmpty, device) {
+        switch (members.isEmpty, device) {
         case (true, _): return nil
         case (false, nil): throw .unmet(.requiredInput)
         case (false, let device?):
-            let record = try Result { () throws(FieldRefusal) in try AuthoredRecord(form, follows).lowered(under: FieldConditions(time: time)) }.mapError { refusal in RenderingError(refusal) }.get()
+            let record = try Result { () throws(FieldRefusal) in try AuthoredRecord(form, members).lowered(under: FieldConditions(time: time)) }.mapError { refusal in RenderingError(refusal) }.get()
             let pictures = try record.pictures.map { picture throws(RenderingError) in
                 try RenderingError.require(picture.region == nil, .region)
                 return try picture.texture(on: device) { _ throws(RenderingError) in throw .unmet(.requiredInput) }
@@ -61,7 +61,7 @@ internal struct SkyTextures: Sendable {
         public var path: [effect_cloud_station]
         public var inks: [effect_cloud_ink]
         public var glow: [effect_cloud_ink]
-        public var follows: [FieldMember<effect_cloud_deck>] = []
+        public var members: [FieldMember<effect_cloud_deck>] = []
         public var cells: Int = 512
 
         @safe public var form: effect_cloud_deck {
@@ -91,13 +91,7 @@ internal struct SkyTextures: Sendable {
 
 // --- [DECKS]
 
-extension Clouds.Deck {
-    public func following(_ member: KeyPath<effect_cloud_deck, Float>, _ following: Following) -> Self {
-        var deck = self
-        deck.follows.append(.varying(member, following: following))
-        return deck
-    }
-
+extension Clouds.Deck: @unsafe FieldFollower {
     public func formed(by levels: [shading_weather_level], deriving derived: effect_cloud_derived_flags = .all) -> Self {
         var deck = self
         deck.form = unsafe levels.withUnsafeBufferPointer { levels in
@@ -132,7 +126,7 @@ extension Clouds {
 
     internal func bound(at time: Double, on device: (any MTLDevice)?, among textures: inout SkyTextures) throws(RenderingError) -> [SkyTextures.Followed?] {
         var held = textures
-        let rows = try decks.map { deck throws(RenderingError) in try held.followed(deck.form, deck.follows, at: time, on: device) }
+        let rows = try decks.map { deck throws(RenderingError) in try held.followed(deck.form, deck.members, at: time, on: device) }
         textures = held
         return rows
     }
