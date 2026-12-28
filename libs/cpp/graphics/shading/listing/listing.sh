@@ -49,6 +49,7 @@ case ${output} in
     *.schema.json) kind=schema ;;
     *.h) kind=constants ;;
     *.swift) kind=swift ;;
+    *.cpp) kind=limits ;;
     *) kind=facts ;;
 esac
 "${filter[@]}" --slurpfile documents "${work}/documents.json" --rawfile places "${work}/places" --rawfile packages "${work}/packages" --rawfile own "${work}/own" --rawfile hidden "${work}/hidden" --rawfile calls "${work}/calls" --rawfile headers "${work}/headers.h" \

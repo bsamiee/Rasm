@@ -107,10 +107,30 @@ def declared($book; $record; $symbol): reduce assigned($book; $record; literal) 
             | .lists += [$entries[].lists[], "PRESET \($part.part) \($name)[] = {\($entries | map(.text) | join(", "))};"] | .held |= setpath($part.path; "{\($name), \($entries | length)}") end)
     | {lists, text: (.held | in_order($book; $record) | braced)};
 
-def constants: . as $book | "#pragma once", ($ARGS.named.headers | split("\n")[] | select(ltrimstr("#include \"") | rtrimstr("\"") | owned($book.own)) | split($ARGS.named.include) | join("")),
+def headers($first): . as $book | $first, ($ARGS.named.headers | split("\n")[] | select(ltrimstr("#include \"") | rtrimstr("\"") | owned($book.own)) | split($ARGS.named.include) | join(""));
+
+def constants: . as $book | headers("#pragma once"),
     ([shipped(declared(.book; .record; .symbol) + {record, symbol, name, title, source, stands: (.book.constants[.record][.symbol] != null)})]
         | (.[] | select(.stands | not) | "PRESET \(.record) \(.symbol) = \(.text);" as $constant | if .lists == [] then $constant else "#ifndef __METAL_VERSION__", .lists[], $constant, "#endif" end),
           "#define \($book.own | map(ltrimstr($ARGS.named.include)) | join(" ") | gsub("\\W+"; "_") | ascii_upcase)_PRESETS(APPLY) \(map("\\\n    APPLY(\(.record), \(.name), \(.title | tojson), \(.source | if . == null then "nullptr" else tojson end), \(.symbol))") | join(" "))");
+
+# --- [LIMITS]
+
+def limits: . as $book
+    | def apart($fields): .name as $name | .pointer != 0 or .either == true or $book.records[.type].notes.slot[0] == "rows" or any($fields[]; .notes.counts[0] == $name);
+      def limited($table; $named; $at): .type as $type | $book.records[$type] as $part | ($book.scalars[$type] // if $type | IN("double", "size_t", "uint64_t") then {lane: $type, lanes: 1} else null end) as $scalar
+          | if $scalar != null then .count as $count | .notes.parameter | arrays | [.[1:3][].value | if . == null then . elif $scalar.lane != "float" then tojson else tojson | if test("[.eE]") then "\(.)F" else "\(.).0F" end end] as [$least, $most]
+                | "        limit<\($scalar.lane | if endswith("_t") then "std::\(.)" else . end)>(\($named | tojson), \(if $at == "" then "0U" else "offsetof(\($table), \($at))" end), \($scalar.lanes * ($count // 1))U, \($least // "-unlimited"), \($most // "unlimited")),"
+            elif $part == null or $part.notes.slot != null then empty
+            else (if .count == null then "" else range(.count) | "[\(.)]" end) as $index | $part.fields as $fields | $fields[] | select(apart($fields) | not)
+                | limited($table; "\($named)\($index).\(.name)" | ltrimstr("."); "\($at)\($index).\(.name)" | ltrimstr(".")) end;
+      def table($called; rows): [rows] | select(. != []) | "\ntemplate <>", "auto \($called)() -> std::span<const Limit> {", "    static constexpr std::array rows{", .[], "    };", "    return rows;", "}";
+      headers("#include \"graphics/scheduling/limits.hpp\""), "\nnamespace graphics::scheduling {",
+      ($book.records | to_entries[] | select(.value != null and ($book.homes[.key] | owned($book.own))) | .key as $record | .value.fields as $fields
+          | table("limits_of<\($record)>"; {type: $record, notes: {}} | limited($record; ""; "")),
+            ($fields[] | select(apart($fields)) | .name as $name | (if $book.records[.type].notes.slot[0] == "rows" then first($book.records[.type].fields[] | select(.pointer == 1)).type else .type end) as $entry
+                | table("limits_in<&\($record)::\($name)>"; {type: $entry, notes} | limited($entry; $name; "")))),
+      "\n}";
 
 # --- [SWIFT]
 
@@ -149,4 +169,4 @@ def dense: .values |= with_entries(if .value | type == "object" then .value |= .
 # --- [ENTRY_POINTS] ----------------------------------------------------------------------
 
 $ARGS.named.output as $output | if $output == "measured" then filled | del(.state) | .records[].presets[] |= dense else book($ARGS.named; IN($output; "facts", "schema") and joined; claimed) as $book
-    | if $output == "schema" then $book | schema elif $output == "constants" then $book | constants elif $output == "swift" then $book | swift else facts($book) end end
+    | if $output == "schema" then $book | schema elif $output == "constants" then $book | constants elif $output == "limits" then $book | limits elif $output == "swift" then $book | swift else facts($book) end end
