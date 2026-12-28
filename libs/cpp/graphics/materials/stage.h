@@ -163,7 +163,8 @@ struct Surface_surroundings {
     float3 sky;
     Differential visibility;
     metal::array<Surface_shape, material_shape_scales> shapes;
-    float finest;
+    float finest MEANING("Radius of the first of those shapes where their slopes were measured on the relief, 0 where they were not");
+    float narrowest MEANING("Radius their convexity is held at from the first, each after it 4 times as wide") = 0.0F;
     metal::array<Differential, 2> runoff;
     Dual<2> worn MEANING("Depth later events take below the top of the stage that reads it, as the mean over a texel");
     float marked MEANING("Of that depth, what marks narrower than the texel took") = 0.0F;
@@ -204,7 +205,7 @@ struct Surface_surroundings {
     }
 
     auto shape(const float reach) const -> Surface_shape {
-        const float scale = metal::clamp(metal::log2(safe_div(reach, finest)) / float(material_shape_octaves), 0.0F, float(material_shape_scales - 1));
+        const float scale = metal::clamp(metal::log2(safe_div(reach, narrowest)) / float(material_shape_octaves), 0.0F, float(material_shape_scales - 1));
         const uint below = metal::min(uint(scale), uint(material_shape_scales - 2));
         const auto between = [&](const auto part) { return metal::mix(shapes[below].*part, shapes[below + 1U].*part, scale - float(below)); };
         return {between(&Surface_shape::slope), between(&Surface_shape::convexity)};
@@ -345,7 +346,7 @@ struct Surface_state {
     Surface_surroundings surroundings;
     Surface_location site;
     Surface_location stock;
-    Pattern_period period;
+    Pattern_period period MEANING("Repeat of the wall, which no layout changes. A pattern closes on what of it its own place lies on, by on(at)");
     Dual<2> bed MEANING("Height of the ground under the last layer, the lowest where none lies") = -INFINITY;
     MATERIAL_PROPERTIES(HELD_MEMBER, NOTHING, NOTHING)
     float4 spread MEANING("Variance over the texel of oxide, deposit, wear and heat, where a mixture averaged them") = 0.0F;
@@ -466,7 +467,8 @@ static inline auto metric_relief(const Surface_location at, const Dual<2> relief
 }
 
 inline auto Surface_state::shape(const float reach) const -> Surface_shape {
-    return surroundings.finest > 0.0F ? surroundings.shape(reach) : Surface_shape{metric_relief(site, height).slope, surroundings.shapes[0].convexity};
+    const Surface_shape held = surroundings.shape(reach);
+    return {surroundings.finest > 0.0F ? held.slope : metric_relief(site, height).slope, held.convexity};
 }
 
 template <typename Stage>

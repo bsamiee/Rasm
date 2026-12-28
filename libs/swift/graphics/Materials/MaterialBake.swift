@@ -102,13 +102,15 @@ public enum MaterialLanes: Sendable {
 
     public var cost: material_cost { withExtendedLifetime(self) { unsafe library.runtime.bake_cost_read(handle) } }
 
-    @concurrent public func edit(to program: MaterialProgram, as instance: Instance? = nil) async throws(RenderingError) {
+    @concurrent public func edit(
+        to program: MaterialProgram, as instance: Instance? = nil, in environment: MaterialProgram.Environment? = nil
+    ) async throws(RenderingError) {
         try library.require(program.library)
         try await turns.withLock { () throws(RenderingError) in
             let arena = RecordArena()
-            defer { withExtendedLifetime((self, program, instance, arena)) {} }
-            let given = try unsafe arena.lowered(instance, in: library)
-            try unsafe library.runtime.settled { error in unsafe library.runtime.bake_edit(handle, program.handle, given, error) }
+            defer { withExtendedLifetime((self, program, instance, environment, arena)) {} }
+            let (given, surroundings) = try unsafe (arena.lowered(instance, in: library), arena.lowered(environment, in: library))
+            try unsafe library.runtime.settled { error in unsafe library.runtime.bake_edit(handle, program.handle, given, surroundings, error) }
         }
     }
 

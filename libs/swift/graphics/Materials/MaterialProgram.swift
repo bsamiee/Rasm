@@ -106,17 +106,12 @@ public import VectorLayout
         public var wash: material_wash? = nil
         public var grouping: material_grouping? = nil
         public var outline: Outline? = nil
-        public var ground: (any MTLTexture)? = nil
-        public var runoff: (any MTLTexture)? = nil
-        public var rainfall: (any MTLTexture)? = nil
-        public var hardness: (any MTLTexture)? = nil
         public var finest: Float = 0
 
         @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_environment {
             let passes = try unsafe material_passes(
                 relaxation: arena.stored(relaxation), exposure: arena.stored(exposure), weathering: arena.stored(weathering), wash: arena.stored(wash), grouping: arena.stored(grouping),
-                outline: arena.lowered(outline, in: library), ground: ground.map(library.opaque), runoff: runoff.map(library.opaque),
-                rainfall: rainfall.map(library.opaque), hardness: hardness.map(library.opaque), finest: finest, reserved: 0)
+                outline: arena.lowered(outline, in: library), finest: finest, reserved: 0)
             let stated = try unsafe arena.lowered(supplies, in: library)
             return unsafe material_environment(supplies: stated.first, supply_count: stated.count, passes: passes)
         }
@@ -237,6 +232,5 @@ extension MaterialProgram.Environment: Equatable {
         }
         return one.supplies == other.supplies && same(one.relaxation, other.relaxation) && same(one.exposure, other.exposure) && same(one.weathering, other.weathering) && same(one.wash, other.wash)
             && same(one.grouping, other.grouping) && one.outline == other.outline && one.finest == other.finest
-            && [one.ground, one.runoff, one.rainfall, one.hardness].elementsEqual([other.ground, other.runoff, other.rainfall, other.hardness], by: ===)
     }
 }

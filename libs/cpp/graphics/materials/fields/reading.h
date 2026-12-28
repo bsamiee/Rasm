@@ -175,7 +175,7 @@ inline auto material_identity::operator()(const Field_site, const Read read) con
         const float4 draw = unit_draws(own, seed, uint(source), owner);
         constexpr float2 upward(0.6F, 0.8F);
         const float3 center(held.unit.center);
-        const float rank = correlated_draw(draw.x, center.xy + center.z * upward, float2(reach), coherence, float2(held.unit.period), branch(seed, 1U));
+        const float rank = correlated_draw(draw.x, center.xy + center.z * upward, float2(reach), coherence, held.period.length, branch(seed, 1U));
         return float4(rank, normal_quantile(rank), draw.y, draw.z);
     };
     return Field_sample(named != 0U ? float4(float(own == named), 0.0F, 0.0F, 0.0F) : drawn());
@@ -185,13 +185,13 @@ inline auto material_identity::operator()(const Field_site, const Read read) con
 
 template <typename Read>
 inline auto material_shelter::operator()(const Field_site, const Read read) const -> Field_sample {
-    const Field_sample sky = read.measured(map, float4(0.0F, 0.0F, 1.0F, 1.0F));
+    const Field_sample sky = read.measured(map, uint(material_property_sky), radius);
     return Field_sample(sky.value.wxyz, metal::float2x4(sky.slope[0].wxyz, sky.slope[1].wxyz));
 }
 
 template <typename Read>
 inline auto material_curvature::operator()(const Field_site, const Read read) const -> Field_sample {
-    return read.measured(map, float4(0.0F));
+    return read.measured(map, uint(material_property_convexity), radius);
 }
 
 template <typename Read>

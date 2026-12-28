@@ -85,7 +85,7 @@ auto erosion_bytes(const Domain& domain, const Relief_erosion& stated) -> Held_b
 }
 
 auto reads_heights(const Relief_requests& requests, const Relief_survey& survey) -> bool {
-    return requests.opens || requests.finest > 0.0F || requests.weathering || requests.wash || !survey.fields.empty() || requests.ground != nil;
+    return requests.opens || requests.finest > 0.0F || requests.weathering || requests.wash || !survey.fields.empty();
 }
 
 }
@@ -149,6 +149,9 @@ auto Surveys::plan(const Program& program, const Evaluations& evaluations, std::
         fields.insert(fields.end(), entry == fields.size() ? 1U : 0U, wanted);
         return Field_reading{.field = number, .survey = survey, .entry = entry};
     };
+    const auto open_to = [&](std::uint32_t number) {
+        return !environment.finishes(surfaces.fields[number - 1U].stage == "material_shelter" ? material_property_visibility : material_property_convexity);
+    };
     sites.assign(surfaces.nodes.size() + 1U, {});
     sites[0].output = external(0U);
     readings.assign(evaluations.plan.evaluations.size(), {});
@@ -164,7 +167,8 @@ auto Surveys::plan(const Program& program, const Evaluations& evaluations, std::
             const auto& stated = evaluations.plan.evaluations[evaluation];
             auto& reads = readings[evaluation];
             reads.append_range(
-                reads.empty() ? stated.measured | std::views::transform([&](std::uint32_t field) { return measured(stated, field); }) | std::ranges::to<std::vector>() : std::vector<Field_reading>{});
+                reads.empty() ? stated.measured | std::views::filter(open_to) | std::views::transform([&](std::uint32_t field) { return measured(stated, field); }) | std::ranges::to<std::vector>()
+                              : std::vector<Field_reading>{});
             site.fields.append_range(reads | std::views::transform(&Field_reading::survey));
         });
         site.output = external(index + 1U);
@@ -185,13 +189,6 @@ auto Surveys::maps_of(std::size_t evaluation) const -> std::map<std::uint32_t, i
     std::ranges::for_each(
         readings[evaluation], [&](const Field_reading& read) { std::ranges::for_each(filled(held[read.survey].fields[read.entry].map), [&](id<MTLTexture> map) { maps.emplace(read.field, map); }); });
     return maps;
-}
-
-auto Surveys::inherit(std::vector<Relief_survey> earlier, std::size_t unchanged) -> void {
-    std::ranges::for_each(held | std::views::filter([=](const Relief_survey& survey) { return survey.source <= unchanged; }), [&](Relief_survey& survey) {
-        const auto found = std::ranges::find_if(earlier, [&](const Relief_survey& known) { return known.answers(survey); });
-        std::ranges::for_each(found != earlier.end() ? std::optional{std::move(*found)} : std::nullopt, [&](Relief_survey& known) { survey = std::move(known); });
-    });
 }
 
 auto Surveys::ask(Wanted_measures more) -> void {
@@ -238,20 +235,22 @@ auto Surveys::requests_of(const Relief_survey& survey) const -> Relief_requests 
     };
     const auto stated = [&] {
         const auto texel = recorder.domain.relief.texel_size.x;
-        const auto finest = environment.finest > 0.0F ? environment.finest : wanted.shape && !exposed ? std::max(texel, usual_finest(span)) : 0.0F;
+        const bool shapes = !environment.finishes(material_property_convexity) && (environment.finest > 0.0F || (wanted.shape && !exposed));
         return Relief_requests{
-            .ground = environment.ground,
-            .runoff = environment.runoff,
             .search = environment.exposure.value_or(Relief_sky_view{}),
             .opens = !environment.finishes(material_property_visibility) && (environment.exposure || (wanted.sky && !exposed)),
-            .weathering = storms == nullptr && environment.ground == nil ? environment.weathering : std::nullopt,
+            .weathering = storms == nullptr ? environment.weathering : std::nullopt,
             .wash = environment.wash,
-            .grouping = environment.supplied(material_property_region) == nil ? environment.grouping : std::nullopt,
-            .finest = environment.finishes(material_property_convexity) ? 0.0F : finest
+            .grouping = environment.finishes(material_property_region) ? std::nullopt : environment.grouping,
+            .finest = !shapes                     ? 0.0F
+                      : environment.finest > 0.0F ? environment.finest
+                                                  : std::max(texel, finest())
         };
     };
     return survey.exposure ? process(*survey.exposure) : survey.external ? stated() : Relief_requests{};
 }
+
+auto Surveys::finest() const -> float { return environment.finest > 0.0F ? environment.finest : usual_finest(span); }
 
 auto Surveys::pitch() const -> float {
     const auto finest = held | std::views::transform([this](const Relief_survey& survey) {
@@ -332,8 +331,8 @@ auto Surveys::bytes_over(const Relief_survey& survey, const Window& over) const 
     const auto fields = std::ranges::fold_left(survey.fields, 0.0, [&](double sum, const Relief_field& field) { return sum + (field.shelters ? sky : sizeof(simd_float4)); });
     const auto grouped = requests.grouping ? sizeof(simd_float4) + sizeof(std::uint32_t) + region_bytes() + recorder.domain.nearest_bytes() : 0.0;
     const auto shares = heights > 0.0 && !recorder.domain.covers_all() ? 0.25 * pyramid_share * sizeof(std::uint16_t) : 0.0;
-    const auto ground = requests.weathering.transform([](const Relief_erosion& weather) static { return 4.0 * sky + (carries(weather) ? sizeof(float) : 0.0); }).value_or(0.0);
-    const bool keeps = requests.finest > 0.0F || requests.weathering || requests.ground != nil;
+    const auto ground = requests.weathering.transform([](const Relief_erosion& weather) static { return 4.5 * sky + (carries(weather) ? sizeof(float) : 0.0); }).value_or(0.0);
+    const bool keeps = requests.finest > 0.0F || requests.weathering;
     const auto kept = (keeps ? heights : 0.0) + (requests.opens ? sky : 0.0) + fields + static_cast<double>(lanes) + erosion.kept + (requests.grouping ? sizeof(std::uint32_t) : 0.0);
     const auto working = (keeps ? 0.0 : heights) + shares + ground + static_cast<double>(lanes) + (lanes > 0U ? sizeof(std::uint32_t) : 0.0) + std::max(erosion.working, grouped);
     return {.kept = over.texels() * kept, .working = over.texels() * working};
@@ -358,6 +357,7 @@ auto Surveys::begin(std::size_t index, const Window& over) -> void {
         .matter = ground(),
         .bed = ground(),
         .grains = ground(),
+        .falls = requests.weathering ? recorder.image(MTLPixelFormatRG16Float, size) : nil,
         .stance = ground(),
         .sources = requests.weathering.transform(carries).value_or(false) ? recorder.image(MTLPixelFormatR32Float, size) : nil
     };
@@ -378,7 +378,8 @@ auto Surveys::planes_of(std::size_t index) const -> std::vector<material_plane> 
             .lane_count = 4U
         },
         colored(made.bed, material_property_base, material_property_visibility),
-        colored(made.grains, material_property_matter, material_property_rain),
+        material_plane{.texture = (__bridge void*)made.grains, .lanes = {{.property = material_property_matter}}},
+        material_plane{.texture = (__bridge void*)made.falls, .lanes = {{.property = material_property_rain}, {.property = material_property_dustfall}}, .lane_count = 2U},
         colored(made.stance, material_property_facing, material_property_splash),
         material_plane{.texture = (__bridge void*)made.relief, .lanes = {{.property = material_property_coat_height}}},
         material_plane{.texture = (__bridge void*)made.sources, .lanes = {{.property = material_property_deposit}}},
@@ -398,22 +399,7 @@ auto Surveys::measure(imaging_relief asked, const Window& over, const Window& ne
         .width = static_cast<std::uint32_t>(grid.width),
         .height = static_cast<std::uint32_t>(grid.height)
     };
-    const auto map = recorder.run<imaging_relief_plan>(asked, MTLSizeMake(levels.width, levels.height, 1U), {{imaging_relief_role_levels, levels}}, {{role, nil}}).texture(role);
-    const simd_float2 joined{role == imaging_relief_role_sky ? 1.0F : 0.0F, asked.curvature.radius};
-    std::ranges::for_each(filled(environment.supplies.empty() ? nil : map), [&](id<MTLTexture> relief) {
-        recorder.enqueue(environment.supply({
-            .kernel = {.name = "material_supplied"},
-            .grid = grid,
-            .origin = origin,
-            .textures = {relief},
-            .arguments = {
-                {.slot = 0U, .value = bytes(joined)},
-                {.slot = 1U, .value = bytes(asked.domain)},
-                {.slot = 2U, .value = bytes(std::array{domain.origin_of(over), metal_grid_origin{.x = domain.bounds.width, .y = domain.bounds.height}})}
-            },
-        }));
-    });
-    return map;
+    return recorder.run<imaging_relief_plan>(asked, MTLSizeMake(levels.width, levels.height, 1U), {{imaging_relief_role_levels, levels}}, {{role, nil}}).texture(role);
 }
 
 auto Surveys::finish(std::size_t index, const Window& over, const Window& need) -> void {
@@ -458,19 +444,24 @@ auto Surveys::finish(std::size_t index, const Window& over, const Window& need) 
             .texture(imaging_region_role_entries);
     };
     const auto weathered = [&](id<MTLTexture> levels) {
-        const auto lane_of = [](id<MTLTexture> plane, MTLTextureSwizzle channel) static {
-            const MTLTextureSwizzleChannels channels{.red = channel, .green = MTLTextureSwizzleOne, .blue = MTLTextureSwizzleZero, .alpha = MTLTextureSwizzleOne};
-            return levels_of(plane, 0U, 1U, channels);
+        const auto lane = [&](MTLTextureSwizzle channel) {
+            return levels_of(made.matter, 0U, 1U, {.red = channel, .green = MTLTextureSwizzleOne, .blue = MTLTextureSwizzleZero, .alpha = MTLTextureSwizzleOne});
         };
-        const auto lane = [&](MTLTextureSwizzle channel) { return lane_of(made.matter, channel); };
         const auto& domain = recorder.domain;
+        const auto beside = [&](id<MTLTexture> relief) {
+            const Tile whole{.first = {}, .width = domain.bounds.width, .height = domain.bounds.height};
+            const id<MTLTexture> open = recorder.image(MTLPixelFormatRGBA16Float, raster);
+            recorder.enqueue(environment.supply(Recorder::pass({.name = "material_open_sky"}, whole, {open, relief}, {}, domain.region(whole, whole.width)), nil));
+            return open;
+        };
+        const id<MTLTexture> sheltering = sky == nil ? made.bed : environment.supplied(material_property_visibility) != nil ? beside(sky) : sky;
         const imaging_erosion asked{.domain = domain.relief, .process = *requests.weathering, .continuations = domain.continued()};
         const auto worn = recorder.run<imaging_erosion_plan>(asked,
             raster,
             {{imaging_erosion_role_levels, levels},
-                {imaging_erosion_role_sky, sky != nil ? sky : made.bed},
-                {imaging_erosion_role_supply, environment.rainfall != nil ? environment.rainfall : lane_of(made.grains, MTLTextureSwizzleAlpha)},
-                {imaging_erosion_role_hardness, environment.hardness != nil ? environment.hardness : lane(MTLTextureSwizzleRed)},
+                {imaging_erosion_role_sky, sheltering},
+                {imaging_erosion_role_supply, made.falls},
+                {imaging_erosion_role_hardness, lane(MTLTextureSwizzleRed)},
                 {imaging_erosion_role_pores, lane(MTLTextureSwizzleGreen)},
                 {imaging_erosion_role_damp, lane(MTLTextureSwizzleBlue)},
                 {imaging_erosion_role_loose, lane(MTLTextureSwizzleAlpha)},
@@ -497,11 +488,11 @@ auto Surveys::finish(std::size_t index, const Window& over, const Window& need) 
     const auto worn = filled(requests.weathering ? heights : nil)
                           .transform(weathered)
                           .or_else([&] { return storm.transform([](const Exposure_maps& coarser) static { return coarser; }); })
-                          .value_or(Exposure_maps{.ground = requests.ground});
+                          .value_or(Exposure_maps{});
     const Exposure_maps found{
         .sky = sky,
         .ground = worn.ground,
-        .runoff = requests.runoff != nil ? requests.runoff : worn.runoff,
+        .runoff = environment.finishes(material_property_runoff) ? nil : worn.runoff,
         .regions = filled(made.divided).transform(grouped).value_or(nil),
         .heights = requests.finest > 0.0F || (worn.ground != nil && !storm) ? heights : nil,
         .washed = filled(heights != nil ? made.taken : nil).transform(carried).value_or(nil),
