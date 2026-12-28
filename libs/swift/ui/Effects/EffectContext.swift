@@ -118,16 +118,18 @@ public struct EffectContext: Equatable, Sendable {
 
     private var repeated: Double? { loop.flatMap { seconds in seconds > 0 ? seconds : nil } }
 
-    public func looped(_ time: Double) -> Double { repeated.map { seconds in time - seconds * (time / seconds).rounded(.down) } ?? time }
+    public func looped(_ time: Double) -> Double { repeated.map { seconds in max(0, time - seconds * (time / seconds + 1e-6).rounded(.down)) } ?? time }
+
+    public func paced(_ perSecond: Double) -> Double { repeated.map { seconds in (perSecond * seconds).rounded() / seconds } ?? perSecond }
 
     internal func cycle(_ perSecond: Double, offset: Double = 0) -> Double {
-        let turns = time * (repeated.map { seconds in (perSecond * seconds).rounded() / seconds } ?? perSecond) + offset
+        let turns = time * paced(perSecond) + offset
         return turns - turns.rounded(.down)
     }
 
     public func period(_ rate: Double) -> UInt32 {
         let whole = repeated.map { seconds in max(1, (seconds * max(0, rate)).rounded()) } ?? Double(UInt64(UInt32.max) + 1)
-        let count = (time * max(0, rate)).rounded(.down)
+        let count = (time * max(0, rate) + 1e-6).rounded(.down)
         return UInt32(exactly: count - whole * (count / whole).rounded(.down)) ?? 0
     }
 

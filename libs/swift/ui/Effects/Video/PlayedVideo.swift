@@ -42,7 +42,7 @@ internal import ShadingLayout
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let (light, encoding) = try textures.working(.linear, in: frame, into: &graph)
         let shown = try textures.streamed(Self.self, for: light.pixelFormat, like: light, by: frames, in: frame, into: &graph) { step, picture, stream throws(RenderingError) in
-            let time = step.time
+            let time = frame.context.looped(step.time)
             return try with { [changes] video in changes?(&video, time) }.plan(of: light, at: time, step, into: picture, on: stream)
         }
         try textures.present(shown, as: encoding, in: frame, into: &graph)
