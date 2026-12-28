@@ -143,6 +143,14 @@ describe('test', () => {
     test.for([
         { link: 'a linker argument a hostLinks pattern matches', options: { hostLinks: { host_marker: 'rhino' } }, linked: 'target_link_options(app PRIVATE "-L${CMAKE_CURRENT_SOURCE_DIR}/host_marker")\n', host: 'rhino', inferred: ['test-host'] },
         { link: 'an imported target of a hostPackages package', options: { hostPackages: { rhino_sdk: 'rhino' } }, linked: 'add_library(rhino_sdk::Core INTERFACE IMPORTED)\ntarget_link_libraries(app PRIVATE rhino_sdk::Core)\n', host: 'rhino', inferred: ['test-host'] },
+        {
+            link: 'a library passed to the function that adds the executable',
+            options: { hostPackages: { rhino_sdk: 'rhino' } },
+            linked: 'add_library(rhino_sdk::Core INTERFACE IMPORTED)\nfunction(add_case target)\n    add_executable(${target} main.cpp)\n    target_link_libraries(${target} PRIVATE ${ARGN})\nendfunction()\nadd_case(shown rhino_sdk::Core)\n',
+            host: 'rhino',
+            inferred: ['test-host'],
+        },
+        { link: 'the C++ a step writes from a shader', options: {}, linked: 'file(GLOB shaders "*.metal")\ntarget_sources(app PRIVATE sky.metal)\nset_source_files_properties(sky.metal PROPERTIES LANGUAGE CXX)\n', host: undefined, inferred: ['test'] },
         { link: 'nothing of a host', options: {}, linked: '', host: undefined, inferred: ['test'] },
         { link: 'a target whose package describes itself with the word a host pattern matches', options: { hostLinks: { shader: 'metal' } }, linked: 'add_subdirectory(lights)\ntarget_link_libraries(app PRIVATE lights)\n', host: undefined, inferred: ['test'] },
     ])('infers $inferred for an executable that links $link', async ({ options, linked, host, inferred }, { graphed }) => {
