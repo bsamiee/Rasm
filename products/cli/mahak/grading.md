@@ -399,7 +399,9 @@ Findings say who marked their place blind. A place nobody marked reads `first na
 |  [02]   | `gpt`    | `gpt-6.3-astra`   | `OPENAI_API_KEY`                              | `OPENAI_BASE_URL`        |
 |  [03]   | `gemini` | `gemini-4-carbon` | `GEMINI_API_KEY` or `GOOGLE_API_KEY`          | `GOOGLE_GEMINI_BASE_URL` |
 
-Without `--judge`, every model whose credentials the environment holds is asked. A judge asked with a model of your choice (`gemini:gemini-4-neon`) goes by the name of that model, so two models of one service can sit side by side. Set a base address to reach a service through another host.
+Nobody is asked without `--judge`. The run then assembles the study, says how many questions and pictures each available judge would get, and leaves a provisional grade out of the record. `mahak --study NAME --judge NAME` has it judged. `MAHAK_JUDGE` holds a default of your own, its names apart by spaces.
+
+A study keeps the judges it was opened with and says so before it asks them. Other names given later do not join it, so a new panel takes a new study. A judge asked with a model of your choice (`gemini:gemini-4-neon`) goes by the name of that model, so two models of one service can sit side by side. Set a base address to reach a service through another host.
 
 Any other name is a person or an outside agent, and answers in a folder:
 
@@ -507,7 +509,7 @@ A judge's 9.5 counts once the judge has shown what it gives real things and what
 }
 ```
 
-Both keys sit beside `name`, `medium`, `provenance` and `captures`. Run `mahak calibration/material/*.json --study calibration-material`. Mahak without words then lists the scale of each judge in each medium. A scale is settled when three counts over the originals each show a majority:
+Both keys sit beside `name`, `medium`, `provenance` and `captures`. Run `mahak calibration/material/*.json --study calibration-material --judge claude`. Mahak without words then lists the scale of each judge in each medium. A scale is settled when three counts over the originals each show a majority:
 
 | [INDEX] | [COUNT]                                                   | [FAILS_WHEN]                                         |
 | :-----: | :-------------------------------------------------------- | :--------------------------------------------------- |

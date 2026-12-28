@@ -4,9 +4,8 @@ from collections.abc import AsyncGenerator, Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, UTC
-from functools import partial, reduce
+from functools import partial
 from itertools import chain, starmap
-import operator
 from pathlib import Path
 import shlex
 import sys
@@ -16,7 +15,7 @@ from uuid import uuid4
 from anyio import CapacityLimiter, to_thread
 from cyclopts import Group, Parameter
 from cyclopts.types import NonNegativeInt, PositiveFloat, PositiveInt
-from expression import Error, Ok
+from expression import Error, Ok, Option, Some
 import msgspec
 
 from rasm.cli.folders import Folders
@@ -26,7 +25,8 @@ from rasm.mahak.comparisons.pictures import acquired
 from rasm.mahak.grades.calibration import Calibration
 from rasm.mahak.grades.decisions import Grade, grade, scales
 from rasm.mahak.grades.record import appended, recorded, standing
-from rasm.mahak.judging.panels import consulted, Panel
+from rasm.mahak.judging.judges import Client
+from rasm.mahak.judging.panels import consulted, Panel, workload
 from rasm.mahak.judging.responses import Judgment, Usage
 from rasm.mahak.rendering.drawings import Drawing, mapped
 from rasm.mahak.rendering.shaders import designed, Shaders, shaders
@@ -45,7 +45,6 @@ from rasm.mahak.views.shots import View
 from rasm.mahak.views.windows import planned, Window
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.files import RecordFile
-from rasm.records.mappings import grouped
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -71,7 +70,7 @@ class Settings:
         tuple[str, ...],
         Parameter(
             consume_multiple=True,
-            help="Judges to ask, each `NAME` or `NAME:MODEL`, else every model whose credentials stand in the environment. Any other name is a person, who gets the questions as folders.",
+            help="Judges to ask, each `NAME` or `NAME:MODEL`, and nobody when omitted. `claude`, `gpt` and `gemini` are paid models, and any other name is a person, who gets the questions as folders.",
         ),
     ] = ()
     seed: Annotated[NonNegativeInt, Parameter(help="Seed of the places crops and views are taken at, and of the order of trials.")] = 0
@@ -100,7 +99,10 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Plan(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
-    """One comparison before anything is drawn: what both words were read as, how many pictures each side brings, which attributes they settle and what keeps the grade from being complete."""
+    """One comparison before anything is drawn: what both words were read as, how many pictures each side brings, which attributes they settle and what keeps the grade from being complete.
+
+    `judges` are those asked, `available` the services that could be where nobody is, and `each` what every one of them gets.
+    """
 
     subject: str
     medium: Medium
@@ -108,7 +110,9 @@ class Plan(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     reference: str = ""
     captured: int = 0
     drawn: int = 0
-    judges: Mapping[str, Usage] = {}
+    judges: tuple[str, ...] = ()
+    available: tuple[str, ...] = ()
+    each: Usage = Usage()
     settles: tuple[str, ...] = ()
     lacking: tuple[str, ...] = ()
 
@@ -119,7 +123,7 @@ class Plan(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
             f"candidate: {self.candidate}",
             f"reference: {self.reference or 'none'}",
             f"pictures: {self.captured} to read, {self.drawn} to draw",
-            *(f"{judge}: {usage.questions} questions with {usage.pictures} pictures" for judge, usage in self.judges.items()),
+            *_asking(self.judges, self.available, self.each),
             f"settles: {', '.join(self.settles) or 'nothing'}",
             *(f"lacks: {item}" for item in self.lacking),
         ))
@@ -180,7 +184,9 @@ class Prepared(msgspec.Struct, frozen=True, kw_only=True):
                 reference="" if self.reference is None else self.reference.description,
                 captured=sum(len(evidence.frames) for evidence in self.captured.values()),
                 drawn=sum(len(evidence.frames) for evidence in drawn.values()),
-                judges=panel.planned(comparison),
+                judges=tuple(judge.name for judge in panel.seats),
+                available=() if panel.seats else tuple(client for client in Client if client.key is not None),
+                each=workload(comparison),
                 settles=tuple(attribute.label.casefold() for attribute in Attribute if attribute in coverage.settled),
                 lacking=(*unsaid, *coverage.lacking),
             )
@@ -280,7 +286,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
         return await comparison.abind(judged)
 
     def _settled(self, held: Prepared, comparison: Comparison, judgments: tuple[Judgment, ...], /) -> Outcome[Grade]:
-        """Measures only once every judge has answered, and records a grade unless the same study already gave it."""
+        """Measures only once every judge has answered, and records a grade unless the same study already gave it or nobody was asked for one."""
         subject, coverage = held.subject, held.coverage(comparison)
         families = subject.families if held.reference is None else subject.families | held.reference.families
 
@@ -289,12 +295,35 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
 
         def kept(own: Grade, /) -> Outcome[Grade]:
             prior = next((earlier for earlier in reversed(self.history) if earlier.study == own.study and earlier.digest == own.digest), None)
-            return Ok(prior) if prior is not None and prior == msgspec.structs.replace(own, at=prior.at) else appended(self.record, own)
+            match prior:
+                case Grade(at=at) if prior == msgspec.structs.replace(own, at=at):
+                    return Ok(prior)
+                case _:
+                    return appended(self.record, own) if self.panel.seats else Ok(own)
 
         return measured(comparison).bind(given).bind(kept)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _asking(judges: tuple[str, ...], available: tuple[str, ...], each: Usage, /) -> tuple[str, ...]:
+    share = f"{each.questions} questions with {each.pictures} pictures"
+    return tuple(f"{judge}: {share}" for judge in judges) or (f"nobody is asked without --judge: {' or '.join((*available, 'anyone you name'))} would get {share}",)
+
+
+def _announced(name: str, earlier: Outcome[Option[Study]], plans: tuple[Plan, ...], /) -> tuple[str, ...]:
+    """Says before anybody is asked who gets how much over every comparison, and which study chose them."""
+    total = sum((plan.each for plan in plans), Usage())
+    match plans, earlier:
+        case (), _:
+            return ()
+        case (Plan(judges=(), available=available), *_), _:
+            return (*_asking((), available, total), f"`mahak --study {name} --judge NAME` has it judged")
+        case (Plan(judges=judges), *_), Ok(Some(Study(settings=Settings(judge=(_, *_))))):
+            return (f"{name} keeps the judges it was opened with", *_asking(judges, (), total))
+        case (Plan(judges=judges), *_), _:
+            return _asking(judges, (), total)
 
 
 async def compare(
@@ -310,12 +339,12 @@ async def compare(
 ) -> AsyncGenerator[Outcome[Grade | Calibration | Plan]]:
     """Compare made things with real ones, have judges grade both without their names, and record each grade.
 
-    Without candidates it resumes `--study`, or lists the latest grade of each subject and what each judge's scale is worth.
+    Nobody is asked without `--judge`, and the grade stays provisional. Without candidates it resumes `--study`, or lists the latest grade of each subject and what each judge's scale is worth.
 
     Args:
         candidates: Pictures, clips, folders holding the pictures or maps of one thing, capture manifests, comparison lists, titles of the library, preset chains or design JSON. `list.json#name` is one row, `wall.jpg#0.8` a picture 0.8 m across.
         settings: What the study compares by.
-        study: Name of the study. A name already used resumes it, and answers already given are read.
+        study: Name of the study. A name already used resumes it with the judges it was opened with, and answers already given are read.
         plan: Say what each candidate is read as, what will be drawn and what a complete grade lacks, and stop there.
         record: File each grade is added to, `grades.jsonl` in the state folder when omitted.
         worker: Words put before `mahak draw` to draw on another machine.
@@ -327,8 +356,15 @@ async def compare(
         Each grade as it is reached, or the faults that kept a candidate from one while the others go on.
     """
     book, name = record or folders.state / "grades.jsonl", study or uuid4().hex
-    kept = Study.file(folders.state / "studies", name)
-    asked = kept.read() if study is not None and not candidates else Ok(Study(candidates=candidates, settings=settings))
+    kept, given = Study.file(folders.state / "studies", name), Study(candidates=candidates, settings=settings)
+    earlier = kept.found()
+
+    def resumed(own: Study, /) -> Study:
+        """Joins an earlier study with what is typed now, whose judges sit only where it has none."""
+        base = given if candidates else own
+        return msgspec.structs.replace(base, settings=replace(base.settings, judge=own.settings.judge or given.settings.judge))
+
+    asked = kept.read().map(resumed) if study is not None and not candidates else earlier.map(lambda own: own.map(resumed).default_value(given))
     begun = asked.bind(lambda held: (Panel.of(held.settings.judge) if held.candidates else Ok(None)).map(lambda panel: (held, panel)))
     match recorded(book), begun:
         case Ok(history), Ok((Study(candidates=words, settings=settings), Panel() as panel)):
@@ -360,9 +396,7 @@ async def compare(
             if isinstance(outcome, Ok):
                 yield outcome
         return
-    asks = grouped(usage for outcome in plans if isinstance(outcome, Ok) for usage in outcome.ok.judges.items())
-    totals = {judge: reduce(operator.add, usages) for judge, usages in asks.items()}
-    sys.stderr.writelines(f"{judge}: {usage.questions} questions with {usage.pictures} pictures\n" for judge, usage in totals.items())
+    sys.stderr.writelines(f"{line}\n" for line in _announced(name, earlier, tuple(outcome.ok for outcome in plans if isinstance(outcome, Ok))))
     drawing = any(comparison.drawings for comparison in prepared)
     opening = await Renderer.open(tuple(shlex.split(worker)), CapacityLimiter(workers), folders.cache, blender) if drawing else Ok(None)
     beside = next((comparison.reference.word for comparison in prepared if comparison.reference is not None and settings.reference is not None), None)

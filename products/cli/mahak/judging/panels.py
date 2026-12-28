@@ -35,16 +35,8 @@ class Panel(msgspec.Struct, frozen=True):
 
     @classmethod
     def of(cls, names: Iterable[str], /, *, at_once: int = 4) -> "Outcome[Panel]":
-        """Seats the judges named, or every model whose credentials the environment holds where none is."""
-        asked = tuple(names) or tuple(client for client in Client if client.key is not None)
-        return accumulated(map(Judge.of, asked)).map(lambda judges: cls({judge: anyio.CapacityLimiter(at_once) for judge in judges}))
-
-    def planned(self, comparison: Comparison, /) -> Mapping[str, Usage]:
-        """Counts the blind questions and pictures each judge gets, from the frames alone. A closer look and the diagnosis can add two more questions."""
-        rated = assessments(comparison)
-        blind = (*recognitions(comparison), *preferences(comparison).values(), *rated, *(repeated(comparison, rated) or ())[1:])
-        cost = sum((Usage(questions=1, pictures=len(session.pictures)) for session in blind), Usage())
-        return {judge.name: cost for judge in self.seats}
+        """Seats the judges named, and nobody where none is."""
+        return accumulated(map(Judge.of, names)).map(lambda judges: cls({judge: anyio.CapacityLimiter(at_once) for judge in judges}))
 
 
 class Answered(msgspec.Struct, frozen=True, kw_only=True):
@@ -58,6 +50,13 @@ class Answered(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [ASKING]
+
+
+def workload(comparison: Comparison, /) -> Usage:
+    """Counts the blind questions and pictures every judge gets, from the frames alone. A closer look and the diagnosis can add two more questions."""
+    rated = assessments(comparison)
+    blind = (*recognitions(comparison), *preferences(comparison).values(), *rated, *(repeated(comparison, rated) or ())[1:])
+    return sum((Usage(questions=1, pictures=len(session.pictures)) for session in blind), Usage())
 
 
 async def consulted(comparison: Comparison, panel: Panel, folder: Path, /) -> tuple[Judgment, ...]:
