@@ -33,7 +33,7 @@ public enum DrawablePresentation: Sendable {
 public struct GPUSubmission: Sendable {
     public let id: GPUCommitMetrics.ID
     public let retentions: SubmissionRetentions?
-    fileprivate let result: Deferred<GPUCommitMetrics, RenderingError>
+    private let result: Deferred<GPUCommitMetrics, RenderingError>
     private var earlier: [GPUCommitMetrics] = []
 
     fileprivate init(id: GPUCommitMetrics.ID, retentions: SubmissionRetentions?, result: Deferred<GPUCommitMetrics, RenderingError>) {
@@ -258,7 +258,7 @@ public final class FrameRing: Sendable {
             defer { commands.endCommandBuffer() }
             try encode(&graph)
             let retentions = try graph.finish()
-            turn = try clock.renew(turn)
+            turn = try clock.commit(turn)
             let resident = try residency.hold(retentions)
             commands.useResidencySet(resident)
             return (retentions: retentions, resident: resident)

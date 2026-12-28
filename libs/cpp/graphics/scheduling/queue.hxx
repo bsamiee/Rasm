@@ -416,6 +416,14 @@ private:
     std::shared_ptr<Cache> cache_;
 };
 
+}
+
+struct graphics_session {
+    std::shared_ptr<graphics::scheduling::Queue> queue;
+};
+
+namespace graphics::scheduling {
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Value>
@@ -429,9 +437,5 @@ auto library_of(id<MTLDevice> device, const scheduling_shaders& shaders) -> std:
 auto refused(const scheduling_refusal& refusal) -> std::unexpected<Failure>;
 
 }
-
-struct graphics_session {
-    std::shared_ptr<graphics::scheduling::Queue> queue;
-};
 
 #pragma clang assume_nonnull end

@@ -11,7 +11,9 @@ struct QueueClock: Sendable {
         fileprivate let committed: Int64
     }
 
-    let queue: any MTL4CommandQueue
+    private let queue: any MTL4CommandQueue
+
+    init(queue: any MTL4CommandQueue) { self.queue = queue }
 
     private var now: Int64 { Int64(clamping: clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) }
 
@@ -41,7 +43,7 @@ struct QueueClock: Sendable {
         throw .renderTimedOut(timeout)
     }
 
-    func renew(_ turn: Turn) throws(RenderingError) -> Turn {
+    func commit(_ turn: Turn) throws(RenderingError) -> Turn {
         var claim = turn.claim
         let instant = now
         return switch unsafe scheduling_clock_commit(scheduling_clock_of(queue), turn.pace, instant, &claim) {
