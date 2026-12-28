@@ -49,7 +49,7 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(color) material_heat_tint {
 
 inline auto material_heat::operator()(const Surface_location at) const -> float {
     const float beyond = metal::max(plane_axis(at, bearing(direction)).value - origin, 0.0F);
-    const float place = patch > 0.0F ? unit_fields(at, patch, growth_hurst, seed)[0].value : 0.0F;
+    const float place = patch > 0.0F ? self_affine_fields(at, patch, growth_hurst, 1.0F, seed)[0].value : 0.0F;
     return ambient + (temperature - ambient) * metal::exp(-safe_div(beyond, reach)) * metal::max(1.0F + unevenness * place, 0.0F);
 }
 

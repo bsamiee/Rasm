@@ -308,7 +308,7 @@
                     }
                 ]
             },
-            { "stage": "material_growth", "base": "moss", "fronts": { "sites": { "delay": 60.0 } } }
+            { "stage": "material_growth", "base": "moss", "cover": { "fronts": { "sites": { "delay": 600.0 } } } }
         ]
     }
 ]

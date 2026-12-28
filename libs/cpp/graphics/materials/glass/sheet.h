@@ -234,7 +234,7 @@ inline auto material_glass_lines::operator()(const Dual<2> across, const Dual<2>
 inline auto material_glass_forming::guide(const Surface_location at) const -> Strand_guide {
     const auto spun = [&] {
         const Strand_guide polar = round_guide(at, float2(center));
-        return wobble > 0.0F ? polar.steered(unit_fields(at, 0.5F * radius, 1.0F, branch(seed, 1U))[0] * wobble) : polar;
+        return wobble > 0.0F ? polar.steered(self_affine_fields(at, 0.5F * radius, 1.0F, 1.0F, branch(seed, 1U))[0] * wobble) : polar;
     };
     return radius > 0.0F ? spun() : straight_guide(at, direction);
 }
@@ -245,7 +245,7 @@ inline auto material_glass_forming::operator()(const Surface_location at, const 
         const auto torn = [&] {
             constexpr float2 lip(0.72F, 0.14F);
             constexpr float crispness = 4.5F;
-            const Dual<2> jag = unit_fields(at, 0.35F * scar_radius, 0.5F, branch(seed, 2U))[0];
+            const Dual<2> jag = self_affine_fields(at, 0.35F * scar_radius, 0.5F, 1.0F, branch(seed, 2U))[0];
             const Dual<2> away = path.across - (lip.x + jag * lip.y) * scar_radius;
             return max(1.0F - abs(away) * (crispness / scar_radius), 0.0F) * max(0.7F + jag * 0.4F, 0.0F) * scar;
         };

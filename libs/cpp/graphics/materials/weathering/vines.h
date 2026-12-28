@@ -30,12 +30,13 @@ typedef struct SUBJECT(pattern) material_vine_paths {
     float forking PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance a stem climbs before it forks, 0 for stems that never do") USUAL(0.2F, 1.5F);
     uint32_t forks PARAMETER(parameter_unit_one, 0U, material_vine_forks, "Times a stem forks on its way up, its branches standing half as far apart after each");
     float branching PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the forks where both branches live") USUAL(0.4F, 1.0F);
-    float speed PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance a tip climbs in a year") USUAL(0.1F, 2.0F);
+    float speed PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance a tip climbs in a good year") USUAL(0.1F, 2.0F);
     float speed_spread PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Octaves from the median speed to the fastest and slowest branch, which lets single shoots lead") USUAL(0.0F, 1.0F);
     float wander PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest a stem lies from the middle of its strip of wall, over the width of the strip") USUAL(0.2F, 0.9F);
     float pull PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance a stem turns aside toward a hollow whose sides fall at 45 degrees, as a raked joint") USUAL(0.0F, 0.05F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of the relief it feels") USUAL(0.005F, 0.1F);
-    float age PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time since it was planted, 0 for none");
+    material_growing_years years MEANING("Time since it was planted, and how good its years were");
+    material_needs needs MEANING("What makes a year good for it. What a wall keeps wet or dark changes nothing, as its roots drink from the ground");
     float cut PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time since they were cut back, new shoots having climbed from there, 0 where nobody did") USUAL(0.0F, 20.0F);
     float stump PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Height above the line they start from at which they were cut") USUAL(0.0F, 2.0F);
     float tip PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of a tip") USUAL(0.001F, 0.004F);
@@ -65,7 +66,7 @@ typedef struct ROLE(wear, 2.0F) SUBJECT(pattern) material_vines {
     STAGE
 } material_vines;
 
-static_assert(sizeof(material_vine_paths) == 72U && sizeof(material_vine_reading) == 72U);
+static_assert(sizeof(material_vine_paths) == 124U && sizeof(material_vine_reading) == 124U);
 
 #ifdef __METAL_VERSION__
 
@@ -98,7 +99,8 @@ struct Vine_stems {
     };
 
     const Dual<2> climbed = height_over(held, foot);
-    const float planted = metal::min(age, held.age);
+    const float planted = metal::min(years.age, held.age);
+    const float climbing = speed * years.vigor(needs).value;
     const auto grown = [&] {
         const Ground_frame frame = Ground_frame::of(held);
         const Repeating_lattice strips = repeating(metal::float2x2(float2(spacing, 0.0F), float2(0.0F)), held.period, metal::precise::atan2(-frame.gravity.x, frame.gravity.y));
@@ -125,13 +127,13 @@ struct Vine_stems {
                 const int after = int(step);
                 const int passed = strip >> (fork - after);
                 const float4 draws = unit_draws(words(passed, after));
-                const float slowness = metal::exp2(-speed_spread * (2.0F * draws.y - 1.0F)) / speed;
+                const float slowness = metal::exp2(-speed_spread * (2.0F * draws.y - 1.0F)) / climbing;
                 const float reached = after < fork ? float(step + 1U) * forking : climbed.value;
                 const float length = reached - float(step) * forking;
                 const float fresh = reached - stump;
-                const float years = before.years - length * slowness;
+                const float left = before.years - length * slowness;
                 const bool second = after > 0 && bool(passed & 1) != (unit_draws(words(passed >> 1, metal::max(after, 1) - 1)).z < 0.5F);
-                return Climb{cut > 0.0F && fresh > 0.0F && fresh <= length ? metal::min(years, cut - fresh * slowness) : years, slowness, before.alive && (!second || draws.w < branching)};
+                return Climb{cut > 0.0F && fresh > 0.0F && fresh <= length ? metal::min(left, cut - fresh * slowness) : left, slowness, before.alive && (!second || draws.w < branching)};
             });
             const float width = tip + thickening * climb.years;
             const Dual<2> across = (place - climbed.mapped(metal::mix(from, own, smootherstep(along)), lean)) * metal::rsqrt(1.0F + lean * lean);
@@ -143,7 +145,7 @@ struct Vine_stems {
             return climb.alive && climb.years > 0.0F && outside < best.second.outside ? ranked() : best;
         });
     };
-    return metal::min3(planted, speed, spacing) > 0.0F && climbed.value > 0.0F ? grown() : Vine_stems{};
+    return metal::min3(planted, climbing, spacing) > 0.0F && climbed.value > 0.0F ? grown() : Vine_stems{};
 }
 
 template <typename Read>
