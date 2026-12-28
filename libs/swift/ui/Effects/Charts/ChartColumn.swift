@@ -30,6 +30,7 @@ public struct ChartColumn: Sendable {
     private struct Memory: Sendable {
         let numbers: any MTLBuffer
         let offset: Int
+        let size: Int
         let present: (buffer: any MTLBuffer, offset: Int)?
         let read: @Sendable (any MTLBuffer, Int) -> Double
     }
@@ -54,11 +55,13 @@ public struct ChartColumn: Sendable {
         present: (buffer: any MTLBuffer, offset: Int)? = nil, firstRow: Int = 0
     ) throws(RenderingError) {
         let rows = max(count, capacity)
-        let isHeld = offset >= 0 && stride > 0 && rows <= Int(UInt32.max) && offset <= buffer.length && rows <= (buffer.length - offset) / stride
+        let size = MemoryLayout<Number>.size
+        let isPlaced: Bool = offset >= 0 && offset <= buffer.length && stride > 0 && rows <= Int(UInt32.max)
+        let isHeld: Bool = isPlaced && (rows <= 0 || size <= buffer.length - offset && rows - 1 <= (buffer.length - offset - size) / stride)
         let isMarked = present.map { bits in bits.offset >= 0 && rows <= (bits.buffer.length - bits.offset) * 8 } ?? true
         try RenderingError.require(count >= 0 && isHeld && isMarked && (capacity == 0 || (0..<capacity).contains(first) && count <= capacity), .parameters)
         (self.count, self.firstRow) = (count, firstRow)
-        memory = Memory(numbers: buffer, offset: offset, present: present) { numbers, place in unsafe numbers.contents().loadUnaligned(fromByteOffset: place, as: Number.self).number }
+        memory = Memory(numbers: buffer, offset: offset, size: size, present: present) { numbers, place in unsafe numbers.contents().loadUnaligned(fromByteOffset: place, as: Number.self).number }
         let bits: UInt64 = present.map { bits in bits.buffer.gpuAddress + UInt64(bits.offset) } ?? 0
         record = chart_column(
             values: buffer.gpuAddress + UInt64(offset), present: bits, origin: .init(), number: 0, stride: UInt32(stride),
@@ -104,7 +107,7 @@ extension ChartColumn: Equatable {
         let rows = Int(max(record.count, record.capacity))
         switch (memory, other.memory) {
         case (let own?, let given?) where identical(record, placed):
-            let isAlike = own.numbers.holds(given.numbers, at: own.offset, given.offset, bytes: rows * Int(record.stride))
+            let isAlike = own.numbers.holds(given.numbers, at: own.offset, given.offset, bytes: rows == 0 ? 0 : (rows - 1) * Int(record.stride) + own.size)
             return switch (own.present, given.present) {
             case (let marks?, let others?): isAlike && marks.buffer.holds(others.buffer, at: marks.offset, others.offset, bytes: (rows + 7) / 8)
             case (nil, nil): isAlike
