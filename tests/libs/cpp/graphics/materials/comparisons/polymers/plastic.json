@@ -4,9 +4,35 @@
         "reference": "Dimpled Plastic_8469_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "material_compound", "base": "polyethylene_black", "body": { "color": [0.016, 0.016, 0.016], "roughness": 0.5 } },
-            { "stage": "material_marks", "base": "vdi_18" },
-            { "stage": "material_stamping", "base": "dimples", "gauge": 0.00059, "shapes": { "rows": { "spacing": [0.0025, 0.0025] } } }
+            {
+                "stage": "material_compound",
+                "base": "polyethylene_black",
+                "body": {
+                    "color": [
+                        0.016,
+                        0.016,
+                        0.016
+                    ],
+                    "roughness": 0.5
+                }
+            },
+            {
+                "stage": "material_marks",
+                "base": "vdi_18"
+            },
+            {
+                "stage": "material_stamping",
+                "base": "dimples",
+                "gauge": 0.00048,
+                "shapes": {
+                    "rows": {
+                        "spacing": [
+                            0.0025,
+                            0.00242
+                        ]
+                    }
+                }
+            }
         ]
     },
     {
@@ -14,8 +40,23 @@
         "reference": "Dry Blast Mold Plastic, Black_7495_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "material_compound", "base": "abs_black", "body": { "color": [0.057, 0.057, 0.056], "roughness": 0.6 } },
-            { "stage": "material_marks", "base": "vdi_45" }
+            {
+                "stage": "material_compound",
+                "base": "abs_black",
+                "body": {
+                    "color": [
+                        0.054,
+                        0.054,
+                        0.054
+                    ],
+                    "roughness": 0.6
+                }
+            },
+            {
+                "stage": "material_marks",
+                "base": "vdi_45",
+                "size": 0.00049
+            }
         ]
     },
     {
@@ -23,11 +64,55 @@
         "reference": "Plastic 010_ambientCG#procedural",
         "width": 0.3,
         "formed": [
-            { "stage": "material_compound", "base": "abs_white", "body": { "color": [0.366, 0.385, 0.407], "roughness": 0.33 } },
-            { "stage": "material_marks", "base": "vdi_12" },
-            { "stage": "material_scratches", "strokes": { "length": 0.03, "length_spread": 1.5, "width": 0.000185, "density": 0.03, "density_spread": 4, "curvature_spread": 18, "orientation_spread": 0.9, "depth": -0.000035 } },
-            { "stage": "material_scratches", "lay": { "direction": 1.1 }, "strokes": { "length": 0.03, "density": 0.02, "density_spread": 5, "curvature_spread": 14, "orientation_spread": 0.5, "width": 0.000112, "depth": -0.000035 } },
-            { "stage": "material_bloom", "base": "rubbed", "name": "rubbed" }
+            {
+                "stage": "material_compound",
+                "base": "abs_white",
+                "body": {
+                    "color": [
+                        0.366,
+                        0.385,
+                        0.407
+                    ],
+                    "roughness": 0.33
+                }
+            },
+            {
+                "stage": "material_marks",
+                "base": "vdi_12"
+            },
+            {
+                "stage": "material_scratches",
+                "strokes": {
+                    "length": 0.03,
+                    "length_spread": 1.5,
+                    "width": 0.000185,
+                    "density": 0.013,
+                    "density_spread": 4,
+                    "curvature_spread": 18,
+                    "orientation_spread": 0.9,
+                    "depth": -0.000022
+                }
+            },
+            {
+                "stage": "material_scratches",
+                "lay": {
+                    "direction": 1.1
+                },
+                "strokes": {
+                    "length": 0.03,
+                    "density": 0.011,
+                    "density_spread": 5,
+                    "curvature_spread": 14,
+                    "orientation_spread": 0.5,
+                    "width": 0.000112,
+                    "depth": -0.000017
+                }
+            },
+            {
+                "stage": "material_bloom",
+                "base": "rubbed",
+                "name": "rubbed"
+            }
         ]
     },
     {
@@ -45,11 +130,47 @@
         "reference": "Worn ABS Plastic, Gray_7486_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "material_compound", "base": "abs_white", "body": { "color": [0.387, 0.387, 0.387], "roughness": 0.2 } },
-            { "stage": "material_marks", "base": "vdi_12" },
-            { "stage": "material_scratches", "base": "nicks", "name": "nicks", "strokes": { "width": 0.000185, "depth": -0.000035 } },
-            { "stage": "material_scratches", "base": "hairlines", "name": "hairlines", "strokes": { "width": 0.000112, "depth": -0.000035 } },
-            { "stage": "material_bloom", "base": "rubbed", "name": "rubbed" }
+            {
+                "stage": "material_compound",
+                "base": "abs_white",
+                "body": {
+                    "color": [
+                        0.387,
+                        0.387,
+                        0.387
+                    ],
+                    "roughness": 0.2
+                }
+            },
+            {
+                "stage": "material_marks",
+                "base": "vdi_12"
+            },
+            {
+                "stage": "material_scratches",
+                "base": "nicks",
+                "name": "nicks",
+                "strokes": {
+                    "width": 0.000185,
+                    "depth": -0.000035,
+                    "density": 0.009
+                }
+            },
+            {
+                "stage": "material_scratches",
+                "base": "hairlines",
+                "name": "hairlines",
+                "strokes": {
+                    "width": 0.000091,
+                    "depth": -0.000035,
+                    "density": 0.018
+                }
+            },
+            {
+                "stage": "material_bloom",
+                "base": "rubbed",
+                "name": "rubbed"
+            }
         ]
     },
     {
@@ -57,17 +178,73 @@
         "reference": "Padded Plastic Envelope Packaging_13201_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "material_compound", "base": "polyethylene", "body": { "color": [0.537, 0.513, 0.526] } },
-            { "stage": "material_tread_face", "base": "film_seals", "tread": { "depth": 0.00026, "spacing": 0.02757 } },
+            {
+                "stage": "material_compound",
+                "base": "polyethylene",
+                "body": {
+                    "color": [
+                        0.554,
+                        0.532,
+                        0.544
+                    ]
+                }
+            },
+            {
+                "stage": "material_tread_face",
+                "base": "film_seals",
+                "tread": {
+                    "depth": 0.00058,
+                    "spacing": 0.02757,
+                    "width": [
+                        0.00085,
+                        0.00085
+                    ]
+                }
+            },
             {
                 "stage": "material_stamping",
                 "base": "bubbles",
-                "section": { "corners": [{ "place": -4.4, "height": 0.48, "radius": 1.9 }, { "place": -2.85, "height": 1, "radius": 2 }, { "radius": 0.66 }] },
-                "gauge": 0.00104,
+                "section": {
+                    "corners": [
+                        {
+                            "place": -4.4,
+                            "height": 0.48,
+                            "radius": 1.9
+                        },
+                        {
+                            "place": -2.85,
+                            "height": 1,
+                            "radius": 2
+                        },
+                        {
+                            "radius": 0.66
+                        }
+                    ]
+                },
+                "gauge": 0.000925,
                 "facets": 0,
-                "failing": 0.6,
-                "slump": 0.46,
-                "shapes": { "rows": { "spacing": [0.0107, 0.00919], "stray": 0.00028 }, "extent": [0.0107, 0.0107], "corner": 0.00535, "raggedness": 0.000085 }
+                "failing": 0.74,
+                "slump": 0.6,
+                "shapes": {
+                    "rows": {
+                        "spacing": [
+                            0.0107,
+                            0.00919
+                        ],
+                        "stray": 0.00043
+                    },
+                    "extent": [
+                        0.0107,
+                        0.0102
+                    ],
+                    "corner": 0.00535,
+                    "raggedness": 0.00018
+                }
+            },
+            {
+                "stage": "material_marks",
+                "base": "vdi_45",
+                "size": 0.00094
             }
         ]
     },
