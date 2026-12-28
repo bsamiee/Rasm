@@ -1,16 +1,20 @@
 using System.Drawing;
+using System.Globalization;
 using System.Numerics;
 using Darkroom.Pictures;
 using Darkroom.Queue;
 using Rasm.Drafting.Sheets;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal;
 using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Viewport;
@@ -29,7 +33,6 @@ namespace Darkroom.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 [Collection<Studio>]
-[Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class PictureTests(Studio studio, Fixtures fixtures) {
     private static readonly PixelExtent s_extent = PixelExtent.Validated(96, 64).ThrowIfFail();
 
@@ -37,12 +40,41 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
         => new(default, s_extent, s_extent, FrameImaging.Light(Gamut.StandardRgb), PixelSamples.Fill(s_extent.Width, s_extent.Height, color));
 
     [Fact]
-    public void APaperFrameHasThePixelsItsSheetTakesAtTheStatedDensity() {
-        Assert.Equal(new Size(7016, 4961), new FrameRatio.Paper(SheetSize.A2, SheetOrientation.Landscape).Pixels);
-        Assert.Equal(new Size(3456, 5184), new FrameRatio.Paper(SheetSize.ArchD, SheetOrientation.Portrait, 144d).Pixels);
+    public void PaperFramesUseTheRegionsSheetsAndRoundOnlyAfterRotatingAtTheRequestedResolution() {
+        Seq<FrameRatio.Paper> metric = FrameRatio.Regional(CultureInfo.GetCultureInfo("de-DE"));
+        Seq<FrameRatio.Paper> imperial = FrameRatio.Regional(CultureInfo.GetCultureInfo("en-US"));
+        FrameRatio.Paper a2 = Assert.Single(metric, static paper => paper.Size == SheetSize.A2) with { Orientation = SheetOrientation.Landscape };
+        FrameRatio.Paper arch = Assert.Single(imperial, static paper => paper.Size == SheetSize.ArchD) with { Orientation = SheetOrientation.Portrait, Dpi = 144d };
+        QueuedRender view = Studio.Shot("Plan") with { Region = new RenderRegion.Share(Assert.Single(a2.Area(new Size(1024, 768)).ToSeq())) };
+
+        Assert.DoesNotContain(metric, static paper => paper.Size == SheetSize.ArchD);
+        Assert.DoesNotContain(imperial, static paper => paper.Size == SheetSize.A2);
+        Assert.Equal((new Size(7016, 4961), new Size(24 * 144, 36 * 144)), (a2.Pixels, arch.Pixels));
+        Assert.Equal(RegionOutput.Window, Assert.IsType<RenderStart.Region>(view.Job.Start).Output);
+        Assert.Equal(RegionOutput.Enlarged, Assert.IsType<RenderStart.Region>((view with { Size = a2.RenderSize }).Job.Start).Output);
     }
 
     [Fact]
+    public async Task IsolatingOneFilmUsesItsObjectMaskEvenWhenAnotherCopyIsOpenOnAMaterial() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        Seq<Guid> doors = [Guid.NewGuid(), Guid.NewGuid()];
+        Effect first = EffectSamples.Entry(SceneExposure.Default) with { Where = new CoverageSource.Objects(doors) };
+        Effect last = first with { Id = Guid.NewGuid(), Where = new CoverageSource.Materials([Guid.NewGuid()]) };
+        Workspace room = Studio.Room(doc) with {
+            Stack = EffectChain.Validated([first, last]).ThrowIfFail(),
+            View = new WorkspaceView { Open = [first.Id, last.Id], Tool = Some<PictureTool>(new PictureTool.Part(first.Id, PartBy.Object)) },
+        };
+
+        PictureKind.Isolated shown = Assert.IsType<PictureKind.Isolated>(room.Shown(
+            new SessionView(new Stage(SKRect.Create(1280, 800), 1f), PanelState.Docked, PanelInterface.Picture, Hidden: false)));
+
+        Assert.Equal(doors, Assert.IsType<CoverageSource.Objects>(Assert.Single(shown.Mask.Layers).Source).Ids);
+        Assert.True(shown.DimOutside);
+        Assert.True(shown.Hatch.IsNone);
+    }
+
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task MovingTheComparisonLineRevealsThePriorRenderOnlyOnItsSide() {
         const int Signal = 137;
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
@@ -73,11 +105,11 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task SimultaneousReadersShareOneRenderAndDroppingItsSourceKeepsOtherPicturesAndHeldTextures() {
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task SimultaneousReadersShareOneRenderAndAnotherSourceOrRevisionTakesItsOwn() {
         using PictureCache cache = new();
         using TextureLease texture = await RhinoHost.RunAsync(MetalRenderer.Default.Bind(static renderer => IO.lift(renderer.Textures.Leased(Painted(Vector4.One)))));
         PictureKey picture = new(Guid.NewGuid(), 1, new PictureKind.Graded(EffectChain.Empty), UnitRect.Unit, s_extent);
-        PictureKey other = picture with { SourceId = Guid.NewGuid() };
         Atom<int> renders = Atom(0);
         TaskCompletionSource<Unit> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -85,25 +117,22 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
         Task<int> second = ReadAsync(picture);
         ready.SetResult(unit);
         Assert.Equal([1, 1], await Task.WhenAll(first, second));
-        using TextureLease held = await RhinoHost.RunAsync(cache.GetOrRender(picture, Render));
-        Assert.Equal(2, await ReadAsync(other));
-        cache.InvalidateSource(picture.SourceId);
-        using TextureLease retained = Assert.Single(held.Retain().ToSeq());
-        Assert.Equal(2, await ReadAsync(other));
+        Assert.Equal(2, await ReadAsync(picture with { SourceId = Guid.NewGuid() }));
+        Assert.Equal(3, await ReadAsync(picture with { SourceRevision = 2 }));
         Assert.Equal(3, await ReadAsync(picture));
 
-        IO<TextureLease> Render()
-            => from count in renders.SwapIO(static prior => prior + 1)
-               from released in IO.liftAsync(env => ready.Task.WaitAsync(env.Token))
-               select Assert.Single(texture.Retain().ToSeq());
-
         async Task<int> ReadAsync(PictureKey key) {
-            using TextureLease lease = await RhinoHost.RunAsync(cache.GetOrRender(key, Render));
+            using TextureLease lease = await RhinoHost.RunAsync(cache.GetOrRender(key, () =>
+                from count in renders.SwapIO(static prior => prior + 1)
+                from released in IO.liftAsync(env => ready.Task.WaitAsync(env.Token))
+                select Assert.Single(texture.Retain().ToSeq())));
+            using TextureLease shared = Assert.Single(lease.Retain().ToSeq());
             return renders.Value;
         }
     }
 
     [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task ReturningFromAnOrbitRestoresTheOffCenterTargetAndCameraThatMadeTheKeptPrint() {
         (RhinoDoc doc, _, Seq<KeptGeneration> kept) = await studio.PhotographAsync(Studio.Shot("Bay"));
 
