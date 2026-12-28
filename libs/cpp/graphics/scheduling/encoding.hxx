@@ -15,6 +15,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -158,6 +159,12 @@ struct Work {
     std::vector<Access> touched{};
     std::shared_ptr<Timing> timing{};
     bool tried{};
+    std::string_view kernel{};
+    bool constrained{};
+
+    auto cost() const -> scheduling_cost;
+    auto needs_trial() const -> bool;
+    auto admitted(double limit, bool recording) const -> std::expected<void, Failure>;
 
     auto priced() const -> double;
     auto seconds(simd_ulong3 part) const -> double;
@@ -176,7 +183,7 @@ auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfer
 
 auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfers, const Step& step) -> std::expected<Work, Failure>;
 
-auto time_of(std::span<const Work> works) -> Demand;
+auto time_of(std::span<const Work> works, bool preparing = false) -> Demand;
 
 auto demand(std::span<const Work> works) -> Demand;
 

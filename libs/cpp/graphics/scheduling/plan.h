@@ -216,8 +216,8 @@ typedef struct scheduling_pass {
     scheduling_unit unit;
     uint32_t group MEANING("Threads of a group, 0 where the pipeline decides. Whole groups that leave it to the pipeline get one row of as many threads as it allows")[3];
     scheduling_axis_flags cut
-        MEANING("Axes along which a host may split the grid into commands. None runs all of it in one command, however long that takes, so every kernel that reads its grid origin names some");
-    uint32_t counted MEANING("Buffer the grid is read from as the arguments of an indirect dispatch or draw, counted from 1. 0 for the grid above");
+        MEANING("Axes along which the kernel can move its origin. A part that cannot split further is measured on smaller plans where possible and runs alone on first use otherwise");
+    uint32_t counted MEANING("Buffer of indirect dispatch or draw arguments, counted from 1. An indirect dispatch states its maximum grid above and runs whole. 0 uses the stated grid directly");
     uint64_t counted_offset;
     float weight MEANING("Work of one thread against the plainest use of the same function, by taps, sources or steps. 0 counts as 1");
     uint32_t block MEANING("Texels along a side that it decides together from a common corner. 0 counts as 1");

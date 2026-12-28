@@ -123,7 +123,9 @@ static inline auto sort_digit(const scheduling_sort_round round, const uint key)
     offsets[lane * blocks_of(count, scheduling_sort_block) + group] = metal::atomic_load_explicit(&counts[lane], metal::memory_order_relaxed);
 }
 
-[[kernel]] void scheduling_sort_offsets(device uint* const offsets [[buffer(0)]], constant uint& count [[buffer(1)]], const uint digit [[threadgroup_position_in_grid]]) {
+[[kernel]] void scheduling_sort_offsets(
+    device uint* const offsets [[buffer(0)]], constant uint& count [[buffer(1)]], const uint group [[threadgroup_position_in_grid]], const uint lanes [[threads_per_simdgroup]]) {
+    const uint digit = grid_group(uint2(group, 0U), uint2(lanes, 1U)).x;
     const uint blocks = blocks_of(count, scheduling_sort_block);
     device uint* const row = offsets + digit * blocks;
     const uint total =

@@ -775,9 +775,7 @@ auto timing_of(const Pipelines& pipelines, const Drawing& drawing) -> std::optio
     return std::ranges::all_of(found, [](const std::optional<const Pipeline&>& pipeline) static { return pipeline.has_value(); }) ? std::optional{together()} : std::nullopt;
 }
 
-auto cost_of(const Work& work) -> scheduling_cost { return work.timing != nullptr ? work.timing->read() : scheduling_cost{}; }
-
-auto awaited() -> Work { return {.timing = std::make_shared<Timing>(), .tried = true}; }
+auto awaited(std::string_view kernel = {}) -> Work { return {.timing = std::make_shared<Timing>(), .tried = true, .kernel = kernel}; }
 
 // --- [LENDING]
 
@@ -957,19 +955,38 @@ auto kernels_of(std::span<const Step> steps) -> std::vector<Kernel> {
     return kernels;
 }
 
+auto Work::cost() const -> scheduling_cost { return timing != nullptr ? timing->read(constrained) : scheduling_cost{}; }
+
+auto Work::needs_trial() const -> bool {
+    const auto price = cost();
+    return tried && (!known(price) || (!kernel.empty() && amount(simd_min(extent, least)) > price.proven));
+}
+
+auto Work::admitted(double limit, bool recording) const -> std::expected<void, Failure> {
+    const auto refused = [&](std::string_view reason) { return failure(Cause::unsupported, std::format("'{}' {}", kernel, reason)); };
+    const auto allowed = [&] {
+        const auto price = cost();
+        const auto work = amount(simd_min(extent, finest));
+        return recording && !known(price)                                                     ? refused("has no measurement on this device. Prepare or run the operation first")
+               : constrained && known(price) && scheduling_cost_estimate(price, work) > limit ? refused("cannot be divided to fit the command time")
+                                                                                              : std::expected<void, Failure>{};
+    };
+    return limit > 0.0 && !kernel.empty() && (recording || constrained) ? allowed() : std::expected<void, Failure>{};
+}
+
 auto Work::priced() const -> double {
-    const auto cost = cost_of(*this);
+    const auto cost = this->cost();
     const auto whole = amount(extent);
     return known(cost) ? scheduling_cost_estimate(cost, whole) : std::fmax(whole, 1.0) * unmeasured_seconds;
 }
 
 auto Work::seconds(simd_ulong3 part) const -> double {
-    const auto cost = cost_of(*this);
+    const auto cost = this->cost();
     return known(cost) ? scheduling_cost_estimate(cost, amount(part)) : 0.0;
 }
 
 auto Work::halves(simd_ulong3 part, double limit) const -> std::optional<Halves> {
-    const auto cost = cost_of(*this);
+    const auto cost = this->cost();
     const auto unit = simd_any(part > grain) || !known(cost) ? grain : finest;
     const simd_ulong3 cuts = (part - 1U) / unit;
     const auto axis = std::ranges::max(std::views::indices(3UZ), {}, [&](std::size_t side) { return cuts[side]; });
@@ -980,19 +997,21 @@ auto Work::halves(simd_ulong3 part, double limit) const -> std::optional<Halves>
     return cuts[axis] > 0U && scheduling_cost_permits(cost, amount(part), limit) == 0U ? std::optional{Halves{.near = near, .far = part - step, .step = step}} : std::nullopt;
 }
 
-auto time_of(std::span<const Work> works) -> Demand {
-    return std::ranges::fold_left(works, Demand{}, [](const Demand& held, const Work& work) static {
+auto time_of(std::span<const Work> works, bool preparing) -> Demand {
+    return std::ranges::fold_left(works, Demand{}, [preparing](const Demand& held, const Work& work) {
+        const bool missing = preparing ? work.needs_trial() : work.tried && !known(work.cost());
         return Demand{
             .seconds = held.seconds + work.seconds(work.extent),
-            .indivisible = std::fmax(held.indivisible, work.seconds(simd_min(work.extent, work.grain))),
-            .unmeasured = held.unmeasured + (work.tried && !known(cost_of(work)) ? 1U : 0U)
+            .indivisible = std::fmax(held.indivisible, work.seconds(simd_min(work.extent, work.finest))),
+            .unmeasured = held.unmeasured + (missing ? 1U : 0U),
+            .constrained = held.constrained || work.constrained
         };
     });
 }
 
 auto demand(std::span<const Work> works) -> Demand {
     Residents together{};
-    auto needed = time_of(works);
+    auto needed = time_of(works, true);
     std::ranges::for_each(works, [&](const Work& work) {
         const auto accesses = storages(work.touched);
         std::ranges::for_each(accesses, [&](const Storage& storage) { together.add(storage); });
@@ -1022,7 +1041,9 @@ auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>&, const P
                     },
                 .touched = accesses_of(pass, pipeline.slots(scheduling_stage_main)),
                 .timing = pipeline.timing(pass.workload),
-                .tried = true
+                .tried = true,
+                .kernel = pass.kernel.name,
+                .constrained = simd_any(along(group) > group)
             };
         });
     };
@@ -1031,7 +1052,7 @@ auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>&, const P
             return priced(pipeline, state);
         });
     };
-    return nonempty(pass) ? pipelines.known(pass.kernel).transform(compiled).value_or(std::expected<Work, Failure>{awaited()}) : std::expected<Work, Failure>{};
+    return nonempty(pass) ? pipelines.known(pass.kernel).transform(compiled).value_or(std::expected<Work, Failure>{awaited(pass.kernel.name)}) : std::expected<Work, Failure>{};
 }
 
 auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfers, const Step& step) -> std::expected<Work, Failure> {

@@ -99,8 +99,9 @@ inline auto sorted(Plan& plan, Resource unsorted, const scheduling_sort& sort, R
         const auto offsets = plan.run(groups.over({.function = "scheduling_sort_count", .cut = scheduling_axis_flags_x}),
             buffer(std::uint64_t{groups.most + 1U} * scheduling_sort_digits * sizeof(std::uint32_t)),
             reads({held}));
-        plan.update(
-            {.function = "scheduling_sort_offsets", .grid = {scheduling_sort_digits, 1U, 1U}, .unit = scheduling_unit_simdgroups}, offsets, counting({.reach = {Reach{}}}, sort.capacity, count));
+        plan.update({.function = "scheduling_sort_offsets", .grid = {scheduling_sort_digits, 1U, 1U}, .unit = scheduling_unit_simdgroups, .cut = scheduling_axis_flags_x},
+            offsets,
+            counting({.reach = {Reach{}}}, sort.capacity, count));
         const auto next = turn == last && into != Resource::none ? into : plan.scratch(pairs(sort.capacity));
         plan.update(groups.over({.function = "scheduling_sort_scatter", .cut = scheduling_axis_flags_x}), next, reads({held, offsets}), scheduling_access_written);
         return next;
