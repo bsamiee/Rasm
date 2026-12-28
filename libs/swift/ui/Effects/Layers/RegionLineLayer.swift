@@ -66,7 +66,7 @@ private struct RegionStrand: Equatable, Sendable {
     let gamut: Gamut
 
     init?(_ style: LayerStyle, _ row: effect_layer_style, of rows: StyleRows, along outline: some InsettableShape, over region: CGRect) {
-        let isPlain = row.side == effect_layer_style_side_over && row.offset == .zero && row.spread == 0 && style.curve.isEmpty && style.mode == .shading_blend_mode_normal
+        let isPlain = row.side == effect_layer_style_side_over && row.offset == .zero && row.spread == 0 && style.curve.isEmpty && style.mode == .normal
         let drawn = row.line > 0 ? rows.lines[Int(row.line) - 1] : nil
         switch (drawn, style.line, drawn?.course) {
         case (let line?, let stated?, let course?) where isPlain:

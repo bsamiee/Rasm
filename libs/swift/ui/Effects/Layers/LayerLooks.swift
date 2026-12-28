@@ -19,7 +19,7 @@ extension SurfaceEffect where Self == LayerBody {
         return .styles(rim, outline: .figures([.rounded(.even(.share(0.045)), inset: .share(0.15)), .drops(disc)], flow: .share(0.027)))
     }
 
-    public static var rimLight: Self { .styles(.rim(width: 4, facing: .degrees(-45), opacity: 0.85, mode: .shading_blend_mode_add)) }
+    public static var rimLight: Self { .styles(.rim(width: 4, facing: .degrees(-45), opacity: 0.85, mode: .add)) }
 
     public static var backlitIconTile: Self {
         Self(

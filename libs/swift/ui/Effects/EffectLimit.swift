@@ -10,7 +10,7 @@ public import ShadingLayout
 
 @DefaultedCodable @MemberwiseInit(.public) public struct EffectLimit: Equatable, Sendable {
     public var mix: Varying = 1
-    public var blend: shading_blend_mode = .shading_blend_mode_normal
+    public var blend: shading_blend_mode = .normal
     public var space: BlendingSpace = .display()
     public var keepsReach: Bool = false
 }
@@ -39,7 +39,7 @@ public struct Limited<Base: Effect>: EffectGroup {
 
 extension Effect {
     public func limited(
-        to mask: Following? = nil, least: Double = 0, mix: Double = 1, blend: shading_blend_mode = .shading_blend_mode_normal, space: BlendingSpace = .display(), keepsReach: Bool = false
+        to mask: Following? = nil, least: Double = 0, mix: Double = 1, blend: shading_blend_mode = .normal, space: BlendingSpace = .display(), keepsReach: Bool = false
     ) -> Limited<Self> { Limited(base: self, limit: EffectLimit(mix: Varying(mix, follows: mask, least: least), blend: blend, space: space, keepsReach: keepsReach)) }
 }
 
@@ -51,7 +51,7 @@ extension EffectLimit {
         case nil: self
         case let outer?:
             Self(
-                mix: mix.times(outer.mix), blend: blend == .shading_blend_mode_normal ? outer.blend : blend, space: blend == .shading_blend_mode_normal ? outer.space : space,
+                mix: mix.times(outer.mix), blend: blend == .normal ? outer.blend : blend, space: blend == .normal ? outer.space : space,
                 keepsReach: keepsReach || outer.keepsReach)
         }
     }

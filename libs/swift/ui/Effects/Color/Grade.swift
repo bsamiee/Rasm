@@ -36,7 +36,7 @@ public struct Grade: DrawnEffect {
     }
 
     private static func records(of steps: [ColorStep]) -> [AuthoredRecord] {
-        let limit = (steps: Int(imaging_color_program_limit.imaging_color_program_limit_steps.rawValue), answers: Int(effect_grade_most_answers))
+        let limit = (steps: Int(imaging_color_program_limit.steps.rawValue), answers: Int(effect_grade_most_answers))
         let draws = steps.map(\.authored).reduce(into: [(steps: [AuthoredRecord], answers: Int)]()) { draws, step in
             let answers = step.members.count { member in member.lanes != nil }
             switch draws.last {

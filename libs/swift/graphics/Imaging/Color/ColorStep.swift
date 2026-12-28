@@ -236,8 +236,8 @@ extension ColorStep {
     public static func whiteBalance(neutral: PerceptualColor) -> Self { Self(imaging_affine(Gamut.sRGB.fromXYZ * neutral.adaptation() * Gamut.sRGB.toXYZ)) }
 
     public static func selective(
-        turns: Float = 0, chroma: Float = 1, density: Float = 0, stops: Float = 0, tint: PerceptualColor = .clear, within field: Field? = nil, in hue: imaging_hue_space = .imaging_hue_space_perceived,
-        showing view: imaging_selective_view = .imaging_selective_view_graded, style: imaging_grading_settings = .linear, _ members: FieldMember<imaging_selective_grade>...
+        turns: Float = 0, chroma: Float = 1, density: Float = 0, stops: Float = 0, tint: PerceptualColor = .clear, within field: Field? = nil, in hue: imaging_hue_space = .perceived,
+        showing view: imaging_selective_view = .graded, style: imaging_grading_settings = .linear, _ members: FieldMember<imaging_selective_grade>...
     ) -> Self {
         let record = imaging_selective_grade(
             tint: tint.linearRGBA(.sRGB), turn: turns, chroma: chroma, density: density, stops: stops, space: hue, shown: view, fields: 0, canvas: .pixels, light: .init(rgb: .luminance), style: style,
@@ -260,7 +260,7 @@ extension ColorStep {
 
     public static func moves(_ moves: [imaging_color_move], share: Float = 1, _ members: FieldMember<imaging_color_moves>...) -> [Self] {
         let (moving, held) = moves.partitioned { move in identical(move.from, move.to) }
-        let room = max(Int(imaging_color_moves_limit.imaging_color_moves_limit_rows.rawValue) - held.count, 1)
+        let room = max(Int(imaging_color_moves_limit.rows.rawValue) - held.count, 1)
         return moving.chunks(ofCount: room).map { chunk in
             Self(.color_moves, AuthoredRecord(imaging_color_moves(count: UInt32(held.count + chunk.count), share: share), members).followed(by: RecordRows(held + chunk)))
         }
@@ -271,7 +271,7 @@ extension ColorStep {
     }
 
     public static func fill(
-        _ color: PerceptualColor, mode: shading_blend_mode = .shading_blend_mode_normal, in space: BlendingSpace = .display(), seed: UInt32 = 1, _ members: FieldMember<imaging_color_fill>...
+        _ color: PerceptualColor, mode: shading_blend_mode = .normal, in space: BlendingSpace = .display(), seed: UInt32 = 1, _ members: FieldMember<imaging_color_fill>...
     ) -> Self {
         let stated = color.linear(.sRGB)
         let light = SIMD3<Float>(space == .signal ? Gamut.sRGB.encode(stated, mirrored: false) : stated)
@@ -329,7 +329,7 @@ extension ColorStep {
     }
 
     public static func quantized(
-        levels: Float = 6, into colors: [PerceptualColor] = [], mixing mixture: UInt32 = 0, amount: Float = 0.85, by pattern: imaging_dither_thresholds = .init(.imaging_threshold_sequence, period: 1),
+        levels: Float = 6, into colors: [PerceptualColor] = [], mixing mixture: UInt32 = 0, amount: Float = 0.85, by pattern: imaging_dither_thresholds = .init(.sequence, period: 1),
         thresholds: ColorTable = .empty, evenness: Float = 0, keptHue: Float = 0, curve: shading_transfer = .sRGB, in space: imaging_working_space = .display, _ members: FieldMember<imaging_quantized>...
     ) -> Self {
         let record = imaging_quantized(max_code: levels - 1, amount: amount, evenness: evenness, kept_hue: keptHue, curve: curve, mixture: mixture, dither: pattern)

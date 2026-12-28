@@ -57,12 +57,12 @@ public import ShadingLayout
             func table(_ width: Int, _ height: Int, _ format: MTLPixelFormat = .rgba32Float) throws(RenderingError) -> any MTLTexture {
                 try ImageGPU.texture(on: device, width: width, height: height, format: format, storage: .private, usage: [.shaderRead, .shaderWrite])
             }
-            let (count, side) = (print.plates.count, Int(imaging_separation_table.imaging_separation_table_side.rawValue))
+            let (count, side) = (print.plates.count, Int(imaging_separation_table.side.rawValue))
             (process, plates) = (print.process, print.plates.map(\.record))
             process.count = UInt32(clamping: count)
             films = try table(side * side, side * ((count + 3) / 4))
-            inks = try table(Int(imaging_ink_table.imaging_ink_table_width.rawValue), count)
-            thresholds = try table(Int(imaging_screen_tile.imaging_screen_tile_width.rawValue), Int(imaging_screen_tile.imaging_screen_tile_side.rawValue) * count, .r32Float)
+            inks = try table(Int(imaging_ink_table.width.rawValue), count)
+            thresholds = try table(Int(imaging_screen_tile.width.rawValue), Int(imaging_screen_tile.side.rawValue) * count, .r32Float)
         }
 
         fileprivate var planes: [imaging_print_role: any MTLTexture] { [.films: films, .inks: inks, .thresholds: thresholds] }
@@ -123,7 +123,7 @@ public import ShadingLayout
 
     @concurrent public func screens(using renderer: Renderer, mark: (any MTLTexture)? = nil) async throws(RenderingError) -> Screens {
         try RenderingError.checkCancellation()
-        let limit = Int(imaging_plate_limit.imaging_plate_limit_count.rawValue)
+        let limit = Int(imaging_plate_limit.count.rawValue)
         try RenderingError.require((1...limit).contains(plates.count), .capacity(plates.count, limit: limit))
         let screens = try Screens(self, on: renderer.device)
         let marked: [imaging_print_role: any MTLTexture] = mark.map { mark in [.mark: mark] } ?? [:]
@@ -171,9 +171,9 @@ extension ImagePrint.Sheet {
 extension imaging_scan {
     public func plan(
         of sheet: any MTLTexture, relief: (any MTLTexture)? = nil, moved keys: [imaging_scan_key] = [], printing copier: imaging_photocopier? = nil, copies: Int = 1,
-        giving role: imaging_scan_role = .imaging_scan_role_picture, into picture: any MTLTexture
+        giving role: imaging_scan_role = .picture, into picture: any MTLTexture
     ) -> Pass.Plan {
-        let reading: [imaging_scan_role: Pass.Plan.Resource?] = [.imaging_scan_role_reflectance: .texture(sheet), .imaging_scan_role_relief: relief.map { .texture($0) }]
+        let reading: [imaging_scan_role: Pass.Plan.Resource?] = [.reflectance: .texture(sheet), .relief: relief.map { .texture($0) }]
         return Pass.Plan(reading: reading, writing: [role: .texture(picture)], library: .imaging) { request, storage, size, refusal in
             let arena = RecordArena()
             let scanned = unsafe imaging_scanned_picture(
@@ -188,7 +188,7 @@ extension imaging_page_photograph {
     public func plan(of page: any MTLTexture, planes: [imaging_scan_role: any MTLTexture] = [:], into picture: any MTLTexture) -> Pass.Plan {
         var photographed = self
         (photographed.columns, photographed.rows) = (UInt32(clamping: page.width), UInt32(clamping: page.height))
-        let reading = planes.merging([.imaging_scan_role_reflectance: page]) { _, page in page }
-        return Pass.Plan(unsafe imaging_page_photograph_plan, photographed, reading: reading.mapValues { .texture($0) }, writing: [.imaging_scan_role_picture: .texture(picture)], library: .imaging)
+        let reading = planes.merging([.reflectance: page]) { _, page in page }
+        return Pass.Plan(unsafe imaging_page_photograph_plan, photographed, reading: reading.mapValues { .texture($0) }, writing: [.picture: .texture(picture)], library: .imaging)
     }
 }

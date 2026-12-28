@@ -41,8 +41,8 @@ internal import ShadingLayout
         fileprivate var planes: [imaging_scan_role: imaging_print_role] {
             switch self {
             case .print: [:]
-            case .scan: [.imaging_scan_role_relief: .surface]
-            case .photograph: [.imaging_scan_role_relief: .surface, .imaging_scan_role_specular: .specular, .imaging_scan_role_transmission: .transmission]
+            case .scan: [.relief: .surface]
+            case .photograph: [.relief: .surface, .specular: .specular, .transmission: .transmission]
             }
         }
     }
@@ -130,7 +130,7 @@ internal import ShadingLayout
             (scan.texel_size, scan.size, scan.seed.draw) = (run.texel, run.size, scan.seed.draw &+ run.draw &* UInt32(clamping: times))
             let copy = try sheet.map { _ throws(RenderingError) in try graph.effectTexture(like: page.picture, format: .rgba16Float, label: "Effects.Copy") } ?? next.picture
             let printed = sheet.map { [Pass.plan(dealt($0, in: run).plan(reading: [.toner: copy], writing: planes))] } ?? []
-            return [.plan(scan.held.plan(of: page.picture, relief: page.planes[.imaging_scan_role_relief], moved: keys.map(\.held), printing: copier?.held, copies: times, into: copy))] + printed
+            return [.plan(scan.held.plan(of: page.picture, relief: page.planes[.relief], moved: keys.map(\.held), printing: copier?.held, copies: times, into: copy))] + printed
         case .photograph(var photograph):
             photograph.size = run.size
             return [.plan(photograph.held.plan(of: page.picture, planes: page.planes, into: next.picture))]

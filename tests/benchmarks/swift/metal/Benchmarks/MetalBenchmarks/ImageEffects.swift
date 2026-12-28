@@ -127,7 +127,7 @@ extension Workload {
         Self(Grade([.tone(.filmic())]), "filmic").shows(light: 0.3...0.7, detail: 0.3...0.6)
         Self(Grade([.display(peak: 203)]), "display").shows(light: 0.8...1.02, detail: 0.6...1.02, changed: 0.05...1)
         let patterns: KeyValuePairs<String, imaging_dither_thresholds> = [
-            "bayer": .init(.imaging_threshold_dispersed, period: 1, doublings: 2), "blue-noise": .init(.imaging_threshold_sequence, period: 1), "white-noise": .init(.imaging_threshold_white, period: 1)
+            "bayer": .init(.dispersed, period: 1, doublings: 2), "blue-noise": .init(.sequence, period: 1), "white-noise": .init(.white, period: 1)
         ]
         patterns.map { name, pattern in Self(Grade([.quantized(levels: 6, amount: 0.85, by: pattern, curve: .linear, in: .light)]), name).shows(light: 0.95...1.05, detail: 1.05...4, changed: 0.95...1)
         }

@@ -5,6 +5,7 @@ public import Foundation
 internal import Imaging
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import ShadingLayout
 internal import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

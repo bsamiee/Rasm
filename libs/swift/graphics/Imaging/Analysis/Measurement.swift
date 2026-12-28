@@ -42,10 +42,10 @@ internal import simd
 
         fileprivate init(_ columns: ArraySlice<SIMD4<Float>>) {
             func column(_ column: imaging_measured_column) -> SIMD4<Float> { columns[columns.startIndex + Int(column.rawValue)] }
-            (mean, deviation, least, greatest) = (column(.imaging_measured_column_mean), column(.imaging_measured_column_deviation), column(.imaging_measured_column_least), column(.imaging_measured_column_greatest))
-            let amount = column(.imaging_measured_column_amount)
+            (mean, deviation, least, greatest) = (column(.mean), column(.deviation), column(.least), column(.greatest))
+            let amount = column(.amount)
             (weight, count, share, coverage) = (amount.x, amount.y, amount.z, amount.w)
-            (place, spread, peak) = (column(.imaging_measured_column_place).lowHalf, column(.imaging_measured_column_place).highHalf, column(.imaging_measured_column_peak).lowHalf)
+            (place, spread, peak) = (column(.place).lowHalf, column(.place).highHalf, column(.peak).lowHalf)
         }
     }
 

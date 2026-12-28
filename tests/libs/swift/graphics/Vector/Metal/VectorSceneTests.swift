@@ -71,7 +71,7 @@ private func drawn(_ nodes: [VectorNode], width: Int, height: Int) async throws 
     @Test func nestedClipsAnEvenOddHoleAndABlendModeCompositeAlikeOnBothRoutes() async throws {
         func clipped(to outline: [VectorSegment], _ inside: VectorNode) -> VectorNode { VectorNode(.group(VectorGroup(clip: VectorPath(outline)), [inside]), opacity: 0.5) }
         let holed = VectorPath(rectangle(x: 4, y: 3, width: 29, height: 21) + rectangle(x: 12, y: 8, width: 9, height: 8))
-        let layer = VectorNode.fill(holed, with: VectorPaint(SIMD4(0.25, 0.8, 0.5, 1)), rule: .even_odd, blendMode: .shading_blend_mode_multiply)
+        let layer = VectorNode.fill(holed, with: VectorPaint(SIMD4(0.25, 0.8, 0.5, 1)), rule: .even_odd, blendMode: .multiply)
         let nodes: [VectorNode] = [
             .fill(VectorPath(rectangle(x: 2, y: 2, width: 33, height: 23)), with: VectorPaint(SIMD4(0.8, 0.5, 0.25, 1))),
             clipped(to: rectangle(x: 6, y: 4, width: 23, height: 18), clipped(to: rectangle(x: 9, y: 6, width: 18, height: 14), layer))

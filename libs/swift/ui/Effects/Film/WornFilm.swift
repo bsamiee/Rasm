@@ -147,8 +147,8 @@ extension WornFilm {
 extension WornFilm.Marks: ExpressibleByArrayLiteral {
     public init(arrayLiteral kinds: imaging_film_marks...) { self.init(kinds: kinds) }
 
-    private var held: ArraySlice<imaging_film_marks> { kinds.prefix(Int(imaging_film_damage_limit.imaging_film_damage_limit_populations.rawValue)) }
-    private var risen: ArraySlice<imaging_film_event> { events.prefix(Int(imaging_film_damage_limit.imaging_film_damage_limit_events.rawValue)) }
+    private var held: ArraySlice<imaging_film_marks> { kinds.prefix(Int(imaging_film_damage_limit.populations.rawValue)) }
+    private var risen: ArraySlice<imaging_film_event> { events.prefix(Int(imaging_film_damage_limit.events.rawValue)) }
 
     fileprivate func lying(_ marking: imaging_film_marking, on frame: imaging_film_frame) -> imaging_film_marking {
         var counted = marking

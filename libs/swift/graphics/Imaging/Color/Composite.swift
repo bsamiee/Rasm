@@ -20,10 +20,10 @@ public import ShadingLayout
     public func parameters(_ mode: shading_blend_mode, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights) throws(RenderingError) -> shading_blend_settings {
         let stated: (space: shading_blend_space, white: Float, grey: Float, latitude: Float) =
             switch self {
-            case .sceneLinear(let white, let grey): (.shading_blend_space_scene_linear, white, grey, 0)
-            case .logarithmic(let white, let grey, let latitude): (.shading_blend_space_logarithmic, white, grey, latitude)
-            case .display(let white): (.shading_blend_space_display, white, 0, 0)
-            case .signal: (.shading_blend_space_signal, 1, 0, 0)
+            case .sceneLinear(let white, let grey): (.scene_linear, white, grey, 0)
+            case .logarithmic(let white, let grey, let latitude): (.logarithmic, white, grey, latitude)
+            case .display(let white): (.display, white, 0, 0)
+            case .signal: (.signal, 1, 0, 0)
             }
         let isPivoted =
             switch self {
@@ -38,7 +38,7 @@ public import ShadingLayout
     package func blending(_ mode: shading_blend_mode) -> shading_blend_settings {
         switch Result(catching: { () throws(RenderingError) in try parameters(mode) }) {
         case .success(let stated): stated
-        case .failure: shading_blend_settings(mode: mode, space: .shading_blend_space_display, white: 1, grey: 0, latitude: 0, luminance: .luminance)
+        case .failure: shading_blend_settings(mode: mode, space: .display, white: 1, grey: 0, latitude: 0, luminance: .luminance)
         }
     }
 }
@@ -64,7 +64,7 @@ public import ShadingLayout
         }
     }
 
-    public var mode: shading_blend_mode = .shading_blend_mode_normal
+    public var mode: shading_blend_mode = .normal
     public var space: BlendingSpace = .sceneLinear()
     public var opacity: Float = 1
     public var alpha: shading_blend_operator = .source_over

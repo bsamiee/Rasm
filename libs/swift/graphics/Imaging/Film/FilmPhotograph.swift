@@ -160,7 +160,7 @@ extension imaging_picture_grain {
 
 extension imaging_film_marking {
     fileprivate mutating func carry(_ wear: FilmWear) throws(RenderingError) {
-        let (populations, bursts) = (Int(imaging_film_damage_limit.imaging_film_damage_limit_populations.rawValue), Int(imaging_film_damage_limit.imaging_film_damage_limit_events.rawValue))
+        let (populations, bursts) = (Int(imaging_film_damage_limit.populations.rawValue), Int(imaging_film_damage_limit.events.rawValue))
         try RenderingError.require(wear.marks.count <= populations, .capacity(wear.marks.count, limit: populations))
         try RenderingError.require(wear.events.count <= bursts, .capacity(wear.events.count, limit: bursts))
         let ends = wear.marks.map { mark in Int(mark.first_point) + Int(mark.points) }

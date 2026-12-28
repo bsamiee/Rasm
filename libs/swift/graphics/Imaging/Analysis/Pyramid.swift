@@ -13,10 +13,10 @@ public enum PyramidReduction: Sendable {
 
     fileprivate var code: imaging_pyramid_reduction {
         switch self {
-        case .average: .imaging_pyramid_reduction_mean
-        case .minimum: .imaging_pyramid_reduction_least
-        case .maximum: .imaging_pyramid_reduction_greatest
-        case .range: .imaging_pyramid_reduction_range
+        case .average: .mean
+        case .minimum: .least
+        case .maximum: .greatest
+        case .range: .range
         }
     }
 }
@@ -69,7 +69,7 @@ public enum ImagePyramid: Sendable {
     package static let slots = Int(imaging_pyramid_level_slots)
 
     public static func passes(
-        of source: any MTLTexture, region: shading_sample_region = .init(), into levels: [(any MTLTexture)?], reduction: PyramidReduction, reading: imaging_pyramid_reading = .imaging_pyramid_reading_picture,
+        of source: any MTLTexture, region: shading_sample_region = .init(), into levels: [(any MTLTexture)?], reduction: PyramidReduction, reading: imaging_pyramid_reading = .picture,
         restraint: Float = 0
     ) throws(RenderingError) -> [Pass] {
         try RenderingError.require(levels.count <= slots, .capacity(levels.count, limit: slots))

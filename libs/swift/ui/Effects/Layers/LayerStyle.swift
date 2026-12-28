@@ -65,7 +65,7 @@ public import SwiftUI
     public var opacity: Float = 1
     public var line: RegionLine? = nil
     public var curve: [SIMD2<Float>] = []
-    public var mode: shading_blend_mode = .shading_blend_mode_normal
+    public var mode: shading_blend_mode = .normal
     public var space: BlendingSpace = .sceneLinear()
 
     public static let fill = Self(style: .fill, ink: .even(.theme(\.surface)))
@@ -78,7 +78,7 @@ public import SwiftUI
     private init(_ look: effect_layer_style, _ color: EffectColor) { self.init(style: look, ink: .even(color), opacity: look.color.w) }
 
     public func callAsFunction(
-        _ color: EffectColor? = nil, radius: CGFloat? = nil, offset: CGSize? = nil, spread: CGFloat = 0, opacity: Float? = nil, mode: shading_blend_mode = .shading_blend_mode_normal
+        _ color: EffectColor? = nil, radius: CGFloat? = nil, offset: CGSize? = nil, spread: CGFloat = 0, opacity: Float? = nil, mode: shading_blend_mode = .normal
     ) -> Self {
         with { look in
             (look.ink, look.opacity, look.mode) = (color.map(Ink.even) ?? ink, opacity ?? self.opacity, mode)
@@ -96,7 +96,7 @@ public import SwiftUI
     }
 
     public static func rim(
-        _ color: EffectColor = .theme(\.primaryInk), width: CGFloat? = nil, facing angle: Angle = .degrees(-135), opacity: Float? = nil, mode: shading_blend_mode = .shading_blend_mode_normal
+        _ color: EffectColor = .theme(\.primaryInk), width: CGFloat? = nil, facing angle: Angle = .degrees(-135), opacity: Float? = nil, mode: shading_blend_mode = .normal
     ) -> Self { Self(.rim.with { style in style.facing = angle.direction }, color)(radius: width, opacity: opacity, mode: mode) }
 
     public static func wall(_ color: EffectColor = .theme(\.surface), by offset: CGSize, foot: Float = effect_layer_style.wall.foot, radius: CGFloat? = nil, opacity: Float? = nil) -> Self {

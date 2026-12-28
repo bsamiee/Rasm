@@ -1,6 +1,7 @@
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import ShadingLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

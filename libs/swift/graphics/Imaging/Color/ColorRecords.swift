@@ -63,7 +63,7 @@ extension imaging_gamut_compression {
     }
 }
 
-extension imaging_quantized { public static let standard = Self(max_code: 255, amount: 1, evenness: 1, kept_hue: 0, curve: .linear, mixture: 0, dither: .init(.imaging_threshold_sequence)) }
+extension imaging_quantized { public static let standard = Self(max_code: 255, amount: 1, evenness: 1, kept_hue: 0, curve: .linear, mixture: 0, dither: .init(.sequence)) }
 
 extension imaging_photoreceptor {
     public static let standard = Self(

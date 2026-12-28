@@ -21,7 +21,7 @@ public struct ColorCube: Equatable, Sendable {
     internal let table: ColorTable
 
     public init(
-        size: Int, samples: [SIMD3<Float>], minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: imaging_lut_interpolation = .imaging_lut_interpolation_tetrahedral
+        size: Int, samples: [SIMD3<Float>], minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: imaging_lut_interpolation = .tetrahedral
     ) throws(RenderingError) {
         let isCube = size > 0 && samples.count / size / size == size && samples.count.isMultiple(of: size * size)
         let colors: [SIMD3<Float>] = samples + [minimum, maximum]
@@ -32,7 +32,7 @@ public struct ColorCube: Equatable, Sendable {
 
     // --- [FILES]
 
-    public init(contentsOf url: URL, interpolation: imaging_lut_interpolation = .imaging_lut_interpolation_tetrahedral) throws(RenderingError) {
+    public init(contentsOf url: URL, interpolation: imaging_lut_interpolation = .tetrahedral) throws(RenderingError) {
         let contents = try RenderingError.bridging(as: { _ in .unreadable(url, as: "a color table") }, { try String(contentsOf: url, encoding: .utf8) })
         let rows = contents.split(whereSeparator: \.isNewline).map { line in line.prefix { letter in letter != "#" }.split(whereSeparator: \.isWhitespace) }.filter { row in !row.isEmpty }
         let (colors, stated) = rows.partitioned { row in row[0].first?.isLetter == true }

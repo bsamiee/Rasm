@@ -20,7 +20,7 @@ internal import ShadingLayout
     @TaggedCodable(tag: "kind") public enum Donor: Sendable {
         case frame(_ offset: Int)
         case place(_ offset: SIMD2<Float>)
-        case picture(_ picture: FieldPicture, as: imaging_repair_donor = .init(.imaging_repair_evidence_recorded), motion: FieldPicture? = nil)
+        case picture(_ picture: FieldPicture, as: imaging_repair_donor = .init(.recorded), motion: FieldPicture? = nil)
     }
 
     private struct Shot {
@@ -150,8 +150,8 @@ extension Retouch {
 
         let given = try donors.map { donor throws(RenderingError) -> (record: imaging_repair_donor, picture: any MTLTexture, motion: (any MTLTexture)?)? in
             switch donor {
-            case .frame(let offset): return frames[offset].map { frame in (imaging_repair_donor(.imaging_repair_evidence_recorded, motion: shading_motion_field_displacement(1)), frame.donor, frame.motion) }
-            case .place(let offset): return (imaging_repair_donor(.imaging_repair_evidence_copied, offset: (scale * offset).rounded(.toNearestOrAwayFromZero)), shown.picture, nil)
+            case .frame(let offset): return frames[offset].map { frame in (imaging_repair_donor(.recorded, motion: shading_motion_field_displacement(1)), frame.donor, frame.motion) }
+            case .place(let offset): return (imaging_repair_donor(.copied, offset: (scale * offset).rounded(.toNearestOrAwayFromZero)), shown.picture, nil)
             case .picture(let picture, let record, let motion):
                 let moved = try graph.texture(laying: motion?.holding(.data), over: textures, in: frame)
                 return try graph.texture(laying: picture, as: encoding, over: textures, in: frame).map { picture in (record, picture, moved) }

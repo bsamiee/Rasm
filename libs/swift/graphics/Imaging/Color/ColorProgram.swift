@@ -103,7 +103,7 @@ extension ImageColorStep {
     public static func depth(metersPerUnit scale: Float) throws(RenderingError) -> Self { try depth(shading_camera_depth(scale: scale, offset: 0, empty: .infinity, reciprocal: 0)) }
 
     public static func cube(
-        _ volume: any MTLTexture, minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: imaging_lut_interpolation = .imaging_lut_interpolation_tetrahedral, keepingTone tone: Float = 0,
+        _ volume: any MTLTexture, minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: imaging_lut_interpolation = .tetrahedral, keepingTone tone: Float = 0,
         color: Float = 0, extended: Bool = true, in space: imaging_working_space = .display
     ) throws(RenderingError) -> Self {
         try RenderingError.require(volume.textureType == .type3D && volume.height == volume.width && volume.depth == volume.width, .textureType(.type3D))

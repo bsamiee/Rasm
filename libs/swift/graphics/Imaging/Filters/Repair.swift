@@ -26,7 +26,7 @@ extension imaging_repair_grain {
 
 extension imaging_picture_repair {
     public init(
-        donors: [imaging_repair_donor], matching patches: imaging_patch_search? = nil, widest: Float? = nil, rounds: UInt32 = 3, stage: imaging_repair_stage = .imaging_repair_stage_density, black: Float = 0.002,
+        donors: [imaging_repair_donor], matching patches: imaging_patch_search? = nil, widest: Float? = nil, rounds: UInt32 = 3, stage: imaging_repair_stage = .density, black: Float = 0.002,
         sampling: shading_texture_filter = .nearest, grain: imaging_repair_grain = .init(amount: 0), origin: shading_kernel_origin = .init()
     ) {
         let repair = imaging_repair(
