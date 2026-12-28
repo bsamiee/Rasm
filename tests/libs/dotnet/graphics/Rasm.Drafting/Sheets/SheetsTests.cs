@@ -120,6 +120,6 @@ public sealed class SheetsTests {
     [Fact]
     public void ARepeatedRowLetterWouldNameTwoZones()
         => Assert.Equal(Some("A"), Expect.FailedReason(ZoneGrid.Validated(
-            ZoneDivision.Centered, UnitsNet.Length.FromMillimeters(50), "ABAC", ZoneGrid.Iso5457.Rows, ZoneGrid.Iso5457.Columns, UnitsNet.Length.FromMillimeters(3.5m), true),
+            ZoneDivision.Centered, UnitsNet.Length.FromMillimeters(50), "ABAC", ZoneGrid.Iso5457.Rows, ZoneGrid.Iso5457.Columns, UnitsNet.Length.FromMillimeters(3.5m), allEdges: true),
             DraftingReason.Repeated).SubjectAs<string>());
 }
