@@ -70,9 +70,9 @@ public static class Interlacing {
 
         Fin<ParametricCurve> Piece(double from, double to)
             => from < to
-                ? ParametricCurve.Portion.Validated(curve, ParameterSpan.Of(from, to)).Map<ParametricCurve>(static portion => portion)
-                : from before in ParametricCurve.Portion.Validated(curve, ParameterSpan.Of(from, end))
-                  from after in ParametricCurve.Portion.Validated(curve, ParameterSpan.Of(start, to))
+                ? ParametricCurve.Trimmed.Validated(curve, ParameterSpan.Of(from, to)).Map<ParametricCurve>(static piece => piece)
+                : from before in ParametricCurve.Trimmed.Validated(curve, ParameterSpan.Of(from, end))
+                  from after in ParametricCurve.Trimmed.Validated(curve, ParameterSpan.Of(start, to))
                   from joined in ParametricCurve.Joined.Validated([before, after], tolerance)
                   select (ParametricCurve)joined;
     }
