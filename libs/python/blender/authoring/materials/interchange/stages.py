@@ -8,7 +8,7 @@ from importlib import import_module
 from typing import Final, Literal, override, Protocol
 
 import bpy
-from expression import Error, Ok
+from expression import Error
 from expression.collections import seq
 from MaterialX.PyMaterialXCore import createDocument, Document, Input, Node, NodeDef, NodeGraph, PortElement, SURFACE_SHADER_TYPE_STRING
 import msgspec
@@ -100,12 +100,10 @@ def export_hook(scene: bpy.types.Scene, settings: Mapping[str, object], report: 
             pictures = dict.fromkeys(held.node.image for held in live.nodes.values() if isinstance(held.node, bpy.types.ShaderNodeTexImage) and held.node.image is not None)
             held[path] = live, {picture: context.export_texture(picture) for picture in pictures}, material.displacement_method
 
-        match tree_of(material).bind(partial(bpy_call, path, read)):
-            case Ok():
-                return True
-            case Error(faults):
-                report(str(path), Error(faults))
-                return False
+        outcome = tree_of(material).bind(partial(bpy_call, path, read)).map(lambda _: tuple[Fault, ...]())
+        if outcome.is_error():
+            report(str(path), outcome)
+        return outcome.is_ok()
 
     def on_export(context: HookContext, /) -> bool:
         stage = context.get_stage()
@@ -121,7 +119,7 @@ def export_hook(scene: bpy.types.Scene, settings: Mapping[str, object], report: 
             seq.iter(prim.RemoveProperty)([output.GetFullName() for output in shade.Material(prim).GetOutputs()])
             seq.iter(prim.GetStage().RemovePrim)([child.GetPath() for child in prim.GetAllChildren()])
             if settings["generate_preview_surface"]:
-                frame.losses.extend(author_preview(prim, document, worn))
+                author_preview(prim, document, worn, partial(frame.told, f"The Preview Surface of {prim.GetName()}"))
             if settings["generate_materialx_network"]:
                 author_document(prim, document)
             kept = tuple(dict.fromkeys(frame.losses))

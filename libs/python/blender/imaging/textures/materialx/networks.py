@@ -165,7 +165,7 @@ def selected_output(definition: InterfaceElement, name: str, /) -> Output:
 
 def graph_values[T](
     scope: Document | NodeGraph,
-    operation: Callable[[Node, NodeDef, Output, Callable[[Input], T]], T],
+    operation: Callable[[Node, NodeDef, Output, Callable[[str], T]], T],
     literal: Callable[[PortElement], T],
     /,
     *,
@@ -176,7 +176,7 @@ def graph_values[T](
 
     Args:
         scope: Document or implementation graph holding the nodes.
-        operation: Evaluates an output of a placed node from its definition and a reader of its inputs.
+        operation: Evaluates an output of a placed node from its definition and a reader of its inputs by name.
         literal: Reads a value authored on an unconnected port.
         interface: Reads an input of the placed node that `scope` implements.
         connection: Applies a receiving port's metadata to its value, leaving the shared upstream output unchanged.
@@ -191,7 +191,7 @@ def graph_values[T](
         selected = selected_output(definition, output)
         key = path, selected.getName()
         if key not in values:
-            values[key] = operation(node, definition, selected, lambda port: resolve(node.getActiveInput(port.getName()) or port, ancestors))
+            values[key] = operation(node, definition, selected, lambda name: resolve(Network.port(node, name), ancestors))
         return values[key]
 
     def source(port: PortElement, lineage: frozenset[str], /) -> T:

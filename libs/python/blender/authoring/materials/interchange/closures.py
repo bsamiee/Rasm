@@ -71,8 +71,8 @@ def shader_writer(document: Document, live: LiveTree, frame: Frame, value: Calla
     surface = network.definition(OPENPBR, SURFACE_SHADER_TYPE_STRING)
     reach = frame.meters_per_unit / (1.0 if frame.scene_meters is None else frame.scene_meters)
 
-    def told(expr: Expr, member: str, cause: str, /, *, reason: TextureReason = TextureReason.APPROXIMATED) -> None:
-        frame.told(live.place(expr), member, cause, reason=reason)
+    def told(expr: Expr, member: str, cause: str, reason: TextureReason = TextureReason.APPROXIMATED, /) -> None:
+        frame.told(live.place(expr), member, cause, reason)
 
     def optional(expr: Expr, term: Input, member: str, /) -> Operand | None:
         """Writes a direction the surface also stands without."""
@@ -161,14 +161,14 @@ def shader_writer(document: Document, live: LiveTree, frame: Frame, value: Calla
                 if (phase := str(expr.members.get("phase", "HENYEY_GREENSTEIN"))) != "HENYEY_GREENSTEIN":
                     told(expr, "how it sends light on", f"MaterialX scatters by Henyey and Greenstein, not {phase.replace('_', ' ').title()}")
                 if native.get("Blackbody Intensity", 0.0) != 0.0:
-                    told(expr, "the glow of its temperature", "MaterialX lights a volume by a color", reason=TextureReason.OMITTED)
+                    told(expr, "the glow of its temperature", "MaterialX lights a volume by a color", TextureReason.OMITTED)
                 rated = {"absorption": rate(absorption), "scattering": rate(scattering), "anisotropy": value(native.get("Anisotropy", 0.0), "float")}
                 medium = node("anisotropic_vdf", VDF_TYPE_STRING, live.label(expr), **rated) if absorption != scattering or absorption is not _NONE else None
                 given = None if light is _NONE else rate(light)
                 glow = None if given is None else converted(network, given, "color3")
                 return medium, None if glow is None else node("uniform_edf", EDF_TYPE_STRING, live.label(expr), color=glow)
             case _:
-                told(expr, "all it fills the volume with", f"MaterialX has no medium like {rna_definition(expr.kind).name}", reason=TextureReason.OMITTED)
+                told(expr, "all it fills the volume with", f"MaterialX has no medium like {rna_definition(expr.kind).name}", TextureReason.OMITTED)
                 return None, None
 
     def filled(term: Input, /) -> tuple[Node | None, Node | None]:
@@ -344,7 +344,7 @@ def read_closure(node: ReadNode, /) -> Input:
         case "layer":
             if node.kinds["base"] != VDF_TYPE_STRING:
                 return _layered(node, terms["top"], terms["base"])
-            node.told("the medium below its surface", "Blender fills a volume from its own output", reason=TextureReason.OMITTED)
+            node.told("the medium below its surface", "Blender fills a volume from its own output", TextureReason.OMITTED)
             return terms["top"]
         case "surface":
             return _shares(terms["opacity"], _CLEAR, _sum(terms["bsdf"], terms["edf"]))

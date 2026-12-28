@@ -131,7 +131,7 @@ class Exchange(Struct, frozen=True, kw_only=True):
         """What a record of a Blender node holds good for."""
         return self.meters_per_unit, self.white_luminance
 
-    def told(self, place: str, member: str, cause: str, /, *, reason: TextureReason = TextureReason.APPROXIMATED) -> None:
+    def told(self, place: str, member: str, cause: str | None, reason: TextureReason = TextureReason.APPROXIMATED, /) -> None:
         """Reports what the other side cannot hold of a node."""
         self.losses.extend(Fault.of(reason, place, cause, member=member))
 
@@ -216,12 +216,12 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, /) -> tuple[C
             if (file := frame.baked(tap.source, kind)) is None:
                 stand = None if tap.target.hide_value else typed_value(tap.target)
                 held = None if stand is None else constant_operand(stand, kind)
-                frame.told(place, f"its link to {tap.target.name}", cause, reason=TextureReason.OMITTED)
+                frame.told(place, f"its link to {tap.target.name}", cause, TextureReason.OMITTED)
             else:
                 source = Stated(file, space="lin_rec709" if kind == "color3" else "")
                 held = node("image", kind if kind in {"float", "color3"} else "vector3", place, file=source, texcoord=chart(""), uaddressmode="clamp", vaddressmode="clamp")
                 stand = Link(held.getName())
-                frame.told(place, tap.source.name, cause, reason=TextureReason.BAKED)
+                frame.told(place, tap.source.name, cause, TextureReason.BAKED)
             if term.kind in _HOLDING:
                 written[term.occurrence, str(term.socket)] = stand
             return held
@@ -572,9 +572,9 @@ class ReadNode(Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """Reads the terms a model states as they are, by the names it gives them."""
         return {term: self.terms[port] for term, port in ports.items()}
 
-    def told(self, member: str, cause: str, /, *, reason: TextureReason = TextureReason.APPROXIMATED) -> None:
+    def told(self, member: str, cause: str, reason: TextureReason = TextureReason.APPROXIMATED, /) -> None:
         """Reports what Blender cannot hold of it."""
-        self.scene.told(self.place, member, cause, reason=reason)
+        self.scene.told(self.place, member, cause, reason)
 
 
 def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode], Input], /) -> Callable[[PortElement], PortValue]:
@@ -602,16 +602,16 @@ def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode],
                     channels = (*unwrap(space, space_processor(config, space, working_space())).applyRGB(list(channels[:3])), *channels[3:])
                 return PortValue((*channels, 0.0) if len(channels) == 2 else (*channels, 1.0) if kind == "color3" else channels, unit=port.getUnit() or port.getActiveUnit())
 
-    def translated(node: Node, declaration: NodeDef, output: Output, operand: Callable[[PyMaterialXCore.Input], PortValue], /) -> PortValue:
+    def translated(node: Node, declaration: NodeDef, output: Output, operand: Callable[[str], PortValue], /) -> PortValue:
         ports, place = {port.getName(): port for port in declaration.getActiveInputs()}, node.getNamePath()
 
         @cache
         def read(name: str, /) -> PortValue:
             """Reads an input, or its default where Blender holds nothing like the value behind it."""
             try:
-                return operand(ports[name])
+                return operand(name)
             except MaterialXError as cause:
-                scene.told(place, f"what feeds {name}", str(cause), reason=TextureReason.OMITTED)
+                scene.told(place, f"what feeds {name}", str(cause), TextureReason.OMITTED)
                 return literal(ports[name])
 
         if isinstance(record := remembered(declaration), Record) and not changes(declaration, record):

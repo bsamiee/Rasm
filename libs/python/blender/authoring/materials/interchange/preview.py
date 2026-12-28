@@ -26,7 +26,6 @@ from rasm.rasters.color.processors import REC709_SCENE, space_processor
 from rasm.rasters.files.buffers import applied
 from rasm.rasters.files.formats import Deflate, Storage
 from rasm.rasters.files.images import ImageFile, opened, read_file
-from rasm.records.faults import Fault
 from rasm.records.iterables import grouped
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materialx.documents import data_library
@@ -351,8 +350,7 @@ class Reduction(Struct, eq=False):
         ((placement, modes),) = laid if len(laid) == 1 else ((None, ("clamp", "clamp")),)
         shared = placement is not None and abs(numpy.linalg.det(placement.linear)) > 1e-9
         frame, wrap = (placement, _wrapped(modes)) if shared else (self.meshes.unit_square(*charts), ("clamp", "clamp"))
-        files = {image: self.pictures.tiles(image.file) for image, _ in involved}
-        tiles = tuple(sorted({tile for held in files.values() for tile in held})) if shared else ("",)
+        tiles = tuple(sorted({tile for image, _ in involved for tile in self.pictures.tiles(image.file)})) if shared else ("",)
 
         def looked(image: SampledImage, uv: Samples, /) -> Samples:
             held = numpy.broadcast_to(numpy.array(image.border), (*uv.shape[:-1], 4)).copy()
@@ -364,7 +362,7 @@ class Reduction(Struct, eq=False):
 
         def extent(image: SampledImage, lying: Placement | None, /) -> NDArray[numpy.float64]:
             """Columns and rows that keep the texels of an image, two for one where another image lies differently."""
-            size = numpy.max([(spec.width, spec.height) for spec in map(self.pictures.header, files[image].values())], axis=0)
+            size = numpy.max([(spec.width, spec.height) for spec in map(self.pictures.header, self.pictures.tiles(image.file).values())], axis=0)
             return size if shared or lying is None else 2.0 * numpy.abs(lying.linear @ numpy.linalg.inv(frame.linear) * size[:, None]).sum(axis=0)
 
         columns, height = numpy.clip(numpy.ceil(numpy.max(list(starmap(extent, involved)) or [(1024, 1024)], axis=0)), 2, 8192).astype(int)
@@ -408,37 +406,33 @@ def _corner(tile: str, /) -> Samples:
 # --- [AUTHORING]
 
 
-def author_preview(prim: object, document: Document, meshes: BoundMeshes, /) -> tuple[Fault, ...]:
-    """Authors a Preview Surface under a material prim, images it needs beside the stage.
-
-    Returns:
-        What Preview Surface left out or shows only approximately.
-    """
-    name, plain, scale = f"The Preview Surface of {usd.Prim.GetName(prim)}", document.copy(), meshes.world_scale
+def author_preview(prim: object, document: Document, meshes: BoundMeshes, told: Callable[[str, str | None, TextureReason], None], /) -> None:
+    """Authors a Preview Surface under a material prim, images it needs beside the stage, `told` hearing what it leaves out or shows only nearly and why."""
+    plain, scale, values = document.copy(), meshes.world_scale, dict[str, tuple[float, ...] | Sample]()
     plain.setDataLibrary(data_library())
     plain.flattenSubgraphs("", lambda node: (held := node.getNodeDef()) is not None and held.hasAttribute("blender_node"))
-    worn, values, losses = plain.getMaterialNodes()[0], dict[str, tuple[float, ...] | Sample](), list[tuple[TextureReason, str, str | None]]()
-    pictures = pictures_of(usd.Prim.GetStage(prim).GetRootLayer(), PyOpenColorIO.GetCurrentConfig())
+    worn, pictures = plain.getMaterialNodes()[0], pictures_of(usd.Prim.GetStage(prim).GetRootLayer(), PyOpenColorIO.GetCurrentConfig())
 
     def added(appearance: Callable[[Read], dict[str, Samples]], unlike: Iterable[tuple[TextureReason, str]], /) -> None:
         held = Reduction(prim, plain, appearance, meshes, pictures, {})
         shown, rendered = held.inputs()
         values.update(shown)
-        losses.extend((reason, member, None) for reason, member in unlike)
-        losses.extend((TextureReason.BAKED, key, None) if key in shown else (TextureReason.OMITTED, key, "; ".join(held.causes)) for key in rendered)
+        for reason, member in unlike:
+            told(member, None, reason)
+        for name in rendered:
+            told(name, None if name in shown else "; ".join(held.causes), TextureReason.BAKED if name in shown else TextureReason.OMITTED)
 
     if (surface := worn.getConnectedNode("surfaceshader")) is not None:
         try:
             added(partial(_surface, surface), _losses(surface))
         except MaterialXError as cause:
-            losses.append((TextureReason.OMITTED, "its surface", str(cause)))
+            told("its surface", str(cause), TextureReason.OMITTED)
     if (moved := worn.getConnectedNode("displacementshader")) is not None and scale is None:
-        losses.append((TextureReason.OMITTED, "its displacement", "The objects that wear it differ in scale"))
+        told("its displacement", "The objects that wear it differ in scale", TextureReason.OMITTED)
     elif moved is not None:
         sideways = (port := moved.getInput("displacement")) is not None and port.getType() == "vector3"
         added(lambda read: {"displacement": read(moved, "displacement")[..., [-1]] * read(moved, "scale") * scale}, ((TextureReason.APPROXIMATED, "how it moves sideways"),) if sideways else ())
     _connected(prim, values, meshes)
-    return tuple(dict.fromkeys(fault for reason, member, cause in losses for fault in Fault.of(reason, name, cause, member=member)))
 
 
 def _connected(prim: object, values: Mapping[str, tuple[float, ...] | Sample], meshes: BoundMeshes, /) -> None:

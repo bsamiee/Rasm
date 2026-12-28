@@ -189,7 +189,7 @@ def material_document(name: str, live: LiveTree, frame: Frame, /, *, method: str
         try:
             made = shader(terminal, held)
         except InexpressibleError as cause:
-            frame.told(name, f"its {terminal.lower()}", str(cause), reason=TextureReason.OMITTED)
+            frame.told(name, f"its {terminal.lower()}", str(cause), TextureReason.OMITTED)
         else:
             owner = document.addNode("volumematerial", f"{worn.getName()}_volume", "material") if terminal == "Volume" else worn
             owner.setConnectedNode(f"{terminal.lower()}shader", made)
@@ -315,7 +315,7 @@ def material_plan(document: Document, material: Node, scene: Scene, /) -> Outcom
         try:
             return read(port).term
         except MaterialXError as cause:
-            scene.told(material.getNamePath(), f"its {name.removesuffix('shader')}", str(cause), reason=TextureReason.OMITTED)
+            scene.told(material.getNamePath(), f"its {name.removesuffix('shader')}", str(cause), TextureReason.OMITTED)
             return None
 
     front, back, height = (terminal(f"{name}shader", material) for name in ("surface", "backsurface", "displacement"))
