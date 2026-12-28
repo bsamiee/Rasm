@@ -155,7 +155,7 @@ public sealed class PageTests(Fixtures fixtures) {
             select (refused, row.State, row.Boundary.GetBoundingBox(accurate: true).Diagonal.X)).Bracket().OnMainThread);
 
         Assert.Same(refusal, outcome.RequireFailure());
-        Assert.Equal((Some(twentieth), Some(true)), (state.Scale, state.ProjectionLocked));
+        Assert.Equal((Some(twentieth), Some(value: true)), (state.Scale, state.ProjectionLocked));
         Assert.Equal(250d, width, RhinoMath.SqrtEpsilon);
         Assert.Equal(0, returned.Value);
     }

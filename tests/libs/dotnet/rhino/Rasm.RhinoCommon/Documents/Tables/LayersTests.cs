@@ -115,8 +115,8 @@ public sealed class LayersTests {
             from merged in Layers.Merge(doc, ["Original"], "Destination")
             from moved in IO.lift(() => {
                 Assert.Equal([("Destination", ObjectMode.Hidden), ("Destination", ObjectMode.Locked)], points.Map(id => Worn(doc, id)));
-                Assert.Contains("Destination::Nested", Placement(doc).Map(static row => row.Path));
-                Assert.DoesNotContain("Original", Placement(doc).Map(static row => row.Path));
+                Assert.Contains("Destination::Nested", Placement(doc).Map(static row => row.Path), StringComparer.Ordinal);
+                Assert.DoesNotContain("Original", Placement(doc).Map(static row => row.Path), StringComparer.Ordinal);
             })
             from undone in Calls.Accepted(doc.Undo)
             from restored in IO.lift(() => {

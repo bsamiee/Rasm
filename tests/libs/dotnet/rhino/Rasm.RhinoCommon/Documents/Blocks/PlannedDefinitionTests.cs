@@ -20,10 +20,10 @@ public sealed class PlannedDefinitionTests {
         from placement in ModelGrid.Rigid
         select (count, edges, order, basePoint, placement);
 
-    private static PlannedDefinition Block(string name, params Seq<PlannedMember> members)
+    private static PlannedDefinition.Embedded Block(string name, params Seq<PlannedMember> members)
         => new PlannedDefinition.Embedded(new DefinitionMetadata(name), Point3d.Origin, members);
 
-    private static PlannedMember Holding(string name) => new PlannedMember.Instance(name, Transform.Identity);
+    private static PlannedMember.Instance Holding(string name) => new PlannedMember.Instance(name, Transform.Identity);
 
     // --- [DEPENDENCIES]
 

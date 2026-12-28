@@ -94,7 +94,7 @@ public sealed class ObjectEditsTests(Fixtures fixtures) {
                            return point;
                        }), workers: Some(1))
                        let after = Locations(ids)
-                       let steps = doc.GetUndoRecords().Count(static record => record.Description == "Raise")
+                       let steps = doc.GetUndoRecords().Count(static record => record.Description is "Raise")
                        from reverted in UndoRecords.Move(doc, -1)
                        select (ids, outcomes, after, steps, Locations(ids));
             }));

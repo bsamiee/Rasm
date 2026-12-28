@@ -41,7 +41,7 @@ public sealed class DocumentEventsTests {
         uint open = await RhinoHost.RunAsync(RhinoHost.Headless(first =>
             (from subscribed in pairs.Subscribe(document => finished.Swap(held => held.Add(document)))
              let kept = first.RuntimeSerialNumber
-             from raised in IO.liftAsync(() => Task.Run(() => opened.Swap(_ => (1, kept))))
+             from raised in IO.liftAsync(() => Task.Run(() => opened.Swap(_ => (1, kept)), TestContext.Current.CancellationToken))
              from edited in Commits.Commit(first, "Point", IO.lift(() => first.Objects.AddPoint(Point3d.Origin)), new Redraw.Silent())
              from gone in RhinoHost.Headless(second => opened.SwapIO(_ => (2, second.RuntimeSerialNumber)))
              from settled in Seq(1, 2, 1).MapM(key => closed.SwapIO(_ => key))
@@ -87,7 +87,7 @@ public sealed class DocumentEventsTests {
         Fin<Unit> outcome = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from work in Scopes.Owned(unitIO)
             from cancelled in IO.lift(() => work.Scope.Source.Cancel())
-            from result in doc.WhileOpen(IO.liftAsync(static environment => Task.Delay(Timeout.InfiniteTimeSpan, environment.Token).ToUnit()))
+            from result in doc.WhileOpen(IO.liftAsync(static environment => Task.Delay(Timeout.InfiniteTimeSpan, TimeProvider.System, environment.Token).ToUnit()))
                 .Scoped(Some(work.Scope)).Try().Run().As()
             select result));
         Assert.True(outcome.RequireFailure().Is(Errors.Cancelled));

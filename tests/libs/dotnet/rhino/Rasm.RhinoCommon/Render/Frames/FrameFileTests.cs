@@ -26,8 +26,8 @@ public sealed class FrameFileTests(Fixtures fixtures) {
         using FrameFile file = await SavedAsync(await fixtures.PathAsync("colored.rimage"), window =>
             window.SetRGBAChannelColors(s_size, [.. colors.Select(static pixel => new Color4f(pixel.X, pixel.Y, pixel.Z, pixel.W))]));
 
-        Assert.Equal(Samples(colors, s_region), (await RhinoHost.RunAsync(file.Read(RenderWindow.StandardChannels.RGBA, s_region).OnMainThread)).ToArray());
-        Assert.Equal(Samples([.. colors.Select(static pixel => pixel with { W = 1f })], new Rectangle(default, s_size)),
+        Assert.Equal(Samples(colors, s_region).ToArray(), (await RhinoHost.RunAsync(file.Read(RenderWindow.StandardChannels.RGBA, s_region).OnMainThread)).ToArray());
+        Assert.Equal(Samples([.. colors.Select(static pixel => pixel with { W = 1f })], new Rectangle(default, s_size)).ToArray(),
             (await RhinoHost.RunAsync(file.Read(RenderWindow.StandardChannels.RGB).OnMainThread)).ToArray());
     }
 
@@ -45,9 +45,9 @@ public sealed class FrameFileTests(Fixtures fixtures) {
 
         Assert.Equal(s_size, file.Size);
         Assert.All(Seq(Depth, Lines), channel => Assert.Contains(channel, file.Available));
-        Assert.Equal(Samples([.. depth.Select(static value => new Vector4(value, value, value, 1f))], new Rectangle(default, s_size)),
+        Assert.Equal(Samples([.. depth.Select(static value => new Vector4(value, value, value, 1f))], new Rectangle(default, s_size)).ToArray(),
             (await RhinoHost.RunAsync(file.Read(Depth).OnMainThread)).ToArray());
-        Assert.Equal(Samples(lines, s_region), (await RhinoHost.RunAsync(file.Read(Lines, s_region).OnMainThread)).ToArray());
+        Assert.Equal(Samples(lines, s_region).ToArray(), (await RhinoHost.RunAsync(file.Read(Lines, s_region).OnMainThread)).ToArray());
     }
 
     [Fact]
@@ -67,6 +67,6 @@ public sealed class FrameFileTests(Fixtures fixtures) {
             window.SaveRenderImageAs(path, saveAlpha: true);
         }).OnMainThread >> IO.lift(FilePath.From(path)).Bind(FrameFile.Open));
 
-    private static float[,] Samples(Vector4[] pixels, Rectangle region)
-        => pixels.AsMemory().Cast<Vector4, float>().AsMemory2D(s_size.Height, 4 * s_size.Width).Slice(region.Y, 4 * region.X, region.Height, 4 * region.Width).ToArray();
+    private static Memory2D<float> Samples(Vector4[] pixels, Rectangle region)
+        => pixels.AsMemory().Cast<Vector4, float>().AsMemory2D(s_size.Height, 4 * s_size.Width).Slice(region.Y, 4 * region.X, region.Height, 4 * region.Width);
 }

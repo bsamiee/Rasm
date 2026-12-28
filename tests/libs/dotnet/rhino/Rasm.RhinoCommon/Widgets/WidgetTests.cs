@@ -80,7 +80,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
             Write = Some<Func<int, int, Fin<int>>>(static (_, next) => next),
         };
         Seq<bool> held = await RhinoHost.RunAsync(RhinoHost.Bound(
-            from states in States(Overlaid(doc, StateSource.Held(Seq(3, 3))))
+            from states in States(Overlaid(doc, StateSource.Held(Seq(3, 3))), TimeProvider.System)
             let items = states.Initial.Each(identity, static (_, values) => values)
             from editing in RhinoHost.Observed(states.Changed.Choose(static state => Conversions.Present(state.Held, state)),
                 items[1].Of(field).Write(EditPhase.Begin, 3))
@@ -94,7 +94,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
         StateSource<int> targets = StateSource.Merged(Seq(StateSource.Held(3), StateSource.Held(3)));
         Atom<int> next = Atom(3);
         (Fin<Unit> attempted, Seq<int> after) = await RhinoHost.RunAsync(RhinoHost.Bound(
-            from states in States(Overlaid(doc, targets))
+            from states in States(Overlaid(doc, targets), TimeProvider.System)
             let edit = states.Initial.Run(nameof(next), _ => next.SwapIO(static value => value + 1))
             from result in IO.liftVAsync(env => edit.Ran([], Point3d.Origin).RunSafeAsync(env))
             from values in targets.Read

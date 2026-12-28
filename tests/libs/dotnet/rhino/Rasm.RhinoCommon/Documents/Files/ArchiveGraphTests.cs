@@ -48,7 +48,7 @@ public sealed class ArchiveGraphTests {
         model.AllDimStyles.Add(notes);
         _ = model.AllInstanceDefinitions.Add("Arrow", "", Point3d.Origin, [tip]);
         Guid arrow = Assert.Single(model.AllInstanceDefinitions).Id;
-        using Leader leader = Leader.Create("Note", Plane.WorldXY, Assert.Single(model.AllDimStyles, style => style.Name == notes.Name),
+        using Leader leader = Leader.Create("Note", Plane.WorldXY, Assert.Single(model.AllDimStyles, style => string.Equals(style.Name, notes.Name, StringComparison.Ordinal)),
             [Point3d.Origin, new Point3d(5, 5, 0), new Point3d(9, 5, 0)]);
         (leader.LeaderArrowType, leader.LeaderArrowBlockId) = (DimensionStyle.ArrowType.UserBlock, arrow);
         Guid note = model.Objects.AddLeader(leader);

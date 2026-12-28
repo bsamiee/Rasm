@@ -26,7 +26,7 @@ file sealed record Wall(int Hatch, int Line, int Section, int Layer) {
             using InstanceReferenceGeometry? nested = at < width ? null : new(doc.InstanceDefinitions[made[at - width]].Id, Transform.Translation(1, 0, 0));
             using ObjectAttributes onLayer = new() { LayerIndex = Layer };
             GeometryBase[] parts = nested is null ? [point] : [point, nested];
-            return made.Add(doc.InstanceDefinitions.Add($"Block {at}", "", Point3d.Origin, parts, parts.Select(_ => onLayer)));
+            return made.Add(doc.InstanceDefinitions.Add(FormattableString.Invariant($"Block {at}"), "", Point3d.Origin, parts, parts.Select(_ => onLayer)));
         });
 
     public static HashSet<Guid> Alive(RhinoDoc doc)

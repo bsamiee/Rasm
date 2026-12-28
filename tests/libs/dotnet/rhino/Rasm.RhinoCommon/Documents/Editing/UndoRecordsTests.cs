@@ -89,7 +89,7 @@ public sealed class UndoRecordsTests {
         IO<Unit> Replay()
             => IO.liftAsync(async environment => {
                 entered.SetResult();
-                await Task.Delay(Timeout.InfiniteTimeSpan, environment.Token);
+                await Task.Delay(Timeout.InfiniteTimeSpan, TimeProvider.System, environment.Token);
                 return unit;
             }).Ensuring(ended.SwapIO(static rows => rows.Add(nameof(Replay))));
     }
