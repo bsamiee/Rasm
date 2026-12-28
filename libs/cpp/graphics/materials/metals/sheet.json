@@ -400,9 +400,9 @@
     },
     "material_heat_tint": {
         "steel_weld": {
-            "source": "Fit: the law of stainless_weld held for the seconds an arc takes to pass, 1700 K at the toe. Reach is an estimate",
-            "base": "stainless_weld",
-            "heat": { "temperature": 1700.0, "ambient": 400.0, "origin": 0.0, "reach": 0.009, "unevenness": 0.04, "patch": 0.012, "seed": 11 },
+            "source": "The law of stainless held for the seconds an arc takes to pass, 1700 K at the toe. The excess falls by 2.72 over 6.4 mm on 9.5 mm plate of 304L, read on its back (Metals 2025, 15:1371, table 8). Thin sheet carries it further",
+            "base": "stainless",
+            "heat": { "temperature": 1700.0, "ambient": 298.0, "reach": 0.0064 },
             "hold": 8.0
         }
     },
@@ -422,11 +422,21 @@
             "swelling": 0.035,
             "reach": 0.06
         },
-        "gas_tungsten_arc": { "crown": "flat_crown", "ripple": "low_scallop", "tint": { "base": "steel_weld", "heat": { "reach": 0.006 }, "hold": 3.0 }, "width": 0.005, "shield": 0.0022, "origin": 0.05, "pitch": 0.001, "hand": 0.15, "bow": 0.55, "wander": 6e-5, "swelling": 0.015, "reach": 0.05 },
+        "gas_tungsten_arc": { "crown": "flat_crown", "ripple": "low_scallop", "tint": { "base": "steel_weld", "heat": { "reach": 0.0045 }, "hold": 3.0 }, "width": 0.005, "shield": 0.0022, "origin": 0.05, "pitch": 0.001, "hand": 0.15, "bow": 0.55, "wander": 6e-5, "swelling": 0.015, "reach": 0.05 },
+        "titanium_tube": {
+            "source": "A closed run round a thin tube, the gas gone while the metal was still hot. The toe stood at the melting point. Sizes and reach are estimates",
+            "synonyms": ["orbital weld", "TIG titanium exhaust weld"],
+            "base": "gas_tungsten_arc",
+            "tint": { "base": "titanium", "heat": { "temperature": 1941.0, "reach": 0.005 } },
+            "width": 0.004,
+            "shield": 0.003,
+            "hand": 0.08,
+            "seed": 8
+        },
         "stick": {
             "crown": "crown",
             "ripple": "scallop",
-            "tint": { "base": "steel_weld", "heat": { "reach": 0.011 }, "hold": 14.0 },
+            "tint": { "base": "steel_weld", "heat": { "reach": 0.008 }, "hold": 14.0 },
             "spatter": { "share": 0.02, "size": 0.0026, "least": 0.15, "depth": -0.325, "spread": 0.4, "easing": 0.6, "seed": 7 },
             "thrown": 0.03,
             "width": 0.011,

@@ -306,7 +306,13 @@
                 { "stage": "material_heat_tint", "base": "blued" }
             ]
         },
-        "weld_tinted_stainless": { "synonyms": ["heat-affected stainless"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "stainless_steel" }, { "chain": "satin_finish" }, { "stage": "material_heat_tint", "base": "stainless_weld" }] },
+        "weld_tinted_stainless": { "synonyms": ["heat-affected stainless", "TIG welded stainless"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "stainless_steel" }, { "chain": "satin_finish" }, { "stage": "material_weld", "base": "gas_tungsten_arc" }] },
+        "weld_tinted_titanium": {
+            "synonyms": ["titanium exhaust weld", "rainbow titanium pipe", "blued titanium weld"],
+            "source": "The colors follow the measured law of material_heat_tint/titanium. The run lies across a tube of 50 mm unrolled, with a finish of 180 grit",
+            "width": 0.16,
+            "stages": [{ "stage": "material_alloy", "base": "titanium" }, { "chain": "satin_finish" }, { "stage": "material_weld", "base": "titanium_tube" }, { "stage": "material_fingerprints", "base": "carried" }]
+        },
         "ground_hot_rolled_steel": { "synonyms": ["ground mill scale"], "width": 0.2, "stages": [{ "chain": "hot_rolled_steel" }, { "stage": "material_metal_finish", "base": "belt_80", "tool": { "removal": 1.4e-5, "bridging": 0.02 }, "seed": 1071 }] },
         "engraved_black_aluminum": { "synonyms": ["engraved anodized aluminum"], "width": 0.2, "stages": [{ "chain": "black_anodized_aluminum" }, { "stage": "material_metal_finish", "base": "engraving" }] },
         "dipped_zinc": {
