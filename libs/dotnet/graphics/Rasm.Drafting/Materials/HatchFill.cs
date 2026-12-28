@@ -128,7 +128,7 @@ public closed record HatchFill {
             (UnitsNet.Length Width, UnitsNet.Length Height) tile, UnitsNet.Length pitch,
             Seq<((UnitsNet.Length X, UnitsNet.Length Y) From, (UnitsNet.Length X, UnitsNet.Length Y) To)> lines, bool trueSize = false, Option<LineWidth> pen = default, Option<UnitsNet.Length> tolerance = default)
             => from tiled in Fault.Unless(SheetBounds.Positive(tile.Width) && SheetBounds.Positive(tile.Height) && tolerance.ForAll(SheetBounds.Positive), DraftingReason.Range, (tile, tolerance))
-               from families in tolerance.Match(Some: slack => LineFamily.Measured(tile, lines, slack), None: () => Fin.Succ(lines.Map(line => LineFamily.Repeated(tile, line)).Strict()))
+               from families in tolerance.Match(Some: slack => LineFamily.Measured(tile, lines, slack), None: () => lines.Map(line => LineFamily.Repeated(tile, line)).Strict())
                from lined in Validated(families, pitch, trueSize, pen)
                select lined;
 
