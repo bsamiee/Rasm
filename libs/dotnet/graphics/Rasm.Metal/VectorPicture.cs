@@ -204,7 +204,7 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
             : (from held in IO.lift(Held)
                let rows = most * held.Shapes.Aggregate(1, static (inks, shape) => int.Max(inks, shape.Inks.Count))
                from points in use(IO.lift(() => renderer.Textures.Leased(places.ToArray())))
-               from found in use(IO.lift(() => renderer.Textures.Leased((nuint)(places.Count * rows) * (nuint)sizeof(vector_hit), MTLResourceOptions.HazardTrackingModeTracked)))
+               from found in use(IO.lift(() => renderer.Textures.Leased((nuint)places.Count * (nuint)rows * (nuint)sizeof(vector_hit), MTLResourceOptions.HazardTrackingModeTracked)))
                from asked in IO.lift(() => {
                    lock (_using)
                        return from now in Held()
