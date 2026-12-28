@@ -427,7 +427,7 @@ inline auto material_tool_marks::steps() const -> Pattern_steps {
     const bool enclosed = lay.enclosed != 0U;
     const float reach = enclosed ? INFINITY : within + cut.opened(Dual<2>(deepest)).value;
     const Path_tree tree = lay.path.tree();
-    const Stroke_place seen = lay.path.nearest(tree, at.point, float3(0.0F), reach);
+    const Stroke_place seen = lay.path.nearest(tree, at.point, at.normal(), reach);
     const auto found = [&]() -> Drawn_way {
         const field_nearest line = tree.answer(seen.point, seen.place);
         const float2 change = tree.swelling(seen.place);
