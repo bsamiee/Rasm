@@ -1,50 +1,89 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/motion.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
+#include "maps.h"
 #include "resampling.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constant uint warp_content [[function_constant(warp_constant_content)]];
-constant uint warp_placed [[function_constant(warp_constant_placed)]];
-constant uint warp_delayed [[function_constant(warp_constant_delayed)]];
+constant uint warp_contents [[function_constant(warp_constant_contents)]];
+constant uint warp_stated_kinds [[function_constant(warp_constant_kinds)]];
+constant uint warp_kinds = is_function_constant_defined(warp_stated_kinds) ? warp_stated_kinds : ~0U;
+constant bool warp_followed [[function_constant(warp_constant_followed)]];
 
 namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Source_picture {
-    metal::texture2d<float> texture;
+struct Source {
     const device Warp_frame* frames;
     Warp_sampling sampling;
     float2 extent;
+    float2 size;
 
     auto recalled(const float2 at, const float delay) const -> float4 {
         const float back = metal::clamp(delay, 0.0F, float(sampling.frames - 1U));
         const uint first = uint(back);
         const float share = back - float(first);
         const Warp_frame later = frames[first];
-        const Warp_frame earlier = frames[metal::min(first + 1U, sampling.frames - 1U)];
-        const shading::Motion moved = shading::Motion_reader::over(later.motion, later.field, extent)(at, sampling.interval);
-        const float2 way = moved.confidence * moved.offset;
-        const auto read = [&](const metal_table_texture picture, const float2 place) { return sampled(picture, place, sampling.filter()); };
-        const auto between = [&] { return metal::mix(read(later.picture, at + share * way), read(earlier.picture, at - (1.0F - share) * way), share); };
-        return share > 0.0F ? between() : read(later.picture, at);
+        const auto between = [&] {
+            const Warp_frame earlier = frames[metal::min(first + 1U, sampling.frames - 1U)];
+            const shading::Motion moved = shading::Motion_reader::over(later.motion, later.field, size)(at, sampling.interval);
+            const float2 way = moved.confidence * moved.offset;
+            return metal::mix(sampled(later.picture, at + share * way, sampling.filter()), sampled(earlier.picture, at - (1.0F - share) * way, sampling.filter()), share);
+        };
+        return share > 0.0F ? between() : sampled(later.picture, at, sampling.filter());
     }
 
     auto operator()(const float2 at, const float delay) const -> float4 {
-        const auto read = [&](const float2 place) { return warp_delayed != 0U ? recalled(place, delay) : sampled(texture, place, sampling.filter()); };
+        const auto read = [&](const float2 place) { return recalled(place / extent * size, delay); };
         const bool seamed = sampling.feather > 0.0F && sampling.across == metal_wrap_mode_code_periodic;
         return !present(at) ? float4(0.0F) : seamed ? joined_seam(at, extent.x, sampling.feather, read) : read(at);
     }
 
-    auto exact(const float2 at, const float delay) const -> float4 {
-        const float3 held = wrapped_point(sampling.across, sampling.down, metal::floor(at), extent, float2(0.5F));
-        const uint2 place(metal::clamp(held.xy, float2(0.0F), extent - 0.5F));
-        const auto read = [&] { return warp_delayed != 0U ? frames[uint(metal::clamp(metal::rint(delay), 0.0F, float(sampling.frames - 1U)))].picture.read(place) : texture.read(place); };
-        return present(at) && held.z >= 0.5F ? read() : float4(sampling.absent);
+    auto nearest(const Warp_point point) const -> float4 {
+        const float3 held = wrapped_point(sampling.across, sampling.down, metal::floor(point.at / extent * size), size, float2(0.5F));
+        const uint2 place(metal::clamp(held.xy, float2(0.0F), size - 0.5F));
+        const uint back = uint(metal::clamp(metal::rint(point.delay), 0.0F, float(sampling.frames - 1U)));
+        return present(point.at) && point.coverage * held.z >= 0.5F ? frames[back].picture.read(place) : float4(frames[0].absent);
     }
 };
+
+struct Chains {
+    const device uchar* buffer;
+    Warp_sampling stated;
+    float2 extent;
+    float2 pixel;
+    bool posed;
+
+    auto host() const -> Warp_followed { return {extent, pixel, warp_followed}; }
+
+    [[gnu::always_inline]] auto sampling(const float2 at) const -> Warp_sampling { return host().answers(buffer, stated.fields, at, stated.time).stated(stated); }
+
+    [[gnu::always_inline]] auto strength() const {
+        return [this](const float2 at) __attribute__((always_inline)) { return warp_followed && stated.fields != 0U ? sampling(at).share : stated.share; };
+    }
+
+    auto first() const -> const device uchar* { return step_after<Warp_sampling>(buffer); }
+
+    [[gnu::always_inline]] auto chain(const device uchar* const moment, const float seconds) const -> Warp_chain<Table_planes, Warp_followed> {
+        return {moment + sizeof(metal_step_header), next_record(moment), extent, stated.period(extent), {}, host(), stated.time + seconds, warp_kinds, posed};
+    }
+
+    [[gnu::always_inline]] auto walk(const uint moment, const float2 start) const -> Warp_walk<5> {
+        return warp_walked(chain(warp_moment_at(first(), moment), imaging_warp_moment(stated, moment)), warp_sites(start, pixel), strength());
+    }
+};
+
+auto content_of(const uint plane) -> Warp_content { return static_cast<Warp_content>(warp_contents >> 4U * plane & 0xFU); }
+
+auto holds(const Warp_content content) -> bool {
+    return fold(Steps<uint(warp_most_planes)>(), false, [&](const uint plane, const bool held) { return held || content_of(plane) == content; });
+}
 
 }
 
@@ -52,105 +91,138 @@ struct Source_picture {
 
 // --- [PICTURES]
 
-[[kernel]] void imaging_warp(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float> source [[texture(1)]],
-    metal::texture2d<float, metal::access::read> places [[texture(2), function_constant(warp_placed)]],
-    metal::texture2d<uint, metal::access::read> ways [[texture(3), function_constant(warp_placed)]],
+[[kernel]] void imaging_warp(const metal::array<metal::texture2d<float, metal::access::write>, warp_most_planes> outputs [[texture(0)]],
     const device uchar* const buffer [[buffer(0)]],
-    const device Warp_frame* const frames [[buffer(1), function_constant(warp_delayed)]]) {
-    const Warp_sampling sampling = *reinterpret_cast<const device Warp_sampling*>(buffer);
+    const device Warp_frame* const frames [[buffer(1)]]) {
+    const Warp_sampling stated = *reinterpret_cast<const device Warp_sampling*>(buffer);
     const uint2 pixel = grid_position();
-    const float2 extent = warp_delayed != 0U ? float2(texture_extent(frames[0].picture)) : float2(texture_extent(source));
-    const float2 scale = extent / float2(texture_extent(output));
+    const float2 extent = float2(texture_extent(frames[0].picture));
+    const float2 scale = extent / float2(texture_extent(outputs[0]));
     const float2 start = shading::sample_position(pixel) * scale;
-    const float2 period(sampling.across == metal_wrap_mode_code_periodic ? extent.x : 0.0F, sampling.down == metal_wrap_mode_code_periodic ? extent.y : 0.0F);
-    const Source_picture picture{source, warp_delayed != 0U ? frames : nullptr, sampling, extent};
-    const device uchar* const first = step_after<Warp_sampling>(buffer);
-    const auto strength = [&](const float2 at) { return varied(sampling.share, at / extent); };
-    const auto measured = [&]() __attribute__((always_inline)) {
-        const auto chain = warp_chain_of(warp_moment_at(first, metal::max(sampling.moments, 1U) / 2U), extent, period, Table_planes{});
-        return warp_place([&](const float2 at) __attribute__((always_inline)) { return warp_traced(chain, at, strength); }, start, scale, period);
-    };
-    const auto stored = [&] { return Warp_place::read(places.read(pixel), ways.read(pixel)); };
-    const Warp_place place = warp_placed != 0U ? stored() : measured();
+    const Chains chains{buffer, stated, extent, scale, holds(warp_content_normal) || holds(warp_content_depth) || holds(warp_content_inverse_depth)};
+    const Warp_sampling sampling = chains.sampling(start);
+    const auto strength = chains.strength();
+    const Warp_walk<5> walk = chains.walk(warp_middle(sampling, start / extent), start);
+    const Warp_place middle = warp_place(walk.sites, sampling.period(extent));
+    const Warp_path path = warp_path(sampling, chains.first(), start, extent, 1.0F, middle, [&](const device uchar* const moment, const float seconds) __attribute__((always_inline)) {
+        return warp_traced(chains.chain(moment, seconds), start, strength);
+    });
+    const bool glazed = !metal::is_null_texture(sampling.softened);
+    const float frosted = glazed ? metal::min(metal::abs(strength(start)), 1.0F) : 0.0F;
 
-    const auto exposed = [&] {
-        const bool glazed = !metal::is_null_texture(sampling.softened);
-        const float frosted = glazed ? metal::min(metal::abs(strength(start)), 1.0F) : 0.0F;
-        const auto read = [&](const float2 at, const float delay) __attribute__((always_inline)) {
-            const auto softened = [&] { return sampled(sampling.softened, at / extent * float2(texture_extent(sampling.softened)), sampling.filter()); };
-            return frosted <= 0.0F ? picture(at, delay) : frosted >= 1.0F ? softened() : metal::mix(picture(at, delay), softened(), frosted);
+    each(Steps<uint(warp_most_planes)>((uint(sizeof(uint) * CHAR_BIT) - metal::clz(warp_contents) + 3U) / 4U), [&](const uint plane) __attribute__((always_inline)) {
+        const device Warp_frame* const own = frames + plane * metal::max(sampling.frames, 1U);
+        const Source source{own, with<&Warp_sampling::frames>(sampling, metal::max(sampling.frames, 1U)), extent, float2(texture_extent(own[0].picture))};
+        const auto exact = [&] {
+            return source.nearest(with<&Warp_point::coverage>(path.during(0.5F), path.gathered([](const float2, const float, const metal::float2x2) { return float4(0.0F); }).covered));
         };
-        const Warp_exposure seen = warp_exposed(sampling, warp_placed != 0U ? nullptr : first, start, extent, period, 1.0F, place, Table_planes{}, strength, read);
-        return glazed ? seen.light + (1.0F - metal::saturate(seen.covered)) * picture(start, place.delay) : seen.light;
-    };
-    const auto turned = [&] {
-        const float3 normal = exposed().xyz;
-        const float2 flat = float2(normal.x, -normal.y) * place.turn();
-        return float4(safe_normalize(float3(flat.x, -flat.y, normal.z)), metal::saturate(place.coverage));
-    };
-    const auto carried = [&] {
-        const float4 moved = exposed();
-        const float2 way = moved.x * float2(sampling.motion_across) + moved.y * float2(sampling.motion_down);
-        const float area = metal::determinant(place.stretch);
-        const auto back = [&] { return float2(wedge(way, place.stretch[1]), wedge(place.stretch[0], way)) / area; };
-        return metal::abs(area) > FLT_EPSILON ? float4(back(), moved.zw) : float4(0.0F);
-    };
-    const auto exact = [&] { return place.shows(sampling.sides) && place.coverage >= 0.5F ? picture.exact(place.at, place.delay) : float4(sampling.absent); };
-    const auto resampled = [&]() -> float4 {
-        switch (static_cast<Warp_content>(warp_content)) {
-        case warp_content_averaged:
-            return exposed();
-        case warp_content_exact:
-            return exact();
-        case warp_content_normal:
-            return turned();
-        case warp_content_motion:
-            return carried();
-        }
-    };
-    output.write(resampled(), pixel);
+        const auto averaged = [&](const bool colored) {
+            const bool soft = plane == 0U && glazed;
+            const Warp_exposure seen = path.gathered(
+                [&](const float2 at, const float delay, const metal::float2x2) __attribute__((always_inline)) {
+                    const auto softened = [&] { return sampled(sampling.softened, at / extent * float2(texture_extent(sampling.softened)), sampling.filter()); };
+                    return !soft || frosted <= 0.0F ? source(at, delay) : frosted >= 1.0F ? softened() : metal::mix(source(at, delay), softened(), frosted);
+                },
+                colored);
+            return soft ? seen.light + (1.0F - metal::saturate(seen.covered)) * source(start, middle.delay) : seen.light;
+        };
+        const auto distant = [&](const float scaled) {
+            const float4 meters = exact();
+            return meters.x == own[0].absent ? meters : float4(meters.x * scaled, meters.yzw);
+        };
+        const auto turned = [&] {
+            const Warp_exposure seen = path.gathered(
+                [&](const float2 at, const float delay, const metal::float2x2 stretch) __attribute__((always_inline)) { return float4(source(at, delay).xyz * walk.attitude.turned(stretch), 0.0F); });
+            return float4(safe_normalize(seen.light.xyz), metal::saturate(seen.covered));
+        };
+        const auto carried = [&] {
+            constexpr float flattest = 1.0e-5F;
+            const motion_field field = own[0].field;
+            const Warp_exposure seen = path.gathered([&](const float2 at, const float delay, const metal::float2x2) __attribute__((always_inline)) { return source(at, delay); });
+            const float4 stored = safe_div(seen.light, float4(seen.covered));
+            const float2 way = (stored.x * float2(field.across) + stored.y * float2(field.down)) * extent / source.size - field.span * path.rate;
+            const metal::float2x2 squared = metal::transpose(middle.stretch) * middle.stretch;
+            const float damping = flattest * (squared[0].x + squared[1].y);
+            const float2 pulled = way * middle.stretch;
+            const float2 kept(squared[0].x + damping, squared[1].y + damping);
+            const float2 back = safe_div(float2(wedge(pulled, float2(squared[0].y, kept.y)), wedge(float2(kept.x, squared[0].y), pulled)), float2(kept.x * kept.y - squared[0].y * squared[0].y));
+            return seen.covered > 0.0F ? float4(back, stored.zw) : float4(0.0F);
+        };
+        const auto resampled = [&]() -> float4 {
+            switch (content_of(plane)) {
+            case warp_content_none:
+                return float4(0.0F);
+            case warp_content_color:
+                return averaged(true);
+            case warp_content_averaged:
+                return averaged(false);
+            case warp_content_exact:
+                return exact();
+            case warp_content_depth:
+                return distant(walk.attitude.range);
+            case warp_content_inverse_depth:
+                return distant(1.0F / walk.attitude.range);
+            case warp_content_normal:
+                return turned();
+            case warp_content_motion:
+                return carried();
+            }
+        };
+        content_of(plane) != warp_content_none ? outputs[plane].write(resampled(), pixel) : void();
+    });
 }
 
 // --- [PLACES]
 
-[[kernel]] void imaging_warp_places(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<uint, metal::access::write> ways [[texture(1)]],
-    const device uchar* const buffer [[buffer(0)]],
-    const constant Warp_placement& placement [[buffer(1)]]) {
-    const Warp_sampling sampling = *reinterpret_cast<const device Warp_sampling*>(buffer);
+[[kernel]] void imaging_warp_places(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], const device uchar* const buffer [[buffer(0)]], const constant Warp_placement& placement [[buffer(1)]]) {
     const uint2 pixel = grid_position();
-    const float2 extent(placement.width, placement.height);
+    const float2 extent = placement.width > 0U ? float2(placement.width, placement.height) : float2(texture_extent(output));
     const float2 scale = extent / float2(texture_extent(output));
-    const float2 period(sampling.across == metal_wrap_mode_code_periodic ? extent.x : 0.0F, sampling.down == metal_wrap_mode_code_periodic ? extent.y : 0.0F);
-    const auto chain = warp_chain_of(step_after<Warp_sampling>(buffer), extent, period, Table_planes{});
-    const auto strength = [&](const float2 at) { return varied(sampling.share, at / extent); };
-    const auto trace = [&](const float2 at) __attribute__((always_inline)) { return warp_traced(chain, at, strength); };
-    const Warp_place place = warp_place(trace, shading::sample_position(pixel) * scale, scale, period);
+    const float2 start = shading::sample_position(pixel) * scale;
+    const Chains chains{buffer, *reinterpret_cast<const device Warp_sampling*>(buffer), extent, scale, false};
+    const Warp_sampling sampling = chains.sampling(start);
+    const Warp_place place = warp_place(chains.walk(placement.moment, start).sites, sampling.period(extent));
+    const float2 seen = place.at + placement.parting * sampling.parted(place.at, start, extent);
     const auto exchanged = [&] {
-        const float3 held = sampling.filter().wrapped(place.at, extent);
-        const float covered = place.coverage * held.z;
-        return float4(held.x / extent.x, 1.0F - held.y / extent.y, covered, covered);
+        const bool back = metal::determinant(place.stretch) < 0.0F;
+        const bool shown = sampling.sides == warp_sides_both || back == (sampling.sides == warp_sides_back);
+        const float3 held = sampling.filter().wrapped(seen, extent);
+        return float4(held.x / extent.x, 1.0F - held.y / extent.y, place.delay, shown ? place.coverage * held.z : 0.0F);
     };
-    output.write(placement.exchanged != 0U ? exchanged() : float4(place.at, place.coverage, place.delay), pixel);
-    write_bound(ways, place.stored(), pixel);
+    output.write(placement.exchanged != 0U ? exchanged() : float4(seen / extent, place.delay, place.coverage), pixel);
 }
 
 [[kernel]] void imaging_warp_regions(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> places [[texture(1)]],
-    metal::texture2d<uint, metal::access::read> ways [[texture(2)]],
-    const constant Warp_regions& regions [[buffer(0)]]) {
+    metal::texture2d<float, metal::access::write> delays [[texture(1)]],
+    const device uchar* const buffer [[buffer(0)]],
+    const constant Warp_regions& regions [[buffer(1)]]) {
+    struct Bounds {
+        float4 places;
+        float2 delays;
+    };
+
     const uint2 tile = grid_position();
-    const uint side = metal::clamp(regions.tile, 1U, uint(warp_most_tile));
-    const uint2 extent = texture_extent(places);
-    const float4 bounds = fold(Steps<uint(warp_most_tile) * uint(warp_most_tile)>(side * side), float4(INFINITY), [&](const uint index, const float4 held) {
-        const uint2 at = tile * side + uint2(index % side, index / side);
-        const auto widened = [&] {
-            const Warp_place place = Warp_place::read(places.read(at), ways.read(at));
-            const float2 around = 0.5F * (metal::abs(place.stretch[0]) + metal::abs(place.stretch[1])) + 0.25F * (metal::abs(place.bend[0]) + metal::abs(place.bend[1])) + regions.reach;
-            return place.coverage > 0.0F ? metal::min(held, float4(place.at - around, -place.at - around)) : held;
-        };
-        return metal::all(at < extent) ? widened() : held;
-    });
-    output.write(float4(bounds.xy, -bounds.zw), tile);
+    const uint cuts = metal::clamp(regions.cuts, 1U, uint(warp_most_cuts));
+    const float2 result(regions.width, regions.height);
+    const float2 extent(regions.source_width, regions.source_height);
+    const float2 low = metal::min(float2(tile * regions.tile), result);
+    const float2 cell = (metal::min(low + float(regions.tile), result) - low) / float(cuts) * (extent / result);
+    const Chains chains{buffer, *reinterpret_cast<const device Warp_sampling*>(buffer), extent, cell, false};
+    const uint moments = metal::clamp(chains.stated.moments, 1U, uint(warp_most_moments));
+    const Bounds bounds = fold(Steps<uint(warp_most_cuts) * uint(warp_most_cuts) * uint(warp_most_moments)>(metal::all(cell > 0.0F) ? cuts * cuts * moments : 0U),
+        Bounds{float4(INFINITY), float2(INFINITY)},
+        [&](const uint index, const Bounds held) __attribute__((always_inline)) {
+            const uint place = index / moments;
+            const float2 start = low * extent / result + (float2(place % cuts, place / cuts) + 0.5F) * cell;
+            const Warp_sampling sampling = chains.sampling(start);
+            const Warp_place seen = warp_place(chains.walk(index % moments, start).sites, sampling.period(extent));
+            const float filter = sampling.sampling == metal_sampling_code_lanczos ? float(metal::clamp(sampling.reach, 1, int(metal_sampling_limit_reach))) : float(uint(sampling.sampling));
+            const float2 around =
+                0.5F * (metal::abs(seen.stretch[0]) + metal::abs(seen.stretch[1]) + metal::abs(seen.bend[0]) + metal::abs(seen.bend[1])) + metal::abs(sampling.parted(seen.at, start, extent)) + filter;
+            const auto widened = [&] { return Bounds{metal::min(held.places, float4(seen.at - around, -seen.at - around)), metal::min(held.delays, float2(seen.delay, -seen.delay))}; };
+            return seen.coverage > 0.0F ? widened() : held;
+        });
+    output.write(float4(bounds.places.xy, -bounds.places.zw), tile);
+    write_bound(delays, float4(bounds.delays.x, -bounds.delays.y, 0.0F, 1.0F), tile);
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/imaging/camera/exposure.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -8,113 +9,150 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
+#else
+#include <stddef.h>
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { warp_most_moments = 256, warp_most_taps = 1024, warp_most_frames = 1024, warp_most_tile = 64 };
+enum { warp_most_moments = 32, warp_most_taps = 1024, warp_most_frames = 1024, warp_most_planes = 8, warp_most_cuts = 64 };
 
-enum { warp_constant_content, warp_constant_placed, warp_constant_delayed };
+enum {
+    warp_constant_contents MEANING("Warp_content of each plane, four bits apiece, the first plane lowest"),
+    warp_constant_kinds MEANING("A bit for each Warp_map_code in the chain, so a pipeline holds the maps it runs. Every kind where it is left out"),
+    warp_constant_followed MEANING("True where numbers of the chain follow fields")
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [PLANES]
+
 typedef enum __attribute__((enum_extensibility(closed))) Warp_content : uint32_t {
-    warp_content_averaged MEANING("Premultiplied color, mattes and heights"),
-    warp_content_exact MEANING("Depth and identities, taken from the nearest texel"),
-    warp_content_normal MEANING("Unit vectors right, up and toward the viewer"),
-    warp_content_motion MEANING("Ways the picture moves. The result holds them in its own pixels, right and down")
+    warp_content_none,
+    warp_content_color MEANING("Premultiplied light, which a fringe parts into its spectrum"),
+    warp_content_averaged MEANING("Mattes, heights and other numbers that mix"),
+    warp_content_exact MEANING("Identities and other numbers that never mix, taken from the nearest texel"),
+    warp_content_depth MEANING("Meters to the surface as its lens states them, nearest, and carried over to the lens the result is seen through"),
+    warp_content_inverse_depth MEANING("One over those meters, in any scale"),
+    warp_content_normal MEANING("Unit vectors right, up and toward the viewer, in the axes of the camera"),
+    warp_content_motion MEANING(
+        "Ways the picture moves, as the field of its frame states them. The result holds them in its own pixels, right and down, over the same span, with the motion of the maps")
 } Warp_content;
 
 typedef enum __attribute__((enum_extensibility(closed))) Warp_sides : uint32_t { warp_sides_both, warp_sides_front, warp_sides_back } Warp_sides;
 
+typedef struct Warp_frame {
+#ifdef __METAL_VERSION__
+    metal::texture2d<float> picture;
+    metal::texture2d<float> motion MEANING("Way the picture moves, null where it is not known");
+#else
+    metal_table_texture picture;
+    metal_table_texture motion MEANING("Way the picture moves, null where it is not known");
+#endif
+    motion_field field MEANING("What the vectors of the motion mean, and those of the picture where it holds motion itself");
+    float absent MEANING("Number written where exact content or depth has no source");
+    uint32_t reserved;
+} Warp_frame;
+
+// --- [SAMPLING]
+
 typedef struct Warp_sampling {
-    metal_varying_parameters share MEANING("Strength of the whole chain, 1 for the whole move and below 0 the other way");
-    metal_table_texture softened MEANING("Picture seen where the chain bends the source, as through frosted glass, over the source where it covers nothing. Null for the source alone");
+    metal_table_texture softened MEANING("Picture seen where the chain bends the first plane, as through frosted glass, over that plane where it covers nothing. Null for the plane alone");
     metal_sampling_code sampling;
     int32_t reach MEANING("Lobes of the Lanczos filter");
     metal_wrap_mode_code across;
     metal_wrap_mode_code down;
+    float share MEANING("Strength of the whole chain, 1 for the whole move and below 0 the other way");
+    uint32_t fields MEANING("Bytes from this record to the chain of the fields its numbers follow, as a map holds its own. 0 where each stands as stated");
     float feather PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the width over which the two sides of a repeating picture meet");
     float dispersion PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share of the move by which the ends of the spectrum part from its middle, as in glass") USUAL(-0.1F, 0.1F);
     packed_float2 axis MEANING("Axis of the lens, as shares of the width and height");
-    float fringe PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share of the distance from the axis by which the ends of the spectrum part, half a short side out") USUAL(-0.02F, 0.02F);
+    float fringe PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share of the distance from the axis by which the ends of the spectrum part, half a short side out, at the whole strength of the chain")
+        USUAL(-0.02F, 0.02F);
     float fringe_power PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Power of that distance by which the fringe grows");
-    packed_float2 motion_across MEANING("Pixels of the source, right and down, that a unit of the first lane of a motion picture stands for");
-    packed_float2 motion_down MEANING("Pixels of the source, right and down, that a unit of the second lane stands for");
     Warp_sides sides MEANING("Sides of a folded picture that show");
-    uint32_t taps PARAMETER(parameter_unit_one, 1, warp_most_taps, "Most places read for a pixel at one moment") USUAL(16, 256);
-    uint32_t moments PARAMETER(parameter_unit_one, 1, warp_most_moments, "Chains that follow, one for each moment of the exposure");
-    uint32_t frames PARAMETER(parameter_unit_one, 0, warp_most_frames, "Pictures bound, the newest first");
+    uint32_t taps PARAMETER(parameter_unit_one, 1, warp_most_taps, "Most places read for a pixel, over its area, its exposure and its spectrum together") USUAL(16, 256);
+    imaging_shutter shutter MEANING("Exposure of the result, around the time of the picture");
+    uint32_t moments PARAMETER(parameter_unit_one, 1, warp_most_moments, "Chains that follow, each at its imaging_warp_moment. A pixel follows the path between them");
+    uint32_t frames PARAMETER(parameter_unit_one, 1, warp_most_frames, "Pictures of each plane, the newest first");
     float interval PARAMETER(parameter_unit_second, 0.0F, 1000.0F, "Time from one of them to the next");
-    float absent MEANING("Number written where exact content has no source");
+    float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time of the picture, which the fields read");
 #ifdef __METAL_VERSION__
     auto filter() const -> Texture_filter;
+    auto period(float2 extent) const -> float2;
+    auto knot(float light, float2 place) const -> float;
+    auto parted(float2 at, float2 still, float2 extent) const -> float2;
 #endif
 } Warp_sampling;
 
-typedef struct Warp_moment {
-    float weight MEANING("Share of the light, against the sum of all moments");
-    uint32_t reserved[3];
-} Warp_moment;
-
-typedef struct Warp_frame {
-    metal_table_texture picture;
-#ifdef __METAL_VERSION__
-    metal::texture2d<float> motion MEANING("Way the picture moves, null where it is not known");
-#else
-    metal_table_texture motion MEANING("Way the picture moves, null where it is not known");
-#endif
-    motion_field field;
-} Warp_frame;
+// --- [MEASURES]
 
 typedef struct Warp_placement {
-    uint32_t width MEANING("Pixels of the source");
+    uint32_t width MEANING("Pixels of the source, 0 for those of the result");
     uint32_t height;
-    uint32_t exchanged MEANING("1 writes places as shares of the source with the height upward, as ST maps are exchanged. 0 writes pixels for a later warp");
-    uint32_t reserved;
+    uint32_t moment MEANING("Chain whose places are written, counted from 0");
+    uint32_t exchanged MEANING("1 writes heights upward, within the edges and with the sides that show, as other programs read an ST map. 0 writes them downward and past the edges, for a "
+                               "warp_reading_places map of a later chain");
+    float parting PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Place in the spectrum, -1 at violet and 1 at red. Three maps carry a fringe to a program that reads one for each channel");
 } Warp_placement;
 
 typedef struct Warp_regions {
-    uint32_t tile PARAMETER(parameter_unit_pixel, 1, warp_most_tile, "Side of the tiles of the result");
-    float reach PARAMETER(parameter_unit_pixel, 0.0F, 16.0F, "Texels the filter reads on each side");
+    uint32_t width MEANING("Pixels of the result");
+    uint32_t height;
+    uint32_t source_width MEANING("Pixels of the source");
+    uint32_t source_height;
+    uint32_t tile PARAMETER(parameter_unit_pixel, 1, 16384, "Side of the tiles of the result");
+    uint32_t cuts PARAMETER(parameter_unit_one, 1, warp_most_cuts, "Cells along the side of a tile, each traced at its middle and its four sides. As many as the tile has pixels leaves nothing out");
 } Warp_regions;
 
-static_assert(sizeof(Warp_sampling) == 104U && alignof(Warp_sampling) == 8U && __builtin_offsetof(Warp_sampling, softened) == 16U);
-static_assert(sizeof(Warp_moment) == 16U && sizeof(Warp_frame) == 48U && sizeof(Warp_placement) == 16U && sizeof(Warp_regions) == 8U);
+typedef struct Warp_reach {
+    Warp_box source MEANING("Pixels of the source that are read, the filter included. High below low where nothing is");
+    packed_float2 farthest MEANING("Farthest from its own place a pixel reads, right and down in pixels of the source");
+    packed_float2 delay MEANING("Least and greatest frames back");
+} Warp_reach;
 
-#ifdef __METAL_VERSION__
+static_assert(sizeof(Warp_frame) == 56U && alignof(Warp_frame) == 8U && __builtin_offsetof(Warp_frame, field) == 16U);
+static_assert(sizeof(Warp_sampling) == 104U && alignof(Warp_sampling) == 8U && __builtin_offsetof(Warp_sampling, shutter) == 64U && __builtin_offsetof(Warp_sampling, time) == 100U);
+static_assert(sizeof(Warp_placement) == 20U && sizeof(Warp_regions) == 24U && sizeof(Warp_reach) == 32U);
 
-struct Warp_place {
-    float2 at;
-    float coverage;
-    float delay;
-    metal::float2x2 stretch;
-    metal::float2x2 bend;
+// --- [PRESETS]
 
-    auto operator()(const float2 within) const -> float2 { return at + stretch * within + bend * (within * within); }
+PRESET metal_packed_float4x4 warp_gain_exchanged = {.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, -1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 1.0F}}};
 
-    auto folded() const -> bool { return metal::determinant(stretch) < 0.0F; }
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    auto shows(const Warp_sides sides) const -> bool { return coverage > 0.0F && (sides == warp_sides_both || folded() == (sides == warp_sides_back)); }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wold-style-cast"
 
-    auto turn() const -> metal::float2x2 {
-        const float side = folded() ? -1.0F : 1.0F;
-        const float2 first = safe_normalize(stretch[0] + side * float2(stretch[1].y, -stretch[1].x));
-        const float2 heading = metal::all(first == 0.0F) ? float2(1.0F, 0.0F) : first;
-        return metal::float2x2(heading, side * float2(-heading.y, heading.x));
-    }
+MEANING("Seconds from the pictured moment at which a chain is stated. The chains stand evenly over the exposure of the whole frame, or over an interval where it takes no time")
 
-    auto stored() const -> uint4 {
-        const auto packed = [](const float2 way) { return as_type<uint>(half2(metal::clamp(way, -float(HALF_MAX), float(HALF_MAX)))); };
-        return uint4(packed(stretch[0]), packed(stretch[1]), packed(bend[0]), packed(bend[1]));
-    }
+static inline float imaging_warp_moment(const Warp_sampling sampling, const uint32_t index) {
+    const packed_float2 span = imaging_shutter_span(sampling.shutter);
+    const float spread = span.y > span.x ? span.y - span.x : sampling.interval;
+    const float share = sampling.moments > 1U ? (float)index / (float)(sampling.moments - 1U) - 0.5F : 0.0F;
+    return 0.5F * (span.x + span.y) + share * spread;
+}
 
-    static auto read(const float4 place, const uint4 ways) -> Warp_place {
-        const auto unpacked = [](const uint way) { return float2(as_type<half2>(way)); };
-        return {place.xy, place.z, place.w, metal::float2x2(unpacked(ways.x), unpacked(ways.y)), metal::float2x2(unpacked(ways.z), unpacked(ways.w))};
-    }
-};
+#pragma clang diagnostic pop
+
+#ifndef __METAL_VERSION__
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+[[gnu::nothrow]] MEANING(
+    "Bound of what a part of the result reads, from the bytes the kernel takes: the chains of every moment after their sampling. The part is stated in pixels of the source, onto which the result is "
+    "scaled. A number that follows a field stands at the value that moves farthest") Warp_reach
+    imaging_warp_reach(const Warp_sampling* _Nonnull sampling, const void* _Nonnull moments, size_t bytes, packed_float2 extent, Warp_box part);
+
+#ifdef __cplusplus
+}
+#endif
+
+#else
 
 struct Warp_exposure {
     float4 light;
@@ -123,61 +161,137 @@ struct Warp_exposure {
 
 inline auto Warp_sampling::filter() const -> Texture_filter { return {sampling, reach, across, down, true}; }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+inline auto Warp_sampling::period(const float2 extent) const -> float2 { return extent * float2(across == metal_wrap_mode_code_periodic, down == metal_wrap_mode_code_periodic); }
 
-// --- [MOMENTS]
-
-template <typename Planes>
-[[gnu::always_inline]] static inline auto warp_chain_of(const device uchar* const moment, const float2 extent, const float2 period, const Planes planes) -> Warp_chain<Planes> {
-    return {payload_after<Warp_moment>(moment), next_record(moment), extent, period, planes};
+inline auto Warp_sampling::knot(const float light, const float2 place) const -> float {
+    const float first = imaging_warp_moment(*this, 0U);
+    const float last = imaging_warp_moment(*this, metal::max(moments, 1U) - 1U);
+    return metal::saturate(safe_div(imaging_shutter_moment(shutter, light, packed_float2(place)) - first, last - first, 0.5F)) * float(metal::max(moments, 1U) - 1U);
 }
+
+inline auto Warp_sampling::parted(const float2 at, const float2 still, const float2 extent) const -> float2 {
+    const float2 offset = at - float2(axis) * extent;
+    const float distance = 2.0F * metal::length(offset) / metal::min(extent.x, extent.y);
+    return dispersion * (still - at) + (fringe != 0.0F ? share * fringe * metal::powr(distance, fringe_power) : 0.0F) * offset;
+}
+
+// --- [EXPOSURES]
+
+struct Warp_path {
+    metal::array<float4, warp_most_moments> knots;
+    Warp_place middle;
+    Warp_sampling sampling;
+    float2 place;
+    float2 period;
+    float2 fringe;
+    float2 rate;
+    uint2 cells;
+    uint count;
+
+    auto during(const float light) const -> Warp_point {
+        const float along = sampling.knot(light, place);
+        const uint before = metal::min(uint(along), metal::max(sampling.moments, 2U) - 2U);
+        const float4 from = knots[before];
+        const float4 to = sampling.moments > 1U ? knots[before + 1U] : from;
+        const float2 weights = float2(1.0F - along + float(before), along - float(before)) * float2(from.w, to.w);
+        const float share = safe_div(weights.y, weights.x + weights.y);
+        return {from.xy + share * nearest_way(to.xy - from.xy, period), weights.x + weights.y, metal::mix(from.z, to.z, share)};
+    }
+
+    template <typename Read>
+    [[gnu::always_inline]] auto gathered(const Read read, const bool colored = false) const -> Warp_exposure {
+        constexpr uint most_wavelengths = metal_spectral_most_wavelengths;
+        const uint whole = cells.x * cells.y;
+        const bool still = sampling.knot(0.0F, place) == sampling.knot(1.0F, place);
+        const bool spectral = colored && metal::length_squared(fringe) > 0.0F;
+        const auto seen = [&](const uint index, const float2 shift, const auto take) __attribute__((always_inline)) {
+            const float drawn = float(metal::reverse_bits(index)) * 0x1p-32F;
+            const uint cell = still && !spectral && count == whole ? index : metal::min(uint(drawn * float(whole)), whole - 1U);
+            const float2 within = (float2(cell % cells.x, cell / cells.x) + 0.5F) / float2(cells) - 0.5F;
+            const Warp_point at = during(still ? 0.5F : spectral ? golden_sequence(index, 0.5F) : (float(index) + 0.5F) / float(count));
+            const metal::float2x2 stretch = middle.stretched(within);
+            const bool back = metal::determinant(stretch) < 0.0F;
+            const bool shown = at.coverage > 0.0F && (sampling.sides == warp_sides_both || back == (sampling.sides == warp_sides_back));
+            return shown ? take(at.at + middle.stretch * within + middle.bend * (within * within) + shift, at, stretch) : Warp_exposure{float4(0.0F), 0.0F};
+        };
+        const auto lit = [&](const float2 at, const Warp_point point, const metal::float2x2 stretch)
+                             __attribute__((always_inline)) { return Warp_exposure{point.coverage * read(at, point.delay, stretch), point.coverage}; };
+        const auto summed = [&](const auto take) __attribute__((always_inline)) {
+            const Warp_exposure sum = fold(Steps<uint(warp_most_taps)>(count), Warp_exposure{float4(0.0F), 0.0F}, [&](const uint index, const Warp_exposure held) __attribute__((always_inline)) {
+                const Warp_exposure next = seen(index, float2(0.0F), take);
+                return Warp_exposure{held.light + next.light, held.covered + next.covered};
+            });
+            return Warp_exposure{sum.light / float(count), sum.covered / float(count)};
+        };
+        const auto spread = [&]() __attribute__((always_inline)) {
+            const float shortest = 0.5F * (visible_light.shortest + visible_light.longest);
+            const float half_range = visible_light.longest - shortest;
+            const uint waves = metal::min(count, most_wavelengths);
+            const float4 light = dispersed<most_wavelengths>(waves, [&](const float length) __attribute__((always_inline)) {
+                const float along = (length - shortest) / half_range;
+                return seen(metal::min(uint((0.5F + 0.5F * along) * float(waves)), waves - 1U), along * fringe, lit).light;
+            });
+            return Warp_exposure{light, summed([](const float2, const Warp_point point, const metal::float2x2) { return Warp_exposure{float4(0.0F), point.coverage}; }).covered};
+        };
+        return spectral ? spread() : summed(lit);
+    }
+};
 
 static inline auto warp_moment_at(const device uchar* const first, const uint index) -> const device uchar* {
     return fold(Steps<uint(warp_most_moments)>(index), first, [](const uint, const device uchar* const held) { return next_record(held); });
 }
 
-// --- [FOOTPRINT]
-
-template <typename Chain, typename Strength>
-[[gnu::always_inline]] static inline auto warp_traced(const Chain chain, const float2 start, const Strength strength) -> Warp_point {
-    const float share = strength(start);
-    const auto moved = [&]() __attribute__((always_inline)) { return shared_move(start, chain(start), share, chain.period); };
-    return share != 0.0F ? moved() : Warp_point{start, 1.0F, 0.0F};
-}
+static inline auto warp_middle(const Warp_sampling sampling, const float2 place) -> uint { return uint(metal::rint(sampling.knot(0.5F, place))); }
 
 template <typename Trace>
-[[gnu::always_inline]] static inline auto warp_place(const Trace trace, const float2 start, const float2 pixel, const float2 period) -> Warp_place {
-    constexpr uint sites = 5U;
-    const auto points = fold(Steps<sites>(), metal::array<Warp_point, sites>{}, [&](const uint index, metal::array<Warp_point, sites> held) __attribute__((always_inline)) {
-        const float side = index == 0U ? 0.0F : (index & 1U) != 0U ? -0.5F : 0.5F;
-        held[index] = trace(start + side * pixel * metal::select(float2(0.0F, 1.0F), float2(1.0F, 0.0F), bool2(index <= 2U)));
-        return held;
-    });
-    const auto either = [](const Warp_point first, const Warp_point second) { return first.coverage > 0.0F ? first : second; };
-    const Warp_point center = either(points[0], either(either(points[1], points[2]), either(points[3], points[4])));
-    const auto ways = [&](const Warp_point before, const Warp_point after) {
-        const float2 left = nearest_way(center.at - before.at, period);
-        const float2 right = nearest_way(after.at - center.at, period);
-        return metal::float2x2(before.coverage > 0.0F ? left : right, after.coverage > 0.0F ? right : left);
+[[gnu::always_inline]] static inline auto warp_path(
+    const Warp_sampling stated, const device uchar* const first, const float2 start, const float2 extent, const float pixel, const Warp_place middle, const Trace trace) -> Warp_path {
+    struct Traced {
+        Warp_path path;
+        const device uchar* moment;
     };
-    const auto across = ways(points[1], points[2]);
-    const auto down = ways(points[3], points[4]);
-    const float covered = (2.0F * points[0].coverage + points[1].coverage + points[2].coverage + points[3].coverage + points[4].coverage) / 6.0F;
-    return {center.at, covered, center.delay, metal::float2x2(across[0] + across[1], down[0] + down[1]), metal::float2x2(2.0F * (across[1] - across[0]), 2.0F * (down[1] - down[0]))};
-}
 
-static inline auto warp_cells(const Warp_place place, const uint most) -> uint2 {
-    const auto length = [&](const int axis) { return metal::max(metal::length(place.stretch[axis] - place.bend[axis]), metal::length(place.stretch[axis] + place.bend[axis])); };
-    const float2 wanted = metal::clamp(metal::ceil(float2(length(0), length(1)) - 1e-3F), 1.0F, float(most));
-    const float surplus = metal::max(wanted.x * wanted.y / float(most), 1.0F);
-    const float2 sized = metal::max(metal::floor(wanted * metal::rsqrt(surplus)), 1.0F);
-    return uint2(metal::min(sized, metal::max(metal::floor(float(most) / sized.yx), 1.0F)));
-}
-
-static inline auto warp_fringe(const Warp_sampling sampling, const float2 at, const float2 still, const float2 extent) -> float2 {
-    const float2 offset = at - float2(sampling.axis) * extent;
-    const float distance = 2.0F * metal::length(offset) / metal::min(extent.x, extent.y);
-    return sampling.dispersion * (still - at) + (sampling.fringe != 0.0F ? sampling.fringe * metal::powr(distance, sampling.fringe_power) : 0.0F) * offset;
+    const Warp_sampling sampling = with<&Warp_sampling::moments>(stated, metal::clamp(stated.moments, 1U, uint(warp_most_moments)));
+    const float2 place = start / extent;
+    const float2 period = sampling.period(extent);
+    const uint last = sampling.moments - 1U;
+    const uint own = warp_middle(sampling, place);
+    const uint opened = uint(sampling.knot(0.0F, place));
+    const uint closed = uint(metal::ceil(sampling.knot(1.0F, place)));
+    const uint from = metal::min3(opened, own, metal::max(last, 1U) - 1U);
+    const uint to = metal::max3(closed, own, metal::min(from + 1U, last));
+    Traced traced = fold(Steps<uint(warp_most_moments)>(to - from + 1U),
+        Traced{{{}, middle, sampling, place, period, float2(0.0F), float2(0.0F), uint2(1U), 1U}, warp_moment_at(first, from)},
+        [&](const uint step, Traced held) __attribute__((always_inline)) {
+            const uint index = from + step;
+            const auto seen = [&]() __attribute__((always_inline)) {
+                const Warp_point point = trace(held.moment, imaging_warp_moment(sampling, index));
+                return float4(point.at, point.delay, point.coverage);
+            };
+            held.path.knots[index] = index == own ? float4(middle.at, middle.delay, middle.coverage) : seen();
+            held.moment = next_record(held.moment);
+            return held;
+        });
+    const auto leg = [&](const uint index) { return nearest_way(traced.path.knots[index + 1U].xy - traced.path.knots[index].xy, period); };
+    const float length =
+        fold(Steps<uint(warp_most_moments)>(closed > opened ? closed - opened : 0U), 0.0F, [&](const uint step, const float held) { return held + metal::length(leg(opened + step)); });
+    const uint beside = own < to ? own : metal::max(own, 1U) - 1U;
+    const float gap = imaging_warp_moment(sampling, metal::min(1U, last)) - imaging_warp_moment(sampling, 0U);
+    const bool known = last > 0U && traced.path.knots[beside].w > 0.0F && traced.path.knots[beside + 1U].w > 0.0F;
+    const float2 rate = known ? safe_div(leg(beside), float2(gap)) : float2(0.0F);
+    const float2 fringe = sampling.parted(middle.at, start, extent);
+    const bool nearest = sampling.sampling == metal_sampling_code_nearest;
+    const auto side = [&](const int axis) { return metal::max(metal::length(middle.stretch[axis] - middle.bend[axis]), metal::length(middle.stretch[axis] + middle.bend[axis])) / pixel; };
+    const float most = float(metal::clamp(sampling.taps, 1U, uint(warp_most_taps)));
+    const float2 wanted = nearest ? float2(1.0F) : metal::clamp(metal::ceil(float2(side(0), side(1)) - 1e-3F), 1.0F, most);
+    const float2 sized = metal::max(metal::floor(wanted * metal::rsqrt(metal::max(wanted.x * wanted.y / most, 1.0F))), 1.0F);
+    const uint2 cells = uint2(metal::min(sized, metal::max(metal::floor(most / sized.yx), 1.0F)));
+    const float reads = metal::max3(float(cells.x * cells.y), length / pixel, 2.0F * metal::length(fringe) / pixel);
+    traced.path.fringe = metal::length(fringe) > 0.25F * pixel ? fringe : float2(0.0F);
+    traced.path.rate = rate;
+    traced.path.cells = cells;
+    traced.path.count = uint(metal::clamp(metal::ceil(reads), 1.0F, most));
+    return traced.path;
 }
 
 // --- [READS]
@@ -195,78 +309,6 @@ template <typename Read>
     const float overlap = 0.5F * width * band;
     const auto joined = [&] { return metal::mix(read(float2(x + (left ? span : -span), at.y)), color, metal::smoothstep(-overlap, overlap, offset)); };
     return offset < overlap ? joined() : color;
-}
-
-template <typename Read>
-[[gnu::always_inline]] static inline auto warp_averaged(const Warp_place place, const uint2 cells, const uint part, const uint parts, const float2 fringe, const Read read) -> float4 {
-    constexpr uint most_wavelengths = metal_spectral_most_wavelengths;
-    const uint whole = cells.x * cells.y;
-    const uint count = (whole + parts - 1U) / parts;
-    const auto tap = [&](const uint index, const float2 shift) __attribute__((always_inline)) {
-        const uint cell = parts == 1U ? index % whole : uint(golden_sequence(index * parts + part) * float(whole)) % whole;
-        return read(place((float2(cell % cells.x, cell / cells.x) + 0.5F) / float2(cells) - 0.5F) + shift, place.delay);
-    };
-    const auto spectral = [&] {
-        const uint waves = metal::min(metal::max(uint(metal::ceil(2.0F * metal::length(fringe))), count), most_wavelengths);
-        const float middle = 0.5F * (visible_light.shortest + visible_light.longest);
-        const float half_range = visible_light.longest - middle;
-        return dispersed<most_wavelengths>(waves, [&](const float length) {
-            const float along = (length - middle) / half_range;
-            return tap(uint((0.5F + 0.5F * along) * float(waves)), along * fringe);
-        });
-    };
-    const auto plain = [&] {
-        return fold(Steps<uint(warp_most_taps)>(count), float4(0.0F), [&](const uint index, const float4 held) __attribute__((always_inline)) { return held + tap(index, float2(0.0F)); })
-               / float(count);
-    };
-    return metal::length_squared(fringe) > 0.0625F ? spectral() : plain();
-}
-
-template <typename Planes, typename Strength, typename Read>
-[[gnu::always_inline]] static inline auto warp_exposed(const Warp_sampling sampling,
-    const device uchar* const first,
-    const float2 start,
-    const float2 extent,
-    const float2 period,
-    const float pixel,
-    const Warp_place middle,
-    const Planes planes,
-    const Strength strength,
-    const Read read) -> Warp_exposure {
-    struct Exposed {
-        float4 light;
-        float covered;
-        float weight;
-        const device uchar* moment;
-    };
-
-    const bool placed = first == nullptr;
-    const uint moments = placed ? 1U : metal::max(sampling.moments, 1U);
-    const float scale = 1.0F / pixel;
-    const metal::float2x2 stretch = middle.stretch * scale;
-    const metal::float2x2 bend = middle.bend * scale;
-    const auto sized = [&](const float2 at, const float coverage, const float delay) { return Warp_place{at * scale, coverage, delay, stretch, bend}; };
-    const Warp_place center = sized(middle.at, middle.coverage, middle.delay);
-    const uint2 cells = sampling.sampling == metal_sampling_code_nearest ? uint2(1U) : warp_cells(center, metal::clamp(sampling.taps, 1U, uint(warp_most_taps)));
-    const auto tap = [&](const float2 at, const float delay) __attribute__((always_inline)) { return read(at * pixel, delay); };
-    const auto gathered = [&](const uint part, const Exposed held) __attribute__((always_inline)) {
-        const float weight = placed ? 1.0F : reinterpret_cast<const device Warp_moment*>(held.moment + sizeof(metal_step_header))->weight;
-        const auto shifted = [&]() __attribute__((always_inline)) {
-            const Warp_point point = warp_traced(warp_chain_of(held.moment, extent, period, planes), start, strength);
-            return sized(point.at, point.coverage, point.delay);
-        };
-        const Warp_place seen = part == moments / 2U ? center : shifted();
-        const auto averaged = [&]() __attribute__((always_inline)) { return warp_averaged(seen, cells, part, moments, scale * warp_fringe(sampling, seen.at * pixel, start, extent), tap); };
-        const bool shown = seen.shows(sampling.sides);
-        return Exposed{
-            shown ? held.light + weight * seen.coverage * averaged() : held.light,
-            held.covered + (shown ? weight * seen.coverage : 0.0F),
-            held.weight + weight,
-            placed ? held.moment : next_record(held.moment)
-        };
-    };
-    const Exposed all = fold(Steps<uint(warp_most_moments)>(moments), Exposed{float4(0.0F), 0.0F, 0.0F, first}, gathered);
-    return {safe_div(all.light, float4(all.weight)), safe_div(all.covered, all.weight)};
 }
 
 #endif
