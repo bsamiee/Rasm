@@ -4,7 +4,6 @@
 #include "primitives.h"
 #include "textures.h"
 #ifdef __METAL_VERSION__
-#include "geometry.h"
 #include "graphics/shading/numerics/iteration.h"
 #endif
 
@@ -62,6 +61,7 @@ static inline motion_field motion_field_velocity(const float spacing) {
 }
 
 MEANING("Displacements in clip space, right and up over a picture of so many texels, as an engine writes them")
+
 static inline motion_field motion_field_clip_space(const packed_float2 texels, const float seconds) {
     const motion_field field = {.across = {0.5F * texels.x, 0.0F}, .down = {0.0F, -0.5F * texels.y}, .span = seconds, .moment = 0.0F, .confident = 0U, .fit = picture_fit_stretched};
     return field;

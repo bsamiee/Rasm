@@ -1,5 +1,4 @@
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/geometry.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/numerics/iteration.h"

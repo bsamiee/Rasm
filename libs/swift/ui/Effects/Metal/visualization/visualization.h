@@ -2,7 +2,7 @@
 
 #include <metal_stdlib>
 
-#include "graphics/shading/geometry.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
 

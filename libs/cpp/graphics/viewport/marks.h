@@ -10,7 +10,6 @@
 
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/geometry.h"
 #include "graphics/shading/random/hash.h"
 #else
 #include <stddef.h>

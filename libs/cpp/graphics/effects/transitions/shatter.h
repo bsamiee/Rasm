@@ -6,7 +6,6 @@
 #ifdef __METAL_VERSION__
 #include "exposure.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/geometry.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/random/hash.h"
 #include "solids.h"

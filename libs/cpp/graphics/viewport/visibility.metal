@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
+#include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/geometry.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/random/sequences.h"

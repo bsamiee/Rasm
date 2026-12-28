@@ -1,4 +1,4 @@
-#include "graphics/shading/geometry.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"

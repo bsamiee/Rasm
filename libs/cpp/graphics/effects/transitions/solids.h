@@ -3,7 +3,6 @@
 #ifdef __METAL_VERSION__
 
 #include "exposure.h"
-#include "graphics/shading/geometry.h"
 #include "graphics/shading/primitives.h"
 #include "scene.h"
 

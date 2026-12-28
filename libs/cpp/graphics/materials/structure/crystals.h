@@ -8,7 +8,6 @@
 #include "fractures.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/geometry.h"
 #include "layering.h"
 #endif
 

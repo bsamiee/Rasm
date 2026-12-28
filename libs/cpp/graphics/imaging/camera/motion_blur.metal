@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/geometry.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/numerics/reduction.h"

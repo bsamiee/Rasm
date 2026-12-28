@@ -1,4 +1,5 @@
 #include "graphics/effects/viewport.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
