@@ -4,11 +4,11 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/imaging/color/luts.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
-#include "luts.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

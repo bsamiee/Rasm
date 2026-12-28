@@ -4,10 +4,10 @@
 #include "graphics/shading/primitives.h"
 #include "transfers.h"
 #ifdef __METAL_VERSION__
+#include "graphics/imaging/masks/selection.h"
 #include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/textures.h"
 #include "program.h"
-#include "selection.h"
 #include "tone.h"
 #endif
 

@@ -11,7 +11,7 @@
 #include "metal/image.hpp"
 
 extern "C" {
-#include "graphics/imaging/color/selection.h"
+#include "graphics/imaging/masks/selection.h"
 }
 
 namespace imaging {

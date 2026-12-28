@@ -22,8 +22,8 @@
 #include "testing/tolerance.hpp"
 
 extern "C" {
-#include "graphics/imaging/color/composite.h"
-#include "graphics/imaging/color/selection.h"
+#include "graphics/imaging/color/layers.h"
+#include "graphics/imaging/masks/selection.h"
 }
 
 namespace imaging {
