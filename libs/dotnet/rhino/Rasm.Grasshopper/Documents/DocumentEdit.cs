@@ -115,6 +115,9 @@ public sealed class DocumentEdit {
             new GestureAction(new CustomValueAction(member, key, response), extending)));
     }
 
+    public static Fin<DocumentEdit> SetValue<T>(ObjectQuery objects, StoredValueKey<T> key, T value, Guid gesture = default) where T : notnull
+        => key.Print(value).Map(text => SetCustomValue(objects, key.Name, values => values.Set(key.Name, text), gesture: gesture));
+
     // --- [ARRANGEMENT]
 
     public static DocumentEdit Move(ObjectQuery objects, SizeF by)

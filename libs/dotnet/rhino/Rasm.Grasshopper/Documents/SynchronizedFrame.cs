@@ -11,7 +11,7 @@ namespace Rasm.Grasshopper.Documents;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record SynchronizedFrame<T>(ArchiveFrame<T> RhinoFrame, DocumentValueKey<T> GrasshopperKey)
+public sealed record SynchronizedFrame<T>(ArchiveFrame<T> RhinoFrame, StoredValueKey<T> GrasshopperKey)
     where T : notnull, IEquatable<T> {
     private sealed class Updates(SynchronizedFrame<T> frame, RhinoDoc rhino, Document graph) {
         private readonly Ref<(Seq<T> Pending, object? Writing, bool Open)> _state = Ref<(Seq<T> Pending, object? Writing, bool Open)>(([], null, true));
@@ -43,9 +43,9 @@ public sealed record SynchronizedFrame<T>(ArchiveFrame<T> RhinoFrame, DocumentVa
         => ReadGrasshopper(grasshopper, value => WriteRhino(rhino, value));
 
     private IO<Unit> WriteGrasshopper(Document grasshopper, T value, Updates? changes = null)
-        => DocumentValues.Read(grasshopper, GrasshopperKey).Bind(current =>
-            current.Exists(held => held.Equals(value)) ? unitIO
-                : Writing(changes, grasshopper, DocumentValues.Write(grasshopper, GrasshopperKey, value)));
+        => grasshopper.Read(GrasshopperKey).Bind(current =>
+            current.Present.Exists(held => held.Equals(value)) ? unitIO
+                : Writing(changes, grasshopper, grasshopper.Write(GrasshopperKey, value)));
 
     private IO<Unit> WriteRhino(RhinoDoc rhino, T value, Updates? changes = null)
         => ReadRhino(rhino).Bind(held => held.Equals(value) ? unitIO
@@ -70,12 +70,12 @@ public sealed record SynchronizedFrame<T>(ArchiveFrame<T> RhinoFrame, DocumentVa
                 .Choose(static args => Conversions.Present(args.NewState is DocumentState.Closing or DocumentState.Closed, unit))
             from detached in closing.Within(_ => changes.Close >> Scopes.Clear(slot))
             from push in rhinoChanged.Within(_ => ReadRhino(rhino).Bind(value => changes.Queue(rhino, value)))
-            from pull in DocumentValues.Changed(grasshopper, GrasshopperKey).Within(_ => ReadGrasshopper(grasshopper, value => changes.Queue(grasshopper, value)))
+            from pull in grasshopper.Changed(GrasshopperKey).Within(_ => ReadGrasshopper(grasshopper, value => changes.Queue(grasshopper, value)))
             select unit)).OnMainThread;
 
     private IO<T> ReadRhino(RhinoDoc rhino)
         => use(static () => new FileWriteOptions()).Bind(options => RhinoFrame.Held(rhino, options)).Bracket().OnMainThread;
 
     private IO<Unit> ReadGrasshopper(Document grasshopper, Func<T, IO<Unit>> react)
-        => DocumentValues.Read(grasshopper, GrasshopperKey).Bind(stored => stored.Match(Some: react, None: static () => unitIO));
+        => grasshopper.Read(GrasshopperKey).Bind(stored => stored.Present.Match(Some: react, None: static () => unitIO));
 }

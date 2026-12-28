@@ -11,6 +11,7 @@ using GrasshopperIO;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Grasshopper.Documents;
+using Rasm.Grasshopper.Parameters;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Skia.Panels;
@@ -20,6 +21,8 @@ namespace Rasm.Grasshopper.Canvases;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record CanvasObjectDefinition<TState>(Guid Id, TState Initial, Func<CanvasObjectScope<TState>, Body> Content) : ObjectDefinition(Id) where TState : notnull {
+    public StoredForm<TState> Storage { get; init; } = StoredForm.Of<TState>();
+
     public CanvasObjectDefinition(Guid id, TState initial, Interface<TState> controls, TimeProvider clock)
         : this(id, initial, _ => InterfaceBody.Of(clock, controls)) { }
 
@@ -29,27 +32,28 @@ public sealed record CanvasObjectDefinition<TState>(Guid Id, TState Initial, Fun
 }
 
 public sealed class CanvasObjectScope<TState> where TState : notnull {
-    private static readonly Name s_key = new(nameof(IStateHost.State));
+    private readonly StoredValueKey<TState> _key;
     private readonly TState _initial;
 
     public IDocumentObject Owner { get; }
     public Preference<TState> State { get; }
     public StateSource<TState> Source { get; }
 
-    internal CanvasObjectScope(IDocumentObject owner, TState initial) {
-        _initial = initial;
+    internal CanvasObjectScope(IDocumentObject owner, CanvasObjectDefinition<TState> definition) {
+        _initial = definition.Initial;
+        _key = new(nameof(IStateHost.State)) { Form = definition.Storage };
         Owner = owner;
-        State = ObjectValue.Of(owner, s_key, initial, owner.Nomen);
+        State = owner.Preference(_key, _initial, owner.Nomen);
         Source = StateSource.Of(State.Read, State.State.Changed,
-            commit => ObjectValue.Modify(owner, s_key, initial, (commit.Name, owner.Nomen.Name), commit.Change)) with { Atomic = true };
+            commit => owner.Revise(_key, _initial, commit.Change, (commit.Name, owner.Nomen.Name))) with { Atomic = true };
     }
 
     public IO<Unit> Update(VerbNoun name, Func<TState, TState> change, Guid gesture = default)
-        => ObjectValue.Modify(Owner, s_key, _initial, name, prior => Fin.Succ(change(prior)), gesture);
+        => Owner.Revise(_key, _initial, prior => Fin.Succ(change(prior)), name, gesture);
 
     public IO<Unit> Edit(Canvas canvas, RectangleF frame)
         => (from current in State.Read
-            from edited in canvas.EditInline(Owner, frame, Garden.Pear(current), next => Seq(ObjectValue.Storing(Owner, s_key, next.Item)))
+            from edited in canvas.EditInline(Owner, frame, Garden.Pear(current), next => DocumentEdit.SetValue(Owner, _key, next.Item).Map(static edit => Seq(edit)))
             select unit).OnMainThread;
 }
 
@@ -75,7 +79,7 @@ internal sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICusto
 
     Fin<StateSource<T>> IStateHost.State<T>() => Conversions.Cast<StateSource<T>>(Scope.Source, typeof(T));
 
-    public CanvasObjectScope<TState> Scope => field ??= new(this, s_definition.Initial);
+    public CanvasObjectScope<TState> Scope => field ??= new(this, s_definition);
 
     protected override IIcon IconInternal => s_definition.Iconed(typeof(TMarker), () => base.IconInternal);
 
