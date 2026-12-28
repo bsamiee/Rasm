@@ -91,24 +91,28 @@
 
     const Changes changes = fold(Steps<material_readings_limit>(count), Changes{}, [&](const uint index, const Changes held) -> Changes {
         const material_loss_reading surface = readings[index];
-        const material_stored_loss loss = loss_at(index);
-        const uint own = loss.place(border);
+        const uint reader = surface.reader - 1U;
+        const bool ground = surface.reader != 0U && (surface.flags & material_loss_reading_second) == 0U;
         const auto below = [&]() -> material_worn_depth {
-            const material_worn_depth above = worn[(surface.reader - 1U) * texels + texel];
+            const material_worn_depth above = worn[reader * texels + texel];
+            const material_stored_loss loss = loss_at(reader);
+            const uint own = loss.place(border);
             const Dual<2> later = above.field();
-            const Dual<2> laid = top(readings[surface.reader - 1U].top) - top(surface.top) + loss.field();
+            const Dual<2> laid = top(readings[reader].top) - top(surface.top) + loss.field();
             const Dual<2> gone = own > place ? Dual<2>() : own < place ? loss.field() : loss.field() * safe_div(1.0F, share);
             const Dual<2> through = max(later - max(laid, 0.0F), 0.0F);
             const float narrowed = (gone.value > 0.0F ? loss.narrowed : 1.0F) * (through.value > 0.0F ? above.narrowed : 1.0F);
-            return (surface.flags & material_loss_reading_second) != 0U ? above : material_worn_depth::of(max(gone + through, 0.0F), narrowed);
+            return material_worn_depth::of(max(gone + through, 0.0F), narrowed);
         };
-        const material_worn_depth beneath = surface.reader != 0U ? below() : material_worn_depth::of(0.0F, 1.0F);
+        const material_worn_depth beneath = ground ? below() : surface.reader != 0U ? worn[reader * texels + texel] : material_worn_depth::of(0.0F, 1.0F);
         const Dual<2> reach = beneath.field();
         worn[index * texels + texel] = beneath;
         const float formed = sunk[surface.node];
+        const material_stored_loss event = loss_at(index);
         const bool fresh = (surface.flags & material_loss_reading_fresh) != 0U;
+        const bool newly_worn = ground && (readings[reader].flags & material_loss_reading_fresh) != 0U && reach.value > 0.0F;
         const bool strays = beneath.narrowed != 1.0F || metal::any(metal::abs(float3(reach.value - formed, reach.slope)) > formed / float(material_evenness));
-        return {held.taken || (fresh && loss.depth.x > 0.0F), held.marked || (!fresh && own > 0U), held.worn || (formed > 0.0F ? strays : fresh && reach.value > 0.0F)};
+        return {held.taken || (fresh && event.depth.x > 0.0F), held.marked || (!fresh && event.marks()), held.worn || (formed > 0.0F ? strays : newly_worn)};
     });
     reached[texels + texel] = border;
     reached[texel] = place > 0U ? share * float(changes.taken) : float(changes.worn || (changes.taken && changes.marked));

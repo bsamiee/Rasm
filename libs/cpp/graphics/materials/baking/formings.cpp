@@ -206,10 +206,10 @@ private:
                 const auto reader = static_cast<std::uint32_t>(row);
                 reading.top = static_cast<std::uint32_t>(step.kept - 1U);
                 reading.node = static_cast<std::uint32_t>(step.node);
+                reading.loss = static_cast<std::uint32_t>(step.taken);
+                reading.flags |= fresh && step.taken != 0U ? std::uint32_t{material_loss_reading_fresh} : 0U;
                 plan_.readings.push_back(reading);
-                const auto below = self(ground,
-                    {.reader = reader, .loss = static_cast<std::uint32_t>(step.taken), .flags = fresh && stage.loss != material_loss_none ? std::uint32_t{material_loss_reading_fresh} : 0U},
-                    unseen(ground));
+                const auto below = self(ground, {.reader = reader}, unseen(ground));
                 const auto other = self(second, {.reader = reader, .flags = material_loss_reading_second}, unseen(second));
                 rows[row - 1U] = {.at = at, .before = below, .second = other};
                 return row;

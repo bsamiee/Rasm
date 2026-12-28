@@ -93,7 +93,7 @@ typedef struct material_history {
 typedef struct material_loss_reading {
     uint32_t reader MEANING("Reading of the surface made from this one, counted from 1, 0 for the surface the program ends on");
     uint32_t top MEANING("Entry of the height this surface left");
-    uint32_t loss MEANING("Entry of the depth its reader takes, counted from 1, 0 where the reader takes none");
+    uint32_t loss MEANING("Entry of the depth this surface takes, counted from 1, 0 where it takes none");
     uint32_t flags MEANING("material_loss_reading_second where its reader lays it on another surface, material_loss_reading_fresh where no forming shows the loss yet");
     uint32_t node MEANING("Stage that made this surface, whose depth the first forming may already take");
 } material_loss_reading;
