@@ -15,6 +15,7 @@ using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pictures;
+using Rasm.Metal.Vectors;
 using static Rasm.Metal.Pictures.KernelRecord;
 using static Rasm.Metal.Pipelines.PixelKernels;
 
@@ -45,6 +46,7 @@ internal static class ProceduralKernels {
             Matching match => ColorMatching.Encode(match, generated.Extent),
             Printing print => Impressions.Encode(print, generated.Extent),
             Tiling tiles => Tilings.Encode(tiles, generated.Extent),
+            DrawnVectors drawn => VectorPicture.Lowered(drawn),
             ProceduralField.Fog fog =>
                 from noise in fog.Variation is 0f ? default(metal_noise_source_parameters) : fog.Source.Parameters(fog.Time)
                 select (Work)Dispatch(bind => new Fog_layer {

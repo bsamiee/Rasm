@@ -54,6 +54,15 @@ public static partial class ShaderTypes {
         public uint Flag => value ? 1u : 0u;
     }
 
+    extension(ColorEncoding encoding) {
+        internal shading_color_encoding Stored
+            => new() {
+                primaries = encoding.Gamut == Gamut.DisplayP3 ? shading_color_primaries.display_p3
+                    : encoding.Gamut == Gamut.Rec2020 ? shading_color_primaries.rec2020 : shading_color_primaries.rec709,
+                transfer = encoding.Transfer is Transfer.Linear ? shading_color_transfer.linear : shading_color_transfer.srgb,
+            };
+    }
+
     internal static Blending_mode_code Code(this BlendingMode item)
         => item.Map(
             normal: Blending_mode_code.normal, multiply: Blending_mode_code.multiply, screen: Blending_mode_code.screen, overlay: Blending_mode_code.overlay,

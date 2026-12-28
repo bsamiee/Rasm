@@ -146,6 +146,7 @@ internal sealed class PictureGraph {
                 KernelOutput.Volume or KernelOutput.Rows => [],
             })).Filter(static read => read is Picture or KernelRows.Written or KernelVolume.Written).Map(static read => new GraphItem(read)),
             Picture.Kernel kernel => [kernel.Run],
+            Picture.Generated { Field: DrawnVectors } => [],
             KernelRows.Written rows => [rows.Run],
             KernelVolume.Written volume => [volume.Run],
             Picture pass => Optical(pass).Match(Some: static convolved => Seq<KernelResource>(convolved.Input), None: () => PictureDigest.Inputs(pass)).Map(static read => new GraphItem(read)),

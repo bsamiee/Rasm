@@ -4,6 +4,7 @@ using Rasm.Editing.Values;
 using Rasm.Geometry.Curves;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Masks;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
 using Wacton.Unicolour;
@@ -125,6 +126,31 @@ public closed record VectorDrawing {
         UnitsNet.Length unit = Unit.IfNone(around);
         return (Matrix3x2.CreateScale((float)(unit / around).ToDouble()) * Transform, unit);
     }
+
+    // --- [PICTURES]
+
+    [Description("Its colors in this encoding, sRGB where none is stated")]
+    public Picture Ink(VectorView view, Option<ColorEncoding> encoding = default) {
+        DrawnVectors drawn = new(this, view, VectorReading.Ink, encoding.IfNone(ColorEncoding.Srgb));
+        return new Picture.Generated(view.Extent, drawn).Converted(drawn.Page, drawn.Working);
+    }
+
+    [Description("What the drawing holds at each pixel, its colors in sRGB")]
+    public Picture Read(VectorView view, VectorReading reading) => new Picture.Generated(view.Extent, new DrawnVectors(this, view, reading, ColorEncoding.Srgb));
+}
+
+public enum VectorReading {
+    [Description("Premultiplied color")] Ink,
+    [Description("Share of each pixel the drawing covers, whatever its opacity")] Coverage,
+    [Description("Pixels to the nearest edge, negative inside, then the direction out of the shape, then coverage")] Distance,
+    [Description("Distance in three channels, for a map read larger than it was drawn")] MultichannelDistance,
+    [Description("Distance along the path, half width, pressure and side of the nearest stroke")] Stroke,
+}
+
+public sealed record DrawnVectors(VectorDrawing Drawing, VectorView View, VectorReading Reading, ColorEncoding Working) : ProceduralField {
+    [Description("Colors nearest to the working ones in which a drawing blends: sRGB, Display P3 or Rec. 2020, linear or on the sRGB curve")]
+    public ColorEncoding Page
+        => new(Working.Gamut == Gamut.StandardRgb || Working.Gamut == Gamut.DisplayP3 ? Working.Gamut : Gamut.Rec2020, Working.Transfer is Transfer.Linear ? Working.Transfer : Transfer.Gamma.Srgb);
 }
 
 [Description("Sheet a drawing is laid on and the picture that shows it")]
@@ -135,6 +161,7 @@ public sealed record VectorView(PixelExtent Extent) {
     [Description("Pixels of the sheet to pixels of the picture, perspective included")] public Matrix4x4 Projection { get; init; } = Matrix4x4.Identity;
     [Description("Pixels an outline may leave its curve by, the finest step at 0")] public float Flatness { get; init; }
     [Description("Amplitude of the noise that hides the steps of a gradient")] public float Dither { get; init; }
+    [Description("Pixels from an edge at which a distance ends")] public float Reach { get; init; }
 
     public Matrix4x4 Placement(UnitsNet.Length unit)
         => new Matrix4x4(Matrix3x2.CreateScale((float)((unit / Pixel).ToDouble() * Scale))

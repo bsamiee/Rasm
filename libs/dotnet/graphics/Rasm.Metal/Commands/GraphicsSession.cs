@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -15,12 +16,14 @@ namespace Rasm.Metal.Commands;
 internal sealed unsafe class GraphicsSession : IDisposable {
     private delegate scheduling_status SessionCall(graphics_session* session, graphics_operation* operations, void** error);
 
-    private readonly NativeResource _session;
+    internal delegate scheduling_status StreamCall(scheduling_commands* commands, void** retained, void** error);
+
+    internal NativeResource Native { get; }
 
     private GraphicsSession(graphics_session* session)
-        => _session = new NativeResource((nint)session, static address => NativeMethods.graphics_session_close((graphics_session*)address));
+        => Native = new NativeResource((nint)session, static address => NativeMethods.graphics_session_close((graphics_session*)address));
 
-    internal scheduling_usage Usage => _session.Retained(static session => NativeMethods.graphics_session_usage_read((graphics_session*)session));
+    internal scheduling_usage Usage => Native.Retained(static session => NativeMethods.graphics_session_usage_read((graphics_session*)session));
 
     // --- [OPENING]
 
@@ -55,6 +58,13 @@ internal sealed unsafe class GraphicsSession : IDisposable {
             .Map(made => made.Map(resource => stream.Resources.Hold(resource)));
 
     private Fin<HashMap<(int Operation, uint Role), IMTLResource>> Written(CommandStream stream, Seq<PlannedOperation> operations, object subject) {
+        using PlannedCall call = new(operations);
+        return Written(stream, subject, (commands, retained, error) => Native.Retained(session =>
+            NativeMethods.graphics_session_record((graphics_session*)session, call.Stated(), call.Count, commands, retained, error))).Map(_ => call.Made());
+    }
+
+    [Description("Lets native code write into the commands of a stream, which holds what the call retains and opens further buffers as the work outgrows one")]
+    internal static Fin<Unit> Written(CommandStream stream, object subject, StreamCall native) {
         using GCHandle<object> context = new(stream);
         bool splits = stream.Purpose is CommandPurpose.Own;
         delegate* unmanaged[Cdecl]<void*, double, void*> next = &Next;
@@ -62,20 +72,16 @@ internal sealed unsafe class GraphicsSession : IDisposable {
             current = (void*)(nint)stream.Settled().RootCommandBuffer.Handle, longest = splits ? stream.Pace.Slice.TotalSeconds : 0d,
             next = splits ? next : null, context = (void*)GCHandle<object>.ToIntPtr(context),
         };
-        (Fin<HashMap<(int Operation, uint Role), IMTLResource>> made, Option<NSObject> retained) = Recorded(&commands, operations, subject);
-        ignore(retained.Iter(held => stream.Resources.Keep(held)));
-        ignore(stream.Added(commands.seconds));
-        return made;
-    }
-
-    private (Fin<HashMap<(int Operation, uint Role), IMTLResource>> Made, Option<NSObject> Retained) Recorded(
-        scheduling_commands* commands, Seq<PlannedOperation> operations, object subject) {
-        using PlannedCall call = new(operations);
+        scheduling_commands* written = &commands;
         void* retained = null;
         void** kept = &retained;
-        Fin<HashMap<(int Operation, uint Role), IMTLResource>> made = Called(call, (session, first, error) =>
-            NativeMethods.graphics_session_record(session, first, call.Count, commands, kept, error), subject).Map(_ => call.Made());
-        return (made, Optional(Runtime.GetNSObject<NSObject>((nint)retained, owns: true)));
+        Fin<Unit> made = Try.lift(() => {
+            void* error = null;
+            return native(written, kept, &error).Answered(error, subject);
+        }).Run();
+        ignore(Optional(Runtime.GetNSObject<NSObject>((nint)retained, owns: true)).Iter(held => stream.Resources.Keep(held)));
+        ignore(stream.Added(commands.seconds));
+        return made;
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -85,7 +91,7 @@ internal sealed unsafe class GraphicsSession : IDisposable {
     }
 
     private Fin<Unit> Called(PlannedCall call, SessionCall native, object subject)
-        => Try.lift(() => _session.Retained(session => {
+        => Try.lift(() => Native.Retained(session => {
             void* error = null;
             return native((graphics_session*)session, call.Stated(), &error).Answered(error, subject);
         })).Run();
@@ -117,7 +123,7 @@ internal sealed unsafe class GraphicsSession : IDisposable {
     // --- [PARTS]
 
     internal Fin<GraphicsShaders> Shaders(Assembly library)
-        => Try.lift(() => _session.Retained(session => {
+        => Try.lift(() => Native.Retained(session => {
             using UnmanagedMemoryStream bytes = NativeCall.Shaders(library);
             scheduling_shaders source = new() { bytes = bytes.PositionPointer, size = (nuint)bytes.Length };
             graphics_shaders* shaders = null;
@@ -126,7 +132,7 @@ internal sealed unsafe class GraphicsSession : IDisposable {
             return NativeMethods.graphics_shaders_create((graphics_session*)session, &source, made, &error).Answered(error, library).Map(_ => new GraphicsShaders(*made));
         })).Run();
 
-    public void Dispose() => _session.Dispose();
+    public void Dispose() => Native.Dispose();
 }
 
 internal sealed unsafe class GraphicsShaders(graphics_shaders* shaders) : IDisposable {
