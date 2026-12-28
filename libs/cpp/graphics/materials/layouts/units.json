@@ -140,7 +140,7 @@
             "seed": 5
         },
         "fan_tesserae": {
-            "source": "Bath floor of Homs, Metropolitan Museum 470267, public domain: fans 306 mm apart in rows of 142, a piece for every 12.4 to 13 mm squared, joints of about 2 mm, studies/evidence/references/stone-and-tile.md. Depth of the joints, tolerance and edges are estimates. The flowers in its fans are left out",
+            "source": "Section of a Marble Mosaic Bathhouse Floor, 537/538, dug up at Antioch, now Antakya, Metropolitan Museum 40.185, public domain, https://www.metmuseum.org/art/collection/search/470267: fans 306 mm apart in rows of 142, a piece for every 12.4 to 13 mm squared, joints of about 2 mm, studies/evidence/references/stone-and-tile.md. Depth of the joints, tolerance and edges are estimates. The flowers in its fans are left out",
             "bond": {
                 "base": "fan",
                 "tiling": {
@@ -167,7 +167,16 @@
             "seed": 6
         },
         "fish_scale_slates": { "base": "slates", "source": "The size and the lap are estimates", "bond": { "base": "scale", "tiling": { "scatter": [0.03, 0.03] } }, "size": [0.215, 0.32], "depth": 0.006, "breadth": 0.006, "lap": [0, 0.035] },
-        "graduated_slates": { "base": "slates", "source": "SPAB, Vernacular Slating in the East Midlands: lengths fall by 25 mm a course low down and by 15 near the ridge, widths of 76 to 356 mm. From 610 mm at the eaves to 320, under a head lap that falls from 100 to 60 mm", "bond": "graduated", "size": [0.2, 0.2] }
+        "graduated_slates": {
+            "base": "slates",
+            "synonyms": ["Swithland slates", "random slates", "diminishing slates"],
+            "source": "A roof of Swithland slates, 28 courses over 5.3 m of slope: lengths, widths and steps from SPAB, Vernacular Slating in the East Midlands, stated at the bond graduated. It calls them split so coarsely that they are thick, without a figure: 10 mm, and the lean that follows from it, are estimates",
+            "bond": "graduated",
+            "size": [0.2, 0.2],
+            "depth": 0.01,
+            "breadth": 0.01,
+            "lap": [0, 0.05]
+        }
     },
     "material_bevel": { "eased": { "section": "eased" } },
     "material_shade_variation": { "slight": { "shades": [{ "name": "pieces", "spread": [0.1, 0.1, 0.1], "roughness": 0.03 }] } }

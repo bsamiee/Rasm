@@ -112,6 +112,7 @@
             "endings": [{ "name": "squint", "units": ["squint_header", "queen_closer"] }],
             "units": ["header"]
         },
+        "strewn": { "name": "strewn", "axis": "along", "cut": "last", "joint": "perpend", "stray": [1, 0, 0], "shuffled": 1 },
         "wild": { "base": "stretchers", "name": "wild", "cut": "last", "least": [0.5, 0, 0], "shuffled": 1, "endings": [], "units": ["stretcher", "stretcher", "header", "stretcher", "header"] },
         "leaves": { "name": "leaves", "axis": "through", "joint": "collar", "units": [{ "span": [0, 0, 1] }] },
         "hollow": { "base": "trap", "name": "hollow", "first": [{ "span": [0, 0, 1] }], "last": [{ "span": [0, 0, 1] }] },
@@ -1207,43 +1208,71 @@
             "divisions": [{ "drawing": "squares" }]
         },
         "graduated": {
-            "synonyms": ["diminishing courses"],
+            "synonyms": ["diminishing courses", "random slating"],
+            "source": "SPAB, Vernacular Slating in the East Midlands, sections 6.1, 6.2, 7.4 and 7.5, https://www.spab.org.uk/sites/default/files/Vernacular%20Slating%20in%20EM_reduced.pdf: Swithland slates 762 to 254 mm long and 356 to 76 wide, sorted by lengths an inch apart, one or several courses of each, many narrower than half their length. A course shows half of what its slates reach past the head lap, measured from the peg an inch below the head. Estimates: a head lap that falls from 3 inches to 2, two courses each of the lengths up to 16 inches, and the widths of each length, 42 inches in every row so that a repeating tile stretches all rows alike",
             "joints": ["perpend", "bed"],
             "kinds": ["stretcher"],
             "divisions": [
                 {
                     "base": "courses",
                     "units": [
-                        { "span": [0, 1.275, 0], "inside": "slates" },
-                        { "span": [0, 1.2196, 0], "inside": "slates" },
-                        { "span": [0, 1.1643, 0], "inside": "slates" },
-                        { "span": [0, 1.1089, 0], "inside": "slates" },
-                        { "span": [0, 1.0536, 0], "inside": "slates" },
-                        { "span": [0, 0.9982, 0], "inside": "slates" },
-                        { "span": [0, 0.9429, 0], "inside": "slates" },
-                        { "span": [0, 0.8875, 0], "inside": "slates" },
-                        { "span": [0, 0.8321, 0], "inside": "slates" },
-                        { "span": [0, 0.8018, 0], "inside": "slates" },
-                        { "span": [0, 0.7714, 0], "inside": "slates" },
-                        { "span": [0, 0.7411, 0], "inside": "slates" },
-                        { "span": [0, 0.7107, 0], "inside": "slates" },
-                        { "span": [0, 0.6804, 0], "inside": "slates" },
-                        { "span": [0, 0.65, 0], "inside": "slates" }
+                        { "span": [0, 1.6414, 0], "inside": "long" },
+                        { "span": [0, 1.5819, 0], "inside": "long" },
+                        { "span": [0, 1.5225, 0], "inside": "long" },
+                        { "span": [0, 1.4631, 0], "inside": "long" },
+                        { "span": [0, 1.4036, 0], "inside": "long" },
+                        { "span": [0, 1.3442, 0], "inside": "long" },
+                        { "span": [0, 1.2848, 0], "inside": "long" },
+                        { "span": [0, 1.2253, 0], "inside": "long" },
+                        { "span": [0, 1.1659, 0], "inside": "long" },
+                        { "span": [0, 1.1065, 0], "inside": "middling" },
+                        { "span": [0, 1.047, 0], "inside": "middling" },
+                        { "span": [0, 0.9876, 0], "inside": "middling" },
+                        { "span": [0, 0.9282, 0], "inside": "middling" },
+                        { "span": [0, 0.8687, 0], "inside": "middling" },
+                        { "span": [0, 0.8093, 0], "count": 2, "inside": "middling" },
+                        { "span": [0, 0.7499, 0], "count": 2, "inside": "short" },
+                        { "span": [0, 0.6904, 0], "count": 2, "inside": "short" },
+                        { "span": [0, 0.631, 0], "count": 2, "inside": "short" },
+                        { "span": [0, 0.5716, 0], "count": 2, "inside": "short" },
+                        { "span": [0, 0.5121, 0], "count": 2, "inside": "short" },
+                        { "span": [0, 0.4527, 0], "count": 2, "inside": "short" }
                     ]
                 },
                 {
-                    "name": "slates",
-                    "axis": "along",
-                    "cut": "last",
-                    "joint": "perpend",
-                    "stray": [1, 0, 0],
-                    "shuffled": 1,
+                    "base": "strewn",
+                    "name": "long",
                     "units": [
-                        { "span": [0.4, 0, 0], "kind": "stretcher" },
-                        { "span": [0.7, 0, 0], "kind": "stretcher" },
-                        { "span": [1, 0, 0], "kind": "stretcher" },
-                        { "span": [1.3, 0, 0], "kind": "stretcher" },
-                        { "span": [1.75, 0, 0], "kind": "stretcher" }
+                        { "span": [0.5153, 0, 0], "kind": "stretcher" },
+                        { "span": [0.7655, 0, 0], "kind": "stretcher" },
+                        { "span": [1.0158, 0, 0], "kind": "stretcher" },
+                        { "span": [1.266, 0, 0], "kind": "stretcher" },
+                        { "span": [1.7665, 0, 0], "kind": "stretcher" }
+                    ]
+                },
+                {
+                    "base": "strewn",
+                    "name": "middling",
+                    "units": [
+                        { "span": [0.3901, 0, 0], "kind": "stretcher" },
+                        { "span": [0.6404, 0, 0], "kind": "stretcher" },
+                        { "span": [0.8906, 0, 0], "kind": "stretcher" },
+                        { "span": [1.0158, 0, 0], "kind": "stretcher" },
+                        { "span": [1.1409, 0, 0], "kind": "stretcher" },
+                        { "span": [1.266, 0, 0], "kind": "stretcher" }
+                    ]
+                },
+                {
+                    "base": "strewn",
+                    "name": "short",
+                    "units": [
+                        { "span": [0.3901, 0, 0], "kind": "stretcher" },
+                        { "span": [0.5153, 0, 0], "kind": "stretcher" },
+                        { "span": [0.6404, 0, 0], "kind": "stretcher" },
+                        { "span": [0.7655, 0, 0], "kind": "stretcher" },
+                        { "span": [0.8906, 0, 0], "kind": "stretcher" },
+                        { "span": [1.0158, 0, 0], "kind": "stretcher" },
+                        { "span": [1.1409, 0, 0], "kind": "stretcher" }
                     ]
                 }
             ]
