@@ -418,28 +418,52 @@
                 {
                     "stage": "material_mixture",
                     "name": "gutter",
-                    "share": { "field": "across", "knots": [[3.6, 0.0], [3.6, 1.0]] },
+                    "share": {
+                        "field": "across",
+                        "knots": [
+                            [3.6, 0.0],
+                            [3.6, 1.0]
+                        ]
+                    },
                     "contrast": 1.0,
                     "with": [{ "chain": "granite_setts" }, { "stage": "material_displacement", "height": -0.012 }]
                 },
                 {
                     "stage": "material_mixture",
                     "name": "kerb",
-                    "share": { "field": "across", "knots": [[4.05, 0.0], [4.05, 1.0]] },
+                    "share": {
+                        "field": "across",
+                        "knots": [
+                            [4.05, 0.0],
+                            [4.05, 1.0]
+                        ]
+                    },
                     "contrast": 1.0,
                     "with": [{ "chain": "granite_kerb" }, { "stage": "material_displacement", "height": 0.1 }]
                 },
                 {
                     "stage": "material_mixture",
                     "name": "footway",
-                    "share": { "field": "across", "knots": [[4.2, 0.0], [4.2, 1.0]] },
+                    "share": {
+                        "field": "across",
+                        "knots": [
+                            [4.2, 0.0],
+                            [4.2, 1.0]
+                        ]
+                    },
                     "contrast": 1.0,
                     "with": [{ "chain": "broken_flags" }, { "stage": "material_displacement", "height": 0.1 }]
                 },
                 {
                     "stage": "material_mixture",
                     "name": "margin",
-                    "share": { "field": "across", "knots": [[6.0, 0.0], [6.0, 1.0]] },
+                    "share": {
+                        "field": "across",
+                        "knots": [
+                            [6.0, 0.0],
+                            [6.0, 1.0]
+                        ]
+                    },
                     "contrast": 1.0,
                     "with": [
                         { "stage": "material_bed", "base": "hoggin" },
@@ -449,7 +473,13 @@
                 {
                     "stage": "material_mixture",
                     "name": "verge",
-                    "share": { "field": "across", "knots": [[6.6, 0.0], [6.6, 1.0]] },
+                    "share": {
+                        "field": "across",
+                        "knots": [
+                            [6.6, 0.0],
+                            [6.6, 1.0]
+                        ]
+                    },
                     "contrast": 1.0,
                     "with": [
                         { "chain": "grass_path", "fields": { "across": "beside_path" } },

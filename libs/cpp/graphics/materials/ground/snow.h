@@ -48,7 +48,10 @@ typedef struct ROLE(wear, 1.0F) SUBJECT(age) material_thaw {
     material_figure cups MEANING("Bowls sun and wind melted deeper than the face around them, meeting in ridges");
     float melt PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth of water that ran out of dry, loose snow, so thin snow bares its ground first") USUAL(0.0F, 0.05F);
     float ripening PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Further share of that depth where water already fills the pores") USUAL(0.0F, 4.0F);
-    float holding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far thaw needs the air in the snow, what feet and wheels packed outlasting the rest and clear ice never thawing at 1. A leaf or grit on it or in it comes down with it");
+    float holding PARAMETER(parameter_unit_one,
+        0.0F,
+        1.0F,
+        "How far thaw needs the air in the snow, what feet and wheels packed outlasting the rest and clear ice never thawing at 1. A leaf or grit on it or in it comes down with it");
     uint32_t seed SEED("Draw of the bowls");
     WEAR
 } material_thaw;
@@ -157,7 +160,7 @@ constexpr constant float thinnest_snow MEANING("Meters of snow too thin to tell 
 
 // --- [THAW]
 
-inline auto material_thaw::lost(const Surface_state held) const -> Dual<2> {
+inline auto material_thaw::lost(const Surface_state held) const -> Surface_loss {
     constexpr float water_of_ice = 0.917F;
     const Snowpack snow = Snowpack::of(held, held.coat);
     const auto melted = [&] {
@@ -176,15 +179,14 @@ inline auto material_thaw::operator()(const Surface_state held, const Dual<2> ta
         const Dual<2> left = snow.depth.value > 0.0F ? max(snow.depth - (taken - laid) / (1.0F + snow.pressed / snow.depth), 0.0F) : Dual<2>();
         const bool lies = left.value > thinnest_snow;
         const Dual<2> rise = (held.bed + laid + (lies ? left : Dual<2>()) - held.coat).without_unresolved_variance();
-        return held
-            .with<&Surface_state::surroundings, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden, &Surface_state::height, &Surface_state::coat, &Surface_state::recess>(
-                with<&Surface_surroundings::loose>(held.surroundings, lies ? max(left - laid, 0.0F) : Dual<2>()),
-                lies ? held.bed : Dual<2>(-INFINITY),
-                lies ? held.ice : Differential(),
-                lies ? held.overburden : Differential(),
-                lies ? min(held.height + taken.without_unresolved_variance(), held.coat + rise) : held.height + rise,
-                held.coat + rise,
-                lies ? held.recess * left / snow.depth : held.recess);
+        return held.with<&Surface_state::surroundings, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden, &Surface_state::height, &Surface_state::coat, &Surface_state::recess>(
+            with<&Surface_surroundings::loose>(held.surroundings, lies ? max(left - laid, 0.0F) : Dual<2>()),
+            lies ? held.bed : Dual<2>(-INFINITY),
+            lies ? held.ice : Differential(),
+            lies ? held.overburden : Differential(),
+            lies ? min(held.height + taken.without_unresolved_variance(), held.coat + rise) : held.height + rise,
+            held.coat + rise,
+            lies ? held.recess * left / snow.depth : held.recess);
     };
     return taken.value > 0.0F && metal::isfinite(held.bed.value) ? sunk() : held;
 }
