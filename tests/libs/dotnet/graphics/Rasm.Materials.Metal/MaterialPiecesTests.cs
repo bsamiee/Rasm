@@ -1,6 +1,8 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using Rasm.Geometry.Paths;
+using Rasm.ClangSharp;
+using Rasm.Geometry;
+using Rasm.Geometry.Curves;
 using Rasm.Testing;
 using Xunit;
 
@@ -25,8 +27,8 @@ public sealed unsafe class MaterialPiecesTests {
         Seq<MaterialPiece> pieces = Listed(listing, LayoutRoom.Usual).Pieces;
 
         Box((new(-1d, -1d), new(1d, 1d)), pieces[0].Outline);
-        Box((new(9d, 0d), new(11d, 1d)), new VectorPath(pieces[1].Outline.Subpaths[0]));
-        Box((new(9.8, 0.4), new(10.2, 0.6)), new VectorPath(pieces[1].Outline.Subpaths[1]));
+        Box((new(9d, 0d), new(11d, 1d)), pieces[1].Outline);
+        Box((new(9.8, 0.4), new(10.2, 0.6)), new ArcPolygon(Assert.Single(pieces[1].Outline.Holes)));
     }
 
     [Fact]
@@ -81,7 +83,22 @@ public sealed unsafe class MaterialPiecesTests {
 
         Assert.All(parts, static part => Assert.True(part.IsCut));
         Assert.Equal([(5u, 0, new Complex(1d, 0d)), (5u, 1, new Complex(0d, 1d))],
-            parts.Map(static part => (part.Element, part.Part, part.Rings[0].Filter(static side => side.Sawn)[0].Start)));
+            parts.Map(static part => (part.Element, part.Part, part.Outline.Shell.Filter(static side => side.IsCut)[0].Position)));
+    }
+
+    [Fact]
+    public void AWallHandsItsOutlineAndEachOpeningOverInArcsOfHalfATurnAtMost() {
+        LayoutWall wall = new() {
+            Outline = new ArcPolygon(ArcPolygon.Rectangle(0d, 0d, 4d, 3d).Shell, [[new(new(1d, 1d)), new(new(1d, 1d) + Complex.ImaginaryOne), new(new(2d, 1d))], [new(new(3d, 2d), -2.414213562373095), new(new(2.5, 2.5))]]),
+        };
+        using PinnedMemory pins = new();
+
+        material_unit_object row = wall.Parameters(pins);
+        material_set_corner[] edges = new ReadOnlySpan<material_set_corner>(row.edges.first, (int)row.edges.count).ToArray();
+
+        Assert.Equal([0, 0, 0, 0, 1, 1, 1, 2, 2, 2], edges.Select(static corner => (int)corner.ring));
+        Assert.All(edges, static corner => Assert.InRange(corner.bulge, -1f, 1f));
+        Expect.Close(new Vector2(2.5f, 2f) - new Vector2(0.5f / float.Sqrt(2f)), edges[8].place, 1e-5);
     }
 
     // --- [FIXTURES]
@@ -120,9 +137,9 @@ public sealed unsafe class MaterialPiecesTests {
     private static material_set_corner Corner(float x, float y, float bulge = 0f, ushort ring = 0, bool sawn = false)
         => new() { place = new Vector2(x, y), bulge = bulge, ring = ring, sawn = (ushort)(sawn ? 1 : 0) };
 
-    private static void Box((Complex Low, Complex High) expected, VectorPath outline) {
-        (Complex low, Complex high) = outline.Bounds.IfNone(static () => throw new InvalidOperationException(nameof(VectorPath.Bounds)));
-        Expect.Close(expected.Low, low, 1e-6);
-        Expect.Close(expected.High, high, 1e-6);
+    private static void Box((Complex Low, Complex High) expected, ArcPolygon outline) {
+        Bounds box = outline.Bounds;
+        Expect.Close(expected.Low, box.Min.Planar, 1e-6);
+        Expect.Close(expected.High, box.Max.Planar, 1e-6);
     }
 }

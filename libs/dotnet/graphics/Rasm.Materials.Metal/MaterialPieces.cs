@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
+using Rasm.Geometry.Curves;
 using Rasm.Geometry.Paths;
 
 namespace Rasm.Materials.Metal;
@@ -51,6 +52,9 @@ public sealed record LayoutWall {
     [Description("Upper right corner at its back. An axis where the two corners are equal runs on")]
     public Vector3 High { get; init; }
 
+    [Description("Outline of its face with the openings in it, in meters on the wall. Omit for the whole box")]
+    public Option<ArcPolygon> Outline { get; init; }
+
     [Description("What stands on the plumb line")]
     public material_landing Along { get; init; }
 
@@ -62,10 +66,27 @@ public sealed record LayoutWall {
 
     public Seq<LayoutChoice> Choices { get; init; }
 
-    internal unsafe material_unit_object Parameters(PinnedMemory pins) => new() {
-        origin = Origin, low = Low, high = High, along = Along, up = Up, @object = Object,
-        choices = new() { first = pins.Of<material_unit_choice>(Choices.Map(static choice => choice.Parameters).ToArray()), count = (uint)Choices.Count },
-    };
+    internal unsafe material_unit_object Parameters(PinnedMemory pins) {
+        material_unit_choice[] choices = [.. Choices.Map(static choice => choice.Parameters)];
+        material_set_corner[] edges = [.. Outline.ToSeq().Bind(static outline => outline.Shell.Cons(outline.Holes)).Map(static (ring, index) => Edges(ring, checked((ushort)index))).Flatten()];
+        return new() {
+            origin = Origin, low = Low, high = High, along = Along, up = Up, @object = Object,
+            choices = new() { first = pins.Of<material_unit_choice>(choices), count = (uint)choices.Length },
+            edges = new() { first = pins.Of<material_set_corner>(edges), count = (uint)edges.Length },
+        };
+    }
+
+    private static Seq<material_set_corner> Edges(Seq<ArcVertex> ring, ushort number) {
+        return ring.Zip(ring.Tail + ring.Take(1), Halved).Flatten().Map(vertex => new material_set_corner {
+            place = new((float)vertex.Position.Real, (float)vertex.Position.Imaginary), bulge = (float)vertex.Bulge, ring = number,
+        }).Strict();
+
+        static Seq<ArcVertex> Halved(ArcVertex from, ArcVertex to) {
+            double half = double.Tan(double.Atan(from.Bulge) / 2d);
+            return double.Abs(from.Bulge) <= 1d ? [from]
+                : [from with { Bulge = half }, new(from.Position + (to.Position - from.Position) * (1d - Complex.ImaginaryOne * from.Bulge) / 2d, half)];
+        }
+    }
 }
 
 // --- [REQUESTS]
@@ -137,16 +158,13 @@ public sealed record MaterialPiece {
     [Description("Distance its face stands out from the wall, below 0 where it is set back")]
     public double Projection { get; init; }
 
-    [Description("Sides of the outline counterclockwise, then of each hole clockwise, every side from where the one before it ends. A sawn side is one a cut made")]
-    public required Seq<Seq<(Complex Start, VectorSegment Segment, bool Sawn)>> Rings { get; init; }
+    [Description("Outline on the face with the holes in it. A side a saw made is marked as cut")]
+    public required ArcPolygon Outline { get; init; }
 
     [Description("False where a drawing shapes the unit. The outline is then a rectangle of its size")]
     public bool IsTraced { get; init; } = true;
 
-    public bool IsCut => Rings.Exists(static ring => ring.Exists(static side => side.Sawn));
-
-    [Description("The outline and its holes as closed curves, arcs kept as arcs")]
-    public VectorPath Outline => new(Rings.Map(static ring => new VectorSubpath(ring[0].Start, ring.Map(static side => side.Segment).Strict(), Closed: true)).Strict());
+    public bool IsCut => Outline.Shell.Cons(Outline.Holes).Exists(static ring => ring.Exists(static side => side.IsCut));
 }
 
 [Description("Units of one kind and lot on the faces. One seen on several faces counts once")]
@@ -176,7 +194,7 @@ public sealed record MaterialPieces(Seq<MaterialPiece> Pieces, MaterialOrder Ord
         => IO.lift(() => LayoutReading.Units(design, request, last?.Room.Widened ?? LayoutRoom.Usual));
 
     [Description("Pieces of one face as closed curves, in meters. The space between two of them is a joint")]
-    public VectorPath Drawing(int face = 0) => new(Pieces.Filter(piece => piece.Face == face).Bind(static piece => piece.Outline.Subpaths).Strict());
+    public VectorPath Drawing(int face = 0) => new(Pieces.Filter(piece => piece.Face == face).Bind(static piece => VectorPath.Of(piece.Outline).Subpaths).Strict());
 }
 
 [Description("One way to start the rows of a wall, with the cuts it makes on the first face and the units it takes on all of them. A wall takes it by its two landings")]
@@ -297,27 +315,21 @@ internal static unsafe class LayoutReading {
     private static MaterialPiece Piece(material_set_unit unit, material_set_corner[] corners, FrozenDictionary<uint, LayoutEntry> kinds, FrozenDictionary<uint, LayoutEntry> lots) {
         (Complex middle, Complex along) = (Planar(unit.middle), Planar(unit.along));
         bool traced = unit.corner_count > 0u;
-        Seq<(ushort Ring, Complex Place, double Bulge, bool Sawn)> stated = traced
-            ? toSeq(corners.AsSpan((int)unit.first_corner, (int)unit.corner_count).ToArray()).Map(static corner => (corner.ring, Planar(corner.place), (double)corner.bulge, corner.sawn > 0)).Strict()
-            : Seq(new Complex(-0.5d, -0.5d), new Complex(0.5d, -0.5d), new Complex(0.5d, 0.5d), new Complex(-0.5d, 0.5d))
-                .Map(corner => ((ushort)0, middle + along * new Complex(corner.Real * unit.size.X, corner.Imaginary * unit.size.Y), 0d, false)).Strict();
         return new() {
             Element = unit.element, Part = (int)unit.piece, Face = (int)unit.region,
             Place = new(unit.address[0], unit.address[1], unit.address[2]),
             Kind = Entry(kinds, unit.kind), Lot = Entry(lots, unit.lot),
             Middle = middle, Along = along, Size = (unit.size.X, unit.size.Y, unit.depth), Depth = unit.piece_depth, Projection = unit.projection,
             Stock = unit.stock.X > 0f ? Some(((double)unit.stock.X, (double)unit.stock.Y, (double)unit.stock.Z)) : None,
-            Rings = toSeq(stated.GroupBy(static corner => corner.Ring)).Map(static ring => Closed(toSeq(ring).Strict())).Strict(),
+            Outline = traced ? Traced() : ArcPolygon.Rectangle(-unit.size.X / 2d, -unit.size.Y / 2d, unit.size.X / 2d, unit.size.Y / 2d).Placed(middle, along),
             IsTraced = traced,
         };
 
-        static Seq<(Complex Start, VectorSegment Segment, bool Sawn)> Closed(Seq<(ushort Ring, Complex Place, double Bulge, bool Sawn)> ring)
-            => ring.Zip(ring.Tail + ring.Head.ToSeq()).Map(static side => (side.First.Place, Side(side.First.Place, side.Second.Place, side.First.Bulge), side.First.Sawn)).Strict();
-    }
-
-    private static VectorSegment Side(Complex from, Complex to, double bulge) {
-        double radius = Complex.Abs(to - from) * (1d + bulge * bulge) / (4d * double.Abs(bulge));
-        return bulge is 0d ? new VectorSegment.Line(to) : new VectorSegment.Arc(radius, radius, 0d, Large: double.Abs(bulge) > 1d, Sweep: bulge > 0d, to);
+        ArcPolygon Traced() {
+            Seq<Seq<ArcVertex>> rings = toSeq(corners.AsSpan((int)unit.first_corner, (int)unit.corner_count).ToArray().GroupBy(static corner => corner.ring, static corner =>
+                new ArcVertex(Planar(corner.place), corner.bulge) { IsCut = corner.sawn > 0 })).Map(static ring => toSeq(ring).Strict()).Strict();
+            return new ArcPolygon(rings[0], rings.Tail);
+        }
     }
 
     private static Complex Planar(Vector2 place) => new(place.X, place.Y);
