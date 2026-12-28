@@ -21,7 +21,7 @@ lazy from ufo2ft.featureWriters.markFeatureWriter import LIGA_SEPARATOR, MARK_PR
 lazy from rasm.fonts.drawing import measures
 lazy from rasm.fonts.faces import Face
 lazy from rasm.fonts.sources.glyphs import Anchor, Glyph, Role, Side, Source
-lazy from rasm.fonts.sources.lookups import Adjustment, ChainedAdjustment, ChainedSubstitution, Context, Substitution, ValueRecord
+lazy from rasm.fonts.sources.lookups import Adjustment, Applied, ChainedAdjustment, ChainedSubstitution, Context, members, Substitution, ValueRecord
 lazy from rasm.fonts.sources.outlines import Box, Outline
 lazy from rasm.records.faults import Outcome
 lazy from rasm.records.iterables import grouped
@@ -31,12 +31,13 @@ lazy from rasm.records.iterables import grouped
 
 @dataclass(frozen=True, kw_only=True)
 class _Line:
-    """Letters of a face that take marks, set beside each other at their kerned distance."""
+    """Letters of a face that take marks, set beside each other at their joints or their kerned distance, and the height they join at, `None` where that differs from letter to letter."""
 
     glyphs: tuple[Glyph, ...]
     kerns: Mapping[bool, Mapping[tuple[str, ...], int]]
     upem: int
     clearance: float
+    level: float | None
 
     @cached_property
     def names(self) -> tuple[str, ...]:
@@ -49,12 +50,26 @@ class _Line:
         return _grown([glyph.outline.region for glyph in self.glyphs], self.clearance)
 
     def beside(self, owner: int, /, *, after: bool) -> tuple[NDArray[numpy.intp], Mapping[bool, NDArray[numpy.float64]]]:
-        """Letters that can stand on one side of a marked letter by their joining forms, with the place of each from the letter's own origin where it is marked itself and where it is bare."""
-        glyph, name = self.glyphs[owner], self.names[owner]
-        letters = tuple(index for index, other in enumerate(self.glyphs) if (other.name.form.right == glyph.name.form.left if after else other.name.form.left == glyph.name.form.right))
+        """Letters that can stand on one side of a marked letter by their joining forms, with the place of each from the letter's own origin where it is marked itself and where it is bare. A letter that opens a word at a height its other letters decide is left out."""
+        glyph = self.glyphs[owner]
+        letters = tuple(
+            index
+            for index, other in enumerate(self.glyphs)
+            for first, second in ((glyph, other) if after else (other, glyph),)
+            if second.name.form.right == first.name.form.left and (first.name.form.left or self.level is not None or not second.name.form.left)
+        )
+
+        def step(first: Glyph, second: Glyph, kerns: Mapping[tuple[str, ...], int], /) -> tuple[float, float]:
+            """Way from the origin of a letter to that of the one after it."""
+            level, joined = self.level or 0.0, first.name.form.left
+            if joined and first.anchor("exit").is_some() and second.anchor("entry").is_some():
+                (left, foot), (right, top) = measures.joint(first, level, after=True), measures.joint(second, level, after=False)
+                return left - right, foot - top
+            rise = level - measures.joint(second, level, after=True)[1] if second.name.form.left and not joined else 0.0
+            return -second.advance - kerns.get((first.name.text, second.name.text), 0), rise
 
         def places(kerns: Mapping[tuple[str, ...], int], /) -> NDArray[numpy.float64]:
-            held = ((-self.glyphs[index].advance - kerns.get((name, self.names[index]), 0) if after else glyph.advance + kerns.get((self.names[index], name), 0), 0.0) for index in letters)
+            held = (step(glyph, other, kerns) if after else tuple(-way for way in step(other, glyph, kerns)) for other in (self.glyphs[index] for index in letters))
             return numpy.array(tuple(held), dtype=numpy.float64).reshape(-1, 2)
 
         return numpy.array(letters, dtype=numpy.intp), {marked: places(self.kerns[marked or after]) for marked in (False, True)}
@@ -105,10 +120,10 @@ def parted(source: Source, face: Face, /) -> Source:
     Dots slide inside their letter or a quarter of their width past it, and go up or down by as much as takes them past another row of their height. Marks on that side of the letter stay off them.
 
     Returns:
-        The source with the forms and the lookups that set them, dots over the letters before dots under them.
+        The source with the forms, each after the letter it is of, so that a class holding both is one range of glyphs, and the lookups that set them, dots over the letters before dots under them.
     """
     drawn = tuple(source.drawn(glyph.name.text) for glyph in (*source.by_role(Role.LETTER), *_ligatures(source)) if source.bounds(glyph.name.text))
-    line = _Line(glyphs=drawn, kerns={False: {}, True: {}}, upem=source.upem, clearance=face.proportions.joined_dot_gap * source.upem)
+    line = _Line(glyphs=drawn, kerns={False: {}, True: {}}, upem=source.upem, clearance=face.proportions.joined_dot_gap * source.upem, level=measures.line(source))
     nuqta, clearance = measures.nuqta(source, face.dotted).area, face.proportions.clearance * source.upem
     order = max((lookup.order for lookup in source.lookups), default=0) + 1
 
@@ -132,7 +147,7 @@ def parted(source: Source, face: Face, /) -> Source:
         done = held.replaced(*alternates.values())
         variants = grouped((_base(glyph), glyph.name.text) for glyph in done.glyphs)
         contexts = tuple(
-            Context[tuple[Substitution, ...]](
+            Context[Applied](
                 backtrack=((*(name for letter in sorted(before) for name in variants[line.names[letter]]),),) if before else (),
                 input=((tuple(changed), (Substitution(features=frozendict(), rules=frozendict({(form,): (alternates[form, move].name.text,) for form in changed})),)),),
                 lookahead=((*(name for letter in sorted(after) for name in variants[line.names[letter]]),),) if after else (),
@@ -143,7 +158,8 @@ def parted(source: Source, face: Face, /) -> Source:
         lookup = ChainedSubstitution(features=frozendict(calt=frozendict()), order=order, flags=LOOKUP_FLAG_IGNORE_MARKS, rules=contexts)
         return copy.replace(done, lookups=(*done.lookups, *((lookup,) if contexts else ())))
 
-    return reduce(moved, Side, source)
+    done = reduce(moved, Side, source)
+    return copy.replace(done, glyphs=tuple(*held for held in grouped((_base(glyph), glyph) for glyph in done.glyphs).values()))
 
 
 def _base(glyph: Glyph, /) -> str:
@@ -156,7 +172,7 @@ def _ligatures(source: Source, /) -> tuple[Glyph, ...]:
     formed = {
         target
         for lookup in source.lookups
-        for applied in ((lookup,) if isinstance(lookup, Substitution) else tuple(*held for rule in lookup.rules for _, held in rule.input) if isinstance(lookup, ChainedSubstitution) else ())
+        for applied in ((lookup,) if isinstance(lookup, Substitution) else lookup.substitutions if isinstance(lookup, ChainedSubstitution) else ())
         for targets in applied.rules.values()
         for target in targets
     }
@@ -217,7 +233,7 @@ def _dotted(line: _Line, side: Side, nuqta: float, gap: float, /) -> tuple[tuple
 
     def short(seat: _Seat, /) -> NDArray[numpy.bool]:
         """Whether each move goes up or down by no more than the height of the dots."""
-        _, low, _, high = seat.areas[True].bounds
+        _, low, _, high = shapely.bounds(seat.areas[True])
         return numpy.abs(seat.moves[:, 1]) <= (high - low) * 1.01
 
     def kept_off(seat: _Seat, letters: NDArray[numpy.intp], places: NDArray[numpy.float64], /, *, after: bool) -> NDArray[numpy.bool]:
@@ -347,18 +363,22 @@ def _line(source: Source, face: Face, /) -> _Line:
     """Letters, the ligatures a lookup forms from them, and the spaces a pause mark stands on, without the `calt` forms that take the moves of the letter they stand for."""
     letters = (glyph for glyph in source.by_role(Role.LETTER) if source.bounds(glyph.name.text))
     spaces = (source.named[name] for code in face.script.spaces if (name := source.key(code)) in source.named and source.named[name].anchors)
+    glyphs = tuple(source.drawn(glyph.name.text) for glyph in (*letters, *_ligatures(source), *spaces) if not _alternate(glyph))
+    names = frozenset(glyph.name.text for glyph in glyphs)
     return _Line(
-        glyphs=tuple(source.drawn(glyph.name.text) for glyph in (*letters, *_ligatures(source), *spaces) if not _alternate(glyph)),
-        kerns={marked: _kerns(source, marked=marked) for marked in (False, True)},
+        glyphs=glyphs,
+        kerns={marked: _kerns(source, names, marked=marked) for marked in (False, True)},
         upem=source.upem,
         clearance=face.proportions.clearance * source.upem,
+        level=measures.line(source),
     )
 
 
-def _kerns(source: Source, /, *, marked: bool) -> dict[tuple[str, ...], int]:
-    """Distance `kern` adds after the first letter of each pair, the lookups that see marks left out where one follows it."""
+def _kerns(source: Source, names: Container[str], /, *, marked: bool) -> dict[tuple[str, ...], int]:
+    """Distance `kern` adds after the first of each pair of some letters, the lookups that see marks left out where one follows it."""
     held = (lookup.rules for lookup in source.lookups if isinstance(lookup, Adjustment) and "kern" in lookup.features and (not marked or lookup.flags & LOOKUP_FLAG_IGNORE_MARKS))
-    return {pair: sum(values) for pair, values in grouped((pair, value.x_advance) for rules in held for pair, value in rules.items() if len(pair) > 1).items()}
+    rows = ((pair, value.x_advance) for rules in held for parts, value in rules.items() if len(parts) > 1 for pair in product(*(filter(names.__contains__, members(part)) for part in parts)))
+    return {pair: sum(values) for pair, values in grouped(rows).items()}
 
 
 def _alternate(glyph: Glyph, /) -> bool:
@@ -746,7 +766,7 @@ def _rules(
         still = _Obstacle(letter=seat.owner, marks=None, clear=numpy.ones(len(seat.moves), dtype=numpy.bool))
         lifts = {letter: abs(float(seat.moves[obstacle.move][1])) for (letter, marks), obstacle in behind.items() if marks == ("",)}
         stacked = (
-            *(copy.replace(obstacle, over=lifts.get(letter, 0.0)) if len(marks or ()) > 1 and marks and not marks[0] else obstacle for (letter, marks), obstacle in behind.items()),
+            *(copy.replace(obstacle, over=lifts.get(letter, 0.0)) if marks is not None and len(marks) > 1 and not marks[0] else obstacle for (letter, marks), obstacle in behind.items()),
             *(copy.replace(behind.get((letter, None), still), letter=letter, marks=stack, over=lift) for letter, lift in lifts.items() for stack in stacks if (letter, stack) not in behind),
         )
         held = {False: tuple(before[index].values()), True: stacked}
@@ -786,11 +806,11 @@ def _between(
     crossed = ~numpy.where(won, clear[1][:, [obstacle.move for obstacle in before]].T, clear[0][:, [obstacle.move for obstacle in after]])
     marks = tuple(list(dict.fromkeys(obstacle.marks for obstacle in side)) for side in sides)
     cells = numpy.ix_(*([held.index(obstacle.marks) for obstacle in side] for held, side in zip(marks, sides, strict=True)))
-    set_in_a_row = numpy.array([[None in {one, two} or (one, kind, two) in threes for two in marks[1]] for one in marks[0]])[cells]
-    single = numpy.array([[None not in {one, two} or max(len(one or ()), len(two or ())) < 2 for two in marks[1]] for one in marks[0]])[cells]
+    set_in_a_row = numpy.array([[one is None or two is None or (one, kind, two) in threes for two in marks[1]] for one in marks[0]])[cells]
+    single = numpy.array([[(one is None) == (two is None) or len(one or two or ()) < 2 for two in marks[1]] for one in marks[0]])[cells]
     apart = crossed & set_in_a_row & single
     heads = {obstacle.letter: place for place, obstacle in enumerate(after) if obstacle.marks == ("",)}
-    opened = apart[:, [heads.get(obstacle.letter, place) if obstacle.marks and not obstacle.marks[0] else place for place, obstacle in enumerate(after)]]
+    opened = apart[:, [heads.get(obstacle.letter, place) if obstacle.marks is not None and not obstacle.marks[0] else place for place, obstacle in enumerate(after)]]
     for at, to in numpy.argwhere(apart | (opened & set_in_a_row)).tolist():
         joint = before[at].clear & after[to].clear
         yield before[at], after[to], int(joint.argmax()) if crossed[at, to] and joint.any() else (before[at] if won[at, to] else after[to]).move

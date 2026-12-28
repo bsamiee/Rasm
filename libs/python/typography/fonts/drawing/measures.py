@@ -4,6 +4,7 @@ from statistics import median
 lazy from collections.abc import Callable, Collection, Mapping
 lazy import copy
 lazy from functools import cache
+lazy from itertools import product
 
 lazy from expression import option
 lazy from expression.collections import Block
@@ -15,8 +16,10 @@ from rasm.records.faults import combined, Outcome, present
 lazy from rasm.fonts.opentype import OpenTypeFont
 lazy from rasm.fonts.scripts.languages import Script
 lazy from rasm.fonts.sources.glyphs import Anchor, Component, Glyph, Role, Side, Source
+lazy from rasm.fonts.sources.lookups import Adjustment, Group, Lookup, members
 lazy from rasm.fonts.sources.names import Form, GlyphName
 lazy from rasm.fonts.sources.outlines import Box, Outline
+lazy from rasm.records.iterables import grouped
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -41,7 +44,7 @@ def requested(source: Source, codes: Collection[int], /) -> tuple[tuple[Glyph, i
 
 
 def mapped(source: Source, matrices: Mapping[str, Transform], /) -> Source:
-    """Maps glyphs and their references together, keeping components wherever the map of their target can be undone."""
+    """Maps glyphs, their references and their kerning together, keeping components wherever the map of their target can be undone."""
     inverse = cache(catch(Transform.inverse, exception=ZeroDivisionError))
 
     def changed(glyph: Glyph, /) -> Glyph:
@@ -59,7 +62,26 @@ def mapped(source: Source, matrices: Mapping[str, Transform], /) -> Source:
             components=kept,
         )
 
-    return copy.replace(source, glyphs=tuple(map(changed, source.glyphs)))
+    def moved(lookup: Lookup, /) -> Lookup:
+        """Kerning in the units of the glyphs it moves, each group parted by their scale."""
+        if not isinstance(lookup, Adjustment) or all((matrices[name].xx, matrices[name].yy) == (1.0, 1.0) for parts in lookup.rules for part in parts for name in members(part)):
+            return lookup
+
+        def scales(part: Group, /) -> dict[tuple[float, float], tuple[str, ...]]:
+            return grouped(((matrices[name].xx, matrices[name].yy), name) for name in members(part))
+
+        rows = tuple(
+            (tuple(names[0] if len(names) == 1 else names for _, names in chosen), tuple(scale for scale, _ in chosen), parts)
+            for parts in lookup.rules
+            for chosen in product(*(scales(part).items() for part in parts))
+        )
+        return copy.replace(
+            lookup,
+            rules=frozendict({key: lookup.rules[parts].scaled(*first) for key, (first, *_), parts in rows}),
+            following=frozendict({key: lookup.following[parts].scaled(*last) for key, (*_, last), parts in rows if parts in lookup.following}),
+        )
+
+    return copy.replace(source, glyphs=tuple(map(changed, source.glyphs)), lookups=tuple(map(moved, source.lookups)))
 
 
 def naming[T](change: Callable[[Glyph], T], /) -> Callable[[Glyph], T]:
@@ -95,32 +117,49 @@ def text_outline(original: OpenTypeFont, text: str, /) -> Outline:
 # --- [OUTLINES]
 
 
+def line(source: Source, /) -> float | None:
+    """Returns the height letters join at, `None` where most medial forms leave their neighbors at different heights, as the letters of a Nastaliq word climb."""
+    medial = tuple((joint(glyph, 0.0, after=False)[1], joint(glyph, 0.0, after=True)[1]) for glyph in source.by_role(Role.LETTER) if glyph.name.form is Form.MEDI)
+    return middle(tuple(y for pair in medial for y in pair)) if abs(middle(tuple(before - after for before, after in medial))) <= source.upem / 100 else None
+
+
+def joint(glyph: Glyph, line: float, /, *, after: bool) -> tuple[float, float]:
+    """Returns the point a glyph joins the letter before or after it at, its own where it has one, else the edge of its advance on the line."""
+    return next(((anchor.x, anchor.y) for anchor in glyph.joints if anchor.name == ("exit" if after else "entry")), (0.0 if after else glyph.advance, line))
+
+
 def join(source: Source, /) -> tuple[float, float] | None:
-    """Returns the foot and top of the joining stroke, the medians at the joining edges of the medial forms, `None` for a face without them."""
+    """Returns the foot and top of the joining stroke of letters that join on one line, the medians at the joints of the medial forms over how far each lies off that line, `None` for a face without them."""
+    level, reach = line(source), source.upem / 100
     edges = tuple(
-        box
+        (box.ymin - rise, box.ymax - rise)
         for glyph in source.by_role(Role.LETTER)
-        if glyph.name.form is Form.MEDI
+        if level is not None and glyph.name.form is Form.MEDI
         for drawn in (source.drawn(glyph.name.text),)
-        for low, high in ((drawn.advance - source.upem / 100, drawn.advance), (0.0, source.upem / 100))
-        if (box := drawn.outline.strip(low, high).bounds)
+        for after in (False, True)
+        for x, y in (joint(drawn, level, after=after),)
+        for rise in (y - level,)
+        if (box := (drawn.outline.strip(x, x + reach) if after else drawn.outline.strip(x - reach, x)).bounds)
     )
-    return (middle(tuple(box.ymin for box in edges)), middle(tuple(box.ymax for box in edges))) if edges else None
+    return (middle(tuple(low for low, _ in edges)), middle(tuple(high for _, high in edges))) if edges else None
 
 
 def dotted(glyph: Glyph, nuqta: float, /, sizes: tuple[float, float] = (0.0, 2.5)) -> tuple[Outline, tuple[Outline, ...]]:
-    """Splits a letter into its body and its dots and hamzas, any piece, with the pieces inside it, of a size in nuqtas that does not cross the baseline at a joining edge, none for a zero nuqta."""
+    """Splits a letter into its body and its dots and hamzas, any piece, with the pieces inside it, of a size in nuqtas that does not cross a joint, none for a zero nuqta."""
     match glyph.outline.groups if nuqta else ():
         case (body, *rest):
-            loose, joined = Block(rest).partition(lambda piece: sizes[0] * nuqta <= piece.area <= sizes[1] * nuqta and not joining(glyph.name.form, glyph.advance, piece.bounds))
+            loose, joined = Block(rest).partition(lambda piece: sizes[0] * nuqta <= piece.area <= sizes[1] * nuqta and not joining(glyph, piece.bounds))
             return sum(joined, start=body), tuple(loose)
         case _:
             return glyph.outline, ()
 
 
-def joining(form: Form, advance: float, box: Box | None, /) -> bool:
-    """Whether a piece crosses the baseline at an edge where its form joins, a joining stroke of a letter drawn in pieces."""
-    return box is not None and box.ymin <= 0 <= box.ymax and ((form.left and box.xmin <= 0) or (form.right and box.xmax >= advance))
+def joining(glyph: Glyph, box: Box | None, /) -> bool:
+    """Whether a piece of a glyph crosses the height it joins a neighbor at past the joint, a joining stroke of a letter drawn in pieces."""
+    if box is None:
+        return False
+    (left, exits), (right, enters) = (joint(glyph, 0.0, after=after) for after in (True, False))
+    return (glyph.name.form.left and box.ymin <= exits <= box.ymax and box.xmin <= left) or (glyph.name.form.right and box.ymin <= enters <= box.ymax and box.xmax >= right)
 
 
 def nuqta(source: Source, letter: int | None, /) -> Outline:

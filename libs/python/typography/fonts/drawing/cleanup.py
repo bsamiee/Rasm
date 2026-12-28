@@ -27,11 +27,12 @@ def cleaned(source: Source, face: Face | OrnamentFace, /) -> Outcome[Source]:
     """Cleans every drawn glyph, cuts spurs under the join, opens the counters that close first, and redraws each letter's single dots as the face's nuqta at least the dot gap off its body."""
     proportions, (counters, letter) = face.proportions, (face.script.counters, face.dotted) if isinstance(face, Face) else ((), None)
     widths = frozendict({source.key(code, form): width * source.upem for width in (proportions.counter_width,) if width is not None for code in counters for form in Form})
-    clean = measures.naming(partial(_cleaned, proportions, measures.join(source) if proportions.spurs_cut else None, measures.nuqta(source, letter), widths, source.upem))
+    join = (line, *stroke) if proportions.spurs_cut and (line := measures.line(source)) is not None and (stroke := measures.join(source)) is not None else None
+    clean = measures.naming(partial(_cleaned, proportions, join, measures.nuqta(source, letter), widths, source.upem))
     return Ok(source.replaced(*(clean(glyph) for glyph in source.glyphs if glyph.outline)))
 
 
-def _cleaned(proportions: Proportions, join: tuple[float, float] | None, nuqta: Outline, widths: frozendict[str, float], em: float, glyph: Glyph, /) -> Glyph:
+def _cleaned(proportions: Proportions, join: tuple[float, float, float] | None, nuqta: Outline, widths: frozendict[str, float], em: float, glyph: Glyph, /) -> Glyph:
     smoothed = _smoothed(proportions, em, glyph.outline)
     match glyph.role:
         case Role.LETTER if not any(map(unicodedata.decomposition, map(chr, glyph.name.codes))):
@@ -94,12 +95,13 @@ def _levels(values: Iterable[float], tolerance: float, /) -> frozendict[float, f
     return frozendict({value: centre for _, run in groupby(ordered, key=starts.__getitem__) for held in (tuple(run),) for centre in (fmean(held),) for value in held})
 
 
-def _cut(join: tuple[float, float] | None, glyph: Glyph, whole: Outline, /) -> Outline:
-    """Cuts the needle spurs a letter drops under the join on its joining side, pieces under half the join wide."""
+def _cut(join: tuple[float, float, float] | None, glyph: Glyph, whole: Outline, /) -> Outline:
+    """Cuts the needle spurs a letter drops under the join on its joining side, pieces under half the join wide, the join given by its line, foot and top."""
     match join, glyph:
-        case (low, high), Glyph(role=Role.LETTER, name=GlyphName(form=Form(left=True))):
+        case (line, foot, top), Glyph(role=Role.LETTER, name=GlyphName(form=Form(left=True))):
+            low = foot + measures.joint(glyph, line, after=True)[1] - line
             under = whole & copy.replace(ink, ymax=low).outline if (ink := whole.bounds) and ink.ymin < low else Outline()
-            spurs = tuple(copy.replace(extent.grown(1.0), ymax=low).outline for piece in under.pieces if (extent := piece.bounds) and extent.width < (high - low) / 2)
+            spurs = tuple(copy.replace(extent.grown(1.0), ymax=low).outline for piece in under.pieces if (extent := piece.bounds) and extent.width < (top - foot) / 2)
             return Outline.union(whole) - Outline.union(*spurs) if spurs else Outline.union(whole)
         case _:
             return whole

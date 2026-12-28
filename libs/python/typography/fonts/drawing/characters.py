@@ -22,7 +22,7 @@ lazy from rasm.fonts.faces import Face
 lazy from rasm.fonts.scripts.joining import joining_group
 lazy from rasm.fonts.scripts.languages import Composite, Language
 lazy from rasm.fonts.sources.glyphs import Component, Glyph, Role, Side, Source
-lazy from rasm.fonts.sources.lookups import Lookup, Substitution
+lazy from rasm.fonts.sources.lookups import Adjustment, Lookup, Substitution
 lazy from rasm.fonts.sources.names import Form, GlyphName
 lazy from rasm.fonts.sources.outlines import Box, Outline
 lazy from rasm.records.faults import Outcome
@@ -188,7 +188,7 @@ def _bodied(source: Source, face: Face, bases: frozenset[int], /) -> Source:
     nuqta = measures.nuqta(source, face.dotted).area
     return source.replaced(
         *(
-            Glyph.of(GlyphName(stem=(code,), form=form), model.advance, outline=measures.dotted(model, nuqta)[0])
+            copy.replace(Glyph.of(GlyphName(stem=(code,), form=form), model.advance, outline=measures.dotted(model, nuqta)[0]), anchors=model.joints)
             for code in sorted({*source.encoded, *bases})
             if not unicodedata.decomposition(chr(code)) and (group := joining_group(code)) is not None
             for form in Form.of(code)
@@ -312,13 +312,15 @@ def penned(source: Source, face: Face, /) -> Outcome[Source]:
 
 
 def _retained(lookup: Lookup, redrawn: frozenset[str], /) -> tuple[Lookup, ...]:
-    """Drops the redrawn digits from a lookup's own `pnum` and `tnum`, its other features kept whole."""
+    """Drops the redrawn digits from a lookup's own `pnum` and `tnum`, its other features kept whole, and from kerning."""
     widths = {"pnum", "tnum"}
     match lookup:
         case Substitution(features=features, rules=rules) if widths & features.keys():
             kept, selected = (frozendict({tag: systems for tag, systems in features.items() if (tag in widths) is chosen}) for chosen in (False, True))
             remaining = frozendict({parts: targets for parts, targets in rules.items() if redrawn.isdisjoint(parts)})
             return (*((copy.replace(lookup, features=kept),) if kept else ()), *((copy.replace(lookup, features=selected, rules=remaining),) if remaining else ()))
+        case Adjustment():
+            return (changed,) if (changed := lookup.without(redrawn)).rules else ()
         case _:
             return (lookup,)
 

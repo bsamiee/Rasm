@@ -135,6 +135,11 @@ class Glyph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the anchor with a name."""
         return option.of_optional(next((anchor for anchor in self.anchors if anchor.name == name), None))
 
+    @property
+    def joints(self) -> tuple[Anchor, ...]:
+        """Points the glyph joins its neighbors at, `entry` toward the letter before it and `exit` toward the one after, none for one that joins at the edges of its advance."""
+        return tuple(anchor for anchor in self.anchors if anchor.name in {"entry", "exit"})
+
 
 # --- [SOURCES]
 

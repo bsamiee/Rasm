@@ -14,9 +14,9 @@ lazy from scipy.ndimage import maximum_filter1d
 
 lazy from rasm.fonts.drawing import measures
 lazy from rasm.fonts.faces import Face
-lazy from rasm.fonts.scripts.joining import JoiningType
+lazy from rasm.fonts.scripts.joining import cursive, JoiningType
 lazy from rasm.fonts.sources.glyphs import Glyph, Role, Side, Source
-lazy from rasm.fonts.sources.lookups import Adjustment, ChainedAdjustment, Context, ValueRecord
+lazy from rasm.fonts.sources.lookups import Adjustment, ChainedAdjustment, Context, Group, ValueRecord
 lazy from rasm.fonts.sources.names import Form
 lazy from rasm.fonts.sources.outlines import Box, Outline
 lazy from rasm.records.faults import Outcome
@@ -25,7 +25,7 @@ lazy from rasm.records.faults import Outcome
 
 
 def spaced(source: Source, face: Face, /) -> Outcome[Source]:
-    """Sets the word spaces from the original's shaped prose, kerns the letters that end a part, and widens a space under a mark wider than it.
+    """Sets the word spaces from the original's shaped prose, kerns the letters that end a part, and widens a space under a mark wider than it. The original's kerning stays between glyphs of scripts that do not join, and between letters that join on several lines.
 
     Returns:
         Ok(source), `ABSENT` for a face without a drawn stem.
@@ -37,13 +37,15 @@ def spaced(source: Source, face: Face, /) -> Outcome[Source]:
         spaced = source.replaced(
             *(copy.replace(glyph, advance=width, anchors=tuple(copy.replace(anchor, x=width / 2) for anchor in glyph.anchors)) for name in blanks for glyph in (source.named[name],))
         )
-        kern = frozendict(kern=frozendict[tuple[str, str], bool]())
-        inherited = (
-            msgspec.structs.replace(lookup, features=features)
+        kern, line = frozendict(kern=frozendict[tuple[str, str], bool]()), measures.line(source)
+        letters = frozenset(glyph.name.text for glyph in source.glyphs if line is not None and glyph.role in {Role.LETTER, Role.LIGATURE} and any(map(cursive, glyph.name.codes)))
+        inherited = tuple(
+            msgspec.structs.replace(held, features=features)
             for lookup in source.lookups
-            if (features := frozendict({tag: systems for tag, systems in lookup.features.items() if not isinstance(lookup, Adjustment) or tag not in kern}))
+            for held, chosen in ((lookup, False), *(((lookup.without(letters), True),) if isinstance(lookup, Adjustment) else ()))
+            if (features := frozendict({tag: systems for tag, systems in lookup.features.items() if not isinstance(lookup, Adjustment) or (tag in kern) is chosen})) and held.rules
         )
-        marked, bare = _pairs(source, face, stem, blanks, width)
+        marked, bare = (frozendict[tuple[Group, ...], ValueRecord](),) * 2 if line is None else _pairs(source, face, stem, blanks, width, line)
         floor = face.proportions.clearance * source.upem
         widened = tuple(
             Context[ValueRecord | None](input=((blanks, ValueRecord(x_placement=otRound(grow / 2), x_advance=otRound(grow))), ((glyph.name.text,), None)))
@@ -99,7 +101,7 @@ def _blanks(source: Source, face: Face, /) -> tuple[str, ...]:
     return tuple(sorted(name for name, glyph in source.named.items() if blank(glyph) and source.bounds(name) is None))
 
 
-def _pairs(source: Source, face: Face, stem: Box, blanks: tuple[str, ...], width: float, /) -> tuple[frozendict[tuple[str, ...], ValueRecord], ...]:
+def _pairs(source: Source, face: Face, stem: Box, blanks: tuple[str, ...], width: float, line: float, /) -> tuple[frozendict[tuple[Group, ...], ValueRecord], ...]:
     """Kerning of each letter and ligature that joins nothing after it to the median gap after upright letters, kept the clearance off the next part's first two letters and the next word's first.
 
     Returns:
@@ -112,7 +114,11 @@ def _pairs(source: Source, face: Face, stem: Box, blanks: tuple[str, ...], width
         if not (glyph.role is Role.LETTER and JoiningType.of(glyph.name.codes[0]) is JoiningType.CAUSING) and (drawn := source.drawn(glyph.name.text)).outline
     )
     vowels = tuple(*measures.vowels(source, script, side) for side in Side)
-    outlines = tuple((glyph.outline, glyph.outline | measures.seated(glyph, vowels) if glyph.name.form is not Form.MEDI else Outline()) for glyph in letters)
+    outlines = tuple(
+        tuple(outline.shifted(0.0, rise) if rise else outline for outline in (glyph.outline, glyph.outline | measures.seated(glyph, vowels) if glyph.name.form is not Form.MEDI else Outline()))
+        for glyph in letters
+        for rise in (line - measures.joint(glyph, line, after=True)[1] if glyph.name.form.left else 0.0,)
+    )
     frame = reduce(Box.__or__, tuple(box for pair in outlines for outline in pair if (box := outline.bounds)) or (stem,))
     strips = frame.strips(proportions.kern_rows, axis=1)
     starts, ends = (

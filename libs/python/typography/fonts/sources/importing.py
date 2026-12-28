@@ -1,9 +1,10 @@
-"""Import of a compiled font into an editable source: glyph names from characters and substitutions, outlines, anchors, records, and substitution lookups."""
+"""Import of a compiled font into an editable source: glyph names from characters and substitutions, outlines, anchors, records, substitutions, and kerning."""
 
 lazy from collections import Counter, deque
 lazy from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 lazy import copy
-lazy from functools import partial
+lazy from functools import cache, partial
+lazy from graphlib import CycleError, TopologicalSorter
 lazy from itertools import chain
 lazy import unicodedata
 
@@ -15,15 +16,16 @@ lazy from fontTools.ttLib import TTLibError
 lazy from fontTools.ttLib.tables.otBase import BaseTable
 lazy from fontTools.ttLib.tables.otTables import AlternateSubst, Coverage, LigatureSubst, MultipleSubst, SingleSubst
 lazy from fontTools.unicodedata import script_extension
+lazy import numpy
 
 lazy from rasm.fonts.faces import Face, OrnamentFace
 lazy from rasm.fonts.opentype import OpenTypeFont
 lazy from rasm.fonts.sources.glyphs import Anchor, Glyph, Role, Side, Source
-lazy from rasm.fonts.sources.lookups import ChainedSubstitution, Context, native_layout, Substitution, subtables
+lazy from rasm.fonts.sources.lookups import Adjustment, ChainedSubstitution, Context, Group, native_layout, Substitution, subtables, ValueRecord
 lazy from rasm.fonts.sources.names import Form, GlyphName
 lazy from rasm.fonts.sources.outlines import Outline
 lazy from rasm.records.faults import Fault, Outcome, Reason
-lazy from rasm.records.iterables import grouped
+lazy from rasm.records.iterables import grouped, reachable
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -31,10 +33,11 @@ lazy from rasm.records.iterables import grouped
 def imported(original: OpenTypeFont, face: Face | OrnamentFace, /) -> Outcome[Source]:
     """Reads a TrueType or CFF font into an editable source of a face.
 
-    What the face's coverage excludes is left out, as are `aalt`, which repeats the alternates of other features, and all positioning but mark attachment, which the drawing steps set anew.
+    What the face's coverage excludes is left out, as is `aalt`, which repeats the alternates of other features.
+    Of the positioning come the anchors marks attach at, the points letters join at (`entry` and `exit`) and the kerning of pairs. The rest, contextual positioning among it, is left to the drawing steps.
 
     Returns:
-        Ok(source), `UNREADABLE` for tables fontTools refuses or that lack a field, `OUTSIDE` naming each GSUB lookup of a kind or format a source holds no record for.
+        Ok(source), `UNREADABLE` for tables fontTools refuses or that lack a field, `OUTSIDE` naming each GSUB lookup of a kind or format a source holds no record for, or the ones that nest each other in a circle.
     """
     try:
         return _read(original, face)
@@ -47,23 +50,26 @@ def _read(original: OpenTypeFont, face: Face | OrnamentFace, /) -> Outcome[Sourc
     cmap, order, glyphs = font.getBestCmap() or {}, font.getGlyphOrder(), font.getGlyphSet()
     gsub, gpos = map(native_layout, (font.get("GSUB"), font.get("GPOS")) if isinstance(face, Face) else (None, None))
     native, features = gsub[2], _registrations(*gsub)
-    held = {index: tuple(subtables(native[index])) for index in features}
-    decoded = {index: tuple((sub, _chains(sub, order=order)) for sub in group if _rules(sub) is None) for index, group in held.items()}
-    contexts = {index: tuple(*rules for _, rules in found if rules is not None) for index, found in decoded.items() if found}
-    inherited = {inner: features[index] for index, rules in contexts.items() for rule in rules for _, references in rule.input for inner in references}
-    nested = {index: tuple(subtables(native[index])) for index in inherited.keys() - held.keys()}
-    refused = tuple(
-        dict.fromkeys(
-            f"lookup {index} {type(sub).__name__} of {' '.join((inherited | features)[index])}"
-            for index, sub in (
-                *((index, sub) for index, found in decoded.items() for sub, rules in found if rules is None),
-                *((index, sub) for index, group in nested.items() for sub in group if _rules(sub) is None),
-            )
-        )
-    )
+
+    @cache
+    def decoded(index: int, /) -> tuple[tuple[BaseTable, tuple[Context[tuple[int, ...]], ...] | None], ...]:
+        """Contextual subtables of a lookup with their rules, `None` for one of a kind no rule holds."""
+        return tuple((sub, None if (rules := _chains(sub, order=order)) is None else tuple(rules)) for sub in subtables(native[index]) if _rules(sub) is None)
+
+    def nests(index: int, /) -> tuple[int, ...]:
+        return tuple(inner for _, rules in decoded(index) for rule in rules or () for _, references in rule.input for inner in references)
+
+    inherited = {inner: features[index] for index in features for inner in tuple(reachable((index,), nests))[1:]}
+    held = {index: tuple(subtables(native[index])) for index in (*features, *(inherited.keys() - features.keys()))}
+    refused = tuple(dict.fromkeys(f"lookup {index} {type(sub).__name__} of {' '.join((inherited | features)[index])}" for index in held for sub, rules in decoded(index) if rules is None))
     if refused:
         return Error(Fault.of(Reason.OUTSIDE, f"{face.postscript} GSUB", ", ".join(refused), member="substitutions of glyphs and contextual ones of formats 1 to 3 nesting them"))
-    simple = {index: group for index, group in (held | nested).items() if index not in contexts}
+    try:
+        ranked = tuple(TopologicalSorter({index: nests(index) for index in held}).static_order())
+    except CycleError as error:
+        return Error(Fault.of(Reason.OUTSIDE, f"{face.postscript} GSUB", f"lookups {' '.join(map(str, error.args[1]))}", member="contextual substitutions that end"))
+    contexts = {index: tuple(*rules for _, rules in found if rules is not None) for index in ranked if (found := decoded(index))}
+    simple = {index: group for index, group in held.items() if index not in contexts}
     plain = {index: {parts: targets[0] for parts, targets in grouped(rule for sub in group for rule in _rules(sub) or ()).items()} for index, group in simple.items()}
     match face:
         case Face(coverage=coverage):
@@ -75,7 +81,8 @@ def _read(original: OpenTypeFont, face: Face | OrnamentFace, /) -> Outcome[Sourc
             stems = {glyph: (code,) for code, glyph in sorted(cmap.items(), reverse=True) if unicodedata.category(chr(code)) == "Zs"}
             named = {glyph: GlyphName(stem=stems.get(glyph, glyph)) for glyph in order}
 
-    placed = tuple(*_placed(sub, named=named) for index in _registrations(*gpos) for sub in subtables(gpos[2][index]))
+    positioned = _registrations(*gpos)
+    placed = tuple(*_placed(sub, named=named) for index in positioned for sub in subtables(gpos[2][index]))
     anchors = grouped((glyph, point) for (glyph, _), point in sorted({(glyph, point.name): point for glyph, point in reversed(placed)}.items()))
     encodings = grouped((glyph, code) for code, glyph in kept.items())
     texts = {glyph: name.text for glyph, name in named.items()}
@@ -83,18 +90,19 @@ def _read(original: OpenTypeFont, face: Face | OrnamentFace, /) -> Outcome[Sourc
     def surviving(members: Iterable[str], /) -> tuple[str, ...]:
         return tuple(texts[glyph] for glyph in members if glyph in texts)
 
-    def qualified[L: (Substitution, ChainedSubstitution)](index: int, lookup: L, /) -> L:
-        attachment, flags = native[index].LookupFlag.to_bytes(2)
+    def qualified[L: (Substitution, ChainedSubstitution, Adjustment)](table: BaseTable, index: int, lookup: L, /) -> L:
+        attachment, flags = table.LookupFlag.to_bytes(2)
         return msgspec.structs.replace(
             lookup,
             order=index,
             flags=flags & ~LOOKUP_FLAG_USE_MARK_FILTERING_SET,
             mark_attachment=frozenset(surviving(glyph for glyph, klass in font["GDEF"].table.MarkAttachClassDef.classDefs.items() if klass == attachment)) if attachment else None,
-            mark_filtering=frozenset(surviving(font["GDEF"].table.MarkGlyphSetsDef.Coverage[native[index].MarkFilteringSet].glyphs)) if flags & LOOKUP_FLAG_USE_MARK_FILTERING_SET else None,
+            mark_filtering=frozenset(surviving(font["GDEF"].table.MarkGlyphSetsDef.Coverage[table.MarkFilteringSet].glyphs)) if flags & LOOKUP_FLAG_USE_MARK_FILTERING_SET else None,
         )
 
-    models = {
+    models: dict[int, Substitution | ChainedSubstitution] = {
         index: qualified(
+            native[index],
             index,
             Substitution(
                 features=features.get(index, frozendict()),
@@ -104,11 +112,12 @@ def _read(original: OpenTypeFont, face: Face | OrnamentFace, /) -> Outcome[Sourc
         )
         for index, rules in plain.items()
     }
-    substitutions = models | {
-        index: qualified(
+    for index, found in contexts.items():
+        models[index] = qualified(
+            native[index],
             index,
             ChainedSubstitution(
-                features=features[index],
+                features=features.get(index, frozendict()),
                 rules=tuple(
                     Context(backtrack=back, input=tuple((members, tuple(models[inner] for inner in references)) for members, (_, references) in zip(inputs, rule.input)), lookahead=ahead)
                     for rule in found
@@ -117,24 +126,31 @@ def _read(original: OpenTypeFont, face: Face | OrnamentFace, /) -> Outcome[Sourc
                 ),
             ),
         )
-        for index, found in contexts.items()
-    }
-    drawings = (
-        Glyph(name=name, advance=own.width, codes=frozenset(encodings.get(glyph, ())), outline=Outline.of(lambda pen: own.draw(DecomposingFilterPen(pen, glyphs))), anchors=anchors.get(glyph, ()))
-        for glyph, name in named.items()
-        for own in (glyphs[glyph],)
-    )
-    return Ok(
-        Source(
-            face=face,
-            original=original,
-            upem=original.upem,
-            glyphs=tuple(glyph for glyph in drawings if glyph.outline or glyph.role is not Role.ORNAMENT),
-            info=original.info,
-            metrics=original.metrics,
-            lookups=tuple(substitutions[index] for index in features),
+    drawings = tuple(
+        glyph
+        for native_name, name in named.items()
+        for own in (glyphs[native_name],)
+        for glyph in (
+            Glyph(
+                name=name,
+                advance=own.width,
+                codes=frozenset(encodings.get(native_name, ())),
+                outline=Outline.of(lambda pen: own.draw(DecomposingFilterPen(pen, glyphs))),
+                anchors=anchors.get(native_name, ()),
+            ),
         )
+        if glyph.outline or glyph.role is not Role.ORNAMENT
     )
+    drawn = {glyph.name.text for glyph in drawings}
+    kerning = tuple(
+        qualified(table, index, Adjustment(features=frozendict(kern=registered["kern"]), rules=rules, following=following))
+        for index, registered in positioned.items()
+        if "kern" in registered
+        for table in (gpos[2][index],)
+        for rules, following in (_kerned(tuple(sub for sub in subtables(table) if sub.LookupType == 2), {glyph: name for glyph, name in texts.items() if name in drawn}),)
+        if rules
+    )
+    return Ok(Source(face=face, original=original, upem=original.upem, glyphs=drawings, info=original.info, metrics=original.metrics, lookups=(*(models[index] for index in features), *kerning)))
 
 
 def _registrations(scripts: Sequence[BaseTable], records: Sequence[BaseTable], native: Sequence[BaseTable], /) -> dict[int, frozendict[str, frozendict[tuple[str, str], bool]]]:
@@ -282,9 +298,67 @@ def _text_names(
     return named
 
 
+def _kerned(subs: tuple[BaseTable, ...], texts: Mapping[str, str], /) -> tuple[frozendict[tuple[Group, ...], ValueRecord], ...]:
+    """Changes of the first and of the second glyph of each pair a lookup moves, the first subtable that holds a pair deciding it as a shaper reads them, glyphs with the same changes beside every other in one group."""
+    firsts = tuple(dict.fromkeys(glyph for sub in subs for glyph in sub.Coverage.glyphs if glyph in texts))
+    named = dict.fromkeys(glyph for sub in subs for glyph in (sub.ClassDef2.classDefs if sub.Format == 2 else (record.SecondGlyph for held in sub.PairSet for record in held.PairValueRecord)))
+    seconds = tuple(glyph for glyph in named if glyph in texts)
+    rows, columns = ({glyph: place for place, glyph in enumerate(glyphs)} for glyphs in (firsts, seconds))
+    still = (ValueRecord(), ValueRecord())
+    changes = {still: 0}
+    table = numpy.full((len(firsts), len(seconds) + 1), -1, dtype=numpy.intp)
+
+    def change(record: BaseTable, /) -> int:
+        """Place of the two changes a record holds among those of the lookup."""
+        first, second = (
+            ValueRecord(**{field: getattr(value, name, 0) for field, name in (("x_placement", "XPlacement"), ("y_placement", "YPlacement"), ("x_advance", "XAdvance"), ("y_advance", "YAdvance"))})
+            for value in (record.Value1, record.Value2)
+        )
+        return changes.setdefault((first, second), len(changes))
+
+    for sub in subs:
+        starts = tuple((rows[glyph], place, glyph) for place, glyph in enumerate(sub.Coverage.glyphs) if glyph in rows)
+        if sub.Format == 2:
+            classes = numpy.array([sub.ClassDef2.classDefs.get(glyph, 0) for glyph in (*seconds, None)], dtype=numpy.intp)
+            held = {klass: numpy.array(list(map(change, record.Class2Record)), dtype=numpy.intp)[classes] for klass, record in enumerate(sub.Class1Record)}
+            for row, _, glyph in starts:
+                table[row] = numpy.where(table[row] < 0, held[sub.ClassDef1.classDefs.get(glyph, 0)], table[row])
+        else:
+            for row, place, _ in starts:
+                for record in sub.PairSet[place].PairValueRecord:
+                    if (column := columns.get(record.SecondGlyph)) is not None and table[row, column] < 0:
+                        table[row, column] = change(record)
+
+    table = numpy.maximum(table, 0)
+    alike = grouped((table[row].tobytes(), glyph) for glyph, row in rows.items())
+    kinds = table[[rows[glyphs[0]] for glyphs in alike.values()]]
+    rest = tuple(name for glyph, name in texts.items() if glyph not in columns)
+    beside = grouped((kinds[:, place].tobytes(), (place, glyph)) for place, glyph in enumerate((*seconds, None)))
+
+    def group(names: tuple[str, ...], /) -> Group:
+        return names[0] if len(names) == 1 else names
+
+    records = tuple(changes)
+    moved = {
+        (group(tuple(texts[glyph] for glyph in glyphs)), group(names)): records[place]
+        for row, glyphs in enumerate(alike.values())
+        for held in beside.values()
+        if (place := int(kinds[row, held[0][0]])) and (names := tuple(*(rest if glyph is None else (texts[glyph],)) for _, glyph in held))
+    }
+    return frozendict({pair: first for pair, (first, _) in moved.items()}), frozendict({pair: second for pair, (_, second) in moved.items() if second != still[1]})
+
+
 def _placed(sub: BaseTable, /, *, named: dict[str, GlyphName]) -> Iterator[tuple[str, Anchor]]:
-    """Anchors of a mark attachment subtable, with each class on its majority side."""
+    """Anchors of a mark attachment subtable, with each class on its majority side, and the points of one joining letters."""
     match sub:
+        case BaseTable(Coverage=Coverage(glyphs=letters), EntryExitRecord=joints):
+            yield from (
+                (str(letter), Anchor(name=label, x=point.XCoordinate, y=point.YCoordinate))
+                for letter, joint in zip(letters, joints, strict=True)
+                for label, point in (("entry", joint.EntryAnchor), ("exit", joint.ExitAnchor))
+                if point
+            )
+            return
         case BaseTable(MarkCoverage=Coverage(glyphs=marks), MarkArray=BaseTable(MarkRecord=records), BaseCoverage=Coverage(glyphs=bases), BaseArray=BaseTable(BaseRecord=rows)):
             attached = ((base, "", row.BaseAnchor) for base, row in zip(bases, rows))
         case BaseTable(MarkCoverage=Coverage(glyphs=marks), MarkArray=BaseTable(MarkRecord=records), LigatureCoverage=Coverage(glyphs=bases), LigatureArray=BaseTable(LigatureAttach=rows)):

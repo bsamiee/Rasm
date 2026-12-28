@@ -16,7 +16,7 @@ lazy from rasm.fonts.drawing import measures
 lazy from rasm.fonts.faces import Face
 lazy from rasm.fonts.scripts.languages import Tashkil
 lazy from rasm.fonts.sources.glyphs import Glyph, Role, Side, Source
-lazy from rasm.fonts.sources.lookups import ChainedSubstitution, Context, Substitution
+lazy from rasm.fonts.sources.lookups import Applied, ChainedSubstitution, Context, Substitution
 lazy from rasm.fonts.sources.names import Form
 lazy from rasm.fonts.sources.outlines import Box, Outline
 lazy from rasm.records.faults import Outcome
@@ -139,9 +139,7 @@ def _annotated(source: Source, face: Face, stem: Box, scale: Transform, /) -> So
         if glyph.outline and glyph.outline.stroke < 0.85 * pen
     )
     rules = tuple(
-        Context[tuple[Substitution, ...]](
-            input=(((source.key(code),), (Substitution(features=frozendict(), rules=frozendict({(source.key(code),): (source.key(ord(vowel)),)})),)),), lookahead=((source.key(meem),),)
-        )
+        Context[Applied](input=(((source.key(code),), (Substitution(features=frozendict(), rules=frozendict({(source.key(code),): (source.key(ord(vowel)),)})),)),), lookahead=((source.key(meem),),))
         for code in sorted({code for glyph in source.by_role(Role.MARK) for code in glyph.name.codes if code in glyph.codes})
         for name in (unicodedata.name(chr(code)),)
         if name.endswith("TAN")

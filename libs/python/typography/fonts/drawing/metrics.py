@@ -93,16 +93,15 @@ def scaled(source: Source, face: Face, /) -> Outcome[Source]:
     metrics, unit = source.metrics, face.units_per_em / source.upem
     return measures.placement(source, script.stem).map(
         lambda placed: copy.replace(
-            source,
-            upem=face.units_per_em,
-            glyphs=measures.mapped(
+            measures.mapped(
                 source,
                 {
                     glyph.name.text: transform.Scale(factor * unit if glyph.name.codes and all(script.code in script_extension(chr(code)) for code in glyph.name.codes) else unit)
                     for factor in (min(height * source.upem / placed[1].ymax if height is not None else 1.0, most * source.upem / (placed[2].xx * span) if span else math.inf),)
                     for glyph in source.glyphs
                 },
-            ).glyphs,
+            ),
+            upem=face.units_per_em,
             metrics=metrics.scaled(unit),
         )
     )

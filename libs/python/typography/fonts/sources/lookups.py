@@ -1,14 +1,17 @@
 """OpenType GSUB and GPOS lookups of a font source, by glyph name."""
 
 from typing import Annotated
-lazy from collections.abc import Iterator, Sequence
+lazy from collections.abc import Container, Iterator, Mapping, Sequence
 
 import msgspec
+lazy from fontTools.misc.roundTools import otRound
 lazy from fontTools.ttLib.tables.otBase import BaseTable, BaseTTXConverter
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Tag = Annotated[str, msgspec.Meta(min_length=4, max_length=4, pattern=r"\A[!-~]+ *\Z")]
+type Group = str | tuple[str, ...]
+type Applied = tuple[Substitution | ChainedSubstitution, ...]
 
 
 class ValueRecord(msgspec.Struct, frozen=True, kw_only=True):
@@ -18,6 +21,12 @@ class ValueRecord(msgspec.Struct, frozen=True, kw_only=True):
     y_placement: int = 0
     x_advance: int = 0
     y_advance: int = 0
+
+    def scaled(self, across: float, up: float, /) -> ValueRecord:
+        """Returns the change in the units of a glyph scaled by a factor each way."""
+        return ValueRecord(
+            x_placement=otRound(self.x_placement * across), y_placement=otRound(self.y_placement * up), x_advance=otRound(self.x_advance * across), y_advance=otRound(self.y_advance * up)
+        )
 
 
 class Context[T](msgspec.Struct, frozen=True, kw_only=True):
@@ -46,15 +55,38 @@ class Substitution(_Lookup, frozen=True, kw_only=True):
 
 
 class ChainedSubstitution(_Lookup, frozen=True, kw_only=True):
-    """GSUB replacement in context, each input class with the substitutions applied at it in order, a rule applying none an exception whose match no later rule takes."""
+    """GSUB replacement in context, each input class with the substitutions applied at it in order, contextual ones among them, a rule applying none an exception whose match no later rule takes."""
 
-    rules: tuple[Context[tuple[Substitution, ...]], ...]
+    rules: tuple[Context[Applied], ...]
+
+    @property
+    def substitutions(self) -> Iterator[Substitution]:
+        """Substitutions the rules apply, those of the contextual ones they nest included."""
+        for rule in self.rules:
+            for _, applied in rule.input:
+                for lookup in applied:
+                    yield from (lookup,) if isinstance(lookup, Substitution) else lookup.substitutions
 
 
 class Adjustment(_Lookup, frozen=True, kw_only=True):
-    """GPOS change of a glyph, or of the first glyph of a pair as kerning takes it."""
+    """GPOS change of a glyph, or of the first glyph of a pair as kerning takes it, by the glyph's name or for a group of glyphs, a pair of two names before one with a group. Groups on one side of a pair are equal or share no glyph.
 
-    rules: frozendict[tuple[str, ...], ValueRecord]
+    Attributes:
+        rules: Change of the glyph or of the first of the pair.
+        following: Change of the second glyph of the pairs that move it too.
+    """
+
+    rules: frozendict[tuple[Group, ...], ValueRecord]
+    following: frozendict[tuple[Group, ...], ValueRecord] = frozendict()
+
+    def without(self, names: Container[str], /) -> Adjustment:
+        """Returns the changes of the glyphs and pairs that hold none of some glyphs."""
+
+        def kept(rules: Mapping[tuple[Group, ...], ValueRecord], /) -> frozendict[tuple[Group, ...], ValueRecord]:
+            rows = ((tuple(part if isinstance(part, str) else tuple(name for name in part if name not in names) for part in parts), change) for parts, change in rules.items())
+            return frozendict({parts: change for parts, change in rows if all(part and part not in names for part in parts)})
+
+        return msgspec.structs.replace(self, rules=kept(self.rules), following=kept(self.following))
 
 
 class ChainedAdjustment(_Lookup, frozen=True, kw_only=True):
@@ -66,6 +98,11 @@ class ChainedAdjustment(_Lookup, frozen=True, kw_only=True):
 type Lookup = Substitution | ChainedSubstitution | Adjustment | ChainedAdjustment
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def members(group: Group, /) -> tuple[str, ...]:
+    """Returns the glyphs of a group, a glyph's name a group of one."""
+    return (group,) if isinstance(group, str) else group
 
 
 def native_layout(table: BaseTTXConverter | None, /) -> tuple[Sequence[BaseTable], Sequence[BaseTable], Sequence[BaseTable]]:
@@ -89,4 +126,4 @@ def subtables(lookup: BaseTable, /) -> Iterator[BaseTable]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Adjustment", "ChainedAdjustment", "ChainedSubstitution", "Context", "Substitution", "ValueRecord"]
+__all__ = ["Adjustment", "Applied", "ChainedAdjustment", "ChainedSubstitution", "Context", "Group", "Substitution", "ValueRecord"]

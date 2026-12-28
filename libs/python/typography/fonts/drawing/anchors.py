@@ -155,6 +155,7 @@ def _seated(above: float, below: float, stack: float, clearance: float, widths: 
                 for line in (lines[tier, suffix],)
                 for side, y in ((Side.ABOVE, line.ymax + above), (Side.BELOW, min(line.ymin, 0.0) - below))
             ),
+            *glyph.joints,
             *carets,
         ),
     )

@@ -88,7 +88,7 @@ class _LayoutBuilder(Builder):
 
     @override
     def buildLookups_(self, tag: str) -> list[BaseTable]:
-        """Counts ten bytes for each lookup and each subtable and leaves 4 KB to the lookups without rules in context. Rules past that share subtables by their classes, and by the parts of those where the classes alone leave too many."""
+        """Counts ten bytes for each lookup and subtable and leaves 4 KB to the lookups without rules in context. Rules past that share subtables by their classes, or by the parts of those where they are still too many, as rules whose own classes overlap take one each."""
         lookups = [lookup for lookup in self.lookups_ if lookup.table == tag]
         contextual = [lookup for lookup in lookups if isinstance(lookup, ChainContextSubstBuilder | ChainContextPosBuilder)]
 
@@ -96,7 +96,7 @@ class _LayoutBuilder(Builder):
             return 10 * (2 * len(lookups) - len(contextual) + subtables) > 0xF000
 
         if crowded(sum(not rule.is_subtable_break for lookup in contextual for rule in lookup.rules)):
-            shared = crowded(sum(len(lookup.rulesets()) for lookup in contextual))
+            shared = crowded(sum(1 if ruleset.format2ClassDefs() else len(ruleset.rules) for lookup in contextual for ruleset in lookup.rulesets()))
             for lookup in contextual:
                 vars(lookup)["getCompiledSize_"] = partial(_fewest, lookup.getCompiledSize_)
                 if shared:
@@ -144,19 +144,25 @@ def _blocks(name: str, lookup: Lookup, /) -> tuple[ast.LookupBlock, ...]:
     match lookup:
         case Substitution(rules=rules, alternates=alternates):
             statements = tuple(*_substituted(parts, targets, alternates=alternates, first=not position) for position, (parts, targets) in enumerate(rules.items()))
-        case Adjustment(rules=rules):
+        case Adjustment(rules=rules, following=following):
+            named, classes = _classed(name, (part for parts in rules for part in parts if not isinstance(part, str)))
+            held = {parts: tuple(ast.GlyphName(part) if isinstance(part, str) else classes[part] for part in parts) for parts in rules}
             statements = (
-                ast.PairPosStatement(ast.GlyphName(glyph), _value(change), ast.GlyphName(after[0]), None)
-                if after
-                else ast.SinglePosStatement([(ast.GlyphName(glyph), _value(change))], [], [], forceChain=False)
-                for (glyph, *after), change in rules.items()
+                *named,
+                *(
+                    ast.PairPosStatement(first, _value(change), after[0], _value(following[parts]) if parts in following else None)
+                    if after
+                    else ast.SinglePosStatement([(first, _value(change))], [], [], forceChain=False)
+                    for parts, change in rules.items()
+                    for first, *after in (held[parts],)
+                ),
             )
         case ChainedSubstitution(rules=rules):
             nested, statements = _chained(name, rules, ast.ChainContextSubstStatement, ast.IgnoreSubstStatement)
         case ChainedAdjustment(rules=rules):
             still = Adjustment(features=frozendict(), flags=lookup.flags, mark_attachment=lookup.mark_attachment, mark_filtering=lookup.mark_filtering, rules=frozendict())
             lifted = tuple(
-                Context[tuple[Adjustment, ...]](
+                Context[tuple[Adjustment | ChainedSubstitution, ...]](
                     backtrack=rule.backtrack,
                     input=tuple((glyphs, () if change is None else (copy.replace(still, rules=frozendict({(glyph,): change for glyph in glyphs})),)) for glyphs, change in rule.input),
                     lookahead=rule.lookahead,
@@ -187,27 +193,32 @@ def _value(adjustment: ValueRecord, /) -> ast.ValueRecord:
     return ast.ValueRecord(xPlacement=adjustment.x_placement, yPlacement=adjustment.y_placement, xAdvance=adjustment.x_advance, yAdvance=adjustment.y_advance or None)
 
 
+def _classed(name: str, groups: Iterable[tuple[str, ...]], /) -> tuple[tuple[ast.GlyphClassDefinition, ...], Mapping[tuple[str, ...], ast.GlyphClass | ast.GlyphClassName]]:
+    """Returns the definitions of the classes of several glyphs a lookup repeats, and what each class is written as."""
+    counted = Counter(groups)
+    shared = {
+        glyphs: ast.GlyphClassDefinition(f"{name}_{index}", ast.GlyphClass(list(glyphs))) for index, glyphs in enumerate(glyphs for glyphs, count in counted.items() if count > 1 and len(glyphs) > 1)
+    }
+    return tuple(shared.values()), {glyphs: ast.GlyphClassName(shared[glyphs]) if glyphs in shared else ast.GlyphClass(list(glyphs)) for glyphs in counted}
+
+
 def _chained[L: (Substitution, Adjustment)](
     name: str,
-    rules: tuple[Context[tuple[L, ...]], ...],
+    rules: tuple[Context[tuple[L | ChainedSubstitution, ...]], ...],
     statement: type[ast.ChainContextSubstStatement | ast.ChainContextPosStatement],
     ignore: type[ast.IgnoreSubstStatement | ast.IgnorePosStatement],
     /,
 ) -> tuple[tuple[ast.LookupBlock, ...], tuple[ast.Statement, ...]]:
     """Returns the nested lookups the rules apply, changes of single glyphs sharing as few as they can, then the chaining statements, each repeated class named once, a rule applying none an exception."""
     uses = tuple((glyphs, held, applied) for rule in rules for glyphs, held in rule.input for applied in held)
-    alone = dict.fromkeys(applied for glyphs, held, applied in uses if len(held) > 1 or not applied.rules.keys() >= {(glyph,) for glyph in glyphs})
-    changes = dict.fromkeys(applied for _, _, applied in uses if applied not in alone)
+    alone = dict.fromkeys(applied for glyphs, held, applied in uses if len(held) > 1 or isinstance(applied, ChainedSubstitution) or not applied.rules.keys() >= {(glyph,) for glyph in glyphs})
+    changes = dict.fromkeys(applied for _, _, applied in uses if not isinstance(applied, ChainedSubstitution) and applied not in alone)
     packed: tuple[L, ...] = reduce(_packed, changes, ())
     blocks = tuple(_blocks(f"{name}_{index}", lookup) for index, lookup in enumerate((*packed, *alone)))
     placed = dict(zip(alone, blocks[len(packed) :], strict=True)) | {applied: next(held for held, slot in zip(blocks, packed) if _packed((slot,), applied) == (slot,)) for applied in changes}
-    counted = Counter(*(*rule.backtrack, *(glyphs for glyphs, _ in rule.input), *rule.lookahead) for rule in rules)
-    shared = {
-        glyphs: ast.GlyphClassDefinition(f"{name}_{index}", ast.GlyphClass(list(glyphs))) for index, glyphs in enumerate(glyphs for glyphs, count in counted.items() if count > 1 and len(glyphs) > 1)
-    }
-    classes = {glyphs: ast.GlyphClassName(shared[glyphs]) if glyphs in shared else ast.GlyphClass(list(glyphs)) for glyphs in counted}
+    named, classes = _classed(name, (glyphs for rule in rules for glyphs in (*rule.backtrack, *(glyphs for glyphs, _ in rule.input), *rule.lookahead)))
     return tuple(*held for held in blocks), (
-        *shared.values(),
+        *named,
         *(
             *(
                 *((ast.SubtableStatement(),) if splits else ()),

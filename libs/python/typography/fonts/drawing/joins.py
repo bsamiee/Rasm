@@ -21,19 +21,21 @@ lazy from rasm.records.faults import Fault, Outcome, Reason
 
 
 def joined(source: Source, face: Face, /) -> Outcome[Source]:
-    """Sets the foot of the joining stroke on the baseline, bridges every joining edge into its neighbor from the ink nearest it, and draws the kashida as that stroke.
+    """Sets the foot of the joining stroke on the baseline, bridges every joint into its neighbor from the ink nearest it, and draws the kashida as that stroke. Letters that join on several lines keep the joints they are drawn with.
 
     Returns:
         Ok(source), `ABSENT` for a face without medial forms to read the stroke from.
     """
-    match measures.join(source):
-        case (low, high):
-            return Ok(_bridged(source, face, low, high - low))
+    match measures.line(source), measures.join(source):
+        case None, _:
+            return Ok(source)
+        case line, (low, high):
+            return Ok(_bridged(source, face, line, low, high - low))
         case _:
             return Error(Fault.of(Reason.ABSENT, source.face.postscript, member="medial forms to read the joining stroke from"))
 
 
-def _bridged(source: Source, face: Face, foot: float, thickness: float, /) -> Source:
+def _bridged(source: Source, face: Face, line: float, foot: float, thickness: float, /) -> Source:
     reach, length, kashida = math.ceil(face.proportions.join_overlap * source.upem), face.proportions.kashida_length * source.upem, (face.script.kashida,)
     named, shift = source.named, Offset(0.0, -foot)
 
@@ -49,14 +51,16 @@ def _bridged(source: Source, face: Face, foot: float, thickness: float, /) -> So
                 return Identity
 
     order = TopologicalSorter({name: tuple(part.name for part in glyph.components) for name, glyph in named.items()}).static_order()
-    placed = measures.mapped(source, {name: translated(name) for name in order})
+    placed, level = measures.mapped(source, {name: translated(name) for name in order}), line - foot
 
     @measures.naming
     def bridged(glyph: Glyph, /) -> Glyph:
         bridges = tuple(
-            Box(xmin=min(inner, edge) - reach, ymin=0.0, xmax=max(inner, edge) + reach, ymax=thickness).outline
-            for joins, edge, low in ((glyph.name.form.right, glyph.advance, glyph.advance - thickness), (glyph.name.form.left, 0.0, 0.0))
+            Box(xmin=min(inner, edge) - reach, ymin=height - level, xmax=max(inner, edge) + reach, ymax=height - level + thickness).outline
+            for joins, after in ((glyph.name.form.right, False), (glyph.name.form.left, True))
             if joins
+            for edge, height in (measures.joint(glyph, level, after=after),)
+            for low in (edge if after else edge - thickness,)
             for ink in (glyph.outline.strip(low, low + thickness).bounds,)
             if ink
             for inner in (min(ink.xmin, ink.xmax, key=lambda x: abs(x - edge)),)
@@ -66,7 +70,16 @@ def _bridged(source: Source, face: Face, foot: float, thickness: float, /) -> So
     bar = Box(xmin=-reach, ymin=0.0, xmax=length + reach, ymax=thickness).outline
     return placed.replaced(
         *(bridged(glyph) for glyph in placed.glyphs if glyph.role in {Role.LETTER, Role.LIGATURE} and glyph.name.codes != kashida),
-        *(copy.replace(glyph, advance=length, outline=bar) for glyph in placed.glyphs if glyph.name.codes == kashida),
+        *(
+            copy.replace(
+                glyph,
+                advance=length,
+                outline=bar,
+                anchors=tuple(copy.replace(anchor, x=0.0 if anchor.name == "exit" else length, y=level) if anchor in glyph.joints else anchor for anchor in glyph.anchors),
+            )
+            for glyph in placed.glyphs
+            if glyph.name.codes == kashida
+        ),
     )
 
 
