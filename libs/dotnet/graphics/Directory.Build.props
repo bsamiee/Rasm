@@ -13,6 +13,7 @@
 
     <ItemGroup Label="Image Records">
         <ImageRecord Include="$(NativeSources)imaging/camera/aperture.h;$(NativeSources)imaging/camera/exposure.h;$(NativeSources)imaging/camera/lens.h;$(NativeSources)imaging/camera/motion_blur.h" MethodClassName="CameraTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/camera/diffraction.h" MethodClassName="StarTypes" />
         <ImageRecord Include="$(NativeSources)imaging/analysis/structure_tensor.h;$(NativeSources)imaging/painting/hatching.h;$(NativeSources)imaging/print/*.h" Exclude="$(NativeSources)imaging/print/processes.h;$(NativeSources)imaging/print/proof.h" MethodClassName="MediaTypes" />
         <ImageRecord Include="$(NativeSources)imaging/film/damage.h;$(NativeSources)imaging/film/emulsions.h;$(NativeSources)imaging/film/frame.h;$(NativeSources)imaging/film/grain.h;$(NativeSources)imaging/film/stocks.h" MethodClassName="FilmTypes" />
         <ImageRecord Include="$(NativeSources)imaging/print/processes.h" MethodClassName="PlateTypes" />

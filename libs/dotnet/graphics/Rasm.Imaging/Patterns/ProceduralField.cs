@@ -100,7 +100,8 @@ public closed record ProceduralField {
 
     // --- [OPTICS]
 
-    public sealed record Spread(PointSpread Function) : ProceduralField;
+    [Description("Light of one point of a picture, whose whole is as large as the frame")]
+    public sealed record Spread(PointSpread Function, PixelExtent Frame) : ProceduralField;
 
     public sealed record STMap(Warp Warp, PixelExtent Source) : ProceduralField;
 
