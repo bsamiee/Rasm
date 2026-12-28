@@ -259,6 +259,7 @@ struct Tuft_growth {
     float looped MEANING("Chance that the tuft closes into a loop");
     float standing MEANING("Share of the strands that stand, the rest lying trodden");
     float cut MEANING("Meters along its strands at which shears or feet took their tips, each keeping its course") = INFINITY;
+    uint draw MEANING("Draw by which many of them stray from their mean") = 0U;
 };
 
 struct Tuft {
@@ -598,6 +599,7 @@ struct Tuft_search {
 struct Tuft_canopy {
     Dual<2> ground MEANING("Share of the place that lies within reach of a tuft");
     Dual<2> stand MEANING("Height of the canopy in meters");
+    float2 lean MEANING("Slope its tufts lean by, which strays from pixel to pixel until one holds many");
     float layers MEANING("Strands over a point there");
     float clumping MEANING("Variance of that number over its mean squared, below 0 for tufts laid evenly side by side");
     float gathering MEANING("What it gains toward the tips, where strands draw together into points and loops lie in one bundle");
@@ -733,7 +735,7 @@ MEANING("The tufts over a place as one, told being the share of their own leans 
     const Nap_lie lie, const float told, const float grown, const float looped) const -> Tuft_growth {
     constexpr float uniform = 0.40824829F;
     const float astray = metal::length(float2(disorder * metal::sqrt(1.0F - told * told), uniform * turning * metal::length(lie.lean)));
-    return {lie.lean * safe_div(metal::sin(turning), turning, 1.0F), astray, grown, looped, cover};
+    return {lie.lean * safe_div(metal::sin(turning), turning, 1.0F), astray, grown, looped, cover, INFINITY, branch(seed, 5U)};
 }
 
 MEANING("The tufts whose fibers reach a place, by the lie there and the most one of them leans away from it. The lie is asked a step in meters away") template <typename Lying>
@@ -818,18 +820,22 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
     -> Tuft_canopy {
     constexpr float uniform = 0.28867513F;
     const float2 pitch = grid.pitch;
+    const float told = frequency_clamp(noise_footprint(footprint) / metal::min(pitch.x, pitch.y));
+    const metal::float2x2 sides(float2(grid.count.x * pitch.x, 0.0F), float2(0.0F, grid.count.y * pitch.y));
+    const Shot_noise number = shot_noise(point, footprint, sides, pitch, 1.0F, safe_div(1.0F + told, 1.0F - told), growth.draw);
+    const float2 lean = growth.lean + growth.disorder * number.aside;
     const float many = float(strands);
     const float strand_width = width(yarn.thickness);
     const float2 opened = safe_div(uniform * (spread - (1.0F - gathering) * metal::min(spread, 1.0F)) * pitch, float2(growth.length)) * (1.0F - growth.looped);
     const float cut = 1.0F - growth.looped;
     const float2 loose = disorder * disorder + opened * opened + growth.disorder * growth.disorder;
-    const float straight = metal::length_squared(growth.lean);
+    const float straight = metal::length_squared(lean);
     const float slant = metal::sqrt(straight + loose.x + loose.y);
     const float secant = 1.0F + slant * slant;
-    const float straying = (4.0F * metal::dot(growth.lean * growth.lean, loose) + 1.5F * metal::dot(loose, loose)) / (secant * secant);
+    const float straying = (4.0F * metal::dot(lean * lean, loose) + 1.5F * metal::dot(loose, loose)) / (secant * secant);
     const float free = 1.0F - level * cut;
     const float kept = metal::mix(trodden, 1.0F, growth.standing);
-    const Dual<2> stand = standing * kept * metal::mix(1.0F, metal::sqrt((1.0F + straight) / secant) * metal::powr(1.0F + straying, 0.375F), free);
+    const Dual<2> stand = standing * kept * metal::mix(1.0F, metal::sqrt((1.0F + straight) / secant) * metal::powr(1.0F + straying, 0.375F), free) * (1.0F + unevenness * (number.share - 1.0F));
     const float shortened = metal::mix(1.0F, safe_div(stand.value, growth.length), cut);
     const float carried = stand.value * slant;
     const float halfway = metal::length(float2(0.5F * reach * pitch.y, carried));
@@ -838,14 +844,12 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
     const float turned = turn > 0.0F ? metal::sin(2.0F * turn) / (2.0F * turn) : 1.0F;
     const float2 course = growth.looped * reach * pitch.y * metal::sqrt(0.5F * metal::max(float2(1.0F - turned, 1.0F + turned), 0.0F));
     const float2 rooted = (1.0F - gathering) * metal::min(spread, 1.0F) * pitch * (1.0F - shortened);
-    const float2 extent = spread * pitch * shortened + rooted + (metal::abs(growth.lean) + 0.9F * disorder) * stand.value + strand_width + course + 2.0F * cut * swing(pitch);
+    const float2 extent = spread * pitch * shortened + rooted + (metal::abs(lean) + 0.9F * disorder) * stand.value + strand_width + course + 2.0F * cut * swing(pitch);
     const float2 share = extent / pitch;
     const float2 even = metal::min(share, 1.0F);
     const float random = 1.0F - metal::exp(-share.x * share.y);
     const float mixing = metal::saturate(scatter + growth.disorder * stand.value / metal::min(pitch.x, pitch.y));
-    const auto band = [&](const int axis) {
-        return periodic_coverage(Dual<2>::variable(point[axis] - 0.5F * (pitch[axis] + growth.lean[axis] * stand.value), axis), pitch[axis], extent[axis], footprint);
-    };
+    const auto band = [&](const int axis) { return periodic_coverage(Dual<2>::variable(point[axis] - 0.5F * (pitch[axis] + lean[axis] * stand.value), axis), pitch[axis], extent[axis], footprint); };
     const Dual<2> across = mix(Dual<2>(even.x), band(0), 1.0F - 2.0F * metal::min(stagger, 1.0F - stagger));
     const float laid = covering(share);
     const Dual<2> ground = mix(min(across * band(1) * (laid / (even.x * even.y)), 1.0F), random, mixing);
@@ -854,7 +858,7 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
     const float depth = safe_div(growth.looped * float(strands > 1U) * yarn.thickness * yarn.thickness, spread.x * pitch.x * stand.value);
     const float rounding = metal::mix(droop, 1.0F, growth.looped);
     const float clear = metal::exp(-layers);
-    const float overlapping = 1.0F + cut * metal::length(growth.lean) * stand.value / metal::min(pitch.x, pitch.y);
+    const float overlapping = 1.0F + cut * metal::length(lean) * stand.value / metal::min(pitch.x, pitch.y);
     const float evenly = 4.1F * (1.0F - mixing) / metal::max(many * share.x * share.y, 1.0F);
     const float pressed = safe_div(1.0F - trodden, kept) * metal::sqrt(growth.standing * (1.0F - growth.standing));
     const float leaning = free * free * (metal::powr(1.0F + straying, 0.25F) - 1.0F);
@@ -873,6 +877,7 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
     return {
         .ground = ground,
         .stand = stand + 0.5F * cut * swing(pitch),
+        .lean = lean,
         .layers = layers,
         .clumping = metal::max(0.45F * (1.0F - 1.0F / many) / overlapping - evenly, -0.9F / metal::max(layers, 1.0F)),
         .gathering = 2.0F * bunched * cut / overlapping + growth.looped * float(strands > 1U),
