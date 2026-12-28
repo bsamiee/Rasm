@@ -42,7 +42,7 @@ public static class Populations {
             population = Downward(layer.Points.Parameters(bind), Vector2.Transform(layer.Center, Matrix3x2.CreateRotation(-(float)layer.Turn.Radians))),
             turn = -(float)double.Ieee754Remainder((double)layer.Turn.Radians, double.Tau),
             sprite = new population_sprite {
-                program = program, style = layer.Style.Map(held => held.Style.Parameters(Matrix3x2.Identity, layer.Points.Elements.Seed, held.Band)).IfNone(() => new Shape_layer { edge = NoiseSource.Default.Field(1f, layer.Points.Elements.Seed) }),
+                program = program, style = layer.Style.Map(held => held.Style.Parameters(layer.Points.Elements.Seed, held.Band)).IfNone(() => new population_style { edge = NoiseSource.Default.Field(1f, layer.Points.Elements.Seed) }),
                 lens = layer.Lens.Map(static lens => new population_lens {
                     iris = lens.Aperture.Parameters(), defocus = lens.Defocus, focus = lens.Focus, spread = lens.Spread, fringe = lens.Fringe, clipping = lens.Clipping, rim = lens.Rim, rim_width = lens.RimWidth,
                 }).IfNone(default(population_lens)),
