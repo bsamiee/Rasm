@@ -9,6 +9,7 @@ using System.Text.Json.Nodes;
 using Rasm.ClangSharp;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
@@ -199,30 +200,65 @@ public sealed class MaterialEdit {
         """)]
     public static IO<MaterialEdit> Add(string name, PrintedSheet print, IRenderer renderer, StageList? list = null, Option<string> on = default, Option<string> with = default) {
         PrintProof proof = print.Print;
-        PaperGrade grade = proof.Process.Stock.Grade;
-        field_picture numbers = new() { sampling = field_sampling.linear };
-        field_picture colors = numbers with { lanes = 3u, weight = 4u };
-        MaterialEdit stage = Add(name, MaterialPresets.material_printed_sheet_poster, list, on, with)
-            + Set($"{name}.{nameof(material_printed_sheet.caliper)}", (grade.Weight / grade.Density).Meters.ToDouble())
-            + Set($"{name}.{nameof(material_printed_sheet.ink)}", proof.Plates.Map(static plate => plate.Press.Film.Meters.ToDouble()).Max(0d));
         return from view in IO.lift(print.Window.Match(Some: Fin.Succ, None: () => print.Whole))
                let free = print with { Window = view, Ground = None, Print = proof with { Sheet = proof.Sheet with { Paper = proof.Sheet.Paper with { Contact = 0f } } } }
                let surface = free.Surface
-               from planes in Seq<(string Control, Option<Picture> Shown, field_picture Read)>(
-                   (nameof(material_printed_sheet.color), surface.Reflectance, colors), (nameof(material_printed_sheet.paper), free.Blank().Surface.Reflectance, colors),
-                   (nameof(material_printed_sheet.passed), surface.Transmission, numbers), (nameof(material_printed_sheet.mirrored), surface.Specular, numbers),
-                   (nameof(material_printed_sheet.emission), surface.Emission, numbers),
-                   (nameof(material_printed_sheet.height), surface.Relief, numbers with { sampling = field_sampling.smooth }))
-                   .Choose(static plane => plane.Shown.Map(shown => (plane.Control, Shown: shown, plane.Read)))
-                   .MapM(plane => renderer.Rendered(plane.Shown, view.Extent).Map(frame => Shown(plane.Control, frame, plane.Read with { extent = new Vector3(view.Size, 0f) })))
-               select planes.Fold(stage, static (held, plane) => held + plane);
-
-        MaterialEdit Shown(string control, PixelFrame frame, field_picture read) {
-            string field = $"{name}_{control}";
-            return Field(field, read) + Set($"{field}.{nameof(field_picture.picture)}", frame) + Set($"{name}.{control}", field);
-        }
+               from planes in Seq<(string Control, Option<Picture> Shown)>(
+                   (nameof(material_printed_sheet.color), surface.Reflectance), (nameof(material_printed_sheet.paper), free.Blank().Surface.Reflectance),
+                   (nameof(material_printed_sheet.passed), surface.Transmission), (nameof(material_printed_sheet.mirrored), surface.Specular),
+                   (nameof(material_printed_sheet.emission), surface.Emission), (nameof(material_printed_sheet.height), surface.Relief))
+                   .Choose(static plane => plane.Shown.Map(shown => (plane.Control, Shown: shown)))
+                   .MapM(plane => renderer.Rendered(plane.Shown, view.Extent).Map(frame => (plane.Control, frame)))
+               select Printed(name, proof, view, planes, list, on, with);
     }
 
+    [Description("Prints a picture on the processor with a named press, at the stated picture and paper sizes in meters")]
+    public static IO<MaterialEdit> Add(string name, PixelFrame picture, Preset<PrintProof> press, Vector2 size, Vector2 paper, SheetView view,
+        Vector2 place = default, uint impression = 0, StageList? list = null, Option<string> on = default, Option<string> with = default)
+        => from library in MaterialLibrary.Default
+           from edit in MaterialLibrary.Apart(_ => picture.Read(AlphaConvention.Associated, static pixels => pixels.ToArray(), ColorEncoding.LinearSrgb)
+               .Bind(pixels => Pressed(library, picture.Extent, pixels, press.Key, size, paper, place, view, impression))
+               .Map(planes => Printed(name, press.Value, view, planes, list, on, with)))
+           select edit;
+
+    private static unsafe Fin<Seq<(string Control, PixelFrame Frame)>> Pressed(MaterialLibrary library, PixelExtent extent, Vector4[] pixels, string press, Vector2 size,
+        Vector2 paper, Vector2 place, SheetView view, uint impression) {
+        using PinnedMemory pins = new();
+        return library.Called<Seq<(string Control, PixelFrame Frame)>>((_, error) => {
+            List<(string Control, Vector4[] Values)> planes = [];
+            float* Plane(string control) {
+                Vector4[] data = GC.AllocateUninitializedArray<Vector4>(view.Extent.Width * view.Extent.Height);
+                planes.Add((control, data));
+                return (float*)pins.Of<Vector4>(data);
+            }
+            material_print_job job = new() {
+                press = pins.Text(press), size = size, paper = paper, place = place, center = view.Center, texel = view.TexelSize, impression = impression,
+                columns = (uint)extent.Width, rows = (uint)extent.Height, width = (uint)view.Extent.Width, height = (uint)view.Extent.Height, picture = (float*)pins.Of<Vector4>(pixels),
+                reflectance = Plane(nameof(material_printed_sheet.color)), stock = Plane(nameof(material_printed_sheet.paper)), relief = Plane(nameof(material_printed_sheet.height)),
+                specular = Plane(nameof(material_printed_sheet.mirrored)), transmission = Plane(nameof(material_printed_sheet.passed)), emission = Plane(nameof(material_printed_sheet.emission)),
+            };
+            var status = NativeMethods.material_print_sheet(&job, error);
+            return (status, toSeq(planes).Map(plane => (plane.Control, new PixelFrame(default, view.Extent, view.Extent, new PixelContent.Values(),
+                block => MemoryMarshal.Cast<Vector4, float>(plane.Values.AsSpan()).CopyTo(block)))));
+        }, press);
+    }
+
+    private static MaterialEdit Printed(string name, PrintProof proof, SheetView view, Seq<(string Control, PixelFrame Frame)> planes, StageList? list, Option<string> on, Option<string> with) {
+        PaperGrade grade = proof.Process.Stock.Grade;
+        MaterialEdit stage = Add(name, MaterialPresets.material_printed_sheet_poster, list, on, with)
+            + Set($"{name}.{nameof(material_printed_sheet.caliper)}", (grade.Weight / grade.Density).Meters.ToDouble())
+            + Set($"{name}.{nameof(material_printed_sheet.ink)}", proof.Plates.Map(static plate => plate.Press.Film.Meters.ToDouble()).Max(0d));
+        return planes.Fold(stage, (held, plane) => {
+            string field = $"{name}_{plane.Control}";
+            field_picture numbers = new() { sampling = field_sampling.linear, extent = new Vector3(view.Size, 0f) };
+            field_picture read = plane.Control switch {
+                nameof(material_printed_sheet.color) or nameof(material_printed_sheet.paper) => numbers with { lanes = 3u, weight = 4u },
+                nameof(material_printed_sheet.height) => numbers with { sampling = field_sampling.smooth },
+                _ => numbers,
+            };
+            return held + Field(field, read) + Set($"{field}.{nameof(field_picture.picture)}", plane.Frame) + Set($"{name}.{plane.Control}", field);
+        });
+    }
     private static MaterialEdit Added(Option<string> name, StageStart start, StageList? list, Option<string> on, Option<string> with)
         => start.At($"{(list ?? StageList.Formed).Place}[]", name, on, with);
 

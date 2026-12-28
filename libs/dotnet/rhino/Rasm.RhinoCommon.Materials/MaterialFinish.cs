@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Globalization;
+using Rasm.Imaging.Color;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
@@ -83,18 +84,35 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
     [Description("""
         A finished print as a material: the sheet once in each repeat at its true size, margins included, and nothing around it, with a texel for each of its pixels.
         Its lower left corner lies where a placement starts, so a panel of its size takes it whole from that corner.
-        It takes a graphics processor to draw the print, and none to show it later
+        A renderer draws the supplied picture graph once. Use the picture and press overload for a sheet that can also be printed on the processor
         """)]
     public static IO<MaterialFinish> Of(string name, PrintedSheet print)
         => (from opened in IO.lift(static () => DesignMaterial.Forming.Bind(static forming => forming.Renderer.ToFin(Fault.Of(RhinoReason.Unsupported, nameof(IRenderer)))))
             from renderer in opened
             from view in IO.lift(print.Window.Match(Some: Fin.Succ, None: () => print.Whole))
             from edit in MaterialEdit.Add(name, print with { Window = view }, renderer)
-            from design in IO.lift(MaterialDesign.Of(edit))
-            let side = double.Max(view.Size.X, view.Size.Y)
-            select new MaterialFinish(design) {
-                Placed = Some(UnitsNet.Length.FromMeters(Quantities.Exact(side))), Up = 1d - (view.Size.Y / side), Texels = int.Max(view.Extent.Width, view.Extent.Height),
-            }).Bracket().OffMainThread;
+            from finish in Printed(edit, view)
+            select finish).Bracket().OffMainThread;
+
+    [Description("Prints a picture at its physical size, with the press and the paper size stated in meters, on the available renderer or the processor")]
+    public static IO<MaterialFinish> Of(string name, PixelFrame picture, Preset<PrintProof> press, System.Numerics.Vector2 size, System.Numerics.Vector2 paper) {
+        WholeSheet stock = press.Value.Sheet.Sized(UnitsNet.Length.FromMeters(Quantities.Exact(paper.X)), UnitsNet.Length.FromMeters(Quantities.Exact(paper.Y)));
+        PrintedSheet print = new(Picture.Of(picture, ColorEncoding.LinearSrgb), picture.Extent, size, press.Value with { Sheet = stock });
+        return (from forming in IO.lift(static () => DesignMaterial.Forming)
+                from view in IO.lift(print.Whole)
+                from edit in forming.Renderer.Match(
+                    Some: opened => opened.Bind(renderer => MaterialEdit.Add(name, print with { Window = view }, renderer)),
+                    None: () => MaterialEdit.Add(name, picture, press, size, paper, view))
+                from finish in Printed(edit, view)
+                select finish).Bracket().OffMainThread;
+    }
+
+    private static IO<MaterialFinish> Printed(MaterialEdit edit, SheetView view)
+        => from design in IO.lift(MaterialDesign.Of(edit))
+           let side = double.Max(view.Size.X, view.Size.Y)
+           select new MaterialFinish(design) {
+               Placed = Some(UnitsNet.Length.FromMeters(Quantities.Exact(side))), Up = 1d - (view.Size.Y / side), Texels = int.Max(view.Extent.Width, view.Extent.Height),
+           };
 
     public static Fin<Option<MaterialFinish>> Of(RenderMaterial material)
         => material switch {

@@ -14,8 +14,10 @@ list(FILTER portable EXCLUDE REGEX "/processor/")
 file(GLOB_RECURSE metal_host CONFIGURE_DEPENDS "*.mm")
 set(shared_host ${metal_host})
 list(FILTER shared_host EXCLUDE REGEX "/(opening|scene)\\.mm$")
-get_target_property(relief rasm-imaging SOURCE_SET_kernels)
+get_target_property(imaging rasm-imaging SOURCE_SET_kernels)
+set(relief ${imaging})
 list(FILTER relief INCLUDE REGEX "/(potentials/|relief/|filters/distance_transform[.])")
+list(FILTER imaging INCLUDE REGEX "/(print/|analysis/(stripes|sorting)[.]|color/dither[.]|presentation[.])")
 get_target_property(preparation rasm-shading SOURCE_SET_kernels)
 get_target_property(ordering rasm-scheduling-abi SOURCE_SET_kernels)
 
@@ -51,9 +53,15 @@ get_target_property(kernels ${PROJECT_NAME}-processor SOURCE_SET_kernels)
 
 # --- [PROCESSOR]
 
-set(lowered ${kernels} ${ordering} ${relief} ${preparation})
+set(lowered
+    ${kernels}
+    ${ordering}
+    ${relief}
+    ${imaging}
+    ${preparation}
+)
 list(FILTER lowered EXCLUDE REGEX "/materials/scene\\.metal$")
-target_sources(${PROJECT_NAME}-processor PRIVATE processor/opening.cpp processor/refusals.cpp)
+target_sources(${PROJECT_NAME}-processor PRIVATE processor/opening.cpp processor/printing.cpp processor/refusals.cpp)
 target_metal_host_sources(${PROJECT_NAME}-processor ${shared_host})
 target_metal_sources(${PROJECT_NAME}-processor SOURCES ${lowered} FUNCTIONS ${PROJECT_NAME}-processor INCLUDES "${native_include_root}")
 target_link_libraries(${PROJECT_NAME}-processor PRIVATE rasm-scheduling-processor)

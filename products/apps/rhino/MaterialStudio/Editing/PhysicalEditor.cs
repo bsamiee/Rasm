@@ -111,8 +111,7 @@ internal static class PhysicalEditor {
 
     private static readonly Group<StudioState> s_maps = new(
         Row.Run<StudioState>("Add or Replace Maps", static state => TextureImport.Browse(state, add: true)),
-        Row.Run<StudioState>("Print the Picture…", static state => PictureSheet.IsOffered
-            ? Colored(state).Map(file => PictureSheet.Ask(state, file)).ToFin(Fault.Of(RhinoReason.Missing, nameof(TextureType.PBR_BaseColor))) : PictureSheet.Refusal) with {
+        Row.Run<StudioState>("Print the Picture…", static state => Colored(state).Map(file => PictureSheet.Ask(state, file)).ToFin(Fault.Of(RhinoReason.Missing, nameof(TextureType.PBR_BaseColor)))) with {
             Shown = static state => Colored(state).IsSome,
             Help = "Makes a poster, a sign or a printed panel of the base color, as a material of its own. This one stays as it is.",
         },

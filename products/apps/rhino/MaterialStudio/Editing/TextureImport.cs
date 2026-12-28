@@ -3,7 +3,6 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging;
-using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Print;
 using Rasm.Materials.Interchange;
@@ -52,10 +51,6 @@ internal sealed record PictureSheet(FilePath File) {
         Row.Of(Property.Of(static (PictureSheet sheet) => sheet.Width) with { Domain = static _ => new Domain<double>.Measured(Scale.Length.Above(double.Epsilon)) }) with { Name = "Width of the picture" },
         Row.Of(Property.Of(static (PictureSheet sheet) => sheet.Margin) with { Domain = static _ => new Domain<double>.Measured(Scale.Length.Above(0d)) }) with { Name = "Margin around it" });
 
-    internal static bool IsOffered => DesignMaterial.Forming.ToOption().Bind(static forming => forming.Renderer).IsSome;
-
-    internal static Error Refusal { get; } = Error.New("A printed sheet needs a Mac with Metal.");
-
     internal static IO<Unit> Ask(StudioState state, FilePath file)
         => Read(file).Bind(found => found.Match(
             Some: sheet => StudioPanel.Interface.Ask(state.Document, new Question<PictureSheet>("Print on paper", sheet, Rows) { Accept = "Make Material" }, chosen => chosen.Create(state)),
@@ -64,11 +59,8 @@ internal sealed record PictureSheet(FilePath File) {
     internal IO<Unit> Create(StudioState state)
         => (from picture in PictureFile.Read(File.To())
             let size = new Vector2((float)Width, (float)(Width * picture.Extent.Height / picture.Extent.Width))
-            let sheet = Press.Value.Sheet.Sized(Side(size.X), Side(size.Y))
-            from finish in MaterialFinish.Of("print", new PrintedSheet(Picture.Of(picture, ColorEncoding.LinearSrgb), picture.Extent, size, Press.Value with { Sheet = sheet }))
+            from finish in MaterialFinish.Of("print", picture, Press, size, size + new Vector2((float)(2d * Margin)))
             select finish).OffMainThread.Bind(finish => StudioState.Draft(state.Document, finish, Some(Path.GetFileNameWithoutExtension(File.To()))));
-
-    private UnitsNet.Length Side(float picture) => UnitsNet.Length.FromMeters(Quantities.Exact(picture + 2d * Margin));
 }
 
 internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
@@ -99,7 +91,7 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
                 Some: import => import.AssumedWidth.Match(
                     Some: width => StudioPanel.Interface.Ask(state.Document, Sized("Size of the images", "Repeat width", width, "The images don't say how wide they are. Their relief grows with the width."), real => IO.lift(() => import.Maps.At(real)).OffMainThread.Bind(maps => Laid(state, import.Name, maps, add))),
                     None: () => Laid(state, import.Name, import.Maps, add)),
-                None: () => (images is [var only] && !add && PictureSheet.IsOffered ? PictureSheet.Read(only) : IO.pure(Option<PictureSheet>.None))
+                None: () => (images is [var only] && !add ? PictureSheet.Read(only) : IO.pure(Option<PictureSheet>.None))
                     .Bind(sheet => StudioPanel.Interface.Ask(state.Document, Plan(images, add, sheet), chosen => chosen.Create(state, add))))),
         });
 
@@ -141,7 +133,6 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
             },
             PictureSheet.Rows with { Shown = static held => held.Prints });
         return new("Texture maps", initial, print.Under<TextureImport>(static plan => plan.Sheet, static (plan, next) => plan with { Sheet = next }), new Group<TextureImport>([
-            Row.Show<TextureImport>(nameof(PictureSheet.Refusal), static _ => new View.Text(PictureSheet.Refusal.Message) { Role = TypeRole.Note }) with { Shown = _ => files.Count is 1 && !add && !PictureSheet.IsOffered },
             Row.Show<TextureImport>("Channels", static plan => new View.Text(plan.Slots.Count switch {
                 0 => "Choose a channel for each image to use.",
                 1 => "One map selected. Choosing its channel again moves it to the new image.",

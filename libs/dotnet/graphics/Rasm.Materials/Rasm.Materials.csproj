@@ -49,6 +49,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
+        <MaterialInterface Include="$(NativeSources)materials/processor/printing.h" />
         <InterfaceHeader Include="$(NativeSources)materials/**/*.h" />
         <BindingHeader Include="@(MaterialInterface)" Exclude="$(NativeSources)materials/scene.h" Access="Public" LibraryPath="$(InterfaceLibrary)" Presets="false" Using="Rasm.Geometry.Meshes;Rasm.Imaging;Rasm.Imaging.Analysis;Rasm.Imaging.Relief;Rasm.Imaging.Shading" />
         <BindingHeader Include="$(NativeSources)materials/scene.h" Access="Public" LibraryPath="$(InterfaceLibrary)" Using="Rasm.Geometry.Meshes;Rasm.Imaging;Rasm.Imaging.Analysis;Rasm.Imaging.Relief;Rasm.Imaging.Shading" />
