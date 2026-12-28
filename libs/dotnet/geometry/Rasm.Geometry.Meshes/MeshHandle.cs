@@ -47,14 +47,11 @@ public abstract unsafe class MeshHandle : SafeHandleZeroOrMinusOneIsInvalid {
     private protected delegate mesh_status Listing<T>(T* rows, nuint capacity, nuint* count) where T : unmanaged;
 
     private protected static Fin<ReadOnlyMemory<T>> Listed<T>(Listing<T> call, object subject) where T : unmanaged {
-        nuint count = 0;
-        return Checked(call(null, 0, &count), subject).Bind(_ => Filled((int)count));
-
-        Fin<ReadOnlyMemory<T>> Filled(int found) {
-            T[] rows = Rows<T>(found);
-            nuint written = 0;
-            return Checked(call(First(rows), (nuint)found, &written), subject).Map(_ => (ReadOnlyMemory<T>)rows);
-        }
+        nuint[] count = Rows<nuint>(1);
+        return Checked(call(null, 0, First(count)), subject).Bind(_ => {
+            T[] rows = Rows<T>(checked((int)count[0]));
+            return Checked(call(First(rows), (nuint)rows.Length, First(count)), subject).Map(_ => (ReadOnlyMemory<T>)rows);
+        });
     }
 
     private protected static Error Absent(Error error)

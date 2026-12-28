@@ -395,7 +395,7 @@ public closed record Figure : IInterpolated<Figure> {
                     line[^1],
                 ]).IfNone(line)).Strict();
 
-            static Vector2[] Stair(Vector2 from, Vector2 to, float jump) => [from, from with { X = jump }, to with { X = jump }];
+            static Vector2[] Stair(Vector2 start, Vector2 end, float jump) => [start, start with { X = jump }, end with { X = jump }];
 
             void Follow(Vector2[] line, Interpolation along, bool reversed)
                 => along.Edges(path, along == Interpolation.Linear ? frame.Walked(line, closed: false, pen) : frame.Projected(line),
