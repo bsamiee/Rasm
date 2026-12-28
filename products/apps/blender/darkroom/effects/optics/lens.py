@@ -23,7 +23,7 @@ from rasm.compositing.effects.installation import CompositorEffect, depth_precis
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.effects.scene_settings import Holds
 from rasm.compositing.operations.coordinates import Border, extended, shorter
-from rasm.compositing.operations.filters import blurred
+from rasm.compositing.operations.filters import blurred, bokeh_blurred, iris_convolved
 from rasm.compositing.operations.masks import edge, MaskOutline
 from rasm.compositing.operations.optics import chief_ray, confusion, radial
 from rasm.compositing.operations.shapes import box, ellipse, turned
@@ -46,7 +46,6 @@ from rasm.records.fields import NonNegative, Unit
 from rasm.render.resolution.overscan import FrameSize
 from rasm.render.resolution.regions import Whole
 
-from ..operations.filters import bokeh_blurred, iris_convolved
 from ..operations.optics import Iris
 
 # --- [TYPES] ----------------------------------------------------------------------------

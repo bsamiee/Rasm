@@ -9,11 +9,6 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Error, Ok, Option, Some
 import msgspec
-from rasm.nodes.expressions.conditions import menu_switch, switch
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
-from rasm.nodes.expressions.zones import repeat_zone
-from rasm.nodes.interfaces.controls import decode_controls
-from rasm.nodes.settings.ramps import ColorRamp, ColorStop
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -22,16 +17,21 @@ from rasm.compositing.effects.installation import CompositorEffect, depth_precis
 from rasm.compositing.effects.records import CompositorRecord
 from rasm.compositing.operations.coordinates import dimensions, uv_mapped
 from rasm.compositing.operations.emission import Gradient, Tint
-from rasm.compositing.operations.filters import blurred, glare, highlight
+from rasm.compositing.operations.filters import blurred, glare, Highlights, statistic
 from rasm.compositing.operations.motion import Clock, hashed
 from rasm.compositing.operations.optics import Sighted
 from rasm.compositing.operations.procedural import Perlin
 from rasm.compositing.operations.shapes import coverage
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.enums import DescribedEnum
+from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.textures import Noise
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
+from rasm.nodes.expressions.zones import repeat_zone
+from rasm.nodes.interfaces.controls import decode_controls
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.sockets import NodeInput, PanelToggle
+from rasm.nodes.settings.ramps import ColorRamp, ColorStop
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Unit
@@ -39,7 +39,6 @@ from rasm.render.cameras.settings import camera_type
 from rasm.render.view_layers.passes import PassRequest
 
 from ..operations.emission import Emission, SpectrumKind
-from ..operations.filters import Highlights, statistic
 from ..operations.optics import Iris
 from ..operations.textures import TextureBasis
 
@@ -100,7 +99,7 @@ class LightRays(CompositorRecord, frozen=True, kw_only=True):
         """Adds the highlights that nothing hides, smeared away from the light."""
         frame, source = inputs.space, inputs.color
         position, ahead, occluded = self.source.located(inputs)
-        light = vector_math("SCALE", highlight(source, self.highlights.threshold, self.highlights.smoothness), 1.0 - occluded)
+        light = vector_math("SCALE", self.highlights.isolated(source), 1.0 - occluded)
         size = frame.pixels(self.length) / vector_math("LENGTH", dimensions(source))
         rays = glare(light, "Sun Beams", inputs={"Sun Position": frame.sampled(position), "Size": size, "Jitter": self.jitter})
         return Ok(mix(1.0, source, vector_math("SCALE", vector_math("MULTIPLY", rays, self.color), ahead), blend="ADD"))

@@ -6,17 +6,15 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok
 import msgspec
-from rasm.nodes.expressions.conditions import menu_switch
-from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord
-from rasm.compositing.operations.filters import blurred, highlight
+from rasm.compositing.operations.filters import blurred, Highlights
+from rasm.nodes.expressions.conditions import menu_switch
+from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
-
-from ..operations.filters import Highlights
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -52,7 +50,7 @@ class Halation(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Adds the highlights blurred at the radius and at twice the radius, each layer exposed by its color."""
-        light = highlight(inputs.color, self.highlights.threshold, self.highlights.smoothness)
+        light = self.highlights.isolated(inputs.color)
         size = inputs.space.pixel_size(math("DIVIDE", self.radius, menu_switch(self.gauge, {gauge: gauge.value for gauge in Gauge})))
         halo = vector_math("MULTIPLY_ADD", blurred(light, size * 2.0), self.second_bounce, blurred(light, size))
         return Ok(mix(1.0, inputs.color, vector_math("SCALE", vector_math("MULTIPLY", halo, self.color), self.strength), blend="ADD"))

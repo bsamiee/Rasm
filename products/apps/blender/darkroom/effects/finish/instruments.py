@@ -14,6 +14,7 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.coordinates import FrameSpace, PixelGrid, uv_mapped
+from rasm.compositing.operations.filters import antialiased, percentile, statistic
 from rasm.compositing.operations.masks import centered_stroke, luminance, Mask
 from rasm.compositing.panels.fields import FilePath
 from rasm.nodes.expressions.conditions import switch
@@ -25,8 +26,6 @@ from rasm.rasters.color.processors import GRAY
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.compositor_effects import Enabled
-
-from ..operations.filters import antialiased, neighbor, percentile, statistic
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -71,7 +70,7 @@ class ExposureContours(CompositorRecord, frozen=True, kw_only=True):
         def contoured(level: Expr) -> Expr:
             zone = math("FLOOR", (math("LOGARITHM", math("MAXIMUM", level, Samples.floor), 2.0) - log2(GRAY)) / self.step)
             grid = PixelGrid.of(zone)
-            crossing = math("MAXIMUM", *(abs(zone - neighbor(grid, zone, step)) > 0.5 for step in ((1, 0), (0, 1))))
+            crossing = math("MAXIMUM", *(abs(zone - grid.neighbor(zone, step)) > 0.5 for step in ((1, 0), (0, 1))))
             line = antialiased(centered_stroke(crossing, math("MAXIMUM", frame.pixels(self.width), 1.0)))
             return mix(line, self.zebra.over(source, level > self.zebra.threshold, frame), self.color)
 

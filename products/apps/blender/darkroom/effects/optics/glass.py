@@ -6,24 +6,23 @@ from typing import Annotated, Final, override
 
 from expression import Ok
 import msgspec
-from rasm.nodes.expressions.conditions import menu_switch, switch, where
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, set_alpha, vector_math, vector_rotate
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
-from rasm.compositing.operations.filters import blurred
+from rasm.compositing.operations.filters import blurred, gradient
 from rasm.compositing.operations.motion import Clock, hashed, origin
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions import array_api
+from rasm.nodes.expressions.conditions import menu_switch, switch, where
 from rasm.nodes.expressions.textures import Noise
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, set_alpha, vector_math, vector_rotate
 from rasm.rasters.arithmetic import smoothstep
 from rasm.rasters.sampling.integration import placement, Population
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
 
-from ..operations.filters import gradient
 from ..operations.warping import WarpSampling
 
 # --- [TYPES] ----------------------------------------------------------------------------

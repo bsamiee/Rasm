@@ -16,7 +16,7 @@ from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.contours import creases, depth_contours, identity_changes, tone_contours, world_scale
 from rasm.compositing.operations.coordinates import PixelGrid
-from rasm.compositing.operations.filters import blurred
+from rasm.compositing.operations.filters import antialiased, blurred
 from rasm.compositing.operations.masks import centered_stroke, grayscale, stroke_field
 from rasm.compositing.operations.optics import camera_info
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -28,8 +28,6 @@ from rasm.nodes.settings.ramps import ColorRamp
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.view_layers.passes import CryptomatteKind, DEPTH, PassRequest
-
-from ..operations.filters import antialiased
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

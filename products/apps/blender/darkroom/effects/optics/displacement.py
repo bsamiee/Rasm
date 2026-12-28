@@ -9,25 +9,25 @@ import bpy
 from expression import Ok, Some
 import msgspec
 import PyOpenColorIO
-from rasm.nodes.expressions.conditions import menu_switch, switch
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, positive, vector_math, vector_rotate
-from rasm.nodes.expressions.zones import repeat_zone
-from rasm.nodes.settings.images import FileImage, image_texture
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import DerivedInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.coordinates import dimensions, uv_mapped
-from rasm.compositing.operations.filters import blurred
+from rasm.compositing.operations.filters import blurred, gradient
 from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import Clock, hashed
 from rasm.compositing.operations.procedural import Perlin
 from rasm.compositing.panels.fields import FilePath
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.image_data.settings import ImageSettings
+from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.textures import Noise
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, positive, vector_math, vector_rotate
+from rasm.nodes.expressions.zones import repeat_zone
 from rasm.nodes.interfaces.sockets import Fixed, PanelToggle
+from rasm.nodes.settings.images import FileImage, image_texture
 from rasm.rasters.arithmetic import smoothstep
 from rasm.rasters.color.processors import GRAY
 from rasm.rasters.sampling.noise import Seed, stream
@@ -35,7 +35,6 @@ from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
 
 from ..grade.exposure import LATER, later
-from ..operations.filters import gradient
 from ..operations.textures import TextureBasis
 from ..operations.warping import WarpSampling
 from ..operations.waves import Oscillation

@@ -11,12 +11,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.nodes.expressions.conditions import switch, where
-from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, vector_math
-from rasm.nodes.expressions.zones import repeat_zone
-from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.settings.images import image_texture
-from rasm.nodes.settings.ramps import ColorRamp, ColorStop
 import scipy
 
 from rasm.addons.addon import Addon
@@ -27,7 +21,7 @@ from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Prepared, Stage, StagedEffect
 from rasm.compositing.operations import filters
 from rasm.compositing.operations.coordinates import dimensions, uv_mapped
-from rasm.compositing.operations.filters import convolved, highlight
+from rasm.compositing.operations.filters import bloomed, convolved, Highlights, iris_convolved, streaked
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Equals
@@ -39,7 +33,13 @@ from rasm.editors.rectangles import Rect
 from rasm.image_data.color.management import working_space
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.settings import ImageSettings
+from rasm.nodes.expressions.conditions import switch, where
+from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, vector_math
+from rasm.nodes.expressions.zones import repeat_zone
+from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Fixed, PanelToggle, Socket
+from rasm.nodes.settings.images import image_texture
+from rasm.nodes.settings.ramps import ColorRamp, ColorStop
 from rasm.rasters.camera.apertures import Pupil
 from rasm.rasters.frames import Raster
 from rasm.rasters.sampling.noise import Specks
@@ -47,7 +47,6 @@ from rasm.records.faults import Outcome, typed
 from rasm.records.fields import NonNegative, Unit
 from rasm.records.hashes import content_hash
 
-from ..operations.filters import bloomed, Highlights, iris_convolved, streaked
 from ..operations.optics import Iris
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -96,7 +95,7 @@ class Bloom(CompositorRecord, frozen=True, kw_only=True):
         frame, color, dirt = inputs.space, inputs.color, self.lens_dirt
         octaves, reference = (math("LOGARITHM", math("MAXIMUM", width, 2.0), 2.0) for width in (frame.pixels(self.size), math("MULTIPLY", self.size, 1920.0)))
         share = math("DIVIDE", math("MULTIPLY", self.scatter, octaves), reference, clamp=True)
-        light = switch(self.highlights.use, color, highlight(color, self.highlights.threshold, self.highlights.smoothness))
+        light = switch(self.highlights.use, color, self.highlights.isolated(color))
         glow = vector_math("MULTIPLY", bloomed(light, frame.pixels(self.size)), self.tint)
         clean = vector_math("SCALE", glow, share) + vector_math("MULTIPLY_ADD", light, -share, color)
 
@@ -192,7 +191,7 @@ class Streaks(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Adds the highlights smeared along each line, the lines spread evenly over half a turn."""
-        light = highlight(inputs.color, self.highlights.threshold, self.highlights.smoothness)
+        light = self.highlights.isolated(inputs.color)
         length = inputs.space.pixels(self.length)
 
         def lined(index: Expr, held: Expr) -> Expr:
@@ -225,7 +224,7 @@ class Ghosts(CompositorRecord, frozen=True, kw_only=True):
             The picture with its ghosts, each fading as its source nears the corner, so none disappears at once when a light leaves the frame.
         """
         frame = inputs.space
-        spots = iris_convolved(highlight(inputs.color, self.highlights.threshold, self.highlights.smoothness), self.iris.image(), frame.pixels(self.size))
+        spots = iris_convolved(self.highlights.isolated(inputs.color), self.iris.image(), frame.pixels(self.size))
         offset, corner = frame.point - frame.extent * 0.5, vector_math("LENGTH", frame.extent) * 0.5
 
         def reflected(index: Expr, held: Expr) -> Expr:

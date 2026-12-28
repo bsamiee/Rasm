@@ -7,16 +7,16 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok, Some
 import msgspec
-from rasm.nodes.expressions.conditions import menu_switch, switch, where
-from rasm.nodes.expressions.values import Expr, Input, math, mix, set_alpha, vector_math
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, depth_precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
-from rasm.compositing.operations.filters import blurred
+from rasm.compositing.operations.filters import antialiased, blurred
 from rasm.compositing.operations.motion import Clock
 from rasm.compositing.operations.optics import camera_object, to_camera_space
 from rasm.datablocks.rna.enums import DescribedEnum
+from rasm.nodes.expressions.conditions import menu_switch, switch, where
+from rasm.nodes.expressions.values import Expr, Input, math, mix, set_alpha, vector_math
 from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.color.colorimetry import srgb_eotf
 from rasm.rasters.color.processors import GRAY
@@ -25,7 +25,6 @@ from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.cameras.settings import camera_type
 
-from ..operations.filters import antialiased
 from ..operations.optics import view_ray
 from ..operations.textures import TextureBasis
 
