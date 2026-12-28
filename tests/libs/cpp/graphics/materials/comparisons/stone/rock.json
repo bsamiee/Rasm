@@ -1,72 +1,134 @@
 [
-    { "name": "sandstone-cliff", "reference": "Eroded Sandstone Cliff_13497_Poliigon", "width": 24.0, "formed": [{ "stage": "material_rock", "base": "sandstone_cliff" }] },
+    {
+        "name": "sandstone-cliff",
+        "reference": "Eroded Sandstone Cliff_13497_Poliigon",
+        "width": 24,
+        "formed": [
+            {
+                "stage": "material_rock",
+                "base": "sandstone_cliff",
+                "slabs": { "turn": 1.53 },
+                "splitting": { "walls": { "amplitude": 0.086, "wavelength": 2.15, "hurst": 0.57 }, "riser": 0.085, "raggedness": 0.81 },
+                "recession": 0.049,
+                "veils": { "size": 0.2236, "stretch": 1.55, "contrast": 0.87, "hurst": 0.4 },
+                "mottle": { "size": 1.1825, "stretch": 1.56, "contrast": 0.87, "hurst": 0.56 },
+                "minerals": { "quartz": { "body": { "color": [0.393, 0.325, 0.254] } } }
+            }
+        ]
+    },
     {
         "name": "polyhaven-rock-face-03",
         "reference": "Rock Face 03_Poly Haven",
         "width": 2.7,
         "formed": [
-            { "stage": "material_rock", "base": "ironstone" },
+            {
+                "stage": "material_rock",
+                "base": "ironstone",
+                "slabs": { "turn": 0.79 },
+                "splitting": { "walls": { "amplitude": 0.006, "wavelength": 0.56, "hurst": 0.57 }, "riser": 0.085, "raggedness": 0.81 },
+                "recession": 0.003,
+                "veils": { "size": 0.015600000000000001, "stretch": 1.55, "contrast": 0.87, "hurst": 0.4 },
+                "mottle": { "size": 0.30800000000000005, "stretch": 1.56, "contrast": 0.87, "hurst": 0.56 },
+                "minerals": { "siderite": { "body": { "color": [0.287, 0.139, 0.077] } }, "quartz": { "body": { "color": [0.494, 0.345, 0.257] } }, "goethite": { "body": { "color": [0.236, 0.178, 0.138] } }, "hematite": { "body": { "color": [0.19, 0.062, 0.032] } } }
+            },
             { "stage": "material_rind", "base": "spalled" },
-            { "stage": "material_rind", "base": "patina" },
-            { "stage": "material_fractures", "base": "joints" }
+            { "stage": "material_rind", "base": "patina", "tint": [0.86, 0.85, 0.87] },
+            { "stage": "material_fractures", "base": "joints", "network": { "spacing": 0.43, "length": 0.77, "aperture": 0.008, "finest": 0.183, "division": 0.52, "rounding": 0.024, "walls": { "amplitude": 0.017, "wavelength": 0.243, "hurst": 0.61 } } }
         ]
     },
     {
         "name": "polyhaven-sandstone-cracks",
         "reference": "Sandstone Cracks_Poly Haven",
-        "width": 2.0,
+        "width": 2,
         "formed": [
-            { "stage": "material_rock", "base": "sandstone_weathered" },
+            {
+                "stage": "material_rock",
+                "base": "sandstone_weathered",
+                "slabs": { "turn": 0.21 },
+                "splitting": { "walls": { "amplitude": 0.003, "wavelength": 0.41, "hurst": 0.57 }, "riser": 0.085, "raggedness": 0.81 },
+                "recession": 0.002,
+                "veils": { "size": 0.0078000000000000005, "stretch": 1.55, "contrast": 0.87, "hurst": 0.4 },
+                "mottle": { "size": 0.2255, "stretch": 1.56, "contrast": 0.87, "hurst": 0.56 },
+                "minerals": { "quartz": { "body": { "color": [0.742, 0.392, 0.192] } }, "feldspar": { "body": { "color": [0.781, 0.46, 0.292] } } }
+            },
             { "stage": "material_rind", "base": "spalled" },
-            { "stage": "material_fractures", "base": "weathering" }
+            { "stage": "material_fractures", "base": "weathering", "network": { "spacing": 0.257, "length": 0.236, "finest": 0.115, "division": 0.51, "aperture": 0.0036, "rounding": 0.092, "walls": { "amplitude": 0.019, "wavelength": 0.21, "hurst": 0.61 } } }
         ]
     },
-    { "name": "volcanic-flow", "reference": "Ashy Flowy Volcanic Rock_11472_Poliigon", "width": 2.5, "formed": [{ "stage": "material_lava", "base": "ropy" }] },
+    {
+        "name": "volcanic-flow",
+        "reference": "Ashy Flowy Volcanic Rock_11472_Poliigon",
+        "width": 2.5,
+        "formed": [{ "stage": "material_lava", "base": "ropy", "folds": { "wavelength": 0.072, "steepness": 0.29, "spread": 0.27 }, "swell": { "amplitude": 0.019, "wavelength": 0.75, "hurst": 0.69 }, "drag": 0.143, "lobe": 0.48, "crust": { "mottle": 0.27, "patch": 0.16 } }]
+    },
     {
         "name": "ironstone",
         "reference": "Ironstone Bedrock_12161_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_rock", "base": "ironstone" },
+            {
+                "stage": "material_rock",
+                "base": "ironstone",
+                "slabs": { "turn": 1.03 },
+                "splitting": { "walls": { "amplitude": 0.004, "wavelength": 0.62, "hurst": 0.57 }, "riser": 0.085, "raggedness": 0.81 },
+                "recession": 0.002,
+                "veils": { "size": 0.010400000000000001, "stretch": 1.55, "contrast": 0.87, "hurst": 0.4 },
+                "mottle": { "size": 0.341, "stretch": 1.56, "contrast": 0.87, "hurst": 0.56 },
+                "minerals": { "siderite": { "body": { "color": [0.287, 0.139, 0.077] } }, "quartz": { "body": { "color": [0.494, 0.345, 0.257] } }, "goethite": { "body": { "color": [0.236, 0.178, 0.138] } }, "hematite": { "body": { "color": [0.19, 0.062, 0.032] } } }
+            },
             { "stage": "material_rind", "base": "spalled" },
-            { "stage": "material_rind", "base": "patina" }
+            { "stage": "material_rind", "base": "patina", "tint": [0.86, 0.85, 0.87] }
         ]
     },
     {
         "name": "polyhaven-lichen-rock",
         "reference": "Lichen Rock_Poly Haven",
-        "width": 2.0,
+        "width": 2,
         "formed": [
             {
                 "stage": "material_rock",
                 "base": "ironstone",
-                "minerals": { "siderite": { "body": { "color": [0.045, 0.024, 0.018] } }, "goethite": { "body": { "color": [0.036, 0.0192, 0.0144] } }, "hematite": { "body": { "color": [0.0315, 0.0168, 0.0126] } }, "quartz": { "body": { "color": [0.099, 0.0528, 0.0396] } } }
+                "minerals": { "siderite": { "body": { "color": [0.045, 0.024, 0.018] } }, "goethite": { "body": { "color": [0.036, 0.0192, 0.0144] } }, "hematite": { "body": { "color": [0.0315, 0.0168, 0.0126] } }, "quartz": { "body": { "color": [0.099, 0.0528, 0.0396] } } },
+                "slabs": { "turn": 0.13 },
+                "splitting": { "walls": { "amplitude": 0.003, "wavelength": 0.28, "hurst": 0.57 }, "riser": 0.085, "raggedness": 0.81 },
+                "recession": 0.002,
+                "veils": { "size": 0.0078000000000000005, "stretch": 1.55, "contrast": 0.87, "hurst": 0.4 },
+                "mottle": { "size": 0.15400000000000003, "stretch": 1.56, "contrast": 0.87, "hurst": 0.56 }
             },
             { "stage": "material_rind", "base": "spalled" },
-            { "stage": "material_growth", "base": "lichen", "cover": { "matter": { "fresh": { "color": [0.38, 0.42, 0.36] }, "aged": { "color": [0.24, 0.27, 0.23] } }, "fronts": { "sites": { "spacing": 0.025 } } }, "years": { "age": 20.0 } }
+            { "stage": "material_growth", "base": "lichen", "cover": { "matter": { "fresh": { "color": [0.182, 0.172, 0.157] }, "aged": { "color": [0.092, 0.086, 0.063] } }, "fronts": { "sites": { "spacing": 0.017, "speed": 0.00067 } }, "thickness": 0.00044 }, "years": { "age": 20 } }
         ]
     },
     {
         "name": "polyhaven-mossy-rock",
         "reference": "Mossy Rock_Poly Haven",
-        "width": 3.0,
+        "width": 3,
         "formed": [
             { "stage": "material_granite", "base": "basalt", "phases": { "plagioclase": { "mineral": { "body": { "color": [0.238, 0.238, 0.224] } } }, "groundmass": { "mineral": { "body": { "color": [0.102, 0.102, 0.096] } } } } },
-            { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.029, "wavelength": 5.55 } },
+            { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.006, "wavelength": 0.64 } },
             { "stage": "material_rind", "base": "spalled" },
             { "stage": "material_fractures", "base": "joints" },
-            { "stage": "material_growth", "base": "lichen", "cover": { "matter": { "fresh": { "color": [0.26, 0.28, 0.045] }, "aged": { "color": [0.09, 0.095, 0.075] } }, "fronts": { "sites": { "spacing": 0.04 } } } }
+            { "stage": "material_growth", "base": "lichen", "cover": { "matter": { "fresh": { "color": [0.26, 0.28, 0.045] }, "aged": { "color": [0.09, 0.095, 0.075] } }, "fronts": { "sites": { "spacing": 0.04 }, "preference": { "cluster": 0.18, "clustering": 0.81, "least": 0.48 } }, "thickness": 0.0014 } }
         ]
     },
     {
         "name": "polyhaven-rock-pitted-mossy",
         "reference": "Rock Pitted Mossy_Poly Haven",
-        "width": 1.0,
+        "width": 1,
         "formed": [
-            { "stage": "material_rock", "base": "sandstone_weathered", "minerals": { "quartz": { "body": { "color": [0.58, 0.34, 0.2] } }, "iron": { "body": { "color": [0.261, 0.153, 0.09] } }, "clay": { "body": { "color": [0.435, 0.255, 0.15] } }, "feldspar": { "body": { "color": [0.667, 0.391, 0.23] } } } },
+            {
+                "stage": "material_rock",
+                "base": "sandstone_weathered",
+                "minerals": { "quartz": { "body": { "color": [0.58, 0.34, 0.2] } }, "iron": { "body": { "color": [0.261, 0.153, 0.09] } }, "clay": { "body": { "color": [0.435, 0.255, 0.15] } }, "feldspar": { "body": { "color": [0.667, 0.391, 0.23] } } },
+                "slabs": { "turn": -0.23 },
+                "splitting": { "walls": { "amplitude": 0.002, "wavelength": 0.215, "hurst": 0.57 }, "riser": 0.085, "raggedness": 0.81 },
+                "recession": 0.0019,
+                "veils": { "size": 0.005200000000000001, "stretch": 1.55, "contrast": 0.87, "hurst": 0.4 },
+                "mottle": { "size": 0.11825000000000001, "stretch": 1.56, "contrast": 0.87, "hurst": 0.56 }
+            },
             { "stage": "material_rind", "base": "spalled" },
-            { "stage": "material_fractures", "base": "joints" },
-            { "stage": "material_growth", "base": "lichen", "cover": { "matter": { "fresh": { "color": [0.42, 0.33, 0.2] }, "aged": { "color": [0.2, 0.2, 0.18] } }, "fronts": { "sites": { "spacing": 0.03 } } }, "years": { "age": 33.0 } }
+            { "stage": "material_fractures", "base": "joints", "network": { "spacing": 0.136, "length": 0.162, "aperture": 0.004, "finest": 0.084, "division": 0.51, "rounding": 0.155, "walls": { "amplitude": 0.011, "wavelength": 0.092, "hurst": 0.61 } } },
+            { "stage": "material_growth", "base": "lichen", "cover": { "matter": { "fresh": { "color": [0.42, 0.33, 0.2] }, "aged": { "color": [0.2, 0.2, 0.18] } }, "fronts": { "sites": { "spacing": 0.03 } } }, "years": { "age": 33 } }
         ]
     }
 ]
