@@ -67,7 +67,7 @@ typedef struct rhino_view_aids {
 
 // --- [VIEWPORTS]
 
-[[gnu::nothrow]] rhino_status rhino_viewport_edit_apply(uint32_t document, rhino_uuid viewport, const rhino_viewport_edit* edit);
+[[gnu::nothrow]] rhino_status rhino_viewport_edit_apply(CRhinoViewport* viewport, const rhino_viewport_edit* edit);
 
 [[gnu::nothrow]] rhino_status rhino_viewport_settings_add(rhino_session* session, const rhino_viewport_settings* settings, rhino_handle* handle);
 

@@ -176,10 +176,9 @@ auto edit_viewport(CRhinoViewport& viewport, const rhino_viewport_edit& edit) ->
 
 }
 
-extern "C" rhino_status rhino_viewport_edit_apply(uint32_t document, rhino_uuid viewport, const rhino_viewport_edit* edit) noexcept {
-    return values::boundary(
-        [document, &viewport](
-            const rhino_viewport_edit& stated) { return writable_viewport_at(document, viewport).and_then([&stated](CRhinoViewport& found) { return edit_viewport(found, stated); }); },
+extern "C" rhino_status rhino_viewport_edit_apply(CRhinoViewport* viewport, const rhino_viewport_edit* edit) noexcept {
+    return values::boundary([](CRhinoViewport& target, const rhino_viewport_edit& stated) static { return values::require_main_thread().and_then([&] { return edit_viewport(target, stated); }); },
+        borrowed(viewport),
         borrowed(edit));
 }
 
