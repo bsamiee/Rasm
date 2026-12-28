@@ -1,5 +1,6 @@
 using System.Xml.Linq;
 using Rasm.Editing;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;

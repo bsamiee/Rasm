@@ -11,6 +11,7 @@ using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Render;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Collections;

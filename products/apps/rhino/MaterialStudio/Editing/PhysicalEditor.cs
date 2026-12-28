@@ -10,6 +10,7 @@ using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Units;
 using Rasm.Storage.Files;
 using Rhino.Display;
+using Rhino.DocObjects;
 using Rhino.Render;
 using Wacton.Unicolour;
 
