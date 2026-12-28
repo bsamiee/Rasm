@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -98,7 +99,7 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
 
     [Fact]
     public async Task IntegerPlaneKeepsIdentifiersNoFloatCanHold() {
-        uint[,] identifiers = { { 0u, 16_777_217u }, { 2_147_483_649u, uint.MaxValue } };
+        ReadOnlyMemory2D<uint> identifiers = new([0u, 16_777_217u, 2_147_483_649u, uint.MaxValue], 2, 2);
         PixelFrame plane = PixelFrame.Integers(identifiers, PixelExtent.Validated(2, 2).ThrowIfFail()).ThrowIfFail();
         string path = await fixtures.PathAsync("identifiers.exr");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
@@ -107,7 +108,7 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
             .Save(path, FileMetadata.Empty).RunAsync(cancellation);
 
         AssertChannels(Assert.Single((await probe.ReadExrAsync(path, cancellation)).Parts), "uint32", ("object.V", [0d, 16_777_217d, 2_147_483_649d, 4_294_967_295d]));
-        Assert.Equal(identifiers, Assert.Single((await PictureFile.Read(path, "object").RunAsync(cancellation)).UInt32Samples.ToSeq()).ToArray());
+        Assert.Equal(identifiers.ToArray(), Assert.Single((await PictureFile.Read(path, "object").RunAsync(cancellation)).UInt32Samples.ToSeq()).ToArray());
     }
 
     // --- [BLOCKS]
@@ -201,7 +202,7 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
             select (file.Planes.Map(static held => held.Levels).Strict(), frame)).RunAsync(cancellation);
         Assert.Equal([4, 4], levels);
         Assert.Equal(PixelExtent.Validated(4, 2).ThrowIfFail(), picked.Extent);
-        Assert.Equal(new[] { 0u, 2u, 4u, 6u, 16u, 18u, 20u, 22u }.Select(static at => 16_777_217u + at), Assert.Single(picked.UInt32Samples.ToSeq()).ToArray().Cast<uint>());
+        Assert.Equal(ImmutableArray.Create(0u, 2u, 4u, 6u, 16u, 18u, 20u, 22u).Select(static at => 16_777_217u + at), Assert.Single(picked.UInt32Samples.ToSeq()).ToArray().Cast<uint>());
     }
 
     // --- [LAYERS]
@@ -210,7 +211,7 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
     public async Task LayerDiscoverySurvivesATornScanlineAndListsEachChannelGroupOnce() {
         string path = await fixtures.PathAsync("torn.exr");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
-        await probe.WriteExrAsync(path, ImmutableDictionary<string, object>.Empty.Add("compression", "zip"), new[] { "ink.R", "ink.G", "ink.B", "paper.R", "paper.G", "paper.B" }
+        await probe.WriteExrAsync(path, ImmutableDictionary<string, object>.Empty.Add("compression", "zip"), ImmutableArray.Create("ink.R", "ink.G", "ink.B", "paper.R", "paper.G", "paper.B")
             .ToImmutableDictionary(static name => name, static _ => new ExrWriteChannel("float32", 1, 2, [1d, 2d]), StringComparer.Ordinal), cancellation);
         await using (FileStream file = File.OpenWrite(path))
             file.SetLength(file.Length - 2);

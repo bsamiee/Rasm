@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
@@ -288,9 +289,9 @@ public sealed class PictureFileTests(ImageProbeFixture probe, Fixtures fixtures)
     [Fact]
     public void AStampIsATimeExactlyWhereItsZoneAndInstantExist() {
         Assert.All(
-            from stamp in new[] { "0001:01:01 00:00:00", "2024:02:29 13:45:10", "9999:12:31 23:30:00" }
+            from stamp in ImmutableArray.Create("0001:01:01 00:00:00", "2024:02:29 13:45:10", "9999:12:31 23:30:00")
             from minutes in new[] { -841, -840, -60, 0, 60, 840, 841 }
-            from seconds in new[] { 0, 30 }
+            from seconds in ImmutableArray.Create(0, 30)
             select (Stamp: stamp, Offset: TimeSpan.FromSeconds(60 * minutes + seconds)),
             static row => {
                 DateTime local = DateTime.ParseExact(row.Stamp, "yyyy:MM:dd HH:mm:ss", CultureInfo.InvariantCulture);

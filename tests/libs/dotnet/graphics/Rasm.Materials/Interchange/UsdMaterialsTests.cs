@@ -128,10 +128,10 @@ public sealed partial class UsdMaterialsTests(Fixtures fixtures) {
         _ = await new UsdMaterials { Shape = Some(MaterialShape.Mesh(body)) }.Write(glass, path).RunAsync(TestContext.Current.CancellationToken);
         string layer = Spaces.Replace(await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken), " ");
 
-        Assert.All(new[] {
+        Assert.All<string>([
             "point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 0, -1)]", "double3 xformOp:translate = (512345.678, 0, 4123456.789)", "metersPerUnit = 1",
             "float inputs:transmission_depth = 2 ( customData = { string unit = \"centimeter\" } )",
-        }, stated => Assert.Contains(stated, layer, StringComparison.Ordinal));
+        ], stated => Assert.Contains(stated, layer, StringComparison.Ordinal));
         MaterialImport import = await OpenedAsync(path);
         Expect.Close([0.02f], [import.Maps.Values.Texel.surface.transmission_depth], 1e-6f);
     }

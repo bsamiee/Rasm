@@ -36,7 +36,7 @@ public sealed class EffectLimitsTests {
         Seq<(string Name, Effect Effect)> offered = [
             (nameof(EffectKind.First), kind.First),
             .. kind.Looks.Map(static look => (look.Key, look.Effect)),
-            .. previews.Map(static (effect, index) => ($"preview {index}", effect)),
+            .. previews.Map(static (effect, index) => (FormattableString.Invariant($"preview {index}"), effect)),
         ];
 
         Assert.NotEmpty(previews);

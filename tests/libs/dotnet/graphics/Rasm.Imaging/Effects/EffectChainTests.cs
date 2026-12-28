@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text.Json;
@@ -221,7 +222,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
 
     [Fact]
     public void TheFirstActiveBadRowWinsBeforeTheResolverTouchesAnyFiles() {
-        JsonElement rows = JsonSerializer.SerializeToElement(new[] { "unknown", "later" }.Select(static kind => new { Id = Guid.NewGuid(), Kind = kind, State = new { } }));
+        JsonElement rows = JsonSerializer.SerializeToElement(ImmutableArray.Create("unknown", "later").Select(static kind => new { Id = Guid.NewGuid(), Kind = kind, State = new { } }));
         EffectChain damaged = Opened(rows).Applied(new EffectEdit.Insert(EffectSamples.Entry(ColorLut.Default with { Lut = Some("grade.cube") }))).ThrowIfFail();
         EffectFiles files = EffectFiles.Create() with { Resolve = static path => throw new InvalidOperationException(path) };
 

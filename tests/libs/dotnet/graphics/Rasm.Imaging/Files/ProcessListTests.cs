@@ -103,7 +103,7 @@ public sealed class ProcessListTests {
     }
 
     [Fact]
-    public async Task AnAscCorrectionInsideADecisionListReadsAndIsWrittenBackEqual() {
+    public Task AnAscCorrectionInsideADecisionListReadsAndIsWrittenBackEqual() {
         ColorTransform.Cdl grade = new(new Vector3(1.25f, 0.5f, 2f), new Vector3(0.125f, -0.25f, 0f), new Vector3(1f, 0.5f, 2f), 0.75f);
 
         Assert.Equal(grade, LutFormat.ColorDecisionList.Decode("""
@@ -116,7 +116,7 @@ public sealed class ProcessListTests {
                 </ColorDecision>
             </ColorDecisionList>
             """u8.ToArray()).ThrowIfFail());
-        await Assert.AllAsync(new[] { LutFormat.ColorDecisionList, LutFormat.ColorCorrection }, async format =>
+        return Assert.AllAsync(new[] { LutFormat.ColorDecisionList, LutFormat.ColorCorrection }, async format =>
             Assert.Equal(grade, format.Decode(Encoding.UTF8.GetBytes((await WrittenAsync(format, grade)).ToString())).ThrowIfFail()));
     }
 

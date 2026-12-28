@@ -49,7 +49,7 @@ public sealed class VectorDrawingTests {
 
     private static readonly Unicolour s_black = new(ColourSpace.Rgb, 0d, 0d, 0d);
 
-    private static VectorDrawing Drawn(VectorStroke stroke) => new VectorDrawing.Shape(VectorPath.From("M0 0H100").ThrowIfFail(), stroke) { Unit = UnitsNet.Length.FromMillimeters(1) };
+    private static VectorDrawing.Shape Drawn(VectorStroke stroke) => new VectorDrawing.Shape(VectorPath.From("M0 0H100").ThrowIfFail(), stroke) { Unit = UnitsNet.Length.FromMillimeters(1) };
 
     private static Seq<(double At, double Half)> Millimeters(VectorDrawing drawing)
         => drawing.Waypoints(UnitsNet.Length.FromMicrometers(1)).ThrowIfFail().Map(static place => (double.Round(place.position.X * 1000d, 2, MidpointRounding.ToEven), double.Round(place.width * 1000d, 2, MidpointRounding.ToEven))).Strict();

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -122,7 +123,7 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
     [MemberData(nameof(ExtraSamples))]
     public async Task FloatingTiffReadsOnlyDeclaredAlpha(ExtraSample[] extras, float[] expected) {
         string path = await fixtures.PathAsync("samples.tif");
-        float[] samples = [.. new[] { 0.25f, 0.125f, 0.0625f, 0.5f, 0.25f }.Take(3 + int.Max(1, extras.Length))];
+        float[] samples = [.. ImmutableArray.Create(0.25f, 0.125f, 0.0625f, 0.5f, 0.25f).Take(3 + int.Max(1, extras.Length))];
         using (Tiff tiff = Tiff.Open(path, "w")) {
             State(tiff, (TiffTag.SAMPLESPERPIXEL, [samples.Length]));
             if (extras.Length > 0)
@@ -156,7 +157,7 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
         using (Tiff tiff = Tiff.Open(path, "w")) {
             foreach (int page in Enumerable.Range(0, 3)) {
                 State(tiff, (TiffTag.IMAGEWIDTH, [page + 1]), (TiffTag.BITSPERSAMPLE, [8]), (TiffTag.SAMPLEFORMAT, [SampleFormat.UINT]), (TiffTag.SAMPLESPERPIXEL, [1]),
-                    (TiffTag.PHOTOMETRIC, [Photometric.MINISBLACK]), (TiffTag.SOFTWARE, [$"Scanner {page}"]));
+                    (TiffTag.PHOTOMETRIC, [Photometric.MINISBLACK]), (TiffTag.SOFTWARE, [FormattableString.Invariant($"Scanner {page}")]));
                 Assert.True(tiff.WriteScanline([.. Enumerable.Repeat((byte)(51 * page), page + 1)], 0));
                 Assert.True(tiff.WriteDirectory());
             }

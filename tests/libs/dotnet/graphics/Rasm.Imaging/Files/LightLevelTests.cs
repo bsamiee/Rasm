@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Buffers.Binary;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -37,7 +38,7 @@ public sealed class LightLevelTests {
         Assert.Equal((4_000_000u, 500_000u), (BinaryPrimitives.ReadUInt32BigEndian(levels.Span), BinaryPrimitives.ReadUInt32BigEndian(levels.Span[sizeof(uint)..])));
         ushort[] points = new ushort[8];
         BinaryPrimitives.ReverseEndianness(MemoryMarshal.Cast<byte, ushort>(display.Span[..16]), points);
-        Assert.All(points.Zip(new[] { 34_000, 16_000, 13_250, 34_500, 7_500, 3_000, 15_635, 16_450 }), static pair => Assert.InRange(pair.First, pair.Second - 2, pair.Second + 2));
+        Assert.All(points.Zip(ImmutableArray.Create(34_000, 16_000, 13_250, 34_500, 7_500, 3_000, 15_635, 16_450)), static pair => Assert.InRange(pair.First, pair.Second - 2, pair.Second + 2));
         Assert.Equal((10_000_000u, 50u), (BinaryPrimitives.ReadUInt32BigEndian(display.Span[16..]), BinaryPrimitives.ReadUInt32BigEndian(display.Span[20..])));
     }
 
