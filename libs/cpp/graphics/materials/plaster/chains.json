@@ -46,6 +46,17 @@
                 { "stage": "material_engraving", "base": "scored" }
             ]
         },
+        "carved_gypsum": {
+            "width": 0.6,
+            "synonyms": ["carved stucco", "carved plaster", "stucco relief", "gach-bori panel", "گچ‌بری برجسته"],
+            "source": "Gypsum laid thick, given a white skin and carved through it while it still cuts, so the skin is left on the crowns of the lobes alone. Hands and years wore that skin to blots and dust filled the grooves. Thickness, years and color are estimates",
+            "stages": [
+                { "stage": "material_plaster", "base": "gypsum", "coats": { "finish": { "mix": { "matrix": { "body": { "color": [0.52, 0.45, 0.36] } } }, "tool": { "burnish": 0.2 }, "thickness": 0.02 } } },
+                { "stage": "material_paint", "name": "skin", "base": "worn_limewash", "coats": { "wash": { "pigments": "lime", "loss": { "age": 45.0 } } } },
+                { "stage": "material_engraving", "base": "carved_leaves" },
+                { "stage": "material_dust", "base": "household", "years": 2.0, "settling": 0.2, "preference": { "pit": 2.5, "reach": 0.01 }, "lint": { "density": 0.0 } }
+            ]
+        },
         "soaped_tadelakt": {
             "synonyms": ["hammam plaster", "waterproof lime plaster", "bath plaster", "polished lime"],
             "source": "Tadelakt as its preset, then olive soap rubbed in with the stone. Its fats and the lime make a soap water runs off. How far it soaks and the shine the stone leaves are estimates",

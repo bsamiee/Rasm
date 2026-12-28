@@ -97,6 +97,26 @@
             "breakout": 0.001,
             "roughness": 0.8,
             "seed": 1941
+        },
+        "carved_leaves": {
+            "source": "studies/evidence/references/concrete-and-ground.md 14, carved gypsum of Nishapur (Metropolitan Museum 740929, CC0): lobes of 20 to 25 mm between grooves of 4 to 6 mm with smooth floors. Leaves of four lobes on either side of a stem are drawn here, and a design hands the lay a drawing of its own. Depths, the round of the lobes and the chips are estimates",
+            "tools": [
+                { "name": "gouge", "cut": { "feed": 0.002, "nose": 0.003, "flank": 0.6, "runout": 0.0002, "stroke": 0.05, "lift": 0.0003, "stray": 0.05 }, "share": 1.0, "removal": 0.0045 },
+                { "name": "knife", "cut": { "feed": 0.002, "flat": 0.002, "nose": 0.0004, "flank": 5.0, "runout": 0.0002 }, "share": 1.0, "removal": 0.009 }
+            ],
+            "lay": {
+                "path": {
+                    "waypoints": "M0 0V.12M.06 0V.12M.06 .03C.04 .028 .016 .022 0 .006M.06 .03C.08 .028 .104 .022 .12 .006M.06 .06C.04 .058 .016 .052 0 .036M.06 .06C.08 .058 .104 .052 .12 .036M.06 .09C.04 .088 .016 .082 0 .066M.06 .09C.08 .088 .104 .082 .12 .066M.06 .12C.04 .118 .016 .112 0 .096M.06 .12C.08 .118 .104 .112 .12 .096",
+                    "width": 1.0,
+                    "corner": 0.4,
+                    "period": [0.12, 0.12]
+                },
+                "easing": 0.2
+            },
+            "chips": { "share": 0.15, "size": 0.003, "slope": 0.35, "jag": 0.3, "hurst": 0.8, "halvings": 2 },
+            "breakout": 0.0015,
+            "roughness": 0.75,
+            "seed": 1951
         }
     }
 }
