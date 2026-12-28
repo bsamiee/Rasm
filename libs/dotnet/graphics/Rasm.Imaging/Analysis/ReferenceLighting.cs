@@ -24,6 +24,11 @@ namespace Rasm.Imaging.Analysis;
 public sealed record Gel(Vector3 Color) {
     public static Seq<(string Title, Gel Gel)> Items { get; } = ReferenceDocument.Looks<Gel>().Map(static look => (look.Title, look.Value)).Strict();
     public static Gel Neutral { get; } = new(Vector3.One);
+
+    [Description("Light it lets through, in linear Rec.709")][JsonIgnore] public Vector3 Light => Color;
+
+    [Description("Gel that lets a light through, in linear Rec.709")]
+    public static Gel Of(Vector3 light) => new(light);
 }
 
 [Description("Glow of one lamp. Its center runs from -1 at the left and lower edges of the frame to 1 at the right and upper")]
