@@ -149,12 +149,13 @@ constexpr auto lane(const T& value, const int at) -> element_t<T> {
 #define SWIZZLE_4(a, i, b, j, c, k, X, Y, Z, W) SWIZZLE(a##b##c##X, 4, i, j, k, 0) SWIZZLE(a##b##c##Y, 4, i, j, k, 1) SWIZZLE(a##b##c##Z, 4, i, j, k, 2) SWIZZLE(a##b##c##W, 4, i, j, k, 3)
 #define SWIZZLE_3(a, i, b, j, X, Y, Z, W) \
     SWIZZLE(a##b##X, 3, i, j, 0) \
-    SWIZZLE(a##b##Y, 3, i, j, 1) SWIZZLE(a##b##Z, 3, i, j, 2) SWIZZLE(a##b##W, 3, i, j, 3) SWIZZLE_4(a, i, b, j, X, 0, X, Y, Z, W) SWIZZLE_4(a, i, b, j, Y, 1, X, Y, Z, W) \
-        SWIZZLE_4(a, i, b, j, Z, 2, X, Y, Z, W) SWIZZLE_4(a, i, b, j, W, 3, X, Y, Z, W)
+    SWIZZLE(a##b##Y, 3, i, j, 1) \
+    SWIZZLE(a##b##Z, 3, i, j, 2) SWIZZLE(a##b##W, 3, i, j, 3) SWIZZLE_4(a, i, b, j, X, 0, X, Y, Z, W) SWIZZLE_4(a, i, b, j, Y, 1, X, Y, Z, W) SWIZZLE_4(a, i, b, j, Z, 2, X, Y, Z, W) \
+        SWIZZLE_4(a, i, b, j, W, 3, X, Y, Z, W)
 #define SWIZZLE_2(a, i, X, Y, Z, W) \
     SWIZZLE(a##X, 2, i, 0) \
-    SWIZZLE(a##Y, 2, i, 1) SWIZZLE(a##Z, 2, i, 2) SWIZZLE(a##W, 2, i, 3) SWIZZLE_3(a, i, X, 0, X, Y, Z, W) SWIZZLE_3(a, i, Y, 1, X, Y, Z, W) SWIZZLE_3(a, i, Z, 2, X, Y, Z, W) \
-        SWIZZLE_3(a, i, W, 3, X, Y, Z, W)
+    SWIZZLE(a##Y, 2, i, 1) \
+    SWIZZLE(a##Z, 2, i, 2) SWIZZLE(a##W, 2, i, 3) SWIZZLE_3(a, i, X, 0, X, Y, Z, W) SWIZZLE_3(a, i, Y, 1, X, Y, Z, W) SWIZZLE_3(a, i, Z, 2, X, Y, Z, W) SWIZZLE_3(a, i, W, 3, X, Y, Z, W)
 #define SWIZZLES(X, Y, Z, W) \
     SWIZZLE_LANE(X, 0) SWIZZLE_LANE(Y, 1) SWIZZLE_LANE(Z, 2) SWIZZLE_LANE(W, 3) SWIZZLE_2(X, 0, X, Y, Z, W) SWIZZLE_2(Y, 1, X, Y, Z, W) SWIZZLE_2(Z, 2, X, Y, Z, W) SWIZZLE_2(W, 3, X, Y, Z, W)
 
@@ -544,15 +545,15 @@ constexpr auto determinant(const matrix<T, N, N>& value) -> T {
 }
 
 #define MATRICES(T, prefix) \
-    using prefix##2X2 = matrix<T, 2, 2>; \
-    using prefix##2X3 = matrix<T, 2, 3>; \
-    using prefix##2X4 = matrix<T, 2, 4>; \
-    using prefix##3X2 = matrix<T, 3, 2>; \
-    using prefix##3X3 = matrix<T, 3, 3>; \
-    using prefix##3X4 = matrix<T, 3, 4>; \
-    using prefix##4X2 = matrix<T, 4, 2>; \
-    using prefix##4X3 = matrix<T, 4, 3>; \
-    using prefix##4X4 = matrix<T, 4, 4>;
+    using prefix##2##x2 = matrix<T, 2, 2>; \
+    using prefix##2##x3 = matrix<T, 2, 3>; \
+    using prefix##2##x4 = matrix<T, 2, 4>; \
+    using prefix##3##x2 = matrix<T, 3, 2>; \
+    using prefix##3##x3 = matrix<T, 3, 3>; \
+    using prefix##3##x4 = matrix<T, 3, 4>; \
+    using prefix##4##x2 = matrix<T, 4, 2>; \
+    using prefix##4##x3 = matrix<T, 4, 3>; \
+    using prefix##4##x4 = matrix<T, 4, 4>;
 MATRICES(float, float)
 MATRICES(half, half)
 #undef MATRICES
@@ -1509,15 +1510,15 @@ PACKED_VECTORS(float, float)
     using simd_packed_##name##2 = packed_##name##2; \
     using simd_packed_##name##4 = packed_##name##4;
 #define SIMD_MATRICES(name) \
-    using simd_##name##2X2 = metal::name##2X2; \
-    using simd_##name##2X3 = metal::name##2X3; \
-    using simd_##name##2X4 = metal::name##2X4; \
-    using simd_##name##3X2 = metal::name##3X2; \
-    using simd_##name##3X3 = metal::name##3X3; \
-    using simd_##name##3X4 = metal::name##3X4; \
-    using simd_##name##4X2 = metal::name##4X2; \
-    using simd_##name##4X3 = metal::name##4X3; \
-    using simd_##name##4X4 = metal::name##4X4;
+    using simd_##name##2##x2 = metal::name##2##x2; \
+    using simd_##name##2##x3 = metal::name##2##x3; \
+    using simd_##name##2##x4 = metal::name##2##x4; \
+    using simd_##name##3##x2 = metal::name##3##x2; \
+    using simd_##name##3##x3 = metal::name##3##x3; \
+    using simd_##name##3##x4 = metal::name##3##x4; \
+    using simd_##name##4##x2 = metal::name##4##x2; \
+    using simd_##name##4##x3 = metal::name##4##x3; \
+    using simd_##name##4##x4 = metal::name##4##x4;
 SIMD_VECTORS(char)
 SIMD_VECTORS(uchar)
 SIMD_VECTORS(short)
