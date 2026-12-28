@@ -141,7 +141,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Native Assets">
-        <NativeLibrary Update="@(NativeLibrary)" NxImplicitDependency="$([MSBuild]::ValueOrDefault('%(NxImplicitDependency)', '%(Identity)'))" RuntimeIdentifiers="$([MSBuild]::ValueOrDefault('%(RuntimeIdentifiers)', '$(NativeRuntimeIdentifiers)'))" />
+        <NativeLibrary Update="@(NativeLibrary)" NxImplicitDependency="$([MSBuild]::ValueOrDefault('%(NxImplicitDependency)', '%(Identity)'))" RuntimeIdentifiers="$([MSBuild]::ValueOrDefault('%(RuntimeIdentifiers)', '$(NativeRuntimeIdentifiers)'))" PipelineArchive="%(Identity).mtl4archive" />
         <_NativeFile Include="@(NativeLibrary->'%(NxImplicitDependency)/lib%(Identity).dylib')" RuntimeIdentifier="$(MacOSRuntimeIdentifier)" />
         <_NativeFile Include="@(NativeLibrary->'%(NxImplicitDependency)/lib%(Identity).so')" RuntimeIdentifier="linux-arm64" />
         <_NativeFile Include="@(NativeLibrary->'%(NxImplicitDependency)/lib%(Identity).so')" RuntimeIdentifier="linux-x64" />
@@ -206,6 +206,7 @@
 
     <Target Name="PackNativeAssets" Condition="'@(NativeAsset)' != ''">
         <ItemGroup>
+            <NativeAsset Include="@(NativeAsset->WithMetadataValue('Extension', '.dylib')->HasMetadata('PipelineArchive')->'%(RootDir)%(Directory)%(PipelineArchive)'->Exists())" />
             <TfmSpecificPackageFile Include="@(NativeAsset)" PackagePath="runtimes/%(NativeAsset.RuntimeIdentifier)/native/" />
             <_MissingNativeAsset Include="@(NativeAsset)" Condition="!Exists('%(NativeAsset.FullPath)')" />
         </ItemGroup>
