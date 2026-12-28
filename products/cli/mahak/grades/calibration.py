@@ -13,8 +13,8 @@ from rasm.mahak.judging.responses import Usage
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, PASS
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Anchor
-from rasm.mahak.views.coverage import worded
 from rasm.mahak.views.frames import Side
+from rasm.mahak.views.matching import worded
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

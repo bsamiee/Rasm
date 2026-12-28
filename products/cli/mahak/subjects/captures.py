@@ -255,21 +255,10 @@ def shots(medium: Medium, /, *, thickness: PositiveFloat | None = None) -> tuple
     """
 
     def listed(frame: Frame, /) -> ListedShot:
-        capture = Capture(
-            file=f"{msgspec.structs.replace(frame, index=None, time=None).match}.{'png' if frame.rate is None else 'mov'}",
-            view=frame.view,
-            light=frame.light,
-            rig=frame.lighting,
-            channel=frame.channel,
-            setting=frame.setting,
-            place=frame.place,
-            rate=frame.rate,
-            form=frame.form,
-            width=frame.width,
-            elevation=frame.elevation,
-            thickness=frame.thickness,
-        )
-        return ListedShot(capture=capture, pixels=(frame.columns, frame.rows), seconds=(frame.view.shot.seconds if frame.view is not None else 0.0) or None)
+        still = msgspec.structs.replace(frame, index=None, time=None)
+        held = {name: getattr(still, name) for name in Capture.__struct_fields__ if name in Frame.__struct_fields__}
+        capture = Capture(**{**held, "file": f"{still.match}.{'png' if frame.rate is None else 'mov'}", "rig": frame.lighting})
+        return ListedShot(capture=capture, pixels=(frame.columns, frame.rows), seconds=frame.shot.seconds or None)
 
     return tuple(listed(frame) for frame in requested(Side.CANDIDATE, medium.views, thickness=thickness) if frame.index in {None, 0})
 

@@ -15,10 +15,9 @@ from rasm.mahak.comparisons.pictures import luminance
 from rasm.mahak.rubric.attributes import CONTESTS, TRIALS
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Anchor, Evidence, Provenance
-from rasm.mahak.views.coverage import Coverage
 from rasm.mahak.views.frames import Frame, Side
 from rasm.mahak.views.lights import Light
-from rasm.mahak.views.matching import crops, cut_alike, details, matched, Matching, tracks, watched
+from rasm.mahak.views.matching import Coverage, crops, cut_alike, details, matched, Matching, tracks, watched
 from rasm.mahak.views.shots import View, WHOLE
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.files import RecordFile

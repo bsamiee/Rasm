@@ -18,8 +18,8 @@ from rasm.mahak.judging.responses import Judgment, Recognition, weakest
 from rasm.mahak.judging.sessions import rubric
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, FLOOR, HALVES, overall, PASS, UNNAMED
 from rasm.mahak.subjects.captures import Provenance
-from rasm.mahak.views.coverage import worded
 from rasm.mahak.views.frames import Side
+from rasm.mahak.views.matching import worded
 from rasm.records.faults import completed, Outcome
 
 # --- [VALUES] ---------------------------------------------------------------------------
