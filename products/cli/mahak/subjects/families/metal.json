@@ -90,7 +90,7 @@
         "title": "Battered Nickel_Substance",
         "width": 1.0,
         "formed": [
-            { "stage": "material_dents", "base": "battered" },
+            { "stage": "material_marks", "base": "battered" },
             { "stage": "material_alloy", "base": "nickel" },
             { "stage": "material_finish", "base": "grit_blasted" }
         ]
@@ -132,7 +132,7 @@
         "formed": [
             { "stage": "material_stamping", "base": "teardrop" },
             { "stage": "material_painted_metal", "base": "weathered_steel" },
-            { "stage": "material_dust", "base": "household" }
+            { "stage": "material_dust", "base": "household", "up": [0.0, 0.0, 1.0] }
         ]
     },
     { "name": "substance-random-brushed-titanium", "title": "Random Brushed Titanium_Substance", "width": 1.0, "formed": [{ "stage": "material_metal", "base": "angel_hair_titanium" }] }
