@@ -5,6 +5,7 @@ from contextlib import ExitStack
 from importlib import import_module
 
 import pytest
+
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.registration.declarations import Declaration, Registration

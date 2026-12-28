@@ -11,12 +11,12 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 from expression.extra.result import catch
+from rasm.blend_files.storage.sessions import Pending
 
 from rasm.addons.addon import Addon
 from rasm.blend_files.assets.catalogs import CATALOG_FILENAME, CatalogEntry, format_catalogs, indexed_catalogs, read_catalogs
 from rasm.blend_files.assets.libraries import library_root
 from rasm.blend_files.assets.metadata import AssetMark
-from rasm.blend_files.storage.sessions import Pending
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.records.faults import accumulated, Fault, Outcome, Reason

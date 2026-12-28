@@ -11,10 +11,10 @@ from typing import Protocol
 import bpy
 from expression import Ok, option, Some
 import msgspec
+from rasm.blend_files.interchange.dependencies import publish_dependencies
 
 from rasm.addons.addon import Addon
 from rasm.addons.registration.classes import registered
-from rasm.blend_files.interchange.dependencies import publish_dependencies
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.operators import call_operator, OperatorValue
 from rasm.records.faults import accumulated, Fault, Faults, Outcome

@@ -13,8 +13,8 @@ from expression import Error, Ok, option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
-
 from rasm.blend_files.storage.sessions import saved
+
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.paths import rna

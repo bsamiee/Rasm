@@ -12,6 +12,7 @@ from expression import NOTHING, Ok, Option, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.image_data.color.views import ColorSpace
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.file_browser import OpenFiles, SaveFile
@@ -31,7 +32,6 @@ from rasm.compositing.panels.fields import FilePath
 from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
-from rasm.image_data.color.views import ColorSpace
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.ports import Fixed, Socket

@@ -15,6 +15,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.image_data.color.views import viewed, working_space
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Subscription
@@ -42,7 +43,6 @@ from rasm.editors.image_editor.quads import QuadEdit, QuadHandles
 from rasm.editors.rectangles import Rect
 from rasm.editors.screens.areas import AreaQuery, AreaRef, EditorArea
 from rasm.editors.theme import display_color, Metrics, Spacing
-from rasm.image_data.color.views import viewed, working_space
 from rasm.rasters.analysis.metering import Meter, Samples
 from rasm.rasters.color.colorimetry import bradford_matrix
 from rasm.rasters.color.lattices import Lattice, Logarithmic

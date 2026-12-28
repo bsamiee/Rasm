@@ -9,6 +9,8 @@ from expression import Ok, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.image_data.pixels.conversion import normalized
+from rasm.image_data.sources.tags import Tag
 
 from rasm.compositing.color.transforms import space_item
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -21,8 +23,6 @@ from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import CLOCK, Clock, clocked, origin, SEED
 from rasm.compositing.panels.fields import FilePath
 from rasm.datablocks.ids.ownership import Ownership, Persistence
-from rasm.image_data.pixels.conversion import normalized
-from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Generated
 from rasm.nodes.expressions.array_api import EXPRESSIONS
 from rasm.nodes.expressions.choices import equal, where

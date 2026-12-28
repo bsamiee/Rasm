@@ -238,13 +238,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
             orientation=core,
             coverage=terms[COVERAGE],
             coat=msgspec.structs.replace(
-                Coat(
-                    normal=value_or(top_facing, level),
-                    orientation=top,
-                    height_m=terms["coat_height"] if facing is None else None,
-                    height_weight=1.0,
-                    thickness_m=terms["coat_thickness"],
-                ),
+                Coat(normal=value_or(top_facing, level), orientation=top, height_m=terms["coat_height"] if facing is None else None, height_weight=1.0, thickness_m=terms["coat_thickness"]),
                 **lobes[Coat],
             )
             if lobes[Coat]

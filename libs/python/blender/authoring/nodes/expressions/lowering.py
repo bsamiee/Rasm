@@ -237,7 +237,7 @@ def computed(name: Value, shape: type[bpy.types.NodeSocket], /, *terms: Term, sh
             return constant(lanes, shape)
         case a, b if uniform(b) == NEUTRAL.get(calculate, numpy.nan):
             return a
-        case a, b if uniform(a) == (numpy.nan if calculate.addon is None else calculate.addon):
+        case a, b if uniform(a) == (numpy.nan if calculate.identity is None else calculate.identity):
             return b
         case (Expr() as a, Expr() as b) if name == "SUBTRACT" and a.occurrence is b.occurrence and a.socket == b.socket and spare(a, shader=shader):
             return broadcast_term(0.0, shape)

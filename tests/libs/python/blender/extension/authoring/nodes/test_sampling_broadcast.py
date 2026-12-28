@@ -2,6 +2,7 @@
 
 import bpy
 import numpy
+
 from rasm.addons.addon import Addon
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.geometry.fields import column

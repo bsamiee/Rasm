@@ -11,6 +11,7 @@ from expression import NOTHING, Option, Some
 import mathutils
 from mathutils.geometry import intersect_point_line_segment, intersect_point_tri_2d
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.addons.operators.gestures import Press, Travel
 from rasm.addons.registration.declarations import Declarations

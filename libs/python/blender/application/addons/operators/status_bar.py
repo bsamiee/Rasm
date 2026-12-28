@@ -8,6 +8,7 @@ from typing import Final, TYPE_CHECKING
 from bl_ui.space_statusbar import STATUSBAR_HT_header
 import bpy
 from expression.collections import seq
+
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.lifetimes import hook_draw
 

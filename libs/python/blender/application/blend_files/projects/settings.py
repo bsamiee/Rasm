@@ -11,8 +11,8 @@ from uuid import UUID, uuid4
 import bpy
 from expression import Error, Ok, option
 import msgspec
-
 from rasm.blend_files.projects.variables import variable_placed, variable_value, VariableValue
+
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import call_operator, OperatorValue
 from rasm.datablocks.rna.descriptors import Descriptor

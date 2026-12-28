@@ -5,10 +5,10 @@ from pathlib import Path
 
 import bpy
 from expression import Error, Ok
+from rasm.blend_files.storage.packing import Pack, packing
 
 from rasm.addons.operators.operator import Call
 from rasm.addons.operators.results import Finished
-from rasm.blend_files.storage.packing import Pack, packing
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import context_member
 from rasm.records.faults import accumulated, Fault, Outcome, Reason

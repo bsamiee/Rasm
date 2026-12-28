@@ -31,11 +31,11 @@ from msgspec import Struct
 from msgspec.structs import replace
 import numpy
 import PyOpenColorIO
+from rasm.image_data.color.views import working_space
+from rasm.image_data.sources.tags import Tag
 
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.units import length_scale
-from rasm.image_data.color.views import working_space
-from rasm.image_data.sources.tags import Tag
 from rasm.materials.interchange.imports.operations import added_shaders, FRAME_AXES, HeightField, mixed_values, native_operation, normal_map, Opinion, packed_value, PortValue, shading_frame
 from rasm.materials.surfaces.closures import bsdf, conductor_bsdf
 from rasm.materials.surfaces.inputs import product, unit_factor

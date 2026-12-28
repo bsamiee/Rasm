@@ -3,8 +3,8 @@
 from pathlib import Path
 
 import bpy
-
 from rasm.blend_files.libraries.loading import LibraryContents, loaded
+
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

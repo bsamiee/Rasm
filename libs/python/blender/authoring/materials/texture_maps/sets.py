@@ -11,10 +11,10 @@ from typing import ClassVar, Literal, Self
 
 import bpy
 import msgspec
-
-from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.image_data.sources.files import tiled_path
 from rasm.image_data.sources.tags import Tag
+
+from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.materials.surfaces.closures import bsdf, bsdf_inputs, openpbr_role
 from rasm.materials.surfaces.normals import bump, displacement, shading_vector, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import DATA_TAG, image_texture, ImagePlane, ImageSource

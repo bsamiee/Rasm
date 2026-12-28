@@ -14,6 +14,10 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.image_data.color.views import viewed
+from rasm.image_data.pixels.conversion import editor_view
+from rasm.image_data.sources.files import acquired
+from rasm.image_data.sources.tags import Tag
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
@@ -47,10 +51,6 @@ from rasm.editors.previews import PREVIEWS
 from rasm.editors.screens.areas import EditorArea
 from rasm.editors.screens.arrangements import EditorState
 from rasm.editors.theme import Color, display_color, Metrics
-from rasm.image_data.color.views import viewed
-from rasm.image_data.pixels.conversion import editor_view
-from rasm.image_data.sources.files import acquired
-from rasm.image_data.sources.tags import Tag
 from rasm.rasters.analysis.comparison import Comparison, Metric, Severity, Threshold
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.images import ImageFile

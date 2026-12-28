@@ -10,10 +10,10 @@ from typing import TYPE_CHECKING
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
-
-from rasm.addons.lifecycle.scheduler import Scheduler
 from rasm.blend_files.libraries.loading import blocks_loaded, inventory, LoadOptions
 from rasm.blend_files.storage.sessions import Pending
+
+from rasm.addons.lifecycle.scheduler import Scheduler
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import context_member
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason

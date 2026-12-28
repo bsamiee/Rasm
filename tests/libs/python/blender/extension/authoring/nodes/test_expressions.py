@@ -6,6 +6,7 @@ from typing import Annotated
 import bpy
 import msgspec
 import numpy
+
 from rasm.addons.addon import Addon
 from rasm.nodes.expressions.array_api import EXPRESSIONS
 from rasm.nodes.expressions.choices import equal, menus, switched, where

@@ -12,6 +12,7 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Block, seq
 import msgspec
 import PyOpenColorIO
+from rasm.image_data.color.views import viewed
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
@@ -48,7 +49,6 @@ from rasm.editors.layout.presets import Listing
 from rasm.editors.layout.rows import Layout, realized, RowContent, RowDraw
 from rasm.editors.layout.sections import Section
 from rasm.editors.theme import CLEAR
-from rasm.image_data.color.views import viewed
 from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.ownership import owned

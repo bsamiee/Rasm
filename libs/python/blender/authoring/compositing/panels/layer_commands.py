@@ -12,6 +12,8 @@ from expression import Ok, option, Some
 from expression.collections import Block
 from expression.extra.result import catch
 import msgspec
+from rasm.image_data.sources.files import loaded
+from rasm.image_data.sources.tags import Tag
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.dialogs import Popup
@@ -33,8 +35,6 @@ from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import bpy_type, BpyStruct, context_member
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.sources.files import loaded
-from rasm.image_data.sources.tags import Tag
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.editing import created, group_set
 from rasm.nodes.trees.ownership import owned

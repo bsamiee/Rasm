@@ -6,9 +6,9 @@ import bpy
 from expression import Error, Ok
 import numpy
 from numpy.typing import NDArray
+from rasm.image_data.sources.tags import is_data
 
 from rasm.datablocks.errors import bpy_call
-from rasm.image_data.sources.tags import is_data
 from rasm.rasters.files.buffers import rgba
 from rasm.records.faults import Fault, Outcome, Reason
 

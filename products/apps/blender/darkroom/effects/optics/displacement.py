@@ -11,6 +11,7 @@ import bpy
 from expression import Ok, Some
 import msgspec
 import PyOpenColorIO
+from rasm.image_data.sources.tags import Tag
 
 from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -24,7 +25,6 @@ from rasm.compositing.operations.motion import CLOCK, Clock, clocked, hashed, or
 from rasm.compositing.operations.procedural import bases, Basis, Perlin, textured
 from rasm.compositing.operations.shapes import PROFILE, profiled
 from rasm.compositing.panels.fields import FilePath
-from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Loaded
 from rasm.nodes.expressions.array_api import EXPRESSIONS
 from rasm.nodes.expressions.choices import switched, where

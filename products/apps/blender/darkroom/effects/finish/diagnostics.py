@@ -9,6 +9,10 @@ from expression import NOTHING, Ok, Option, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.image_data.color.views import working_space
+from rasm.image_data.pixels.conversion import normalized
+from rasm.image_data.sources.files import loaded
+from rasm.image_data.sources.tags import Tag
 from scipy.ndimage import affine_transform
 
 from rasm.compositing.color.transforms import extreme, with_alpha
@@ -20,10 +24,6 @@ from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.operations.coordinates import PixelGrid, uv_mapped
 from rasm.compositing.operations.masks import ASPECT_SOCKET, centered_stroke, KEY, KEYING, luminance, relayed, SCALE_SOCKET
-from rasm.image_data.color.views import working_space
-from rasm.image_data.pixels.conversion import normalized
-from rasm.image_data.sources.files import loaded
-from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Loaded
 from rasm.nodes.expressions.choices import switched
 from rasm.nodes.expressions.placement import place_group

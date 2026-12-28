@@ -15,10 +15,10 @@ import numpy
 from numpy.typing import NDArray
 import psdtags
 import PyOpenColorIO
-from rasm.rasters.errors import RasterReason
 from scipy.constants import centi, inch
 import tifffile
 
+from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.buffers import Coded
 from rasm.rasters.files.images import profile, written
 from rasm.rasters.geometry.lenses import Optics

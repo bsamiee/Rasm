@@ -13,12 +13,12 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
-from rasm.rasters.errors import RasterReason
 from scipy.ndimage import uniform_filter
 
 from rasm.rasters.analysis.metering import Reach
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, BT709_XYZ_TO_RGB
 from rasm.rasters.color.processors import color_space, GRAY, hdr, matrix, processor, WorkingSpace, xyz
+from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.buffers import applied, checked, pixels
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative

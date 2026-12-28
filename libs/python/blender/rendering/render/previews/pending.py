@@ -8,6 +8,7 @@ from typing import Final, Self
 
 import bpy
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
 from rasm.records.faults import Outcome

@@ -12,6 +12,8 @@ from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.image_data.pixels.arrays import filled
+from rasm.image_data.sources.tags import Tag
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.entries import added_entry, Enabled
@@ -24,8 +26,6 @@ from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.pixels.arrays import filled
-from rasm.image_data.sources.tags import Tag
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import Graph

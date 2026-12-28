@@ -4,6 +4,7 @@ from typing import Annotated
 
 import bpy
 import numpy
+
 from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.addons import Registered
 from rasm.testing.outcomes import settled

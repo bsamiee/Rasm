@@ -9,10 +9,10 @@ from typing import Final, override, Protocol
 import bpy
 from expression import Error, Ok, Option
 from expression.collections import seq
+from rasm.image_data.sources.tags import Tag
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import bpy_call
-from rasm.image_data.sources.tags import Tag
 from rasm.materials.interchange.bindings import ar, shade, usd
 from rasm.materials.interchange.imports.definitions import Definitions
 from rasm.materials.interchange.imports.materials import install_material, MaterialPlan

@@ -3,8 +3,8 @@
 from pathlib import Path
 
 import bpy
-
 from rasm.image_data.sources.tags import ImageTag
+
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 

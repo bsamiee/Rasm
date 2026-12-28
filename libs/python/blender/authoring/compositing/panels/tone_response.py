@@ -14,6 +14,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.image_data.color.views import working_space
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
@@ -35,7 +36,6 @@ from rasm.editors.layout.rows import Layout
 from rasm.editors.rectangles import Rect
 from rasm.editors.screens.areas import AreaQuery
 from rasm.editors.theme import Metrics
-from rasm.image_data.color.views import working_space
 from rasm.rasters.color.processors import GRAY, staged
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import applied

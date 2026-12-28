@@ -13,6 +13,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.image_data.color.views import viewed
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Subscription
@@ -24,7 +25,6 @@ from rasm.editors.drawing.plots import Plot
 from rasm.editors.image_editor.viewers import image_editors, RENDER_SHOWN
 from rasm.editors.screens.areas import AreaQuery, AreaRef, EditorArea
 from rasm.editors.theme import Metrics
-from rasm.image_data.color.views import viewed
 from rasm.records.faults import accumulated, Outcome
 from rasm.render.capture.results import active_render_slot
 from rasm.render.previews.cache import PreviewCache

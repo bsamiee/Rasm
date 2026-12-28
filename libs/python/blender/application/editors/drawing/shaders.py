@@ -11,6 +11,7 @@ from gpu_extras.batch import batch_for_shader
 import msgspec
 import numpy
 from numpy.typing import NDArray
+
 from rasm.addons.lifecycle.resources import Resource
 from rasm.editors.drawing.state import Blend, blended, mapped, UNCLIPPED
 from rasm.editors.rectangles import Rect

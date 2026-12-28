@@ -11,13 +11,13 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import pytest
+from rasm.image_data.pixels.arrays import pixels
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.scenes import emission_plane
 from rasm.datablocks.evaluation.geometry import attribute_values
 from rasm.datablocks.evaluation.meshes import evaluated_mesh
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.image_data.pixels.arrays import pixels
 from rasm.materials import overrides
 from rasm.materials.baking.cycles import bake_maps
 from rasm.materials.baking.nodes import bake_nodes

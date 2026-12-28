@@ -12,6 +12,7 @@ from typing import Annotated, ClassVar, Self
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
+from rasm.blend_files.storage.sessions import BlendFile
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Subscription
@@ -21,7 +22,6 @@ from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.addons.settings.forms import Update
 from rasm.addons.settings.presets import Preset
-from rasm.blend_files.storage.sessions import BlendFile
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.operators import call_operator

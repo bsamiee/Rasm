@@ -8,6 +8,7 @@ import bpy
 from expression import Error, NOTHING, Ok, option, Some
 from expression.extra.result import catch
 import msgspec
+from rasm.blend_files.storage.paths import absolute_path, external_paths
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
@@ -15,7 +16,6 @@ from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
-from rasm.blend_files.storage.paths import absolute_path, external_paths
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.datablocks.ids.references import node_trees

@@ -9,8 +9,8 @@ import bpy
 from expression import Ok
 from msgspec import Struct
 import PyOpenColorIO
-
 from rasm.image_data.sources.tags import ImageTag
+
 from rasm.materials.interchange.exports.meshes import BoundMeshes
 from rasm.materials.interchange.exports.networks import ShaderNetwork
 from rasm.nodes.trees.traversal import feeds, nested, SocketOccurrence, upstream

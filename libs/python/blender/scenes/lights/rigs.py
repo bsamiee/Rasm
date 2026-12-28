@@ -12,6 +12,7 @@ from mathutils import Matrix
 import msgspec
 import numpy
 import PyOpenColorIO
+from rasm.image_data.pixels.conversion import lighting
 
 from rasm.addons.addon import Addon
 from rasm.addons.settings.attachments import Attached, Attachment
@@ -32,7 +33,6 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.image_data.pixels.conversion import lighting
 from rasm.lighting_design.references.images import ReferenceImage
 from rasm.lighting_design.rigs.layouts import Matched
 from rasm.lighting_design.rigs.placement import Background, PlacedCard, PlacedLight, PlacedRig, Rig

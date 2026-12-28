@@ -12,11 +12,11 @@ from expression import Ok, option, Some
 import msgspec
 import numpy
 import PyOpenColorIO
+from rasm.image_data.sources.tags import Tag
 
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import Value
-from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Generated, Loaded
 from rasm.nodes.expressions.terms import Expr, Scalar, Term
 from rasm.nodes.graphs.content import NodeSettings

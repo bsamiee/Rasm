@@ -73,7 +73,7 @@ def struct_at(root: RnaOwner, path: RnaPath, kind: type[object] = object) -> Opt
     def resolved(holder: BpyStruct, prefix: RnaPath) -> Option[object]:
         try:
             value: object = resolve_path(holder, (*prefix, *path))
-        except (ValueError, ReferenceError):
+        except ValueError, ReferenceError:
             return NOTHING
         return option.of_optional(try_downcast(kind, value)).filter(lambda held: isinstance(held, bpy.types.bpy_struct | bpy.types.bpy_prop_collection))
 

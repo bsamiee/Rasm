@@ -12,6 +12,7 @@ from expression.collections import seq
 import msgspec
 import numpy
 import PyOpenColorIO
+from rasm.image_data.sources.tags import Tag
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler
@@ -33,7 +34,6 @@ from rasm.editors.layout.controls import Property
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
-from rasm.image_data.sources.tags import Tag
 from rasm.lighting_design.references.images import ReferenceImage
 from rasm.lighting_design.references.presets import DISTRIBUTIONS, GELS, REFERENCES
 from rasm.lighting_design.rigs.presets import RIGS

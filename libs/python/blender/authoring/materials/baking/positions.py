@@ -14,13 +14,13 @@ from mathutils import Color
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.image_data.pixels.arrays import pixels
 from scipy.sparse import coo_array
 from scipy.sparse.csgraph import connected_components
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.snapshots.restoration import temporary
-from rasm.image_data.pixels.arrays import pixels
 from rasm.materials.baking.cycles import bake_maps
 from rasm.materials.baking.passes import Bake, ShaderField
 from rasm.nodes.expressions.terms import Expr, rgba, Scalar

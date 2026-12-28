@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
+from rasm.blend_files.storage.sessions import saved
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Startup
@@ -24,7 +25,6 @@ from rasm.addons.operators.results import Finished
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.registration.registries import CliCommand
 from rasm.addons.settings.text import TextRecord
-from rasm.blend_files.storage.sessions import saved
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import assigned
 from rasm.editors.elements.preferences import Preference

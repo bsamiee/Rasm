@@ -12,6 +12,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.image_data.pixels.conversion import editor_view
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
@@ -27,7 +28,6 @@ from rasm.editors.drawing.geometry import Geometry
 from rasm.editors.drawing.overlays import HandlerTrigger, Overlay
 from rasm.editors.image_editor.viewers import image_editors, image_rect, image_shown, RENDER_SHOWN, shown_image
 from rasm.editors.theme import Metrics
-from rasm.image_data.pixels.conversion import editor_view
 from rasm.rasters.color.calibration import Colors, converted_colors
 from rasm.rasters.color.charts import ChartPlacement, PublishedChart
 from rasm.rasters.color.viewing import DisplayView

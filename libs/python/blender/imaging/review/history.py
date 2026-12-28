@@ -13,6 +13,8 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
+from rasm.image_data.color.views import viewed
+from rasm.image_data.pixels.conversion import normalized
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler
@@ -26,8 +28,6 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.drawing.overlays import RedrawSignal
 from rasm.editors.image_editor.viewers import shown_image
 from rasm.editors.previews import PreviewKey, PREVIEWS
-from rasm.image_data.color.views import viewed
-from rasm.image_data.pixels.conversion import normalized
 from rasm.rasters.color.viewing import converted_image, DisplayView
 from rasm.rasters.files.buffers import fitted, rgba
 from rasm.rasters.files.images import ImageFile

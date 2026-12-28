@@ -10,6 +10,9 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
+from rasm.image_data.color.views import viewed
+from rasm.image_data.sources.files import loaded
+from rasm.image_data.sources.tags import Tag
 
 from rasm.addons.addon import Addon
 from rasm.addons.keymaps import Chord, Keymap
@@ -31,9 +34,6 @@ from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Layout, Row
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
-from rasm.image_data.color.views import viewed
-from rasm.image_data.sources.files import loaded
-from rasm.image_data.sources.tags import Tag
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.files.formats import Format, Storage
 from rasm.rasters.files.images import ImageFile

@@ -9,7 +9,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.rasters.geometry.arithmetic import ARRAYS, Elementwise, Namespace, smoothstep
 from scipy.fft import next_fast_len
 from scipy.integrate import newton_cotes, quad_vec
 from scipy.linalg.blas import dger
@@ -18,6 +17,7 @@ from scipy.special import roots_sh_legendre
 
 from rasm.rasters.color.colorimetry import spectral_samples
 from rasm.rasters.color.processors import matching, WorkingSpace
+from rasm.rasters.geometry.arithmetic import ARRAYS, Elementwise, Namespace, smoothstep
 from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.geometry.lenses import fringed
 from rasm.records.faults import Outcome

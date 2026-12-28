@@ -11,8 +11,8 @@ from msgspec import Struct
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-
 from rasm.image_data.color.views import working_space
+
 from rasm.materials.interchange.bindings import sdf, sdr, shade, usd
 from rasm.materials.interchange.exports.fields import (
     combined,

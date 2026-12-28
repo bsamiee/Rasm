@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import bpy
 from cachetools import LRUCache
 from expression import NOTHING, Ok, Option, Some
+
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import reported_listener
 from rasm.addons.registration.lifetimes import FILE_CHANGED, FILE_CHANGING

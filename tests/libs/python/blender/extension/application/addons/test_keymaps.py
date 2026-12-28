@@ -4,6 +4,7 @@ import sys
 
 import bpy
 from expression import Ok
+
 from rasm.addons.keymaps import Chord, Keymap, MouseButton
 from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.operators.operator import Call, Operator

@@ -25,10 +25,10 @@ def point_handle[S](
 ) -> Gizmo[S]:
     """Moves an absolute world point in a 3D view or a region-pixel offset from a 2D editor origin."""
     world = origin is None
-    addon = Ok(Some(mathutils.Matrix.Identity(4).freeze()))
+    identity = Ok(Some(mathutils.Matrix.Identity(4).freeze()))
     return Gizmo(
         kind="GIZMO_GT_move_3d",
-        place=(lambda _: addon) if origin is None else lambda state: Ok(Some(mathutils.Matrix.Translation((*origin(state), 0.0)))),
+        place=(lambda _: identity) if origin is None else lambda state: Ok(Some(mathutils.Matrix.Translation((*origin(state), 0.0)))),
         bind=bind,
         properties={"scale_basis": size, "draw_style": style, "draw_options": {"ALIGN_VIEW"} if world else set(), "use_snap": world and snap, "use_draw_modal": True},
     )

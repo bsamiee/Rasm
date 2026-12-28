@@ -13,6 +13,7 @@ import msgspec
 import numpy
 import OpenImageIO
 import PyOpenColorIO
+from rasm.image_data.sources.tags import Tag
 
 from rasm.addons.addon import Addon
 from rasm.addons.settings.attachments import Attachment
@@ -27,7 +28,6 @@ from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Generated
 from rasm.nodes.expressions.choices import switched
 from rasm.nodes.expressions.terms import Expr, mixed, vector

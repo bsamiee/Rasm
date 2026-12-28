@@ -13,6 +13,7 @@ import msgspec
 import numpy
 import PyOpenColorIO
 import pytest
+from rasm.image_data.sources.proxies import LongestSide, proxied, restored, Scaled
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.addons import Registered
@@ -20,7 +21,6 @@ from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.plugin import BlendFile
 from rasm.blender_host.scenes import add_file_output
 from rasm.datablocks.errors import BlenderReason
-from rasm.image_data.sources.proxies import LongestSide, proxied, restored, Scaled
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile

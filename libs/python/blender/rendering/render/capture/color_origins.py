@@ -7,9 +7,9 @@ from itertools import takewhile
 import bpy
 from expression import NOTHING, Nothing, Option, option, Some
 import PyOpenColorIO
+from rasm.image_data.color.views import bare_view
 
 from rasm.datablocks.rna.structs import owning_id
-from rasm.image_data.color.views import bare_view
 from rasm.nodes.interfaces.sockets import interface_sockets, socket_at
 from rasm.nodes.trees.editing import active_output
 from rasm.nodes.trees.traversal import feeds

@@ -12,6 +12,8 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
+from rasm.image_data.sources.files import acquired
+from rasm.image_data.sources.tags import Tag
 
 from rasm.compositing.effects.entries import COLOR_RESULT
 from rasm.compositing.effects.inputs import captured, restored
@@ -23,8 +25,6 @@ from rasm.datablocks.ids.ownership import Persistence
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned, written
-from rasm.image_data.sources.files import acquired
-from rasm.image_data.sources.tags import Tag
 from rasm.nodes.expressions.placement import group_input, place_group
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.graphs.groups import build_group

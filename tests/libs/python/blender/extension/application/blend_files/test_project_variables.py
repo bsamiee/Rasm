@@ -7,8 +7,8 @@ from uuid import uuid4
 
 import bpy
 import msgspec
-
 from rasm.blend_files.projects.settings import Project, ProjectLibrary
+
 from rasm.records.faults import Reason, shown
 from rasm.testing.outcomes import refused, settled
 

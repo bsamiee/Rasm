@@ -11,12 +11,12 @@ import msgspec
 import msgspec.structs
 import OpenImageIO
 import PyOpenColorIO
+from rasm.image_data.sources.files import tagged_file
+from rasm.image_data.sources.tags import ImageTag
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import property_identifier
 from rasm.datablocks.rna.writes import written
-from rasm.image_data.sources.files import tagged_file
-from rasm.image_data.sources.tags import ImageTag
 from rasm.rasters.color.processors import space_processor
 from rasm.rasters.files.buffers import Depth, fitted
 from rasm.rasters.files.formats import Format, Storage

@@ -11,6 +11,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.image_data.color.views import working_space
+from rasm.image_data.sources.tags import Tag
 import scipy
 
 from rasm.addons.addon import Addon
@@ -32,8 +34,6 @@ from rasm.editors.elements.gizmos.groups import Gizmo, GizmoGroup
 from rasm.editors.elements.gizmos.shapes import Drag, Shape
 from rasm.editors.image_editor.viewers import image_rect
 from rasm.editors.rectangles import Rect
-from rasm.image_data.color.views import working_space
-from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Generated
 from rasm.nodes.expressions.choices import switched
 from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, vector, xyz

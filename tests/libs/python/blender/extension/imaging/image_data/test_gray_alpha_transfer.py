@@ -2,8 +2,8 @@
 
 import bpy
 import numpy
-
 from rasm.image_data.pixels.arrays import filled
+
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

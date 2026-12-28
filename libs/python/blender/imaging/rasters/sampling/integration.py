@@ -13,9 +13,9 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 from optype import CanAdd
-from rasm.rasters.geometry.arithmetic import Arithmetic, smoothstep
 from scipy.stats import qmc
 
+from rasm.rasters.geometry.arithmetic import Arithmetic, smoothstep
 from rasm.rasters.geometry.frames import Raster, Rectangle
 from rasm.rasters.sampling.noise import rng, Seed, uniforms
 from rasm.records.faults import accumulated, Fault, Outcome, Reason

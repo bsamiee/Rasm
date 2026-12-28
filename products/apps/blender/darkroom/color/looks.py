@@ -11,6 +11,8 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
+from rasm.image_data.color.installation import ConfigInstall, ConfigView
+from rasm.image_data.color.views import NO_LOOK, viewed, working_space
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
@@ -38,8 +40,6 @@ from rasm.editors.layout.galleries import Gallery
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Layout
 from rasm.editors.layout.sections import Section
-from rasm.image_data.color.installation import ConfigInstall, ConfigView
-from rasm.image_data.color.views import NO_LOOK, viewed, working_space
 from rasm.nodes.interfaces.records import item_key
 from rasm.rasters.color.film import Film
 from rasm.rasters.color.viewing import DisplayView

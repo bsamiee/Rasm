@@ -78,7 +78,7 @@ def image_texture(image: bpy.types.Image, /) -> Option[tuple[gpu.types.GPUTextur
         return NOTHING
     try:
         texture = gpu.texture.from_image(image)
-    except (AttributeError, RuntimeError, ValueError):
+    except AttributeError, RuntimeError, ValueError:
         return NOTHING
     match image.colorspace_settings.is_data, bpy.data.colorspace.working_space_interop_id:
         case True, _:

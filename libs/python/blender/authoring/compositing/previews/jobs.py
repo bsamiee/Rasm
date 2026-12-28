@@ -9,6 +9,7 @@ from expression import NOTHING, Ok, Option, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.image_data.color.views import viewed
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.records import EffectScale
@@ -18,7 +19,6 @@ from rasm.compositing.previews.sources import effect_preview, EffectPreview, pre
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.previews import PreviewKey, PREVIEWS
-from rasm.image_data.color.views import viewed
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.geometry.frames import Rectangle

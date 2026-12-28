@@ -10,6 +10,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.image_data.color.views import EXPOSURE
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.entries import Enabled
@@ -24,7 +25,6 @@ from rasm.datablocks.animation.curves import Animation, Keyframes, numeric_value
 from rasm.datablocks.evaluation.depsgraph import evaluate_frames, SceneFrame
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, path_from_id
-from rasm.image_data.color.views import EXPOSURE
 from rasm.nodes.expressions.terms import Expr, Input, math, Term
 from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.interfaces.keys import InterfaceKeys

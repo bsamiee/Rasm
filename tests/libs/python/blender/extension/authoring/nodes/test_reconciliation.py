@@ -7,12 +7,12 @@ from expression import Ok, Some
 import numpy
 from numpy.typing import NDArray
 import pytest
+from rasm.image_data.pixels.arrays import pixels
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.evaluation.meshes import evaluated_mesh
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.writes import assigned
-from rasm.image_data.pixels.arrays import pixels
 from rasm.nodes.controls.curves import CurvePoints
 from rasm.nodes.controls.images import Generated
 from rasm.nodes.controls.ramps import Ramp, Stop

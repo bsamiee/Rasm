@@ -8,11 +8,11 @@ from expression import NOTHING, Ok, Option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.image_data.pixels.arrays import filled
+from rasm.image_data.sources.tags import image_tag, Tag
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import Ownership
-from rasm.image_data.pixels.arrays import filled
-from rasm.image_data.sources.tags import image_tag, Tag
 from rasm.rasters.color.processors import called
 from rasm.records.faults import Outcome
 from rasm.records.hashes import content_hash, ContentHash

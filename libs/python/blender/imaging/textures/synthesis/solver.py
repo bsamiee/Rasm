@@ -11,9 +11,6 @@ from expression import Error, Ok
 import msgspec
 import numpy
 from numpy.typing import NDArray
-from rasm.textures.synthesis.plans import PatchPlan
-from rasm.textures.synthesis.sampling import field_sampler, footprint_kernel, periodic_repeats, pixel_batches, pixel_coordinates, pixel_grid, rotate_tangents, weighted_mean, weighted_mode
-from rasm.textures.synthesis.seams import cut, feathered_plan, level_heights
 
 from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.sampling.noise import rng, Seed
@@ -21,6 +18,9 @@ from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Count, NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash
 from rasm.textures.synthesis.exemplars import capture, Exemplar, exemplar_extent, exemplar_scale, FloatPlane, Indices, Mask, Phase, Placement
+from rasm.textures.synthesis.plans import PatchPlan
+from rasm.textures.synthesis.sampling import field_sampler, footprint_kernel, periodic_repeats, pixel_batches, pixel_coordinates, pixel_grid, rotate_tangents, weighted_mean, weighted_mode
+from rasm.textures.synthesis.seams import cut, feathered_plan, level_heights
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

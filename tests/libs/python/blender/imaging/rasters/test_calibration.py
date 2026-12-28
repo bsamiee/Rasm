@@ -8,11 +8,11 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
-from rasm.rasters.errors import RasterReason
 
 from rasm.rasters.color.calibration import Calibration, converted_colors, PolynomialCalibration
 from rasm.rasters.color.charts import ChartPlacement, Clipped, PublishedChart, Reversed, Skewed, Wide
 from rasm.rasters.color.processors import converted, REC709_SCENE, WorkingSpace
+from rasm.rasters.errors import RasterReason
 from rasm.rasters.geometry.frames import Quad
 from rasm.rasters.geometry.panoramas import Equirectangular, PanoramaView, Rectilinear
 from rasm.records.faults import Reason

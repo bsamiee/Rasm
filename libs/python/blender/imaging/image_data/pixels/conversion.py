@@ -4,12 +4,12 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option
 import numpy
 import PyOpenColorIO
-
-from rasm.datablocks.rna.structs import context_member
 from rasm.image_data.color.views import viewed, working_space
 from rasm.image_data.pixels.arrays import pixels, straight_alpha
 from rasm.image_data.sources.files import disk_path, tagged_file
 from rasm.image_data.sources.tags import ImageTag
+
+from rasm.datablocks.rna.structs import context_member
 from rasm.rasters.analysis.lighting import Lighting, LightingReading
 from rasm.rasters.color.processors import color_space, space_processor, WorkingSpace
 from rasm.rasters.color.viewing import DisplayView

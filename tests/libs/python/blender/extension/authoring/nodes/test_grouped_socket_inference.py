@@ -5,6 +5,7 @@ from typing import Annotated
 
 import bpy
 import msgspec
+
 from rasm.addons.addon import Addon
 from rasm.nodes.graphs.groups import grouped
 from rasm.nodes.trees.links import endpoints

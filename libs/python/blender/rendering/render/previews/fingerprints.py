@@ -12,6 +12,7 @@ from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.image_data.pixels.arrays import pixels
 
 from rasm.compositing.effects.inputs import inputs_of
 from rasm.datablocks.errors import BlenderReason
@@ -22,7 +23,6 @@ from rasm.datablocks.rna.structs import bpy_type, BpyStruct, definition_at, rna_
 from rasm.datablocks.rna.values import DTYPES, Value
 from rasm.datablocks.snapshots.capture import Capture
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.pixels.arrays import pixels
 from rasm.nodes.trees.links import endpoints
 from rasm.nodes.trees.traversal import predecessors
 from rasm.records.faults import accumulated, combined, Fault, Outcome

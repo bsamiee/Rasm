@@ -10,10 +10,10 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import numpy
 import PyOpenColorIO
+from rasm.image_data.color.views import EmulationMode, view_members
 
 from rasm.compositing.effects.entries import COLOR_INPUT, COLOR_RESULT
 from rasm.datablocks.rna.values import Value
-from rasm.image_data.color.views import EmulationMode, view_members
 from rasm.nodes.expressions.choices import equal, where
 from rasm.nodes.expressions.placement import group_input, place_group
 from rasm.nodes.expressions.terms import Component, Expr, math, mixed, rgba, Scalar, Term, vector, xyz
