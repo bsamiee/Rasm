@@ -178,6 +178,7 @@ Functions a manifest calls:
 
 `target_interface` reads the package's folder, so a new `.h` or `.metal` needs no manifest edit:
 - Every `.h` enters `HEADERS`, every `.metal` enters `kernels`, and `module.modulemap` with its API notes enters `clang_module`
+- Shaders an earlier `target_metallib(… EMBEDDED_IN <source>)` of the folder compiles stay out of `kernels`, as no consumer compiles them
 - Every `.hpp` a kernel or published header includes enters `kernel_headers`, and installs with the kernels consumers compile
 - Shared libraries keep every other `.hpp` of the folder in `private_headers`
 - Shader-only headers hold their body behind `#ifdef __METAL_VERSION__`, which leaves C and Swift nothing to read
