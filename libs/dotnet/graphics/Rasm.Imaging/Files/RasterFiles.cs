@@ -170,7 +170,7 @@ internal static class RasterFiles {
                ConvertColorTo = converts ? ColorProfile.Srgb : null,
            }
            let content = reading.Values ? new PixelContent.Values()
-               : Colored(source.Declared.IfNone(source.Info.HasAlpha ? AlphaConvention.Straight : AlphaConvention.Opaque), stated.IfNone(ColorEncoding.Srgb), source.Metadata)
+               : Colored(source.Declared.IfNone(source.Info.Layout.HasAlpha ? AlphaConvention.Straight : AlphaConvention.Opaque), stated.IfNone(ColorEncoding.Srgb), source.Metadata)
            let limited = !reading.Values && source.Metadata.CodePoints is { FullRange: false, MatrixCoefficients: 0 } ? Some(Expanding.Of(source.Info.Layout.BitsPerChannel)) : None
            from rows in use(() => new Rows(() => RasterDecoder.Open(PictureFile.Reader(source.Bytes), s_context, options)))
            select PixelStream.Decoded(extent, content, source.Path, reading.Partial, (region, canvas, token) => {

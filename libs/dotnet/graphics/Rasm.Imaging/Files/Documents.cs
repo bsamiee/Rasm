@@ -360,11 +360,11 @@ internal static class Documents {
             DocumentLayer.Raster raster when raster.Pixels.Window.IntersectsWith(region) && raster.Mask.ForAll(mask => mask.Window.IntersectsWith(region)) =>
                 from pixels in Part(raster.Pixels)
                 from mask in raster.Mask.Traverse(Part).As()
-                select raster.Mode.Composite(under, Picture.Of(pixels), raster.Opacity, mask.Map(static plane =>
+                select (Picture)raster.Mode.Composite(under, Picture.Of(pixels), raster.Opacity, mask.Map(static plane =>
                     new Mask(MaskOperation.Multiply, MaskKey.Alpha, Some(Picture.Of(plane.As(new PixelContent.Values()))), Inverted: false)).ToSeq(), space: BlendingSpace.Stored),
             DocumentLayer.Raster => IO.pure(under),
             DocumentLayer.Folder folder => folder.Mode.Match(
-                Some: mode => Flattened(folder.Children, clear, clear, region, size).Map(inside => mode.Composite(under, inside, folder.Opacity, [], space: BlendingSpace.Stored)),
+                Some: mode => Flattened(folder.Children, clear, clear, region, size).Map(Picture (inside) => mode.Composite(under, inside, folder.Opacity, [], space: BlendingSpace.Stored)),
                 None: () => Flattened(folder.Children, under, clear, region, size).Map(inside => BlendingMode.Normal.Mixed(under, inside, folder.Opacity, []).IfNone(under))),
         });
 

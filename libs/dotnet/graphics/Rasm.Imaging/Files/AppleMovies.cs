@@ -64,7 +64,7 @@ internal static class AppleMovies {
     private static Fin<Movie> Opened(string path)
         => Try.lift(() => {
             using NSUrl address = NSUrl.FromFilename(path);
-            using AVUrlAsset asset = AVUrlAsset.FromUrl(address, new AVUrlAssetOptions { PreferPreciseDurationAndTiming = true });
+            using AVUrlAsset asset = AVUrlAsset.Create(address, new AVUrlAssetOptions { PreferPreciseDurationAndTiming = true });
             return toSeq(asset.GetTracks(AVMediaTypes.Video)).Head.ToFin(Fault.Of(ImagingReason.UnknownFormat, path)).Map(track => {
                 double shortest = 1d / track.MinFrameDuration.Seconds;
                 double rate = double.Abs(shortest - track.NominalFrameRate) <= SteadyWithin * track.NominalFrameRate ? shortest : track.NominalFrameRate;

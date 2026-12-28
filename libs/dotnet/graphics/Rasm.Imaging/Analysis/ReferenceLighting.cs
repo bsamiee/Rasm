@@ -161,8 +161,8 @@ internal sealed class LightFit {
         double usual = toSeq(Range(0, Settling)).Fold(lit / cover, (held, _) => Dot(level.PointwiseMinimum(Outshining * held), _covered) / cover);
         double most = Outshining * usual;
         _trace = Trace * lit;
-        _across = [.. Range(0, columns).Map(column => (2d * column + 1d) / columns - 1d)];
-        _down = [.. Range(0, rows).Map(row => 1d - (2d * row + 1d) / rows)];
+        _across = [.. toSeq(Range(0, columns)).Map(column => (2d * column + 1d) / columns - 1d)];
+        _down = [.. toSeq(Range(0, rows)).Map(row => 1d - (2d * row + 1d) / rows)];
         _glare = toSeq(level.EnumerateIndexed().Where(cell => cell.Item3 > most && _covered[cell.Item1, cell.Item2] > 0d)).Map(cell => new Glare(
             Place(cell.Item1, cell.Item2),
             Light(swatch[cell.Item1 * columns + cell.Item2]) * (float)((1d - most / cell.Item3) * _covered[cell.Item1, cell.Item2]))).Strict();
@@ -269,7 +269,7 @@ internal sealed class LightFit {
         int least = Range(0, kept.Count).AsEnumerable().MinBy(row => solved[row]);
         return solved[least] < 0d && kept.Count > 1
             ? Shared(shared, seen, kept.Filter(shape => shape != kept[least]).Strict())
-            : [.. Range(0, seen.Length).Map(shape => toSeq(kept.AsEnumerable().Index()).Find(row => row.Item == shape).Map(row => double.Max(solved[row.Index], 0d)).IfNone(0d))];
+            : [.. toSeq(Range(0, seen.Length)).Map(shape => toSeq(kept.AsEnumerable().Index()).Find(row => row.Item == shape).Map(row => double.Max(solved[row.Index], 0d)).IfNone(0d))];
     }
 
     private static Matrix<double> Seen(Matrix<double> down, Matrix<double> plane, Matrix<double> across) => down.TransposeThisAndMultiply(plane).Multiply(across);
