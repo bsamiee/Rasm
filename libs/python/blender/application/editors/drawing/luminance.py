@@ -13,10 +13,10 @@ from numpy.typing import NDArray
 
 from rasm.addons.registration.resources import Resource
 from rasm.datablocks.errors import BlenderReason
-from rasm.editors.drawing.canvas import GPU_OBJECTS
+from rasm.editors.drawing.canvas import Canvas, GPU_OBJECTS
 from rasm.editors.drawing.framebuffer import pixel_projection, read_pixels
 from rasm.editors.drawing.offscreen import Offscreen, OffscreenPool
-from rasm.editors.drawing.shaders import releasing, shaded, Shader
+from rasm.editors.drawing.shaders import releasing, Shader
 from rasm.editors.drawing.state import depth_tested
 from rasm.editors.drawing.textures import ensure_gpu
 from rasm.records.faults import Fault, Outcome, Reason
@@ -139,7 +139,7 @@ class LuminanceReducer:
         def read(target: gpu.types.GPUOffScreen, data: gpu.types.Buffer | None) -> Outcome[LuminanceHistogram]:
             try:
                 with pixel_projection(target), depth_tested("NONE"):
-                    shaded(_REDUCED, surface.bounds, blend="NONE", source=texture)
+                    Canvas.shade(_REDUCED, surface.bounds, blend="NONE", source=texture)
                     pixels = read_pixels(surface.bounds, data=data)
             except (RuntimeError, ValueError, TypeError) as error:
                 return Error(Fault.of(BlenderReason.REFUSED, type(self), error))

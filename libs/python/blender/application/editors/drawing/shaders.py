@@ -181,7 +181,7 @@ void main() {
 
 
 def releasing(*clears: Callable[[], None]) -> Resource[None]:
-    """Forgets memoized GPU objects when an extension unregisters, while its GPU context still stands."""
+    """Returns a resource that forgets memoized GPU objects when an extension unregisters, while its GPU context still stands."""
 
     @contextmanager
     def held(_identity: object) -> Generator[None]:
@@ -200,4 +200,4 @@ PROGRAM_CACHES: Final = (_compiled.cache_clear, box_program.cache_clear, point_p
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Shader"]
+__all__ = ["Shader", "releasing"]

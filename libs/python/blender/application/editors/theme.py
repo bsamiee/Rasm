@@ -289,4 +289,4 @@ def overlaps(preferences: bpy.types.Preferences, space: "rna_enums.SpaceTypeItem
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CLEAR", "Checker", "Color", "Metrics", "Spacing", "Theme", "display_color"]
+__all__ = ["CLEAR", "Checker", "Color", "Metrics", "Spacing", "Theme", "display_color", "hdr_active"]

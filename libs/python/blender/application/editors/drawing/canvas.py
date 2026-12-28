@@ -338,4 +338,4 @@ GPU_OBJECTS: Final = releasing(UPLOADS.clear, *PROGRAM_CACHES)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Canvas", "RoundedRect", "Widget"]
+__all__ = ["GPU_OBJECTS", "Canvas", "RoundedRect", "Widget"]
