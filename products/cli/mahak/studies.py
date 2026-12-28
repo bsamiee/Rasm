@@ -21,11 +21,12 @@ import structlog
 
 from rasm.cli.folders import Folders
 from rasm.cli.tasks import finished, gathered
-from rasm.mahak.comparisons import Comparison, content_digest, prepare_comparison, PreparedComparison
+from rasm.mahak.comparisons import Comparison
 from rasm.mahak.grades import Calibration, Decision, Grade, latest_standings, load_grades, settled_calibrations
 from rasm.mahak.judging.judges import consult_judges, Judge, Judgment, panel, Provider, Usage
 from rasm.mahak.judging.questions import active_messages, questions, Session
 from rasm.mahak.options import ConfiguredPath, Machines, Selection, Sources
+from rasm.mahak.planning import ComparisonPlan, content_digest
 from rasm.mahak.rendering.workers import Renderer
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
@@ -91,7 +92,7 @@ class _Study(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-class _ComparisonPlan(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
+class _PlanSummary(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     subject: str
     medium: Medium
     candidate: str
@@ -118,10 +119,10 @@ class _ComparisonPlan(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=T
         ))
 
 
-class _ComparisonStep(msgspec.Struct, frozen=True, kw_only=True):
-    plan: _ComparisonPlan
+class _StudyItem(msgspec.Struct, frozen=True, kw_only=True):
+    plan: _PlanSummary
     shown: Comparison
-    pending: PreparedComparison | None = None
+    pending: ComparisonPlan | None = None
 
 
 class _StudyRun(msgspec.Struct, frozen=True, kw_only=True):
@@ -136,7 +137,7 @@ class _StudyRun(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [PLANS]
 
-    async def plan_all(self, *, plan: bool) -> tuple[tuple[_ComparisonStep, ...], tuple[Faults, ...]]:
+    async def plan(self, *, plan: bool) -> tuple[tuple[_StudyItem, ...], tuple[Faults, ...]]:
         settings, words = self.study.settings, self.study.candidates
 
         def remember(revision: str, /) -> Outcome[object]:
@@ -145,58 +146,64 @@ class _StudyRun(msgspec.Struct, frozen=True, kw_only=True):
         with self.study.sources.open_catalog(self.cache, medium=settings.medium, width=settings.width, rate=settings.rate, materials=self.study.materials, remember=remember) as catalog:
             read = await gathered(*(to_thread.run_sync(catalog.resolve_all, word) for word in words))
 
-            def plan_subject(subject: Subject, /) -> Outcome[_ComparisonStep]:
-                return prepare_comparison(catalog, subject, settings, study=self.study.name, home=self.home, reference=settings.reference).map(self.resume_or_plan)
+            def plan_subject(subject: Subject, /) -> Outcome[_StudyItem]:
+                return ComparisonPlan.for_subject(catalog, subject, settings, study=self.study.name, home=self.home, reference=settings.reference).map(self.resume)
 
-            async def resolve_step(word: str, found: Outcome[Subject], /) -> tuple[str, Outcome[_ComparisonStep]]:
+            async def plan_candidate(word: str, found: Outcome[Subject], /) -> tuple[str, Outcome[_StudyItem]]:
                 step = await found.abind(lambda subject: _isolate_comparison(subject.name, partial(to_thread.run_sync, plan_subject, subject)))
                 return found.map(lambda subject: subject.word).default_value(word), step
 
-            steps = await gathered(*(resolve_step(word, found) for word, several in zip(words, read, strict=True) for found in several))
+            steps = await gathered(*(plan_candidate(word, found) for word, several in zip(words, read, strict=True) for found in several))
         rows = {word: outcome.ok for word, outcome in steps if isinstance(outcome, Ok)}
         refused = tuple((word, outcome.error) for word, outcome in steps if isinstance(outcome, Error))
         lost = {own.word: own for own in reversed(self.accounts) if own.word not in rows and any(f"{own.word}#".startswith((f"{word}#", f"{word}/")) for word, _ in refused)}
         unread = {Side.CANDIDATE: "as this study showed it, its pictures not being on this machine"}
-        return (*rows.values(), *(self.build_step(own, unread) for own in lost.values())), tuple({tuple(fault.message for fault in faults): faults for _, faults in refused}.values())
+        return (*rows.values(), *(self.item(own, unread) for own in lost.values())), tuple({tuple(fault.message for fault in faults): faults for _, faults in refused}.values())
 
-    def resume_or_plan(self, row: PreparedComparison, /) -> _ComparisonStep:
-        def can_reuse(own: Comparison, /) -> bool:
-            previous, current = ({frame.source for frame in shown.frames if frame.side in row.captured and frame.gray is not None} for shown in (own, row.comparison))
-            if previous != current or own.omitted != row.comparison.omitted:
+    def resume(self, plan: ComparisonPlan, /) -> _StudyItem:
+        current = plan.comparison
+
+        def tinted(shown: Comparison, /) -> set[str]:
+            return {frame.source for frame in shown.frames if frame.side in plan.captured and frame.gray is not None}
+
+        def reusable(previous: Comparison, /) -> bool:
+            if previous.omitted != current.omitted or tinted(previous) != tinted(current):
                 return False
-            asked = questions(own)
-            waiting = tuple(chain.from_iterable(judge.unanswered(asked) for judge in self.judges))
-            gone = {source for source, file in own.rasters.items() if not Path(file).is_file()}
-            kept = all(path.is_file() for session in waiting for path in session.files(self.home).values())
-            return not (waiting and gone) or (kept and not gone <= row.comparison.rasters.keys())
+            gone = {source for source, file in previous.rasters.items() if not Path(file).is_file()}
+            if not gone:
+                return True
+            asked = questions(previous)
+            waiting = tuple(session for judge in self.judges for session in judge.unanswered(asked))
+            return not waiting or (not gone <= current.rasters.keys() and all(path.is_file() for session in waiting for path in session.files(self.home).values()))
 
-        held = next(filter(can_reuse, (row.resume_from(own) for own in self.accounts if own.digest == row.comparison.digest)), None)
-        return self.build_step(held or row.comparison, row.described, captured=sum(len(own.frames) for own in row.captured.values()), pending=row if held is None else None)
+        stored = (plan.resume_from(earlier) for earlier in self.accounts if earlier.digest == current.digest)
+        held = next(filter(reusable, stored), None)
+        return self.item(held or current, plan.descriptions, captured=sum(len(own.frames) for own in plan.captured.values()), pending=None if held else plan)
 
-    def build_step(self, shown: Comparison, described: Mapping[Side, str], /, *, captured: int = 0, pending: PreparedComparison | None = None) -> _ComparisonStep:
-        asked, independent, drawings = questions(shown), len({judge.model.casefold() for judge in self.judges}), {} if pending is None else pending.drawings
+    def item(self, shown: Comparison, described: Mapping[Side, str], /, *, captured: int = 0, pending: ComparisonPlan | None = None) -> _StudyItem:
+        asked, independent = questions(shown), len({judge.model.casefold() for judge in self.judges})
         left, unable = self.pending_usage(asked)
         few = 0 < independent < shown.medium.judges, f"{shown.medium.judges} judges, each a person or a model of its own, and {independent} named"
-        plan = _ComparisonPlan(
+        plan = _PlanSummary(
             subject=shown.subject,
             medium=shown.medium,
             candidate=described[Side.CANDIDATE],
             reference=described.get(Side.REFERENCE, ""),
             captured=captured,
-            drawn=sum(len(region.frames) for _, regions in drawings.values() for region in regions),
+            drawn=sum(len(region.frames) for _, _, regions in pending.drawings for region in regions) if pending else 0,
             pairs=shown.pair_labels,
             judges=left,
             each=Usage.from_sessions(asked),
             settles=tuple(attribute.label.casefold() for attribute in Attribute if attribute in shown.coverage.settled),
             lacking=(*active_messages((few,)), *unable, *shown.missing_requirements),
         )
-        return _ComparisonStep(plan=plan, shown=shown, pending=pending)
+        return _StudyItem(plan=plan, shown=shown, pending=pending)
 
     def pending_usage(self, asked: Collection[Session], /) -> tuple[Mapping[str, Usage], tuple[str, ...]]:
         left = {judge.name: Usage.from_sessions(judge.unanswered(asked)) for judge in self.judges}
         return left, tuple(fault.message for judge in self.judges if left[judge.name].questions for faults in judge.closed for fault in faults)
 
-    def summary_lines(self, steps: tuple[_ComparisonStep, ...], /) -> tuple[str, ...]:
+    def summary_lines(self, steps: tuple[_StudyItem, ...], /) -> tuple[str, ...]:
         drawn, asked = sum(step.plan.drawn for step in steps), tuple(chain.from_iterable(questions(step.shown) for step in steps))
         left, unable = self.pending_usage(asked)
         nobody = f"nobody is asked without --judge: {' or '.join((*(provider for provider in Provider if provider.auth_header), 'anyone you name'))} would get {Usage.from_sessions(asked)}"
@@ -208,7 +215,7 @@ class _StudyRun(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [GRADES]
 
-    async def execute_step(self, step: _ComparisonStep, /) -> Outcome[Grade]:
+    async def execute_step(self, step: _StudyItem, /) -> Outcome[Grade]:
         async def judge_and_record(own: Comparison, /) -> Outcome[Grade]:
             return await to_thread.run_sync(self.record_grade, own, await consult_judges(own, self.judges))
 
@@ -217,12 +224,13 @@ class _StudyRun(msgspec.Struct, frozen=True, kw_only=True):
 
     def record_grade(self, comparison: Comparison, judges: Mapping[str, Judgment], /) -> Outcome[Grade]:
         own = Decision(comparison=comparison, judges=judges, history=self.history).build_grade(datetime.now(UTC))
-        match {(earlier.study, earlier.digest): earlier for earlier in self.history}.get((own.study, own.digest)):
+        match next((grade for grade in reversed(self.history) if (grade.study, grade.digest) == (own.study, own.digest)), None):
             case Grade(at=at) as earlier if earlier == copy.replace(own, at=at):
                 return Ok(earlier)
             case _:
+                line = msgspec.json.encode(own) + b"\n"
                 files = (RecordFile(path=path, decoder=bytes, encoder=bytes) for path in dict.fromkeys(self.records))
-                return completed(file.update(lambda held: Ok(held + msgspec.json.encode(own) + b"\n"), initial=b"") for file in files).map(lambda _: own)
+                return completed(file.update(lambda held: Ok(held + line), initial=b"") for file in files).map(lambda _: own)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -237,7 +245,7 @@ async def compare(
     record: Path | None = None,
     machines: Machines | None = None,
     folders: Folders,
-) -> AsyncGenerator[Outcome[Grade | Calibration | _ComparisonPlan]]:
+) -> AsyncGenerator[Outcome[Grade | Calibration | _PlanSummary]]:
     """Compare a candidate with a reference, have judges grade both without their names, and record each grade.
 
     Nobody is asked without `--judge`. A run then prints how far the numbers of both stand apart and what each judge would get.
@@ -269,7 +277,7 @@ async def compare(
                 for line in (*latest_standings(held), *settled_calibrations(held)):
                     yield Ok(line)
         return
-    home, call = _resolve_study_folder(folders.state / "studies", study, candidates, settings.reference)
+    home, call = _study_folder(folders.state / "studies", study, candidates, settings.reference)
     typed, beside = _Study(name=home.name, candidates=candidates, settings=settings, sources=sources or Sources()), home / "grades.jsonl"
 
     @functools.cache
@@ -301,7 +309,7 @@ async def compare(
             to_thread.current_default_thread_limiter().total_tokens = 8
 
     halted = partial(_append_advice, f"Once that is mended, `mahak --study {call}` goes on with it")
-    steps, refused = await run.plan_all(plan=plan)
+    steps, refused = await run.plan(plan=plan)
     for faults in refused:
         yield Error(faults if plan else halted(faults))
     sys.stderr.writelines(f"{line}\n" for line in run.summary_lines(steps) if steps)
@@ -310,7 +318,7 @@ async def compare(
             yield Ok(step.plan)
         return
 
-    async def run_step(step: _ComparisonStep, /) -> tuple[str, Outcome[Grade]]:
+    async def run_step(step: _StudyItem, /) -> tuple[str, Outcome[Grade]]:
         return step.plan.subject, (await _isolate_comparison(step.plan.subject, partial(run.execute_step, step))).map_error(halted)
 
     ended: list[tuple[str, Outcome[Grade]]] = []
@@ -341,7 +349,7 @@ def _append_advice(advice: str, faults: Faults, /) -> Faults:
     return first, *rest
 
 
-def _resolve_study_folder(studies: Path, study: str | None, words: tuple[str, ...], reference: str | None, /) -> tuple[Path, str]:
+def _study_folder(studies: Path, study: str | None, words: tuple[str, ...], reference: str | None, /) -> tuple[Path, str]:
     match study:
         case str() if len(Path(study).parts) > 1 or _Study.record_file(Path(study)).path.is_file():
             home = Path(study).expanduser().resolve()
