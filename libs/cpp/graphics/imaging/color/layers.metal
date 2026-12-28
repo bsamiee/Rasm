@@ -12,7 +12,6 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constant bool chains_stated [[function_constant(imaging_layer_constant_follow)]];
-constant bool layers_follow = is_function_constant_defined(chains_stated) && chains_stated;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -77,8 +76,8 @@ struct Layer_site {
     const float4 under [[color(0)]],
     const device Layer_parameters* layers [[buffer(0)]],
     constant uint2& extent [[buffer(1)]],
-    constant imaging_canvas& canvas [[buffer(2), function_constant(layers_follow)]],
-    const device uchar* chains [[buffer(3), function_constant(layers_follow)]]) -> float4 {
+    constant imaging_canvas& canvas [[buffer(2), function_constant(chains_stated)]],
+    const device uchar* chains [[buffer(3), function_constant(chains_stated)]]) -> float4 {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const Layer_parameters layer = layers[from.layer];
     const Layer_site site = Layer_site::of(layer);
@@ -95,6 +94,7 @@ struct Layer_site {
     };
     const auto masked = [&]() __attribute__((always_inline)) {
         const float matte = metal::is_null_texture(layer.mask) ? 1.0F : metal::saturate(layer.mask.sample(smooth, from.position.xy / pixels).r);
+        const bool layers_follow = is_function_constant_defined(chains_stated) && chains_stated;
         return layers_follow && layer.fields != 0U && matte > 0.0F ? matte * followed() : matte;
     };
     const auto laid = [&]() __attribute__((always_inline)) {
