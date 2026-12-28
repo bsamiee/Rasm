@@ -14,7 +14,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_leaf_voussoir = -1, material_leaf_line = -2, material_zone_copies = 8192 };
+enum { material_leaf_voussoir = -1, material_leaf_line = -2, material_zone_copies = 8192, material_zone_stride = 0x10000 };
 
 #ifdef __METAL_VERSION__
 constexpr constant float3 wall_axes(1.0F, -1.0F, 1.0F);
@@ -122,6 +122,10 @@ struct Placed_zone {
     auto zone() const -> material_zone { return first.copy(number); }
 
     auto key() const -> uint { return number.x + first.copies().x * number.y; }
+
+    MEANING("Number its units carry, from its place among the zones, counted from 0, and the copy it is") auto numbered(const uint index) const -> uint {
+        return index + 1U + uint(material_zone_stride) * key();
+    }
 };
 
 struct Curve_place {

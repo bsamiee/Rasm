@@ -38,14 +38,15 @@ typedef struct SUBJECT(pattern) material_set_unit {
     float piece_depth PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance this piece of it reaches in, less where it was split behind its face");
     float standing PARAMETER(parameter_unit_one, -0.5F, 0.5F, "Place within its batch, as from the bottom of a kiln to its top, 0 in the middle");
     packed_float3 stock PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Sides of the unit it is sawn from, as the yard sells it, 0 for one bought in its own size");
-    uint32_t zone MEANING("Zone it was laid in, counted from 1 through those of the design and then those of the wall, 0 for the wall around them");
+    uint32_t zone
+        MEANING("Zone it was laid in, counted from 1 through those of the design and then those of the wall, and 65,536 more for each copy of it before this one. 0 for the wall around them");
 } material_set_unit;
 
 ROWS(material_set_unit);
 
 typedef struct material_unit_choice {
-    int32_t address MEANING("Place the unit lies in: along its course, course, and leaf into the wall")[3];
-    int32_t drawn MEANING("Place whose draw it takes, its own where the unit is kept and another where two change places")[3];
+    int32_t address MEANING("Place the unit lies in: along its course, course, leaf into the wall, and the zone it was laid in, as the list of units states them")[4];
+    int32_t drawn MEANING("Place whose draw it takes, stated alike: its own where the unit is kept and another where two change places")[4];
     uint32_t object MEANING("Object that draw was made for, by the instance the wall is. The object of the wall itself leaves a unit in its place its own draw");
     uint32_t lot WORD("Name of the lot it takes, 0 where the draw decides");
 } material_unit_choice;
@@ -129,6 +130,6 @@ typedef struct material_unit_measure {
 } material_unit_measure;
 
 static_assert(sizeof(material_unit_search) == 44U && sizeof(material_unit_totals) == 8U && sizeof(material_unit_measure) == 64U && sizeof(material_unit_site) == 16U);
-static_assert(sizeof(material_set_corner) == 16U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 32U);
+static_assert(sizeof(material_set_corner) == 16U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 40U);
 static_assert(sizeof(material_set_unit) == 96U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 52U);
 static_assert(sizeof(material_wall_end) == 16U && sizeof(material_unit_object) == 136U && alignof(material_unit_object) == 8U);

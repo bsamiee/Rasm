@@ -123,7 +123,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
 
     auto start(const material_unit_object wall) const -> float2;
 
-    auto set_out(const material_unit_object wall, const struct Bond_module module) const -> struct Set_out_wall;
+    auto set_out(const struct Laid_panel part) const -> struct Set_out_wall;
 
     auto batch(const material_lot_rows from, const uint element, const uint object, const float2 place, const float2 period) const -> struct Unit_draw;
 
@@ -131,7 +131,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
 
     auto named(const uint object, const uint instance) const -> uint { return (object | instance) != 0U ? metal::max(hashed(int4(int(object), int(instance), 0, 0), seed).x, 1U) : 0U; }
 
-    auto quoin(const struct Unit_place unit, const material_unit_object wall) const -> uint;
+    auto quoin(const int4 place, const material_unit_object wall) const -> uint;
 
     [[gnu::always_inline]] auto drawn(const struct Unit_place unit, const material_unit_object wall, const uint object, const uint instance, const float2 period) const -> struct Unit_draw;
 
@@ -168,6 +168,7 @@ struct Set_out_wall {
     Unit_box rows MEANING("Where its rows begin and end, infinite along an axis whose edges saw them");
     Bond_corners corners;
     float3 line MEANING("Place the first unit counts from");
+    uint zone MEANING("Zone its units are laid in, 0 for the wall itself");
 
     auto at(const float3 place) const -> Unit_place;
 
@@ -182,7 +183,7 @@ struct Laid_panel {
     Unit_module grid;
     material_unit_object wall MEANING("What bounds its courses, nothing where they were laid afresh inside a zone, which cuts them");
     float2 place MEANING("Where its own frame starts, from the first unit of the wall");
-    uint draw MEANING("Number its units take their draws by, another for each copy of a zone, 0 for the wall itself") = 0U;
+    uint zone MEANING("Number its units carry, another for each copy of a zone, 0 for the wall itself") = 0U;
 };
 
 struct Unit_draw {
@@ -415,7 +416,7 @@ public:
     template <typename Outlined>
     [[gnu::always_inline]] auto contact(const Unit_place unit, const Unit_frame frame, const float2 middle, const Dual<2> trim, const Outlined outlined) const -> Unit_contact {
         const Unit_draw drawn = units.drawn(unit, wall, object, instance, grid.period);
-        const uint place = metal::max(hashed(int4(int3(unit.address), 0), units.seed).x, 1U);
+        const uint place = metal::max(hashed(unit.name(), units.seed).x, 1U);
         const Unit_identity own{drawn.element, place, frame.kind, drawn.lot, drawn.standing};
         const Projection view = projected(own.element, frame, at);
         const Unit_distortion distortion = distorted(own, centered(middle), grid.period);
@@ -445,7 +446,7 @@ public:
             .quarters = unit.quarters,
             .side = outline.side,
             .sawn = uint(clipped || outline.sawn),
-            .quoin = units.quoin(unit, wall) != 0U
+            .quoin = units.quoin(unit.name(), wall) != 0U
         };
     }
 
@@ -783,7 +784,7 @@ public:
                     const uint brick = bricks[visit % 2U];
                     const bool once = (zone.closed != 0U ? visit / 2U < count : next == int(voussoir)) && (visit % 2U == 0U || bricks.y != bricks.x);
                     const Unit_wedge wedge = cut.rings.brick(ring, voussoir, count, brick, grid.tile.stated);
-                    const Unit_place unit{.address = cut.rings.address(index, own.key(), ring, voussoir, count, brick)};
+                    const Unit_place unit{.address = cut.rings.address(index, own.key(), ring, voussoir, count, brick), .zone = own.numbered(index)};
                     return once && near(wedge.middle, wedge.half_box) ? last.met(contact(unit, cut.rings.kind(ring, voussoir, count), wedge, joint, -INFINITY, zone.rings.first[ring].joint)) : last;
                 });
             };
@@ -846,19 +847,21 @@ MEANING("The wall itself under 0, or the zone counted from 1 whose courses are l
         const material_zone found = own.zone();
         const metal::float2x2 turned = rotation(found.turn);
         const Repeating_lattice frame{.stated = metal::transpose(turned), .laid = turned, .period = 0.0F};
-        const auto endless = with<&material_unit_object::low, &material_unit_object::high, &material_unit_object::choices, &material_unit_object::left, &material_unit_object::right>(
-            wall, packed_float3(0.0F), packed_float3(0.0F), material_unit_choice_rows{}, material_wall_end{}, material_wall_end{});
+        const auto endless = with<&material_unit_object::low, &material_unit_object::high, &material_unit_object::left, &material_unit_object::right>(
+            wall, packed_float3(0.0F), packed_float3(0.0F), material_wall_end{}, material_wall_end{});
         return {
             with<&Unit_module::tile, &Unit_module::bond>(whole, frame, with<&Bond_module::period, &Bond_module::closed>(whole.bond, float2(0.0F), float2(0.0F))),
             endless,
             found.station(0.0F).place,
-            number + 0x10000U * own.key()
+            own.numbered(number - 1U)
         };
     };
     return number != 0U ? afresh() : Laid_panel{whole, wall, float2(0.0F)};
 }
 
-[[gnu::always_inline]] inline auto material_units::set_out(const material_unit_object wall, const Bond_module module) const -> Set_out_wall {
+[[gnu::always_inline]] inline auto material_units::set_out(const Laid_panel part) const -> Set_out_wall {
+    const material_unit_object wall = part.wall;
+    const Bond_module module = part.grid.bond;
     const bool upright = angle == 0.0F;
     const bool3 sawn(wall.along != material_landing_ends, wall.up != material_landing_ends, false);
     const bool3 ended = float3(wall.high) > float3(wall.low) && bool3(upright, upright, true);
@@ -876,14 +879,14 @@ MEANING("The wall itself under 0, or the zone counted from 1 whose courses are l
         return metal::select(float3(0.0F), metal::select(float3(unit.nominal.low), middle, centered), sawn);
     };
     const float3 shift = metal::any(sawn) ? landed() : float3(0.0F);
-    return {module, {low + shift, high + shift}, rows, corners, float3(0.0F, 0.0F, wall.origin.z) - shift};
+    return {module, {low + shift, high + shift}, rows, corners, float3(0.0F, 0.0F, wall.origin.z) - shift, part.zone};
 }
 
 [[gnu::always_inline]] inline auto Set_out_wall::at(const float3 place) const -> Unit_place {
     const Unit_place found = module.at(metal::clamp(place - line, float3(edges.low), float3(edges.high)), rows, corners);
     const auto moved = [&](const Unit_box box) { return Unit_box{float3(box.low) + line, float3(box.high) + line}; };
     const auto sawn = [&](const Unit_box box) { return moved(Unit_box{metal::max(float3(box.low), float3(edges.low)), metal::min(float3(box.high), float3(edges.high))}); };
-    return with<&Unit_place::whole, &Unit_place::piece, &Unit_place::nominal>(found, moved(found.whole), sawn(found.piece), sawn(found.nominal));
+    return with<&Unit_place::whole, &Unit_place::piece, &Unit_place::nominal, &Unit_place::zone>(found, moved(found.whole), sawn(found.piece), sawn(found.nominal), zone);
 }
 
 inline auto material_units::batch(const material_lot_rows from, const uint element, const uint object, const float2 place, const float2 period) const -> Unit_draw {
@@ -904,20 +907,23 @@ inline auto material_units::batch(const material_lot_rows from, const uint eleme
     return with<&Unit_identity::lot, &Unit_identity::standing>(held.unit.own, drawn.lot, drawn.standing);
 }
 
-MEANING("Corner a unit stands at, 0 for none") [[gnu::always_inline]] inline auto material_units::quoin(const Unit_place unit, const material_unit_object wall) const -> uint {
-    const bool courses = coursed() && unit.address.z >= 0;
-    return courses && unit.address.x == 0 ? wall.left.corner : courses && unit.address.x == -1 ? wall.right.corner : 0U;
+MEANING("Corner a unit stands at, 0 for none") [[gnu::always_inline]] inline auto material_units::quoin(const int4 place, const material_unit_object wall) const -> uint {
+    const bool courses = coursed() && place.w == 0 && place.z >= 0;
+    return courses && place.x == 0 ? wall.left.corner : courses && place.x == -1 ? wall.right.corner : 0U;
 }
 
 [[gnu::always_inline]] inline auto material_units::drawn(const Unit_place unit, const material_unit_object wall, const uint object, const uint instance, const float2 period) const -> Unit_draw {
     const material_unit_choice_rows choices = wall.choices;
-    const auto stated = [](const device int32_t* const place) { return int3(place[0], place[1], place[2]); };
-    const uint row = row_where(choices, [&](const uint index) { return metal::all(stated(choices.first[index].address) == int3(unit.address)); });
-    const material_unit_choice choice = row < choices.count ? choices.first[row] : material_unit_choice{};
-    const uint corner = quoin(unit, wall);
-    const int3 own_place = corner != 0U ? int3(-1 - int(corner), unit.address.y, unit.address.z) : int3(unit.address);
-    const int3 place = row < choices.count ? int3(choice.drawn[0], choice.drawn[1], choice.drawn[2]) : own_place;
-    const uint drawer = row < choices.count ? named(choice.object, instance) : corner != 0U ? 0U : object;
+    const auto stated = [](const device int32_t* const at) { return int4(at[0], at[1], at[2], at[3]); };
+    const uint row = row_where(choices, [&](const uint index) { return metal::all(stated(choices.first[index].address) == unit.name()); });
+    const bool chosen = row < choices.count;
+    const material_unit_choice choice = chosen ? choices.first[row] : material_unit_choice{};
+    const int4 from = chosen ? stated(choices.first[row].drawn) : unit.name();
+    const bool elsewhere = chosen && choice.object != wall.object;
+    const uint corner = elsewhere ? 0U : quoin(from, wall);
+    const int3 place = corner != 0U ? int3(-1 - int(corner), from.y, from.z) : int3(from.xyz);
+    const uint whose = elsewhere ? named(choice.object, instance) : corner != 0U ? 0U : object;
+    const uint drawer = from.w != 0 && from.z != material_leaf_voussoir ? branch(whose, uint(from.w)) : whose;
     const material_lot_rows own = row_at(bond.kinds, unit.kind).lots;
     const Unit_draw found = batch(own.count > 0U ? own : lots, metal::max(hashed(int4(place, as_type<int>(drawer)), seed).x, 1U), drawer, float2(place.xy), period);
     return choice.lot != 0U ? with<&Unit_draw::lot>(found, choice.lot) : found;
@@ -1036,12 +1042,10 @@ template <typename Distort>
         const Surface_location at = facing == 0U ? solid : solid.mapped(seen_on, 1.0F);
         const float reach = widest() + farthest_deviation * (metal::length(tolerance.shift) + metal::length(tolerance.size) + tolerance.wander)
                             + metal::min(metal::max(at.span().x, at.span().y), coursed() ? metal::min(grid.pitch.x, grid.pitch.y) : metal::max(grid.pitch.x, grid.pitch.y));
-        const uint whose = named(held.object.object, held.object.instance);
-        const uint object = part.draw != 0U ? branch(whose, part.draw) : whose;
         const Unit_layout<Distort> layout{
             *this,
             grid,
-            part.wall,
+            belongings,
             solid,
             turned_by(grid.tile.stated, still.shifted(float3(-part.place, 0.0F))),
             lanes,
@@ -1049,7 +1053,7 @@ template <typename Distort>
             reach,
             distorted,
             Unit_layout<Distort>::outline_variation(tolerance, grid.tile.period, facing == 0U ? wall : at, branch(seed, 3U)),
-            object,
+            named(held.object.object, held.object.instance),
             held.object.instance,
             first + part.place
         };
@@ -1087,7 +1091,7 @@ template <typename Distort>
         };
         const Dual<2> outside = facing == 0U && edges.count > 0U ? outlined() : Dual<2>(-INFINITY);
         const Dual<2> trim = max(max(arches.trim, outside), coursed() && angle == 0.0F ? Dual<2>(-INFINITY) : fenced());
-        const auto searched = [&] { return coursed() ? layout.courses(set_out(part.wall, grid.bond), trim) : layout.tiled(trim); };
+        const auto searched = [&] { return coursed() ? layout.courses(set_out(part), trim) : layout.tiled(trim); };
         const auto found = trim.value < reach ? searched() : typename Unit_layout<Distort>::Laid_units{};
         const auto pair = found.pair.met(arches.pair.first).met(arches.pair.second);
         const Unit unit = pair.first.distance < FLT_MAX ? layout.finished(pair.first) : Unit{.laid = {.within = at}, .edge = reach, .stock = at * wall_axes, .open = 1.0F};

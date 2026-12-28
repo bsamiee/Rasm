@@ -479,6 +479,8 @@ auto parted(std::span<const material_set_corner> corners, std::span<const cavc::
     return std::ranges::fold_left(lines | std::views::filter(std::not_fn(outlined)), std::ranges::empty(outlines) ? whole : walled, cut_along);
 }
 
+auto stated_zone(std::uint32_t number) -> std::uint32_t { return number % std::uint32_t{material_zone_stride}; }
+
 auto zone_lines(const Set_units& whole) -> std::vector<Zone_line> {
     const auto line = [&](const material_set_unit& unit) {
         return Zone_line{
@@ -491,20 +493,20 @@ auto zone_lines(const Set_units& whole) -> std::vector<Zone_line> {
     };
     auto rows = whole.units | std::views::filter([](const material_set_unit& unit) static { return unit.address[2] == material_leaf_line; });
     auto lines = rows | std::views::transform(line) | std::ranges::to<std::vector>();
-    std::ranges::sort(lines, {}, [](const Zone_line& held) static { return std::tuple{held.region, held.zone, held.inside}; });
+    std::ranges::sort(lines, {}, [](const Zone_line& held) static { return std::tuple{held.region, stated_zone(held.zone), held.inside}; });
     return lines;
 }
 
 auto zoned(std::vector<Shape> shapes, const material_set_unit& unit, std::span<const Zone_line> lines) -> std::vector<Shape> {
     const auto met = std::ranges::equal_range(lines, unit.region, {}, &Zone_line::region);
-    const auto same_zone = [](const Zone_line& a, const Zone_line& b) static { return a.zone == b.zone; };
+    const auto same_zone = [](const Zone_line& a, const Zone_line& b) static { return stated_zone(a.zone) == stated_zone(b.zone); };
     return std::ranges::fold_left(met | std::views::chunk_by(same_zone), std::move(shapes), [&](const std::vector<Shape>& before, auto&& zone) {
         const Zone_line& first = *std::ranges::begin(zone);
-        const bool own = first.panel && unit.zone == first.zone;
-        const bool enters = !first.panel || unit.zone >= first.zone;
+        const bool own = first.panel && stated_zone(unit.zone) == stated_zone(first.zone);
+        const bool enters = !first.panel || stated_zone(unit.zone) > stated_zone(first.zone);
         const auto passed = [](const std::vector<Shape>& held, const Zone_line& next) static { return next.inside ? held : cut_along(held, next.line); };
         const auto entered = [&](std::vector<Shape> held, const Zone_line& next) {
-            held.append_range(next.inside && enters ? cut_along(before, next.line) : std::vector<Shape>{});
+            held.append_range(next.inside && (own ? unit.zone == next.zone : enters) ? cut_along(before, next.line) : std::vector<Shape>{});
             return held;
         };
         return std::ranges::fold_left(zone, own ? std::vector<Shape>{} : std::ranges::fold_left(zone, before, passed), entered);
@@ -993,7 +995,8 @@ auto write(const Layout_record& record, const Set_units& found, Unit_count count
     fill(count.tallies, list.tallies, list.tally_capacity, list.tally_count);
     fill(count.orders, list.orders, list.order_capacity, list.order_count);
     fill(found.joints, list.joints, list.joint_capacity, list.joint_count);
-    const auto laid = found.units | std::views::transform([](const material_set_unit& unit) static { return std::to_array(unit.address); }) | std::ranges::to<std::set>();
+    const auto place = [](const material_set_unit& unit) static { return std::array{unit.address[0], unit.address[1], unit.address[2], static_cast<std::int32_t>(unit.zone)}; };
+    const auto laid = found.units | std::views::transform(place) | std::ranges::to<std::set>();
     list.unplaced =
         static_cast<std::size_t>(std::ranges::count_if(record.choices, [&](const Address& at) { return !laid.contains(std::to_array(got<material_unit_choice>(record.made.at(at)).address)); }));
 }
