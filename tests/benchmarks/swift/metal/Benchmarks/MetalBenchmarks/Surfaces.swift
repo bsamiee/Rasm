@@ -343,14 +343,14 @@ internal func makeSurfaceRays(renderer: Renderer) async throws(RenderingError) -
     return SurfaceRays(tlas, dependencies: [blas, vertexBuffer, instanceBuffer])
 }
 
-internal func makeLineSegments(count: Int, device: any MTLDevice) throws(RenderingError) -> ViewportGeometryBuffer<ViewportLineSegment> {
+internal func makeLineScene(count: Int, device: any MTLDevice) async throws(RenderingError) -> ModelScene {
     var lcg = DeterministicLCG(seed: workloadSeed ^ 0x1111)
-    let segments = (0..<count).map { index in
+    let ends = (0..<count).flatMap { _ in
         let start = SIMD3<Float>(lcg.nextSigned() * 2, lcg.nextSigned() * 1.5, -3 - lcg.nextUnit() * 2)
-        let end = start + SIMD3<Float>(lcg.nextSigned() * 0.6, lcg.nextSigned() * 0.6, lcg.nextSigned() * 0.3)
-        return ViewportLineSegment(start: start, end: end, arc: 0...1, projectedArc: false, edgeID: UInt32(index))
+        return [start, start + SIMD3<Float>(lcg.nextSigned() * 0.6, lcg.nextSigned() * 0.6, lcg.nextSigned() * 0.3)]
     }
-    return try ViewportGeometryBuffer(segments, device: device)
+    let lines = (0..<UInt32(count)).map { line in SIMD2(2 * line, 2 * line + 1) }
+    return ModelScene([ModelObject(id: 1, mesh: try await SurfaceMesh(positions: .single(ends), triangles: [], lines: lines, on: device))])
 }
 
 internal func makeGaussians(

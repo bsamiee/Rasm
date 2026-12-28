@@ -1,4 +1,3 @@
-internal import Algorithms
 internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -25,71 +24,6 @@ public struct ViewportGeometryBuffer<Element: BitwiseCopyable & Sendable>: Senda
         try RenderingError.require(elements.count <= maximum, .capacity(elements.count, limit: maximum))
         buffer = try device.buffer(copying: elements.span)
         count = elements.count
-    }
-}
-
-public struct ViewportLineSegment: BitwiseCopyable, Sendable {
-    public enum ArcCoordinates: Sendable {
-        case world
-        case projected(camera: Camera, pixels: SIMD2<Float>)
-
-        fileprivate var projection: (clipFromScene: simd_float4x4, pixels: SIMD2<Float>)? {
-            get throws(RenderingError) {
-                switch self {
-                case .world: nil
-                case .projected(let camera, let pixels): (try camera.matrix, pixels)
-                }
-            }
-        }
-    }
-
-    private let record: shader_line_segment
-
-    public init(start: SIMD3<Float>, end: SIMD3<Float>, arc: ClosedRange<Float>, projectedArc: Bool, edgeID: UInt32) {
-        record = shader_line_segment(
-            start: packed_float3(start), start_arc: arc.lowerBound, end: packed_float3(end), end_arc: arc.upperBound, length: simd_distance(start, end), edge: edgeID, projected: projectedArc ? 1 : 0)
-    }
-
-    public static func segments(of points: [SIMD3<Float>], arc: ArcCoordinates, edgeID: UInt32) throws(RenderingError) -> [Self] {
-        let (projected, length): (Bool, (SIMD3<Float>, SIMD3<Float>) -> Float) =
-            switch try arc.projection {
-            case nil: (false, { a, b in simd_distance(a, b) })
-            case (let clipFromScene, let pixels)?:
-                (
-                    true,
-                    { a, b in
-                        let first = clipFromScene * SIMD4(a, 1)
-                        let second = clipFromScene * SIMD4(b, 1)
-                        func span(_ head: Float, _ tail: Float) -> SIMD2<Float> {
-                            switch (head < 0, tail < 0) {
-                            case (true, true): SIMD2(1, 0)
-                            case (true, false): SIMD2(head / (head - tail), 1)
-                            case (false, true): SIMD2(0, head / (head - tail))
-                            case (false, false): SIMD2(0, 1)
-                            }
-                        }
-                        let near = span(first.z, second.z)
-                        let far = span(first.w - first.z, second.w - second.z)
-                        let eye = span(first.w - 1e-6, second.w - 1e-6)
-                        let start = max(near.x, far.x, eye.x)
-                        let end = min(near.y, far.y, eye.y)
-                        func projectedPoint(_ at: Float) -> SIMD2<Float> {
-                            let clip = first + (second - first) * at
-                            return clip.lowHalf / max(clip.w, 1e-6)
-                        }
-                        return start < end ? simd_length((projectedPoint(end) - projectedPoint(start)) * pixels * 0.5) : 0
-                    }
-                )
-            }
-        let pairs = points.adjacentPairs()
-        let distance = pairs.lazy.map { length($0.0, $0.1) }.reductions(Float.zero) { total, leg in
-            let next = total + leg
-            return next.isFinite ? next : total
-        }
-        return zip(pairs, distance.adjacentPairs()).enumerated().map { index, sample in
-            let ((start, end), (lower, upper)) = sample
-            return Self(start: start, end: end, arc: lower...upper, projectedArc: projected, edgeID: edgeID &+ UInt32(truncatingIfNeeded: index))
-        }
     }
 }
 

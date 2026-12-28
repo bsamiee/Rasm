@@ -8,6 +8,8 @@ internal import ReconstructionLayout
 internal import Rendering
 internal import ShadingLayout
 internal import SwiftUI
+internal import Vector
+internal import VectorLayout
 internal import Viewport
 internal import ViewportLayout
 internal import simd
@@ -383,13 +385,17 @@ private func registerGeometry() {
     [512, 4_096].forEach { segmentCount in
         registerMetalWorkload("Viewport.draftingLines", tags: ["segments": "\(segmentCount)"]) { resolution async throws(RenderingError) in
             let output = try resolution.output()
-            let segments = try makeLineSegments(count: segmentCount, device: output.device)
+            let scene = try await makeLineScene(count: segmentCount, device: output.device)
             let (cameras, _, depth) = try await resolution.geometry(on: output.device)
-            let stroke = ViewportLineSegment.Stroke(width: 2, color: SIMD4(0.95, 0.95, 0.98, 1))
-            let hidden = ViewportLineSegment.HiddenStroke(
-                depth: depth, stroke: ViewportLineSegment.Stroke(width: 1, color: SIMD4(0.5, 0.5, 0.6, 0.5), dash: [6, 4]), depthBias: 0.02, fade: 0.5, fadeDepth: 4)
+            let session = ComputeEffectSession(device: output.device)
+            var deep = vector_sketch.pencil
+            (deep.fading, deep.fading_reach) = (0.5, 4)
+            let pen = ModelPen(
+                .boundary, visible: ModelPen.Stroke(width: 2, ink: .color(SIMD4(0.95, 0.95, 0.98, 1)), sketch: .pencil),
+                hidden: ModelPen.Stroke(ink: .color(SIMD4(0.5, 0.5, 0.6, 0.5)), style: VectorStrokeStyle(dashes: [6, 4], space: .pixels), sketch: deep))
             return Workload(into: output) { step, graph throws(RenderingError) in
-                try graph.encode(segments.drafted(with: stroke, hidden: hidden, pencil: .init(), camera: cameras[cycling: step], into: output, load: .clear))
+                try graph.encode(.render(into: output, load: .clear), label: "Viewport.Cleared")
+                try SurfacePicture(points: .depths(depth), camera: cameras[cycling: step]).encode(ModelLines([pen]), of: scene, into: output, session: session, graph: &graph)
             } answer: { _, picture in
                 [picture.drawn(on: 0.002...0.95)]
             }

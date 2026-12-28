@@ -6,6 +6,7 @@ internal import Rendering
 internal import ShadingLayout
 internal import TestSupport
 internal import Testing
+internal import ViewportLayout
 internal import simd
 
 @testable internal import Viewport
@@ -220,6 +221,30 @@ private func hours(of suns: Int) -> SurfaceAppearance {
         #expect(hit?.face == .cut(plane: 0))
     }
 
+    // --- [LINES]
+
+    @Test(
+        arguments: [(-0.94, 0.5, SIMD3(1, 0, 0)), (0.06, 0.5, SIMD3(1, 0, 0)), (0.27, 0.5, SIMD3(0, 0, 1)), (0.56, 0.5, SIMD3(0, 1, 0)), (1, -1.44, SIMD3(1, 0, 0))] as [(Double, Double, SIMD3<Float>)]
+    ) func aLineIsInkedApartWhereASurfaceStandsBeforeIt(x: Double, y: Double, color: SIMD3<Float>) async throws {
+        let stage = try Stage()
+        let (back, front) = (try await stage.boxes([SIMD3(-1, 0, 0)], size: SIMD3(1.5, 1, 1)), try await stage.boxes([SIMD3(0, 0, 2)]))
+        let drawn = try await SurfaceMesh(positions: .double([SIMD3(-2, -1.5, 0), SIMD3(2, -1.5, 0)]), triangles: [], lines: [SIMD2(0, 1)], on: stage.device)
+        let scene = ModelScene([ModelObject(id: 1, mesh: back, materials: [60]), ModelObject(id: 2, mesh: front, materials: [60]), ModelObject(id: 3, mesh: drawn)], materials: paints)
+        let pen = ModelPen([.crease, .boundary], visible: ModelPen.Stroke(width: 2, ink: .color(SIMD4(1, 0, 0, 1))), hidden: ModelPen.Stroke(width: 2, ink: .color(SIMD4(0, 1, 0, 1))))
+        let picture = try #require(try await stage.pictures(of: [scene], as: ModelStyle(surface: .plain, lines: ModelLines([pen]))).first)
+        #expect(simd_distance(try stage.color(picture, at: x, y), color) < 0.02)
+    }
+
+    @Test(arguments: [0.06, 2.06]) func aCutOutlinesEveryPartOfAnObject(x: Double) async throws {
+        let stage = try Stage()
+        let pair = try await stage.boxes([.zero, SIMD3(2, 0, 0)], parts: [0, 1])
+        let section = ModelSection([try .facing(SIMD3(0, 0, 1), through: SIMD3(0, 0, 0.5))])
+        let lines = ModelLines([ModelPen(.cut, visible: ModelPen.Stroke(width: 2, ink: .color(SIMD4(1, 0, 0, 1))))])
+        let scene = ModelScene([ModelObject(id: 1, mesh: pair, materials: [60])], materials: paints)
+        let picture = try #require(try await stage.pictures(of: [scene], as: ModelStyle(surface: .plain, section: section, lines: lines)).first)
+        #expect(simd_distance(try stage.color(picture, at: x), SIMD3(1, 0, 0)) < 0.02)
+    }
+
     // --- [PICTURES]
 
     @Test(
@@ -353,7 +378,9 @@ private func hours(of suns: Int) -> SurfaceAppearance {
         #expect(simd_distance(try stage.color(study.picture, at: 0.06, 0.06), SIMD3(0, 0, 1)) < 0.01)
     }
 
-    @Test(arguments: [(true, SIMD3(1, 0, 0)), (false, SIMD3(0, 0, 1))] as [(Bool, SIMD3<Float>)]) func whatIsSeenThroughStillCastsItsShadeWhereItIsBuilt(castsShade: Bool, color: SIMD3<Float>) async throws {
+    @Test(arguments: [(true, SIMD3(1, 0, 0)), (false, SIMD3(0, 0, 1))] as [(Bool, SIMD3<Float>)]) func whatIsSeenThroughStillCastsItsShadeWhereItIsBuilt(
+        castsShade: Bool, color: SIMD3<Float>
+    ) async throws {
         let stage = try Stage()
         let (floor, roof) = (try await stage.boxes([SIMD3(-3.5, -3.5, -1)], size: SIMD3(7, 7, 1)), try await stage.boxes([SIMD3(0, 0, 2)]))
         let layer = SurfaceLayers(objects: [2], castsShade: castsShade, tint: SIMD4(1, 1, 1, 0))
