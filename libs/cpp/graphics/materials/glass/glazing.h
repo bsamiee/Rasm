@@ -13,7 +13,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
-#include "graphics/materials/structure/sections.h"
+#include "graphics/materials/structure/ridges.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #endif
