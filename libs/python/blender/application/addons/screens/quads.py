@@ -17,7 +17,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas
 from rasm.addons.drawing.overlays import Overlay, RedrawTrigger
 from rasm.addons.drawing.shaders import Geometry
-from rasm.addons.gizmos import Gizmo, GizmoGroup, point_handle, TargetHandler
+from rasm.addons.gizmos import Gizmo, GizmoGroup, TargetHandler
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import OperatorResult
 from rasm.addons.rectangles import Rect
@@ -84,7 +84,7 @@ class QuadHandles(msgspec.Struct, frozen=True, kw_only=True):
         group = partial(GizmoGroup[tuple[QuadEdit, Rect]], key=self.key, space="IMAGE_EDITOR", read=self._held, condition=self.shown)
         if not self.corners:
             return (group(gizmos=(cage,)),)
-        points = tuple(point_handle(TargetHandler(get=partial(_corner, index), set=partial(self._moved, index)), size=HANDLE_SCALE, origin=_origin, style="CROSS_2D") for index in range(4))
+        points = tuple(Gizmo.point(TargetHandler(get=partial(_corner, index), set=partial(self._moved, index)), size=HANDLE_SCALE, origin=_origin, style="CROSS_2D") for index in range(4))
 
         @lru_cache(maxsize=64)
         def outline(corners: Corners) -> Geometry:

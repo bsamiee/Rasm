@@ -2,21 +2,21 @@
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from functools import partial
-from typing import Final
+from typing import ClassVar
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import Ok
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.overlays import RedrawSignal
 from rasm.addons.keymaps import Keymap
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.forms import fields
 from rasm.addons.layout.items import Content, drawing
-from rasm.addons.layout.properties import Property
+from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Draw, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
@@ -35,17 +35,14 @@ from rasm.records.names import label
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
+@dataclass(frozen=True, slots=True, eq=False, kw_only=True)
 class Preference[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
     """Settings of the extension that hold in every file, a panel of its preferences page with further items after them."""
 
-    __slots__ = ("default_closed", "form", "items", "key")
-
-    def __init__(self, *, key: Identifier, form: type[G], items: tuple[Content, ...] = (), default_closed: bool = False) -> None:
-        """State the form and its key in the preferences."""
-        self.key: Final = key
-        self.form: Final = form
-        self.items: Final = items
-        self.default_closed: Final = default_closed
+    key: Identifier
+    form: type[G]
+    items: tuple[Content, ...] = ()
+    default_closed: bool = False
 
     @staticmethod
     def declarations(_addon: Addon, /) -> Declarations:
@@ -62,11 +59,20 @@ class Preference[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         return DataPath(self.form, name, owner=lambda addon, _context: self.read(addon).to_option())
 
 
+@Operator.of(icon="PREFERENCES", options=frozenset())
+def show_preferences(call: Call) -> Outcome[None]:
+    """Open the calling extension's preferences in Blender."""
+    return EditorArea.current(call.context).bind(lambda area: area.run(bpy.ops.preferences.addon_show, {"module": call.addon.package})).map(lambda _: None)
+
+
 class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
     """Page of every `Preference` the extension registers, its confirmations, shortcuts and stored settings.
 
     `preferences` come first in their order, the others follow as they register, and logs close the page folded. `panels` draw after the settings, and `changed` fires on an edit.
+    `show` is the operator opening the page, for a button or shortcut.
     """
+
+    show: ClassVar[Operator] = show_preferences
 
     preferences: tuple[Preference[bpy.types.PropertyGroup], ...] = ()
     panels: tuple[Panel, ...] = ()
@@ -82,7 +88,7 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
         logs = Preference(key="logs", form=addon.log.preferences, default_closed=True) if addon.log.preferences is not None else None
         stated = dict.fromkeys((*self.preferences, *(row for row in declared if isinstance(row, Preference))))
         preferred = (*stated, *((logs,) if logs is not None else ()))
-        body: Option[Draw[BpyStruct]] = NOTHING
+        body: Draw[BpyStruct] | None = None
         previous: object = None
 
         def values() -> object:
@@ -110,8 +116,8 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
         pointers = {row.key: bpy.props.PointerProperty(type=form, name=label(row.key)) for row, _, form in forms}
 
         def draw(holder: bpy.types.AddonPreferences, context: bpy.types.Context) -> None:
-            for shown in body.to_list():
-                shown(holder.layout, context, holder, addon)
+            if body is not None:
+                body(holder.layout, context, holder, addon)
 
         kind = type(addon.package, (bpy.types.AddonPreferences,), {"bl_idname": addon.package, "__annotations__": pointers | flags, "draw": draw})
         panels = (
@@ -125,17 +131,12 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
 
         @contextmanager
         def held() -> Generator[Outcome[None]]:
-            nonlocal body
-
-            def seeded(content: Draw[BpyStruct]) -> Outcome[None]:
-                nonlocal body, previous
-                body, previous = Some(content), values()
-                return configured()
-
+            nonlocal body, previous
+            body, previous = drawing(addon, panels), values()
             try:
-                yield drawing(addon, panels).bind(seeded)
+                yield configured()
             finally:
-                body = NOTHING
+                body = None
 
         return (*(group for _, groups, _ in forms for group in groups), kind, show_preferences, *panels, Interface(held))
 
@@ -159,14 +160,10 @@ def _values(struct: BpyStruct, /) -> tuple[tuple[str, object], ...]:
 
 def _collected(addon: Addon, kind: type[BpyStruct], flags: tuple[str, ...], declared: tuple[Declaration | Gathering, ...], /) -> tuple[Panel, ...]:
     """Returns the panels of confirmations, shortcuts and stored settings, leaving out one with nothing in it."""
-
-    def shortcuts(keymap: Keymap) -> Draw[BpyStruct]:
-        return lambda layout, context, data, _addon: keymap.drawn(layout, data, context)
-
     stores = tuple(row for row in declared if isinstance(row, Attachment))
     rows: tuple[tuple[Identifier, str, tuple[Content, ...]], ...] = (
         ("preferences_confirmations", "Confirmations", tuple(Property(DataPath(kind, name)) for name in flags)),
-        ("preferences_shortcuts", "Shortcuts", tuple(shortcuts(row) for row in declared if isinstance(row, Keymap))),
+        ("preferences_shortcuts", "Shortcuts", tuple(row.editors for row in declared if isinstance(row, Keymap))),
         ("preferences_stored", "Stored Settings", (Button(_clearing(addon, stores)),) if stores else ()),
     )
     return tuple(Panel(key=key, title=title, items=items, default_closed=True) for key, title, items in rows if items)
@@ -193,12 +190,6 @@ def _clearing(addon: Addon, stores: tuple[Attachment, ...], /) -> Operator:
     return clear_stored_settings
 
 
-@Operator.of(icon="PREFERENCES", options=frozenset())
-def show_preferences(call: Call) -> Outcome[OperatorResult]:
-    """Open the calling extension's preferences in Blender."""
-    return EditorArea.current(call.context).bind(lambda area: area.run(bpy.ops.preferences.addon_show, {"module": call.addon.package})).map(lambda _: Finished())
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Preference", "PreferencesPage", "show_preferences"]
+__all__ = ["Preference", "PreferencesPage"]

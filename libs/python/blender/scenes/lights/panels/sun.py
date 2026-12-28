@@ -18,7 +18,7 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.forms import Form
-from rasm.addons.layout.text import Label
+from rasm.addons.layout.items import Label
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel

@@ -18,9 +18,8 @@ from rasm.addons.drawing.canvas import Canvas, RoundedRect
 from rasm.addons.drawing.overlays import Overlay
 from rasm.addons.drawing.plots import DrawnPlot, GridLines, Plot, PlotLabel
 from rasm.addons.drawing.shaders import Geometry
-from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.items import Layout
-from rasm.addons.layout.properties import Property
+from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.menus import Append
 from rasm.addons.rectangles import Rect

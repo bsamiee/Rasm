@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from functools import partial
 from typing import Annotated, Final
 
+from bl_ui import UI_MT_button_context_menu
 from bl_ui.space_node import NODE_MT_add, NODE_MT_context_menu
 from bl_ui.space_view3d import VIEW3D_MT_object_context_menu
 import bpy
@@ -12,7 +13,7 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.menus import Append, ContextMenu, Menu
+from rasm.addons.menus import Append, Menu
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
@@ -201,7 +202,7 @@ _EDITS: Final = (
         items=(*(Button(OperatorCall(move_material_process, {"direction": direction}), text=f"Move {label(direction)}") for direction in ("EARLIER", "LATER")), Button(remove_material_process)),
         condition=_SHADER_EDITOR,
     ),
-    Append(target=ContextMenu(bpy.types.NodeSocket), items=(Button(vary_control_by_object),), condition=_SHADER_EDITOR),
+    Append(target=UI_MT_button_context_menu, hovered=bpy.types.NodeSocket, items=(Button(vary_control_by_object),), condition=_SHADER_EDITOR),
 )
 """Edits of a chain where its nodes and controls are, the same for every menu of processes."""
 

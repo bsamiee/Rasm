@@ -13,11 +13,10 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.items import Content, Layout
 from rasm.addons.layout.presets import PresetList
-from rasm.addons.layout.properties import properties, Property
-from rasm.addons.layout.tables import SettingsTable
+from rasm.addons.layout.properties import DataPath, properties, Property
+from rasm.addons.layout.tables import Table
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.lists import UIList
@@ -170,23 +169,24 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
                 active=DataPath(bpy.types.Window, "scene"),
                 cells=properties(self.scenes, text=""),
                 side=tuple(Button(self.commands[step], text="") for step in (render_set_add, render_set_remove, render_set_lock)),
-                where=lambda _addon, context, _ui, item: members.form(context).bind(lambda form: members.copies(context).map(lambda scenes: item in scenes) if form is Form.COPIES else Ok(False)),
+                where=lambda _addon, context, _ui, scenes: (
+                    members.form(context).bind(lambda form: members.copies(context) if form is Form.COPIES else Ok(())).map(lambda copies: map(frozenset(copies).__contains__, scenes))
+                ),
             ),
             UIList(
                 key="render_set_layers",
                 collection=DataPath(bpy.types.Scene, "view_layers"),
                 active=DataPath(bpy.types.Window, "view_layer"),
                 cells=(*properties(self.layers, text=""), Property(DataPath(bpy.types.ViewLayer, "use"), text="")),
-                where=lambda _addon, context, _ui, _item: members.form(context).map(lambda form: form is Form.LAYERS),
+                where=lambda _addon, context, _ui, layers: members.form(context).map(lambda form: (form is Form.LAYERS,) * len(layers)),
             ),
             *(
                 Panel(
                     key=category.key,
                     items=(
-                        SettingsTable(
-                            scope=MemberScope(members=members, owner_type=category.root, unlocked=False),
-                            settings=tuple(descriptor.path for descriptor in members.categories[category]),
-                            compound=((bpy.types.CurveMapping, lambda layout, owner, key, _addon: layout.template_curve_mapping(owner, key)),),
+                        Table.settings(
+                            MemberScope(members=members, owner_type=category.root, unlocked=False),
+                            tuple(descriptor.path for descriptor in members.categories[category]),
                             beside=lambda setting: SETTING_LOCKS.row(setting.path),
                         ),
                     ),

@@ -10,14 +10,12 @@ from typing import Annotated, Final, TYPE_CHECKING, TypeIs
 from bl_operators.presets import AddPresetBase
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
-from expression.collections import seq
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.items import Content, drawing
-from rasm.addons.layout.properties import icon_view, Property
+from rasm.addons.layout.properties import DataPath, icon_view, Property
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.menus import Menu
 from rasm.addons.operators.calls import OperatorCall
@@ -25,7 +23,7 @@ from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.files import OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Draw, Invoke, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
-from rasm.addons.registration.declarations import Declarations, declared_by
+from rasm.addons.registration.declarations import Declarations
 from rasm.addons.registration.registries import PresetPath
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import PropertyCallbacks
@@ -53,7 +51,7 @@ NAME: Final = AddPresetBase.__annotations__["name"]
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Entries[T] = tuple[tuple[EnumItem, Outcome[T], bool], ...]
-type Listed[T] = tuple[object, Callable[[], Entries[T]], Entries[T]]
+type Listed[T] = tuple[object, Entries[T]]
 
 
 class StepForm(bpy.types.PropertyGroup):
@@ -81,8 +79,7 @@ class PickedPreset(bpy.types.PropertyGroup):
     preset: str
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class _PresetCommands:
+class _PresetCommands(msgspec.Struct, frozen=True, kw_only=True):
     apply: Operator[PresetForm]
     step: Operator[StepForm]
     save: Operator[NamedPresetForm]
@@ -91,9 +88,6 @@ class _PresetCommands:
     delete: Operator[PresetForm]
     load: Operator
     export: Operator[PresetForm]
-
-    def __iter__(self) -> Generator[Operator[PresetForm] | Operator[StepForm] | Operator[NamedPresetForm] | Operator]:
-        yield from (self.apply, self.step, self.save, self.replace, self.rename, self.delete, self.load, self.export)
 
 
 class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -149,17 +143,13 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
         return self.preset.key, _kind(self.preset)
 
     def entries(self, addon: Addon, /) -> Entries[T]:
-        """Returns the decoded presets without reading a file."""
-        held = _LISTED.get(addon).bind(lambda lists: option.of_optional(lists.get(self._slot)))
-        return next((listed[2] for listed in held.to_list() if _lists(listed, self.preset)), ())
-
-    def _reload(self, addon: Addon, /) -> Entries[T]:
-        def read() -> Entries[T]:
-            sources = self.preset.listed(addon)
-            return tuple((entry, self.preset.read(source), self.preset.owned(addon, source)) for entry in self.preset.entries(sources) if (source := sources.get(entry[0])) is not None)
-
-        entries = read()
-        seq.iter(lambda lists: lists.update({self._slot: (_kind(self.preset), read, entries)}))(_LISTED.get(addon).to_list())
+        """Returns the decoded presets, read once and again after an edit or a file load."""
+        lists, slot = _LISTED[addon], self._slot
+        if (listed := lists.get(slot)) is not None and _lists(listed, self.preset):
+            return listed[1]
+        sources = self.preset.listed(addon)
+        entries = tuple((entry, self.preset.read(source), self.preset.owned(addon, source)) for entry in self.preset.entries(sources) if (source := sources.get(entry[0])) is not None)
+        lists[slot] = slot[1], entries
         return entries
 
     def _matched(self, addon: Addon, context: bpy.types.Context, values: tuple[T, ...], /) -> Outcome[tuple[bool, ...]]:
@@ -199,7 +189,7 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
         )
 
     def _written(self, addon: Addon, result: Outcome[OperatorResult], /) -> Outcome[OperatorResult]:
-        self._reload(addon)
+        _LISTED[addon].pop(self._slot, None)
         return result
 
     def _user_file(self, addon: Addon, stem: str, /) -> Outcome[Path]:
@@ -217,7 +207,7 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
 
     def _step(self, call: Call[StepForm]) -> Outcome[OperatorResult]:
         """Apply the preset before or after the one in force."""
-        step, read = call.properties.offset, tuple(value for _, value, _ in self._reload(call.addon))
+        step, read = call.properties.offset, tuple(value for _, value, _ in self.entries(call.addon))
 
         def stepped(stored: tuple[T, ...], marks: tuple[bool, ...]) -> Outcome[OperatorResult]:
             start = 0 if step > 0 else -1
@@ -265,20 +255,9 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
 
     # --- [REGISTRATION]
 
-    def listing(self, addon: Addon, /) -> Declarations:
-        """Acquires the preset folders and the decoded presets."""
-
-        @contextmanager
-        def read() -> Generator[Outcome[None]]:
-            if self._slot not in _LISTED[addon]:
-                self._reload(addon)
-            yield Ok(None)
-
-        return (PresetPath(), _LISTED, read())
-
-    def declarations(self, addon: Addon, /) -> Declarations:
-        """Acquires the decoded presets and their operators."""
-        return (*self.listing(addon), *self.commands)
+    def declarations(self, _addon: Addon, /) -> Declarations:
+        """Acquires the preset folders, the decoded presets and their operators."""
+        return (PresetPath(), _LISTED, *msgspec.structs.astuple(self.commands))
 
     # --- [DRAWING]
 
@@ -286,7 +265,7 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
         """Realizes the buttons under the presets."""
         commands = self.commands
         footer = (*step_buttons(commands.step, -1, text=""), Button(commands.save, text=""), Button(commands.load, text=""))
-        return drawing(addon, footer).map(lambda buttons: partial(self._shown, buttons))
+        return Ok(partial(self._shown, drawing(addon, footer)))
 
     def _shown(self, footer: Draw[BpyStruct], layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon) -> None:
         commands, entries = self.commands, self.entries(addon)
@@ -350,9 +329,9 @@ class PresetGallery[T: msgspec.Struct]:
         with addon.scheduler.deferred(applied) as deferred:
             yield {"preset": PropertyCallbacks(items=lambda _owner, context: items_or_none(self._items(addon, context)), get=shown, set=picked)}
 
-    def declarations(self, addon: Addon, /) -> Declarations:
+    def declarations(self, _addon: Addon, /) -> Declarations:
         """Acquires the decoded presets and the pick."""
-        return (*self.presets.listing(addon), *declared_by((self._picked,)))
+        return (PresetPath(), _LISTED, self._picked)
 
     def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Resolves the pick once."""
@@ -400,9 +379,7 @@ def _lists[T: msgspec.Struct](listed: Listed[msgspec.Struct], preset: Preset[T],
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-_LISTED: Final = Resource[dict[tuple[Identifier, object], Listed[msgspec.Struct]]](
-    made=lambda _: nullcontext({}), renewed=lambda held: {key: (kind, read, read()) for key, (kind, read, _) in held.items()}
-)
+_LISTED: Final = Resource[dict[tuple[Identifier, object], Listed[msgspec.Struct]]](made=lambda _: nullcontext({}), renewed=lambda _: {})
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

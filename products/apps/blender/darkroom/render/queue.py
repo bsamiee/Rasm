@@ -12,8 +12,7 @@ from expression import Option, option, Some
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.items import Layout
-from rasm.addons.layout.text import Label
+from rasm.addons.layout.items import Label, Layout
 from rasm.addons.menus import Append
 from rasm.addons.operators.calls import PopupTarget
 from rasm.addons.panels import EditorRegion, Panel

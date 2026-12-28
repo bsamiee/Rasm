@@ -11,9 +11,8 @@ import PyOpenColorIO
 from rasm.addons.addon import Addon
 from rasm.addons.keymaps import Chord, Keymap
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.items import Layout
-from rasm.addons.layout.properties import Property
+from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.lists import UIList
 from rasm.addons.operators.calls import OperatorCall
@@ -236,7 +235,7 @@ views: Final = Panel(
                 active=DataPath(bpy.types.Window, "scene"),
                 cells=(draw_state, Property(DataPath(RenderSet.scenes, "rendered"), text="")),
                 side=(Button(set_up_views, text="", icon="ADD"), Button(queue.sets.commands[render_set_remove], text=""), Button(queue.sets.commands[render_set_share_contents], text="")),
-                where=lambda addon, context, _ui, scene: listed(addon, context).map(lambda scenes: scene in scenes),
+                where=lambda addon, context, _ui, scenes: listed(addon, context).map(lambda shown: map(frozenset(shown).__contains__, scenes)),
                 rows=4,
             ),
             visible=HasViews(),

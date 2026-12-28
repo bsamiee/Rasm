@@ -15,10 +15,9 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.forms import Form
 from rasm.addons.layout.items import Content, Layout
-from rasm.addons.layout.properties import properties
+from rasm.addons.layout.properties import DataPath, properties
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.lists import UIList
 from rasm.addons.operators.operator import Call, Operator
@@ -299,7 +298,9 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             rows=3,
         )
         packing = Panel(key="deliverable_compression", title="Compression", switch=DataPath(row, "use_compression"), items=properties(row, "compression", "quality"), default_closed=True)
-        encoding = Panel(key="deliverable_format", title="Format", data=listed, items=(*properties(row, "format", "depth", "display", "longest_side", "use_dither"), packing), default_closed=True)
+        encoding = Panel(
+            key="deliverable_format", title="Format", data=listed.selected, items=(*properties(row, "format", "depth", "display", "longest_side", "use_dither"), packing), default_closed=True
+        )
         return Layout(listed, encoding)
 
     def draw_status(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:

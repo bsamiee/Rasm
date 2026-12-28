@@ -14,8 +14,8 @@ import numpy
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.forms import Form
+from rasm.addons.layout.properties import DataPath
 from rasm.addons.menus import Append
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished

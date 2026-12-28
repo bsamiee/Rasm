@@ -17,12 +17,11 @@ from rasm.addons.drawing.canvas import Canvas
 from rasm.addons.drawing.overlays import Overlay, RedrawTrigger
 from rasm.addons.drawing.shaders import Geometry, Shader
 from rasm.addons.drawing.text import Shadow
-from rasm.addons.gizmos import GizmoGroup, point_handle, TargetHandler
+from rasm.addons.gizmos import Gizmo, GizmoGroup, TargetHandler
 from rasm.addons.icons import Icon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.items import Layout, separator
-from rasm.addons.layout.properties import Property
+from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.rectangles import Rect
@@ -229,7 +228,7 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     case _:
                         return Ok(NOTHING)
 
-            handle = point_handle(TargetHandler(get=_Split.offset, set=_Split.moved), size=HANDLE_SCALE, origin=_Split.origin)
+            handle = Gizmo.point(TargetHandler(get=_Split.offset, set=_Split.moved), size=HANDLE_SCALE, origin=_Split.origin)
             return (
                 self.showing,
                 self.mirroring,

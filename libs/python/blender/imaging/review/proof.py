@@ -4,7 +4,7 @@ from collections.abc import Iterable, Mapping
 from contextlib import nullcontext
 from functools import cached_property, partial
 from itertools import chain, starmap
-from typing import Annotated, Final
+from typing import Annotated, Final, TYPE_CHECKING
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -19,9 +19,8 @@ from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas
 from rasm.addons.drawing.overlays import Overlay
 from rasm.addons.drawing.textures import uploaded
-from rasm.addons.layout.items import Layout
+from rasm.addons.layout.items import Label, Layout
 from rasm.addons.layout.properties import properties
-from rasm.addons.layout.text import Label, Line
 from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.panels import Panel
@@ -40,6 +39,9 @@ from rasm.render.previews.cache import PreviewCache
 from rasm.render.previews.queue import PreviewFeed, PreviewJob, PreviewPriority, PreviewQueue
 from rasm.review.frames import Frame, FRAMES, picture_key, READ, shown_editors
 from rasm.review.readings import PICTURE
+
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -219,13 +221,13 @@ def draw_proof(state: tuple[gpu.types.GPUTexture, tuple[tuple[gpu.types.GPUTextu
             return
 
 
-def proof_state(addon: Addon, context: bpy.types.Context) -> Iterable[str | Line]:
+def proof_state(addon: Addon, context: bpy.types.Context) -> Iterable["str | tuple[str, rna_enums.IconItems]"]:
     """States what the destination changes, that the proof is being made, or why it cannot be."""
     match option.of_optional(context.scene).bind(lambda scene: asked(addon, scene, context.space_data)), ready(addon, context):
         case Some((_, (_, display, _))), Some(Ok(proof)):
             return (f"{proof.share:.1f}% of the picture changes in {display}",)
         case Some(), Some(Error(faults)):
-            return tuple(Line(text=fault.message, icon="ERROR") for fault in faults)
+            return tuple((fault.message, "ERROR") for fault in faults)
         case Some(), _:
             return ("Preparing proof",)
         case _:

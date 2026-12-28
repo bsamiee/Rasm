@@ -14,11 +14,10 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.items import Layout, separator
 from rasm.addons.layout.presets import PresetList
-from rasm.addons.layout.properties import properties, Property
-from rasm.addons.layout.tables import SettingsTable, Table, TableRow
+from rasm.addons.layout.properties import DataPath, properties, Property
+from rasm.addons.layout.tables import Table, TableRow
 from rasm.addons.lists import UIList
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator
@@ -379,10 +378,7 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         )
         return Panel(
             key="layer_overrides",
-            items=(
-                SettingsTable(scope=ViewLayers(), settings=("use", "material_override", "world_override", "samples", *surfaces, "cycles.use_denoising")),
-                SettingsTable(scope=Scenes(), settings=("cycles.samples",)),
-            ),
+            items=(Table.settings(ViewLayers(), ("use", "material_override", "world_override", "samples", *surfaces, "cycles.use_denoising")), Table.settings(Scenes(), ("cycles.samples",))),
             default_closed=True,
         )
 

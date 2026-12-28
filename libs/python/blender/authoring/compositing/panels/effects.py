@@ -15,9 +15,8 @@ import msgspec.inspect
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.items import Content, Layout
-from rasm.addons.layout.properties import properties, Property, value_cell
+from rasm.addons.layout.properties import DataPath, properties, Property, value_cell
 from rasm.addons.lists import UIList
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.dialogs import Popup
@@ -296,7 +295,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case bpy.types.SceneCompositorEffect(node_group=bpy.types.NodeTree() as group) as entry:
                 match self.rows.row(addon, entry):
                     case Some(offered):
-                        parts[offered.kind](layout, entry, context)
+                        parts[offered.kind](layout, context, entry, addon)
                         node_editors(layout, KeyedTree.of(group, addon.manifest.id).nodes.values())
                     case _:
                         addon.log.faults(accumulated(pinned.checked(context, entry) for pinned in self.rows.pinned if pinned.ownership.tag(addon.manifest.id, group).is_some()))

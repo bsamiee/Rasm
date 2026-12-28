@@ -22,10 +22,8 @@ from rasm.addons.drawing.overlays import HandlerTrigger, Overlay, RedrawTrigger
 from rasm.addons.drawing.textures import TextureCache
 from rasm.addons.icons import Icon, PREVIEWS
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.data_paths import DataPath
-from rasm.addons.layout.items import Layout, separator
-from rasm.addons.layout.properties import icon_view, Property
-from rasm.addons.layout.text import Label
+from rasm.addons.layout.items import Label, Layout, separator
+from rasm.addons.layout.properties import DataPath, icon_view, Property
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.gestures import Travel

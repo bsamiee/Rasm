@@ -18,10 +18,9 @@ from rasm.addons.drawing.overlays import Overlay, RedrawSignal
 from rasm.addons.drawing.text import TextStyle
 from rasm.addons.keymaps import Chord, Keymap
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.forms import Form
 from rasm.addons.layout.items import Content
-from rasm.addons.layout.properties import Property
+from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.menus import Append
 from rasm.addons.operators.files import SaveFile

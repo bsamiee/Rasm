@@ -14,20 +14,19 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.items import Layout
-from rasm.addons.layout.properties import icon_view, Property
+from rasm.addons.layout.properties import DataPath, icon_view, Property
 from rasm.addons.menus import Append
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.files import FileHandler, OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
-from rasm.addons.panels import Panel, Subpanel
+from rasm.addons.panels import EditorRegion, Panel
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.compositing.color.baking import ColorChain, LutExport
-from rasm.compositing.effects.color.display import current_view, displays, encoding, reformed, view_transform, ViewTransform
 from rasm.compositing.effects.color.colorspace import LUT, lut
+from rasm.compositing.effects.color.display import current_view, displays, encoding, reformed, view_transform, ViewTransform
 from rasm.compositing.effects.film.stocks import FilmStock, STOCKS
 from rasm.compositing.effects.presets import Valued
 from rasm.compositing.effects.records import Entry
@@ -200,6 +199,6 @@ declarations: Final = (
             ),
         ),
         default_closed=True,
-        at=(Subpanel(RENDER_PT_color_management),),
+        at=(EditorRegion.under(RENDER_PT_color_management),),
     ),
 )
