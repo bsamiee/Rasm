@@ -430,23 +430,7 @@
             { "stage": "material_pointing", "base": "raked" }
         ]
     },
-    {
-        "name": "plain-7b",
-        "reference": "Plain Bricks 7 B_Textures",
-        "width": 1,
-        "formed": [
-            {
-                "stage": "material_fired_clay",
-                "base": "soft_red",
-                "units": { "size": [0.253, 0.07], "joint": [0.014, 0.012], "edge": { "base": "handled", "chips": { "size": 0.045, "share": 0.13, "halvings": 1 }, "corner": 0.004 }, "bond": "wild", "lots": { "salmon": { "share": 0.04 } } },
-                "clays": { "red": { "body": { "matrix": { "body": { "color": [0.113, 0.041, 0.029] }, "relief": 0.00012, "pitch": 0.009, "mottle": 0.18 } } } },
-                "kiln": { "base": "even", "temperature": 1333, "gradient": 12, "drift": 15, "patch": 0.06, "arris": 30, "margin": 0.01, "rind": 0.003, "heart": 0.63 },
-                "formings": { "handmade": { "swell": { "amplitude": 0.0002 }, "pores": { "marks": { "share": 0.008, "size": 0.002 } } } }
-            },
-            { "stage": "material_pointing", "base": "sanded", "mortar": { "matrix": { "body": { "color": [0.235, 0.184, 0.143] } } }, "joint": { "recess": 0.003, "splay": 0, "hollow": 0.0006, "feather": 0.65 }, "smear": 0.22, "hurst": 0.54, "reach": 0.02, "stray": 0.0006, "run": 0.24 },
-            { "stage": "material_dust", "base": "open_ledge", "matter": "lampblack", "years": 20, "fall": 4, "settling": 0.55, "preference": { "seam": 1.7, "pit": 1.8, "reach": 0.008 }, "sizes": { "least": 0.0007031, "most": 0.09, "exponent": 1.24, "reach": 0.09, "contrast": 0.45, "bare": 0 } }
-        ]
-    },
+    {"name": "plain-7b", "reference": "Plain Bricks 7 B_Textures", "width": 1, "formed": [{"stage": "material_fired_clay", "base": "soft_red", "units": {"size": [0.253, 0.07], "joint": [0.014, 0.012], "edge": {"base": "handled", "chips": {"size": 0.045, "share": 0.13, "halvings": 1}, "corner": 0.004}, "bond": "wild", "lots": {"salmon": {"share": 0.04}}}, "clays": {"red": {"body": {"matrix": {"body": {"color": [0.113, 0.041, 0.029]}, "relief": 0.00012, "pitch": 0.009, "mottle": 0.18}}}}, "kiln": {"base": "even", "temperature": 1333, "gradient": 12, "drift": 15, "patch": 0.06, "arris": 30, "margin": 0.01, "rind": 0.003, "heart": 0.63}, "formings": {"handmade": {"swell": {"amplitude": 0.0002}, "pores": {"marks": {"share": 0.008, "size": 0.002}}}}}, {"stage": "material_pointing", "base": "sanded", "mortar": {"matrix": {"body": {"color": [0.235, 0.184, 0.143]}}}, "joint": {"recess": 0.003, "splay": 0, "hollow": 0.0006, "feather": 0.65}, "smear": 0.22, "hurst": 0.54, "reach": 0.02, "stray": 0.0006, "run": 0.24}]},
     {
         "name": "plain-red",
         "reference": "Plain Red Bricks_Textures",
