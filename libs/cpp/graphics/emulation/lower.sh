@@ -45,10 +45,10 @@ case ${output} in
         "${launcher[@]}" "${compiler}" "${language[@]}" "${placed[@]}" "$@" -c "${source}" -o "${work}/output"
         ;;
     *)
-        own=("${work}"/{groups,kernel,rows}.o)
+        own=("${work}"/{groups,kernel}.o)
         case " $* " in
             *kernel.o*) own=() ;;
-            *) (cd "${work}" && "${compiler}" -std=c++2d "${placed[@]}" -O2 -c "${folder}"/{groups,kernel,rows}.cpp) ;;
+            *) (cd "${work}" && "${compiler}" -std=c++2d "${placed[@]}" -O2 -c "${folder}"/{groups,kernel}.cpp) ;;
         esac
         "${compiler}" "${metal[@]}" "${placed[@]}" -shared "$@" "${own[@]}" "${runtime[@]}" -o "${work}/output"
         ;;

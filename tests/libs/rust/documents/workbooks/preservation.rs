@@ -50,18 +50,19 @@ fn named_table_append_projects_columns_and_preserves_styles_and_other_parts() ->
     let mut book = xlsx_intact::Workbook::from_bytes(original.clone())?;
     assert_eq!(append(&mut book.sheet_mut("Data")?, "entries", &rows)?, Some(4..=5));
     let edited = book.to_bytes()?;
-    ["xl/worksheets/sheet2.xml", "xl/charts/chart1.xml", "xl/drawings/drawing1.xml", "xl/styles.xml"]
-        .into_iter()
-        .try_for_each(|part| -> Result<(), Failure> {
-            assert_eq!(compressed_part(&original, part)?, compressed_part(&edited, part)?, "{part}");
-            Ok(())
-        })?;
+    ["xl/worksheets/sheet2.xml", "xl/charts/chart1.xml", "xl/drawings/drawing1.xml", "xl/styles.xml"].into_iter().try_for_each(|part| -> Result<(), Failure> {
+        assert_eq!(compressed_part(&original, part)?, compressed_part(&edited, part)?, "{part}");
+        Ok(())
+    })?;
 
     let cells = xlsx_sheet(edited)?;
-    let filled = grid((4, 1), [
-        ["α & β".into(), Data::DateTime(date), Data::DateTime(duration), true.into(), CellErrorType::GettingData.into()],
-        ["second".into(), Data::Empty, Data::Empty, false.into(), CellErrorType::Spill.into()],
-    ])?;
+    let filled = grid((4, 1), [["α & β".into(), Data::DateTime(date), Data::DateTime(duration), true.into(), CellErrorType::GettingData.into()], [
+        "second".into(),
+        Data::Empty,
+        Data::Empty,
+        false.into(),
+        CellErrorType::Spill.into(),
+    ]])?;
     assert_eq!(cells.range((4, 1), (5, 5)), filled);
     let sheet = book.sheet("Data")?;
     assert_eq!(sheet.excel_table("Entries")?.range(), (CellRef::new(2, 1)?, CellRef::new(5, 6)?));
@@ -101,11 +102,7 @@ fn single_row_appends_move_a_supported_excel_table_total_across_pending_edits() 
 #[rstest]
 #[case::blocked(Data::Int(11), Some("retain"), |error: &WorkbooksError| matches!(error, WorkbooksError::Preservation(source) if matches!(source.kind(), ErrorKind::Unsupported(_))))]
 #[case::inexact_integer(Data::Int(9_007_199_254_740_993), None, |error: &WorkbooksError| matches!(error, WorkbooksError::Write { cell: (10, 4), .. }))]
-fn a_refused_batch_leaves_every_row_and_original_package_unchanged(
-    #[case] final_value: Data,
-    #[case] obstruction: Option<&str>,
-    #[case] refused: fn(&WorkbooksError) -> bool,
-) -> Result<(), Failure> {
+fn a_refused_batch_leaves_every_row_and_original_package_unchanged(#[case] final_value: Data, #[case] obstruction: Option<&str>, #[case] refused: fn(&WorkbooksError) -> bool) -> Result<(), Failure> {
     let mut source = Workbook::new();
     let columns = [TableColumn::new().set_header("Amount")];
     let sheet = source.add_worksheet().set_name("Data")?.write(1, 0, 5)?.add_table(0, 0, 1, 0, &Table::new().set_name("Entries").set_columns(&columns))?;
@@ -166,7 +163,9 @@ fn table_append_converts_1904_dates_and_keeps_duration_serials_relative() -> Res
 fn range_revision_updates_cross_sheet_formula_caches_and_preserves_unowned_parts() -> Result<(), Failure> {
     let mut source = Workbook::new();
     let formula = "SUM(C3:E3)+Rates!B2";
-    source.add_worksheet().set_name("Input")?
+    source
+        .add_worksheet()
+        .set_name("Input")?
         .write_number_with_format(2, 2, 7, &Format::new().set_num_format("0.00"))?
         .write(2, 3, "obsolete")?
         .write(2, 4, 6)?
@@ -182,12 +181,10 @@ fn range_revision_updates_cross_sheet_formula_caches_and_preserves_unowned_parts
     let rates = grid((0, 0), [[Data::Int(5)]])?;
     let output = revise(original.clone().into(), XlsxRecalculateOptions::workbook(), [("Input", (2, 2), &inputs), ("Rates", (1, 1), &rates)])?;
     assert_eq!(output.cache_cells_changed, 2);
-    ["xl/worksheets/sheet3.xml", "xl/charts/chart1.xml", "xl/drawings/drawing1.xml", "xl/styles.xml"]
-        .into_iter()
-        .try_for_each(|part| -> Result<(), Failure> {
-            assert_eq!(compressed_part(&original, part)?, compressed_part(&output.bytes, part)?, "{part}");
-            Ok(())
-        })?;
+    ["xl/worksheets/sheet3.xml", "xl/charts/chart1.xml", "xl/drawings/drawing1.xml", "xl/styles.xml"].into_iter().try_for_each(|part| -> Result<(), Failure> {
+        assert_eq!(compressed_part(&original, part)?, compressed_part(&output.bytes, part)?, "{part}");
+        Ok(())
+    })?;
 
     let mut edited = open(output.bytes, None)?;
     let values = edited.worksheet_range("Input")?;

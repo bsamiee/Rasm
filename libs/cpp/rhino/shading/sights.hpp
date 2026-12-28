@@ -54,6 +54,8 @@ struct Draw {
     auto same_triangles(const Draw& other) const -> bool;
 
     auto to_piece() const -> ON_Xform;
+
+    auto buffers() const -> std::vector<id<MTLResource>>;
 };
 
 struct Records {
@@ -81,8 +83,6 @@ struct Sight {
     auto shows_same(const Sight& other) const -> bool;
 
     auto records() const -> Records;
-
-    auto allocations() const -> std::vector<id<MTLAllocation>>;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

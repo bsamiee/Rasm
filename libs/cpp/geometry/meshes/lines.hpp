@@ -6,8 +6,10 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "lines.h"
@@ -23,10 +25,10 @@ struct Piece {
 };
 
 struct Nearest {
-    std::uint32_t segment;
-    float share;
-    float distance;
-    float outside;
+    std::uint32_t segment{};
+    float share{};
+    float distance{std::numeric_limits<float>::infinity()};
+    float outside{std::numeric_limits<float>::infinity()};
 };
 
 }

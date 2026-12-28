@@ -2,22 +2,21 @@ import { sdLine } from '@typegpu/sdf';
 import { d, std } from 'typegpu';
 import { Domain } from '#/shaders/domain.gpu';
 import { ShaderInputs } from '#/shaders/inputs.gpu';
-import { Program } from '#/shaders/program.gpu';
+import { program } from '#/shaders/program.gpu';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Ripples = Program.field({
+const Ripples = program({
     params: { position: [0.5, 0.5], radius: 0.04, force: 0, speed: 0.5, damping: 1.2 },
     resolution: 128,
     rate: 120,
     settles: 6,
     initial: [0.5, 0.5],
-    draw: (_p, params, before) => {
+    field: (_p, params, before) => {
         'use gpu';
-        const uv = ShaderInputs.uv(d.vec2f());
-        const texel = d.vec2f(1).div(ShaderInputs.extent());
-        const still = ShaderInputs.previous.sampleLevel(uv, 0).xy.mul(2).sub(1);
-        const around = ShaderInputs.previous.sampleLevel(uv.add(d.vec2f(texel.x, 0)), 0).x + ShaderInputs.previous.sampleLevel(uv.sub(d.vec2f(texel.x, 0)), 0).x + ShaderInputs.previous.sampleLevel(uv.add(d.vec2f(0, texel.y)), 0).x + ShaderInputs.previous.sampleLevel(uv.sub(d.vec2f(0, texel.y)), 0).x;
+        const uv = ShaderInputs.uv();
+        const still = ShaderInputs.previous.sampleLevel(uv).xy.mul(2).sub(1);
+        const around = ShaderInputs.previous.sumNeighbors(uv).x;
         const p = ShaderInputs.position.$.div(Domain.shorter());
         const from = Domain.seat(before.position).div(Domain.shorter());
         const to = Domain.seat(params.position).div(Domain.shorter());

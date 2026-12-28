@@ -15,7 +15,6 @@ public protocol RenderedTransition: Sendable { func encode(_ pair: TransitionPai
     public var guide: (any MTLTexture)? = nil
     public var motion: (any MTLTexture)? = nil
     public var returning: (any MTLTexture)? = nil
-    public var confidence: (any MTLTexture)? = nil
     public var sourceDepth: (any MTLTexture)? = nil
     public var destinationDepth: (any MTLTexture)? = nil
 }
@@ -66,6 +65,8 @@ extension metal_pixel_encoding {
     fileprivate var filtersLinearly: Bool { encoding.transfer == .linear && alpha != .straight }
 }
 
+extension motion_field { fileprivate func stated(over seconds: Float) -> Self { span == 0 ? motion_field_displacement(seconds) : self } }
+
 // --- [PICTURES]
 
 extension PictureTransition: RenderedTransition {
@@ -73,10 +74,13 @@ extension PictureTransition: RenderedTransition {
         let (stage, maps, output) = (pair.stage, pair.maps, pair.output)
         var record = stated(in: stage)
         try RenderingError.require(maps.guide == nil || record.scene.wipe.influence > 0, .effectCase)
-        try RenderingError.require(!stage.changes || Geometry.code != .morph || (maps.motion != nil && maps.returning != nil), .requiredInput)
+        try RenderingError.require(!stage.changes || Geometry.code != .morph || maps.motion != nil, .requiredInput)
         try RenderingError.require(!stage.changes || record.scene.camera.parallax == .zero || (maps.sourceDepth != nil && maps.destinationDepth != nil), .requiredInput)
+        record.scene.wipe.light = maps.guide == nil ? record.scene.wipe.light : .zero
         let arriving = try stage.changes ? arrival(record.scene.wipe, over: pair, into: &graph) : nil
         let drift = try maps.motion ?? motion.map { grid throws(RenderingError) in try grid.texture(on: output.device) }
+        record.scene.motion = (maps.motion == nil ? motion?.field : nil) ?? record.scene.motion.stated(over: 1)
+        record.scene.returning = record.scene.returning.stated(over: -1)
         let extent = SIMD2(Float(output.width), Float(output.height))
         let footprint = withUnsafePointer(to: record) { transition in unsafe effect_transition_footprint(transition, extent) }
         let shrinks = stage.changes && (footprint > 1 || record.scene.frame.taps > 1)
@@ -86,9 +90,8 @@ extension PictureTransition: RenderedTransition {
         let first = try filtered(pair.source, pair.pixels.source, &graph)
         let second = try pair.destination.map { image throws(RenderingError) in try filtered(image, pair.pixels.destination, &graph) }
         (record.scene.frame.source, record.scene.frame.destination, record.scene.frame.output) = (first.pixels, second?.pixels ?? pair.pixels.destination, pair.pixels.output)
-        record.scene.wipe.guide.kind = maps.guide != nil && record.scene.wipe.guide.kind == .light ? .constant : record.scene.wipe.guide.kind
         let fields: [effect_transition_role: (any MTLTexture)?] = [
-            .first: first.texture, .second: second?.texture, .motion: drift, .returning: maps.returning, .confidence: maps.confidence, .first_depth: maps.sourceDepth,
+            .first: first.texture, .second: second?.texture, .motion: drift, .returning: maps.returning, .first_depth: maps.sourceDepth,
             .second_depth: maps.destinationDepth, .guide: arriving
         ]
         let overlaps = fields.values.compactMap(\.self).contains { image in StorageIdentity.overlaps(image, output) }
@@ -101,28 +104,15 @@ extension PictureTransition: RenderedTransition {
     }
 
     private func arrival(_ wipe: effect_transition_wipe, over pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)? {
-        func baked(_ draw: (any MTLTexture, inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) -> any MTLTexture {
-            let field = try graph.effectTexture(like: pair.output, format: .r16Float, label: "Transition.Coverage")
-            try draw(field, &graph)
-            return field
-        }
-        switch (pair.maps.guide, guide?.grid, wipe.guide.kind) {
-        case _ where wipe.influence <= 0: return nil
-        case (let field?, _, .stretched), (let field?, _, .contained), (let field?, _, .covering):
-            return try baked { target, graph throws(RenderingError) in
-                let raster = try Coverage.Raster(field).record(fit: guide?.coverage?.pictureFit)
-                try EffectLibrary.encode([EffectLibrary.pass("coverage_raster", textures: [target, field], buffers: [.value(raster)])], into: &graph)
-            }
-        case (let field?, _, _): return field
-        case (nil, let grid?, _): return try grid.texture(on: pair.output.device)
-        case (nil, nil, .stretched), (nil, nil, .contained), (nil, nil, .covering): throw .unmet(.requiredInput)
-        case (nil, nil, .light): return nil
-        default:
-            return try baked { target, graph throws(RenderingError) in
-                var shape = wipe.guide
-                shape.inverted = 0
-                try EffectDraw(CoverageFunction.coverage, shape).encode(source: nil, destination: target, in: EffectFrame(covering: target, context: pair.stage.frame.context), into: &graph)
-            }
+        switch (pair.maps.guide, guide) {
+        case _ where wipe.influence <= 0 || wipe.light.x != wipe.light.y: return nil
+        case (let picture?, _): return picture
+        case (nil, .sampled(let grid, _)?): return try grid.texture(on: pair.output.device)
+        case (nil, .field(let field, _)?):
+            let arriving = try graph.effectTexture(like: pair.output, format: .r16Float, label: "Transition.Guide")
+            try graph.encode(Pass.fields([FieldTarget(field, into: arriving)], over: FieldBox(SIMD2<Float>(pair.stage.extent)), time: pair.stage.frame.context.time).passes)
+            return arriving
+        case (nil, .light?), (nil, nil): throw .unmet(.requiredInput)
         }
     }
 }

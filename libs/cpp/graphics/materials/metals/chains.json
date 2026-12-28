@@ -512,42 +512,43 @@
                 { "stage": "material_metal_finish", "base": "engraving" }
             ]
         },
-        "galvanized_steel": {
-            "synonyms": ["hot-dip galvanized steel", "spangled zinc", "GI sheet"],
+        "dipped_zinc": {
+            "synonyms": ["zinc coat without spangle", "bright dip"],
             "width": 0.3,
             "stages": [
                 { "stage": "material_alloy", "base": "zinc" },
-                { "stage": "material_metal_finish", "base": "hot_dipped" },
-                { "stage": "material_grain_structure", "base": "regular_spangle" }
+                { "stage": "material_metal_finish", "base": "hot_dipped" }
             ]
         },
-        "large_spangle_steel": {
-            "synonyms": ["flowered galvanized steel", "leaded galvanizing"],
+        "galvanized_steel": { "synonyms": ["hot-dip galvanized steel", "spangled zinc", "GI sheet"], "width": 0.3, "stages": [{ "chain": "dipped_zinc" }, { "stage": "material_grain_structure", "base": "regular_spangle" }] },
+        "galvanized_post": {
+            "synonyms": ["galvanized lamp post", "zinc runs and drips", "white rust", "wet storage stain"],
+            "source": "ISO 1461: a mean coat of 70 um on steel 3 to 6 mm thick. Runs, drops and the places water stood are estimates",
             "width": 0.3,
+            "fields": { "down": { "stage": "field_ramp", "start": [0.0, -0.15, 0.0], "end": [0.0, 0.15, 0.0] }, "stood": { "stage": "material_patches", "share": 0.25, "size": 0.05, "hurst": 0.7, "border": 0.004, "direction": 1.5708, "stretch": 2.0, "seed": 1 } },
             "stages": [
-                { "stage": "material_alloy", "base": "zinc" },
-                { "stage": "material_metal_finish", "base": "hot_dipped" },
-                { "stage": "material_grain_structure", "base": "large_spangle" }
+                { "chain": "galvanized_steel" },
+                {
+                    "stage": "material_mixture",
+                    "base": "emboss",
+                    "share": {
+                        "field": "down",
+                        "knots": [
+                            [0.1, 0.0],
+                            [0.3, 1.0]
+                        ]
+                    },
+                    "name": "drips",
+                    "with": [{ "stage": "material_paint", "coats": [{ "name": "zinc", "film": { "base": "clear_coat", "thickness": 7e-5, "shrinkage": 0.0 }, "runs": { "base": "drips", "spacing": 0.04, "hold": 4e-5, "length": 0.16, "width": 0.006, "rise": 0.0016, "trail": 0.5 }, "seed": 1 }] }]
+                },
+                { "stage": "material_adjustment", "base": "damp", "value": [1.0, 0.0, 0.0, 0.0], "share": { "field": "stood" }, "name": "wet" },
+                { "stage": "material_corrosion", "base": "white_rust" },
+                { "stage": "material_adjustment", "property": "moisture", "operation": "over", "share": 1.0, "name": "dry" }
             ]
         },
-        "feathered_spangle_steel": {
-            "synonyms": ["fern-leaf galvanizing"],
-            "width": 0.3,
-            "stages": [
-                { "stage": "material_alloy", "base": "zinc" },
-                { "stage": "material_metal_finish", "base": "hot_dipped" },
-                { "stage": "material_grain_structure", "base": "feathered_spangle" }
-            ]
-        },
-        "minimized_spangle_steel": {
-            "synonyms": ["zero spangle", "flat spangle"],
-            "width": 0.1,
-            "stages": [
-                { "stage": "material_alloy", "base": "zinc" },
-                { "stage": "material_metal_finish", "base": "hot_dipped" },
-                { "stage": "material_grain_structure", "base": "minimized_spangle" }
-            ]
-        },
+        "large_spangle_steel": { "synonyms": ["flowered galvanized steel", "leaded galvanizing"], "width": 0.3, "stages": [{ "chain": "dipped_zinc" }, { "stage": "material_grain_structure", "base": "large_spangle" }] },
+        "feathered_spangle_steel": { "synonyms": ["fern-leaf galvanizing"], "width": 0.3, "stages": [{ "chain": "dipped_zinc" }, { "stage": "material_grain_structure", "base": "feathered_spangle" }] },
+        "minimized_spangle_steel": { "synonyms": ["zero spangle", "flat spangle"], "width": 0.1, "stages": [{ "chain": "dipped_zinc" }, { "stage": "material_grain_structure", "base": "minimized_spangle" }] },
         "etched_brass": {
             "synonyms": ["ferric-etched brass", "macro-etched brass"],
             "width": 0.03,
@@ -637,83 +638,88 @@
                 { "stage": "material_metal_finish", "base": "shot_peen", "waves": ["sheet"], "seed": 330 }
             ]
         },
-        "random_pattern_steel": {
-            "synonyms": ["Damascus steel", "pattern-welded blade"],
+        "ground_nickel_steel": {
+            "synonyms": ["belt-ground billet", "blade before the etch"],
             "width": 0.08,
             "stages": [
                 { "stage": "material_alloy", "base": "nickel" },
                 { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
-                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
-                { "stage": "material_pattern_weld", "base": "random" }
+                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" }
             ]
         },
-        "stacked_pattern_steel": {
-            "synonyms": ["layered Damascus"],
-            "width": 0.08,
-            "stages": [
-                { "stage": "material_alloy", "base": "nickel" },
-                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
-                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
-                { "stage": "material_pattern_weld", "base": "stacked" }
-            ]
-        },
+        "random_pattern_steel": { "synonyms": ["Damascus steel", "pattern-welded blade"], "width": 0.08, "stages": [{ "chain": "ground_nickel_steel" }, { "stage": "material_pattern_weld", "base": "random" }] },
+        "stacked_pattern_steel": { "synonyms": ["layered Damascus"], "width": 0.08, "stages": [{ "chain": "ground_nickel_steel" }, { "stage": "material_pattern_weld", "base": "stacked" }] },
         "ladder_pattern_steel": {
             "synonyms": ["ladder Damascus"],
+            "source": "Knife makers sink the rungs of a ladder 2.0 to 2.3 mm into a billet of 6 to 8 mm, forge it and grind it flat (studies/evidence/metals/crystals.md). Forged down to 1.6 mm, assumed",
             "width": 0.08,
             "stages": [
+                {
+                    "stage": "material_stamping",
+                    "rows": { "spacing": [0.1, 0.0125], "stray": 0.0004, "angle": 1.5708, "seed": 1 },
+                    "section": {
+                        "corners": [
+                            { "place": -2.9, "height": -1.0, "radius": 2.6 },
+                            { "place": -0.5, "radius": 2.6 }
+                        ]
+                    },
+                    "gauge": 0.0016,
+                    "extent": [0.12, 0.011],
+                    "name": "rungs"
+                },
                 { "stage": "material_alloy", "base": "nickel" },
-                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
+                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "tool": { "removal": 0.0017, "bridging": 0.1 }, "seed": 130, "name": "coarse" },
                 { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
-                { "stage": "material_pattern_weld", "base": "ladder" }
+                { "stage": "material_pattern_weld", "base": "straight" }
             ]
         },
         "raindrop_pattern_steel": {
             "synonyms": ["raindrop Damascus", "pool and eye Damascus", "Damascus dial"],
+            "source": "A die presses dimples to between a quarter and a third of the billet, which is then ground flat (studies/evidence/metals/crystals.md). Width and spacing of the dimples are assumed",
             "width": 0.08,
             "stages": [
                 { "stage": "material_alloy", "base": "stainless_steel" },
+                { "stage": "material_metal_finish", "tool": { "share": 1.0 }, "dents": [{ "name": "die", "share": 0.62, "size": 0.0095, "least": 1.0, "depth": 0.19, "easing": 2.0, "evenness": 0.85 }], "seed": 2, "name": "die" },
+                { "stage": "material_metal_finish", "base": "belt_120", "tool": { "removal": 0.0019, "bridging": 0.1 }, "seed": 130, "name": "coarse" },
                 { "stage": "material_metal_finish", "base": "buff", "waves": ["sheet", "buffed"], "seed": 110 },
-                { "stage": "material_pattern_weld", "base": "raindrop" }
+                { "stage": "material_pattern_weld", "base": "straight" }
             ]
         },
-        "twist_pattern_steel": {
-            "synonyms": ["twist Damascus", "star pattern"],
+        "twist_pattern_steel": { "synonyms": ["twist Damascus", "star pattern"], "width": 0.08, "stages": [{ "chain": "ground_nickel_steel" }, { "stage": "material_pattern_weld", "base": "twist" }] },
+        "opposed_twist_steel": { "synonyms": ["composite twist", "Viking sword core", "herringbone Damascus"], "width": 0.08, "stages": [{ "chain": "ground_nickel_steel" }, { "stage": "material_pattern_weld", "base": "opposed_twist" }] },
+        "mosaic_pattern_steel": { "synonyms": ["mosaic Damascus"], "width": 0.08, "stages": [{ "chain": "ground_nickel_steel" }, { "stage": "material_pattern_weld", "base": "mosaic" }] },
+        "mirrored_mosaic_steel": { "synonyms": ["explosion pattern", "book-matched mosaic Damascus"], "width": 0.08, "stages": [{ "chain": "ground_nickel_steel" }, { "stage": "material_pattern_weld", "base": "mirrored_mosaic" }] },
+        "hollow_ground_mosaic_steel": {
+            "synonyms": ["mosaic Damascus knife", "hollow ground blade", "double-etched Damascus"],
+            "source": "A wheel of radius r hollows a bevel of height h by h^2 / 8r under its chord: 0.48 mm for 22 mm on a wheel 254 mm across, the edge 1.8 mm down. Those three sizes are a choice",
             "width": 0.08,
+            "fields": { "bevel": { "stage": "field_ramp", "start": [0.0, -0.004, 0.0], "end": [0.0, 0.018, 0.0] } },
             "stages": [
-                { "stage": "material_alloy", "base": "nickel" },
-                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
-                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
-                { "stage": "material_pattern_weld", "base": "twist" }
-            ]
-        },
-        "opposed_twist_steel": {
-            "synonyms": ["composite twist", "Viking sword core", "herringbone Damascus"],
-            "width": 0.08,
-            "stages": [
-                { "stage": "material_alloy", "base": "nickel" },
-                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
-                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
-                { "stage": "material_pattern_weld", "base": "opposed_twist" }
-            ]
-        },
-        "mosaic_pattern_steel": {
-            "synonyms": ["mosaic Damascus"],
-            "width": 0.08,
-            "stages": [
-                { "stage": "material_alloy", "base": "nickel" },
-                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
-                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
-                { "stage": "material_pattern_weld", "base": "mosaic" }
-            ]
-        },
-        "mirrored_mosaic_steel": {
-            "synonyms": ["explosion pattern", "book-matched mosaic Damascus"],
-            "width": 0.08,
-            "stages": [
-                { "stage": "material_alloy", "base": "nickel" },
-                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
-                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
-                { "stage": "material_pattern_weld", "base": "mirrored_mosaic" }
+                { "chain": "ground_nickel_steel" },
+                {
+                    "stage": "material_metal_finish",
+                    "base": "belt_120",
+                    "tool": {
+                        "lay": { "direction": 1.5708 },
+                        "removal": {
+                            "field": "bevel",
+                            "knots": [
+                                [0.0, 0.0],
+                                [0.0055, 0.000807],
+                                [0.011, 0.001376],
+                                [0.0165, 0.001707],
+                                [0.022, 0.0018]
+                            ]
+                        },
+                        "bridging": 0.1
+                    },
+                    "seed": 132,
+                    "name": "wheel"
+                },
+                { "stage": "material_metal_finish", "base": "belt_180", "seed": 133, "name": "bevel" },
+                { "stage": "material_pattern_weld", "base": "twisted_mosaic", "name": "first_etch" },
+                { "stage": "material_metal_finish", "base": "hand_rub", "tool": { "removal": 1e-6, "bridging": 0.003 }, "seed": 134, "name": "rub" },
+                { "stage": "material_pattern_weld", "base": "twisted_mosaic", "name": "second_etch" }
             ]
         },
         "liquid_chrome": {
@@ -749,28 +755,11 @@
                 { "stage": "material_pool", "base": "setting_zinc" }
             ]
         },
-        "corrugated_roof": {
-            "synonyms": ["corrugated iron", "tin roof", "wriggly tin"],
-            "width": 2.0,
-            "stages": [
-                { "stage": "material_profile", "base": "corrugated" },
-                { "stage": "material_alloy", "base": "zinc" },
-                { "stage": "material_metal_finish", "base": "hot_dipped" },
-                { "stage": "material_grain_structure", "base": "regular_spangle" },
-                { "stage": "material_marks", "base": "hail" }
-            ]
-        },
+        "corrugated_roof": { "synonyms": ["corrugated iron", "tin roof", "wriggly tin"], "width": 2.0, "stages": [{ "stage": "material_profile", "base": "corrugated" }, { "chain": "dipped_zinc" }, { "stage": "material_grain_structure", "base": "regular_spangle" }, { "stage": "material_marks", "base": "hail" }] },
         "trapezoidal_roof": {
             "synonyms": ["box profile roof", "ribbed roof sheet"],
             "width": 2.0,
-            "stages": [
-                { "stage": "material_profile", "base": "trapezoidal" },
-                { "stage": "material_alloy", "base": "zinc" },
-                { "stage": "material_metal_finish", "base": "hot_dipped" },
-                { "stage": "material_grain_structure", "base": "minimized_spangle" },
-                { "stage": "material_marks", "base": "hail" },
-                { "stage": "material_marks", "base": "footfall" }
-            ]
+            "stages": [{ "stage": "material_profile", "base": "trapezoidal" }, { "chain": "dipped_zinc" }, { "stage": "material_grain_structure", "base": "minimized_spangle" }, { "stage": "material_marks", "base": "hail" }, { "stage": "material_marks", "base": "footfall" }]
         },
         "seamed_zinc_roof": {
             "synonyms": ["standing seam zinc"],
@@ -814,51 +803,11 @@
                 { "stage": "material_metal_finish", "base": "hand_rub", "seed": 362, "name": "third" }
             ]
         },
-        "peeling_painted_steel": {
-            "synonyms": ["flaking paint on steel", "rusty painted metal"],
-            "width": 0.5,
-            "stages": [
-                { "stage": "material_alloy", "base": "carbon_steel" },
-                { "stage": "material_metal_finish", "base": "roll_ground" },
-                { "stage": "material_painted_metal", "base": "peeling_steel" }
-            ]
-        },
-        "weathered_painted_steel": {
-            "synonyms": ["old painted steel"],
-            "width": 0.5,
-            "stages": [
-                { "stage": "material_alloy", "base": "carbon_steel" },
-                { "stage": "material_metal_finish", "base": "roll_ground" },
-                { "stage": "material_painted_metal", "base": "weathered_steel" }
-            ]
-        },
-        "scored_painted_steel": {
-            "synonyms": ["scratched painted steel"],
-            "width": 0.5,
-            "stages": [
-                { "stage": "material_alloy", "base": "carbon_steel" },
-                { "stage": "material_metal_finish", "base": "roll_ground" },
-                { "stage": "material_painted_metal", "base": "scored_enamel" }
-            ]
-        },
-        "chipped_enameled_steel": {
-            "synonyms": ["chipped enamelware", "old enamel sign"],
-            "width": 0.5,
-            "stages": [
-                { "stage": "material_alloy", "base": "carbon_steel" },
-                { "stage": "material_metal_finish", "base": "roll_ground" },
-                { "stage": "material_painted_metal", "base": "chipped_enamel" }
-            ]
-        },
-        "distressed_black_steel": {
-            "synonyms": ["worn black paint on steel"],
-            "width": 0.5,
-            "stages": [
-                { "stage": "material_alloy", "base": "carbon_steel" },
-                { "stage": "material_metal_finish", "base": "roll_ground" },
-                { "stage": "material_painted_metal", "base": "distressed_black" }
-            ]
-        },
+        "peeling_painted_steel": { "synonyms": ["flaking paint on steel", "rusty painted metal"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_painted_metal", "base": "peeling_steel" }] },
+        "weathered_painted_steel": { "synonyms": ["old painted steel"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_painted_metal", "base": "weathered_steel" }] },
+        "scored_painted_steel": { "synonyms": ["scratched painted steel"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_painted_metal", "base": "scored_enamel" }] },
+        "chipped_enameled_steel": { "synonyms": ["chipped enamelware", "old enamel sign"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_painted_metal", "base": "chipped_enamel" }] },
+        "distressed_black_steel": { "synonyms": ["worn black paint on steel"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_painted_metal", "base": "distressed_black" }] },
         "pickled_steel": {
             "synonyms": ["2D stainless", "dull pickled stainless"],
             "source": "Waterworth, Huddersfield 2006, eprints.hud.ac.uk/385: 2D, cold rolled, annealed and pickled, matt and of low reflectance",
@@ -894,6 +843,127 @@
                 { "stage": "material_metal_finish", "base": "polish", "seed": 382 },
                 { "stage": "material_tarnish", "base": "shibuichi" }
             ]
-        }
+        },
+        "mild_steel": {
+            "synonyms": ["cold-rolled steel", "bare steel plate"],
+            "width": 0.2,
+            "stages": [
+                { "stage": "material_alloy", "base": "carbon_steel" },
+                { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 }
+            ]
+        },
+        "removed_sign_steel": { "synonyms": ["ghost of a sign", "bolt holes with rust runs"], "width": 0.7, "stages": [{ "chain": "mild_steel" }, { "stage": "material_painted_metal", "base": "removed_sign" }] },
+        "salt_blistered_steel": { "synonyms": ["blistered paint", "paint blisters by the sea"], "width": 0.2, "stages": [{ "chain": "mild_steel" }, { "stage": "material_painted_metal", "base": "salt_blistered" }] },
+        "stone_chipped_steel": { "synonyms": ["chipped car paint", "gravel-chipped paint"], "width": 0.2, "stages": [{ "chain": "mild_steel" }, { "stage": "material_painted_metal", "base": "stone_chipped" }] },
+        "overpainted_rusty_steel": { "synonyms": ["paint over rust"], "width": 0.2, "stages": [{ "chain": "mild_steel" }, { "stage": "material_painted_metal", "base": "overpainted_rust" }] },
+        "peeling_galvanized_steel": { "synonyms": ["paint peeling off zinc"], "width": 0.5, "stages": [{ "chain": "dipped_zinc" }, { "stage": "material_painted_metal", "base": "peeling_galvanized" }] },
+        "flash_rusted_steel": { "synonyms": ["flash rust", "fresh orange rust"], "width": 0.2, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "flash_rust" }] },
+        "pitted_rusted_steel": { "synonyms": ["pitting rust", "seaside rust"], "width": 0.3, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "pitted_rust" }] },
+        "rusted_steel": { "synonyms": ["layered rust", "scaling rust", "old rusty iron"], "width": 0.3, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "layered_rust" }] },
+        "young_weathering_steel": { "synonyms": ["new corten", "orange corten"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "weathering_steel_3_months" }] },
+        "weathering_steel": { "synonyms": ["corten", "Cor-Ten"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "weathering_steel" }] },
+        "covered_weathering_steel": { "synonyms": ["sheltered corten", "corten soffit"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "covered_weathering_steel" }] },
+        "old_weathering_steel": { "synonyms": ["mature corten", "brown corten"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "weathering_steel_10_years" }] },
+        "browned_copper": {
+            "synonyms": ["aged copper roof", "brown copper patina"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_alloy", "base": "copper" },
+                { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 },
+                { "stage": "material_corrosion", "base": "brown_copper" }
+            ]
+        },
+        "verdigris_copper": {
+            "synonyms": ["green copper roof", "copper patina"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_alloy", "base": "copper" },
+                { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 },
+                { "stage": "material_corrosion", "base": "green_copper" }
+            ]
+        },
+        "seaside_copper": {
+            "synonyms": ["blue-green copper", "chloride patina"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_alloy", "base": "copper" },
+                { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 },
+                { "stage": "material_corrosion", "base": "sea_green_copper" }
+            ]
+        },
+        "blackened_copper": {
+            "synonyms": ["liver of sulfur copper", "sulfide patina"],
+            "width": 0.2,
+            "stages": [
+                { "stage": "material_alloy", "base": "copper" },
+                { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 },
+                { "stage": "material_corrosion", "base": "black_sulfide" }
+            ]
+        },
+        "new_outdoor_bronze": {
+            "synonyms": ["young bronze patina"],
+            "width": 0.3,
+            "stages": [
+                { "stage": "material_alloy", "base": "bronze" },
+                { "stage": "material_metal_finish", "base": "buff", "seed": 110 },
+                { "stage": "material_corrosion", "base": "young_bronze" }
+            ]
+        },
+        "streaked_bronze": {
+            "synonyms": ["weathered bronze monument", "green-streaked statue"],
+            "width": 0.3,
+            "stages": [
+                { "stage": "material_alloy", "base": "bronze" },
+                { "stage": "material_metal_finish", "base": "buff", "seed": 110 },
+                { "stage": "material_corrosion", "base": "bronze_streaks" }
+            ]
+        },
+        "handled_bronze": {
+            "synonyms": ["touched bronze statue", "rubbed bronze"],
+            "width": 0.3,
+            "stages": [
+                { "stage": "material_alloy", "base": "bronze" },
+                { "stage": "material_metal_finish", "base": "buff", "seed": 110 },
+                { "stage": "material_corrosion", "base": "handled_bronze" }
+            ]
+        },
+        "white_rusted_steel": { "synonyms": ["white rust", "wet storage stain"], "width": 0.3, "stages": [{ "chain": "galvanized_steel" }, { "stage": "material_corrosion", "base": "white_rust" }] },
+        "weathered_zinc": {
+            "synonyms": ["gray zinc roof", "patinated zinc"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_alloy", "base": "zinc" },
+                { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 },
+                { "stage": "material_corrosion", "base": "weathered_zinc" }
+            ]
+        },
+        "tarnished_silver": {
+            "synonyms": ["black silver", "sulfided silver"],
+            "width": 0.2,
+            "stages": [
+                { "stage": "material_alloy", "base": "silver" },
+                { "stage": "material_metal_finish", "base": "buff", "seed": 110 },
+                { "stage": "material_corrosion", "base": "tarnished_silver" }
+            ]
+        },
+        "pitted_aluminum": {
+            "synonyms": ["corroded aluminum", "oxidized aluminum"],
+            "width": 0.2,
+            "stages": [
+                { "stage": "material_alloy", "base": "aluminum" },
+                { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 },
+                { "stage": "material_corrosion", "base": "pitted_aluminum" }
+            ]
+        },
+        "riveted_mail": {
+            "synonyms": ["chainmail", "hauberk mail"],
+            "width": 0.1,
+            "stages": [
+                { "stage": "material_mail", "base": "riveted" },
+                { "stage": "material_alloy", "base": "carbon_steel" },
+                { "stage": "material_metal_finish", "base": "buff", "seed": 110 }
+            ]
+        },
+        "rusted_mail": { "synonyms": ["rusty chainmail"], "width": 0.1, "stages": [{ "chain": "riveted_mail" }, { "stage": "material_corrosion", "base": "lapped_rust" }] }
     }
 }

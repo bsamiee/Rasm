@@ -6,7 +6,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_marbling_drop {
+typedef struct SUBJECT(color) material_marbling_drop {
     packed_float3 color COLOR("Color of a full coat of the paint on white paper, linear Rec.709. White without hiding is gall or clear water, which leaves the paper bare");
     float hiding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the paper's own color that coat covers, 0 for a dye or thin ink and 1 for body color");
     float size PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Diameter the widest one spreads to on a clear bath") USUAL(0.002F, 0.05F);
@@ -14,7 +14,7 @@ typedef struct material_marbling_drop {
 
 ROWS(material_marbling_drop);
 
-typedef struct material_marbling_throw {
+typedef struct SUBJECT(pattern) material_marbling_throw {
     material_marbling_drop_rows drops MEANING("Drops let fall one into the other in each place, every one pushing those before it out to a ring");
     uint32_t repeats PARAMETER(parameter_unit_one, 0, 62, "Further times they fall there in turn, as ink and clear water do for suminagashi");
     uint32_t combed PARAMETER(parameter_unit_one, 0, 65535, "Combs drawn before they fall, 0 for paint thrown on a still bath");
@@ -31,20 +31,20 @@ typedef struct material_marbling_throw {
 
 ROWS(material_marbling_throw);
 
-typedef struct material_marbling_gap {
+typedef struct SUBJECT(pattern) material_marbling_gap {
     float width PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Distance from one tooth to the next") USUAL(0.002F, 0.06F);
 } material_marbling_gap;
 
 ROWS(material_marbling_gap);
 
-typedef struct material_marbling_comb {
+typedef struct SUBJECT(pattern) material_marbling_comb {
     material_marbling_gap_rows gaps MEANING("Distances between its teeth in order, over and over across the bath, one for an even comb and none for a stylus");
     field_stroke path MEANING("Line a stylus is drawn along from its first place to its last. A period stands a pin in every tile, as in a frame");
     float place PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Distance of the first tooth to the side of the middle");
     float stray PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of a tooth from its place") USUAL(0.0F, 0.001F);
     float pull PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance a tooth drags the paint it touches along its way") USUAL(0.003F, 0.2F);
     float reach PARAMETER(parameter_unit_meter, 0.00005F, 1.0F, "Distance from a tooth or stylus over which that drag falls to 37%, longer for a thick one or thick size") USUAL(0.0005F, 0.015F);
-    float thread PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of the thread of the paint thrown first that runs on behind it") USUAL(0.0F, 0.0003F);
+    float trail PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of the thread of the paint thrown first that runs on behind it") USUAL(0.0F, 0.0003F);
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the comb is drawn in");
     float wave PARAMETER(parameter_unit_meter, -0.5F, 0.5F, "Farthest the hand sways to the side, below 0 for a comb that starts to the other one") USUAL(0.0F, 0.02F);
     float wavelength PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance from sway to sway") USUAL(0.01F, 0.1F);
@@ -55,7 +55,7 @@ typedef struct material_marbling_comb {
 
 ROWS(material_marbling_comb);
 
-typedef struct ROLE(finish, 0.2F) material_marbling {
+typedef struct ROLE(finish, 0.2F) SUBJECT(pattern) material_marbling {
     material_marbling_throw_rows throws MEANING("Paints in the order they are thrown on the bath");
     material_marbling_comb_rows combs MEANING("Combs and styluses in the order they are drawn through them");
     float drift PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Standard deviation of the distance currents carry the paint before the first comb meets it") USUAL(0.0F, 0.02F);
@@ -64,7 +64,7 @@ typedef struct ROLE(finish, 0.2F) material_marbling {
     float rocking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that paint which gathers in bands, where the sheet was rocked as it was laid down") USUAL(0.0F, 0.6F);
     float band PARAMETER(parameter_unit_meter, 0.001F, 1.0F, "Distance from band to band") USUAL(0.005F, 0.04F);
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the bands run in");
-    uint32_t seed MEANING("Draw of the drops, the teeth and the currents");
+    uint32_t seed SEED("Draw of the drops, the teeth and the currents");
     STAGE
 } material_marbling;
 
@@ -72,8 +72,8 @@ typedef struct ROLE(finish, 0.2F) material_marbling {
 
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -173,7 +173,7 @@ struct Floating_paint {
             const auto dragged = [&](const Drawn_teeth beside, const float number) -> Drawn_teeth {
                 const float strayed = stray * normal_draws(int2(int(number), int(index)), field).x;
                 const Dual<2> away = abs(from - (number * set + strayed));
-                return {beside.passed, beside.drag + exp(away * (-1.0F / reach)), metal::max(beside.threads, outline_coverage(away, thread).value)};
+                return {beside.passed, beside.drag + exp(away * (-1.0F / reach)), metal::max(beside.threads, outline_coverage(away, trail).value)};
             };
             const Drawn_teeth both = dragged(dragged(held, before), before + 1.0F);
             return {held.passed + gaps.first[index].width, both.drag, both.threads};
@@ -210,7 +210,7 @@ struct Floating_paint {
                         const Dual<2> swirl = safe_div(fade, away * reach);
                         return point - Dual_vector<2, 2>{{{fade - squared(offset[1]) * swirl, offset[0] * offset[1] * swirl}}}.turned<2>(heading) * stride;
                     });
-                    return with<&Floating_paint::place>(held.over(ground, beyond.x < 0.0F ? outline_coverage(line[1], thread).value : 0.0F), left);
+                    return with<&Floating_paint::place>(held.over(ground, beyond.x < 0.0F ? outline_coverage(line[1], trail).value : 0.0F), left);
                 };
                 return span > 0.0F && metal::length(float2(metal::max(beyond.x, 0.0F), beyond.y)) < farthest * reach ? swept() : held;
             };

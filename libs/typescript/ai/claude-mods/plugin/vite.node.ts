@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { dirname, join, posix } from 'node:path';
+import { dirname, isAbsolute, join, posix } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { runProcess } from '@rasm/process/run';
 import { buildDefaults } from '@rasm/vite/build-defaults';
@@ -8,11 +8,12 @@ import { nxTask } from '@rasm/vite/nx-task';
 import { workspace } from '@rasm/vite/workspace';
 import { exactRegex } from '@rolldown/pluginutils';
 import { Array, Effect, FileSystem, Function, Record, Schema } from 'effect';
-import type { UserConfig } from 'vite';
+import { build, normalizePath, type UserConfig } from 'vite';
 import { PluginLayout } from '#/plugin/layout';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const { resolve } = createRequire(import.meta.url);
 const HOOKS = posix.dirname(PluginLayout.hooks);
 const PACKAGE = 'package.json';
 const SHELL_PARSERS = { 'sh-syntax': 'lib/common.js', 'sh-syntax/sync': 'lib/sync/processor.js' };
@@ -57,7 +58,7 @@ const modVite = Object.assign(
         },
         experimental: { renderBuiltUrl: Function.identity },
         oxc: { jsx: { runtime: 'classic', pragma: 'h', pragmaFrag: 'Fragment', development: false } },
-        resolve: { alias: Record.collect(SHELL_PARSERS, (specifier, file) => ({ find: exactRegex(specifier), replacement: join(dirname(createRequire(import.meta.url).resolve('sh-syntax/package.json')), file) })) },
+        resolve: { alias: Record.collect(SHELL_PARSERS, (specifier, file) => ({ find: exactRegex(specifier), replacement: join(dirname(resolve('sh-syntax/package.json')), file) })) },
         plugins: [
             buildDefaults(),
             workspace(),
@@ -87,6 +88,32 @@ const modVite = Object.assign(
                         { name: 'library', test: (id: string) => !id.startsWith(`${root}/`) },
                     ];
                     return { ...options, codeSplitting: options.codeSplitting ?? { groups } };
+                },
+                generateBundle(_, bundle) {
+                    const detached = normalizePath(resolve('@rasm/process/detached'));
+                    const { root, mode } = this.environment.config;
+                    return Record.values(bundle).some((file) => file.type === 'chunk' && file.moduleIds.includes(detached))
+                        ? Effect.gen({ self: this }, function* () {
+                              const manifest = resolve('@rasm/process/package.json');
+                              this.addWatchFile(manifest);
+                              const outputs = yield* Effect.promise(() =>
+                                  build({
+                                      root,
+                                      mode,
+                                      configFile: false,
+                                      logLevel: 'warn',
+                                      plugins: [buildDefaults(), workspace()],
+                                      environments: { ssr: { resolve: { noExternal: true } } },
+                                      build: { ssr: createRequire(manifest).resolve('#/supervisor.node'), target: 'esnext', write: false, minify: true, rolldownOptions: { output: { codeSplitting: false } } },
+                                  }),
+                              );
+                              const {
+                                  output: [chunk],
+                              } = yield* Effect.fromOption(Array.findFirst(Array.ensure(outputs), (result) => 'output' in result));
+                              chunk.moduleIds.filter(isAbsolute).forEach((file) => this.addWatchFile(file));
+                              this.emitFile({ type: 'asset', fileName: PluginLayout.supervisor, source: chunk.code });
+                          }).pipe(Effect.runPromise)
+                        : undefined;
                 },
                 writeBundle({ dir }) {
                     return Effect.fromNullishOr(dir).pipe(

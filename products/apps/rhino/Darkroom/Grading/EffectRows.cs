@@ -55,7 +55,7 @@ internal static class EffectRows {
         => workspace.Picture.Frame.Map(frame => toSeq(required.AsEnumerable().Except(frame.Source.Roles)).Strict()).IfNone([]);
 
     internal static Seq<PlaneRole> MissingGuides(Workspace workspace, Effect effect)
-        => MissingGuides(workspace, (effect with { On = true, Mix = effect.Mix is 0f ? 1f : effect.Mix }).Needs.Guides);
+        => MissingGuides(workspace, (effect with { On = true, Mix = effect.Mix.Value is 0f ? 1f : effect.Mix }).Needs.Guides);
 
     internal static Option<string> MissingNote(Seq<PlaneRole> guides, CultureInfo culture)
         => Some(guides).Filter(static needed => !needed.IsEmpty).Map(needed => Wording.Write(culture, "Picture.NeedsChannels", ("channels",
@@ -65,18 +65,18 @@ internal static class EffectRows {
         => RenderGuide.For(role).Map(guide => Wording.Write(culture, guide.Map(depth: "Files.Layer.Distance", normal: "Compare.Normal", albedo: "Files.Layer.Albedo",
             objectId: "Files.Layer.Objects", materialId: "Files.Layer.Materials"))).IfNone(role.ToString);
 
-    internal static Option<ItemPicture> Patch(Workspace workspace, EffectChain stack, EffectScale scale, UnitPoint spot)
-        => workspace.Picture.Frame.Map<ItemPicture>(frame => new ItemPicture.Live((frame, workspace.Picture.Revision, stack, scale, spot),
-            size => RenderPicture.Patch(PictureCache.Of(workspace.Document), workspace, stack, scale, spot, size)));
+    internal static Option<ItemPicture> Patch(Workspace workspace, EffectChain stack, bool fine, UnitPoint spot)
+        => workspace.Picture.Frame.Map<ItemPicture>(frame => new ItemPicture.Live((frame, workspace.Picture.Revision, stack, fine, spot),
+            size => RenderPicture.Patch(PictureCache.Of(workspace.Document), workspace, stack, fine, spot, size)));
 
     internal static UnitPoint Spot(Workspace workspace, Effect effect)
-        => effect.Kind.Scale == EffectScale.Fine ? workspace.View.Spot : workspace.Picture.SpotFor(effect.Id, workspace.View.Spot).IfNone(workspace.View.Spot);
+        => effect.Kind.Fine ? workspace.View.Spot : workspace.Picture.SpotFor(effect.Id, workspace.View.Spot).IfNone(workspace.View.Spot);
 
     internal static Option<(int Count, Func<Effect, Option<ItemPicture>> Picture)> Samples(Workspace workspace, Effect effect, Key setting)
         => Some<(int, Func<Effect, Option<ItemPicture>>)>((ProofSteps, stepped =>
             EffectVariation.Of(stepped, setting).Filter(static varied => varied.Applies).Map(static varied => varied.Flattened()).IfNone(stepped)
                 .Bind(flat => workspace.Stack.Applied(new EffectEdit.Replace(flat with { On = true })))
-                .ToOption().Bind(stack => Patch(workspace, stack, effect.Kind.Scale, Spot(workspace, effect)))))
+                .ToOption().Bind(stack => Patch(workspace, stack, effect.Kind.Fine, Spot(workspace, effect)))))
             .Filter(_ => workspace.Picture.Frame.IsSome && MissingGuides(workspace, effect).IsEmpty);
 
     internal static Seq<Effect> Visible(EffectChain stack) => stack.Effects.Filter(effect => !stack.IsBase(effect)).Rev();
@@ -100,7 +100,7 @@ internal static class EffectRows {
             Preview = view.Preview.Filter(preview => preview is not PicturePreview.Layer layer || layer.Id != effect),
         };
 
-    internal static Property<Effect, float> Mix { get; } = Property.Of(static (Effect held) => held.Mix);
+    internal static Property<Effect, float> Mix { get; } = Property.Of(static (Effect held) => held.Mix.Value);
 
     extension(EffectKind kind) {
         internal Option<Property<Effect>> Strength => kind.Main || Some<Property<Effect>>(Mix).Filter(_ => kind.Mixes);

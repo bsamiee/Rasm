@@ -7,7 +7,7 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/effect.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
@@ -19,16 +19,15 @@ enum { effect_layer_most_tube_breaks = 256 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct effect_layer_tube_break {
+typedef struct SUBJECT(age) effect_layer_tube_break {
     packed_float2 center MEANING("Points from the corner of the layer");
     float radius PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points around it in which the gas is dark");
 } effect_layer_tube_break;
 
-typedef struct effect_layer_tube {
-    effect_layer_region region MEANING("Outline the tube follows");
-    packed_float4 gas MEANING("Light of the gas where it is deepest, and its opacity there");
-    packed_float4 core MEANING("Light of the hot middle, and its opacity");
-    packed_float4 glass MEANING("Color of the tube, and its opacity at the rim, where it is seen without lit gas");
+typedef struct SUBJECT(light) effect_layer_tube {
+    simd_float4 gas MEANING("Light of the gas where it is deepest, and its opacity there");
+    simd_float4 core MEANING("Light of the hot middle, and its opacity");
+    simd_float4 glass MEANING("Color of the tube, and its opacity at the rim, where it is seen without lit gas");
     packed_float3 bloom MEANING("Light around the tube, at the tube itself");
     packed_float3 wall MEANING("Light the wall behind returns, where it is brightest");
     packed_float2 bloom_reach MEANING("Radius in points of the light around the tube, and radii over which it ends");
@@ -43,12 +42,16 @@ typedef struct effect_layer_tube {
     float flickers MEANING("Flickers since the start");
     float left PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the bloom left around a break");
     float glare PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Opacity a unit of light takes on, as an optical depth, for a target that cannot add light. 0 where it can") USUAL(0.0F, 2.0F);
-    uint32_t breaks PARAMETER(parameter_unit_one, 0U, effect_layer_most_tube_breaks, "effect_layer_tube_break rows after the record");
+    effect_layer_outline_source source MEANING("Outline the tube follows");
+    float flow MEANING("Points over which regions run together");
+    uint32_t regions PARAMETER(parameter_unit_one, 0U, effect_layer_most_regions, "effect_layer_region rows after the record");
+    uint32_t breaks PARAMETER(parameter_unit_one, 0U, effect_layer_most_tube_breaks, "effect_layer_tube_break rows after those");
     uint32_t seed;
+    uint32_t reserved[2];
 } effect_layer_tube;
 
 static_assert(sizeof(effect_layer_tube_break) == 12U && alignof(effect_layer_tube_break) == 4U);
-static_assert(sizeof(effect_layer_tube) == 208U && alignof(effect_layer_tube) == 16U && __builtin_offsetof(effect_layer_tube, bloom) == 112U && __builtin_offsetof(effect_layer_tube, place) == 160U);
+static_assert(sizeof(effect_layer_tube) == 160U && alignof(effect_layer_tube) == 16U && __builtin_offsetof(effect_layer_tube, place) == 96U && __builtin_offsetof(effect_layer_tube, source) == 132U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -84,8 +87,10 @@ static inline auto tube_flicker(const thread effect_layer_tube& tube) -> float {
 }
 
 [[gnu::always_inline]] static inline auto drawn(const thread effect_layer_tube& tube, const Site at) -> Lit_layer {
-    const device effect_layer_tube_break* const breaks = at.items<effect_layer_tube_break>();
-    const Shape_contour contour = region_contour(at, tube.region);
+    const device effect_layer_region* const regions = at.items<effect_layer_region>();
+    const auto breaks = reinterpret_cast<const device effect_layer_tube_break*>(regions + tube.regions);
+    const auto outline = [&](const Site from) { return outline_contour(from, tube.source, tube.flow, regions, tube.regions); };
+    const Shape_contour contour = outline(at);
     const float2 point = at.position - at.bounds.xy;
     const float distance = metal::abs(contour.distance - tube.place);
     const float band = at.pixel * metal::max(metal::length(contour.slope), 0x1p-4F);
@@ -97,9 +102,7 @@ static inline auto tube_flicker(const thread effect_layer_tube& tube) -> float {
     const float gas = open * tube_path(distance, tube.width, band, tube.falloff);
     const float core = open * outline_coverage(distance, tube.width * tube.core_width, band);
     const float rim = outline_coverage(distance, tube.width, band) - tube_path(distance, tube.width, band, 1.0F);
-    const auto returned = [&] {
-        return tube_glow(metal::abs(region_contour(with<&Site::position>(at, at.position - float2(tube.wall_offset)), tube.region).distance - tube.place), float2(tube.wall_reach));
-    };
+    const auto returned = [&] { return tube_glow(metal::abs(outline(with<&Site::position>(at, at.position - float2(tube.wall_offset))).distance - tube.place), float2(tube.wall_reach)); };
     const float wall = tube.wall_reach.x > 0.0F ? returned() : 0.0F;
     const float bloom = metal::mix(tube.left, 1.0F, open) * tube_glow(metal::max(distance - 0.5F * tube.width, 0.0F), float2(tube.bloom_reach));
     const float power = tube.power * (tube.flicker > 0.0F ? tube_flicker(tube) : 1.0F);

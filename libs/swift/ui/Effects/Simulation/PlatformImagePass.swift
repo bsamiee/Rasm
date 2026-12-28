@@ -2,7 +2,7 @@ internal import Darwin
 internal import EffectsLayout
 public import Imaging
 @unsafe @preconcurrency public import Metal
-public import ReconstructionLayout
+internal import ReconstructionLayout
 public import Rendering
 public import simd
 
@@ -23,38 +23,6 @@ public enum PlatformImagePass: Sendable {
         let pyramid = try session.pyramid(of: Self.self, width: source.width, height: source.height, pixelFormat: pixelFormat, levels: levels, in: graph)
         try EffectLibrary.encode(try ImagePyramid.passes(of: source, into: pyramid.levels, reduction: reduction), into: &graph)
         return pyramid.texture
-    }
-
-    public static func frameInputs(
-        depth: any MTLTexture, objectIDs: any MTLTexture, motion: any MTLTexture, reactive: any MTLTexture, camera: Camera, previous: Camera, objects: [Object_motion],
-        into graph: inout PassGraph, currentJitterPixels: SIMD2<Float> = .zero
-    ) throws(RenderingError) {
-        try motion.requireFormat(in: [.rg16Float, .rg32Float, .rgba16Float, .rgba32Float])
-        try reactive.requireFormat(in: [.r8Unorm, .r16Float, .r32Float])
-        try RenderingError.require(currentJitterPixels.x.isFinite && currentJitterPixels.y.isFinite, .parameters)
-        try objectIDs.requireFormat(in: [.r8Uint, .r16Uint, .r32Uint])
-        let view = try Frame_motion(camera, after: previous, covering: motion, jitter: currentJitterPixels)
-        try graph.encode(
-            Frame_history.live.plan(seeing: view, reading: [.depth: depth, .identifiers: objectIDs], moved: objects, writing: [.motion: motion, .reactive: reactive]))
-    }
-
-    public static func temporalUpscale(
-        _ frame: TemporalUpscaler.Frame, using upscaler: TemporalUpscaler, objectIDs: any MTLTexture, camera: Camera, previous: Camera, objects: [Object_motion],
-        into graph: inout PassGraph
-    ) throws(RenderingError) {
-        let reactive: any MTLTexture =
-            switch frame.reactiveMask {
-            case let reactive? where !frame.motionIncludesJitter && frame.motionScale == .one: reactive
-            default: throw .unmet(.parameters)
-            }
-        try frame.color.requireExtent(of: [frame.motion, reactive])
-        try frameInputs(
-            depth: frame.depth, objectIDs: objectIDs, motion: frame.motion, reactive: reactive, camera: camera, previous: previous, objects: objects, into: &graph,
-            currentJitterPixels: frame.jitter)
-        let projected = TemporalUpscaler.Frame(
-            color: frame.color, depth: frame.depth, motion: frame.motion, into: frame.output, at: frame.time, previousTime: frame.previousTime, jitter: frame.jitter,
-            depthReversed: camera.order == .reversed, reactiveMask: reactive, exposure: frame.exposure, preExposure: frame.preExposure, inputRegion: frame.inputRegion)
-        try graph.encode(projected, using: upscaler)
     }
 
     public static func bounceLight(

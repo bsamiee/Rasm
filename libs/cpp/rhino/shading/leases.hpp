@@ -2,25 +2,58 @@
 
 #import <Metal/Metal.h>
 
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
 #include <vector>
 
-#include "engine.hpp"
 #include "graphics/materials/texel.h"
+#include "graphics/scheduling/queue.hpp"
 #include "pixels.hpp"
 #include "rhino/errors.hpp"
+#include "rhino/viewport/passes.hpp"
 #include "sights.hpp"
 #include "surfaces.h"
 
 namespace rhino::shading {
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct Appearance {
+    std::array<std::uint32_t, rhino_shading_most_maps> channels;
+    bool cut;
+    bool translucent;
+    bool finished;
+
+    auto operator<=>(const Appearance&) const = default;
+};
+
+class Engine {
+public:
+    static auto open(id<MTLDevice> _Nonnull device) -> std::expected<std::shared_ptr<Engine>, values::Rhino_error>;
+
+    auto run(std::span<const graphics::scheduling::Step> steps) const -> std::expected<void, values::Rhino_error>;
+
+    auto pipelines() -> viewport::Pass_pipelines& { return pipelines_; }
+
+    auto stage(const Appearance& appearance) -> std::expected<viewport::Stage, values::Rhino_error>;
+
+private:
+    Engine(std::shared_ptr<graphics::scheduling::Queue> queue, id<MTLLibrary> _Nonnull library);
+
+    std::shared_ptr<graphics::scheduling::Queue> queue_;
+    id<MTLLibrary> _Nonnull library_;
+    viewport::Pass_pipelines pipelines_;
+    id<MTLFunction> _Nullable place_;
+    std::map<Appearance, id<MTLFunction>> fragments_{};
+    std::mutex gate_{};
+};
 
 struct Pixels {
     std::shared_ptr<const Sight> sight;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/effects/storm.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "weather.h"
@@ -15,16 +16,17 @@
 extern "C" {
 #endif
 
-enum { effect_ground_cover_group = 32, effect_ground_cover_most_patches = 1U << 16U, effect_ground_cover_most_plants = 64 };
+enum { effect_ground_cover_group = 32, effect_ground_cover_most_patches = 1U << 16U, effect_ground_cover_most_plants = 64, effect_ground_cover_cycle = 64 };
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_ground_cover_role : uint32_t {
     effect_ground_cover_role_picture MEANING("Linear light of the scene, which plants are drawn over"),
     effect_ground_cover_role_depth MEANING("Depth buffer of the scene in the clip space it states, which the caller gives and plants write into"),
     effect_ground_cover_role_terrain MEANING("Height of the ground across the field in meters, in red. Without it the ground lies at 0"),
-    effect_ground_cover_role_density MEANING("Share of the plants that stand at each place of the field, in red. Without it all of them")
+    effect_ground_cover_role_density MEANING("Share of the plants that stand at each place of the field, in red. Without it all of them"),
+    effect_ground_cover_role_sunlight MEANING("Share of the sun's light that reaches each place of the picture, as the sky's picture gives it. Without it nothing stands in its way")
 } effect_ground_cover_role;
 
-typedef struct effect_ground_plant {
+typedef struct SUBJECT(form) effect_ground_plant {
     packed_float3 colors REFLECTANCE("Share of light a blade sends back at its root, a third and two thirds of its height, and at its tip")[4];
     packed_float3 passed TINT("Light that comes through a blade, over the light it sends back") USUAL(0.0F, 1.5F);
     packed_float3 head_color REFLECTANCE("Share of light its seed head sends back");
@@ -42,8 +44,7 @@ typedef struct effect_ground_plant {
     float share SHARE("Plants of this kind among all");
 } effect_ground_plant;
 
-typedef struct effect_ground_cover {
-    effect_ground_weather weather;
+typedef struct SUBJECT(form) effect_ground_cover {
     packed_float2 corner PARAMETER(parameter_unit_meter, -1.0e6F, 1.0e6F, "Least corner of the field along x and z");
     packed_float2 area PARAMETER(parameter_unit_meter, 0.0F, 1.0e6F, "Sides of the field along x and z") USUAL(1.0F, 200.0F);
     float density PARAMETER(parameter_unit_per_square_meter, 0.0F, 1.0e6F, "Plants on a square meter") USUAL(50.0F, 20000.0F);
@@ -62,12 +63,14 @@ typedef struct effect_ground_cover {
 typedef struct effect_ground_cover_frame {
     metal_packed_float4x4 clip;
     effect_ground_cover cover;
+    effect_storm_wind wind;
     effect_ground_light light;
+    packed_float3 snow MEANING("Share of light the snow on a blade sends back");
     packed_float3 eye;
     float load MEANING("Kilograms of water or snow a square meter of plants carries");
     float snowed MEANING("Share of the light side of a blade that snow hides");
     float wet MEANING("Share of a blade that water covers");
-    float moment MEANING("Seconds, for the wind");
+    float moment MEANING("Seconds into the cycle blades flutter through");
     float reach MEANING("Farthest a plant grows and bends out of its patch, in meters");
     uint32_t across;
     uint32_t down;
@@ -79,26 +82,28 @@ typedef struct effect_ground_cover_frame {
 } effect_ground_cover_frame;
 
 static_assert(sizeof(effect_ground_plant) == 128U && alignof(effect_ground_plant) == 4U && __builtin_offsetof(effect_ground_plant, height) == 72U);
-static_assert(sizeof(effect_ground_cover) == 220U && alignof(effect_ground_cover) == 4U && __builtin_offsetof(effect_ground_cover, density) == 172U);
-static_assert(sizeof(effect_ground_cover_frame) == 380U && alignof(effect_ground_cover_frame) == 4U && __builtin_offsetof(effect_ground_cover_frame, light) == 284U);
+static_assert(sizeof(effect_ground_cover) == 64U && alignof(effect_ground_cover) == 4U && __builtin_offsetof(effect_ground_cover, density) == 16U);
+static_assert(sizeof(effect_ground_cover_frame) == 312U && alignof(effect_ground_cover_frame) == 4U && __builtin_offsetof(effect_ground_cover_frame, light) == 204U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
 
-typedef struct effect_ground_cover_scene {
-    double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment of the picture, by which gusts pass");
+typedef struct SUBJECT(form) effect_ground_cover_scene {
+    double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment of the picture, from the start of the storm");
     const effect_ground_plant* _Nullable plants MEANING("Kinds that grow together, by share");
+    shading_weather_storm storm;
     effect_ground_cover cover;
-    uint32_t plant_count;
+    effect_ground_snow snow MEANING("Snow that lies on the plants as on the ground beneath them");
+    uint32_t plant_count COUNTS("plants");
     metal_packed_float4x4 clip MEANING("World to the clip space of the picture and its depth");
     packed_float3 eye MEANING("Place of the eye in the world, in meters");
     effect_ground_light light;
     scheduling_comparison comparison MEANING("Test a plant passes against the depth buffer, less for one that grows with distance");
 } effect_ground_cover_scene;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-[[gnu::nothrow]] MEANING("Draws that plant a field over a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for a field it cannot plant") size_t
-    effect_ground_cover_plan(const effect_ground_cover_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Draws that plant a field over a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for a field it cannot plant") size_t effect_ground_cover_plan(
+    const effect_ground_cover_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #endif
 

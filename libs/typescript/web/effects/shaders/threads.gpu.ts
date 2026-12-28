@@ -1,14 +1,14 @@
 import { d, std } from 'typegpu';
 import { ShaderInputs } from '#/shaders/inputs.gpu';
-import { Program } from '#/shaders/program.gpu';
+import { program } from '#/shaders/program.gpu';
 import { Random } from '#/shaders/random.gpu';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Threads = Program.field({
+const Threads = program({
     params: { count: 18, spread: 0.7, taper: 0.8, amplitude: 0.22, frequency: 1.4, phase: 3, speed: 0.12, width: 0.0022, halo: 0.16, reach: 4 },
     moves: ['speed'],
-    draw: (p, params) => {
+    field: (p, params) => {
         'use gpu';
         let light = d.f32(0);
         let tint = d.f32(0);

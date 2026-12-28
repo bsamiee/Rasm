@@ -9,6 +9,7 @@ pub(super) enum Failure {
     Workbooks(WorkbooksError),
     Formula(rasm_workbooks::formulas::FormulaError),
     Grid(rasm_workbooks::grid::GridError),
+    Frame(rasm_workbooks::grid::recalculation::FrameError),
     Excel(formualizer_common::ExcelError),
     Parse(formualizer_parse::parser::ParserError),
     Address(#[error(not(source))] formualizer_common::A1ParseError),

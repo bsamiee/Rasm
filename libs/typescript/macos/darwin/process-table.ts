@@ -1,9 +1,13 @@
 import { constants } from 'node:fs';
 import process from 'node:process';
-import { systemError } from '@rasm/process/system-error';
+import { systemError } from '@rasm/errors/system-error';
 import { ProcessTable } from '@rasm/process/table';
 import { Array, Duration, Effect, Exit, flow, Layer, Option, type PlatformError, String, Struct } from 'effect';
 import { Processes } from '#/processes';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const unlessGone = <A, R>(read: Effect.Effect<A, PlatformError.PlatformError, R>) => Effect.asSome(read).pipe(Effect.catchReasons('PlatformError', { NotFound: () => Effect.succeedNone, PermissionDenied: () => Effect.succeedNone }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -11,6 +15,12 @@ const table = ProcessTable.driver(
     Effect.gen(function* () {
         const kernel = yield* Processes;
         return {
+            instance: (pid) =>
+                kernel.instance(pid).pipe(
+                    Effect.map(Struct.get('instance')),
+                    Effect.asSome,
+                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
+                ),
             processes: Effect.flatMap(
                 kernel.list,
                 Effect.forEach((entry) =>
@@ -18,7 +28,7 @@ const table = ProcessTable.driver(
                         ...Struct.pick(entry, ['pid', 'instance', 'started']),
                         parentPid: entry.ppid,
                         commandLine: invoked.pipe(
-                            Option.map(({ arguments: words }) => words.join(' ')),
+                            Option.map((invocation) => invocation.arguments.join(' ')),
                             Option.filter(String.isNonEmpty),
                             Option.orElse(() => entry.executable),
                             Option.getOrElse(() => entry.comm),
@@ -50,11 +60,7 @@ const table = ProcessTable.driver(
     }),
 );
 
-const DarwinProcessTable = { layerNoDeps: table.layer, layer: table.layer.pipe(Layer.provide(Processes.layer)) };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const unlessGone = <A, R>(read: Effect.Effect<A, PlatformError.PlatformError, R>) => Effect.asSome(read).pipe(Effect.catchReasons('PlatformError', { NotFound: () => Effect.succeedNone, PermissionDenied: () => Effect.succeedNone }));
+const DarwinProcessTable = { layerNoDeps: table, layer: table.pipe(Layer.provide(Processes.layer)) };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

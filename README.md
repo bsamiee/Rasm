@@ -129,6 +129,15 @@ From the checkout root, prepare workspace dependencies with `flakenv exec -- dev
 - `dev-setup` prepares the shell it runs in, `dev-setup <step>` one setup step, and `nix run .#setup` a checkout on machines without `flakenv`
 - `dev-setup browsers` downloads Playwright's browsers and on Linux sets nix-ld as their loader, so they load the shell's libraries on any machine
 - `nix build .#rustc-source --no-link --print-out-paths` prints Rust tool sources beside the toolchain's compiler and library sources
+- Machines without Forge install Nix with its settings, which name the cache and the language features the flake needs (`curl` and `jq` at hand):
+
+```sh
+settings=https://raw.githubusercontent.com/bsamiee/Parametric_Forge/main/.github/actions/nix-env/versions.json
+curl -sSfL https://channels.nixos.org/nix-latest/nix-installer | sh -s -- install --extra-conf "$(curl -fsSL "$settings" | jq -r .conf.base)"
+nix run .#setup
+nix develop
+```
+
 - Name a checkout `git+file://$PWD` in flake references and `builtins.getFlake`, as a bare path copies ignored files into the Nix store
 - `nix flake metadata --inputs-from . nixpkgs --json | jq -r .path` prints an input's store path
 - Use `docs/Workflows.md` for deployment and release runners

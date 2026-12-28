@@ -44,7 +44,7 @@ const it = test.extend('tree', ({ workspace, swiftpm }) => {
         'nx.json': '{}',
         '.gitignore': '.build\n',
         ...swiftpm({
-            'Package.swift': `let package = Package(\n    name: "Fixture",\n    targets: [\n        .target(name: "Core"),\n        .systemLibrary(name: "Shim"),\n        .target(name: "Middle", dependencies: ["Core"]),\n        .executableTarget(name: "Tool", dependencies: ["Middle"]),\n        .testTarget(name: "CoreTests", dependencies: ["Core"]),\n        .testTarget(name: "MiddleTests", dependencies: ["Middle"]),\n        .testTarget(name: "CoreBenchmarks", dependencies: ["Core"]),\n    ]\n)\n`,
+            'Package.swift': `let package = Package(\n    name: "Fixture",\n    targets: [\n        .target(name: "Core"),\n        .systemLibrary(name: "Shim"),\n        .target(name: "Middle", dependencies: ["Core"]),\n        .executableTarget(name: "Tool", dependencies: ["Middle"]),\n        .testTarget(name: "CoreTests", dependencies: ["Core"]),\n        .testTarget(name: "MiddleTests", dependencies: ["Middle"]),\n        .testTarget(name: "CoreBenchmarks", dependencies: ["Core"], linkerSettings: [.linkedFramework("Metal")]),\n    ]\n)\n`,
         }),
         'Fixture.xcworkspace/contents.xcworkspacedata': '<?xml version="1.0" encoding="UTF-8"?>\n<Workspace version="1.0"><FileRef location="group:"/><FileRef location="group:Viewer.xcodeproj"/></Workspace>\n',
         'Viewer.xcodeproj/project.xcproj': '{ "packages": [ { "kind": "local", "path": "." } ] }\n',
@@ -65,12 +65,35 @@ describe('package-schemes sync generator', () => {
         await expect(entries(read(tree, SCHEME))).resolves.toStrictEqual(['Core', 'Middle', 'Tool'].map((name) => ({ attributes: FLAGS, references: [{ BuildableIdentifier: 'primary', BlueprintIdentifier: name, BuildableName: name, BlueprintName: name, ReferencedContainer: 'container:' }] })));
     });
 
-    it('lists in the default plan each test target of the package no other plan of the scheme lists, keeping the options it states for a target it already lists', async ({ tree }) => {
-        const benchmarks = read(tree, BENCHMARKS);
+    it.for([
+        { scope: 'an enabled whole target', options: {}, hosted: [] },
+        { scope: 'a disabled target', options: { enabled: false }, hosted: [testTarget('CoreBenchmarks')] },
+        { scope: 'selected Swift cases', options: { selectedTests: { suites: [{ name: 'Timing', tests: ['dispatches()'] }] } }, hosted: [testTarget('CoreBenchmarks')] },
+        { scope: 'a target skipping cases', options: { skippedTests: ['Timing/dispatches()'] }, hosted: [testTarget('CoreBenchmarks')] },
+    ])('fills the default plan when the alternate declares $scope, retaining ordinary variations and options', async ({ options, hosted }, { tree, workspace }) => {
+        const core = { parallelizable: false, target: { ...testTarget('CoreTests').target, name: 'Displayed Core Tests' } };
+        const alternate = [{ ...testTarget('CoreBenchmarks'), ...options }, testTarget('CoreTests'), { ...testTarget('MiddleTests'), selectedTests: ['Value/loads()'] }, { target: { ...testTarget('AppTests').target, containerPath: 'container:Viewer.xcodeproj' } }];
+        workspace.write({ [DEFAULT]: testPlanText([core, testTarget('GoneTests')]), [BENCHMARKS]: testPlanText([...alternate, testTarget('GoneTests')]) });
 
         await writePackageSchemes(tree);
 
-        expect({ listed: readJson<{ readonly testTargets: readonly object[] }>(tree, DEFAULT).testTargets, benchmarks: read(tree, BENCHMARKS) }).toStrictEqual({ listed: [{ parallelizable: false, ...testTarget('CoreTests') }, testTarget('MiddleTests')], benchmarks });
+        expect(readJson<{ readonly testTargets: readonly object[] }>(tree, DEFAULT).testTargets).toStrictEqual([core, testTarget('MiddleTests'), ...hosted]);
+        expect(readJson<{ readonly testTargets: readonly object[] }>(tree, BENCHMARKS).testTargets).toStrictEqual(alternate);
+    });
+
+    it.for([{ enabled: false }, { selectedTests: ['Timing/dispatches()'] }])('retains an explicit default membership when the whole hosted suite moves in and out of another plan', async (options, { tree }) => {
+        const host = testTarget('CoreBenchmarks');
+        const primary = [testTarget('CoreTests'), testTarget('MiddleTests'), { ...host, ...options }];
+        tree.write(DEFAULT, testPlanText(primary));
+
+        await writePackageSchemes(tree);
+
+        expect(readJson<{ readonly testTargets: readonly object[] }>(tree, DEFAULT).testTargets).toStrictEqual(primary);
+
+        tree.write(BENCHMARKS, testPlanText([{ ...host, enabled: false }]));
+        await writePackageSchemes(tree);
+
+        expect(readJson<{ readonly testTargets: readonly object[] }>(tree, DEFAULT).testTargets).toStrictEqual(primary);
     });
 
     it('leaves a scheme building a target outside any package as written', async ({ tree }) => {
@@ -124,7 +147,7 @@ describe('package-schemes sync generator', () => {
         .testTarget(name: "CoreTests", dependencies: ["Core", "TestSupport", "SupportMid", "Shared"]),
     ]
 )\n`;
-        workspace.write({ ...swiftpm({ 'Package.swift': packageWithHelpers }), [SCHEME]: schemeText([actionEntry('Core'), actionEntry('SupportLeaf'), actionEntry('Shared', 'container:', TEST_ONLY)]), [DEFAULT]: testPlanText([testTarget('CoreTests')]) });
+        workspace.write({ ...swiftpm({ 'Package.swift': packageWithHelpers }), [SCHEME]: schemeText([actionEntry('Core'), actionEntry('SupportLeaf'), actionEntry('Shared', 'container:', TEST_ONLY)]), [DEFAULT]: testPlanText([testTarget('CoreTests')]), [BENCHMARKS]: testPlanText([]) });
 
         const { outOfSyncDetails } = await writePackageSchemes(tree);
         const byName = flagsByTarget(await entries(read(tree, SCHEME)));

@@ -44,7 +44,7 @@ internal static class ReferenceSetups {
         ("Delete", Choosing(run, Writable, static (command, setup) => {
             string said = Said("Undo.Reference.Deleted", setup.Name);
             return Saved.Delete(Some(command.Document), setup, Some(said)) >> Notice.Tell(said);
-        }))));
+        })))) { Refusal = GradeCommands.Refused };
 
     // --- [SETUPS]
 

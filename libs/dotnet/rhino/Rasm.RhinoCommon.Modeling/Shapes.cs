@@ -56,8 +56,6 @@ public abstract record Shapes : IDisposable {
 }
 
 public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
-    internal delegate Fin<TReport> Creation<TReport>(void** value);
-
     public Seq<Seq<int>> Sources { get; init; }
 
     public bool HasSources => Sources.Count == Values.Count;
@@ -82,16 +80,6 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
         => shaped(pieces.Flatten().Strict()) with { Sources = pieces.Map(static (made, subject) => made.Map(_ => Seq(subject))).Flatten().Strict() };
 
     internal static Shapes<T> Corresponding(Seq<T> pieces) => new(pieces) { Sources = pieces.Map(static (_, index) => Seq(index)).Strict() };
-
-    internal static unsafe IO<(T Value, TReport Report)> Reported<TReport>(Creation<TReport> create)
-        => (from answer in Scopes.Captured(() => {
-            void* value = null;
-            Fin<TReport> report = create(&value);
-            return (Value: Native.AdoptedGeometry((nint)value), Report: report);
-        }, static answer => [answer.Value])
-            from report in IO.lift(answer.Report)
-            from made in IO.lift(Calls.Validated<T>(answer.Value, nameof(Reported)))
-            select (made, report)).BracketFail();
 
     internal static IO<T> Computed(Func<CancellationToken, T?> call, [CallerArgumentExpression(nameof(call))] string expression = "")
         => (from token in cancelToken

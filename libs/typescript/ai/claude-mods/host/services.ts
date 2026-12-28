@@ -76,23 +76,16 @@ class TimeSlicedScheduler extends Scheduler.MixedScheduler {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const unsupportedOption = (module: string, method: string, option: string) => PlatformError.badArgument({ module, method, description: `unsupported option: ${option}` });
-const revealWord = Match.type<CommandLine.Word>().pipe(Match.when(Redacted.isRedacted, Redacted.value<string>), Match.orElse(Function.identity<string>));
-const decodeSignal = Schema.decodeUnknownOption(Signal);
 const joinPath = (folder: string, name: string) => (folder === '' || folder.endsWith('/') ? `${folder}${name}` : `${folder}/${name}`);
 const decodeBytesPiece = (piece: Partial<HttpStreamChunk>) => UndefinedOr.match(piece.base64, { onUndefined: () => ENCODER.encode(piece.text), onDefined: Uint8Array.fromBase64 });
-const encodeBytes = (bytes: Uint8Array): EncodedBody => (bytes.byteLength === 0 ? {} : { body: { base64: bytes.toBase64() } });
+
+// --- [FILE_SYSTEM]
+
 const fileError = (_tag: PlatformError.SystemErrorTag, method: string, pathOrDescriptor: string) => PlatformError.systemError({ _tag, module: 'FileSystem', method, pathOrDescriptor });
 const toCount = Function.flow(ByteSize.fromInputUnsafe, ByteSize.toNumberUnsafe);
 const isFolder = ({ isLink, kind }: Pick<FsStat, 'isLink' | 'kind'>) => !isLink && kind === 'dir';
 const ignoreMissing = (effect: Effect.Effect<void, PlatformError.PlatformError>, force: boolean) => (force ? Effect.catchReason(effect, 'PlatformError', 'NotFound', () => Effect.void) : effect);
 const toFileInfo = ({ kind, mtimeMs, size }: FsStat, link: boolean): FileSystem.File.Info => ({ ...EMPTY_FILE_INFO, type: link ? 'SymbolicLink' : KINDS[kind], mtime: Option.map(DateTime.make(mtimeMs), DateTime.toDateUtc), size: ByteSize.bytes(size) });
-const resolveOutput = (output: ChildProcess.CommandOptions['stdout']): Effect.Effect<Option.Option<Queue.Queue<Uint8Array, PlatformError.PlatformError | Cause.Done>>, PlatformError.PlatformError> =>
-    Match.value(output).pipe(
-        Match.whenOr(undefined, 'pipe', () => Effect.asSome(Queue.unbounded<Uint8Array, PlatformError.PlatformError | Cause.Done>())),
-        Match.when('ignore', () => Effect.succeedNone),
-        Match.whenOr('inherit', 'overlapped', Match.number, Sink.isSink, () => unsupportedOption('ChildProcess', 'spawn', 'output inherit, overlapped, descriptor, or sink')),
-        Match.orElse((config) => resolveOutput(config.stream)),
-    );
 
 const makeFileSystem = Effect.fnUntraced(function* (calls: ReturnType<typeof makeCalls>) {
     const [{ dirname }, random] = yield* Effect.all([Path.Path, SecureRandom.SecureRandom]);
@@ -218,6 +211,10 @@ const makeFileSystem = Effect.fnUntraced(function* (calls: ReturnType<typeof mak
     });
 });
 
+// --- [HTTP]
+
+const encodeBytes = (bytes: Uint8Array): EncodedBody => (bytes.byteLength === 0 ? {} : { body: { base64: bytes.toBase64() } });
+
 const makeHttpClient = (calls: ReturnType<typeof makeCalls>) =>
     HttpClient.make(
         Effect.fnUntraced(function* (request, url, signal, fiber) {
@@ -255,10 +252,49 @@ const makeHttpClient = (calls: ReturnType<typeof makeCalls>) =>
         }),
     );
 
+// --- [PROCESSES]
+
+const revealWord = Match.type<CommandLine.Word>().pipe(Match.when(Redacted.isRedacted, Redacted.value<string>), Match.orElse(Function.identity<string>));
+const decodeSignal = Schema.decodeUnknownOption(Signal);
+const resolveOutput = (output: ChildProcess.CommandOptions['stdout']): Effect.Effect<Option.Option<Queue.Queue<Uint8Array, PlatformError.PlatformError | Cause.Done>>, PlatformError.PlatformError> =>
+    Match.value(output).pipe(
+        Match.whenOr(undefined, 'pipe', () => Effect.asSome(Queue.unbounded<Uint8Array, PlatformError.PlatformError | Cause.Done>())),
+        Match.when('ignore', () => Effect.succeedNone),
+        Match.whenOr('inherit', 'overlapped', Match.number, Sink.isSink, () => unsupportedOption('ChildProcess', 'spawn', 'output inherit, overlapped, descriptor, or sink')),
+        Match.orElse((config) => resolveOutput(config.stream)),
+    );
+
+const launch = Effect.fnUntraced(function* (calls: ReturnType<typeof makeCalls>, { command, args, options: { cwd, env, extendEnv } }: ChildProcess.StandardCommand) {
+    const [set, unset] = Record.partition(env ?? {}, (value) => UndefinedOr.match(value, { onUndefined: () => Result.failVoid, onDefined: (word) => Result.succeed(revealWord(word)) }));
+    const replace = env !== undefined && extendEnv !== true;
+    const variables = Record.filter(calls.env, (_, name) => !replace && Record.has(unset, name));
+    const absent = yield* Effect.all(
+        Record.map(variables, (read) => read().pipe(Effect.map(Predicate.isUndefined), Effect.orElseSucceed(Function.constFalse))),
+        { concurrency: 'unbounded' },
+    );
+    const remove = Record.keys(unset).filter((name) => absent[name] !== true);
+    const argv = [command, ...args.map(revealWord)];
+    const location = UndefinedOr.map(cwd, (directory) => ({ cwd: directory }));
+    const wrapped = Effect.gen(function* () {
+        const search = Effect.gen(function* () {
+            const path = set['PATH'] ?? (replace || Record.has(unset, 'PATH') ? undefined : yield* calls.env.PATH());
+            const directories = path?.split(':') ?? (yield* Effect.map(calls.process.run(['/usr/bin/getconf', 'PATH']), ({ exitCode, stdout }) => (exitCode === 0 ? stdout.trimEnd().split(':') : [])));
+            return directories.map((folder) => joinPath(folder, command));
+        });
+        const candidates = command.includes('/') ? [command] : yield* search.pipe(Effect.orElseSucceed(() => []));
+        yield* Array.isReadonlyArrayEmpty(candidates)
+            ? Effect.void
+            : Effect.findFirst(candidates, (file) => calls.fs.exists(file.startsWith('/') ? file : joinPath(cwd ?? '', file))).pipe(Effect.filterOrFail(Option.isSome, () => PlatformError.systemError({ _tag: 'NotFound', module: 'process', method: 'open', pathOrDescriptor: command })));
+        const prefix = replace ? ['-i', '--', ...Record.collect(set, (name, value) => `${name}=${value}`)] : [...remove.flatMap((name) => ['-u', name]), '--'];
+        return { argv: ['/usr/bin/env', ...prefix, ...argv], ...(!replace && { env: set }) };
+    });
+    return { ...location, ...(replace || Array.isReadonlyArrayNonEmpty(remove) ? yield* wrapped : { argv, env: set }) };
+});
+
 const makeSpawner = (calls: ReturnType<typeof makeCalls>) =>
     ChildProcessSpawner.make(
         Effect.fnUntraced(function* (spawned: ChildProcess.Command) {
-            const { command, args, options } = yield* spawned.pipe(
+            const stage = yield* spawned.pipe(
                 Result.liftPredicate(ChildProcess.isStandardCommand, () => unsupportedOption('ChildProcess', 'spawn', 'pipeline')),
                 Result.filterOrFail(
                     ({ options: { additionalFds, shell = false } }) => shell === false && additionalFds === undefined,
@@ -266,6 +302,7 @@ const makeSpawner = (calls: ReturnType<typeof makeCalls>) =>
                 ),
                 Effect.fromResult,
             );
+            const { command, options } = stage;
             const ofCommand = <A>(call: Effect.Effect<A, PlatformError.PlatformError>) => Effect.mapError(call, (error) => (error.reason._tag === 'BadArgument' ? error : PlatformError.systemError({ ...error.reason, pathOrDescriptor: command })));
             const config = Match.value(options.stdin).pipe(
                 Match.when(Predicate.hasProperty('stream'), (stdin) => stdin),
@@ -279,19 +316,8 @@ const makeSpawner = (calls: ReturnType<typeof makeCalls>) =>
                 stdout: resolveOutput(options.stdout),
                 stderr: resolveOutput(options.stderr),
             });
-            const [set, unset] = Record.partition(options.env ?? {}, (value) => UndefinedOr.match(value, { onUndefined: () => Result.failVoid, onDefined: (word) => Result.succeed(revealWord(word)) }));
-            const words = [command, ...args.map(revealWord)];
-            const { token, pid } = yield* Effect.acquireRelease(
-                ofCommand(
-                    calls.process.open({
-                        ...(options.env !== undefined && options.extendEnv !== true
-                            ? { argv: ['env', '-i', '--', ...Record.collect(set, (name, value) => `${name}=${value}`), ...words] }
-                            : { argv: Array.match(Record.keys(unset), { onEmpty: () => words, onNonEmpty: (names) => ['env', ...names.flatMap((name) => ['-u', name]), '--', ...words] }), env: set }),
-                        ...UndefinedOr.map(options.cwd, (cwd) => ({ cwd })),
-                    }),
-                ),
-                (opened) => Effect.ignore(ofCommand(calls.process.close({ token: opened.token }))),
-            );
+            const request = yield* launch(calls, stage);
+            const { token, pid } = yield* Effect.acquireRelease(ofCommand(calls.process.open(request)), (opened) => Effect.ignore(ofCommand(calls.process.close({ token: opened.token }))));
             const send = (bytes: Uint8Array) =>
                 bytes.byteLength > 0
                     ? Effect.forEach(
@@ -357,6 +383,8 @@ const makeSpawner = (calls: ReturnType<typeof makeCalls>) =>
         }),
     );
 
+// --- [PERSISTENCE]
+
 const makeKeyValueStore = ({ store }: ReturnType<typeof makeCalls>) => {
     const mapFailure = (method: string, key?: string) => Effect.mapError((cause: ModError) => new KeyValueStore.KeyValueStoreError({ method, message: cause.message, cause, ...(key !== undefined && { key }) }));
     const keys = store.keys().pipe(mapFailure('keys'));
@@ -375,6 +403,8 @@ const makeKeyValueStore = ({ store }: ReturnType<typeof makeCalls>) => {
     });
     return KeyValueStore.prefix(values, 'key-value/');
 };
+
+// --- [CONFIGURATION]
 
 const makeConfigProvider = (calls: ReturnType<typeof makeCalls>, pluginOptions: PluginOptions) =>
     Effect.map(

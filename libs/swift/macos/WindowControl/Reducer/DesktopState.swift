@@ -28,6 +28,7 @@ public enum VirtualWorkspace: Sendable {}
 @TaggedCodable public enum WindowTarget: Hashable, Sendable {
     case focused
     case window(id: WindowSnapshot.ID)
+    case instance(id: UUID)
     case frontmost
     case underCursor(point: CGPoint)
     case application(bundleID: String)
@@ -72,7 +73,7 @@ enum DesktopEvent: Equatable, Sendable {
     case windowsReordered([WindowSnapshot.ID])
     case applicationsObserved([SwitcherApplication])
     case settingsChanged(WindowSettings)
-    case keyboardLayoutChanged(KeyboardLayout?)
+    case keyboardLayoutChanged([KeyboardLayout])
     case frontmostChanged(pid_t?)
     case focusObserved(WindowSnapshot.ID?)
     case displaysChanged(displays: [Display], activeDisplayID: Display.ID?, spacesByDisplay: [UUID: Tagged<Space, UInt64>], managed: OrderedSet<ZoneSurfaceKey> = [], dock: ProcessInstance? = nil)
@@ -125,6 +126,7 @@ enum DesktopTimer: Hashable, Sendable {
 
 public struct WindowSnapshot: Identifiable, Hashable, Codable, Sendable {
     public let id: Tagged<Self, CGWindowID>
+    public internal(set) var instance: UUID?
     public let pid: pid_t
     public let bundleID: String
     public let appName: String
@@ -155,6 +157,11 @@ public struct WindowSnapshot: Identifiable, Hashable, Codable, Sendable {
     var ruleTarget: RuleTarget { RuleTarget(appBundleID: bundleID, title: title, role: role, subrole: subrole) }
 
     func matches(_ record: WindowRecord) -> Bool { id.rawValue == record.id && pid == record.ownerPID && (ownerConnection == nil || ownerConnection == record.ownerConnection) }
+
+    func matches(_ other: Self) -> Bool {
+        id == other.id && pid == other.pid && (instance == nil || other.instance == nil || instance == other.instance) && (process == nil || other.process == nil || process == other.process)
+            && (ownerConnection == nil || other.ownerConnection == nil || ownerConnection == other.ownerConnection)
+    }
 
     consuming func with<E: Error>(_ edit: (inout Self) throws(E) -> Void) throws(E) -> Self {
         try edit(&self)
@@ -422,6 +429,7 @@ struct DesktopState: Equatable, Sendable {
         switch target {
         case .focused: focusedWindowID.flatMap { windows[$0] }.flatMap { window in isProjectedVisible(window) && (frontmostPID == nil || window.pid == frontmostPID) ? window : nil }
         case .window(let id): windows[id]
+        case .instance(let id): windows.values.first { $0.instance == id }
         case .frontmost: frontmostWindow
         case .underCursor(let point): firstWindow { window in window.frame.contains(point) }
         case .application(let bundleID): firstWindow { window in window.bundleID == bundleID }
@@ -478,32 +486,32 @@ extension DesktopEvent {
     }
 
     enum CoalescingKey: Hashable, Sendable {
-        case windowServer(WindowServerEvent)
+        case geometry(CGWindowID)
+        case title(CGWindowID)
         case windowOrder
         case applications
         case frontmost
         case displays
         case keyboardLayout
         case pointer
-        case drag
-        case trackpad(UInt64)
+        case drag(CGWindowID, Duration?)
+        case trackpad(UInt64, UUID?)
         case hotKeyAvailability
-        case eventTap
     }
 
     var coalescingKey: CoalescingKey? {
         switch self {
         case .windowServer(.window(_, .reordered)): .windowOrder
-        case .windowServer(let event): .windowServer(event)
+        case .windowServer(.window(let id, .moved)), .windowServer(.window(let id, .resized)): .geometry(id)
+        case .windowServer(.window(let id, .titleChanged)): .title(id)
         case .applicationsObserved: .applications
         case .frontmostChanged: .frontmost
         case .displaysChanged: .displays
         case .keyboardLayoutChanged: .keyboardLayout
         case .input(.pointerMoved): .pointer
-        case .input(.dragHover(let hover)) where hover.phase == .changed: .drag
-        case .input(.trackpadGesture(let gesture)) where gesture.phase == .changed: .trackpad(gesture.deviceID)
+        case .input(.dragHover(let hover)) where hover.phase == .changed: .drag(hover.grip.window.id, hover.grip.beganAt)
+        case .input(.trackpadGesture(let gesture)) where gesture.phase == .changed: .trackpad(gesture.deviceID, gesture.session?.id)
         case .input(.hotKeyAvailabilityChanged): .hotKeyAvailability
-        case .input(.eventTapCutOff), .input(.eventTapRestored): .eventTap
         default: nil
         }
     }

@@ -1,6 +1,6 @@
 import { rm } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
-import { cloneFile } from '@rasm/process/clone-file.node';
+import { cloneFile } from '@rasm/files/clone-file';
 import { Effect, String } from 'effect';
 import { HostingError } from '#/errors';
 import { ReservedNames } from '#/reserved-names';

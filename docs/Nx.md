@@ -27,7 +27,8 @@ Workspace configuration and operations for Nx plugins.
 - Projects carry the tags Nx infers from a manifest (`npm:*`) and those `release` in `.config/nx.json` selects by (`release`)
 - OS, technology, host, and engine facts live in project `metadata` (`platforms`, `technologies`, `host`, `engines`)
 - Rows only some systems can run state them in `platforms`, and every system keeps them in its graph
-- Other systems hold such rows uncached and without inputs, and their executor ends each without running it
+- Other systems keep these rows uncached, and their executor ends each without running it
+- `test`, `test-host` and their `explore` and qualified targets keep their file inputs and `^default` so `nx affected` selects changed suites and lists those awaiting another system under `not run:`. Other kept rows have no inputs
 - Kept rows depend on upstream rows alone (`^` entries), as an ended row needs no producer in its own project or a named one
 - Plugins state one row per system where a system changes its content, and rows of one name join into one target on every system
 - Rows the running system takes give that target its options, and each configuration of the other rows stays with its own systems
@@ -112,6 +113,8 @@ Workspace configuration and operations for Nx plugins.
 
 - `nx affected -t build check test` selects tasks whose inputs match the changes and runs their scheduled dependencies
 - `nx run-many -t <targets> -p <projects>` selects each listed target a listed project declares, under one configuration and one set of arguments
+- Named projects without a listed target get a warning there, and the call can exit 0 with nothing run
+- `nx <target> <project>` fails in that case and lists the targets the project has, so run a single suite in that form
 - Selection propagates to dependent tasks only through `dependentTasksOutputFiles` inputs, never through plain `dependsOn`
 - Aggregate targets a manifest states need the inputs of each tool. A checker with no outputs cannot pass changes through `dependentTasksOutputFiles`
 - Runtime and environment values change cache keys. Nx compares package and lockfile changes to find tasks that use the changed external dependencies

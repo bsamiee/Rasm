@@ -5,12 +5,10 @@ use kurbo::Size;
 use lopdf::{Object, Stream, dictionary, text_string};
 use nonempty_collections::nev;
 use rasm_pdf::accessibility::{Change, tree};
-use rasm_pdf::attachments;
 use rasm_pdf::editing::assembly::{Part, assemble, split};
-use rasm_pdf::navigation;
 use rasm_pdf::placement::Placement;
 use rasm_pdf::prepress::{Sheet, impose};
-use rasm_pdf::{Document, PdfError};
+use rasm_pdf::{Document, PdfError, attachments, navigation};
 
 use crate::errors::Failure;
 use crate::fixtures::{RAW_SIZE, raw_pdf};
@@ -57,9 +55,14 @@ fn imposition_inherits_resources_past_an_indirect_null_entry() -> Result<(), Fai
     let [width, height] = RAW_SIZE.map(f64::from);
     let destination = impose(&nev![Sheet { size: Size::new(width, height), placements: vec![Placement { source: (&source, 0), .. }], .. }])?;
     let structure = destination.structure()?;
-    let form = structure.objects.values().find_map(|value| {
-        value.as_stream().ok().filter(|stream| stream.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Form"))
-    }).ok_or(Location::caller())?;
+    let form = structure
+        .objects
+        .values()
+        .find_map(|object| match object {
+            Object::Stream(stream) if matches!(stream.dict.as_hashmap().get(b"Subtype".as_slice()), Some(Object::Name(kind)) if kind == b"Form") => Some(stream),
+            _ => None,
+        })
+        .ok_or(Location::caller())?;
     let resources = form.dict.get_deref(b"Resources", structure)?.as_dict()?;
     let font = resources.get_deref(b"Font", structure)?.as_dict()?.get_deref(b"F1", structure)?.as_dict()?;
     assert_eq!(font.get(b"BaseFont")?.as_name()?, b"Helvetica");
@@ -73,10 +76,14 @@ fn assembly_refuses_duplicate_destination_keys_across_name_tree_leaves() -> Resu
         let name = text_string("Detail");
         let alias = structure.try_add_object(name.clone())?;
         let pages = structure.page_iter().collect::<Vec<_>>();
-        let children = [name.clone(), Object::Reference(alias)].into_iter().zip(pages).map(|(key, page)| {
-            let value = Object::Array(vec![Object::Reference(page), Object::from("Fit")]);
-            structure.try_add_object(dictionary! { b"Names" => vec![key, value], b"Limits" => vec![name.clone(), name.clone()] }).map(Object::Reference)
-        }).collect::<Result<Vec<_>, _>>()?;
+        let children = [name.clone(), Object::Reference(alias)]
+            .into_iter()
+            .zip(pages)
+            .map(|(key, page)| {
+                let value = Object::Array(vec![Object::Reference(page), Object::from("Fit")]);
+                structure.try_add_object(dictionary! { b"Names" => vec![key, value], b"Limits" => vec![name.clone(), name.clone()] }).map(Object::Reference)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         structure.catalog_mut()?.set(b"Names", dictionary! { b"Dests" => dictionary! { b"Kids" => children } });
         Ok(())
     })?;
@@ -104,10 +111,7 @@ fn embedded_file_decodes_indirect_filter_and_filter_list_entries() -> Result<(),
     let (source, ()) = original.rewrite(|structure| {
         let filter = structure.try_add_object(Object::from("ASCIIHexDecode"))?;
         let filters = structure.try_add_object(vec![Object::Reference(filter)])?;
-        let stream = structure.try_add_object(Stream::new(
-            dictionary! { b"Type" => "EmbeddedFile", b"Filter" => filters },
-            b"46696c65207061796c6f6164>".to_vec(),
-        ))?;
+        let stream = structure.try_add_object(Stream::new(dictionary! { b"Type" => "EmbeddedFile", b"Filter" => filters }, b"46696c65207061796c6f6164>".to_vec()))?;
         let specification = structure.try_add_object(dictionary! { b"Type" => "Filespec", b"F" => text_string("file.txt"), b"EF" => dictionary! { b"F" => stream } })?;
         structure.catalog_mut()?.set(b"Names", dictionary! {
             b"EmbeddedFiles" => dictionary! { b"Names" => vec![text_string("file"), Object::Reference(specification)] },
@@ -134,12 +138,20 @@ fn imposition_does_not_import_page_tree_through_an_unused_resource_entry() -> Re
     let [width, height] = RAW_SIZE.map(f64::from);
     let imposed = impose(&nev![Sheet { size: Size::new(width, height), placements: vec![Placement { source: (&source, 0), .. }], .. }])?;
     let output = imposed.structure()?;
-    assert_eq!(output.objects.values().filter_map(|value| value.as_dict().ok()).filter(|dictionary| dictionary.has_type(b"Catalog")).count(), 1);
-    assert_eq!(output.objects.values().filter_map(|value| value.as_dict().ok()).filter(|dictionary| dictionary.has_type(b"Pages")).count(), 1);
-    assert_eq!(output.objects.values().filter_map(|value| value.as_dict().ok()).filter(|dictionary| dictionary.has_type(b"Page")).count(), 1);
-    assert!(!output.objects.values().filter_map(|value| value.as_stream().ok()).any(|stream| {
-        stream.get_plain_content().is_ok_and(|contents| contents.windows(b"Other page payload".len()).any(|bytes| bytes == b"Other page payload"))
-    }));
+    [b"Catalog".as_slice(), b"Pages", b"Page"].into_iter().for_each(|kind| {
+        assert_eq!(output.objects.values().filter(|object| matches!(object, Object::Dictionary(dictionary) if dictionary.has_type(kind))).count(), 1);
+    });
+    output
+        .objects
+        .values()
+        .filter_map(|object| match object {
+            Object::Stream(stream) => Some(stream),
+            _ => None,
+        })
+        .try_for_each(|stream| {
+            assert!(!stream.get_plain_content()?.windows(b"Other page payload".len()).any(|bytes| bytes == b"Other page payload"));
+            Ok::<_, lopdf::Error>(())
+        })?;
     Ok(())
 }
 

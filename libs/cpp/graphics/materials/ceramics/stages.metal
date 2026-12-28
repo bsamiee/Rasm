@@ -7,5 +7,5 @@
 
 MATERIAL_STAGE(material_matrix);
 MATERIAL_STAGE(material_spots);
-MATERIAL_STAGE(material_fired_clay, &material_fired_clay::inlays, &material_fired_clay::perforations);
+MATERIAL_STAGE(material_fired_clay, &material_fired_clay::figures, &material_fired_clay::perforations);
 MATERIAL_STAGE(material_ceramic_glazing, &material_ceramic_glazing::decorations);

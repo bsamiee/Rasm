@@ -99,7 +99,7 @@ internal static class CameraMotion {
     private static IO<CameraPath> Rail(RhinoDoc doc, bool target)
         => Offered(doc, target ? "Camera.TargetPath" : "Camera.EyePath", [
                ("Camera.DrawPath", _ => Prompt.Of(Wording.Write(LocalText.Culture, target ? "Camera.DrawAimRail" : "Camera.DrawEyeRail"),
-                   ShapeRequest.Polyline(static getter => getter.MinPointCount = 2), polyline => Viewports.With(doc, new ViewportTarget.Active(), row => IO.lift(() =>
+                   StockRequest.Polyline(static getter => getter.MinPointCount = 2), polyline => Viewports.With(doc, new ViewportTarget.Active(), row => IO.lift(() =>
                        Fault.Unless(Viewports.SpaceIn(row.Viewport).Equals(Space.Model) && polyline.IsValid, RhinoReason.Invalid, Wording.Write(LocalText.Culture, "Camera.ModelPath"))
                            .Map<CameraPath>(_ => new CameraPath.FromPoints(toSeq(polyline.IsClosed ? polyline.Take(polyline.Count - 1) : polyline)) { Smooth = true, Closed = polyline.IsClosed })))).Ask(doc)),
                ("Camera.LinkCurve", _ => Prompt.Of(Wording.Write(LocalText.Culture, target ? "Camera.ChooseAimRail" : "Camera.ChooseRail"),

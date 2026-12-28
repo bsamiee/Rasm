@@ -1,4 +1,3 @@
-using Arches.Modeling;
 using Arches.Placement;
 using Arches.Viewport;
 using Arches.Viewport.Controls;
@@ -67,6 +66,19 @@ public sealed class GeometryTests {
     }
 
     [Fact]
+    public async Task ARecessedOrderStandsBackFromTheFaceAndBothRingsFillTheirAnnuli() {
+        Arch arch = Springings.Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 13, Rings = 2, Step = 0.5 } };
+        using Shapes<Brep> stones = await RhinoHost.RunAsync(ArchGeometry.Stones(ModelGrid.Model, arch));
+        (Seq<Brep> inner, Seq<Brep> outer) = stones.Values.Partition(static stone => double.Abs(stone.GetBoundingBox(accurate: true).Max.Z + 0.5) <= ModelGrid.Model.Absolute);
+        Assert.Equal((13, 14), (inner.Count, outer.Count));
+        Assert.All(outer, static stone => Assert.Equal(0d, stone.GetBoundingBox(accurate: true).Max.Z, ModelGrid.Model.Absolute));
+        Assert.All(stones.Values, static stone => Assert.Equal(-2d, stone.GetBoundingBox(accurate: true).Min.Z, ModelGrid.Model.Absolute));
+        Assert.Equal((5.5 * 5.5 - 25d) * double.Pi / 2d * 1.5, inner.Sum(static stone => stone.GetVolume()), 20d * ModelGrid.Model.Absolute);
+        Assert.Equal((36d - 5.5 * 5.5) * double.Pi / 2d * 2d, outer.Sum(static stone => stone.GetVolume()), 20d * ModelGrid.Model.Absolute);
+        Expect.FailedReason((arch with { Ring = arch.Ring.Map(static ring => ring with { Step = 2d }) }).Accepted(), ArchReason.OrdersDeep);
+    }
+
+    [Fact]
     public Task AWallCutIncludesBothStiltsAndTheFullRingButLeavesThePiersBetweenBays()
         => Gen.Int[2, 5].Select(Gen.Int[1, 4], Gen.Int[1, 6]).SampleAsync(async (bays, stilt, depth) => {
             Arch arch = Springings.Semicircle with {
@@ -74,7 +86,7 @@ public sealed class GeometryTests {
                 Ring = new ArchRing(1d, 0.5),
                 Row = new Arcade(bays) { Piers = [3d] },
             };
-            using Shapes<Brep> openings = await RhinoHost.RunAsync(ArchGeometry.Voids(ModelGrid.Model, arch, new Interval(-1d, depth)));
+            using Shapes<Brep> openings = await RhinoHost.RunAsync(ArchGeometry.Voids(ModelGrid.Model, arch, toSeq(Range(0, bays)).Map(bay => (bay, new Interval(-1d, depth)))));
             double sill = 2d * ModelGrid.Model.Absolute;
             double face = 18d * double.Pi + 12d * (stilt + sill);
             Assert.Equal(bays, openings.Values.Count);
@@ -90,7 +102,7 @@ public sealed class GeometryTests {
     [Fact]
     public async Task TheWallClearsTheProjectingKeyWithoutRemovingMasonryAboveItsNeighbors() {
         Arch arch = Springings.Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 5, KeyWidth = 2d, Keystone = true, Projection = 1d } };
-        using Shapes<Brep> openings = await RhinoHost.RunAsync(ArchGeometry.Voids(ModelGrid.Model, arch, new Interval(0d, 2d)));
+        using Shapes<Brep> openings = await RhinoHost.RunAsync(ArchGeometry.Voids(ModelGrid.Model, arch, [(0, new Interval(0d, 2d))]));
         Brep cut = Assert.Single(openings.Values);
         Assert.True(cut.IsPointInside(new(0d, 6.5, -1d), ModelGrid.Model.Absolute, strictlyIn: true));
         double diagonal = 6.5 / double.Sqrt(2d);

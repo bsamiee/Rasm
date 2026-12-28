@@ -1,15 +1,12 @@
-use core::assert_matches;
-use core::convert::Infallible;
-use core::iter;
+use core::{assert_matches, iter};
 use std::io::{self, Cursor, Write};
 use std::sync::mpsc::{self, Sender};
 
 use calamine::{Data, DataRef, Dimensions, Reader as _, Xlsx};
 use formualizer_common::LiteralValue;
 use rasm_workbooks::projection::{Cell, Columns, ProjectionError};
-use rasm_workbooks::RowError;
 use rasm_workbooks::xlsx::{rows, table};
-use rasm_workbooks::{Field, FieldId, FieldKind, ModelError, RecordId, Sheet, SheetId, WorkbookId, WorkbooksError, Workspace};
+use rasm_workbooks::{Field, FieldId, FieldKind, ModelError, RecordId, RowError, Sheet, SheetId, WorkbookId, WorkbooksError, Workspace};
 use rstest::rstest;
 use rust_xlsxwriter::{Format, Table, TableColumn, TableFunction, TableStyle, Workbook, Worksheet, XlsxError};
 use uuid::Uuid;
@@ -40,7 +37,7 @@ fn table_places_runtime_records_with_native_columns_totals_and_print_area() -> R
     ];
     let spec = Table::new().set_name("InventoryData").set_style(TableStyle::Medium16).set_total_row(true);
     let mut records = [("North", 12.5), ("South", 7.25)].into_iter();
-    let records = iter::from_fn(move || records.next().map(|(site, qty)| Ok::<_, Infallible>([Data::String(site.to_owned()), Data::Float(qty)])));
+    let records = iter::from_fn(move || records.next().map(|(site, qty)| Ok::<_, !>([Data::String(site.to_owned()), Data::Float(qty)])));
     let (mut sheet, placed) = table(sheet, (3, 4), (spec, &columns), records).map_err(WorkbooksError::from)?;
     let Dimensions { start: (first_row, first_col), end: (last_row, last_col) } = placed;
     assert_eq!(placed, Dimensions::new((3, 4), (6, 6)));
@@ -74,7 +71,7 @@ fn table_places_runtime_records_with_native_columns_totals_and_print_area() -> R
 fn table_derives_ragged_extent_from_borrowed_cells_with_no_header() -> Result<(), Failure> {
     let spec = Table::new().set_header_row(false);
     let data = [vec![DataRef::SharedString("start")], vec![], vec![DataRef::Empty, DataRef::Bool(true)]];
-    let (sheet, placed) = table(Worksheet::new(), (6, 2), (spec, &[]), data.iter().map(|row| Ok::<_, Infallible>(row.as_slice()))).map_err(WorkbooksError::from)?;
+    let (sheet, placed) = table(Worksheet::new(), (6, 2), (spec, &[]), data.iter().map(|row| Ok::<_, !>(row.as_slice()))).map_err(WorkbooksError::from)?;
     assert_eq!(placed, Dimensions::new((6, 2), (8, 3)));
     let mut book = Workbook::new();
     book.push_worksheet(sheet);
@@ -91,7 +88,7 @@ fn table_derives_ragged_extent_from_borrowed_cells_with_no_header() -> Result<()
 #[case::data_past_edge(vec![vec![Data::Empty, Data::Int(1)]], (3, 16_383), Table::new(), (4, 16_384), true)]
 #[case::origin_overflow(vec![vec![Data::Int(1)]], (u32::MAX, 8), Table::new(), (u32::MAX, 8), true)]
 fn table_reports_shape_and_sheet_bounds(#[case] rows: Vec<Vec<Data>>, #[case] origin: (u32, u16), #[case] spec: Table, #[case] at: (u32, u32), #[case] outside_sheet: bool) {
-    let result = table(Worksheet::new(), origin, (spec, &[]), rows.into_iter().map(Ok::<_, Infallible>)).map(|(_, placed)| placed);
+    let result = table(Worksheet::new(), origin, (spec, &[]), rows.into_iter().map(Ok::<_, !>)).map(|(_, placed)| placed);
     assert_matches!(result, Err(RowError::Write(WorkbooksError::Write { cell, source })) if cell == at
         && matches!(source, XlsxError::RowColumnLimitError | XlsxError::TableError(_))
         && matches!(source, XlsxError::RowColumnLimitError) == outside_sheet);
@@ -105,13 +102,16 @@ fn table_reports_shape_and_sheet_bounds(#[case] rows: Vec<Vec<Data>>, #[case] or
     Table::new().set_total_row(true), vec![TableColumn::new().set_total_label("x".repeat(32_768))], false, |error: &XlsxError| matches!(error, XlsxError::MaxStringLengthExceeded),
 )]
 fn native_rejection_discards_worksheet_draft_and_keeps_published_sheet(
-    #[case] spec: Table, #[case] columns: Vec<TableColumn>, #[case] overlaps: bool, #[case] expected: impl Fn(&XlsxError) -> bool,
+    #[case] spec: Table,
+    #[case] columns: Vec<TableColumn>,
+    #[case] overlaps: bool,
+    #[case] expected: impl Fn(&XlsxError) -> bool,
 ) -> Result<(), Failure> {
     let mut published = Workbook::new();
     published.add_worksheet().write(4, 2, 17)?;
     let mut draft = Worksheet::new();
     overlaps.then(|| draft.add_table(3, 2, 4, 2, &Table::new()).map(drop)).transpose()?;
-    let result = table(draft, (3, 2), (spec, &columns), [Ok::<_, Infallible>([Data::Int(19)])]).map(|(_, placed)| placed);
+    let result = table(draft, (3, 2), (spec, &columns), [Ok::<_, !>([Data::Int(19)])]).map(|(_, placed)| placed);
     assert_matches!(result, Err(RowError::Write(WorkbooksError::Write { cell: (3, 2), source })) if expected(&source));
     let saved = crate::fixtures::xlsx_sheet(published.save_to_buffer()?)?;
     assert_eq!(saved.get_value((4, 2)), Some(&Data::Float(17.0)));
@@ -135,8 +135,7 @@ fn streaming_rows_extend_native_headers_and_column_formats_on_write_only_output(
         assert!(bytes.len() > header_size);
         middle
     });
-    let source = (0..middle).chain(halfway).chain(middle + 1..count)
-        .map(|index| Ok::<_, Infallible>([Data::String(format!("=Sensor-{index:04}")), Data::Float(f64::from(index) / 4.0)]));
+    let source = (0..middle).chain(halfway).chain(middle + 1..count).map(|index| Ok::<_, !>([Data::String(format!("=Sensor-{index:04}")), Data::Float(f64::from(index) / 4.0)]));
     let placed = rows(worksheet, (4, 2), source).map_err(WorkbooksError::from)?;
     assert_eq!(placed, Some(Dimensions::new((4, 2), (32_771, 3))));
     workbook.save_to_writer_finish()?;
@@ -158,11 +157,7 @@ fn streaming_rows_extend_native_headers_and_column_formats_on_write_only_output(
 fn row_source_failure_keeps_position_and_does_not_consume_following_rows() -> Result<(), Failure> {
     let mut workbook = Workbook::new();
     let worksheet = workbook.add_worksheet();
-    let mut source = [
-        Ok([Data::Int(11)]),
-        Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
-        Ok([Data::Int(23)]),
-    ].into_iter();
+    let mut source = [Ok([Data::Int(11)]), Err(io::Error::from(io::ErrorKind::UnexpectedEof)), Ok([Data::Int(23)])].into_iter();
     assert_matches!(rows(worksheet, (7, 6), &mut source), Err(RowError::Source { row: 8, source }) if source.kind() == io::ErrorKind::UnexpectedEof);
     assert_matches!(source.next(), Some(Ok([Data::Int(23)])));
     let saved = crate::fixtures::xlsx_sheet(workbook.save_to_buffer()?)?;

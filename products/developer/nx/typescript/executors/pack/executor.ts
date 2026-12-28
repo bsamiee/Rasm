@@ -1,6 +1,6 @@
 import { lstatSync } from 'node:fs';
 import { cp } from 'node:fs/promises';
-import { basename, join, relative, resolve } from 'node:path';
+import { basename, join, posix, relative, resolve } from 'node:path';
 import { detectPackageManager, normalizePath, readJsonFile, writeJsonFile } from '@nx/devkit';
 import { install } from '@rasm/nx/delivery/install';
 import { executor } from '@rasm/nx/executor';
@@ -10,7 +10,7 @@ import { Array, Boolean, Cause, Effect, FileSystem, Match, PathFilter, Predicate
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const MODULE_PATH = /^\.\/(?<path>.+)(?<!\.d)\.(?:(?<module>[cm])ts|tsx?)$/v;
+const MODULE_EXTENSION = /\.(?:(?<format>[cm])ts|tsx?)$/v;
 const MODULES_AT = new Set(['exports', 'imports', 'sideEffects', 'bin', 'main', 'module']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -19,20 +19,19 @@ const Metadata = Schema.fromJsonString(Schema.Struct({ license: Schema.optionalK
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const rewrite = (value: Schema.Json, outDir: string): Schema.Json =>
-    Match.value(value).pipe(
-        Match.withReturnType<Schema.Json>(),
-        Match.when(Predicate.isString, (text) => text.replace(MODULE_PATH, `./${outDir}/$<path>.$<module>js`)),
-        Match.when(
-            (node: Schema.Json): node is Schema.JsonArray => Array.isArray(node),
-            (items) => items.map((item) => rewrite(item, outDir)),
-        ),
-        Match.when(
-            (node: Schema.Json): node is Schema.JsonObject => Predicate.isObject(node) && !Array.isArray(node),
-            (entries) => Record.map(entries, (item) => rewrite(item, outDir)),
-        ),
-        Match.orElse(() => value),
-    );
+const rewrite: (value: Schema.Json, outDir: string) => Schema.Json = Match.fn((...[value]: Parameters<typeof rewrite>) => value).pipe(
+    Match.when(Predicate.isString, (file, _, outDir) => {
+        const target = file.replace(MODULE_EXTENSION, '.$<format>js');
+        const declaration = file.endsWith('.ts') ? posix.basename(file).includes('.d.') : /\.d\.[cm]ts$/v.test(file);
+        return target !== file && file.startsWith('./') && !declaration ? `./${posix.join(outDir, target)}` : file;
+    }),
+    Match.when(Array.isArray<Schema.Json>, (items, _, outDir) => items.map((item) => rewrite(item, outDir))),
+    Match.when(
+        (node: Schema.Json): node is Schema.JsonObject => Predicate.isObject(node),
+        (entries, _, outDir) => Record.map(entries, (item) => rewrite(item, outDir)),
+    ),
+    Match.orElse((value) => value),
+);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -55,7 +54,7 @@ const packExecutor = executor(
                 fs.glob('[Ll][Ii][Cc][Ee][Nn][CScs][Ee]*', { root }),
                 NxWorkspace.decodeFile(Metadata, NxWorkspace.MANIFESTS[0], { root }),
                 Effect.tryPromise({
-                    try: () => cp(source, cwd, { recursive: true, verbatimSymlinks: true, filter: (path) => path === source || (basename(path) !== 'node_modules' && basename(path) !== '.git' && (lstatSync(path).isDirectory() || !PathFilter.excludes(selection, normalizePath(relative(source, path))))) }),
+                    try: () => cp(source, cwd, { recursive: true, verbatimSymlinks: true, filter: (path) => path === source || (basename(path) !== 'node_modules' && basename(path) !== '.git' && (!PathFilter.excludes(selection, normalizePath(relative(source, path))) || lstatSync(path).isDirectory())) }),
                     catch: (cause) => new Cause.UnknownError(cause, `Failed to stage ${project.name}`),
                 }),
             ],

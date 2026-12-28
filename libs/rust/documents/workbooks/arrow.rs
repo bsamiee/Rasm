@@ -5,19 +5,19 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use arrow_array::builder::{FixedSizeBinaryBuilder, LargeListBuilder, NullBufferBuilder, OffsetBufferBuilder};
-use arrow_array::cast::AsArray;
+use arrow_array::cast::AsArray as _;
 use arrow_array::temporal_conversions::time_to_time64ns;
 use arrow_array::types::{ArrowTemporalType, DurationMicrosecondType, DurationMillisecondType, DurationNanosecondType, DurationSecondType, Float16Type, Float32Type, Float64Type};
 use arrow_array::{
-    Array, ArrayRef, ArrowPrimitiveType, BooleanArray, Date32Array, DurationNanosecondArray, FixedSizeBinaryArray, Float64Array, GenericListArray, Int64Array, LargeListArray, LargeStringArray, OffsetSizeTrait, RecordBatch,
-    RecordBatchIterator, RecordBatchReader, Time64NanosecondArray, TimestampNanosecondArray, downcast_integer, downcast_temporal,
+    Array, ArrayRef, ArrowPrimitiveType, BooleanArray, Date32Array, DurationNanosecondArray, FixedSizeBinaryArray, Float64Array, GenericListArray, Int64Array, LargeListArray, LargeStringArray,
+    OffsetSizeTrait, RecordBatch, RecordBatchIterator, RecordBatchReader, Time64NanosecondArray, TimestampNanosecondArray, downcast_integer, downcast_temporal,
 };
 use arrow_schema::extension::Json;
 use arrow_schema::{ArrowError, DataType, Field, FieldRef, Schema, SchemaRef, TimeUnit};
-use chrono::{NaiveTime, Timelike};
+use chrono::{NaiveTime, Timelike as _};
 use formualizer_common::LiteralValue;
 use indexmap::IndexMap;
-use itertools::{Either, Itertools};
+use itertools::{Either, Itertools as _};
 use uuid::Uuid;
 
 use crate::views::Selection;
@@ -85,17 +85,19 @@ fn column(id: FieldId, output: Output<'_>) -> Field {
 
 // --- [EXPORT] ---------------------------------------------------------------------------
 
-pub fn batches<'selection>(
-    selection: &'selection Selection<'_>, size: NonZero<usize>,
-) -> Result<impl RecordBatchReader + 'selection, ExchangeError> {
+pub fn batches<'selection>(selection: &'selection Selection<'_>, size: NonZero<usize>) -> Result<impl RecordBatchReader + 'selection, ExchangeError> {
     let workbook = selection.workspace;
     let mut seen = HashSet::with_capacity(selection.fields.len());
-    let definitions = selection.fields.iter().copied().map(|id| {
-        seen.insert(id).ok_or(ModelError::DuplicateField(id))?;
-        workbook.output(selection.sheet, id).map(|output| (id, output))
-    }).collect::<Result<Vec<_>, _>>()?;
-    let identity = Field::new("record_id", DataType::FixedSizeBinary(UUID_WIDTH), false)
-        .with_metadata([(SHEET_ID, selection.sheet.to_string())]).with_extension_type(arrow_schema::extension::Uuid);
+    let definitions = selection
+        .fields
+        .iter()
+        .copied()
+        .map(|id| {
+            seen.insert(id).ok_or(ModelError::DuplicateField(id))?;
+            workbook.output(selection.sheet, id).map(|output| (id, output))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let identity = Field::new("record_id", DataType::FixedSizeBinary(UUID_WIDTH), false).with_metadata([(SHEET_ID, selection.sheet.to_string())]).with_extension_type(arrow_schema::extension::Uuid);
     let columns = iter::once(identity).chain(definitions.iter().map(|&(id, output)| column(id, output))).collect::<Vec<_>>();
     let schema = Arc::new(Schema::new_with_metadata(columns, [(REVISION, workbook.revision().to_string())]));
     let output = Arc::clone(&schema);
@@ -106,16 +108,16 @@ pub fn batches<'selection>(
 fn encode(workbook: &Workspace, schema: &SchemaRef, columns: &[(FieldId, Output<'_>)], rows: &[RecordId]) -> Result<RecordBatch, ExchangeError> {
     let records = rows.iter().map(|&id| workbook.record(id).map(|row| (id, row))).collect::<Result<Vec<_>, _>>()?;
     let identity: ArrayRef = Arc::new(FixedSizeBinaryArray::try_from_iter(rows.iter().map(|id| id.0.as_bytes()))?);
-    let arrays = iter::once(Ok(identity)).chain(columns.iter().copied().zip(schema.fields().iter().skip(1)).map(|((id, output), target)| {
-        let values = records.iter().map(|&row| (row.0, workbook.state.content_from(row, (id, output.field))));
-        encode_column(id, values, target.data_type(), output.kind)
-    })).collect::<Result<Vec<_>, _>>()?;
+    let arrays = iter::once(Ok(identity))
+        .chain(columns.iter().copied().zip(schema.fields().iter().skip(1)).map(|((id, output), target)| {
+            let values = records.iter().map(|&row| (row.0, workbook.state.content_from(row, (id, output.field))));
+            encode_column(id, values, target.data_type(), output.kind)
+        }))
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(RecordBatch::try_new(Arc::clone(schema), arrays)?)
 }
 
-fn encode_column<'value>(
-    field: FieldId, mut values: impl Iterator<Item = (RecordId, Content<'value>)>, target: &DataType, kind: &FieldKind,
-) -> Result<ArrayRef, ExchangeError> {
+fn encode_column<'value>(field: FieldId, mut values: impl Iterator<Item = (RecordId, Content<'value>)>, target: &DataType, kind: &FieldKind) -> Result<ArrayRef, ExchangeError> {
     macro_rules! scalar {
         ($array:ty, $pattern:pat => $value:expr) => {
             collect_scalars::<$array, _>(field, values, |content| match content {
@@ -155,8 +157,7 @@ fn encode_column<'value>(
         (FieldKind::Integer | FieldKind::Count(_), _) => scalar!(Int64Array, LiteralValue::Int(value) => Some(*value)),
         (FieldKind::Boolean, _) => scalar!(BooleanArray, LiteralValue::Boolean(value) => Some(*value)),
         (FieldKind::Date, _) => scalar!(Date32Array, LiteralValue::Date(value) => Some(value.to_epoch_days())),
-        (FieldKind::DateTime, _) =>
-            scalar!(TimestampNanosecondArray, LiteralValue::DateTime(value) => (value.nanosecond() < 1_000_000_000).then(|| value.and_utc().timestamp_nanos_opt()).flatten()),
+        (FieldKind::DateTime, _) => scalar!(TimestampNanosecondArray, LiteralValue::DateTime(value) => (value.nanosecond() < 1_000_000_000).then(|| value.and_utc().timestamp_nanos_opt()).flatten()),
         (FieldKind::Time, _) => scalar!(Time64NanosecondArray, LiteralValue::Time(value) => (value.nanosecond() < 1_000_000_000).then(|| time_to_time64ns(*value))),
         (FieldKind::Duration, _) => scalar!(DurationNanosecondArray, LiteralValue::Duration(value) => value.num_nanoseconds()),
         (FieldKind::Link { many: true, .. }, _) => Err(ArrowError::SchemaError(format!("field {field} has no list storage")).into()),
@@ -170,30 +171,31 @@ fn arrow_error(error: ExchangeError) -> ArrowError {
     }
 }
 
-fn links(content: Content<'_>) -> Option<&[RecordId]> {
+const fn links(content: Content<'_>) -> Option<&[RecordId]> {
     match content {
         Content::Links(ids) => Some(ids),
         Content::Value(_) => None,
     }
 }
 
-fn encode_list(
-    field: FieldId, values: &mut dyn Iterator<Item = (RecordId, Content<'_>)>, items: &FieldRef, kind: &FieldKind,
-) -> Result<ArrayRef, ExchangeError> {
+fn encode_list(field: FieldId, values: &mut dyn Iterator<Item = (RecordId, Content<'_>)>, items: &FieldRef, kind: &FieldKind) -> Result<ArrayRef, ExchangeError> {
     let capacity = values.size_hint().0;
     let mut offsets = OffsetBufferBuilder::new(capacity);
     let mut validity = NullBufferBuilder::new(capacity);
-    let elements = values.map(|(record, content)| {
-        let rows = match content {
-            Content::Value(LiteralValue::Empty) => Ok(None),
-            Content::Value(LiteralValue::Array(rows)) => Ok(Some(rows)),
-            _ => Err(ExchangeError::Value { record, field }),
-        }?;
-        validity.append(rows.is_some());
-        let rows = rows.map_or(&[][..], Vec::as_slice);
-        offsets.push_length(rows.len());
-        Ok::<_, ExchangeError>(rows.iter().flatten().map(move |value| (record, Content::Value(value))))
-    }).flatten_ok().process_results(|members| encode_column(field, members, items.data_type(), kind))??;
+    let elements = values
+        .map(|(record, content)| {
+            let rows = match content {
+                Content::Value(LiteralValue::Empty) => Ok(None),
+                Content::Value(LiteralValue::Array(rows)) => Ok(Some(rows)),
+                _ => Err(ExchangeError::Value { record, field }),
+            }?;
+            validity.append(rows.is_some());
+            let rows = rows.map_or(&[][..], Vec::as_slice);
+            offsets.push_length(rows.len());
+            Ok::<_, ExchangeError>(rows.iter().flatten().map(move |value| (record, Content::Value(value))))
+        })
+        .flatten_ok()
+        .process_results(|members| encode_column(field, members, items.data_type(), kind))??;
     Ok(Arc::new(LargeListArray::try_new(Arc::clone(items), offsets.finish(), elements, validity.finish())?))
 }
 
@@ -205,21 +207,23 @@ fn json_value(content: Content<'_>, error: ExchangeError) -> Result<Option<Strin
     }
 }
 
-fn collect_scalars<'value, A, T>(
-    field: FieldId, values: impl Iterator<Item = (RecordId, Content<'value>)>, encode: impl Fn(&'value LiteralValue) -> Option<T>,
-) -> Result<ArrayRef, ExchangeError>
+fn collect_scalars<'value, A, T>(field: FieldId, values: impl Iterator<Item = (RecordId, Content<'value>)>, encode: impl Fn(&'value LiteralValue) -> Option<T>) -> Result<ArrayRef, ExchangeError>
 where A: Array + FromIterator<Option<T>> + 'static {
-    values.map(|(record, content)| match content {
-        Content::Value(LiteralValue::Empty) => Ok(None),
-        Content::Value(value) => encode(value).map(Some).ok_or(ExchangeError::Value { record, field }),
-        Content::Links(_) => Err(ExchangeError::Value { record, field }),
-    }).process_results(|output| -> ArrayRef { Arc::new(output.collect::<A>()) })
+    values
+        .map(|(record, content)| match content {
+            Content::Value(LiteralValue::Empty) => Ok(None),
+            Content::Value(value) => encode(value).map(Some).ok_or(ExchangeError::Value { record, field }),
+            Content::Links(_) => Err(ExchangeError::Value { record, field }),
+        })
+        .process_results(|output| -> ArrayRef { Arc::new(output.collect::<A>()) })
 }
 
 // --- [IMPORT] ---------------------------------------------------------------------------
 
 pub fn records<'batch>(
-    workbook: &Workspace, batch: &'batch RecordBatch, bindings: Option<Bindings<'_>>,
+    workbook: &Workspace,
+    batch: &'batch RecordBatch,
+    bindings: Option<Bindings<'_>>,
 ) -> Result<impl ExactSizeIterator<Item = Result<(RecordId, Record), ExchangeError>> + use<'batch>, ExchangeError> {
     let (sheet, identity, fields) = match bindings {
         Some(Bindings { sheet, identity, fields }) => (sheet, identity, Either::Left(fields.iter().copied().map(Ok))),
@@ -229,29 +233,37 @@ pub fn records<'batch>(
         }
     };
     workbook.sheet(sheet)?;
-    let keys = batch.columns().get(identity).and_then(|array| array.as_fixed_size_binary_opt()).filter(|keys| keys.value_length() == UUID_WIDTH)
+    let keys = batch
+        .columns()
+        .get(identity)
+        .and_then(|array| array.as_fixed_size_binary_opt())
+        .filter(|keys| keys.value_length() == UUID_WIDTH)
         .ok_or_else(|| ArrowError::SchemaError(format!("identity column {identity} needs fixed-size binary UUID storage")))?;
     let mut seen = HashSet::new();
-    let columns = fields.map(|binding| {
-        let (position, id) = binding?;
-        seen.insert(id).then_some(()).ok_or(ModelError::DuplicateField(id))?;
-        let kind = &workbook.field(sheet, id)?.kind;
-        match (kind.computed(), bindings.is_some()) {
-            (true, true) => Err(ModelError::Computed(id).into()),
-            (true, false) => Ok(None),
-            (false, _) => {
-                let array = batch.columns().get(position).ok_or_else(|| ArrowError::SchemaError(format!("column {position} for field {id} is missing")))?;
-                let expected = physical(kind);
-                let actual = array.data_type();
-                compatible(actual, &expected).then_some(()).ok_or_else(|| ArrowError::SchemaError(format!("field {id} uses {actual}, expected {expected}")))?;
-                let reader = match kind {
-                    FieldKind::Link { .. } => Some(Reader::Links(array.as_ref())),
-                    _ => scalar_reader(array.as_ref()),
-                }.ok_or_else(|| ArrowError::SchemaError(format!("field {id} has no reader for {actual}")))?;
-                Ok(Some((id, reader)))
+    let columns = fields
+        .map(|binding| {
+            let (position, id) = binding?;
+            seen.insert(id).then_some(()).ok_or(ModelError::DuplicateField(id))?;
+            let kind = &workbook.field(sheet, id)?.kind;
+            match (kind.computed(), bindings.is_some()) {
+                (true, true) => Err(ModelError::Computed(id).into()),
+                (true, false) => Ok(None),
+                (false, _) => {
+                    let array = batch.columns().get(position).ok_or_else(|| ArrowError::SchemaError(format!("column {position} for field {id} is missing")))?;
+                    let expected = physical(kind);
+                    let actual = array.data_type();
+                    compatible(actual, &expected).then_some(()).ok_or_else(|| ArrowError::SchemaError(format!("field {id} uses {actual}, expected {expected}")))?;
+                    let reader = match kind {
+                        FieldKind::Link { .. } => Some(Reader::Links(array.as_ref())),
+                        _ => scalar_reader(array.as_ref()),
+                    }
+                    .ok_or_else(|| ArrowError::SchemaError(format!("field {id} has no reader for {actual}")))?;
+                    Ok(Some((id, reader)))
+                }
             }
-        }
-    }).filter_map(Result::transpose).collect::<Result<Vec<_>, ExchangeError>>()?;
+        })
+        .filter_map(Result::transpose)
+        .collect::<Result<Vec<_>, ExchangeError>>()?;
 
     Ok((0..batch.num_rows()).map(move |row| {
         let record = record_id(keys, row).ok_or(ExchangeError::Identity(row))?;
@@ -274,22 +286,28 @@ pub fn records<'batch>(
 }
 
 fn embedded(schema: &Schema) -> Result<(SheetId, usize, impl Iterator<Item = Result<(usize, FieldId), ArrowError>>), ArrowError> {
-    let identity = schema.fields().iter().positions(|field| field.metadata().contains_key(SHEET_ID)).exactly_one()
-        .map_err(|_| ArrowError::SchemaError("one record identity column is required".to_owned()))?;
+    let identity =
+        schema.fields().iter().positions(|field| field.metadata().contains_key(SHEET_ID)).exactly_one().map_err(|_| ArrowError::SchemaError("one record identity column is required".to_owned()))?;
     let sheet = metadata_id(schema.field(identity).metadata().get(SHEET_ID), SHEET_ID).map(SheetId)?;
-    let fields = schema.fields().iter().enumerate().filter(move |(position, _)| *position != identity)
+    let fields = schema
+        .fields()
+        .iter()
+        .enumerate()
+        .filter(move |(position, _)| *position != identity)
         .map(|(position, field)| metadata_id(field.metadata().get(FIELD_ID), FIELD_ID).map(|id| (position, FieldId(id))));
     Ok((sheet, identity, fields))
 }
 
-fn metadata_id(value: Option<&String>, key: &str) -> Result<Uuid, ArrowError> {
-    value.and_then(|id| id.parse().ok()).ok_or_else(|| ArrowError::SchemaError(format!("{key} must contain a UUID")))
-}
+fn metadata_id(value: Option<&String>, key: &str) -> Result<Uuid, ArrowError> { value.and_then(|id| id.parse().ok()).ok_or_else(|| ArrowError::SchemaError(format!("{key} must contain a UUID"))) }
 
 fn compatible(actual: &DataType, expected: &DataType) -> bool {
     match (actual, expected) {
-        (DataType::Null, _) | (DataType::Utf8 | DataType::Utf8View, DataType::LargeUtf8) | (DataType::Date64, DataType::Date32)
-        | (DataType::Timestamp(_, None), DataType::Timestamp(_, None)) | (DataType::Time32(_) | DataType::Time64(_), DataType::Time64(_)) | (DataType::Duration(_), DataType::Duration(_)) => true,
+        (DataType::Null, _)
+        | (DataType::Utf8 | DataType::Utf8View, DataType::LargeUtf8)
+        | (DataType::Date64, DataType::Date32)
+        | (DataType::Timestamp(_, None), DataType::Timestamp(_, None))
+        | (DataType::Time32(_) | DataType::Time64(_), DataType::Time64(_))
+        | (DataType::Duration(_), DataType::Duration(_)) => true,
         (actual, DataType::Int64) => actual.is_integer(),
         (actual, DataType::Float64) => actual.is_floating(),
         (DataType::List(actual) | DataType::LargeList(actual), DataType::LargeList(expected)) => compatible(actual.data_type(), expected.data_type()),
@@ -318,10 +336,14 @@ fn decode_links(array: &dyn Array, row: usize) -> Option<Vec<RecordId>> {
 
 fn scalar_reader(array: &dyn Array) -> Option<Reader<'_>> {
     macro_rules! integer {
-        ($kind:ty) => { read_integer::<$kind>(array) };
+        ($kind:ty) => {
+            read_integer::<$kind>(array)
+        };
     }
     macro_rules! temporal {
-        ($kind:ty) => { read_temporal::<$kind>(array) };
+        ($kind:ty) => {
+            read_temporal::<$kind>(array)
+        };
     }
     match array.data_type() {
         DataType::Null => Some(Reader::Scalar(Box::new(|_| Some(LiteralValue::Empty)))),
@@ -346,10 +368,7 @@ fn scalar_reader(array: &dyn Array) -> Option<Reader<'_>> {
 fn bind<'array, A>(array: Option<&'array A>, read: impl Fn(&'array A, usize) -> Option<LiteralValue> + Send + Sync + 'array) -> Option<Reader<'array>>
 where A: Array {
     let array = array?;
-    Some(Reader::Scalar(Box::new(move |row| match array.is_null(row) {
-        true => Some(LiteralValue::Empty),
-        false => read(array, row),
-    })))
+    Some(Reader::Scalar(Box::new(move |row| if array.is_null(row) { Some(LiteralValue::Empty) } else { read(array, row) })))
 }
 
 fn read_integer<T>(array: &dyn Array) -> Option<Reader<'_>>
@@ -362,8 +381,8 @@ where
 
 fn number(value: f64) -> Option<LiteralValue> { value.is_finite().then_some(LiteralValue::Number(value)) }
 
-fn read_temporal<T: ArrowTemporalType>(array: &dyn Array) -> Option<Reader<'_>>
-where i64: From<T::Native> {
+fn read_temporal<T>(array: &dyn Array) -> Option<Reader<'_>>
+where i64: From<T::Native>, T: ArrowTemporalType {
     let values = array.as_primitive_opt::<T>();
     match T::DATA_TYPE {
         DataType::Date32 => bind(values, |values, row| values.value_as_date(row).map(LiteralValue::Date)),
@@ -375,7 +394,7 @@ where i64: From<T::Native> {
     }
 }
 
-fn read_choices<Offset: OffsetSizeTrait>(list: &GenericListArray<Offset>, row: usize) -> Option<LiteralValue> {
+fn read_choices<Offset>(list: &GenericListArray<Offset>, row: usize) -> Option<LiteralValue> where Offset: OffsetSizeTrait {
     let (items, indices) = range(list, row);
     indices.map(|index| text(items, index).map(|value| vec![LiteralValue::Text(value.to_owned())])).collect::<Option<Vec<_>>>().map(LiteralValue::Array)
 }

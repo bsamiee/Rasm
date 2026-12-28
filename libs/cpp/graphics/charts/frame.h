@@ -6,8 +6,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/value_scale.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -100,9 +99,7 @@ static_assert(sizeof(chart_channel) == 120U && __builtin_offsetof(chart_channel,
 
 // --- [PLACES]
 
-MEANING("Page point at a share of each scale")
-
-static inline packed_float2 chart_frame_point(const chart_frame frame, const float across, const float up) {
+MEANING("Page point at a share of each scale") static inline packed_float2 chart_frame_point(const chart_frame frame, const float across, const float up) {
     const float angle = frame.start + frame.sweep * across;
     const float radius = frame.extent.x + (frame.extent.y - frame.extent.x) * up;
     const bool turning = frame.layout == chart_layout_round;
@@ -110,9 +107,7 @@ static inline packed_float2 chart_frame_point(const chart_frame frame, const flo
     return point;
 }
 
-MEANING("Shares of the two scales under a point of the page")
-
-static inline packed_float2 chart_frame_shares(const chart_frame frame, const float right, const float down) {
+MEANING("Shares of the two scales under a point of the page") static inline packed_float2 chart_frame_shares(const chart_frame frame, const float right, const float down) {
     const float turn = 6.2831855F;
     const float x = right - frame.origin.x;
     const float y = down - frame.origin.y;
@@ -127,15 +122,11 @@ static inline packed_float2 chart_frame_shares(const chart_frame frame, const fl
     return shares;
 }
 
-MEANING("Page point of a pair of values")
-
-static inline packed_float2 chart_frame_place(const chart_frame frame, const float across, const float up) {
+MEANING("Page point of a pair of values") static inline packed_float2 chart_frame_place(const chart_frame frame, const float across, const float up) {
     return chart_frame_point(frame, value_scale_share(frame.across, across), value_scale_share(frame.up, up));
 }
 
-MEANING("Values under a point of the page")
-
-static inline packed_float2 chart_frame_values(const chart_frame frame, const float right, const float down) {
+MEANING("Values under a point of the page") static inline packed_float2 chart_frame_values(const chart_frame frame, const float right, const float down) {
     const packed_float2 shares = chart_frame_shares(frame, right, down);
     const packed_float2 values = {value_scale_value(frame.across, shares.x), value_scale_value(frame.up, shares.y)};
     return values;
@@ -143,9 +134,7 @@ static inline packed_float2 chart_frame_values(const chart_frame frame, const fl
 
 #ifndef __METAL_VERSION__
 
-MEANING("Page whose units are the pixels of a target")
-
-static inline chart_page chart_page_flat(const float width, const float height, const shading_color_encoding encoding) {
+MEANING("Page whose units are the pixels of a target") static inline chart_page chart_page_flat(const float width, const float height, const shading_color_encoding encoding) {
     const chart_page page = {{{{2.0F / width, 0.0F, 0.0F, 0.0F}, {0.0F, -2.0F / height, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {-1.0F, 1.0F, 0.0F, 1.0F}}}, {width, height}, encoding};
     return page;
 }

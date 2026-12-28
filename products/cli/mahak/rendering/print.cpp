@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "data/outcomes/traversal.hpp"
+#include "graphics/emulation/groups.h"
 #include "graphics/emulation/image.hpp"
 #include "graphics/emulation/kernel.hpp"
 #include "graphics/emulation/plans.hpp"

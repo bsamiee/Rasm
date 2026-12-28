@@ -6,14 +6,14 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/application.h"
 #include "graphics/materials/structure/constituents.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
@@ -22,7 +22,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_joint_coat {
+typedef struct SUBJECT(joints) material_joint_coat {
     float reach PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from a tapered joint to where the coat ends") USUAL(0.075F, 0.2F);
     float build PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height it adds at the joint over the faces of the boards") USUAL(0.0F, 0.0005F);
     float feather PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its reach over which it thins to nothing") USUAL(0.3F, 0.9F);
@@ -31,7 +31,7 @@ typedef struct material_joint_coat {
 
 ROWS(material_joint_coat);
 
-typedef struct ROLE(substance, 1.0F) material_drywall {
+typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_drywall {
     material_units boards MEANING("Boards as they are hung, with the taper of their long edges and the gaps beneath the tape");
     material_matrix face MEANING("Paper of a board. It has fewer open pores than the filler, so a paint flashes between the two");
     material_matrix compound MEANING("Filler over joints and fixings, its spots the pits air left");

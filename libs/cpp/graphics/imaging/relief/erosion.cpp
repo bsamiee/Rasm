@@ -6,10 +6,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <initializer_list>
 #include <limits>
 #include <ranges>
-#include <vector>
 
 #include "domain.h"
 #include "graphics/scheduling/plan.h"
@@ -33,6 +33,7 @@ struct Ground {
     Resource state{};
     Resource soil{};
     Resource crust{};
+    Resource airborne{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -49,38 +50,19 @@ auto accepted(const imaging_erosion& asked, const scheduling_request& request) -
         within("process.ground.travel", double{process.ground.travel}, least_normal, greatest_finite));
 }
 
-// --- [LEVELS]
-
-auto mean_texel(const Relief_domain& domain) -> float { return std::sqrt(domain.texel_size.x * domain.texel_size.y); }
-
-auto steps_over(const imaging_erosion_ground& ground, float texel) -> std::uint32_t {
-    return static_cast<std::uint32_t>(std::clamp(std::ceil(ground.travel / texel), 1.0F, static_cast<float>(relief_side)));
-}
-
-auto levels_over(const imaging_erosion& asked, std::uint32_t width, std::uint32_t height) -> imaging_erosion_levels {
-    constexpr auto smallest_side = 8.0F;
-    constexpr auto fewest_steps = 16.0F;
-    const auto& [storm, ground] = asked.process;
-    const auto texel = mean_texel(asked.domain);
-    const auto halvings = [](float ratio, std::uint32_t least, std::uint32_t most) static { return std::clamp(ratio >= 2.0F ? static_cast<std::uint32_t>(std::ilogb(ratio)) : 0U, least, most); };
-    const auto deepest = halvings(static_cast<float>(std::min(width, height)) / smallest_side, 0U, std::numeric_limits<std::uint32_t>::digits);
-    const auto finest = halvings(ground.scale / texel, 0U, deepest);
-    const auto coarsest = halvings(ground.travel / (fewest_steps * texel), finest, deepest);
-    const auto travelled = std::ranges::fold_left(std::views::iota(finest, coarsest + 1U), 0.0F, [&](float sum, std::uint32_t level) {
-        const auto size = std::ldexp(texel, static_cast<int>(level));
-        return sum + static_cast<float>(steps_over(ground, size)) * size;
-    });
-    return {.finest = finest, .coarsest = coarsest, .dose = storm.storms / travelled};
-}
-
 // --- [PASSES]
 
 auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> Plan {
+    constexpr auto smallest_side = 8.0F;
+    constexpr auto fewest_steps = 16.0F;
     Plan plan{request, imaging_erosion_role_ground};
-    const auto [finest, coarsest, dose] = levels_over(asked, request.width, request.height);
+    const auto& [storm, bed] = asked.process;
     const auto across = [&](std::uint32_t level) { return std::max(request.width >> level, 1U); };
     const auto down = [&](std::uint32_t level) { return std::max(request.height >> level, 1U); };
     const auto image = [&](scheduling_format format, std::uint32_t level) { return plane(format, across(level), down(level)); };
+
+    // --- [LEVELS]
+
     const auto over = [&](std::uint32_t level) {
         const auto& texel = asked.domain.texel_size;
         return Relief_domain{
@@ -89,6 +71,18 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
             .down = asked.domain.down
         };
     };
+    const auto length = [&](std::uint32_t level) { return std::sqrt(over(level).texel_size.x * over(level).texel_size.y); };
+    const auto steps = [&](std::uint32_t level) { return static_cast<std::uint32_t>(std::clamp(std::ceil(bed.travel / length(level)), 1.0F, static_cast<float>(relief_side))); };
+    const auto halvings = [](float ratio, std::uint32_t least, std::uint32_t most) static { return std::clamp(ratio >= 2.0F ? static_cast<std::uint32_t>(std::ilogb(ratio)) : 0U, least, most); };
+    const auto deepest = halvings(static_cast<float>(std::min(request.width, request.height)) / smallest_side, 0U, std::numeric_limits<std::uint32_t>::digits);
+    const auto finest = halvings(bed.scale / length(0U), 0U, deepest);
+    const auto coarsest = halvings(bed.travel / (fewest_steps * length(0U)), finest, deepest);
+    const auto levels = std::views::iota(finest, coarsest + 1U);
+    const auto run = [&](std::uint32_t level) { return static_cast<float>(steps(level)) * length(level); };
+    const std::array dose{storm.storms / std::ranges::fold_left(levels | std::views::transform(run), 0.0F, std::plus{}), storm.storms / run(finest)};
+
+    // --- [INPUTS]
+
     const auto pass = [&](const char* function, std::uint32_t level, std::initializer_list<Resource> written, std::initializer_list<Resource> read) {
         plan.update({.function = function, .grid = {across(level), down(level), 1U}, .cut = scheduling_axis_flags_all},
             written,
@@ -97,12 +91,11 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
     };
     const auto given = [&](imaging_erosion_role role) { return plan.supplied(role, image(scheduling_format_any, 0U)); };
     const auto when = [](bool holds, auto make) { return holds ? make() : Resource::none; };
-
     const auto heights = given(imaging_erosion_role_levels);
     const auto hardness = given(imaging_erosion_role_hardness);
     const auto pores = given(imaging_erosion_role_pores);
     const auto supply = given(imaging_erosion_role_supply);
-    const auto bed = given(imaging_erosion_role_bed);
+    const auto colors = given(imaging_erosion_role_bed);
     const auto sources = given(imaging_erosion_role_sources);
     const auto sky = given(imaging_erosion_role_sky);
     const auto loose = given(imaging_erosion_role_loose);
@@ -110,47 +103,48 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
     const auto damp = given(imaging_erosion_role_damp);
     const bool soils = plan.wants(imaging_erosion_role_soil);
     const bool crusts = plan.wants(imaging_erosion_role_crust);
-
-    // --- [ARRIVAL]
-
-    const auto fallen = [&](Resource finer, std::uint32_t level) {
-        const auto arrival = plan.scratch(image(scheduling_format_rgba16_float, level));
-        pass("imaging_erosion_arrival", level, {arrival}, {heights, sky, finer});
-        return arrival;
-    };
-    std::vector<Resource> arrivals{};
-    std::ranges::for_each(std::views::indices(coarsest + 1U), [&](std::uint32_t level) { arrivals.push_back(fallen(level > 0U ? arrivals.back() : Resource::none, level)); });
+    const bool windy = storm.push.x != 0.0F || storm.push.y != 0.0F;
 
     // --- [STORM]
 
-    const auto laid = [&](std::uint32_t level) {
-        return Ground{.state = plan.scratch(image(scheduling_format_rgba32_float, level)), .soil = plan.scratch(image(scheduling_format_rgba16_float, level)), .crust = when(crusts, [&] {
-                          return plan.scratch(image(scheduling_format_rgba32_float, level));
-                      })};
-    };
     const auto soil = when(soils, [&] { return plan.result(imaging_erosion_role_soil, image(scheduling_format_rgba16_float, finest)); });
     const auto runoff = plan.result(imaging_erosion_role_runoff, image(scheduling_format_rg16_float, finest));
     const auto begun = [&](const Ground& target, const Ground& coarse, std::uint32_t level) {
-        pass("imaging_erosion_begin", level, {target.state, target.soil, target.crust}, {heights, coarse.state, loose, coarse.soil, grains, damp, coarse.crust});
-        return target;
+        pass("imaging_erosion_begin", level, {target.state, target.soil, target.crust}, {heights, coarse.state, loose, coarse.soil, grains, damp});
+        return Ground{.state = target.state, .soil = target.soil, .crust = target.crust, .airborne = coarse.airborne};
     };
     const auto stormed = [&](const Ground& coarse, std::uint32_t level) {
-        const std::array grounds{laid(level), laid(level)};
+        const auto pair = [&](bool holds, scheduling_format format) {
+            const auto made = [&] { return when(holds, [&] { return plan.scratch(image(format, level)); }); };
+            return std::array{made(), made()};
+        };
+        const auto states = pair(true, scheduling_format_rgba32_float);
+        const auto matters = pair(soils, scheduling_format_rgba16_float);
+        const auto salts = pair(crusts && level == finest, scheduling_format_rgba32_float);
+        const auto airs = pair(windy, scheduling_format_r32_float);
         const auto shares = plan.scratch(image(scheduling_format_rgba16_float, level));
-        const auto steps = steps_over(asked.process.ground, mean_texel(over(level)));
-        return std::ranges::fold_left(std::views::indices(steps), begun(grounds[0], coarse, level), [&](const Ground& held, std::uint32_t step) {
-            const bool last = level == finest && step + 1U == steps;
-            auto next = grounds[(step + 1U) % 2U];
-            next.soil = last && soils ? soil : next.soil;
-            pass("imaging_erosion_shares", level, {shares}, {held.state, arrivals[level]});
+        const auto arrival = plan.scratch(image(scheduling_format_rgba16_float, level));
+        pass("imaging_erosion_arrival", level, {arrival}, {heights, sky});
+        const auto other = [](const std::array<Resource, 2U>& planes, Resource held) static { return planes[held == planes[0] ? 1U : 0U]; };
+        const auto blown = [&](const Ground& held) {
+            const Ground next{.state = other(states, held.state), .soil = held.soil, .crust = held.crust, .airborne = other(airs, held.airborne)};
+            pass("imaging_erosion_saltation", level, {next.state, next.airborne}, {held.state, held.airborne, arrival});
+            return next;
+        };
+        const Ground start{.state = states[0], .soil = matters[0], .crust = salts[0]};
+        return std::ranges::fold_left(std::views::indices(steps(level)), begun(start, coarse, level), [&](const Ground& before, std::uint32_t step) {
+            const bool last = level == finest && step + 1U == steps(level);
+            const auto held = windy ? blown(before) : before;
+            const Ground next{.state = other(states, held.state), .soil = last ? soil : other(matters, held.soil), .crust = other(salts, held.crust), .airborne = held.airborne};
+            pass("imaging_erosion_shares", level, {shares}, {held.state});
             pass("imaging_erosion_step",
                 level,
                 {next.state, next.soil, next.crust, last ? runoff : Resource::none},
-                {held.state, shares, arrivals[level], hardness, pores, supply, held.soil, bed, held.crust, sources});
+                {held.state, shares, arrival, hardness, pores, supply, held.soil, colors, held.crust, sources});
             return next;
         });
     };
-    const auto ended = std::ranges::fold_left(std::views::iota(finest, coarsest + 1U) | std::views::reverse, Ground{}, stormed);
+    const auto ended = std::ranges::fold_left(levels | std::views::reverse, Ground{}, stormed);
 
     // --- [REST]
 
@@ -164,8 +158,6 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
-
-imaging_erosion_levels imaging_erosion_levels_of(const imaging_erosion* const erosion, const std::uint32_t width, const std::uint32_t height) noexcept { return levels_over(*erosion, width, height); }
 
 size_t imaging_erosion_plan(
     const imaging_erosion* const erosion, const scheduling_request* const request, void* _Nullable const storage, const size_t size, scheduling_refusal* _Nullable const refusal) noexcept {

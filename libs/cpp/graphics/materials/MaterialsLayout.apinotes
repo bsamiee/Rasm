@@ -5,6 +5,7 @@ Tags:
     - { Name: material_design, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
     - { Name: material_program, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
     - { Name: material_bake, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
+    - { Name: material_atlas, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
     - { Name: material_lighting, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
     - { Name: material_sampler, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
     - { Name: material_scene, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }

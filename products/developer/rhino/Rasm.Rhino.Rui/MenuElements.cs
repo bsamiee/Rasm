@@ -9,20 +9,19 @@ namespace Rasm.Rhino.Rui;
 
 internal sealed class MenuElements(RuiDocument document) {
     internal Fin<RuiElement> Extended(Seq<MenuExtension> extensions)
-        => from _ in extensions.Traverse(static extension => Unlinked(extension.Groups, extension.Text)).As()
+        => from _ in extensions.Traverse(static extension => extension.Validate().Bind(_ => Unlinked(extension.Groups, extension.Text))).As()
            from sections in extensions.Traverse(extension => Rows(MenuEntry.Of(document.Id, extension), Some(extension.Text))).As()
            let rows = sections.Flatten()
            select new RuiElement(RuiElement.Node("menu", RuiFile.ExtensionsId(document.Id), rows.Map(static row => row.Element)),
                HostPlatforms.All, rows.Bind(static row => row.Scripts));
 
-    internal Fin<Option<RuiElement>> Menu(CommandItem<Macro>.Menu menu)
-        => Unlinked(menu.Groups, menu.Presentation.Name)
+    internal Fin<Option<RuiElement>> Menu(CommandItem<Macro> menu)
+        => Unlinked([[menu]], menu.Presentation.Name)
             .Bind(_ => Submenu(RuiFile.MenuId(document.Id, menu), menu.Presentation, MenuEntry.Of(document.Id, menu), None));
 
     private static Fin<Unit> Unlinked(Seq<Seq<CommandItem<Macro>>> groups, string subject)
-        => Fault.Unless(!groups.Flatten().Exists(static root => SuperEnumerable.TraverseDepthFirst(root,
-                static item => item is CommandItem<Macro>.Menu menu ? menu.Groups.Flatten() : Seq<CommandItem<Macro>>())
-            .Any(static item => item is CommandItem<Macro>.Link)), RuiReason.Linked, subject);
+        => Fault.Unless(!groups.Flatten().Exists(static root => SuperEnumerable.TraverseDepthFirst(root, static item => item.Groups.Flatten())
+            .Any(static item => item.Link.IsSome)), RuiReason.Linked, subject);
 
     private Fin<Option<RuiElement>> Submenu(Guid id, CommandPresentation presentation, Seq<MenuEntry<Macro>> entries, Option<string> path)
         => Rows(entries, None).Map(rows => Optional(rows).Filter(static children => !children.IsEmpty).Map(children => {
@@ -32,23 +31,21 @@ internal sealed class MenuElements(RuiDocument document) {
         }));
 
     private Fin<Seq<RuiElement>> Rows(Seq<MenuEntry<Macro>> entries, Option<string> path)
-        => toSeq(entries.Segment(static row => row is MenuEntry<Macro>.Separator))
-            .Traverse(section => toSeq(section).Traverse(entry => Entry(entry, path)).As()
+        => toSeq(entries.Segment(static row => row.Item.IsNone))
+            .Traverse(section => toSeq(section).Choose(static entry => entry.Item.Map(item => (Entry: entry, Item: item))).Traverse(row => Line(row.Entry, row.Item, path)).As()
                 .Map(rows => (Gap: section[0].Id, Rows: rows.Somes().Strict()))).As()
             .Map(groups => RuiElement.Separated(groups, (id, scope) =>
                 RuiElement.Node("menu_item", id, Placed(path), RuiElement.Platforms(scope), new XAttribute("item_type", "separator"))));
 
-    private Fin<Option<RuiElement>> Entry(MenuEntry<Macro> entry, Option<string> path)
-        => entry switch {
-            MenuEntry<Macro>.Separator => Option<RuiElement>.None,
-            MenuEntry<Macro>.Submenu submenu => Submenu(submenu.Id, submenu.Menu.Presentation, submenu.Children, path),
-            MenuEntry<Macro>.Item item => document.Script(Some(item.Run.Action), item.Run.Presentation).Map(macro => Some(new RuiElement(
-                RuiElement.Node("menu_item", item.Id, Placed(path), RuiElement.Platforms(item.Run.Presentation.Platforms),
-                    item.Run.Marked.Map(_ => new XAttribute("item_type", item.Mark.Key)).ToSeq(),
-                    item.Run.Enabled.IsSome || item.Run.Marked.IsSome ? new XAttribute("DemandLoadUpdatePlugIn", value: true) : null,
-                    document.Text("text", item.Run.Presentation.Caption), new XElement("macro_id", macro.Id)),
-                item.Run.Presentation.Platforms, [macro]))),
-        };
+    private Fin<Option<RuiElement>> Line(MenuEntry<Macro> entry, CommandItem<Macro> item, Option<string> path)
+        => !entry.Children.IsEmpty
+            ? Submenu(entry.Id, item.Presentation, entry.Children, path)
+            : document.Script(item.Action, item.Presentation).Map(macro => Some(new RuiElement(
+                RuiElement.Node("menu_item", entry.Id, Placed(path), RuiElement.Platforms(item.Presentation.Platforms),
+                    item.Marked.Map(_ => new XAttribute("item_type", entry.Exclusive ? "radio" : "check")).ToSeq(),
+                    item.Enabled.IsSome || item.Marked.IsSome ? new XAttribute("DemandLoadUpdatePlugIn", value: true) : null,
+                    document.Text("text", item.Presentation.Caption), new XElement("macro_id", macro.Id)),
+                item.Presentation.Platforms, [macro])));
 
     private static Seq<XAttribute> Placed(Option<string> path) => path.Map(static held => new XAttribute("ExtendRhinoMenu", held)).ToSeq();
 }

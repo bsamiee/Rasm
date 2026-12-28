@@ -28,9 +28,9 @@
         }
     },
     "material_condensation": {
-        "cold_bottle": { "synonyms": ["dew", "sweating glass"], "largest": 0.0042, "grades": 6, "coverage": 0.55, "contact": 1.15, "unevenness": 0.11, "ior": 1.333, "fall": 1.5708, "runs": 0.045, "run_share": 0.45, "run_length": 0.12, "regrowth": 0.125, "tail": 1.7, "meander": 0.2, "seed": 4, "tide": 0.00012 },
-        "breath": { "synonyms": ["misted", "fogged up"], "largest": 0.0003, "grades": 4, "coverage": 0.55, "contact": 0.8, "unevenness": 0.08, "ior": 1.333, "fall": 1.5708, "tail": 1.0, "seed": 5, "tide": 0.00012 },
-        "rain": { "synonyms": ["wet", "raindrops"], "largest": 0.007, "grades": 4, "coverage": 0.2, "contact": 0.95, "unevenness": 0.15, "ior": 1.333, "fall": 1.5708, "runs": 0.06, "run_share": 0.35, "run_length": 0.25, "regrowth": 0.25, "tail": 1.7, "meander": 0.2, "seed": 6, "tide": 0.00012 },
+        "cold_bottle": { "synonyms": ["dew", "sweating glass"], "largest": 0.0042, "grades": 6, "coverage": 0.55, "contact": 1.15, "unevenness": 0.11, "ior": 1.333, "runs": 0.045, "run_share": 0.45, "run_length": 0.12, "regrowth": 0.125, "tail": 1.7, "meander": 0.2, "seed": 4, "tide": 0.00012 },
+        "breath": { "synonyms": ["misted", "fogged up"], "largest": 0.0003, "grades": 4, "coverage": 0.55, "contact": 0.8, "unevenness": 0.08, "ior": 1.333, "tail": 1.0, "seed": 5, "tide": 0.00012 },
+        "rain": { "synonyms": ["wet", "raindrops"], "largest": 0.007, "grades": 4, "coverage": 0.2, "contact": 0.95, "unevenness": 0.15, "ior": 1.333, "runs": 0.06, "run_share": 0.35, "run_length": 0.25, "regrowth": 0.25, "tail": 1.7, "meander": 0.2, "seed": 6, "tide": 0.00012 },
         "water_spots": {
             "synonyms": ["limescale", "hard water marks"],
             "largest": 0.005,
@@ -39,7 +39,6 @@
             "contact": 0.7,
             "unevenness": 0.16,
             "ior": 1.333,
-            "fall": 1.5708,
             "runs": 0.07,
             "run_share": 0.3,
             "run_length": 0.2,
@@ -52,6 +51,7 @@
             "crust": 6e-6,
             "seed": 9
         },
-        "shower_mirror": { "base": "cold_bottle", "largest": 0.0045, "coverage": 0.6, "contact": 0.85, "runs": 0.055, "run_share": 0.6, "run_length": 0.45, "regrowth": 0.25, "lime": [0.72, 0.71, 0.68], "dried": 0.45, "tide": 0.00008, "crust": 2e-6, "seed": 12 }
+        "shower_mirror": { "synonyms": ["steamed up mirror"], "base": "cold_bottle", "largest": 0.0045, "coverage": 0.6, "contact": 0.85, "runs": 0.055, "run_share": 0.6, "run_length": 0.45, "regrowth": 0.25, "lime": [0.72, 0.71, 0.68], "tide": 0.00008, "crust": 2e-6, "seed": 12 },
+        "drying_mirror": { "base": "shower_mirror", "dried": 0.2 }
     }
 }

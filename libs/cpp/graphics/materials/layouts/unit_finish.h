@@ -1,7 +1,7 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
 #include "units.h"
 #ifdef __METAL_VERSION__
@@ -14,13 +14,13 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.1F) material_bevel {
+typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_bevel {
     material_edge_section section MEANING("Shape the face takes toward the edge");
     float drop PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of the ground past the edge, below the foot of the section") USUAL(0.0F, 0.02F);
     STAGE
 } material_bevel;
 
-typedef struct material_piece_shade {
+typedef struct SUBJECT(variation) material_piece_shade {
     uint32_t kind WORD("Kind of piece it is, every kind where none is stated");
     uint32_t lot WORD("Lot the pieces came from, every lot where none is stated");
     packed_float3 tint TINT("Color of these pieces over that of the body, black where they keep it");

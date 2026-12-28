@@ -24,10 +24,11 @@ public import ShadingLayout
 
         @unsafe fileprivate func whole(in arena: RecordArena) -> Whole_sheet {
             unsafe Whole_sheet(
-                paper: paper, folds: .init(first: arena.list(folds), count: UInt32(clamping: folds.count), offset: 0), curls: .init(first: arena.list(curls), count: UInt32(clamping: curls.count), offset: 0),
-                rips: .init(first: arena.list(rips), count: UInt32(clamping: rips.count), offset: 0), points: .init(first: arena.list(points), count: UInt32(clamping: points.count), offset: 0),
-                fasteners: .init(first: arena.list(fasteners), count: UInt32(clamping: fasteners.count), offset: 0), waves: .init(first: arena.list(waves), count: UInt32(clamping: waves.count), offset: 0),
-                marks: .init(first: arena.list(marks), count: UInt32(clamping: marks.count), offset: 0))
+                paper: paper, folds: .init(first: arena.list(folds), count: UInt32(clamping: folds.count), offset: 0),
+                curls: .init(first: arena.list(curls), count: UInt32(clamping: curls.count), offset: 0), rips: .init(first: arena.list(rips), count: UInt32(clamping: rips.count), offset: 0),
+                points: .init(first: arena.list(points), count: UInt32(clamping: points.count), offset: 0),
+                fasteners: .init(first: arena.list(fasteners), count: UInt32(clamping: fasteners.count), offset: 0),
+                waves: .init(first: arena.list(waves), count: UInt32(clamping: waves.count), offset: 0), marks: .init(first: arena.list(marks), count: UInt32(clamping: marks.count), offset: 0))
         }
     }
 
@@ -65,25 +66,24 @@ public import ShadingLayout
     public var lamp: Viewing_lamp = Viewing_lamp()
     public var head: Print_head? = nil
     public var setter: Plate_setter? = nil
-    public var rounds: Int = 6
     public var exposedRows: Int = 0
+    public var slack: Float = 0.5
+    public var interval: Float = 0
+    public var motion: motion_field = .init()
 
     // --- [PLANS]
 
-    public func plan(
-        of picture: (any MTLTexture)? = nil, reading held: [print_role: any MTLTexture] = [:], writing planes: [print_role: any MTLTexture], window: SIMD2<Int>? = nil
-    ) -> Pass.Plan {
+    public func plan(of picture: (any MTLTexture)? = nil, reading held: [print_role: any MTLTexture] = [:], writing planes: [print_role: any MTLTexture], window: SIMD2<Int>? = nil, on stream: Pass.Plan.Stream? = nil) -> Pass.Plan {
         let reading = held.merging([picture].compactMap(\.self).map { (.picture, $0) }) { stated, _ in stated }
         let drawn = [print_role.picture, .separations, .artwork, .form, .bends].lazy.compactMap { role in reading[role] ?? planes[role] }.first
         let shown = planes.first { role, _ in role.rawValue >= print_role.bare_sheet.rawValue && role != .inks }?.value ?? drawn
-        return Pass.Plan(
-            size: window ?? SIMD2(shown?.width ?? 1, shown?.height ?? 1), reading: reading.mapValues { .texture($0) }, writing: planes.mapValues { .texture($0) }, library: .imaging
-        ) { [self] request, storage, size, refusal in
+        return Pass.Plan(size: window ?? SIMD2(shown?.width ?? 1, shown?.height ?? 1), reading: reading.mapValues { .texture($0) }, writing: planes.mapValues { .texture($0) }, stream: stream, library: .imaging) {
+            [self] request, storage, size, refusal in
             let arena = RecordArena()
             let proof = unsafe Print_proof(
                 process: process, plates: .init(first: arena.list(plates.map(\.record)), count: UInt32(clamping: plates.count), offset: 0), columns: UInt32(clamping: drawn?.width ?? 1),
-                rows: UInt32(clamping: drawn?.height ?? 1), rounds: UInt32(clamping: rounds), exposed_rows: UInt32(clamping: exposedRows), head: arena.list([head].compactMap(\.self)),
-                setter: arena.list([setter].compactMap(\.self)), lamp: lamp, sheet: sheet.whole(in: arena))
+                rows: UInt32(clamping: drawn?.height ?? 1), exposed_rows: UInt32(clamping: exposedRows), head: head ?? Print_head(), setter: arena.list([setter].compactMap(\.self)), lamp: lamp,
+                sheet: sheet.whole(in: arena), slack: slack, interval: interval, motion: motion)
             return unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: proof) { proof in unsafe imaging_print_plan(proof, request, storage, size, refusal) } }
         }
     }
@@ -98,6 +98,29 @@ public import ShadingLayout
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PRESSES]
+
+extension ImagePrint {
+    public init(_ process: Print_process, plates rows: some BitwiseCopyable, on sheet: Sheet = Sheet()) {
+        let plates = withUnsafeBytes(of: rows) { bytes in unsafe Array(bytes.bindMemory(to: Print_plate.self)) }
+        self.init(process: process, plates: plates.enumerated().map { index, record in Plate(name: "\(index + 1)", record: record) }, sheet: sheet)
+    }
+
+    public static let offset = Self(.offset, plates: Print_plate.offset)
+    public static let newsprint = Self(.newsprint, plates: Print_plate.newsprint)
+    public static let risograph = Self(.risograph, plates: Print_plate.risograph)
+    public static let screenPrint = Self(.screenPrint, plates: Print_plate.screenPrint)
+    public static let letterpress = Self(.letterpress, plates: Print_plate.letterpress)
+    public static let engraving = Self(.engraving, plates: Print_plate.engraving)
+    public static let mezzotint = Self(.mezzotint, plates: Print_plate.mezzotint)
+    public static let linocut = Self(.linocut, plates: Print_plate.linocut)
+    public static let woodblock = Self(.woodblock, plates: Print_plate.woodblock)
+    public static let thermal = Self(.thermal, plates: Print_plate.thermal)
+    public static let photocopy = Self(.photocopy, plates: Print_plate.photocopy)
+    public static let dotMatrix = Self(.dotMatrix, plates: Print_plate.dotMatrix)
+    public static let screenPrintOnDark = Self(.screenPrintOnDark, plates: Print_plate.screenPrintOnDark)
+}
 
 // --- [CAPTURES]
 

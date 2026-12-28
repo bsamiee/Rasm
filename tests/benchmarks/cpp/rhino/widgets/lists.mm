@@ -105,7 +105,7 @@ struct Placement_tree {
 
 auto bounds_of(rhino_session& session, rhino_handle list) -> ON_BoundingBox {
     rhino_bounding_box bounds{};
-    return rhino_display_list_bounds_read(&session, list, &bounds) == rhino_status_done ? std::bit_cast<ON_BoundingBox>(bounds) : ON_BoundingBox::EmptyBoundingBox;
+    return rhino_display_list_bounds_read(&session, list, 0U, {}, &bounds) == rhino_status_done ? std::bit_cast<ON_BoundingBox>(bounds) : ON_BoundingBox::EmptyBoundingBox;
 }
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -214,7 +214,7 @@ auto values_case_of(std::uint32_t count, Program_kind kind, std::mt19937& engine
         const auto warmed = bounds_of(session, list);
         verify(state, warmed.IsValid(), "could not evaluate initial display-list bounds");
         const auto frame = [&](std::span<const double> values) {
-            const bool changed = rhino_display_list_values_set(&session, list, 0U, values.data(), values.size(), {}, nullptr) == rhino_status_done;
+            const bool changed = rhino_display_list_values_set(&session, list, 0U, values.data(), values.size(), {}) == rhino_status_done;
             return changed ? bounds_of(session, list) : ON_BoundingBox::EmptyBoundingBox;
         };
         const Bounds_pair last = measure_batch(state, 2, [&] { return Bounds_pair{.updated = frame(scenario.targets), .restored = frame(scenario.fixture.values)}; });

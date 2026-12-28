@@ -244,7 +244,7 @@ auto drawable(const effect_sky_fog& fog, std::uint32_t row) -> std::expected<voi
 
 auto drawable(const effect_sky_night& night) -> std::expected<void, scheduling_refusal> {
     return every(within("night.count", night.count, 0.0, effect_sky_most_stars),
-        within("night.faintest", double{night.faintest}, -5.0, 10.9),
+        within("night.faintest", double{night.faintest}, -1.0, 10.9),
         within("night.spread", double{night.spread}, 1.0e-6, 0.05),
         within("night.shutter", double{night.shutter}, 0.0, 3600.0));
 }
@@ -440,11 +440,9 @@ auto daylight(double elevation) -> double {
 
 auto scene_over(const effect_sky_place& place, effect_sky_night* night) -> effect_sky_scene {
     constexpr auto shown = 1.6;
-    constexpr auto full_moon = 0.27 / 2.4e-6;
     constexpr auto starlight = 2.0e-3;
     const auto seen = effect_sky_bodies_read(&place);
-    const auto elevation = std::asin(std::clamp(double{seen.sun.direction.y}, -1.0, 1.0)) * 180.0 / std::numbers::pi;
-    const auto moonlight = full_moon * double{seen.moon.light.y} * std::max(double{seen.moon.direction.y}, 0.0);
+    const auto lit = [](const effect_sky_body& body) static { return double{body.light.y} * daylight(std::asin(std::clamp(double{body.direction.y}, -1.0, 1.0)) * 180.0 / std::numbers::pi); };
     const auto turned = [&] {
         night->turn = seen.stars;
         return night;
@@ -457,7 +455,7 @@ auto scene_over(const effect_sky_place& place, effect_sky_night* night) -> effec
     scene.count = 2U;
     scene.discs = 1U;
     scene.samples = 32U;
-    scene.exposure = static_cast<float>(shown / (daylight(elevation) + moonlight + starlight));
+    scene.exposure = static_cast<float>(shown / (lit(seen.sun) + lit(seen.moon) + starlight));
     scene.most = greatest_half;
     scene.night = night != nullptr ? turned() : nullptr;
     return scene;

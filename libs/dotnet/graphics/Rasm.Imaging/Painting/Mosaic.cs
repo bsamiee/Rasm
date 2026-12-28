@@ -1,71 +1,116 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
-using System.Numerics;
-using Rasm.Editing.Properties;
+using System.Globalization;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using UnitsNet;
 using Wacton.Unicolour;
-using Wacton.Unicolour.Datasets;
 
 namespace Rasm.Imaging.Painting;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record Mosaic : IEffect<Mosaic> {
-    public sealed record Square : Mosaic;
-
-    public sealed record Cellular(
-        [property: Description("Exponent of the Minkowski distance to each site, 2 measuring straight-line distance")][property: Range(0f,
-            float.MaxValue, MinimumIsExclusive = true)]
-        float Exponent = 2f,
-        [property: Description("0 places sites on a square lattice, 1 scatters each across its cell")][property: Range(0f, 1f)] float Randomness = 1f,
-        int Seed = 0) : Mosaic {
-        public EffectClock Clock { get; init; } = EffectClock.Default with { Pace = 0f, Hold = Hold.MinValue };
+public closed record Tiling : ProceduralField {
+    [Description("Pieces set over a picture, each in the color of what it covers or of a glass on hand")]
+    public sealed record Laid(Picture Input, Mosaic Mosaic, HashSeed Cuts, HashSeed Faces, Gamut Working) : Tiling {
+        public Option<Picture> Detail { get; init; }
+        public Option<Picture> Glasses { get; init; }
+        public Option<Picture> Borders { get; init; }
     }
 
-    [Description("Side of each square cell, or spacing of cellular sites")]
-    [Usual(0.002d, 0.08d)] public ShortSideLength Size { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(24d));
+    [Description("A picture set in the characters of a sheet")]
+    public sealed record Typeset(Picture Input, GlyphPage Page, Glyphs Sheet, HashSeed Seed, Gamut Working) : Tiling;
 
-    [Description("Width of the joint between adjacent tiles")]
-    public Option<ShortSideLength> Grout { get; init; }
+    public sealed record Glyphs : Tiling {
+        public Seq<string> Elements { get; }
+        public Option<string> Font { get; }
+        public double Cell { get; }
+        public int Columns { get; }
+        public PixelExtent Extent { get; }
 
-    public Unicolour GroutColor { get; init; } = Css.Black;
+        private Glyphs(Seq<string> elements, Option<string> font, double cell, int columns, PixelExtent extent) => (Elements, Font, Cell, Columns, Extent) = (elements, font, cell, columns, extent);
 
-    [Description("Width of the beveled rim of a tile")]
-    public Option<ShortSideLength> Bevel { get; init; }
+        public int Side => Extent.Width / Columns;
 
-    [Description("Direction of the light along the tile surface")]
-    public Angle Lighting { get; init; } = Angle.FromDegrees(-45d);
+        [MethodShape]
+        public static Fin<Glyphs> Validated(string characters, double cell, Option<string> font = default)
+            => from sized in Fault.Unless(cell is > 0d and <= int.MaxValue, ImagingReason.Range, (characters, cell))
+               let starts = StringInfo.ParseCombiningCharacters(characters)
+               let glyphs = toSeq(starts.Zip(starts.Skip(1).Append(characters.Length), (start, end) => characters[start..end])).Strict()
+               from distinct in Fault.Unless(
+                   !glyphs.IsEmpty && glyphs.Distinct().Count == glyphs.Count
+                   && glyphs.ForAll(static glyph => char.GetUnicodeCategory(glyph, 0)
+                       is not (UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)),
+                   ImagingReason.Range, (characters, cell))
+               let side = (int)double.Ceiling(cell)
+               let columns = (int)double.Ceiling(double.Sqrt(glyphs.Count))
+               let rows = 1 + (glyphs.Count - 1) / columns
+               from atlas in PixelExtent.Validated(int.CreateSaturating((long)columns * side), int.CreateSaturating((long)rows * side))
+               select new Glyphs(glyphs, font, cell, columns, atlas);
+    }
+}
 
-    [Description("Change in exposure across the beveled rim in stops")]
-    public float Relief { get; init; } = 0.65f;
+public sealed record Glass(
+    Unicolour Color,
+    [property: Description("Share of its color the glass returns as a mirror does, 1 for gold leaf")][property: Range(0d, 1d)] float Mirror = 0f);
 
-    public static Mosaic Default { get; } = new Square();
+public sealed partial record Mosaic : IEffect<Mosaic> {
+    [Description("Time that breaks and sets the pieces anew")]
+    public EffectClock Clock { get; init; } = EffectClock.Default with { Pace = 0f, Hold = Hold.MinValue };
 
-    public EffectNeeds Needs
-        => this switch {
-            Square => EffectNeeds.None,
-            Cellular { Clock: var clock } => clock.Reseeding,
-        };
+    [Description("Glasses on hand, of which every piece takes the nearest. Without any it keeps the color of the picture")]
+    public Seq<Glass> Glasses { get; init; }
+
+    [Description("Glasses of the rows beside a contour, from the contour outward")]
+    public Seq<Glass> Borders { get; init; }
+
+    [Description("Rendered plane that shows where tesserae shrink")]
+    public Option<PlaneRole> DetailPlane { get; init; }
+
+    public EffectNeeds Needs => Clock.Reseeding with { Guides = DetailPlane.ToSeq() };
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+        return from detail in DetailPlane.Traverse(context.Required).As()
+               from glasses in Table(Glasses)
+               from borders in Table(Borders)
+               let draw = Clock.At(context).Period
+               select Some(context.Replacement(new Tiling.Laid(input, this, context.Seeded(Cuts.Seed, draw), context.Seeded(Setting.Seed, draw), context.Working) {
+                   Detail = detail, Glasses = glasses, Borders = borders,
+               }));
+
+        Fin<Option<Picture>> Table(Seq<Glass> held)
+            => held.IsEmpty
+                ? Option<Picture>.None
+                : Picture.Table([.. held.Map(glass => context.Working.Linear(glass.Color) with { W = glass.Mirror })]).Map(Some);
+    }
+}
+
+public sealed partial record GlyphPage : IEffect<GlyphPage> {
+    public static Seq<EffectLook<GlyphPage>> Looks => [
+        .. Presets.Map(static preset => new EffectLook<GlyphPage>(preset.Key, preset.Value) { Caption = preset.Title }),
+        new("Binary", Default with { Characters = " 01" }),
+        new("Numbers", Default with { Characters = " 0123456789" }),
+        new("Arithmetic", Default with { Characters = " +-*/=<>^%" }),
+        new("Latin", Default with { Characters = " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz" }),
+        new("Mixed", Default with { Characters = " .:-=+*#%@01xX" }),
+    ];
+
+    [Description("Graphemes the page is set in, a character for each. A cell takes the one with the ink its light asks for")]
+    public string Characters { get; init; } = " .:-=+*#%@";
+
+    [Description("PostScript name of an installed font face. Leave unset for the host's monospaced font")]
+    public Option<string> Font { get; init; }
+
+    [Description("Whether cells are as wide as the font spaces its characters, in place of the stated proportion")]
+    public bool FontSpacing { get; init; }
+
+    [Description("Time that draws new characters and colors for the cells")]
+    public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.Create(NodaTime.Duration.FromSeconds(0.25d)) };
+
+    public EffectNeeds Needs => Jitter is 0f && Coloring is not GlyphColoring.PerCell ? EffectNeeds.None : Clock.Reseeding;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from size in Fault.Unless(Size > 0f && float.IsFinite((float)Lighting.Radians) && float.IsFinite(Relief), ImagingReason.Range, (Size, Lighting, Relief))
-           let pitch = Size.Pixels(context.Canvas)
-           let heading = float.SinCos((float)Lighting.Radians)
-           let light = new Vector2(heading.Cos, heading.Sin) * Relief
-           let grout = (float)Grout.Pixels(context.Canvas)
-           let bevel = (float)Bevel.Pixels(context.Canvas)
-           from field in this switch {
-               Square => Fin.Succ<Tiling>(new Tiling.MosaicCells(input, pitch, grout, bevel, light, GroutColor, context.Encoding)),
-               Cellular cellular => VoronoiNoise.TryCreate(
-                   NoiseDimensions.Two, NoiseBasis.Perlin.Plain.Noise.Octaves, VoronoiFeature.F1, cellular.Exponent,
-                   cellular.Randomness, 0f, out VoronoiNoise? sites, out Fault<ImagingReason>? fault)
-                   ? new Tiling.MosaicSites(
-                       input, (float)pitch, new NoiseBasis.Voronoi(sites), context.Seeded(cellular.Seed, cellular.Clock.At(context).Period),
-                       grout, bevel, light, GroutColor, context.Encoding)
-                   : fault,
-           }
-           select Some(context.Replacement(field));
+        => from sheet in Tiling.Glyphs.Validated(Characters, Size.Pixels(context.Canvas), Font)
+           select Some(context.Replacement(new Tiling.Typeset(input, this, sheet, context.Seeded(Seed, Clock.At(context).Period), context.Working)));
 }

@@ -203,7 +203,7 @@ internal closed record PointerCapture {
             Mount moved = mount.Replied(ended, Some(tracking.Owner));
             Seq<IO<Unit>> released = tracking.Opened ? tracking.Track.Cancelled() : ended.Track.Map(live => live.Released(last)).IfNone([]);
             Mount done = moved.Ran(Some(tracking.Owner), tracking.Released + released
-                + ended.Track.Bind(static live => live.Lifted).Bind(lifted => Pointers.Received(map, pane, press.At, lifted, Some(tracking.Owner))).ToSeq());
+                + ended.Track.Bind(static live => live.Lifted).Bind(lifted => Pointers.Received(map, pane, press.At, lifted, tracking.Owner)).ToSeq());
             return press.Dragged.IsSome ? done : done.Picked(map, tracking.Owner);
         }
 
@@ -214,8 +214,8 @@ internal closed record PointerCapture {
                 let preview = Pointers.Previewed(map, live).Map(view => next.Laid.Painted(pane, view, now))
                 let outside = Pointers.Lifted(map, live).Bind(static lift => lift.Outside)
                 select (next with { Pointers = next.Pointers with { Capture = None } }).WithEffects(live.Released + live.Track.Released(press with { Tree = tracking.Owner.Head.Bind(map.Presented) }))
-                    .Lifting(lifted.Map(HostRequest (transfer) => new HostRequest.Drag(pane, transfer, press.At) {
-                        Preview = preview, Outside = outside.Map(follow => follow(transfer)),
+                    .Lifting(lifted.Transfer.Map(HostRequest (transfer) => new HostRequest.Drag(pane, transfer, press.At) {
+                        Preview = preview, Outside = outside.Map(follow => follow(lifted.Keys)),
                     }))).IfNone(next);
     }
 }

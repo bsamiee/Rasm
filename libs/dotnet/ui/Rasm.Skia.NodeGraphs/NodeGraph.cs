@@ -8,6 +8,7 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
@@ -28,7 +29,7 @@ namespace Rasm.Skia.NodeGraphs;
     Arrow keys go from node to node, Command moves one, Space chooses, Delete deletes, and the menu key lists the rest
     """)]
 public sealed record NodeGraph(Snapshot<Graph> State, Interaction.Navigate Navigation) : View.Component {
-    public GraphLayout Layout { get; init; } = GraphLayout.Default;
+    public GraphLayout Layout { get; init; } = new();
 
     [Description("Solves the layout beside the interface. Without one it is solved as the graph is drawn")]
     public Option<GraphLayoutSession> Session { get; init; }
@@ -126,6 +127,8 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
            from up in Plane.Dimension(PhysicalAxis.Vertical)
            select new SKRect(across.Domain.From, up.Domain.From, across.Domain.To, up.Domain.To).Standardized;
 
+    private Option<SKRect> BoxOf(Key key) => Placed.FindNode(key).Map(static node => node.Box) || Placed.FindFrame(key).Map(Heading);
+
     // --- [SURFACE]
 
     internal View Surface {
@@ -137,12 +140,11 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
                 ? toHashMap(Graph.Topology.Components.Cyclic.Map(static (members, index) => members.Map(member => (member, index))).Flatten()) : [];
             Seq<(Wire Wire, Fin<WireRoute> Route)> wires = near.Map(Placed.WiresIn).IfNone(() => toSeq(Placed.Wires.Keys))
                 .Choose(key => from wire in Graph.FindWire(key) from route in Placed.Wires.Find(key) select (Wire: wire, Route: route)).Strict();
-            Seq<View> regions = Placed.Frames.Filter(frame => !Graph.Collapsed.Contains(frame.Value.Key)).Choose(frame => Figure.Region.Spanning(frame.Box).Map<View>(region =>
-                new View.Mark(region) { Style = new(StyleRole.Group) { States = Chosen.Contains(frame.Value.Key) ? [StyleState.Chosen] : [] } }));
+            Seq<View> regions = Placed.Frames.Filter(frame => !Graph.Collapsed.Contains(frame.Value.Key)).Choose(frame => Outline(frame.Value.Key, frame.Box, StyleRole.Group));
             Seq<Positioned> labels = wires.Choose(static held =>
                 from label in held.Wire.Label
-                from at in held.Route.ToOption().Bind(static route => route.Middle)
-                select new Positioned(at, new View.Text(label) { Role = TypeRole.Note, Style = StyleRole.Tag }) { Align = UnitPoint.Center });
+                from route in held.Route.ToOption()
+                select new Positioned(route.Middle, new View.Text(label) { Role = TypeRole.Note, Style = StyleRole.Tag }) { Align = UnitPoint.Center });
             Interaction.Drag<Graph> drag = new(
                 new Bound<Graph>(s_edits, Say("Graph"), Graph, edit => Edited(s_edits, Say(edit.Value.Exists(next =>
                     next.Nodes.Count == Graph.Nodes.Count && next.Frames.Count == Graph.Frames.Count) ? "Graph.Move" : "Graph.Delete"), edit)) {
@@ -154,32 +156,33 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
                 Marquee = Editor.Marquee,
                 Snaps = Editor.Snaps,
                 Face = (key, _) => (Placed.FindNode(key).Map(node => Faced(node, visible.Contains(key), kept.Contains(key))) || Placed.FindFrame(key).Map(Framed)).IfNone(View.Empty),
-                Span = key => (Placed.FindNode(key).Map(static node => node.Box) || Placed.FindFrame(key).Map(Heading)).Map(static box => new Vector2(box.Width, box.Height)),
+                Span = key => BoxOf(key).Map(static box => new Vector2(box.Width, box.Height)),
             };
             return new View.Layers(drag.Drawn(Plane, s_gridlines + regions + wires.Map(held => Wired(held.Wire, held.Route, cycles)) + Seq(new View.Plotted(Plane, labels).Grown())).Grown()
                 .Cons(Refusal.ToSeq())) {
-                Behavior = Behavior.None with { Drop = Editor.Rewires ? Some(new Drop((transfer, _, _) => Detached(transfer))) : None },
+                Behavior = Behavior.None with { Drop = Editor.Rewires ? Some(Drop.Of<Seq<Seq<Key>>>((paths, _, _) => Detached(paths))) : None },
             }.Grown();
         }
     }
 
     internal string Summary => Format.Listed(Seq(Say("Graph"), Counted("Graph.Nodes", Graph.Nodes.Count), Counted("Graph.Connections", Graph.Wires.Count)));
 
-    internal Seq<View> Outlines => Placed.Nodes.Choose(node => Figure.Region.Spanning(node.Box).Map<View>(region =>
-        new View.Mark(region) { Style = new(StyleRole.Card) { States = Chosen.Contains(node.Value.Key) ? [StyleState.Chosen] : [] } }));
+    internal Seq<View> Outlines => Placed.Nodes.Choose(node => Outline(node.Value.Key, node.Box, StyleRole.Card));
+
+    private Option<View> Outline(Key key, SKRect box, StyleRole role)
+        => Figure.Region.Spanning(box).Map<View>(region => new View.Mark(region) { Style = new(role) { States = Chosen.Contains(key) ? [StyleState.Chosen] : [] } });
 
     private Option<View> Refusal
         => from latest in Editor.State.Refused.Find(s_edits)
            from at in toSeq(Editor.State.Refused.AsIterable()).Find(row => row.Key != s_edits && row.Value == latest).Map(static row => row.Key) || Lead
-           from spot in Placed.FindNode(at).Map(static node => node.Box).Map(static box => new Vector2(box.MidX, box.MidY))
-               || Placed.FindFrame(at).Map(Heading).Map(static box => new Vector2(box.MidX, box.MidY))
-               || Placed.Wires.Find(at).Bind(static route => route.ToOption()).Bind(static route => route.Middle)
+           from spot in BoxOf(at).Map(static box => new Vector2(box.MidX, box.MidY))
+               || Placed.Wires.Find(at).Bind(static route => route.ToOption()).Map(static route => route.Middle)
                || Graph.SlotAt(at).Bind(slot => Placed.FindPort(slot.Key)).Map(static port => port.At)
-           select new View.Plotted(Plane, new Positioned(spot, Note(Worded(latest)) with { Spoken = Accessible.Derived with { Role = AccessRole.Status, Live = AccessLive.Assertive } }) {
-               Align = UnitPoint.Bottom,
-           }).Grown();
-
-    private static View.Text Note(string text) => new(text) { Role = TypeRole.Note, Style = new(StyleRole.Tag) { States = [StyleState.Refused] } };
+           select new View.Plotted(Plane, new Positioned(spot, new View.Text(Worded(latest)) {
+               Role = TypeRole.Note,
+               Style = new(StyleRole.Tag) { States = [StyleState.Refused] },
+               Spoken = Accessible.Derived with { Role = AccessRole.Status, Live = AccessLive.Assertive },
+           }) { Align = UnitPoint.Bottom }).Grown();
 
     // --- [NODES]
 
@@ -274,14 +277,8 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
 
     private Option<View> Chevron(Key owner, string title) {
         bool collapsed = Graph.Collapsed.Contains(owner);
-        return !Folds ? None : Some<View>(new View.Layers {
-            Key = new Key.Named(nameof(Chevron)).Under(owner),
-            Style = new(StyleRole.Chevron) { States = collapsed ? [] : [StyleState.Chosen] },
-            Behavior = Behavior.None with {
-                Interaction = new Interaction.Press(_ => Committed(owner, Say(collapsed ? "Graph.Expand" : "Graph.Collapse"), graph => graph.Folded(!collapsed, owner))),
-            },
-            Spoken = Accessible.Derived with { Role = AccessRole.Disclosure, Label = title, Expanded = !collapsed },
-        });
+        return Folds ? Some(DisclosureState.Of(!collapsed).Drawn(
+            Committed(owner, Say(collapsed ? "Graph.Expand" : "Graph.Collapse"), graph => graph.Folded(!collapsed, owner)), owner, title)) : None;
     }
 
     // --- [PORTS]
@@ -306,7 +303,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
                         .Map<Command<Unit>>(static join => Row.Run<Unit>(join.Name, _ => join.Run)).ToSeq(),
                     .. attached.Bind(wire => (Editor.Chosen.IsSome ? Seq<Command<Unit>>(Row.Run<Unit>(Say("Graph.Choose", Ends(wire)), _ => Chose(wire.Identity))) : []).Add(Disconnecting(wire))),
                 ],
-                Drop = !Editor.Rewires ? None : Some(new Drop((transfer, _, _) => Lifted(transfer).Map(lifted => lifted.Port == port.Key ? unitIO : Join(port, lifted).Run))),
+                Drop = !Editor.Rewires ? None : Some(Drop.Of<Seq<Seq<Key>>>((paths, _, _) => Lifted(paths).Map(lifted => lifted.Port == port.Key ? unitIO : Join(port, lifted).Run))),
             },
             Spoken = Accessible.Derived with {
                 Role = AccessRole.Handle,
@@ -319,7 +316,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
                 Interaction = new Interaction.Choose([key], chosen.IsSome ? None : Selecting) {
                     Hovered = Editor.Hovered.Map<Func<Option<Key>, IO<Unit>>>(hovered => over => hovered.Write(EditPhase.Preview, over.Map(_ => port.Key))),
                 },
-                Lift = !Editor.Rewires ? None : Some(Lift.Of(_ => new DataTransfer.Keys([Seq(port.Key.Node, port.Key.Port) + carried.ToSeq()])) with {
+                Lift = !Editor.Rewires ? None : Some(Lift.Of(_ => Seq(Seq(port.Key.Node, port.Key.Port) + carried.ToSeq())) with {
                     Preview = Some<Func<Vector2, View>>(pointer => Preview(port, carried, pointer)),
                 }),
             },
@@ -334,14 +331,14 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
         return (name, change, Committed(to.Key.Identity, name, change));
     }
 
-    private Fin<IO<Unit>> Detached(DataTransfer transfer)
-        => Lifted(transfer).Map(lifted => lifted.Wire.Bind(Graph.FindWire).Map(Disconnected).IfNone(unitIO));
+    private Fin<IO<Unit>> Detached(Seq<Seq<Key>> paths)
+        => Lifted(paths).Map(lifted => lifted.Wire.Bind(Graph.FindWire).Map(Disconnected).IfNone(unitIO));
 
-    private static Fin<(PortKey Port, Option<Key> Wire)> Lifted(DataTransfer transfer)
-        => transfer switch {
-            DataTransfer.Keys { Paths: [[var node, var port], ..] } => (new PortKey(node, port), Option<Key>.None),
-            DataTransfer.Keys { Paths: [[var node, var port, var wire], ..] } => (new PortKey(node, port), Some(wire)),
-            DataTransfer.Keys or DataTransfer.Files or DataTransfer.Text or DataTransfer.Color => Fault.Of(SkiaReason.Unfit, transfer),
+    private static Fin<(PortKey Port, Option<Key> Wire)> Lifted(Seq<Seq<Key>> paths)
+        => paths switch {
+            [[var node, var port], ..] => (new PortKey(node, port), Option<Key>.None),
+            [[var node, var port, var wire], ..] => (new PortKey(node, port), Some(wire)),
+            _ => Fault.Of(SkiaReason.Unfit, (DataTransfer)paths),
         };
 
     private View Preview(PlacedPort source, Option<Key> carried, Vector2 pointer) {
@@ -445,7 +442,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
     private IO<Unit> Revealed(Edit<Selection> edit)
         => (from chosen in Editor.Chosen.Filter(_ => edit.Phase == EditPhase.Commit && Editor.Navigation.Plane.Settable)
             from lead in edit.From(chosen.Value).ToOption().Bind(static next => next.Lead)
-            from box in Placed.FindNode(lead).Map(static node => node.Box) || Placed.FindFrame(lead).Map(Heading)
+            from box in BoxOf(lead)
             from seen in Seen.Filter(seen => !seen.IntersectsWith(box))
             from plane in Plane.Shifted(new Vector2(box.MidX - seen.MidX, box.MidY - seen.MidY))
             select Editor.Navigation.Plane.Write(EditPhase.Commit, plane)).IfNone(unitIO);

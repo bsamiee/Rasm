@@ -334,18 +334,14 @@ public sealed record Drag(params Seq<Motion> Motions) {
         => phase == EditPhase.Begin || phase == EditPhase.Cancel
             ? (this with { Joins = ActiveJoins(scope) }).Bindings().Filter(static binding => binding.Settable)
                 .IterM(binding => binding.Read(new PhaseEdit(binding, phase)))
-            : IO.lift(() => FromWorld(scope, start, end, snapped, carriers, ruling)).Bind(rows => Applied(rows, phase, feedback));
+            : IO.lift(() => Solve(scope, start, end, snapped, carriers: carriers, ruling: ruling)).Bind(rows => Applied(rows, phase, feedback));
 
     internal Fin<Seq<StagedEdit>> Prepared(ScalarScope scope, Point3d start, Point3d end, Seq<Motion> carriers)
-        => FromWorld(scope, start, end, snapped: false, carriers)
+        => Solve(scope, start, end, carriers: carriers)
             .Bind(static readings => Encoded(readings, static (codec, values) => codec.Prepared(values)));
 
     public Fin<Seq<DragReading>> Solve(ScalarScope scope, Point3d start, Point3d end, bool snapped = false, Seq<DragReading> previous = default,
-        Seq<Motion> carriers = default)
-        => FromWorld(scope, start, end, snapped, carriers, previous: previous);
-
-    private Fin<Seq<DragReading>> FromWorld(ScalarScope scope, Point3d start, Point3d end, bool snapped, Seq<Motion> carriers,
-        Option<(RhinoViewport Viewport, HeldKey Keys)> ruling = default, Seq<DragReading> previous = default)
+        Seq<Motion> carriers = default, Option<(RhinoViewport Viewport, HeldKey Keys)> ruling = default)
         => (from supported in Fault.Unless(Pressure.IsNone, RhinoReason.Unsupported, Pressure)
             from captured in AtPress(scope, carriers)
             from outer in Motion.Placement(captured.Scope, Carriers(carriers))

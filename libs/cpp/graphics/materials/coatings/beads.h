@@ -6,8 +6,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/fields/boolean_model.h"
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -19,7 +18,7 @@ enum { material_bead_sizes = 4 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.02F) material_beads {
+typedef struct ROLE(finish, 0.02F) SUBJECT(form) material_beads {
     float size PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Diameter of the largest bead") USUAL(0.00004F, 0.001F);
     float share PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Area beads and their sockets take, 0 for none") USUAL(0.0F, 0.6F);
     float sunk PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth a bead sank into the film over its diameter") USUAL(0.4F, 0.8F);
@@ -28,7 +27,7 @@ typedef struct ROLE(finish, 0.02F) material_beads {
         USUAL(1.5F, 1.93F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the face of a bead");
     uint32_t halvings PARAMETER(parameter_unit_one, 0, material_bead_sizes, "Halvings from the largest bead to the smallest, each size taking an equal share");
-    uint32_t seed MEANING("Draw of the beads");
+    uint32_t seed SEED("Draw of the beads");
     STAGE
 } material_beads;
 

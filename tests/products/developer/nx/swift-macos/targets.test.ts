@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { basename, join, relative, sep } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
 import { installExecutor } from '@rasm/nx-swift/executors/install/executor';
 import { runExecutor } from '@rasm/nx-swift/executors/run/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { test } from '@rasm/testing-nx/xcode-workspace';
-import { Array, Record, Schema } from 'effect';
+import { Array, Formatter, Record, Schema } from 'effect';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect } from 'vitest';
 
@@ -124,18 +124,19 @@ describe('targets of native and shader modules', () => {
         });
     });
 
-    it('gives a test target linking Metal a test-host target on the Metal host, and one depending on a shader module alone none', async ({ workspace, swiftpm }) => {
+    it('routes suites linking Metal through the enabled host plans while leaving shader dependencies portable', async ({ workspace, swiftpm, scheme }) => {
         const graph = await workspace
             .write({
                 ...swiftpm({
                     'Package.swift':
-                        'let package = Package(name: "Shading", platforms: [.macOS(.v27)], targets: [.target(name: "Effects"), .target(name: "Plain"), .testTarget(name: "EffectsTests", dependencies: ["Effects"], linkerSettings: [.linkedFramework("Metal")]), .testTarget(name: "PlainTests", dependencies: ["Effects", "Plain"])])\n',
+                        'let package = Package(name: "Shading", platforms: [.macOS(.v27)], targets: [.target(name: "Effects"), .target(name: "Plain"), .testTarget(name: "EffectsTests", dependencies: ["Effects"], linkerSettings: [.linkedFramework("Metal")]), .testTarget(name: "PlainTests", dependencies: ["Effects", "Plain"]), .testTarget(name: "VisionTests", linkerSettings: [.linkedFramework("Vision")])])\n',
                 }),
                 'Sources/Effects/Shaders/blur.metal': '#include <metal_stdlib>\n',
                 'Sources/Effects/Effects.swift': 'public let effects = 1\n',
                 'Sources/Plain/Plain.swift': 'public let plain = 1\n',
                 'Tests/EffectsTests/EffectsTests.swift': 'import Effects\n',
                 'Tests/PlainTests/PlainTests.swift': 'import Plain\n',
+                'Tests/VisionTests/VisionTests.swift': 'import Vision\n',
             })
             .graph(swiftPlugin);
 
@@ -146,9 +147,60 @@ describe('targets of native and shader modules', () => {
 
         const portable = await workspace.targetOptions(runExecutor.options, { graph, project: 'Shading', target: 'test' });
 
-        expect(portable.commands[0]?.slice(-2)).toStrictEqual(['--skip', String.raw`^EffectsTests\.`]);
+        expect(portable.commands[0]?.slice(-4)).toStrictEqual(['--skip', String.raw`^EffectsTests\.`, '--skip', String.raw`^VisionTests\.`]);
         expect(graph.nodes['Shading']?.data.targets?.['test']?.cache).toBe(true);
         expect(graph.nodes['EffectsTests']?.data.targets?.['test-host']?.cache).toBe(false);
+
+        const target = (name: string) => ({ target: { containerPath: 'container:', identifier: name, name } });
+        const device = target('EffectsTests');
+        const plans = {
+            Shading: [target('VisionTests'), { ...target('PlainTests'), enabled: false }, { ...device, enabled: false }],
+            Portable: [target('PlainTests')],
+            Focused: [{ ...device, selectedTests: ['Effects/render()'] }],
+            Device: [device, { ...target('VisionTests'), skippedTests: ['Vision/slow()'] }],
+            Disabled: [{ ...device, enabled: false }],
+        };
+        const planned = await workspace.write({ ...scheme('Shading.xcworkspace', 'Shading', { builds: ['Effects', 'Plain'], plans: Record.keys(plans) }), ...Record.mapEntries(plans, (testTargets, name) => [`${name}.xctestplan`, Formatter.formatJson({ testTargets })]) }).graph(swiftPlugin, { outputPath: 'dist' });
+        const [build, vision, full, focused, primary, alternate] = await Promise.all([
+            workspace.targetOptions(runExecutor.options, { graph: planned, project: 'Shading-Package', target: 'build-for-testing' }),
+            workspace.targetOptions(runExecutor.options, { graph: planned, project: 'VisionTests', target: 'test-host' }),
+            workspace.targetOptions(runExecutor.options, { graph: planned, project: 'EffectsTests', target: 'test-host' }),
+            workspace.targetOptions(runExecutor.options, { graph: planned, project: 'EffectsTests', target: 'test-host', configuration: 'focused' }),
+            workspace.targetOptions(runExecutor.options, { graph: planned, project: 'Shading-Package', target: 'test' }),
+            workspace.targetOptions(runExecutor.options, { graph: planned, project: 'Shading-Package', target: 'test', configuration: 'portable' }),
+        ]);
+        const selection = (words: readonly string[]) => words.slice(words.indexOf('-testProductsPath') + 1).map((word, index) => (index === 0 ? basename(word) : word));
+
+        expect({
+            build: build.commands.map(selection),
+            vision: vision.checks?.map(selection),
+            full: full.checks?.map(selection),
+            focused: focused.checks?.map(selection),
+            configurations: Record.keys(planned.nodes['EffectsTests']?.data.targets?.['test-host']?.configurations ?? {}),
+            portable: Record.keys(planned.nodes['Shading-Package']?.data.targets?.['test']?.configurations ?? {}),
+            primary: [...primary.commands, ...(primary.checks ?? [])],
+            primaryOutputs: Workspace.outputs({ graph: planned, project: 'Shading-Package', target: 'test' }),
+            alternate: [...alternate.commands, ...(alternate.checks ?? [])].map(selection),
+            output: Workspace.outputs({ graph: planned, project: 'EffectsTests', target: 'test-host' }),
+        }).toStrictEqual({
+            build: [
+                ['Shading-Package-Shading.xctestproducts', '-testPlan', 'Shading'],
+                ['Shading-Package-Focused.xctestproducts', '-testPlan', 'Focused'],
+                ['Shading-Package-Device.xctestproducts', '-testPlan', 'Device'],
+            ],
+            vision: [['Shading-Package-Shading.xctestproducts', '-testPlan', 'Shading', '-only-testing:VisionTests']],
+            full: [['Shading-Package-Device.xctestproducts', '-testPlan', 'Device', '-only-testing:EffectsTests']],
+            focused: [['Shading-Package-Focused.xctestproducts', '-testPlan', 'Focused', '-only-testing:EffectsTests']],
+            configurations: ['focused'],
+            portable: ['portable'],
+            primary: [],
+            primaryOutputs: [],
+            alternate: [
+                ['Shading-Package-Portable.xctestproducts', '-testPlan', 'Portable'],
+                ['Shading-Package-Portable.xctestproducts', '-testPlan', 'Portable'],
+            ],
+            output: ['dist/results/Shading-Package-Device-EffectsTests'],
+        });
     });
 });
 

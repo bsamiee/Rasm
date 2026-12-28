@@ -39,10 +39,15 @@ constexpr std::array<std::int64_t, 2> palette_sizes{16, 64};
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-auto quantizing(const Compute_harness& harness, Extent extent, test::metal::Dispatch shape, id<MTLTexture> _Nullable palette, Dither_parameters dither) -> std::expected<Gpu_workload, Compute_error> {
-    const Quantized settings{
-        .max_code = 15.0F, .amount = 1.0F, .evenness = 0.0F, .kept_hue = 0.0F, .curve = {.kind = code_curve_code_power, .exponent = 2.4F, .offset = 0.055F}, .mixture = 0U, .dither = dither
-    };
+auto rounding(Dither_parameters dither) -> Quantized {
+    auto curve = shading_transfer{};
+    curve.law = shading_transfer_law_power;
+    curve.exponent = {.x = 2.4F, .y = 2.4F, .z = 2.4F};
+    curve.offset = {.x = 0.055F, .y = 0.055F, .z = 0.055F};
+    return {.max_code = 15.0F, .amount = 1.0F, .evenness = 0.0F, .kept_hue = 0.0F, .curve = curve, .mixture = 0U, .dither = dither};
+}
+
+auto quantizing(const Compute_harness& harness, Extent extent, test::metal::Dispatch shape, id<MTLTexture> _Nullable palette, const auto& settings) -> std::expected<Gpu_workload, Compute_error> {
     return harness.upload(std::views::single(settings)).and_then([&](id<MTLBuffer> record) {
         shape.buffers = {{.index = 0, .buffer = record}};
         shape.textures = {{.index = 2, .texture = palette}};
@@ -51,29 +56,26 @@ auto quantizing(const Compute_harness& harness, Extent extent, test::metal::Disp
 }
 
 auto diffusion(const Compute_harness& harness, const benchmark::State& state, bool named) -> std::expected<Gpu_workload, Compute_error> {
-    constexpr auto shares = std::to_array<std::array<float, 4>>({{}, {}, {7.0F / 16.0F}, {3.0F / 16.0F}, {5.0F / 16.0F}, {1.0F / 16.0F}});
-    constexpr NSUInteger reach = 3U;
-    constexpr NSUInteger rows = shares.size() / reach;
+    const imaging_diffusion settings{
+        .rounding = rounding({.offset = 1, .source = threshold_code_white, .cell = 1.0F}), .columns = 3U, .rows = 2U, .weights = {0.0F, 0.0F, 7.0F / 16.0F, 3.0F / 16.0F, 5.0F / 16.0F, 1.0F / 16.0F}
+    };
     const Extent extent = extent_of(state);
     const auto tiles = [](std::uint32_t length, std::uint32_t side) static { return (length + side - 1U) / side; };
-    return lift(
-        [&](id<MTLTexture> weights, id<MTLTexture> palette) {
-            return quantizing(harness,
-                extent,
-                {.entry = "diffused",
-                    .threadgroup_memory = {{.index = 0, .length = rows * dither_tile_span * sizeof(packed_float3)}},
-                    .indirect_resources = {weights},
-                    .threadgroups = MTLSizeMake(tiles(extent.width, dither_tile_width), tiles(extent.height, dither_tile_height), 1U)},
-                palette,
-                {.weights = table_handle(weights), .offset = reach / 2U});
-        },
-        texels_of(harness, MTLSizeMake(reach, rows, 1U), shares),
-        named ? ramp_of(harness, static_cast<std::uint32_t>(state.range(2)), 0U) : std::expected<id<MTLTexture>, Compute_error>{nil});
+    const auto palette = named ? ramp_of(harness, static_cast<std::uint32_t>(state.range(2)), 0U) : std::expected<id<MTLTexture>, Compute_error>{nil};
+    return palette.and_then([&](id<MTLTexture> colors) {
+        return quantizing(harness,
+            extent,
+            {.entry = "imaging_diffused",
+                .threadgroup_memory = {{.index = 0, .length = settings.rows * dither_tile_span * sizeof(packed_float3)}},
+                .threadgroups = MTLSizeMake(tiles(extent.width, dither_tile_width), tiles(extent.height, dither_tile_height), 1U)},
+            colors,
+            settings);
+    });
 }
 
-auto palette_mapped(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
+auto palette_dithered(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     return ramp_of(harness, static_cast<std::uint32_t>(state.range(2)), 0U).and_then([&](id<MTLTexture> palette) {
-        return quantizing(harness, extent_of(state), {.entry = "palette_mapped"}, palette, {.doublings = 3U, .source = threshold_code_dispersed, .cell = 1.0F});
+        return quantizing(harness, extent_of(state), {.entry = "imaging_dithered"}, palette, rounding({.doublings = 3U, .source = threshold_code_dispersed, .cell = 1.0F}));
     });
 }
 
@@ -94,7 +96,9 @@ auto film_grain(const Compute_harness& harness, const benchmark::State& state) -
                         .scan = table_handle(draws),
                         .grain =
                             {.frame = {.gauge = film_gauge_super35, .stage = film_stage_code_camera, .index = 0, .reel = 0U, .pixel = 6.5F, .origin = {}}, .amount = {.x = 1.0F, .y = 1.0F, .z = 1.0F}},
-                        .stock = film_stock_code_vision3_250d,
+                        .crystals = film_stock_vision3_250d.grain,
+                        .ceiling = film_ceilings(film_stock_vision3_250d),
+                        .image = film_stock_vision3_250d.image,
                         .chroma = 1.0F
                     },
                     {draws})},
@@ -130,7 +134,7 @@ auto register_finish(const std::expected<std::shared_ptr<Bench_context>, std::st
     const Parameter colors{.name = "colors", .values = palette_sizes};
     register_workload(context, "imaging/finish/uniform_diffusion", std::bind_back(diffusion, false));
     register_workload(context, "imaging/finish/palette/diffusion", std::bind_back(diffusion, true), colors);
-    register_workload(context, "imaging/finish/palette/dispersed", palette_mapped, colors);
+    register_workload(context, "imaging/finish/palette/dispersed", palette_dithered, colors);
     register_workload(context, "imaging/film/grain", film_grain);
     register_workload(context, "imaging/video/tape_play", signal("imaging_tape_play", video_tape_vhs));
     register_workload(context, "imaging/video/demodulate", signal("imaging_video_demodulate", video_decoder_trap));

@@ -21,13 +21,13 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_sprite_shape : u
     effect_sprite_shape_outline MEANING("One of the caller's pictures of distance to an outline, in half axes and negative inside. Crisp at any size")
 } effect_sprite_shape;
 
-typedef enum effect_sprite_order : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_sprite_order : uint32_t {
     effect_sprite_order_middle MEANING("Near to far by the middle of each sprite"),
     effect_sprite_order_pixel MEANING("Near to far at each pixel by slope and bulge, for pieces that cross each other"),
     effect_sprite_order_none MEANING("As they come, for sprites that all have opacity 0 and only add light")
 } effect_sprite_order;
 
-typedef struct effect_sprite {
+typedef struct SUBJECT(form) effect_sprite {
     packed_float2 place MEANING("Middle as the shutter closes, in pixels to the right and down");
     float depth PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance of the middle along the view axis");
     uint32_t number MEANING("Identity, which the picture of identities holds");
@@ -42,7 +42,7 @@ typedef struct effect_sprite {
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light from behind that it holds back there. 0 adds light alone");
 } effect_sprite;
 
-typedef struct effect_sprites {
+typedef struct SUBJECT(form) effect_sprites {
     uint32_t capacity MEANING("Most sprites the buffer holds");
     uint32_t tiles PARAMETER(parameter_unit_one,
         4,

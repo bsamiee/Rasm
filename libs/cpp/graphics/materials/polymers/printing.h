@@ -1,29 +1,29 @@
 #pragma once
 
-#include "compounds.h"
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/strands.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/ridges.h"
 #include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/section.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_ringing {
+typedef struct SUBJECT(relief) material_ringing {
     float height PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Rise of the first ripple after a corner, 0 for none") USUAL(0.0F, 0.00004F);
     float wavelength PARAMETER(parameter_unit_meter, 0.0001F, 0.1F, "Distance the nozzle travels while the frame swings once") USUAL(0.001F, 0.004F);
     float decay PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Distance over which the ripples shrink to 0.37") USUAL(0.002F, 0.01F);
 } material_ringing;
 
-typedef struct ROLE(finish, 0.02F) material_printing {
+typedef struct ROLE(finish, 0.02F) SUBJECT(pattern) material_printing {
     float layer PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height of a layer, 0 for none") USUAL(0.00002F, 0.0008F);
     float incline PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Angle of the face from the bed, 0 showing the last layer alone and a right angle the sides of all") USUAL(0.1F, 1.5708F);
     float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction layers, and the beads of a last layer, run in");
@@ -38,12 +38,9 @@ typedef struct ROLE(finish, 0.02F) material_printing {
     float seam PARAMETER(parameter_unit_meter, 0.0F, 0.005F, "Height of the drop where a loop starts and ends, 0 for a hidden one") USUAL(0.0F, 0.0002F);
     float scatter PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Standard deviation of that place between layers");
     material_ringing ringing;
-    material_strands strings MEANING("Hairs a nozzle drew as it crossed a gap, none at a density of 0");
     material_marks grains MEANING("Grains of powder stuck to the melted face, standing out at a depth below 0, none at a share of 0");
     float sparkle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the facets that flash on those grains, 0 for none") USUAL(0.0F, 0.4F);
-    material_marks stubs MEANING("Scars where the posts that held the part were snapped off, none at a share of 0");
-    float paling PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Light the torn plastic of a scar scatters over what the sound body does") USUAL(0.0F, 4.0F);
-    uint32_t seed MEANING("Draw of the print");
+    uint32_t seed SEED("Draw of the print");
     STAGE
 #ifdef __METAL_VERSION__
     auto step() const -> float;
@@ -95,7 +92,7 @@ inline auto material_printing::step() const -> float {
     const auto strayed = [&]() -> Dual<2> {
         const auto offset = [&](const float line) {
             const uint name = as_type<uint>(courses.row(line));
-            const auto strayed_off = [&] { return along(gradient_noise(pcg(uint3(name, seed, 1U)).x).repeating(held.period.length, reach)(at), at) * (wobble / noise_deviation); };
+            const auto strayed_off = [&] { return along(gradient_noise(pcg(uint3(name, seed, 1U)).x).repeating(held.period.length, reach)(at), at) * wobble; };
             const Dual<2> wandered = wobble * reach > 0.0F ? strayed_off() : Dual<2>();
             const auto dropped = [&] {
                 const float start = scatter * normal_quantile(unit_draws(name, seed, 2U).x);
@@ -127,16 +124,9 @@ inline auto material_printing::step() const -> float {
         const auto facets = shading::Flakes::of(sparkle > 0.0F ? grains.share / (grains.size * grains.size) : 0.0F, sparkle);
         return so.with<&Surface_state::flakes>(facets).raised(grains.landed(at, turn).rise);
     };
-    const auto snapped = [&](const Surface_state so) {
-        const Impression torn = stubs.landed(at, turn);
-        return so.with<&Surface_state::surface>(turbid(so.surface, float3(0.0F), paling * torn.pressed.value)).raised(torn.rise);
-    };
-    const auto strung = [&](const Surface_state so) { return so.raised(strings.relief(path)); };
     const Dual<2> built = (pitch > 0.0F ? layered() + strayed() : Dual<2>()) + (cell > 0.0F && facing > 0.0F ? pixelled() : Dual<2>()) + (loop * ringing.height > 0.0F ? rung() : Dual<2>());
     const Surface_state solid = held.raised(built);
-    const Surface_state dusted = grains.active() ? grained(solid) : solid;
-    const Surface_state freed = stubs.active() ? snapped(dusted) : dusted;
-    return strings.active() ? strung(freed) : freed;
+    return grains.active() ? grained(solid) : solid;
 }
 
 #endif

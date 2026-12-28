@@ -16,7 +16,7 @@ Library paths read `libs/python/<category>/<package>/[<subject>/]<module>.py`. P
 
 | [INDEX] | [BLENDER_CATEGORY] | [RESPONSIBILITY]                                                        |
 | :-----: | :----------------- | :---------------------------------------------------------------------- |
-|  [01]   | `application`      | IDs, objects, RNA, registration, editors, assets and `.blend` files     |
+|  [01]   | `application`      | IDs, objects, RNA, extensions and their interface, assets and `.blend` files     |
 |  [02]   | `scenes`           | Lights, worlds and the calculations behind them                         |
 |  [03]   | `authoring`        | Node trees, materials and compositor effects                            |
 |  [04]   | `imaging`          | Raster processing, Blender images, texture synthesis and picture review |
@@ -87,7 +87,7 @@ from .render import workflow
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-_registration = Registration(__name__, (*workflow.rows, *sidebar.rows))
+_registration = Registration(__name__, (*workflow.declarations, *sidebar.declarations))
 register, unregister = _registration.register, _registration.unregister
 
 # --- [EXPORTS] --------------------------------------------------------------------------
@@ -96,7 +96,8 @@ __all__ = ["register", "unregister"]
 ```
 
 - Pass `__name__` of the root to the registration, as Blender keys preferences by it and `__package__` in a nested module names its subpackage
-- Module bodies declare and register nothing. `register` acquires, and `unregister` releases in reverse
+- Declare operators, panels, settings, keymaps and handlers as values of `rasm.addons`. Listing one also registers the values it names
+- Module bodies only declare. `register` acquires, and `unregister` releases in reverse
 - Import the extension's own modules relatively, as its absolute name depends on the repository holding it. Import installed packages by full path
 
 ### [04.3]-[COMMAND]
@@ -120,6 +121,9 @@ __all__ = ["app"]
 - Register each of a program's commands by path, so help and completion load no command module. State `help=`, as the summary is blank without it
 - In a program with one command, import its function and call `app.default(<function>)`, which accepts no path
 - Return the result from a command. The program writes values to standard output and faults to standard error, and exits with their status
+- Return an iterator or async generator of `Outcome` items to write each line once it is reached. A fault among them lets the rest go on
+- Give a result record a `__str__` for its line in a terminal. Pipes and files receive the whole record as one JSON line
+- Take a parameter of type `Folders` (`rasm.cli.folders`) for the program's cache, state and output folders
 - Keep `__main__.py` for programs `python -m` runs. It holds one call of `app.meta`
 
 | [INDEX] | [SMELL]                                                   | [REBUILD]                                       |

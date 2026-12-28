@@ -31,24 +31,17 @@ interface ReadAfterEvent {
 const sameElements = Schema.toEquivalence(InterfaceTree.mapFields(Struct.omit(['sequence'])));
 const sameState = Option.makeEquivalence(Schema.toEquivalence(Instance.State));
 
-const inspectionRoot = (target: ApplicationInterface, { in: address, at, space }: InspectParameters) => {
-    const { cases, guards } = InterfaceQuery.fields.root.schema;
+const inspectionRoot = (target: ApplicationInterface, address: InspectParameters['in']) => {
+    const { cases } = InterfaceQuery.fields.root.schema;
     const pathRoot = Effect.fnUntraced(function* (path: string) {
         const { node, outline } = yield* target.resolveVisible(path);
         return yield* HashMap.has(outline.sourcePaths, node.element.ref) ? AutomationToolsError.of({ _tag: 'Unsupported', capability: 'nativeElement' }, path) : Effect.succeed(cases.element.make({ ref: node.element.ref }));
     });
-    return at === undefined
-        ? Match.value(address).pipe(
-              Match.when(Predicate.isUndefined, () => Effect.succeed(cases.application.make({}))),
-              Match.when(Predicate.isString, pathRoot),
-              Match.orElse((ref) => Effect.succeed(Predicate.isNumber(ref) || !('_tag' in ref) ? cases.element.make({ ref }) : ref)),
-          )
-        : Effect.gen(function* () {
-              const container = guards.window(address) ? { window: address.id } : { container: Predicate.isObjectKeyword(address) ? undefined : address };
-              const toScreenPoint = yield* target.screenPointOf({ state: target.watched.state, ...container, space });
-              const { point, window } = yield* Effect.fromResult(toScreenPoint(at));
-              return cases.point.make({ at: point, ...window.pipe(Option.bindTo('window'), Option.getOrUndefined) });
-          });
+    return Match.value(address).pipe(
+        Match.when(Predicate.isUndefined, () => Effect.succeed(cases.application.make({}))),
+        Match.when(Predicate.isString, pathRoot),
+        Match.orElse((ref) => Effect.succeed(Predicate.isNumber(ref) || !('_tag' in ref) ? cases.element.make({ ref }) : ref)),
+    );
 };
 
 const showInspection = Effect.fnUntraced(function* ({ xml, ...capture }: typeof InterfaceQuery.Results.fields.inspection.schema.Type) {
@@ -64,16 +57,31 @@ const showInspection = Effect.fnUntraced(function* ({ xml, ...capture }: typeof 
     return capture;
 });
 
-const inspectNative = Effect.fnUntraced(function* (target: ApplicationInterface, parameters: InspectParameters) {
+const inspectNative = Effect.fnUntraced(function* (target: ApplicationInterface, { in: address, at, space, query, parameterized, inspection }: InspectParameters) {
     const client = yield* AutomationClient;
-    const root = yield* inspectionRoot(target, parameters);
-    const { query, parameterized, inspection } = parameters;
-    const projection = query ?? (parameterized === undefined ? { inspection: inspection ?? {} } : { parameterized });
+    const { cases, guards } = InterfaceQuery.fields.root.schema;
+    const selected = yield* at === undefined ? inspectionRoot(target, address) : Effect.succeed(cases.point.make({ at }));
+    const position = InterfaceQuery.Parameterized.guards.rangeForPosition(parameterized) ? parameterized : undefined;
+    const locate = Effect.gen(function* () {
+        const ref = selected._tag === 'element' ? selected.ref : undefined;
+        const container = selected._tag === 'point' && !Predicate.isObjectKeyword(address) ? address : undefined;
+        const owner = Predicate.isNumber(ref) && space !== 'screen' ? Option.getOrUndefined(Option.flatMap(yield* target.current(), (outline) => outline.get(ref))) : undefined;
+        const window = guards.window(address) ? address.id : owner?.containers.findLast((each) => each.window !== undefined)?.window;
+        const transform = yield* target.screenPointOf({ state: target.watched.state, container, window, space });
+        const screenPoint = (input: typeof InterfaceElement.Point.Type) => Effect.fromResult(transform(input));
+        const root = selected._tag === 'point'
+            ? yield* Effect.map(screenPoint(selected.at), (hit) => cases.point.make({ at: hit.point, ...hit.window.pipe(Option.bindTo('window'), Option.getOrUndefined) }))
+            : selected;
+        const attribute = position === undefined ? parameterized : { ...position, at: (yield* screenPoint(position.at)).point };
+        return { root, attribute };
+    });
+    const { root, attribute } = selected._tag === 'point' || position !== undefined ? yield* locate : { root: selected, attribute: parameterized };
+    const projection = query ?? (attribute === undefined ? { inspection: inspection ?? {} } : { parameterized: attribute });
     const answer = yield* client.query({ instance: target.watched.instance, query: { root, ...projection } });
     const location = { ...Struct.pick(answer, ['visited', 'limits']), ...(root._tag === 'point' && Struct.omit(root, ['_tag'])) };
     return yield* Match.value(projection).pipe(
-        Match.when(Predicate.hasProperty('inspection'), () => Effect.map(Effect.flatMap(Effect.fromNullishOr(answer.inspection), showInspection), (capture) => ({ inspection: { ...capture, ...location } }))),
-        Match.when(Predicate.hasProperty('parameterized'), () => Effect.map(Effect.fromNullishOr(answer.parameterized), (result) => ({ parameterized: { ...result, ...location } }))),
+        Match.when(Predicate.hasProperty('inspection'), () => answer.inspection === undefined ? AutomationError.of({ _tag: 'invalidReply' }, 'inspection') : Effect.map(showInspection(answer.inspection), (capture) => ({ inspection: { ...capture, ...location } }))),
+        Match.when(Predicate.hasProperty('parameterized'), () => answer.parameterized === undefined ? AutomationError.of({ _tag: 'invalidReply' }, 'parameterized') : Effect.succeed({ parameterized: { ...answer.parameterized, ...location } })),
         Match.orElse(() => Effect.succeed({ query: { matches: answer.matches, ...location } })),
     );
 });
@@ -92,7 +100,7 @@ const awaitChange = Effect.fnUntraced(function* (target: ApplicationInterface, b
             Effect.asSome,
             Effect.catchIf(AutomationError.hasReason('unanswered', 'unresponsive', 'circuitOpen'), (error) => Effect.as(Ref.set(failure, Option.some(error)), Option.none<ReadAfterEvent>())),
         );
-    const isChanged = ({ read: outline }: ReadAfterEvent) => Option.match(before, { onNone: () => isShown(outline), onSome: (prior) => outline.sequence > prior.sequence && !sameElements(outline.tree, prior.tree) });
+    const isChanged = ({ read }: ReadAfterEvent) => Option.match(before, { onNone: () => isShown(read), onSome: (prior) => read.sequence > prior.sequence && !sameElements(read.tree, prior.tree) });
     const change = yield* Effect.gen(function* () {
         const empty = { event: Option.none<InstanceEvent>(), changed: false };
         const [wakes, pending] = yield* Effect.all([Queue.dropping<void>(1), Ref.make(empty)]);
@@ -119,7 +127,7 @@ const awaitChange = Effect.fnUntraced(function* (target: ApplicationInterface, b
     }).pipe(Effect.scoped, Effect.timeoutOption(bound));
     const last = yield* Ref.get(latest);
     const error = yield* Ref.get(failure);
-    return yield* Effect.fromOption(Option.orElse(Option.flatten(change), () => last), () => Option.getOrElse(error, () => AutomationError.of({ _tag: 'reported', code: 'pastReplyDeadline' }, target.application.name)));
+    return yield* Effect.fromOption(Option.orElse(Option.flatten(change), () => last), () => Option.getOrElse(error, () => AutomationError.of({ _tag: 'deadlineExpired' }, target.application.name)));
 });
 
 // --- [SCOPES]

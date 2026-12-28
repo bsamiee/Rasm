@@ -1,10 +1,9 @@
 #pragma once
 
 #include "graphics/imaging/camera/aperture.h"
-#include "graphics/imaging/procedural/shapes.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/imaging/patterns/shapes.h"
 #include "graphics/shading/fields/scatter.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
@@ -33,13 +32,14 @@ typedef struct population_element {
     uint32_t key MEANING("Identity that stays while it lives");
 } population_element;
 
-typedef struct population_emission {
+typedef struct SUBJECT(motion) population_emission {
     metal_population_parameters population;
     metal_packed_float3x2 within MEANING("Places of the field over the maps that vary density, size and gain");
     packed_float2 origin MEANING("Corner of the first tile");
-    float tile PARAMETER("field", 0.0F, __FLT_MAX__, "Side of the square whose elements one thread emits. About 8 cells of the finest level keep a thread short");
-    float clearance PARAMETER("field", 0.0F, __FLT_MAX__, "Least distance between any two elements. The larger one stays, and the pass that parts them takes the share of the other to 0");
-    float contact PARAMETER("1", 0.0F, 1.0F, "Share of both radii kept apart, 1 for elements that never overlap");
+    float tile PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Side of the square whose elements one thread emits. About 8 cells of the finest level keep a thread short");
+    float clearance PARAMETER(
+        parameter_unit_drawing, 0.0F, __FLT_MAX__, "Least distance between any two elements. The larger one stays, and the pass that parts them takes the share of the other to 0");
+    float contact PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of both radii kept apart, 1 for elements that never overlap");
     uint32_t tiles MEANING("Tiles across, and as many down. Threads span them, and in depth each stratum with a last one for clusters");
 } population_emission;
 
@@ -61,31 +61,31 @@ typedef struct population_draw {
     uint32_t groups MEANING("Groups of population_batch that cover those held, as an indirect dispatch or mesh draw reads them")[3];
 } population_draw;
 
-typedef struct population_relaxation {
+typedef struct SUBJECT(motion) population_relaxation {
     uint32_t seed;
     uint32_t round MEANING("Rounds run so far. The first one draws the sites");
-    float reach PARAMETER("cells", 0.0F, 2.0F, "Distance over which sites push each other apart");
-    float step PARAMETER("cells", 0.0F, 1.0F, "Farthest a site moves in one round");
+    float reach PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Distance over which sites push each other apart");
+    float step PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest a site moves in one round");
 } population_relaxation;
 
-typedef struct population_lens {
+typedef struct SUBJECT(light) population_lens {
     metal_iris_parameters iris MEANING("Opening the light of an element spreads over. A circumradius of 0 leaves elements in focus");
-    float defocus PARAMETER("field", 0.0F, __FLT_MAX__, "Radius an element gains for each unit its scale departs from the focal one");
-    float focus PARAMETER("1", 0.0F, __FLT_MAX__, "Scale of elements in focus, 1 for the nearest layer");
-    float spread PARAMETER("1", 1.0F, __FLT_MAX__, "Distance of the farthest element of a layer over the nearest one");
-    float fringe PARAMETER("1", -1.0F, 1.0F, "Difference in radius between red and blue");
-    float clipping PARAMETER("1", 0.0F, 1.0F, "Share of the opening the barrel hides at the edge of the frame");
-    float rim PARAMETER("1", 0.0F, __FLT_MAX__, "Light a bright rim adds");
-    float rim_width PARAMETER("1", 0.0F, 1.0F, "Share of the radius that rim takes") USUAL(0.1F, 0.4F);
+    float defocus PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Radius an element gains for each unit its scale departs from the focal one");
+    float focus PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Scale of elements in focus, 1 for the nearest layer");
+    float spread PARAMETER(parameter_unit_one, 1.0F, __FLT_MAX__, "Distance of the farthest element of a layer over the nearest one");
+    float fringe PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Difference in radius between red and blue");
+    float clipping PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the opening the barrel hides at the edge of the frame");
+    float rim PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Light a bright rim adds");
+    float rim_width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius that rim takes") USUAL(0.1F, 0.4F);
 } population_lens;
 
-typedef struct population_wind {
-    float strength PARAMETER("field", 0.0F, __FLT_MAX__, "Farthest an eddy carries an element from its place");
-    float eddy PARAMETER("field", 0.0F, __FLT_MAX__, "Size of the eddies that carry neighbors together");
+typedef struct SUBJECT(motion) population_wind {
+    float strength PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Farthest an eddy carries an element from its place");
+    float eddy PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Size of the eddies that carry neighbors together");
     float evolution MEANING("Turns the eddies have taken");
 } population_wind;
 
-typedef struct population_sprite {
+typedef struct SUBJECT(form) population_sprite {
     metal_packed_float3x2 frame MEANING("Pixels to places of the field");
     metal_packed_float3x2 within MEANING("Places of the field over the maps that vary density, size and gain");
     packed_float2 extent MEANING("Pixels of the target along each axis");
@@ -93,11 +93,11 @@ typedef struct population_sprite {
     Shape_layer style MEANING("Feather, outline and rough edge of an element, and whether the elements cut holes into the fill");
     population_lens lens;
     population_wind wind;
-    float radius PARAMETER("1", 0.0F, __FLT_MAX__, "Radius of that outline in its own units");
-    float softness PARAMETER("1", 0.0F, 1.0F, "Share of a disc's radius over which its rim fades");
-    float thinness PARAMETER("1", 0.0F, 1.0F, "Thickness over width, the least an element narrows to when edge-on");
-    float additivity PARAMETER("1", 0.0F, 1.0F, "0 covers what is behind, 1 adds light to it");
-    float crowding PARAMETER("1", 0.0F, __FLT_MAX__, "Elements of a level a pixel holds before it takes their mean, 0 for never");
+    float radius PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Radius of that outline in its own units");
+    float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a disc's radius over which its rim fades");
+    float thinness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Thickness over width, the least an element narrows to when edge-on");
+    float additivity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 covers what is behind, 1 adds light to it");
+    float crowding PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Elements of a level a pixel holds before it takes their mean, 0 for never");
     uint32_t colors MEANING("Entries of the color ramp. The entry after them is the outline's");
     uint32_t whole MEANING("Leave out elements the frame would cut");
 } population_sprite;
@@ -230,7 +230,7 @@ struct Sprite {
         const auto carried = [&] {
             const float3 place(site / drawn.wind.eddy, drawn.wind.evolution);
             const uint field = seeded(drawn.style.seed);
-            return drawn.wind.strength * metal::clamp(float2(gradient_noise(place, branch(field, 0U)), gradient_noise(place, branch(field, 1U))), -M_SQRT1_2_F, M_SQRT1_2_F);
+            return drawn.wind.strength * metal::clamp(float2(perlin_noise(place, branch(field, 0U)), perlin_noise(place, branch(field, 1U))), -M_SQRT1_2_F, M_SQRT1_2_F);
         };
         return drawn.wind.strength > 0.0F && drawn.wind.eddy > 0.0F ? carried() : float2(0.0F);
     }

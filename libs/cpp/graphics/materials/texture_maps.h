@@ -8,7 +8,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(substance, 1.0F) material_texture {
+typedef struct ROLE(substance, 1.0F) SUBJECT(light) material_texture {
     float height PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Height over the surface below") USUAL(-0.05F, 0.05F);
     float metalness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the surface that is bare metal");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the face");
@@ -25,7 +25,7 @@ typedef struct ROLE(substance, 1.0F) material_texture {
 #endif
 } material_texture;
 
-typedef struct ROLE(finish, 0.1F) material_displacement {
+typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_displacement {
     float height PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Height added to the surface, which a field may vary by a picture, a noise or the distance to an edge") USUAL(-0.05F, 0.05F);
     STAGE
 } material_displacement;

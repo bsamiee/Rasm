@@ -23,7 +23,7 @@ public sealed class ShotTests {
 
     private static readonly EffectContext s_second = EffectSamples.Context() with {
         Time = NodaTime.Duration.FromSeconds(1d),
-        Shot = new Shot(24d, static frame => (UInt128)frame, static frame => (s_frames[frame], EffectSamples.Context())),
+        Shot = new Shot(24d, static frame => (UInt128)frame, static (frame, _) => (s_frames[frame], EffectSamples.Context())),
     };
 
     private static Effect Held => EffectKind.Of<HeldFrame>("held-frame", EffectStage.SceneLight, EffectFamily.Film).First;

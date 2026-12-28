@@ -14,6 +14,78 @@ namespace Rasm.RhinoCommon.Documents.Tables;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[SmartEnum]
+public sealed partial class BuiltInLinetype {
+    public static readonly BuiltInLinetype Continuous = new(static () => Linetype.Continuous);
+    public static readonly BuiltInLinetype ByLayer = new(static () => Linetype.ByLayer);
+    public static readonly BuiltInLinetype ByParent = new(static () => Linetype.ByParent);
+    public static readonly BuiltInLinetype Hidden = new(static () => Linetype.Hidden);
+    public static readonly BuiltInLinetype Dashed = new(static () => Linetype.Dashed);
+    public static readonly BuiltInLinetype DashDot = new(static () => Linetype.DashDot);
+    public static readonly BuiltInLinetype Center = new(static () => Linetype.Center);
+    public static readonly BuiltInLinetype Border = new(static () => Linetype.Border);
+    public static readonly BuiltInLinetype Dots = new(static () => Linetype.Dots);
+
+    private static readonly Lazy<FrozenDictionary<BuiltInLinetype, (int Index, string Name)>> s_rows = new(static () =>
+        Items.ToFrozenDictionary(static item => item, static item => {
+            using Linetype held = item.Pattern();
+            return (held.Index, held.Name);
+        }));
+
+    public int Index => s_rows.Value[this].Index;
+
+    public string Name => s_rows.Value[this].Name;
+
+    [UseDelegateFromConstructor]
+    public partial Linetype Pattern();
+}
+
+public readonly union LinetypeRef(BuiltInLinetype, ComponentRef<Linetype>, Linetype) {
+    public static Option<LinetypeRef> FromHost(int index)
+        => index >= 0
+            ? Some<LinetypeRef>(new ComponentRef<Linetype>(index))
+            : toSeq(BuiltInLinetype.Items).Find(row => row.Index == index).Map<LinetypeRef>(static row => row);
+
+    public static Option<LinetypeRef> FromName(string name)
+        => Conversions.Present(name).Map(value => toSeq(BuiltInLinetype.Items).Find(row => StringComparer.OrdinalIgnoreCase.Equals(row.Name, value))
+            .Map<LinetypeRef>(static row => row)
+            .IfNone(() => new ComponentRef<Linetype>(value)));
+
+    public static IO<LinetypeRef> Read(ObjectAttributes attributes)
+        => Scopes.Acquired(IO.lift(() => Optional(attributes.GetCustomLinetype()))).Map(custom =>
+            (custom.Map<LinetypeRef>(static pattern => pattern) || (attributes.LinetypeSource switch {
+                ObjectLinetypeSource.LinetypeFromLayer => Some<LinetypeRef>(BuiltInLinetype.ByLayer),
+                ObjectLinetypeSource.LinetypeFromParent => Some<LinetypeRef>(BuiltInLinetype.ByParent),
+                ObjectLinetypeSource.LinetypeFromObject => FromHost(attributes.LinetypeIndex),
+            })).IfNone(static () => BuiltInLinetype.Continuous));
+
+    public IO<int> Resolve(RhinoDoc doc)
+        => (this switch {
+            BuiltInLinetype pattern => IO.pure(pattern.Index),
+            ComponentRef<Linetype> address when address.Value is < 0 => IO.fail<int>(Fault.Of(RhinoReason.Missing, address.Value)),
+            ComponentRef<Linetype> address => address.Find(doc.Linetypes).Map(static held => held.Index),
+            Linetype custom => IO.fail<int>(Fault.Of(RhinoReason.Unsupported, custom.Name)),
+        }).OnMainThread;
+
+    internal IO<Unit> Apply(RhinoDoc doc, ObjectAttributes staged) {
+        return this switch {
+            Linetype custom => IO.lift(() => {
+                staged.LinetypeSource = ObjectLinetypeSource.LinetypeFromObject;
+                staged.SetCustomLinetype(custom);
+            }),
+            BuiltInLinetype pattern when pattern == BuiltInLinetype.ByLayer => Listed(ObjectLinetypeSource.LinetypeFromLayer, -1),
+            BuiltInLinetype pattern when pattern == BuiltInLinetype.ByParent => Listed(ObjectLinetypeSource.LinetypeFromParent, -1),
+            BuiltInLinetype or ComponentRef<Linetype> => Resolve(doc).Bind(index => Listed(ObjectLinetypeSource.LinetypeFromObject, index)),
+        };
+
+        IO<Unit> Listed(ObjectLinetypeSource source, int index)
+            => IO.lift(() => {
+                staged.RemoveCustomLinetype();
+                (staged.LinetypeSource, staged.LinetypeIndex) = (source, index);
+            });
+    }
+}
+
 public sealed record LinetypeTableState(LinetypeRef Current, ObjectLinetypeSource CurrentLinetypeSource, double LinetypeScale);
 
 public sealed record LinetypePreview(Seq<Seq<Vector2>> Dashes, Seq<Seq<Vector2>> CurveShapes, Seq<Seq<Vector2>> TextSurfaceShapes);
@@ -222,4 +294,30 @@ public sealed class Linetypes : CurrentTable<Linetype> {
             return Fault.Unless(pixels is { Width: > 0, Height: > 0 } && scale is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, (pixels, scale))
                 .Map(_ => new LinetypePreview(Channel(0), Channel(1), Channel(2)));
         }).OnMainThread;
+}
+
+public sealed record PlotWeight {
+    private const double ObjectWeight = -10d;
+    private readonly double _millimeters;
+
+    private PlotWeight(double millimeters) => _millimeters = millimeters;
+
+    public static PlotWeight Default { get; } = new(0d);
+
+    public static PlotWeight NoPlot { get; } = new(-1d);
+
+    public Option<UnitsNet.Length> Width => Some(_millimeters).Filter(static width => width > 0d).Map(static width => UnitsNet.Length.FromMillimeters(Quantities.Exact(width)));
+
+    public static PlotWeight Of(LineWidth width) => FromHost(width.Width.Millimeters.ToDouble());
+
+    // --- [HOST]
+
+    public static PlotWeight FromHost(double millimeters) => millimeters < 0d ? NoPlot : new PlotWeight(millimeters);
+
+    public double ToHost() => _millimeters;
+
+    public static Option<PlotWeight> FromSection(double millimeters)
+        => Conversions.Present(RhinoMath.IsValidDouble(millimeters) && millimeters >= NoPlot._millimeters, millimeters).Map(FromHost);
+
+    public static double ToSection(Option<PlotWeight> weight) => weight.Map(static held => held._millimeters).IfNone(ObjectWeight);
 }

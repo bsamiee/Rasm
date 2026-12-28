@@ -7,6 +7,7 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Input;
@@ -29,6 +30,8 @@ public sealed record RowAppearance : IconAppearance {
     public Option<RowFace> Face { get; init; }
     [Description("Changes to the row a form makes for this field, after those of the form's own style")]
     public Seq<Func<FieldRow, FieldRow>> Rows { get; init; }
+    [Description("Changes to the list a row of items shows, each taking the list the one before it left")]
+    public Seq<ListChange> Lists { get; init; }
 
     public static RowAppearance Of(Row row)
         => row.Appearance.Map(static held => held switch {
@@ -38,7 +41,7 @@ public sealed record RowAppearance : IconAppearance {
         }).IfNone(static () => new RowAppearance());
 
     public override RowAppearance Under<TOuter, TState>(StateScope<TOuter, TState> scope)
-        => this with { Samples = Samples.Map(held => held.Under(scope)), Face = Face.Map(held => held.Under(scope)) };
+        => this with { Samples = Samples.Map(held => held.Under(scope)), Face = Face.Map(held => held.Under(scope)), Lists = Lists.Map(held => held.Under(scope)).Strict() };
 }
 
 public sealed record ItemAppearance : IconAppearance {
@@ -83,6 +86,17 @@ public sealed record RowFace<TState>(Func<TState, View> Draw) : RowFace where TS
 public sealed record FieldSamples<TState>(int Count, Func<TState, Option<ItemPicture>> Picture) : FieldSamples(Count) where TState : notnull {
     internal override FieldSamples Under<TOuter, TInner>(StateScope<TOuter, TInner> scope)
         => scope is StateScope<TOuter, TState> held ? new FieldSamples<TOuter>(Count, outer => held.Read(outer).Bind(Picture)) : this;
+}
+
+public abstract record ListChange {
+    private protected ListChange() { }
+
+    internal abstract ListChange Under<TOuter, TInner>(StateScope<TOuter, TInner> scope) where TOuter : notnull where TInner : notnull;
+}
+
+public sealed record ListChange<TState, T>(Func<TState, CollectionView<T>, CollectionView<T>> Change) : ListChange where TState : notnull where T : notnull {
+    internal override ListChange Under<TOuter, TInner>(StateScope<TOuter, TInner> scope)
+        => scope is StateScope<TOuter, TState> held ? new ListChange<TOuter, T>((outer, list) => held.Read(outer).Fold(list, (made, state) => Change(state, made))) : this;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -142,6 +156,14 @@ public static class Appearances {
     extension<TRow, TState>(TRow row) where TRow : Row<TState> where TState : notnull {
         public TRow Faced(Func<TState, View> face)
             => row with { Appearance = RowAppearance.Of(row) with { Face = Some<RowFace>(new RowFace<TState>(face)) } };
+    }
+
+    extension<TState, T>(Items<TState, T> row) where TState : notnull where T : notnull {
+        [Description("Changes the list the row shows, as the space its tiles cover, what it hands to a drag and what it takes from one")]
+        public Items<TState, T> Styled(Func<TState, CollectionView<T>, CollectionView<T>> list) {
+            RowAppearance held = RowAppearance.Of(row);
+            return row with { Appearance = held with { Lists = held.Lists.Add(new ListChange<TState, T>(list)) } };
+        }
     }
 
     // --- [ITEMS]

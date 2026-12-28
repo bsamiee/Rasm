@@ -191,7 +191,7 @@ void vector_paths_measure(const vector_curve* _Nullable const curves,
     const vector_contour* _Nullable const contours,
     const uint32_t contour_count,
     const uint32_t first_contour,
-    const simd_float3x3 transform,
+    const metal_packed_float3x3 transform,
     vector_span* _Nullable const spans) noexcept {
     struct Walk {
         double distance;
@@ -199,6 +199,8 @@ void vector_paths_measure(const vector_curve* _Nullable const curves,
         std::uint32_t last;
     };
 
+    const auto column = [](const packed_float3& held) static { return simd_make_float3(held.x, held.y, held.z); };
+    const auto matrix = simd_matrix(column(transform.c0), column(transform.c1), column(transform.c2));
     const auto path = std::views::counted(curves, std::ptrdiff_t{curve_count});
     const auto named = std::views::counted(contours, std::ptrdiff_t{contour_count});
     const auto first = std::min(first_contour, contour_count);
@@ -213,7 +215,7 @@ void vector_paths_measure(const vector_curve* _Nullable const curves,
         std::ranges::for_each(own, [&](std::uint32_t at) {
             const bool drawn = extended(path[at]);
             measured[at - origin] = {.distance = static_cast<float>(whole.distance), .whole = 0.0F, .contour = index, .previous = whole.last, .next = vector_none};
-            whole = {.distance = whole.distance + length(path[at], transform), .first = drawn && whole.first == vector_none ? at : whole.first, .last = drawn ? at : whole.last};
+            whole = {.distance = whole.distance + length(path[at], matrix), .first = drawn && whole.first == vector_none ? at : whole.first, .last = drawn ? at : whole.last};
         });
         auto next = closed ? whole.first : uint32_t{vector_none};
         std::ranges::for_each(own | std::views::reverse, [&](std::uint32_t at) {

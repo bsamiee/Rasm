@@ -3,11 +3,20 @@
 #ifdef __METAL_VERSION__
 
 #include "exposure.h"
+#include "fronts.h"
 #include "graphics/shading/primitives.h"
 #include "scene.h"
 #include "solids.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Page_part : uint { flap, outside, inside, flat };
+
+struct Page_place {
+    float2 source;
+    float turn MEANING("Angle the paper has turned through there, half a turn once it lies on its face");
+    bool holds;
+};
 
 struct Page {
     float2 whole;
@@ -46,6 +55,25 @@ struct Page {
         return eye.at((side * metal::sqrt(b * b - a * (metal::length_squared(start) - radius * radius)) - b) / a);
     }
 
+    auto met(const Eye_ray eye, const Page_part part) const -> Page_place {
+        const auto curled = [&](const float side) {
+            const float3 place = curl(eye, side);
+            return Page_place{rolled(place), turn(place), present(place.z) && reach(place.xy) <= line && inset(rolled(place)) >= 0.0F};
+        };
+        switch (part) {
+        case Page_part::flap: {
+            const float3 top = eye.at(2.0F * radius);
+            return {over(top), M_PI_F, reach(top.xy) >= line && inset(over(top)) >= 0.0F};
+        }
+        case Page_part::outside:
+            return curled(1.0F);
+        case Page_part::inside:
+            return curled(-1.0F);
+        case Page_part::flat:
+            return {eye.point, 0.0F, reach(eye.point) >= line};
+        }
+    }
+
     auto cast(const Lamp lamp, const float2 place, const float ambient, const float footprint) const -> float {
         const float distance = line - reach(place);
         const float height = 2.0F * radius;
@@ -69,36 +97,39 @@ struct Page {
 template <typename Pictures>
 [[gnu::always_inline]] static inline auto drawn(const effect_transition_scene& scene, const effect_transition_page& settings, const Transition_location at, const Pictures pictures) -> float4 {
     const effect_transition_light& light = scene.light;
-    const effect_transition_stock& stock = scene.stock;
     const Page page = Page::of(settings, at);
-    const Lamp lamp = Lamp::leaving(light, at.progress);
     const Eye_ray sight = Eye_ray::through(scene, at, 2.0F * settings.radius);
-    const float3 top = sight.at(2.0F * settings.radius);
-    const float3 upper = page.curl(sight, 1.0F);
-    const float3 lower = page.curl(sight, -1.0F);
-    const auto flat = [&](const auto picture) {
-        return dimmed(printed(at, sight.perspective, [](const Eye_ray eye) { return eye.point; }, picture), page.cast(lamp, sight.point, light.ambient, at.step().y));
-    };
-    const auto turned_over = [&] {
-        const float4 print = printed(at, sight.perspective, [&](const Eye_ray eye) { return page.over(eye.at(2.0F * settings.radius)); }, pictures.first);
-        return lit(scene, backed(print, stock.back), float3(0.0F, 0.0F, 1.0F), sight.toward(), 1.0F, 1.0F);
-    };
-    const auto shaped = [&](const float3 place, const float side) {
-        const float turn = page.turn(place);
-        const float3 outward = -side * float3(page.peel * metal::sin(turn), metal::cos(turn));
-        const auto met = [&](const Eye_ray eye) {
-            const float3 near = page.curl(eye, side);
-            return page.rolled(present(near.z) ? near : place);
+    const auto shade = [&](const float standing) { return standing * page.cast(Lamp::leaving(light, at.progress), sight.point, light.ambient, at.step().y); };
+    const auto laid = [&](const uint index, const Sheet_layer held) {
+        const auto part = Page_part(index);
+        const Page_place here = page.met(sight, part);
+        const auto seen = [&]() -> Sheet_view {
+            const float2 lean = bearing(here.turn);
+            const float3 front(page.peel * lean.y, lean.x);
+            const bool reverse = part < Page_part::inside;
+            return {
+                .normal = reverse ? -front : front,
+                .ways = sheet_ways(page.peel, float3(page.peel * lean.x, -lean.y), float3(-page.peel.y, page.peel.x, 0.0F)),
+                .toward = sight.toward(),
+                .reverse = reverse,
+                .opacity = 1.0F - left(scene.camera.dissolve, at.progress),
+                .sky = part == Page_part::inside ? 1.0F - 0.5F * light.shadow : 1.0F,
+                .shade = part == Page_part::flat ? shade(held.left) : 0.0F
+            };
         };
-        const float4 print = printed(at, sight.perspective, met, pictures.first);
-        return lit(scene, side > 0.0F ? backed(print, stock.back) : print, outward, sight.toward(), 1.0F, side > 0.0F ? 1.0F : 1.0F - 0.5F * light.shadow);
+        const auto source = [&](const Eye_ray eye) {
+            const float2 near = page.met(eye, part).source;
+            return present(near.x) ? near : here.source;
+        };
+        const auto shown = [&] { return printed(at, sight.perspective, source, [&](const float2 uv, const metal::float2x2 steps) { return sheet_layer(scene, at, uv, steps, seen(), pictures); }); };
+        return here.holds ? held.over(shown()) : held;
     };
-    const auto held = [&](const float3 place) { return present(place.z) && page.reach(place.xy) <= page.line && page.inset(page.rolled(place)) >= 0.0F; };
-    return page.reach(top.xy) >= page.line && page.inset(page.over(top)) >= 0.0F ? turned_over()
-           : held(upper)                                                         ? shaped(upper, 1.0F)
-           : held(lower)                                                         ? shaped(lower, -1.0F)
-           : page.reach(sight.point) >= page.line                                ? flat(pictures.first)
-                                                                                 : flat(pictures.second);
+    const Sheet_layer sheet = fold(Steps<4U>(), Sheet_layer{}, laid, [](const Sheet_layer held) { return held.open(); });
+    const auto behind = [&] {
+        const auto second = [&](const float2 uv, const metal::float2x2 steps) { return pictures.second(uv + sheet.beyond, steps); };
+        return bared(scene, at, printed(at, sight.perspective, [](const Eye_ray eye) { return eye.point; }, second), shade(sheet.left));
+    };
+    return sheet.open() ? sheet.over(behind()) : sheet.color;
 }
 
 #endif

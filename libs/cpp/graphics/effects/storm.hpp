@@ -1,16 +1,16 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <numeric>
 #include <ranges>
 #include <span>
-#include <tuple>
 #include <vector>
 
-#include "data/outcomes/traversal.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/weather.h"
@@ -51,16 +51,30 @@ inline auto wind_of(std::span<const shading_weather_spell> lived) -> effect_stor
     };
 }
 
+inline auto prevailing(std::span<const shading_weather_spell> lived) -> shading_weather_spell {
+    const auto share = wind_of(lived).share;
+    const auto& before = lived[lived.size() > 1U ? lived.size() - 2U : 0U];
+    auto spell = lived.back();
+    const auto rate = std::lerp(before.fall.rate, spell.fall.rate, share);
+    const auto frozen = std::lerp(before.fall.rate * before.fall.frozen, spell.fall.rate * spell.fall.frozen, share);
+    spell.wind.velocity = {
+        std::lerp(before.wind.velocity.x, spell.wind.velocity.x, share),
+        std::lerp(before.wind.velocity.y, spell.wind.velocity.y, share),
+        std::lerp(before.wind.velocity.z, spell.wind.velocity.z, share)
+    };
+    spell.fall.frozen = rate > 0.0F ? frozen / rate : spell.fall.frozen;
+    spell.fall.rate = rate;
+    spell.drying = std::lerp(before.drying, spell.drying, share);
+    return spell;
+}
+
 inline auto accepted(const shading_weather_storm& storm) -> std::expected<void, scheduling_refusal> {
-    using scheduling::every;
     using scheduling::greatest_finite;
     using scheduling::least_normal;
     using scheduling::within;
-    return within("storm.count", storm.count, 1.0, shading_weather_most_spells).and_then([&] {
-        return data::outcomes::each(std::views::zip(std::views::iota(1U), std::span{storm.spells}.first(storm.count)), [](const auto& numbered) static {
-            const auto row = std::get<0>(numbered);
-            const shading_weather_spell& spell = std::get<1>(numbered);
-            return every(within("storm.spells.seconds", spell.seconds, 0.0, greatest_finite, row),
+    return within("storm.count", storm.count, 1U, shading_weather_most_spells).and_then([&] {
+        return scheduling::each_row(std::span{storm.spells}.first(storm.count), [](const shading_weather_spell& spell, std::uint32_t row) static {
+            return scheduling::every(within("storm.spells.seconds", spell.seconds, 0.0, greatest_finite, row),
                 within("storm.spells.wind.roughness", spell.wind.roughness, least_normal, greatest_finite, row),
                 within("storm.spells.wind.gust_length", spell.wind.gust_length, least_normal, greatest_finite, row),
                 within("storm.spells.fall.rate", spell.fall.rate, 0.0, greatest_finite, row),

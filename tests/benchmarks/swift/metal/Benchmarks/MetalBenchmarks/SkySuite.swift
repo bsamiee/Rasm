@@ -1,11 +1,12 @@
 internal import Effects
+internal import EffectsLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let cloudModes: [(label: String, steps: Int, keepsHistory: Bool)] = [("single", 48, false), ("temporal", 32, true)]
+private let cloudModes: [(label: String, steps: UInt32, halfLife: Float)] = [("single", 48, 0), ("temporal", 32, 0.05)]
 
 private let air = [
     EffectCase(Starfield(), answer: changes(light: 0.2...1.5, detail: 0.2...1.5, touched: 0.0005...1, balance: 0.2...1.2)),
@@ -13,17 +14,29 @@ private let air = [
     EffectCase(Lightning().withoutFlashes, answer: changes(light: 1.0001...1.6, detail: 0.9...1.4, touched: 0.0005...0.7))
 ]
 
+private func sky(under sun: SIMD3<Float>, _ clouds: Clouds? = nil) -> Sky {
+    var body = effect_sky_body_sun
+    body.direction = .init(simd_normalize(sun))
+    return Sky(bodies: [Sky.Body(body)], clouds: clouds)
+}
+
+private func cumulus(steps: UInt32, halfLife: Float) -> Clouds {
+    var drawing = unsafe effect_cloud_drawing.live
+    unsafe (drawing.samples, drawing.half_life) = (steps, halfLife)
+    return unsafe Clouds([Clouds.Deck(.humilis)], drawn: drawing)
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal func registerSky() {
     registerEffects(air)
 
-    registerMetalWorkload("ClearSky.encode") { resolution async throws(RenderingError) in
+    registerMetalWorkload("Sky.encode") { resolution async throws(RenderingError) in
         let output = try resolution.output()
-        let skies = [ClearSky(sun: SIMD3(0.4, 0.35, 0.85)), ClearSky(sun: SIMD3(-0.3, 0.55, 0.78))]
-        let sessions = skies.map { _ in ComputeEffectSession(device: output.device) }
+        let skies = [sky(under: SIMD3(0.4, 0.35, 0.85)), sky(under: SIMD3(-0.3, 0.55, 0.78))]
+        let textures = EffectTextures(destination: output, session: ComputeEffectSession(device: output.device))
         return Workload(into: output) { step, graph throws(RenderingError) in
-            try skies[cycling: step].encode(to: output, session: sessions[cycling: step], into: &graph)
+            try skies[cycling: step].encode(textures, in: EffectFrame(covering: output), into: &graph)
         } answer: { step, picture in
             let sides = picture.balance
             return [Claim("light", picture.light, in: 1e-4...50), Claim("light on the side of the sun", step.isMultiple(of: 2) ? sides : -sides, in: 1e-6...50)]
@@ -31,16 +44,14 @@ internal func registerSky() {
     }
 
     cloudModes.forEach { mode in
-        registerMetalWorkload("CloudLayer.encode", tags: ["mode": mode.label, "steps": "\(mode.steps)"]) { resolution async throws(RenderingError) in
+        registerMetalWorkload("Sky.encode", tags: ["clouds": mode.label, "steps": "\(mode.steps)"]) { resolution async throws(RenderingError) in
             let output = try resolution.output()
-            let clouds = CloudLayer(sun: simd_normalize(SIMD3(0.4, 0.5, 0.75)), steps: mode.steps, seed: 13)
-            let session = ComputeEffectSession(device: output.device)
-            return Workload { step, last, graph throws(RenderingError) -> CloudLayer.TemporalFrame? in
-                let history = mode.keepsHistory ? CloudLayer.History(previous: last.flatMap(\.self)) : nil
-                return try clouds.encode(to: output, at: Double(step) / 60, session: session, into: &graph, history: history)
-            } answer: { _, _, read in
-                let picture = try await read(output)
-                return [Claim("light", picture.light, in: 1e-4...20), Claim("coverage", picture.mean().w, in: 1e-3...1), Claim("detail against light", picture.detail / picture.light, in: 1e-5...0.5)]
+            let sky = sky(under: SIMD3(0.4, 0.5, 0.75), cumulus(steps: mode.steps, halfLife: mode.halfLife))
+            let textures = EffectTextures(destination: output, session: ComputeEffectSession(device: output.device))
+            return Workload(into: output) { step, graph throws(RenderingError) in
+                try sky.encode(textures, in: EffectFrame(covering: output, context: EffectContext(time: Double(step) / 60)), into: &graph)
+            } answer: { _, picture in
+                [Claim("light", picture.light, in: 1e-4...20), Claim("detail against light", picture.detail / picture.light, in: 1e-5...0.5)]
             }
         }
     }

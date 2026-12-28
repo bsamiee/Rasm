@@ -5,7 +5,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_attitude {
+typedef struct SUBJECT(pattern) material_attitude {
     float strike PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of its trace on the face");
     float lean PARAMETER(parameter_unit_radian, -1.5708F, 1.5708F, "Lean from upright through the face, a quarter turn lying along it");
     float rake PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of its length within itself");

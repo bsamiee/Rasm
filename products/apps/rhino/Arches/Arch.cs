@@ -5,10 +5,12 @@ using Arches.Placement;
 using Arches.Walls;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
+using Rasm.Geometry.Curves;
 using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
 
 namespace Arches;
@@ -93,25 +95,26 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     public double Widened(double depth) => 1d + Ring.Map(ring => ring.Splay(depth)).IfNone(0d) / Length;
 
-    public Transform Deep(double depth, bool belowSpringing = false) {
-        double widening = Widened(depth);
-        Vector3d shift = Inward * depth + Span.Frame.XAxis * Ring.Map(ring => ring.Skew(depth)).IfNone(0d);
-        return Transform.Translation(shift) * Transform.Scale(Facing, widening, belowSpringing ? 1d : widening, 1d);
-    }
-
     public Func<Point3d, Point3d> AtDepth(double depth) {
         Rhino.Geometry.Plane frame = Facing;
-        (Transform crown, Transform jamb) = (Deep(depth), Deep(depth, belowSpringing: true));
-        return point => ((point - frame.Origin) * frame.YAxis < 0d ? jamb : crown) * point;
+        return point => At(Splayed(point.ToComplex(frame) / Length, depth)) + depth * Inward;
     }
+
+    private Complex Splayed(Complex at, double depth) {
+        double widening = Widened(depth);
+        return new(widening * at.Real + Ring.Map(ring => ring.Skew(depth)).IfNone(0d) / Length, at.Imaginary > 0d ? widening * at.Imaginary : at.Imaginary);
+    }
+
+    public ArcPolygon Splayed(ArcPolygon face, double depth)
+        => new(face.Shell.Map(corner => corner with { Position = Splayed(corner.Position, depth) }).Strict());
 
     public Option<(Line Front, Line Back)> Footprint(bool outsideRing = false)
         => Ring.Map(ring => {
             Vector3d extension = Span.Frame.XAxis * Section.Filter(_ => outsideRing)
                 .Map(section => double.Max(0d, ArchProfile.Foot.Real - section.JambAt(Floor).Real) * Length).IfNone(0d);
             Line front = new(Span.Start - extension, Span.End + extension);
-            Transform deep = Deep(ring.Depth, belowSpringing: true);
-            return (front, new Line(deep * front.From, deep * front.To));
+            Func<Point3d, Point3d> back = AtDepth(ring.Depth);
+            return (front, new Line(back(front.From), back(front.To)));
         });
 
     // --- [BAYS]
@@ -128,7 +131,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     [JsonIgnore]
     public int RowCapacity => int.Max(1, ArchRing.MaximumStones * ArchRing.MaximumStones /
-        int.Max(int.Max(1, Shape.Profile.Arcs.Count), Ring.Map(ring => int.Clamp(ring.Count, 1, ArchRing.MaximumStones)
+        int.Max(int.Max(1, Shape.Profile.Arcs.Count), Ring.Map(ring => ring.Rings * int.Clamp(ring.Count, 1, ArchRing.MaximumStones)
             + (Stilt > 0d ? 2 * ArchRing.MaximumStones : 0)).IfNone(1)));
 
     internal Fin<Seq<Arch>> Bays => Resolved();
@@ -200,6 +203,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     private Fin<ArchRing> Accepted(ArchRing ring, double tolerance)
         => from section in SectionOf(ring).Accepted(tolerance / Length)
            from depth in Fault.Unless(ring.Depth > tolerance && double.IsFinite(ring.Depth), ArchReason.DepthClosed, ring.Depth)
+           from orders in Fault.Unless((ring.Rings - 1) * ring.Step < ring.Depth - tolerance && double.IsFinite(ring.Step), ArchReason.OrdersDeep, (ring.Rings, ring.Step))
            from jambs in Fault.Unless(1d + ring.Splay(ring.Depth) / Length is > 0d and < double.PositiveInfinity && double.IsFinite(ring.Skew(ring.Depth)),
                ArchReason.JambsCross, ring.Depth)
            select section.Ring.Projection == ring.Projection ? ring : ring with { Projection = section.Ring.Projection };

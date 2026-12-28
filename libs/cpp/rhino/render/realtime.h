@@ -5,6 +5,7 @@
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/identities.h"
+#include "rhino/sdk.h"
 #include "rhino/views.h"
 
 #ifdef __cplusplus
@@ -70,11 +71,11 @@ typedef enum rhino_realtime_status_bar_component : uint32_t {
 typedef enum rhino_realtime_mouse_click : uint32_t { rhino_realtime_mouse_click_left, rhino_realtime_mouse_click_right, rhino_realtime_mouse_click_double } rhino_realtime_mouse_click;
 
 typedef struct rhino_realtime_event {
-    void* _Nullable pipeline;
+    CRhinoDisplayPipeline* _Nullable pipeline;
     const rhino_render_view* _Nullable view;
-    const void* _Nullable viewport;
-    const void* _Nullable mesh;
-    const void* _Nullable material;
+    const ON_Viewport* _Nullable viewport;
+    const ON_Mesh* _Nullable mesh;
+    const ON_Material* _Nullable material;
     rhino_uuid session;
     rhino_uuid mode;
     rhino_uuid viewport_id;
@@ -118,7 +119,7 @@ typedef struct rhino_realtime_state {
 
 [[gnu::nothrow]] rhino_status rhino_realtime_state_set(rhino_session* session, rhino_handle mode, uint32_t instance, const rhino_realtime_state* state);
 
-[[gnu::nothrow]] rhino_status rhino_realtime_copy(const void* source, void* copy);
+[[gnu::nothrow]] rhino_status rhino_realtime_copy(const ON_Object* source, ON_Object* copy);
 
 #pragma clang assume_nonnull end
 

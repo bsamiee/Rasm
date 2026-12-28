@@ -1,4 +1,7 @@
 using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using AppKit;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -467,7 +470,10 @@ internal sealed class MouseHook(Action<MouseEvent> deliver) : MouseCallback {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Pointer {
+public static partial class Pointer {
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly record struct ScreenPixel(int X, int Y);
+
     public static DocumentEvent<MouseEvent> Events { get; } = new(
         nameof(Events),
         static deliver => Scopes.Acquired(IO.lift(() => new MouseHook(deliver) { Enabled = true }).OnMainThread,
@@ -475,6 +481,34 @@ public static class Pointer {
         static raised => raised.Sample.Bind(static point => Conversions.Serial(point.View.Document)));
 
     public static IO<Point2d> Location => IO.lift(static () => MouseCursor.Location).OnMainThread;
+
+    [Description("The viewport under the pointer, a detail before its page, with the pointer in pixels of its view. None where another window or panel lies over it")]
+    public static IO<Option<(ViewportRef Row, System.Drawing.Point At)>> Over(RhinoDoc doc)
+        => from rows in Viewports.Resolve(doc, new ViewportSet.Every(ViewTypeFilter.All, Details: true))
+           from pointer in Location.Map(static at => new ScreenPixel((int)double.Round(at.X), (int)double.Round(at.Y)))
+           from found in IO.lift(() =>
+               from view in Viewports.Views(rows).Find(view => IsOver(view, pointer))
+               let at = view.ScreenToClient(new System.Drawing.Point(pointer.X, pointer.Y))
+               from row in rows.Rev().Find(row => row.View.RuntimeSerialNumber == view.RuntimeSerialNumber && row.Viewport.Bounds.Contains(at))
+               select (Row: row, At: at))
+           select found;
+
+    private static bool IsOver(RhinoView view, ScreenPixel pointer)
+        => OperatingSystem.IsMacOS() ? Viewports.Content(view).Bind(Viewports.Viewed).Exists(IsOver)
+            : OperatingSystem.IsWindows() && WindowFromPoint(pointer) is var front && (front == view.Handle || IsChild(view.Handle, front) is not 0);
+
+    [SupportedOSPlatform("macos")]
+    private static bool IsOver(NSView content)
+        => NSEvent.CurrentMouseLocation is var at && content.Window is { } window && NSWindow.WindowNumberAtPoint(at, 0) == window.WindowNumber
+            && window.ContentView?.HitTest(window.ConvertPointFromScreen(at))?.IsDescendantOf(content) is true;
+
+    [LibraryImport("user32")]
+    [SupportedOSPlatform("windows")]
+    private static partial nint WindowFromPoint(ScreenPixel at);
+
+    [LibraryImport("user32")]
+    [SupportedOSPlatform("windows")]
+    private static partial int IsChild(nint parent, nint window);
 
     public static IO<Unit> Release => Calls.Accepted(static () => RhinoApp.ReleaseMouseCapture()).OnMainThread;
 

@@ -162,10 +162,7 @@ auto emitted(const float energy, const float kilometers) -> float3 {
     const Aurora aurora{drawing};
     const Ray ray = world_ray(drawing.view.camera, shading::sample_position(position) - float2(drawing.view.jitter));
     const bool open = present(ray.direction) && !metal::isfinite(shading::surface_distance(drawing.view, ray, depth, position));
-    const auto below = [&](const float2 uv) {
-        const float2 extent(texture_extent(heights));
-        return heights.sample(linear, (uv * (extent - 1.0F) + 0.5F) / extent).xyz;
-    };
+    const auto below = [&](const float2 uv) { return table_sample(heights, uv).xyz; };
     const auto seen = [&] { return aurora.light(ray, [&](const float2 uv) { return footprint.sample(linear, uv); }, below); };
     const float4 shone = open ? seen() : float4(0.0F);
     const float4 base = display_decoded(read_or(scene, position, float4(0.0F)), drawing.source);

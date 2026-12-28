@@ -1,5 +1,4 @@
 #include <boost/scope/scope_exit.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
 #include <os/log.h>
 
 #include <algorithm>
@@ -87,7 +86,7 @@ auto ramp_of(const Primitive_cache& built [[clang::lifetimebound]], const Resolv
 
 auto panel_box_of(const rhino_path& path, const Primitive_cache& built, const Resolved_style& style, const ON_Xform& device) -> std::optional<ON_BoundingBox> {
     ON_BoundingBox box = built.bounds;
-    const bool screen = magic_enum::enum_flags_test(path.flags, rhino_path_flags_screen_rectangle) && !ramp_of(built, style);
+    const bool screen = path.screen_rectangle && !ramp_of(built, style);
     return screen && box.Transform(device) ? valid(box) : std::nullopt;
 }
 

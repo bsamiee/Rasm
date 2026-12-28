@@ -10,17 +10,17 @@
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/shrinkage.h"
 #include "graphics/materials/structure/tool_marks.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/gaussian_field.h"
-#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -32,7 +32,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_plaster_coat {
+typedef struct SUBJECT(relief) material_plaster_coat {
     material_mix mix MEANING("Binder with its sand and the lumps a thrown coat stands in, its spots the pits air left and its skin the fines a trowel brought up, which rain takes first. A stated "
                              "free path lets what "
                              "lies beneath show wherever the coat is thin");

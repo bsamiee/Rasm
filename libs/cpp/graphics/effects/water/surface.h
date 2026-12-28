@@ -34,7 +34,7 @@ typedef struct effect_water_bands {
     uint32_t count MEANING("Bands in use, 0 where nothing has chosen them");
 } effect_water_bands;
 
-typedef struct effect_water_window {
+typedef struct SUBJECT(form) effect_water_window {
     packed_float2 center PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Middle of the region across x and z");
     float size PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Side of the first ring. Each further one is twice as wide around the same middle") USUAL(20.0F, 500.0F);
     uint32_t rings PARAMETER(parameter_unit_one, 0, effect_water_most_rings, "Planes of the region, 0 for none");
@@ -54,7 +54,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_water_role : uin
     effect_water_role_whole_depth MEANING("Depth of the whole picture, for the same")
 } effect_water_role;
 
-typedef struct effect_water_look {
+typedef struct SUBJECT(light) effect_water_look {
     packed_float3 color COLOR("Color of deep water under an even sky, seen from straight above");
     packed_float3 absorption PARAMETER(parameter_unit_per_meter, 0.0F, 100.0F, "Loss of light along a meter of water. Clear sea takes 0.27, 0.057 and 0.01") USUAL(0.01F, 1.0F);
     float asymmetry PARAMETER(parameter_unit_one, -0.95F, 0.95F, "Lean of light scattered in the water. Higher ones light crests between the eye and the sun") USUAL(0.3F, 0.8F);
@@ -110,7 +110,7 @@ PRESET effect_water_look effect_water_look_sea = {
 
 #ifndef __METAL_VERSION__
 
-typedef struct effect_water_scene {
+typedef struct SUBJECT(light) effect_water_scene {
     effect_water_look look;
     effect_water_bands bands MEANING("The bands of the waves given. A count of 0 lays the water level");
     effect_water_window window MEANING("Region the foam given covers");

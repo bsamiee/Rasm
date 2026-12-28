@@ -1,9 +1,9 @@
 import { provideScoped } from '@rasm/testing/provide-scoped';
 import { InstalledDialects } from '#/installed-dialects';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const setup = provideScoped('dialects', InstalledDialects.probeAll);
+const setup = provideScoped('shell', InstalledDialects.probeAll);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

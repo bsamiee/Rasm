@@ -1,6 +1,8 @@
 internal import AsyncAlgorithms
 internal import Concurrency
 internal import CustomDump
+internal import Synchronization
+internal import TestSupport
 internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -10,78 +12,95 @@ private struct Change: Equatable, Sendable {
     let value: Int
 }
 
-private struct Lost: Error {}
-
-private func read(_ changes: [Change], limit: Int = .max) async -> [Change] {
-    let taken = Deferred<Void, Never>()
-    let coalesced = (changes.map(Optional.some) + [nil]).async.coalesced(
-        by: { change in
-            switch change {
-            case let change?: return change.key
-            case nil:
-                taken.resolve()
-                return nil
-            }
-        }, limit: limit)
-    return await Array(
-        coalesced.compactMap { change in
-            _ = await taken.outcome()
-            return change
-        })
-}
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct CoalescingTests {
-    @Test func keepsTheLatestOfEachKeyWhileItsReaderIsBusy() async {
-        let received = await read((0..<1_000).map { value in Change(key: 1, value: value) } + [Change(key: 2, value: 0)])
-        #expect(received.count <= 3)
-        expectNoDifference(received.suffix(2), [Change(key: 1, value: 999), Change(key: 2, value: 0)])
-    }
-
-    @Test func movesARepeatedKeyBehindWhatCameSince() async {
-        let received = await read([Change(key: 0, value: 0), Change(key: 1, value: 1), Change(key: 2, value: 2), Change(key: 1, value: 3)])
-        expectNoDifference(received.suffix(2), [Change(key: 2, value: 2), Change(key: 1, value: 3)])
-    }
-
-    @Test func holdsNoMoreThanItsLimitOfElementsWithoutAKey() async {
-        let received = await read((0..<100).map { value in Change(key: nil, value: value) }, limit: 8)
-        #expect(received.count <= 9)
-        #expect(received.first == Change(key: nil, value: 0))
-    }
-
-    @Test func readsAgainPastItsLimitOnceWhatWaitedIsTaken() async {
-        let (source, continuation) = AsyncStream<Int>.makeStream()
-        var iterator = source.coalesced(by: { _ in Int?.none }, limit: 1).makeAsyncIterator()
-        await (0..<3).async.forEach { value in
-            continuation.yield(value)
-            #expect(await iterator.next(isolation: nil) == value)
+    @Test func aRepeatedKeyMovesBehindPendingChangesWithoutReplacingDiscreteEvents() async {
+        let first = Change(key: nil, value: 0)
+        let latest = (1...100).map { key in Change(key: key, value: key) }
+        let second = Change(key: nil, value: 101)
+        let replacements = (102...1_000).map { value in Change(key: 1, value: value) }
+        let pending = Mutex(ArraySlice([first] + latest + [second] + replacements))
+        let exhausted = Deferred<Void, Never>()
+        let changes = AsyncStream<Change> {
+            switch pending.withLock({ $0.popFirst() }) {
+            case let change?: return change
+            case nil:
+                exhausted.resolve()
+                return nil
+            }
         }
+        let received = await Array(
+            changes.coalesced(by: \.key, limit: 2).map { change in
+                _ = await exhausted.outcome()
+                return change
+            })
+        expectNoDifference(received, [first] + Array(latest.dropFirst()) + [second, Change(key: 1, value: 1_000)])
     }
 
-    @Test func releasingItEndsItsSource() async {
+    @Test(arguments: [(0, 1), (1, 1), (8, 8)]) func aBusyReaderReceivesEveryDiscreteEventInOrder(limit: Int, pending: Int) async {
+        let events = Array(0..<100)
+        let read = Atomic(0)
+        let full = Deferred<Void, Never>()
+        let source = events.async.map { @Sendable value in
+            read.add(1, ordering: .relaxed)
+            switch value {
+            case pending: full.resolve()
+            default: ()
+            }
+            return value
+        }
+        let changes = source.coalesced(by: { _ in Int?.none }, limit: limit)
+        let unused = changes.makeAsyncIterator()
+        #expect(read.load(ordering: .relaxed) == 0)
+        let held = Deferred<Int, Never>()
+        let received = await Array(
+            changes.map { value in
+                _ = await full.outcome()
+                held.resolve(read.load(ordering: .relaxed))
+                return value
+            })
+        extendLifetime(unused)
+        #expect(await held.outcome() == .success(pending + 1))
+        expectNoDifference(received, events)
+    }
+
+    @Test func abandoningAnIteratorStopsItsProductionWhileTheSequenceStaysAlive() async {
+        let waiting = Deferred<Void, Never>()
         let ended = Deferred<Void, Never>()
-        let (source, continuation) = AsyncStream<Int>.makeStream()
-        continuation.onTermination = { _ in ended.resolve() }
-        var coalesced = Optional(source.coalesced(by: \.self, limit: 1))
-        continuation.yield(1)
-        #expect(await coalesced?.first { _ in true } == 1)
-        coalesced = nil
+        let projected = Mutex<[Int]>([])
+        let source = [1, 2].async.map { @Sendable value in
+            switch value {
+            case 1: return Snapshot(value: value) {}
+            default:
+                waiting.resolve()
+                _ = await Result(catching: Task.waitForCancellation)
+                return Snapshot(value: value) { ended.resolve() }
+            }
+        }
+        let changes = source.coalesced(
+            by: { snapshot in
+                projected.withLock { $0.append(snapshot.value) }
+                return snapshot.value
+            }, limit: 1)
+        let unused = changes.makeAsyncIterator()
+        var active = Optional(changes.makeAsyncIterator())
+        #expect(await active?.next(isolation: nil)?.value == 1)
+        _ = await waiting.outcome()
+        active = nil
         #expect(await ended.outcome() != nil)
+        expectNoDifference(projected.withLock(\.self), [1])
+        extendLifetime((changes, unused))
     }
 
-    @Test func keepsAnElementWithoutAKeyThoughManyKeysWait() async {
-        let received = await read((0..<100).map { value in Change(key: value, value: value) } + [Change(key: nil, value: 100)], limit: 8)
-        #expect(received.last == Change(key: nil, value: 100))
-        #expect(received.count == 101)
-    }
-    @Test func endsWithTheFailureOfItsSourceAfterEverythingThatWaited() async throws {
-        let (source, continuation) = AsyncThrowingStream<Change, any Error>.makeStream()
-        continuation.yield(Change(key: 1, value: 0))
-        continuation.finish(throwing: Lost())
-        let received = await Array(source.coalesced(by: \.key, limit: 8).results())
-        #expect(received.count == 2)
-        #expect(try received.first?.get() == Change(key: 1, value: 0))
-        #expect(throws: Lost.self) { try received.last?.get() }
+    @Test func aFailureFollowsAllPendingEventsAndEndsTheIterator() async throws {
+        let (source, continuation) = ThrowingStream<Int, Refusal>.makeStream()
+        [1, 2].forEach { value in continuation.yield(value) }
+        continuation.finish(throwing: Refusal(field: "source"))
+        var iterator = source.coalesced(by: { _ in Int?.none }, limit: 1).makeAsyncIterator()
+        #expect(try await iterator.next(isolation: nil) == 1)
+        #expect(try await iterator.next(isolation: nil) == 2)
+        await #expect(throws: Refusal(field: "source")) { try await iterator.next(isolation: nil) }
+        #expect(try await iterator.next(isolation: nil) == nil)
     }
 }

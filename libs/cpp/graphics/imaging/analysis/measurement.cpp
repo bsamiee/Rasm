@@ -35,13 +35,6 @@ using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Samples {
-    scheduling_resource content;
-    Resource picture;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [RESOURCES]
@@ -111,14 +104,64 @@ auto scored(Plan& plan, const Measured_pictures& pictures, const Imaging_measure
 
 // --- [PALETTES]
 
-auto thinned(Plan& plan, Resource quantities, const scheduling_resource& content, std::uint32_t most) -> Samples {
-    const auto [width, height, _] = content.extent;
-    const auto spread = [&] {
-        const auto across = std::clamp(static_cast<std::uint32_t>(std::lround(std::sqrt(static_cast<double>(most) * width / height))), 1U, std::min(width, most));
-        const auto image = numbers(across, std::clamp(most / across, 1U, height));
-        return Samples{.content = image, .picture = plan.run({.function = "imaging_palette_samples"}, image, {.resources = {quantities}})};
+auto thinned(const scheduling_request& request, std::uint32_t most) -> scheduling_resource {
+    const auto [width, height] = std::pair{request.width, request.height};
+    const auto across = std::clamp(static_cast<std::uint32_t>(std::lround(std::sqrt(static_cast<double>(most) * width / height))), 1U, std::min(width, std::max(most, 1U)));
+    return most == 0U || std::uint64_t{width} * height <= most ? numbers(width, height) : numbers(across, std::clamp(most / across, 1U, height));
+}
+
+auto as_held(const scheduling_request& request) -> Imaging_measured {
+    return {
+        .measures = {.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_coverage},
+        .ranged = imaging_measure_coverage,
+        .alpha = metal_pixel_alpha_straight,
+        .region = {.left = 0, .top = 0, .right = static_cast<std::int32_t>(request.width), .bottom = static_cast<std::int32_t>(request.height)},
+        .gain = 1.0F,
+        .ranged_power = 1.0F
     };
-    return most == 0U || std::uint64_t{width} * height <= most ? Samples{.content = content, .picture = quantities} : spread();
+}
+
+auto clustered(Plan& plan, Resource samples, const scheduling_resource& content, const imaging_palette& palette, const scheduling_resource& table) -> Resource {
+    const auto shares = std::views::indices(palette.count)
+                        | std::views::transform([&](std::uint32_t at) { return (static_cast<float>(at) + 0.5F) / static_cast<float>(palette.count); })
+                        | std::ranges::to<std::vector>();
+    const imaging_ranks steps{.shares = shares.data(), .count = shares.size(), .order = imaging_ranks_order_greatest, .lanes = 1U};
+    const auto seeds = ranked(plan, samples, content, steps, rank_table(steps));
+    const Record record{palette};
+    return std::ranges::fold_left(std::views::indices(palette.turns), seeds, [&](Resource held, std::uint32_t turn) {
+        const auto sums = plan.scratch(scheduling::buffer(std::uint64_t{palette.count} * sizeof(Palette_sums), true));
+        plan.update({.function = "imaging_palette_gather", .grid = {content.extent[0], content.extent[1], 1U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(palette.count)},
+            sums,
+            {.resources = {samples, held}, .records = {record}});
+        return plan.run({.function = "imaging_palette_means"}, turn + 1U == palette.turns ? table : numbers(palette.count, 2U), {.resources = {held, sums}, .records = {record}});
+    });
+}
+
+// --- [SCOPES]
+
+auto tallied(Plan& plan, const Measured_pictures& pictures, const imaging_scope& scope, const scheduling_resource& tallies) -> Resource {
+    const auto held = made(plan, tallies);
+    const auto& region = scope.pixels.region;
+    const auto [width, height] = region_extent(region);
+    const auto [left, top] = region_extent({.left = 0, .top = 0, .right = region.left, .bottom = region.top});
+    plan.add({.function = "imaging_scope_tally", .grid = {width, height, 1U}, .origin = {left, top, 0U}, .cut = scheduling_axis_flags_all},
+        {texture(0U, pictures.picture), texture(1U, pictures.other), texture(2U, pictures.selection), texture(3U, pictures.ranks), buffer(2U, held, scheduling_access_updated)},
+        {.records = {Record{scope}}});
+    return held;
+}
+
+auto drawn(Plan& plan, Resource tallies, const imaging_scope_view& view, const scheduling_resource& content) -> Resource {
+    const auto held = made(plan, content);
+    const auto [width, height] = region_extent(view.drawing.scope.pixels.region);
+    auto drawing = view.drawing;
+    drawing.pixels = static_cast<float>(width) * static_cast<float>(height);
+    drawing.marks = static_cast<std::uint32_t>(view.mark_count);
+    std::vector marks(std::from_range, listed(view.marks, view.mark_count));
+    marks.resize(std::max(marks.size(), 1UZ));
+    plan.add({.function = "imaging_scope_drawn", .grid = {content.extent[0], content.extent[1], 1U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(1UZ + view.mark_count)},
+        {texture(0U, held, scheduling_access_written), buffer(2U, tallies, scheduling_access_read)},
+        {.records = {Record{drawing}, Record{marks}}});
+    return held;
 }
 
 // --- [CELLS]
@@ -176,7 +219,10 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
     Plan plan{request, measurement.followed != nullptr ? imaging_measurement_role_followed : imaging_measurement_role_readings};
     const auto given = plan.supplied(imaging_measurement_role_quantities, any);
     const auto quantities_of = [&](const Imaging_measured& reading, const Measured_pictures& pictures, const scheduling_resource& content) {
-        return given != Resource::none ? given : plan.run({.function = "imaging_quantities"}, content, {.resources = read_by(pictures), .records = {Record{reading}}});
+        const bool held = given != Resource::none;
+        const bool smaller = content.extent[0] != request.width || content.extent[1] != request.height;
+        const auto read = held ? read_by({.picture = given}) : read_by(pictures);
+        return held && !smaller ? given : plan.run({.function = "imaging_quantities"}, content, {.resources = read, .records = {Record{held ? as_held(request) : reading}}});
     };
     Measured_pictures pictures{
         .picture = plan.supplied(imaging_measurement_role_picture, any),
@@ -198,8 +244,9 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
     const auto quantities = quantities_of(pixels, pictures, as_role(imaging_measurement_role_quantities, each_pixel));
     std::ranges::for_each(listed(measurement.palette, 1UZ), [&](const imaging_palette& palette) {
         const auto held = numbers(palette.count, 2U);
+        const auto samples = thinned(request, palette.samples);
         const auto colors = plan.holds(imaging_measurement_role_palette) ? plan.supplied(imaging_measurement_role_palette, held)
-                                                                         : clustered(plan, quantities, any, palette, as_role(imaging_measurement_role_palette, held));
+                                                                         : clustered(plan, quantities_of(pixels, pictures, samples), samples, palette, as_role(imaging_measurement_role_palette, held));
         const Record record{palette};
         plan.run({.function = "imaging_palette_entries"}, as_role(imaging_measurement_role_entries, numbers(palette.count, 1U)), {.resources = {colors}, .records = {record}});
         plan.run({.function = "imaging_palette_labels", .weight = static_cast<float>(palette.count)},
@@ -285,74 +332,23 @@ auto followed(Plan& plan, Resource table, const scheduling_resource& content, st
 }
 
 auto ranked(Plan& plan, Resource quantities, const scheduling_resource& content, const imaging_ranks& ranks, const scheduling_resource& table) -> Resource {
-    constexpr auto key_bits = 32U;
+    constexpr auto key_bits = 64U;
+    constexpr auto value_bits = 32U;
     constexpr std::uint32_t digit_bits{ranks_digit_bits};
     const auto count = static_cast<std::uint32_t>(ranks.count);
     const Record shares{rising(ranks)};
     const auto places = scheduling::buffer(std::uint64_t{count} * sizeof(Ranks_found));
-    const auto each_share = [count](const char* function) { return scheduling_pass{.function = function, .grid = {count, 1U, 1U}, .unit = scheduling_unit_simdgroups}; };
-    const auto counted = [&](const char* function, std::uint32_t bins, Resource found, const Ranks_turn& turn) {
-        const auto counts = plan.scratch(scheduling::buffer(std::uint64_t{count} * bins * sizeof(std::uint32_t), true));
-        plan.update(
-            {.function = function, .grid = {content.extent[0], content.extent[1], 1U}, .cut = scheduling_axis_flags_all}, counts, {.resources = {quantities, found}, .records = {Record{turn}}});
-        return counts;
-    };
+    const auto turn_at = [&](std::uint32_t digits) { return Ranks_turn{.count = count, .shift = key_bits - digit_bits * digits, .order = ranks.order}; };
+    const auto digits = (ranks.lanes != 0U ? key_bits : value_bits) / digit_bits;
     const auto nothing = plan.scratch(scheduling::buffer(places.bytes, true));
-    const auto found = std::ranges::fold_left(std::views::indices(key_bits / digit_bits), nothing, [&](Resource held, std::uint32_t digit) {
-        const Ranks_turn turn{.count = count, .shift = key_bits - digit_bits * (digit + 1U), .order = ranks.order};
-        const auto counts = counted("imaging_ranks_count", ranks_digits, held, turn);
-        return plan.run(each_share("imaging_ranks_find"), places, {.resources = {counts, held}, .records = {Record{turn}, shares}});
-    });
-    const auto lanes = [&] {
-        const Ranks_turn whole{.count = count, .shift = 0U, .order = ranks.order};
-        const auto rows = counted("imaging_ranks_rows", content.extent[1], found, whole);
-        return plan.run(each_share("imaging_ranks_colors"), table, {.resources = {quantities, rows, found}, .records = {Record{whole}, shares}});
-    };
-    const auto values = [&] { return plan.run({.function = "imaging_ranks_values", .grid = {count, 1U, 1U}}, table, {.resources = {found}, .records = {shares}}); };
-    return ranks.lanes != 0U ? lanes() : values();
-}
-
-auto clustered(Plan& plan, Resource quantities, const scheduling_resource& content, const imaging_palette& palette, const scheduling_resource& table) -> Resource {
-    const auto samples = thinned(plan, quantities, content, palette.samples);
-    const auto shares = std::views::indices(palette.count)
-                        | std::views::transform([&](std::uint32_t at) { return (static_cast<float>(at) + 0.5F) / static_cast<float>(palette.count); })
-                        | std::ranges::to<std::vector>();
-    const imaging_ranks steps{.shares = shares.data(), .count = shares.size(), .order = imaging_ranks_order_greatest, .lanes = 1U};
-    const auto seeds = ranked(plan, samples.picture, samples.content, steps, rank_table(steps));
-    const Record record{palette};
-    return std::ranges::fold_left(std::views::indices(palette.turns), seeds, [&](Resource held, std::uint32_t turn) {
-        const auto sums = plan.scratch(scheduling::buffer(std::uint64_t{palette.count} * sizeof(Palette_sums), true));
+    const auto found = std::ranges::fold_left(std::views::indices(digits), nothing, [&](Resource held, std::uint32_t digit) {
+        const Record turn{turn_at(digit + 1U)};
+        const auto counts = plan.scratch(scheduling::buffer(std::uint64_t{count} * ranks_digits * sizeof(std::uint32_t), true));
         plan.update(
-            {.function = "imaging_palette_gather", .grid = {samples.content.extent[0], samples.content.extent[1], 1U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(palette.count)},
-            sums,
-            {.resources = {samples.picture, held}, .records = {record}});
-        return plan.run({.function = "imaging_palette_means"}, turn + 1U == palette.turns ? table : numbers(palette.count, 2U), {.resources = {held, sums}, .records = {record}});
+            {.function = "imaging_ranks_count", .grid = {content.extent[0], content.extent[1], 1U}, .cut = scheduling_axis_flags_all}, counts, {.resources = {quantities, held}, .records = {turn}});
+        return plan.run({.function = "imaging_ranks_find", .grid = {count, 1U, 1U}, .unit = scheduling_unit_simdgroups}, places, {.resources = {counts, held}, .records = {turn, shares}});
     });
-}
-
-auto tallied(Plan& plan, const Measured_pictures& pictures, const imaging_scope& scope, const scheduling_resource& tallies) -> Resource {
-    const auto held = made(plan, tallies);
-    const auto& region = scope.pixels.region;
-    const auto [width, height] = region_extent(region);
-    const auto [left, top] = region_extent({.left = 0, .top = 0, .right = region.left, .bottom = region.top});
-    plan.add({.function = "imaging_scope_tally", .grid = {width, height, 1U}, .origin = {left, top, 0U}, .cut = scheduling_axis_flags_all},
-        {texture(0U, pictures.picture), texture(1U, pictures.other), texture(2U, pictures.selection), texture(3U, pictures.ranks), buffer(2U, held, scheduling_access_updated)},
-        {.records = {Record{scope}}});
-    return held;
-}
-
-auto drawn(Plan& plan, Resource tallies, const imaging_scope_view& view, const scheduling_resource& content) -> Resource {
-    const auto held = made(plan, content);
-    const auto [width, height] = region_extent(view.drawing.scope.pixels.region);
-    auto drawing = view.drawing;
-    drawing.pixels = static_cast<float>(width) * static_cast<float>(height);
-    drawing.marks = static_cast<std::uint32_t>(view.mark_count);
-    std::vector marks(std::from_range, listed(view.marks, view.mark_count));
-    marks.resize(std::max(marks.size(), 1UZ));
-    plan.add({.function = "imaging_scope_drawn", .grid = {content.extent[0], content.extent[1], 1U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(1UZ + view.mark_count)},
-        {texture(0U, held, scheduling_access_written), buffer(2U, tallies, scheduling_access_read)},
-        {.records = {Record{drawing}, Record{marks}}});
-    return held;
+    return plan.run({.function = "imaging_ranks_values", .grid = {count, 1U, 1U}}, table, {.resources = {quantities, found}, .records = {Record{turn_at(digits)}, shares}});
 }
 
 }

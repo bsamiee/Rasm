@@ -7,7 +7,6 @@ using Rasm.Editing.Quantities;
 using Rasm.Geometry.Statics;
 using Rasm.Masonry;
 using Rasm.Masonry.Arches;
-using Rasm.Masonry.Stability;
 using Rasm.RhinoCommon.Widgets;
 
 namespace Arches.Viewport.Inspection;
@@ -108,7 +107,7 @@ internal static class ThrustSolutions {
         static (section, token) => Try.lift(() => Assess(section, token)).Run(),
         static () => ignore(Updated.Swap(static revision => revision + 1L)));
 
-    private static readonly ParameterSpan s_crowns = ParameterSpan.Validated(0.004d, 0.45d).ThrowIfFail();
+    private static readonly ParameterSpan s_crowns = ParameterSpan.Validated(0.004d, 0.5d).ThrowIfFail();
 
     private static readonly Computations<Seq<Section>, Seq<Landmark>> s_thinnest = new(new SemaphoreSlim(1),
         static (section, token) => Try.lift(() => Thinnest(section, token)).Run().IfFail(Seq<Landmark>()), static () => { });

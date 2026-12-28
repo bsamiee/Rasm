@@ -1,5 +1,5 @@
 [
-    { "name": "polyhaven-mud-cracked-dry-03", "reference": "Mud Cracked Dry 03_Poly Haven", "formed": [{ "stage": "material_bed", "base": "dried_mud" }] },
+    { "name": "polyhaven-mud-cracked-dry-03", "reference": "Mud Cracked Dry 03_Poly Haven", "formed": [{ "chain": "dried_mud" }] },
     {
         "name": "polyhaven-brown-mud-leaves-01",
         "reference": "Brown Mud Leaves 01_Poly Haven",
@@ -79,7 +79,7 @@
             { "stage": "material_spots", "base": "craters" }
         ]
     },
-    { "name": "polyhaven-sand-01", "reference": "Sand 01_Poly Haven", "formed": [{ "stage": "material_bed", "base": "trodden_clay" }] },
+    { "name": "polyhaven-sand-01", "reference": "Sand 01_Poly Haven", "formed": [{ "chain": "trodden_clay" }] },
     {
         "name": "ambientcg-wood-chips-002",
         "reference": "Wood Chips 002_ambientCG",

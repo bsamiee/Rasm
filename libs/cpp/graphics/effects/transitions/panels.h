@@ -3,6 +3,7 @@
 #ifdef __METAL_VERSION__
 
 #include "exposure.h"
+#include "fronts.h"
 #include "graphics/shading/primitives.h"
 #include "scene.h"
 #include "solids.h"
@@ -89,19 +90,27 @@ template <typename Pictures>
     const Ray falling = sight.falling(1.0F + size.x);
     const Traced<Panel> found = nearest<Panel>(among(falling, float2(-deepest - size.z, 0.0F), at.step().y), falling);
     const auto shown = [&] {
-        const float4 picture = printed(at, sight.perspective, found, pictures.first);
         const float valley = swinging ? 0.0F : metal::saturate(-found.point.z / size.x);
-        return lit(
-            scene, found.hit.face == 0U ? picture : backed(picture, scene.stock.back), found.hit.normal, sight.toward(), 1.0F - occluded(found.point, found.hit.normal), 1.0F - light.shadow * valley);
+        const Sheet_view seen{
+            .normal = found.hit.normal,
+            .ways = sheet_ways(heading.xy, found.solid.sense * found.solid.along, float3(found.solid.across(), 0.0F)),
+            .toward = sight.toward(),
+            .reverse = found.hit.face != 0U,
+            .opacity = 1.0F - left(scene.camera.dissolve, at.progress),
+            .sun = 1.0F - occluded(found.point, found.hit.normal),
+            .sky = 1.0F - light.shadow * valley
+        };
+        return printed(at, sight.perspective, found, [&](const float2 uv, const metal::float2x2 steps) { return sheet_layer(scene, at, uv, steps, seen, pictures); });
     };
+    const Sheet_layer sheet = found.hit.met() ? shown() : Sheet_layer{};
     const auto opened = [&] {
         const float depth = settings.recede * (1.0F - at.progress) * (1.0F - at.progress);
         const float2 place = sight.at(-depth).xy;
-        const float4 picture =
-            metal::all(metal::abs(place) <= at.half_size()) ? printed(at, sight.perspective, [&](const Eye_ray eye) { return eye.at(-depth).xy; }, pictures.second) : scene.frame.surround;
-        return dimmed(picture, occluded(float3(place, -metal::max(depth, deepest)), float3(0.0F, 0.0F, 1.0F)));
+        const auto second = [&](const float2 uv, const metal::float2x2 steps) { return pictures.second(uv + sheet.beyond, steps); };
+        const float4 picture = metal::all(metal::abs(place) <= at.half_size()) ? printed(at, sight.perspective, [&](const Eye_ray eye) { return eye.at(-depth).xy; }, second) : scene.frame.surround;
+        return bared(scene, at, picture, sheet.left * occluded(float3(place, -metal::max(depth, deepest)), float3(0.0F, 0.0F, 1.0F)));
     };
-    return found.hit.met() ? shown() : opened();
+    return sheet.open() ? sheet.over(opened()) : sheet.color;
 }
 
 #endif

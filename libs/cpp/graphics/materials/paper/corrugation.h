@@ -10,7 +10,7 @@ enum { material_board_walls = 3 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.2F) material_corrugation {
+typedef struct ROLE(finish, 0.2F) SUBJECT(form) material_corrugation {
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from one flute tip to the next, 0 for a flat sheet") USUAL(0.002F, 0.01F);
     float height PARAMETER(parameter_unit_meter,
         0.0F,
@@ -25,14 +25,14 @@ typedef struct ROLE(finish, 0.2F) material_corrugation {
     STAGE
 } material_corrugation;
 
-typedef struct material_flute {
+typedef struct SUBJECT(form) material_flute {
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance from one tip to the next, 0 for no such wall") USUAL(0.002F, 0.01F);
     float height PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height of the medium from trough to tip, its own caliper left out") USUAL(0.0005F, 0.005F);
     float caliper PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of the medium") USUAL(0.00015F, 0.0003F);
     float shift PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Place of its first tip, in pitches");
 } material_flute;
 
-typedef struct ROLE(finish, 0.2F) material_board_edge {
+typedef struct ROLE(finish, 0.2F) SUBJECT(form) material_board_edge {
     material_flute flutes MEANING("Walls of the board from its face to its back")[material_board_walls];
     float liner PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of the liners and of the sheet between two walls") USUAL(0.00015F, 0.0005F);
     float face PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Height on the material plane where the face of the board lies, its thickness running down from there");
@@ -49,7 +49,6 @@ typedef struct ROLE(finish, 0.2F) material_board_edge {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"

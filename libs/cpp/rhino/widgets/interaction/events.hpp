@@ -30,7 +30,7 @@ struct Event {
     ON_Xform xform{ON_Xform::IdentityTransformation};
     ON_3dPoint point{ON_3dPoint::Origin};
     std::span<const std::uint16_t> text{};
-    std::optional<void*&> replacement{};
+    std::optional<CRhinoObject*&> replacement{};
     rhino_object object{};
     rhino_component_index component{std::bit_cast<rhino_component_index>(ON_COMPONENT_INDEX::UnsetComponentIndex)};
     std::uint32_t edit{};

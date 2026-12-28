@@ -3,13 +3,13 @@
 #include "cordage.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/interlacing.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_plait_way {
+typedef struct SUBJECT(pattern) material_plait_way {
     material_strand_stretch_rows stretches MEANING("Stretches of single strands cut out, or mended with another cord");
     uint32_t cord ENTRY("cords", "Rod, cane, strip, rush or cord laid this way, none leaving the way out");
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the strands run in");

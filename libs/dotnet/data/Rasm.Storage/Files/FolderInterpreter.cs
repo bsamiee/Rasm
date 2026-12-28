@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.IO.Enumeration;
 using NodaTime;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Documents;
@@ -5,6 +7,7 @@ using Rasm.Storage.Records;
 using Rasm.Storage.Serialization;
 using Rasm.Storage.Watching;
 using Rasm.Traversals;
+using SuperLinq;
 
 namespace Rasm.Storage.Files;
 
@@ -18,9 +21,9 @@ internal sealed class FolderInterpreter : StoreInterpreter {
     private readonly FolderListing _listing;
     private readonly FolderQueues _queues;
     private readonly AtomHashMap<FilePath, StageLock> _stages;
-    private readonly Option<Atom<(HashSet<FolderPath> Folders, Seq<object> Receipts)>> _batch;
+    private readonly Option<Atom<(LanguageExt.HashSet<FolderPath> Folders, Seq<object> Receipts)>> _batch;
 
-    internal FolderInterpreter(IO<Instant> now, FolderAddress address, AtomHashMap<FilePath, StageLock> stages, Option<Atom<(HashSet<FolderPath> Folders, Seq<object> Receipts)>> batch)
+    internal FolderInterpreter(IO<Instant> now, FolderAddress address, AtomHashMap<FilePath, StageLock> stages, Option<Atom<(LanguageExt.HashSet<FolderPath> Folders, Seq<object> Receipts)>> batch)
         : base(now) {
         (_address, _stages, _batch) = (address, stages, batch);
         _entries = new FolderEntries(address, now, batch);
@@ -219,4 +222,159 @@ internal sealed class FolderInterpreter : StoreInterpreter {
                 from notice in started.Notices.runSource
                 from at in Now
                 select new ChangeNotice(channel, notice.Key, notice.Kind, notice.Data, at)))));
+}
+
+internal sealed class FolderListing(FolderEntries entries) {
+    private readonly record struct ListedFile(string Key, string Path, bool Directory);
+
+    internal IO<long> Scan(Page page, Func<BlobMeta, IO<bool>> continueAfter, bool ordered)
+        => InFolder(entries.Address.Root, 0L, page.Limit,
+            () => BlobFiles(page, ordered).FoldWhileM(0L, (count, file) => ReadBlobMeta(file).Bind(found => found.Match(
+                Some: row => continueAfter(row).Map(more => more && page.Limit.ForAll(max => count + 1 < max)
+                    ? Next.Loop<long, long>(checked(count + 1))
+                    : Next.Done<long, long>(checked(count + 1))),
+                None: () => IO.pure(Next.Loop<long, long>(count))))));
+
+    internal IO<Seq<BlobMeta>> Blobs(Page page)
+        => InFolder(entries.Address.Root, Seq<BlobMeta>(), page.Limit, () => Collect(BlobFiles(page, ordered: true), page.Limit, ReadBlobMeta));
+
+    internal IO<Seq<TResult>> Documents<TResult>(FolderPath folder, Page page,
+        Func<string, CodecKind, FilePath, FileStream, SidecarEntry, IO<TResult>> selected)
+        => InFolder(folder, Seq<TResult>(), page.Limit, () => Collect(
+            Enumerated(folder, folder, new Page(), descendants: false)
+                .SelectMany(file => FolderAddress.Document(file.Key).Map(heading => (File: file, heading.Key, heading.Kind, heading.Order)).ToSeq())
+                .Where(row => Admitted(row.Key, page) && File.Exists(Path.ChangeExtension(row.File.Path, row.Kind.Key)))
+                .GroupBy(static row => row.Key, StringComparer.Ordinal)
+                .OrderBy(static rows => rows.Key, StringComparer.Ordinal),
+            page.Limit,
+            rows => rows.OrderBy(static row => row.Order)
+                .FoldWhileM(Option<TResult>.None, (absent, row) => ReadListed(row.File.Path,
+                        (path, stream, held) => selected(row.Key, row.Kind, path, stream, held))
+                    .Map(found => found.IsSome
+                        ? Next.Done<Option<TResult>, Option<TResult>>(found)
+                        : Next.Loop<Option<TResult>, Option<TResult>>(absent)))));
+
+    private IO<TResult> InFolder<TResult>(FolderPath folder, TResult empty, Option<int> limit, Func<IO<TResult>> work)
+        => limit.Exists(static count => count <= 0)
+            ? IO.pure(empty)
+            : NativeFiles.OffUi(NativeFiles.Answered(folder, IO.lift(() => entries.Address.Confined(folder)).Bind(_ => work())));
+
+    private static IO<Seq<TResult>> Collect<TSource, TResult>(IEnumerable<TSource> rows, Option<int> limit, Func<TSource, IO<Option<TResult>>> read)
+        => rows.FoldWhileM(Seq<TResult>(), (values, row) => read(row).Map(found => found.Match(
+            Some: value => limit.Exists(max => values.Count + 1 >= max)
+                ? Next.Done<Seq<TResult>, Seq<TResult>>(values.Add(value))
+                : Next.Loop<Seq<TResult>, Seq<TResult>>(values.Add(value)),
+            None: () => Next.Loop<Seq<TResult>, Seq<TResult>>(values))));
+
+    private IO<Option<BlobMeta>> ReadBlobMeta(ListedFile file)
+        => ReadListed(file.Path, (_, _, held) => IO.pure(held.Describe(file.Key)));
+
+    private IO<Option<TResult>> ReadListed<TResult>(string file, Func<FilePath, FileStream, SidecarEntry, IO<TResult>> read)
+        => IO.lift(FilePath.From(file)).Bind(path =>
+                entries.Pinned(path, held => read(path, held.Stream, held.Entry)))
+            | @catch(NativeFiles.Missing, static _ => IO.pure(Option<TResult>.None));
+
+    private IEnumerable<ListedFile> BlobFiles(Page page, bool ordered)
+        => (ordered
+                ? SuperEnumerable.TraverseDepthFirst(new ListedFile("", entries.Address.Root, Directory: true), node => node.Directory
+                    ? Enumerated(entries.Address.Root, FolderPath.Of(node.Path), page, descendants: false, includeDirectories: true).OrderBy(static file => file.Key, StringComparer.Ordinal)
+                    : [])
+                : Enumerated(entries.Address.Root, entries.Address.Root, page, descendants: true))
+            .Where(file => !file.Directory && Admitted(file.Key, page));
+
+    private static bool Admitted(string key, Page page)
+        => page.Prefix.ForAll(prefix => key.StartsWith(prefix, StringComparison.Ordinal))
+            && page.After.ForAll(cursor => string.CompareOrdinal(key, cursor) > 0);
+
+    private static IEnumerable<ListedFile> Enumerated(FolderPath root, FolderPath folder, Page page, bool descendants, bool includeDirectories = false) {
+        using IEnumerator<ListedFile>? cursor = Open();
+        while (cursor is not null && Advanced(cursor))
+            yield return cursor.Current;
+
+        IEnumerator<ListedFile>? Open() {
+            try {
+                return new FileSystemEnumerable<ListedFile>(
+                    folder,
+                    (ref entry) => {
+                        string path = entry.ToFullPath();
+                        return new ListedFile(Key(path, entry.IsDirectory), path, entry.IsDirectory);
+                    },
+                    new EnumerationOptions { RecurseSubdirectories = descendants, IgnoreInaccessible = false, AttributesToSkip = FileAttributes.None }) {
+                    ShouldIncludePredicate = (ref entry) => entry.IsDirectory ? includeDirectories && Reached(ref entry) : !FolderAddress.Hidden(entry.FileName),
+                    ShouldRecursePredicate = Reached,
+                }.GetEnumerator();
+            } catch (DirectoryNotFoundException) {
+                return null;
+            }
+        }
+
+        string Key(string path, bool directory) => Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/') + (directory ? "/" : "");
+
+        bool Reached(ref FileSystemEntry entry)
+            => !FolderAddress.Hidden(entry.FileName) && !entry.Attributes.HasFlag(FileAttributes.ReparsePoint)
+                && Key(entry.ToFullPath(), directory: true) is var reach
+                && page.Prefix.ForAll(prefix => prefix.StartsWith(reach, StringComparison.Ordinal) || reach.StartsWith(prefix, StringComparison.Ordinal))
+                && page.After.ForAll(cursor => cursor.StartsWith(reach, StringComparison.Ordinal) || string.CompareOrdinal(reach, cursor) > 0);
+
+        static bool Advanced(IEnumerator<ListedFile> listed) {
+            try {
+                return listed.MoveNext();
+            } catch (DirectoryNotFoundException) {
+                return false;
+            }
+        }
+    }
+}
+
+internal sealed class FileWatcher(FolderPath folder, Option<string> prefix) : IDisposable {
+    private readonly NoticeBuffer<(string Key, ChangeKind Kind, Option<string> Data)> _buffer
+        = new(256, static _ => ("", ChangeKind.Invalidated, None));
+
+    private readonly FileSystemWatcher _watcher = new(folder) {
+        IncludeSubdirectories = true,
+        NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
+    };
+
+    internal Source<(string Key, ChangeKind Kind, Option<string> Data)> Notices => _buffer.Notices;
+
+    internal FileWatcher Started() {
+        _watcher.Created += (_, change) => ignore(Directory.Exists(change.FullPath)
+            ? Posted(Key(change.FullPath), ChangeKind.Invalidated, None)
+            : Posted(Scoped(Key(change.FullPath)), ChangeKind.Upserted, None));
+        _watcher.Changed += (_, change) => Posted(Scoped(Key(change.FullPath)).Filter(_ => !Directory.Exists(change.FullPath)), ChangeKind.Upserted, None);
+        _watcher.Deleted += (_, change) => Removed(Key(change.FullPath));
+        _watcher.Renamed += (_, change) => ignore((Key(change.FullPath), Key(change.OldFullPath)) switch {
+            (var key, var old) when Directory.Exists(change.FullPath) => Posted(key || old, ChangeKind.Invalidated, key.Bind(_ => old)),
+            (var key, var old) => (Scoped(key), Scoped(old)) switch {
+                ( { IsSome: true } next, { IsSome: true } prior) => Posted(next, ChangeKind.Renamed, prior),
+                ( { IsSome: true } next, _) => Posted(next, ChangeKind.Upserted, None),
+                _ => Removed(old),
+            },
+        });
+        _watcher.Error += (_, failure) => ignore(failure.GetException() switch {
+            InternalBufferOverflowException => _buffer.Publish(("", ChangeKind.Invalidated, None), replace: true),
+            var thrown => _buffer.Complete(thrown),
+        });
+        _watcher.EnableRaisingEvents = true;
+        return this;
+    }
+
+    private Option<string> Key(string path)
+        => Some(Path.GetRelativePath(folder, path).Replace(Path.DirectorySeparatorChar, '/'))
+            .Filter(static relative => !FolderAddress.Concealed(relative))
+            .Map(static relative => FolderAddress.Document(relative).Map(static document => document.Key).IfNone(relative));
+
+    private Option<string> Scoped(Option<string> key) => key.Filter(name => prefix.ForAll(stated => name.StartsWith(stated, StringComparison.Ordinal)));
+
+    private Unit Removed(Option<string> key)
+        => key.Exists(name => prefix.Exists(stated => stated.StartsWith(name + '/', StringComparison.Ordinal)))
+            ? Posted(key, ChangeKind.Invalidated, None)
+            : Posted(Scoped(key), ChangeKind.Deleted, None);
+
+    private Unit Posted(Option<string> key, ChangeKind kind, Option<string> data) => key.Iter(held => ignore(_buffer.Publish((held, kind, data))));
+
+    public void Dispose() {
+        using NoticeBuffer<(string Key, ChangeKind Kind, Option<string> Data)> owned = _buffer;
+        _watcher.Dispose();
+    }
 }

@@ -41,7 +41,7 @@ public sealed class NodeParameter {
 public sealed record NodeDefinition(NodeKey Key, CommandPresentation Presentation) {
     public Option<Func<Size, IO<Bitmap>>> Preview { get; init; }
     public Seq<NodeParameter> Parameters { get; init; }
-    public Option<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>.Run> Default { get; init; }
+    public Option<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>> Default { get; init; }
     public Seq<Seq<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>>> Commands { get; init; }
     public IO<bool> Selected { get; init; } = IO.pure(value: false);
     public Option<Func<NodeDrop, Option<IO<Unit>>>> Drop { get; init; }
@@ -52,8 +52,7 @@ public sealed record NodeDefinition(NodeKey Key, CommandPresentation Presentatio
     internal Seq<MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>> Entries
         => MenuEntry.Projected(
             Uuid.NewNameBased(Key.Type, Key.Id),
-            Default.ToSeq().Map(static run => Seq<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>>(run)) + Commands,
-            "command");
+            Default.ToSeq().Map(static item => Seq(item)) + Commands);
 }
 
 public sealed record ObjectManagerDefinition(CommandPresentation Presentation, Func<Option<NodeKey>, IO<Seq<NodeDefinition>>> Children) {
@@ -234,13 +233,9 @@ file sealed class HostedCommand(HostedNode node, MenuEntry<Func<Seq<NodeKey>, IO
 
     internal void Update(MenuEntry<Func<Seq<NodeKey>, IO<Unit>>> next, int position) => ignore(_held.Swap(_ => (next, position)));
 
-    private Option<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>> Command => Entry switch {
-        MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item item => Some<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>>(item.Run),
-        MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Submenu menu => Some<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>>(menu.Menu),
-        MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Separator => None,
-    };
+    private Option<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>> Line => Entry.Item.Filter(_ => Entry.Children.IsEmpty);
 
-    private Option<CommandPresentation> Presentation => Command.Map(static item => item.Presentation);
+    private Option<CommandPresentation> Presentation => Entry.Item.Map(static item => item.Presentation);
 
     private static bool Holds(Option<Condition<Option<RhinoDoc>>> rule)
         => Session.Run(CommandMenu.ActiveDocument.Bind(doc => Condition.Applies(rule, doc))).IfFail(alternative: false);
@@ -259,25 +254,25 @@ file sealed class HostedCommand(HostedNode node, MenuEntry<Func<Seq<NodeKey>, IO
 
     // --- [BEHAVIOR]
 
-    public override bool IsSeparator => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Separator;
+    public override bool IsSeparator => Entry.Item.IsNone;
 
-    public override bool IsDefault => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item { Run: var run } && node.Definition.Default.Exists(held => held == run);
+    public override bool IsDefault => Line.Exists(item => node.Definition.Default == Some(item));
 
-    public override bool IsCheckbox => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item { Run.Marked.IsSome: true } item && item.Mark == MenuMark.Check;
+    public override bool IsCheckbox => !Entry.Exclusive && Line.Exists(static item => item.Marked.IsSome);
 
-    public override bool IsRadioButton => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item { Run.Marked.IsSome: true } item && item.Mark == MenuMark.Radio;
+    public override bool IsRadioButton => Entry.Exclusive && Line.Exists(static item => item.Marked.IsSome);
 
     public override bool SupportsMultipleSelection => !IsSeparator && node.Definition.SupportsMultipleSelection;
 
-    public override ObjectManagerNodeCommand[] SubCommands => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Submenu menu ? node.Commanded(menu.Children, keys) : [];
+    public override ObjectManagerNodeCommand[] SubCommands => node.Commanded(Entry.Children, keys);
 
-    public override bool State => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item { Run.Marked: var marked } && marked.IsSome && Holds(marked);
+    public override bool State => Line.Exists(static item => item.Marked.IsSome && Holds(item.Marked));
 
-    public override bool IsEnabled => Command.Exists(static item => Holds(item.Enabled));
+    public override bool IsEnabled => Entry.Item.Exists(static item => Holds(item.Enabled));
 
     public override bool Execute()
-        => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item { Run: var run } && (keys.Count <= 1 || node.Definition.SupportsMultipleSelection)
-            && Holds(run.Enabled) && Session.Run(run.Action(keys)).IsSucc;
+        => (keys.Count <= 1 || node.Definition.SupportsMultipleSelection)
+            && Line.Exists(item => Holds(item.Enabled) && item.Action.Exists(run => Session.Run(run(keys)).IsSucc));
 }
 
 file sealed class HostedParameter(NodeParameter parameter) : ObjectManagerNodeQuickAccessProperty {

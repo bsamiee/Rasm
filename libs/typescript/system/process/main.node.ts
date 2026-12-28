@@ -1,31 +1,18 @@
-import { homedir } from 'node:os';
 import { runMain } from '@effect/platform-node/NodeRuntime';
-import { layer } from '@effect/platform-node/NodeServices';
-import { Array, Cause, ConfigProvider, Effect, Exit, type Layer, Option, Runtime, Struct } from 'effect';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface Settings {
-    readonly name?: string | undefined;
-    readonly providers?: readonly ConfigProvider.ConfigProvider[] | undefined;
-}
+import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
+import { Cause, ConfigProvider, Effect, Exit, Runtime } from 'effect';
+import { nodeConfigProvider } from '#/config-provider.node';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const configProvider = ({ name, providers = [] }: Settings = {}) =>
-    Array.reduceRight(
-        [...Array.fromNullishOr(name).map((prefix) => ConfigProvider.fromEnv().pipe(ConfigProvider.nested(prefix), ConfigProvider.constantCase)), ...providers, ConfigProvider.constantCase(ConfigProvider.fromEnv()), ConfigProvider.fromEnv()],
-        ConfigProvider.fromUnknown(Struct.Record(['HOME', 'USERPROFILE'], homedir())),
-        (fallback, provider) => ConfigProvider.orElse(provider, fallback),
-    );
-
-const main = Object.assign(
-    (settings?: Settings) =>
-        <A, E>(program: Effect.Effect<A, E, Layer.Success<typeof layer>>) => {
-            program.pipe(Effect.provideService(ConfigProvider.ConfigProvider, configProvider(settings)), Effect.provide(layer), runMain({ teardown: (exit, onExit) => (exit.pipe(Exit.getCause, Option.exists(Cause.hasInterruptsOnly)) ? onExit(0) : Runtime.defaultTeardown(exit, onExit)) }));
-        },
-    { configProvider },
-);
+const main =
+    ({ disableErrorReporting, teardown, ...settings }: Parameters<typeof nodeConfigProvider>[0] & Parameters<typeof runMain>[1] = {}) =>
+    <A, E>(program: Effect.Effect<A, E, NodeServices>) =>
+        program.pipe(
+            Effect.provideService(ConfigProvider.ConfigProvider, nodeConfigProvider(settings)),
+            Effect.provide(layer),
+            runMain({ disableErrorReporting, teardown: teardown ?? ((exit, onExit) => (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) ? onExit(0) : Runtime.defaultTeardown(exit, onExit))) }),
+        );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

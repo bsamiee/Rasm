@@ -125,7 +125,7 @@ struct Interface {
 
     [[gnu::always_inline]] static auto of(const metal_surface_properties surface, const Passage passage, const bool within, const bool dispersed) -> Interface {
         const float ratio = surface.ior / passage.ior;
-        const float amplitude = metal::copysign(metal::sqrt(metal::min(surface.specular.a * normal_reflectance(ratio), strongest_reflectance)), ratio - 1.0F);
+        const float amplitude = metal::copysign(metal::sqrt(metal::min(surface.specular.a * surface_index_reflect(ratio), strongest_reflectance)), ratio - 1.0F);
         const float weighted = (1.0F + amplitude) / (1.0F - amplitude);
         const float inner = passage.ior * metal::mix(metal::max(weighted, 1.0F / weighted), weighted, metal::max(surface.transmission.a, float(within)));
         const Film film{surface.film_weight, {.thickness = surface.film_thickness, .index = surface.film_ior}};
@@ -185,11 +185,9 @@ struct Lacquer {
 
     auto entered(const float3 direction) const -> float3 { return refraction_cosine(direction.z, index()) > 0.0F ? interface.entered(facets.visible(direction)) : float3(0.0F); }
 
-    auto trapped(const float alpha_beneath) const -> float { return coat_trapped_energy(index(), alpha_beneath); }
-
-    template <typename At>
-    auto trapped(const float alpha_beneath, const At at) const -> float {
-        return coat_trapped_energy(index(), alpha_beneath, facets.leaned(at));
+    template <typename... At>
+    auto trapped(const float alpha_beneath, const At... at) const -> float {
+        return coat_trapped_energy(index(), alpha_beneath, facets.leaned(at)...);
     }
 
     auto evaluate(const float3 view, const float3 light, const float radius) const -> Scattered { return facets.mirrored(view, light, radius, interface); }
@@ -269,18 +267,11 @@ struct Substance {
 
     auto bent(const float3 direction) const -> float3 { return refracted(direction, float3(0.0F, 0.0F, 1.0F), index); }
 
-    auto hazing() const -> float {
+    template <typename... View>
+    auto hazing(const View... view) const -> float {
         const Microfacets lobe = facets.broad;
-        return metal::any(hazed > 0.0F) ? metal::saturate((1.0F - lobe.visible().lost) * (1.0F - bends() * coat_trapped_energy(index, lobe.alpha()))) : 0.0F;
-    }
-
-    auto hazing(const float3 view) const -> float {
-        const Microfacets lobe = facets.broad;
-        const auto freed = [&] {
-            const float3 inside = bent(view);
-            return metal::saturate((1.0F - lobe.visible(inside).lost) * (1.0F - bends() * coat_trapped_energy(index, lobe.alpha(inside), facets.core.leaned(view))));
-        };
-        return metal::any(hazed > 0.0F) ? freed() : 0.0F;
+        const auto freed = [&] { return (1.0F - lobe.visible(bent(view)...).lost) * (1.0F - bends() * coat_trapped_energy(index, lobe.alpha(bent(view)...), facets.core.leaned(view)...)); };
+        return metal::any(hazed > 0.0F) ? metal::saturate(freed()) : 0.0F;
     }
 
     [[gnu::noinline]] auto reflectance(const float cosine) const -> float3 {

@@ -1,12 +1,13 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
+using CommunityToolkit.HighPerformance.Helpers;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.Storage.Files;
 using Rasm.Traversals;
 
 namespace Rasm.Imaging.Files;
@@ -19,11 +20,15 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
 
     public bool Integers { get; init; }
 
+    private bool Fills => Window == new Rectangle(0, 0, Extent.Width, Extent.Height);
+
+    // --- [CREATION]
+
     public static implicit operator PixelStream(PixelFrame frame)
         => new(frame.Extent, frame.Window, frame.Content, _ => IO.pure(frame)) { Integers = frame.UInt32Samples.IsSome };
 
     public static PixelStream Declared(PixelExtent extent, PixelContent content)
-        => new(extent, new Rectangle(Point.Empty, new Size(extent.Width, extent.Height)), content, static region => IO.fail<PixelFrame>(Fault.Of(ImagingReason.NoSamples, region)));
+        => new(extent, new Rectangle(0, 0, extent.Width, extent.Height), content, static region => IO.fail<PixelFrame>(Fault.Of(ImagingReason.NoSamples, region)));
 
     public static PixelStream Mapped(PixelExtent extent, PixelContent content, Func<ReadOnlySpan2D<float>> samples)
         => Declared(extent, content) with {
@@ -54,40 +59,120 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
             select frame)).Strict();
     }
 
-    internal ImageFacts Facts
-        => (Content switch {
-            PixelContent.Values => ImageFacts.Unbounded,
-            PixelContent.Colors colors => (colors.Alpha == AlphaConvention.Opaque ? ImageFacts.None : ImageFacts.Alpha)
-                | (colors.Stated.Exists(static stated => stated.Transfer is Transfer.Linear) ? ImageFacts.Unbounded : ImageFacts.None)
-                | (colors.Stated.Exists(static stated => stated != ColorEncoding.Srgb) ? ImageFacts.Color : ImageFacts.None),
-        })
-        | (Integers ? ImageFacts.Integers : ImageFacts.None)
-        | (Window == new Rectangle(Point.Empty, new Size(Extent.Width, Extent.Height)) ? ImageFacts.None : ImageFacts.Window);
+    internal PixelStream As(PixelContent content) => this with { Content = content, Read = region => Read(region).Map(frame => frame.As(content)) };
+
+    [Description("The picture upright, from the orientation its file states. One stored turned is read whole")]
+    internal PixelStream Turned(int orientation) {
+        Atom<Option<PixelFrame>> upright = Atom(Option<PixelFrame>.None);
+        return orientation is < 2 or > 8 ? this : Declared(orientation >= 5 ? Extent.Transposed : Extent, Content) with {
+            Read = _ => IO.lift(() => upright.Value).Bind(held => held.Match(Some: IO.pure, None: () => Read(Window).Map(frame => {
+                PixelFrame turned = frame.Turned(orientation);
+                _ = upright.Swap(_ => Some(turned));
+                return turned;
+            }))),
+        };
+    }
 
     // --- [REGIONS]
+
+    [Description("The pixels of one region, or of the whole window")]
+    public IO<PixelFrame> Cut(Option<Rectangle> region = default)
+        => region.Map(asked => Rectangle.Intersect(Window, asked)).IfNone(Window) switch {
+            { Width: > 0, Height: > 0 } held => Read(held).Bind(frame => IO.lift(frame.Cut(held))),
+            _ => IO.fail<PixelFrame>(Fault.Of(ImagingReason.NoSamples, region)),
+        };
+
+    [Description("The part of the picture its window holds, as a picture of its own")]
+    public Fin<PixelStream> Rebased()
+        => Fills ? this : PixelExtent.Validated(Window.Width, Window.Height).Map(extent => Declared(extent, Content) with {
+            Integers = Integers,
+            Read = region => Read(region with { X = region.X + Window.X, Y = region.Y + Window.Y }).Map(frame =>
+                frame.Placed(new Point(frame.Origin.X - Window.X, frame.Origin.Y - Window.Y), extent)),
+        });
+
+    [Description("The same picture at a smaller size, read a strip at a time. A pixel is the mean of what it covers, or the one in its middle where values must not mix")]
+    public Fin<PixelStream> Reduced(PixelExtent size, bool averaged = true) {
+        return Extent == size ? this :
+            from whole in Fault.Unless(Fills && !Integers, ImagingReason.Unsupported, (Window, Integers))
+            from smaller in Fault.Unless(size.Width <= Extent.Width && size.Height <= Extent.Height, ImagingReason.Range, (Extent, size))
+            let content = averaged ? Content.WithAlpha(Averaging.Blended(Content)) : Content
+            select Declared(size, content) with {
+                Read = region => IO.lift(PixelExtent.Validated(region.Width, region.Height)).Bind(extent => PixelFrame.Filled(region.Location, extent, size, content, Filled(region))),
+            };
+
+        Func<Memory2D<Vector4>, IO<Unit>> Filled(Rectangle region) {
+            int rows = (int)long.Max(1L, (long)Rows(Extent.Width, 1, 1) * size.Height / Extent.Height);
+            return pixels => Enumerable.Sequence(0, region.Height - 1, rows).IterM(top => {
+                Rectangle strip = new(region.X, region.Y + top, region.Width, int.Min(rows, region.Height - top));
+                Memory2D<Vector4> target = pixels[top..(top + strip.Height), ..];
+                return Covering(Source(strip)).Bind(read => IO.lift(() => {
+                    if (averaged) ParallelHelper.For(0, strip.Height, new Averaging(read, size, strip, target));
+                    else ParallelHelper.For(0, strip.Height, new Picking(read, size, strip, target));
+                }));
+            });
+        }
+
+        Rectangle Source(Rectangle strip)
+            => Rectangle.FromLTRB((int)((long)strip.Left * Extent.Width / size.Width), (int)((long)strip.Top * Extent.Height / size.Height),
+                (int)(((long)strip.Right * Extent.Width + size.Width - 1L) / size.Width), (int)(((long)strip.Bottom * Extent.Height + size.Height - 1L) / size.Height));
+    }
+
+    private readonly struct Averaging(PixelFrame source, PixelExtent size, Rectangle region, Memory2D<Vector4> pixels) : IAction {
+        internal static AlphaConvention Blended(PixelContent content)
+            => content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque ? alpha : AlphaConvention.Associated;
+
+        public void Invoke(int i) {
+            PixelExtent full = source.Extent;
+            Action<ReadOnlySpan<Vector4>, Span<Vector4>> associate = source.Content.To(Blended(source.Content));
+            Span<Vector4> line = pixels.Span.GetRowSpan(i);
+            using SpanOwner<Vector4> owner = SpanOwner<Vector4>.Allocate(source.Size.Width);
+            Span<Vector4> row = owner.Span;
+            (long top, long bottom) = ((long)(region.Y + i) * full.Height, (long)(region.Y + i + 1) * full.Height);
+            line.Clear();
+            for (long y = top / size.Height; y * size.Height < bottom; y++) {
+                float down = long.Min(bottom, (y + 1) * size.Height) - long.Max(top, y * size.Height);
+                associate(source.View.Span.GetRowSpan((int)y - source.Origin.Y), row);
+                for (int x = 0; x < line.Length; x++) {
+                    (long left, long right) = ((long)(region.X + x) * full.Width, (long)(region.X + x + 1) * full.Width);
+                    Vector4 across = Vector4.Zero;
+                    for (long column = left / size.Width; column * size.Width < right; column++)
+                        across += row[(int)column - source.Origin.X] * (long.Min(right, (column + 1) * size.Width) - long.Max(left, column * size.Width));
+                    line[x] += across * down;
+                }
+            }
+            foreach (ref Vector4 pixel in line)
+                pixel /= (float)full.Width * full.Height;
+        }
+    }
+
+    private readonly struct Picking(PixelFrame source, PixelExtent size, Rectangle region, Memory2D<Vector4> pixels) : IAction {
+        public void Invoke(int i) {
+            ReadOnlySpan<Vector4> row = source.View.Span.GetRowSpan(Middle(region.Y + i, source.Extent.Height, size.Height) - source.Origin.Y);
+            Span<Vector4> line = pixels.Span.GetRowSpan(i);
+            for (int x = 0; x < line.Length; x++)
+                line[x] = row[Middle(region.X + x, source.Extent.Width, size.Width) - source.Origin.X];
+        }
+
+        private static int Middle(int at, int full, int size) => (int)((2L * at + 1L) * full / (2L * size));
+    }
+
+    // --- [BANDS]
 
     internal IO<PixelFrame> Covering(Rectangle region)
         => Read(region).Bind(frame => IO.lift(Fault.Unless(
             frame.Window.Contains(region) && frame.Extent == Extent && frame.Content == Content && frame.UInt32Samples.IsSome == Integers,
             ImagingReason.Mismatch, (region, frame.Window, frame.Extent)).Map(_ => frame)));
 
-    internal static Fin<PixelFrame> Cropped(PixelFrame frame, Option<Rectangle> region)
-        => region.Map(asked => Rectangle.Intersect(frame.Window, asked)).IfNone(frame.Window) switch { { Width: < 1 } or { Height: < 1 } => Fault.Of(ImagingReason.NoSamples, region),
-            var held when held == frame.Window => frame,
-            var held => PixelExtent.Validated(held.Width, held.Height).Map(size => new PixelFrame(held.Location, size, frame.Extent, frame.Content, block =>
-                frame.View.Span.Slice(held.Y - frame.Origin.Y, held.X - frame.Origin.X, held.Height, held.Width).CopyTo(MemoryMarshal.Cast<float, Vector4>(block)))),
-        };
-
     internal static int Rows(int width, int streams, int multiple)
         => multiple * (int)long.Max(1, HeldBytes / ((long)Unsafe.SizeOf<Vector4>() * width * int.Max(1, streams) * multiple));
 
-    internal static IO<Unit> Bands(Seq<PixelStream> streams, int multiple, Func<int, (int Top, int Bottom), PixelFrame, IO<Unit>> step, int above = 0) {
+    internal static IO<Unit> Bands(Seq<PixelStream> streams, int multiple, Func<int, (int Top, int Bottom), PixelFrame, IO<Unit>> step) {
         PixelExtent extent = streams[0].Extent;
         int rows = Rows(extent.Width, streams.Count, multiple);
         return Enumerable.Sequence(0, extent.Height - 1, rows).SelectMany(top => Enumerable.Range(0, streams.Count).Select(index => (Top: top, Index: index))).IterM(row => {
             int bottom = (int)long.Min(extent.Height, (long)row.Top + rows);
             PixelStream stream = streams[row.Index];
-            return (Rectangle.Intersect(stream.Window, Rectangle.FromLTRB(0, int.Max(0, row.Top - above), extent.Width, bottom)) switch {
+            return (Rectangle.Intersect(stream.Window, Rectangle.FromLTRB(0, row.Top, extent.Width, bottom)) switch {
                 { Width: > 0, Height: > 0 } region => stream.Covering(region),
                 _ => IO.lift(() => new PixelFrame(new Point(-1, -1), s_single, extent, stream.Content, static block => block.Clear())),
             }).Bind(frame => step(row.Index, (row.Top, bottom), frame));
@@ -95,13 +180,13 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
     }
 
     internal static IO<Unit> Strips(Seq<PixelStream> streams, int rows, Action<int, int, PixelFrame, ArrayPoolBufferWriter<byte>> encode,
-        Func<int, int, ArrayPoolBufferWriter<byte>, CancellationToken, ValueTask<Fin<Unit>>> commit, int above = 0)
+        Func<int, int, ArrayPoolBufferWriter<byte>, CancellationToken, ValueTask<Fin<Unit>>> commit)
         => Bands(streams, rows, (stream, band, frame) => {
             int first = band.Top / rows;
             return Kernels.Ordered((int)(((long)band.Bottom - band.Top + rows - 1) / rows),
                 (strip, coded) => encode(stream, first + strip, frame, coded),
                 (strip, coded, token) => commit(stream, first + strip, coded, token));
-        }, above);
+        });
 
     internal static Fin<(PixelExtent Extent, Option<ColorEncoding> Encoding)> Canvas(Seq<PixelStream> streams)
         => from canvas in streams.Head.ToFin(Fault.Of(ImagingReason.NoSamples, streams.Count))
@@ -116,9 +201,16 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
 
     // --- [PUBLICATION]
 
+    internal ImageFacts Facts
+        => (Content switch {
+            PixelContent.Values => ImageFacts.Unbounded,
+            PixelContent.Colors colors => (colors.Alpha == AlphaConvention.Opaque ? ImageFacts.None : ImageFacts.Alpha)
+                | (colors.Stated.Exists(static stated => stated.Transfer is Transfer.Linear) ? ImageFacts.Unbounded : ImageFacts.None)
+                | (colors.Stated.Exists(static stated => stated != ColorEncoding.Srgb) ? ImageFacts.Color : ImageFacts.None),
+        })
+        | (Integers ? ImageFacts.Integers : ImageFacts.None)
+        | (Fills ? ImageFacts.None : ImageFacts.Window);
+
     public IO<Unit> Save(string path, OutputDepth depth, Option<FileMetadata> metadata = default)
-        => from file in IO.lift(ImageFile.Of(this, path, depth))
-           from target in IO.lift(FilePath.From(Path.GetFullPath(path)))
-           from saved in FilePublication.Write(target, stream => file.Write(metadata.IfNone(FileMetadata.Empty), stream))
-           select saved;
+        => IO.lift(ImageFile.Of(this, path, depth)).Bind(file => file.Save(path, metadata.IfNone(FileMetadata.Empty)));
 }

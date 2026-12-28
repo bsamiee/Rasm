@@ -1,3 +1,4 @@
+internal import Concurrency
 internal import Darwin
 internal import Encoding
 public import Files
@@ -11,18 +12,25 @@ extension ProcessInstance {
     public var samplesDirectory: URL { URL.temporaryDirectory.appending(components: "sample", rawValue, directoryHint: .isDirectory) }
 
     public func sample(for duration: Duration = .seconds(1), every interval: Duration = .milliseconds(1), in directory: URL? = nil) async throws(ProcessError) -> URL {
-        let absent = ProcessError.system(.noSuchProcess)
+        try ProcessError.checkCancellation()
         try ProcessError.catching(requireLive)
         let folder = directory ?? samplesDirectory
-        let report = folder.appending(component: "\(Date.now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true).timeSeparator(.omitted))).sample.txt")
+        let name = UUID().uuidString
+        let partial = folder.appending(component: name)
+        let report = folder.appending(component: "\(name).sample.txt")
         try ProcessError.catching { try folder.createDirectory() }
-        let arguments = [String(pid), "\(max(1, Int((duration / .seconds(1)).rounded(.up))))", "\(max(1, Int(interval / .milliseconds(1))))", "-mayDie", "-file", report.path(percentEncoded: false)]
-        do throws(ProcessError) { try await Configuration(executable: .path("/usr/bin/sample"), arguments: Arguments(arguments)).output(.discarded) } catch { throw hasExited ? absent : error }
-        switch Result(catching: presence) {
-        case .success(.replaced):
-            _ = Result(catching: report.remove)
-            throw absent
-        case .success, .failure: return report
+        let arguments = [String(pid), "\(max(1, Int((duration / .seconds(1)).rounded(.up))))", "\(max(1, Int(interval / .milliseconds(1))))", "-mayDie", "-file", partial.path(percentEncoded: false)]
+        do throws(ProcessError) {
+            try await Configuration(executable: .path("/usr/bin/sample"), arguments: Arguments(arguments)).output(.discarded)
+            switch try ProcessError.catching(presence) {
+            case .replaced: throw .system(.noSuchProcess)
+            case .living, .gone, .zombie:
+                try ProcessError.catching { try partial.localPath.rename(to: report.localPath) }
+                return report
+            }
+        } catch {
+            _ = Result(catching: partial.remove)
+            throw error
         }
     }
 

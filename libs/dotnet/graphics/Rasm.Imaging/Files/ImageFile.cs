@@ -1,8 +1,9 @@
-using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using System.IO.Compression;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
+using Microsoft.Win32.SafeHandles;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Storage.Digests;
@@ -14,7 +15,46 @@ namespace Rasm.Imaging.Files;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum ImageFamily { Exr, Tiff, Radiance, Jpeg, Raster }
+[Description("A picture file on disk, or the bytes of one under the name they go by")]
+public sealed record ImageLocation(string Name, Option<ReadOnlyMemory<byte>> Data = default) {
+    [Description("Which picture of a file that stacks several, from 0")]
+    public int Page { get; init; }
+
+    public ImageLocation(string name, ReadOnlyMemory<byte> data) : this(name, Some(data)) { }
+
+    public static implicit operator ImageLocation(string path) => new(path);
+}
+
+[Description("How the pixels of a file are taken")]
+public sealed record ImageReading {
+    [Description("Layer, ink or plane to take in place of the whole picture")]
+    public Option<string> Layer { get; init; }
+
+    [Description("Takes samples as the numbers they are, with no color profile and no gain map applied")]
+    public bool Values { get; init; }
+
+    [Description("Takes what a damaged or unfinished file holds, each frame naming its damage, in place of failing")]
+    public bool Partial { get; init; }
+}
+
+[Description("An open picture file. Its header is read, and its pixels are as regions of a stream are asked for")]
+public sealed record OpenedImage(FileMetadata Metadata, IO<Seq<string>> Layers, Func<ImageReading, IO<PixelStream>> Pixels) {
+    public IO<int> Pages { get; init; } = IO.pure(1);
+
+    [Description("What a standard display shows of a file whose gain map reaches further")]
+    public Option<IO<PixelStream>> Standard { get; init; }
+
+    [Description("This picture as another kind of file, by the extension of its name. Losses of that file says what it cannot keep")]
+    public IO<ImageFile> Converted(string path, OutputDepth depth, ImageReading? reading = null)
+        => from pixels in Pixels(reading ?? new())
+           from file in IO.lift(ImageFile.Of(pixels, path, depth))
+           from standard in file is ImageFile.GainMap ? Standard.Traverse(static held => held).As() : IO.pure(Option<PixelStream>.None)
+           select file is ImageFile.GainMap map ? map with { Standard = standard } : file;
+
+    public IO<Unit> Save(string path, OutputDepth depth) => Converted(path, depth).Bind(file => file.Save(path, Metadata));
+}
+
+internal enum ImageFamily { Exr, Tiff, Radiance, Raster }
 
 internal readonly union ImageBytes(FileStream, ReadOnlyMemory<byte>);
 
@@ -29,8 +69,10 @@ public closed record ImageFile {
         public Point DisplayOrigin { get; init; }
         public Option<ExrTiles> Tiles { get; init; }
 
-        public static IO<T> Open<T>(string path, Func<ExrSource, IO<T>> read)
-            => Opened(path, input => input.Family is ImageFamily.Exr ? ExrSource.Open(input.Bytes, read) : IO.fail<T>(Fault.Of(ImagingReason.UnknownFormat, path)));
+        [Description("Opens a file whose planes, tiles or levels a caller chooses itself. Partial takes what a damaged or unfinished one holds")]
+        public static IO<T> Open<T>(ImageLocation file, Func<ExrSource, IO<T>> read, bool partial = false)
+            => Opened(file, input => input.Family is ImageFamily.Exr
+                ? ExrSource.Opened(input.Bytes, file.Name, partial).Bind(read) : IO.fail<T>(Fault.Of(ImagingReason.UnknownFormat, file.Name)));
 
         public IO<Unit> Write(FileMetadata metadata, Stream stream, Func<Func<int, PixelStream, IO<Unit>>, IO<Unit>> produce) => ExrOutput.Write(this, metadata, stream, produce);
     }
@@ -50,11 +92,11 @@ public closed record ImageFile {
 
         internal Document(OutputDepth depth, Seq<DocumentLayer> layers, PixelFrame merged) => (Depth, Layers, Merged) = (depth, layers, merged);
 
-        public static IO<Document> Read(string path) => Opened(path, static input => input.Family is ImageFamily.Tiff
-            ? Documents.Read(input.Stream, input.Name) : IO.fail<Document>(Fault.Of(ImagingReason.Unsupported, input.Name)));
+        public static IO<Document> Read(ImageLocation file) => Opened(file, static input => input.Family is ImageFamily.Tiff
+            ? Documents.Read(Reader(input.Bytes), input.File.Name) : IO.fail<Document>(Fault.Of(ImagingReason.Unsupported, input.File.Name)));
 
-        public static IO<Seq<DocumentLayerSource>> Sources(string path)
-            => Opened(path, static input => input.Family is ImageFamily.Tiff ? Documents.Sources(input.Stream, input.Name) : IO.pure(Seq<DocumentLayerSource>()));
+        public static IO<Seq<DocumentLayerSource>> Sources(ImageLocation file)
+            => Opened(file, static input => input.Family is ImageFamily.Tiff ? Documents.Sources(Reader(input.Bytes), input.File.Name) : IO.pure(Seq<DocumentLayerSource>()));
 
         public static IO<Document> From(OutputDepth depth, Seq<DocumentLayer> layers, Func<Picture, PixelExtent, IO<PixelFrame>> render) => Documents.From(depth, layers, render);
     }
@@ -67,7 +109,11 @@ public closed record ImageFile {
 
     public sealed record Heic(PixelStream Pixels, OutputDepth Depth, int Quality) : ImageFile;
 
-    public sealed record GainMap(PixelStream Pixels, ImageFormat Container, int Quality) : ImageFile;
+    [Description("A picture for standard displays with a map that expands it to the light it was made from")]
+    public sealed record GainMap(PixelStream Pixels, ImageFormat Container, int Quality) : ImageFile {
+        [Description("What a standard display shows. Omit to tone map the light")]
+        public Option<PixelStream> Standard { get; init; }
+    }
 
     public sealed record Radiance(PixelStream Pixels) : ImageFile;
 
@@ -108,8 +154,10 @@ public closed record ImageFile {
     public static Fin<ImageFile> Of(PixelStream pixels, string path, OutputDepth depth)
         => from format in ImageFormat.Of(path).ToFin(Fault.Of(ImagingReason.UnknownFormat, path))
            from offered in Fault.Unless(format.Depths.Exists(held => held == depth), ImagingReason.Unsupported, depth)
-           from file in format.Switch<(PixelStream Pixels, OutputDepth Depth, bool Alpha), Fin<ImageFile>>(
-               (pixels, depth, pixels.Facts.HasFlag(ImageFacts.Alpha)),
+           let quality = JpegCodec.Default.Quality
+           let expands = depth == OutputDepth.UInt8 && pixels.Content.Encoding.Exists(static encoding => encoding.Transfer is Transfer.Linear)
+           from file in format.Switch<(PixelStream Pixels, OutputDepth Depth, bool Alpha, bool Expands, int Quality), Fin<ImageFile>>(
+               (pixels, depth, pixels.Facts.HasFlag(ImageFacts.Alpha), expands, quality),
                exr: static state => new Exr([new(None, state.Pixels, state.Pixels switch {
                    { Integers: true } => ExrChannels.V,
                    { Content: PixelContent.Colors } when !state.Alpha => ExrChannels.Rgb,
@@ -117,9 +165,9 @@ public closed record ImageFile {
                })], state.Depth, ExrCompression.Zip, Multipart: false),
                tiff: static state => new Tiff(state.Pixels, state.Depth, state.Alpha),
                png: static state => new Png(state.Pixels, state.Depth, state.Alpha),
-               jpeg: static state => new Jpeg(state.Pixels, JpegCodec.Default),
+               jpeg: static state => state.Expands ? new GainMap(state.Pixels, ImageFormat.Jpeg, state.Quality) : new Jpeg(state.Pixels, JpegCodec.Default),
                radiance: static state => new Radiance(state.Pixels),
-               heic: static state => new Heic(state.Pixels, state.Depth, JpegCodec.Default.Quality),
+               heic: static state => state.Expands ? new GainMap(state.Pixels, ImageFormat.Heic, state.Quality) : new Heic(state.Pixels, state.Depth, state.Quality),
                dng: static _ => Fault.Of(ImagingReason.Missing, nameof(Dng.CameraModel)),
                bmp: static state => new Bmp(state.Pixels, state.Alpha),
                targa: static state => new Targa(state.Pixels, state.Alpha, RunLength: true))
@@ -127,60 +175,36 @@ public closed record ImageFile {
 
     // --- [READING]
 
-    private static readonly Lazy<bool> s_imageIO = new(static () => OperatingSystem.IsMacOSVersionAtLeast(26) && Try.lift(AppleFiles.Extensions).Run().IsSucc);
+    private static readonly Lazy<Option<Seq<string>>> s_imageIO = new(static () => OperatingSystem.IsMacOSVersionAtLeast(26) ? Try.lift(AppleFiles.Extensions).Run().ToOption() : None);
 
     [SupportedOSPlatformGuard("macos26.0")]
-    private static bool HasImageIO => s_imageIO.Value;
+    private static bool HasImageIO => s_imageIO.Value.IsSome;
 
-    public static FrozenSet<string> Extensions { get; } = RasterFiles.Extensions.Concat(ImageFormat.Items.Where(static format => format != ImageFormat.Heic).Select(static format => format.Extension))
-        .Concat(HasImageIO ? AppleFiles.Extensions() : []).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    [Description("Extensions of the files this system reads")]
+    public static FrozenSet<string> Extensions { get; } = (RasterFiles.Extensions + toSeq(ImageFormat.Items).Filter(static format => format != ImageFormat.Heic).Map(static format => format.Extension)
+        + s_imageIO.Value.IfNone([])).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    public static IO<PixelFrame> Read(string path, Option<string> layer = default, bool values = false, Option<Rectangle> region = default)
-        => Opened(path, input => Decoded(input, layer, values, region));
+    [Description("Opens a file on its header alone. Its pixels are read, a region at a time, from the streams it gives until the body ends")]
+    public static IO<T> Open<T>(ImageLocation file, Func<OpenedImage, IO<T>> read) => Opened(file, input => Image(input).Bind(read));
 
-    public static IO<PixelFrame> Read(ReadOnlyMemory<byte> data, string name, Option<string> layer = default, bool values = false, Option<Rectangle> region = default)
-        => Opened(name, IO.pure<ImageBytes>(data), input => Decoded(input, layer, values, region));
+    public static IO<PixelFrame> Read(ImageLocation file, Option<string> layer = default, bool values = false, Option<Rectangle> region = default, bool partial = false)
+        => Open(file, image => image.Pixels(new() { Layer = layer, Values = values, Partial = partial }).Bind(pixels => pixels.Cut(region)));
 
-    public static IO<Seq<string>> Layers(string path) => Opened(path, Named);
+    public static IO<Seq<string>> Layers(ImageLocation file) => Open(file, static image => image.Layers);
 
-    public static IO<Seq<string>> Layers(ReadOnlyMemory<byte> data, string name) => Opened(name, IO.pure<ImageBytes>(data), Named);
+    public static IO<FileMetadata> Metadata(ImageLocation file) => Open(file, static image => IO.pure(image.Metadata));
 
-    public static IO<FileMetadata> Metadata(string path) => Opened(path, Described);
-
-    public static IO<FileMetadata> Metadata(ReadOnlyMemory<byte> data, string name) => Opened(name, IO.pure<ImageBytes>(data), Described);
-
-    private static IO<PixelFrame> Decoded(Input input, Option<string> layer, bool values, Option<Rectangle> region)
-        => (input.Family, layer) switch {
-            (ImageFamily.Exr, _) => ExrSource.Open(input.Bytes, file => file.Read(layer, region)).Map(frame => values ? frame.As(new PixelContent.Values()) : frame),
-            (ImageFamily.Tiff, { IsSome: true }) => TiffFiles.Named(input.Stream, input.Name, layer, region),
-            (_, { IsSome: true }) => IO.fail<PixelFrame>(Fault.Of(ImagingReason.NoSamples, layer)),
-            (ImageFamily.Tiff, _) => TiffFiles.Decoded(input.Stream, input.Name, values, region),
-            (ImageFamily.Radiance, _) => RadianceFiles.Decoded(input.Stream, input.Name)
-                .Bind(frame => IO.lift(PixelStream.Cropped(values ? frame.As(new PixelContent.Values()) : frame, region))),
-            (ImageFamily.Jpeg or ImageFamily.Raster, _) => Rastered(input, values).Bind(frame => IO.lift(PixelStream.Cropped(frame, region))),
+    private static IO<OpenedImage> Image(Input input)
+        => (input.Family, input.File.Page) switch {
+            (ImageFamily.Tiff, var page) => TiffFiles.Image(input.Bytes, input.File.Name, page),
+            (_, not 0) => IO.fail<OpenedImage>(Fault.Of(ImagingReason.NoSamples, input.File)),
+            (ImageFamily.Exr, _) => ExrSource.Opened(input.Bytes, input.File.Name, partial: false).Map(static source => source.Image),
+            (ImageFamily.Radiance, _) => RadianceFiles.Image(input.Bytes, input.File.Name),
+            (ImageFamily.Raster, _) => RasterFiles.Image(input.Bytes, input.File.Name) | @catch(Unidentified, error => Camera(input.Bytes, input.File.Name, error)),
         };
 
-    private static IO<PixelFrame> Rastered(Input input, bool values)
-        => (HasImageIO && !values && input.Family is ImageFamily.Jpeg ? AppleFiles.Expanded(input.Bytes, input.Name) : IO.pure(Option<PixelFrame>.None))
-            .Bind(expanded => expanded.Match(Some: IO.pure, None: () => RasterFiles.Decoded(input.Stream, input.Name, values: values)))
-            | @catch(Unidentified, error => HasImageIO ? AppleFiles.Decoded(input.Bytes, input.Name, values) : IO.fail<PixelFrame>(error));
-
-    private static IO<Seq<string>> Named(Input input)
-        => input.Family switch {
-            ImageFamily.Exr => ExrSource.Open(input.Bytes, static file => IO.pure(file.Layers)),
-            ImageFamily.Tiff => TiffFiles.Names(input.Stream, input.Name),
-            ImageFamily.Radiance => IO.pure(Seq<string>()),
-            ImageFamily.Jpeg or ImageFamily.Raster => Described(input).Map(static _ => Seq<string>()),
-        };
-
-    private static IO<FileMetadata> Described(Input input)
-        => input.Family switch {
-            ImageFamily.Exr => ExrSource.Open(input.Bytes, static file => IO.pure(file.Metadata)),
-            ImageFamily.Tiff => RasterFiles.Described(input.Stream) | @catch(Thrown, _ => TiffFiles.Described(input.Stream, input.Name)),
-            ImageFamily.Radiance => RadianceFiles.Described(input.Stream, input.Name),
-            ImageFamily.Jpeg or ImageFamily.Raster => RasterFiles.Described(input.Stream)
-                | @catch(Unidentified, error => HasImageIO ? AppleFiles.Described(input.Bytes, input.Name) : IO.fail<FileMetadata>(error)),
-        };
+    [Description("A picture ImageIO alone decodes: HEIC, or what a camera sensor recorded")]
+    internal static IO<OpenedImage> Camera(ImageBytes bytes, string name, Error refused) => HasImageIO ? AppleFiles.Image(bytes, name) : IO.fail<OpenedImage>(refused);
 
     public static IO<Seq<FilePath>> Extract(FilePath source, FolderPath root) {
         return (from input in Reading(source.To())
@@ -199,35 +223,35 @@ public closed record ImageFile {
                select file;
     }
 
-    private static bool Unidentified(Error error) => error.HasException<SixLabors.ImageSharp.UnknownImageFormatException>();
+    private static bool Unidentified(Error error) => error.HasException<Egami.UnsupportedFormatException>();
 
     internal static bool Thrown(Error error) => error.IsExceptional && !error.HasException<OperationCanceledException>();
 
     private static IO<FileStream> Reading(string path)
-        => use(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 16, FileOptions.Asynchronous));
+        => use(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.Asynchronous));
 
-    private sealed record Input(string Name, ImageBytes Bytes, Stream Stream, ImageFamily Family);
+    [Description("A reader of the file with a position of its own")]
+    internal static Stream Reader(ImageBytes bytes)
+        => bytes switch {
+            FileStream file => new FileStream(new SafeFileHandle(file.SafeFileHandle.DangerousGetHandle(), ownsHandle: false), FileAccess.Read, bufferSize: 1 << 16),
+            ReadOnlyMemory<byte> data => data.AsStream(),
+        };
 
-    private static IO<T> Opened<T>(string path, Func<Input, IO<T>> read) => Opened(path, Reading(path).Map<ImageBytes>(static file => file), read);
+    private sealed record Input(ImageLocation File, ImageBytes Bytes, ImageFamily Family);
 
-    private static IO<T> Opened<T>(string name, IO<ImageBytes> opened, Func<Input, IO<T>> read)
-        => (from bytes in opened
-            from stream in use(() => bytes switch { FileStream file => file, ReadOnlyMemory<byte> data => data.AsStream() })
-            from family in IO.lift(() => Family(stream))
-            from held in read(new Input(name, bytes, stream, family))
+    private static IO<T> Opened<T>(ImageLocation file, Func<Input, IO<T>> read)
+        => (from bytes in file.Data.Match(Some: static data => IO.pure<ImageBytes>(data), None: () => Reading(file.Name).Map<ImageBytes>(static opened => opened))
+            from family in IO.lift(() => Family(Reader(bytes)))
+            from held in read(new Input(file, bytes, family))
             select held).Bracket()
             | @catch(Thrown, error => IO.fail<T>(Fault.Of(
                 Unidentified(error) || error.HasException<NotSupportedException>()
-                    ? ImagingReason.UnknownFormat : ImagingReason.Unreadable, name, inner: error)));
+                    ? ImagingReason.UnknownFormat : ImagingReason.Unreadable, file.Name, inner: error)));
 
     private static ImageFamily Family(Stream stream) {
         Span<byte> header = stackalloc byte[TiffFiles.HeaderSize];
         ReadOnlySpan<byte> held = header[..stream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false)];
-        stream.Position = 0;
-        return ExrFile.IsExr(held) ? ImageFamily.Exr
-            : TiffFiles.Detected(held) ? ImageFamily.Tiff
-            : RadianceFiles.Detected(held) ? ImageFamily.Radiance
-            : held.StartsWith(JpegCodec.Signature) ? ImageFamily.Jpeg : ImageFamily.Raster;
+        return ExrFile.IsExr(held) ? ImageFamily.Exr : TiffFiles.Detected(held) ? ImageFamily.Tiff : RadianceFiles.Detected(held) ? ImageFamily.Radiance : ImageFamily.Raster;
     }
 
     // --- [WRITING]
@@ -244,14 +268,18 @@ public closed record ImageFile {
                 Png png => PngFiles.Written(png, metadata, stream),
                 Jpeg jpeg => RasterFiles.Written(jpeg, metadata, stream),
                 Heic heic => HasImageIO ? AppleFiles.Written(heic, metadata, stream) : IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, format)),
-                GainMap map => HasImageIO ? AppleFiles.Written(map, metadata, stream) : IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, format)),
+                GainMap map when format == ImageFormat.Jpeg => RasterFiles.Written(map, metadata, stream),
+                GainMap map => HasImageIO && format == ImageFormat.Heic ? AppleFiles.Written(map, metadata, stream) : IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, format)),
                 Radiance radiance => RadianceFiles.Written(radiance, metadata, stream),
                 Bmp bmp => RasterFiles.Written(bmp, metadata, stream),
                 Targa targa => RasterFiles.Written(targa, metadata, stream),
             })
-            | @catch(static error => error.HasException<SixLabors.ImageSharp.ImageFormatException>(),
+            | @catch(static error => error.HasException<SixLabors.ImageSharp.ImageFormatException>() || error.HasException<Egami.EgamiException>(),
                 error => IO.fail<Unit>(Fault.Of(ImagingReason.Refused, format, inner: error)));
     }
+
+    public IO<Unit> Save(string path, FileMetadata metadata)
+        => IO.lift(FilePath.From(Path.GetFullPath(path))).Bind(target => FilePublication.Write(target, stream => Write(metadata, stream))).Map(static _ => unit);
 
     internal static IO<Unit> Sent(Stream stream, byte[] data) => IO.liftVAsync(environment => stream.WriteAsync(data, environment.Token).ToUnit());
 }

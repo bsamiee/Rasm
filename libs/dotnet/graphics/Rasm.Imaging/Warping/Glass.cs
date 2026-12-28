@@ -18,9 +18,9 @@ namespace Rasm.Imaging.Warping;
 public sealed record Glass(
     [property: Usual(0d, 2d)] float Strength = 0.06f,
     [property: Range(0f, float.MaxValue, MinimumIsExclusive = true)] float RefractiveIndex = 1.5f,
-    [property: Description("Fractional change of refraction between green and either end of the spectrum")] float Dispersion = 0f, int Seed = 0) : IEffect<Glass> {
+    [property: Description("Fractional change of refraction between green and either end of the spectrum")][property: Usual(0d, 0.1d)] float Dispersion = 0f, int Seed = 0) : IEffect<Glass> {
     public GlassSurface Texture { get; init; } = GlassSurface.Raindrops.Default;
-    public ShortSideLength Pitch { get; init; } = ShortSideLength.Create(0.085f);
+    [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public ShortSideLength Pitch { get; init; } = ShortSideLength.Create(0.085f);
     public ShortSideLength Smoothness { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(1.5d));
     public Option<Iris> Aperture { get; init; }
     public Option<ShortSideLength> Blur { get; init; } = Some(ShortSideLength.Create(PixelExtent.Reference.Share(1.2d)));
@@ -41,10 +41,7 @@ public sealed record Glass(
     public bool Idle => Texture is GlassSurface.Raindrops rain ? rain.Elements.IsEmpty : Strength is 0f && Blur.IsNone;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from sized in Fault.Unless((float)Pitch is not 0f, ImagingReason.Range, Pitch)
-           from optics in Fault.Unless(RefractiveIndex is > 0f and < float.PositiveInfinity && float.IsFinite(Dispersion) && float.IsFinite(Strength),
-               ImagingReason.Range, (RefractiveIndex, Dispersion, Strength))
-           from drops in Texture is GlassSurface.Raindrops rain
+        => from drops in Texture is GlassSurface.Raindrops rain
                ? context.Scattered(input, rain.Elements with { Seed = rain.Elements.Seed ^ Seed }, Clock.At(context).Held, reach: rain.Trails > 0f ? rain.Length : 1f)
                    .Map(placed => {
                        (double sine, double cosine) = double.SinCos(rain.Direction.Radians);

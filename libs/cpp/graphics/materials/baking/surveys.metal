@@ -73,16 +73,11 @@ auto wrapped_mesh(metal::texture2d<float, metal::access::read> mesh, const const
         const auto coarser = [&](const auto image) { return float2(texture_extent(image)) / float2(extent_of(region)); };
         const auto place = [&](const uint slot, const auto image) { return windowed(slot) ? seat.at + origin : seat.at * coarser(image); };
         const auto nearest = [&](const uint slot, const auto image) { return Raster_place{place(slot, image)}.texel(domain_of(slot), texture_extent(image)); };
-        const auto spread = [&](const auto image) {
-            const float2 scale = coarser(image);
-            const auto lanes = image_duals(image, region.domain, seat.at * scale);
-            return collected<4>([&](const uint lane) { return seat.seen(lanes[lane].pulled_back(metal::float2x2(float2(scale.x, 0.0F), float2(0.0F, scale.y)))); });
-        };
-        const auto values = [](const metal::array<Dual<2>, 4> lanes) { return float4(lanes[0].value, lanes[1].value, lanes[2].value, lanes[3].value); };
+        const auto spread = [&](const auto image) { return spanning_duals(image, seat, region); };
         const auto read_over = [&](const uint slot, const auto image, const float4 absent) {
-            return metal::is_null_texture(image) ? absent : material_has_points ? values(spread(image)) : image.read(nearest(slot, image));
+            return metal::is_null_texture(image) ? absent : material_has_points ? values_of(spread(image)) : image.read(nearest(slot, image));
         };
-        const auto pages = [&] { return Prepared_pages{table, listed, slots, points[texel.index].object}; };
+        const auto pages = [&] { return Prepared_pages{table, listed, slots, points[texel.index].entry}; };
         const metal::array<Surface_shape, material_shape_scales> stated{{{float2(0.0F), read_over(1U, curvature, float4(0.0F)).xy}}};
         const bool has_curvature = !metal::is_null_texture(curvature);
         const bool measure_curvature = !has_curvature && region.finest > 0.0F;
@@ -111,7 +106,7 @@ auto wrapped_mesh(metal::texture2d<float, metal::access::read> mesh, const const
 
             const auto around = [&]() -> Opening {
                 const auto lanes = windowed(material_surrounding_sky) ? pages().seen(sky, within(held.site, region)) : spread(sky);
-                return {safe_normalize(values(lanes).xyz), lanes[3]};
+                return {safe_normalize(values_of(lanes).xyz), lanes[3]};
             };
             const auto over = [&]() -> Opening {
                 const float4 found = sky.read(nearest(material_surrounding_sky, sky));

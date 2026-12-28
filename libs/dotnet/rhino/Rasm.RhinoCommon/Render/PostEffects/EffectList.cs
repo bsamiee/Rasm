@@ -185,7 +185,7 @@ public static class EffectList {
                 RenderSettingsSource.Changed(before.Effects[id].On, written.Effects[id].On, row.On).Iter(on => row.On = on);
                 RenderSettingsSource.Changed(before.Effects[id].Shown, written.Effects[id].Shown, row.Shown).Iter(shown => row.Shown = shown);
                 return Native.Available ? Native.Value<byte>(id, _ => HostNative.rhino_post_effect_parameters_restore(
-                    (void*)CollectionPointer(Collection), (void*)CollectionPointer(before.Collection), (void*)CollectionPointer(written.Collection), id),
+                    (ON_PostEffects*)CollectionPointer(Collection), (ON_PostEffects*)CollectionPointer(before.Collection), (ON_PostEffects*)CollectionPointer(written.Collection), id),
                     Collection, before.Collection, written.Collection).Map(static _ => unit) : unit;
             }));
     }
@@ -203,7 +203,7 @@ public static class EffectList {
     private static unsafe IO<Unit> Stated(PostEffectCollection effects, ListEdit.StateParameter state)
         => iff(IO.lift(static () => Native.Available),
             IO.lift(() => Native.Value<byte>(state.Effect, _ => Native.Sent(state.Name, name => Native.Sent(StateParameter, key => Native.Sent(state.Encoded, value =>
-                HostNative.rhino_post_effect_parameter_write((void*)CollectionPointer(effects), state.Stage switch {
+                HostNative.rhino_post_effect_parameter_write((ON_PostEffects*)CollectionPointer(effects), state.Stage switch {
                     PostEffectType.Early => rhino_post_effect_stage.early,
                     PostEffectType.ToneMapping => rhino_post_effect_stage.tone_mapping,
                     PostEffectType.Late => rhino_post_effect_stage.late,

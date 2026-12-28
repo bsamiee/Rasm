@@ -73,9 +73,13 @@ struct Library {
 
     auto read(id<MTLTexture> source, NSUInteger slice = 0U) const -> std::vector<std::array<float, 4>> {
         const MTLSize size{.width = source.width, .height = source.height, .depth = source.depth};
-        const auto lanes = source.pixelFormat == MTLPixelFormatRGBA16Float ? 4UZ : source.pixelFormat == MTLPixelFormatRG16Float ? 2UZ : source.pixelFormat == MTLPixelFormatR16Float ? 1UZ : 0UZ;
+        const bool whole = source.pixelFormat == MTLPixelFormatRGBA32Float;
+        const auto lanes = whole || source.pixelFormat == MTLPixelFormatRGBA16Float ? 4UZ
+                           : source.pixelFormat == MTLPixelFormatRG16Float          ? 2UZ
+                           : source.pixelFormat == MTLPixelFormatR16Float           ? 1UZ
+                                                                                    : 0UZ;
         REQUIRE(lanes > 0U);
-        const auto row = size.width * lanes * sizeof(_Float16);
+        const auto row = size.width * lanes * (whole ? sizeof(float) : sizeof(_Float16));
         const auto buffer = checked(gpu.buffer(row * size.height * size.depth));
         const id<MTLCommandBuffer> commands = [[gpu.device() newCommandQueue] commandBuffer];
         const id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
@@ -92,9 +96,10 @@ struct Library {
         [commands commit];
         [commands waitUntilCompleted];
         REQUIRE(commands.error == nil);
-        const auto stored = test::metal::buffer_span<const _Float16>(buffer);
+        const auto singles = test::metal::buffer_span<const float>(buffer);
+        const auto halves = test::metal::buffer_span<const _Float16>(buffer);
         return std::views::indices(size.width * size.height * size.depth) | std::views::transform([&](std::size_t cell) {
-            const auto lane = [&](std::size_t at) { return at < lanes ? static_cast<float>(stored[cell * lanes + at]) : 0.0F; };
+            const auto lane = [&](std::size_t at) { return at >= lanes ? 0.0F : whole ? singles[cell * lanes + at] : static_cast<float>(halves[cell * lanes + at]); };
             return std::array{lane(0U), lane(1U), lane(2U), lane(3U)};
         }) | std::ranges::to<std::vector>();
     }

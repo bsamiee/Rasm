@@ -1,10 +1,12 @@
+using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Rasm.Geometry.Meshes;
 using Rasm.Materials;
 using Rasm.Materials.Meshes;
-using Rasm.Materials.Surroundings;
+using Rasm.RhinoCommon.Display.Analysis;
+using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -13,6 +15,7 @@ using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.Storage.Digests;
 using Rasm.Traversals;
 using Rhino;
+using Rhino.Display;
 using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Render.Materials;
@@ -28,11 +31,16 @@ public sealed record MeasuredObject(
 
 [SupportedOSPlatform("macos")]
 public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures Measures) {
-    private sealed record Wall(BoundedObject Body, Seq<ComponentIndex> Faces, UInt128 Alone, UInt128 Among);
+    private sealed record Wall(BoundedObject Body, Seq<ComponentIndex> Faces, double Texel, UInt128 Alone, UInt128 Among);
 
     private sealed record Scene(Tolerances Tolerances, double Meters, Neighbors Neighbors, Option<double> Ground, Seq<BoundedObject> Bodies, Seq<Option<Wall>> Walls);
 
     private readonly record struct Standing(PlacedMesh Placed, Transform Stretch, Transform Turn);
+
+    private sealed record Unwrapped(Wall Wall, Seq<material_property> Properties, int Index, Standing Own, AtlasMesh Atlas, MeshShape Shape);
+
+    [Description("Texels along the longest side of an object at most. A larger one is measured in texels twice as wide, or four times, whatever is measured with it")]
+    public int Most { get; init; } = 1 << 10;
 
     public ObjectTarget Shelter { get; init; } = new Neighbors(0d).Among;
 
@@ -69,11 +77,13 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
            let bodies = scene.Subject + scene.Around
            from keys in IO.lift(() => bodies.Map(static body => (Body: body, body.Object.Path, Key: Key(body))).Strict()).OnMainThread
            select new Scene(tolerances, meters, neighbors, ground, bodies, asked.Map(wanted => keys.Find(row => row.Path == wanted.Path).Map(row => {
-               UInt128 alone = ContentKeys.Of(nameof(MeasuredObject), hash => hash.Integer(row.Key).Integer(Measures.Digest).Number(Texel.Meters.ToDouble())
+               double finest = Texel.Meters.ToDouble();
+               double texel = finest * double.Exp2(double.Max(0d, double.Ceiling(double.Log2(row.Body.Bounds.Diagonal.MaximumCoordinate * meters / (finest * Most)))));
+               UInt128 alone = ContentKeys.Of(nameof(MeasuredObject), hash => hash.Integer(row.Key).Integer(Measures.Digest).Number(texel)
                    .Rows(wanted.Faces, static (rows, face) => rows.Integer((int)face.ComponentIndexType).Integer(face.Index)));
                Seq<UInt128> others = toSeq(keys.Filter(other => other.Path != row.Path && neighbors.Roles(tolerances, row.Body.Bounds, other.Body.Bounds) is not NeighborRoles.None)
                    .Map(static other => other.Key).Order()).Strict();
-               return new Wall(row.Body, wanted.Faces, alone, ContentKeys.Of(nameof(Neighbors), hash => hash.Integer(alone).Rows(ground.ToSeq(), static (rows, altitude) => rows.Number(altitude)).Rows(others, static (rows, key) => rows.Integer(key))));
+               return new Wall(row.Body, wanted.Faces, texel, alone, ContentKeys.Of(nameof(Neighbors), hash => hash.Integer(alone).Rows(ground.ToSeq(), static (rows, altitude) => rows.Number(altitude)).Rows(others, static (rows, key) => rows.Integer(key))));
            })).Strict());
 
     private static UInt128 Key(BoundedObject body)
@@ -99,41 +109,50 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
                     .RunAsync(environment).AsTask(), environment.Token))
             from complete in IO.lift(open.Map((plan, index) => (plan.Properties.IsEmpty
                     ? plan.Earlier
-                    : fresh.Find(made => made.Path == plan.Path && made.Faces == plan.Wall.Faces).Map(made => made with { Surface = Joined(made.Surface, plan.Earlier, plan.Properties) }))
+                    : fresh.Find(made => made.Path == plan.Path && made.Faces == plan.Wall.Faces).Map(made => made with {
+                        Surface = plan.Earlier.Map(held => made.Surface.After(held.Surface, Measures.Error)).IfNone(made.Surface),
+                    }))
                 .ToFin(Fault.Of(RhinoReason.Missing, plan.Path, index))).Traverse(identity).As())
             select complete).Bracket();
-
-    private static MeasuredSurface Joined(MeasuredSurface fresh, Option<MeasuredObject> earlier, Seq<material_property> replaced)
-        => fresh with {
-            Planes = earlier.Map(held => held.Surface.Planes.Filter(plane => !replaced.Exists(property => property == plane.Property))).IfNone([]) + fresh.Planes,
-        };
 
     private IO<Seq<MeasuredObject>> Measured(Scene found, Seq<PlacedMesh> meshes, Seq<(Wall Wall, Seq<material_property> Properties)> walls)
         => (from standing in IO.lift(meshes.Map(static placed => Split(placed.Body.Object.Placement).Map(split => new Standing(placed, split.Stretch, split.Turn))).Traverse(identity).As())
             let kinds = toSeq(standing.Map(static row => (row.Placed.Mesh, row.Stretch)).Distinct()).Strict()
             from shapes in Prepared(kinds.Map(kind => Body(kind.Mesh, kind.Stretch, found.Meters)) + found.Ground.Map(altitude => Floor(found, altitude)).ToSeq())
             let numbers = kinds.Map(static (kind, index) => (kind, index)).ToFrozenDictionary(static row => row.kind, static row => row.index)
-            let placed = standing.Map(row => Placement(row, row.Placed.Mesh, row.Stretch, shapes[numbers[(row.Placed.Mesh, row.Stretch)]], found.Meters)).Strict()
-            let floor = found.Ground.Map(_ => new MeshPlacement(shapes[kinds.Count])).ToSeq()
-            from measured in Scopes.Transfer(walls.Map(asked => Measured(found, standing, placed + floor, asked.Wall, asked.Properties)))
+            let placed = (standing.Map(row => Placement(row, row.Placed.Mesh, row.Stretch, shapes[numbers[(row.Placed.Mesh, row.Stretch)]], found.Meters))
+                + found.Ground.Map(_ => new MeshPlacement(shapes[kinds.Count])).ToSeq()).Strict()
+            from laid in walls.MapM(asked => Laid(found, standing, asked.Wall, asked.Properties))
+            from scenes in Apart(laid).MapM(together =>
+                from scene in Scopes.Acquired(MeshScene.Of(placed.Map((row, index) => together.Find(wall => wall.Index == index)
+                    .Map(wall => Placement(wall.Own, wall.Atlas.Mesh, Transform.Identity, wall.Shape, found.Meters)).IfNone(row)).Strict()))
+                from drainage in Scopes.Acquired((Measures with { Properties = together.Bind(static wall => wall.Properties).Distinct().Strict() }).Drained(scene))
+                select together.Map(wall => (Wall: wall, Scene: scene, Drainage: drainage)).Strict())
+            from measured in Scopes.Transfer(scenes.Flatten().Map(row => Measured(row.Wall, row.Scene, row.Drainage)).Strict())
             select measured).Bracket();
 
-    private IO<MeasuredObject> Measured(Scene found, Seq<Standing> standing, Seq<MeshPlacement> placed, Wall wall, Seq<material_property> properties)
-        => (from own in IO.lift(standing.Map(static (row, index) => (Row: row, Index: index)).Find(row => ReferenceEquals(row.Row.Placed.Body, wall.Body))
+    [Description("One scene serves every object. An object asked for twice, by other faces each time, stands in a scene of its own for each")]
+    private static Seq<Seq<Unwrapped>> Apart(Seq<Unwrapped> laid)
+        => toSeq(laid.GroupBy(static wall => wall.Index).SelectMany(static alike => alike.Index()).GroupBy(static row => row.Index, static row => row.Item))
+            .Map(static together => toSeq(together).Strict()).Strict();
+
+    private IO<Unwrapped> Laid(Scene found, Seq<Standing> standing, Wall wall, Seq<material_property> properties)
+        => from own in IO.lift(standing.Map(static (row, index) => (Row: row, Index: index)).Find(row => ReferenceEquals(row.Row.Placed.Body, wall.Body))
                 .ToFin(Fault.Of(RhinoReason.Missing, wall.Body.Object.Path)))
-            from faces in IO.lift(wall.Faces.IsEmpty ? Fin.Succ(Option<Seq<int>>.None) : Chosen(own.Row.Placed, wall.Faces).Map(static rows => Some(rows)))
-            from stretched in Scopes.Acquired(Calls.Copied(own.Row.Placed.Mesh))
-            from sized in unless(own.Row.Stretch.IsIdentity, Stretched(stretched, own.Row.Stretch)).As()
-            from laid in Scopes.Acquired(new SurfaceAtlas(Texel.Meters.ToDouble() / found.Meters) {
-                Faces = faces, Up = new Vector3d(Measures.Up.X, Measures.Up.Y, Measures.Up.Z), Crease = Measures.Crease,
-            }.Run(found.Tolerances, stretched))
-            from shapes in Prepared(Seq(Body(laid.Mesh, Transform.Identity, found.Meters)))
-            from scene in Scopes.Acquired(MeshScene.Of(placed.Map((row, index) =>
-                index == own.Index ? Placement(own.Row, laid.Mesh, Transform.Identity, shapes[0], found.Meters) : row with { Identity = (uint)index }).Strict()))
-            from atlas in Scopes.Acquired(shapes[0].Atlas(new() { slot = uint.MaxValue, width = (uint)laid.Texels.Width, height = (uint)laid.Texels.Height }))
-            from surface in (Measures with { Properties = properties }).Over(scene, own.Index, atlas)
-            from mesh in Scopes.Transfer(laid.Mesh.DuplicateMesh, copy => Unstretched(copy, own.Row.Stretch).Map(_ => copy))
-            select new MeasuredObject(wall.Body.Object.Path, wall.Body.Object.Placement, wall.Faces, mesh, surface, wall.Alone, wall.Among)).Bracket();
+           from faces in IO.lift(wall.Faces.IsEmpty ? Fin.Succ(Option<Seq<int>>.None) : Chosen(own.Row.Placed, wall.Faces).Map(static rows => Some(rows)))
+           from stretched in Scopes.Acquired(Calls.Copied(own.Row.Placed.Mesh))
+           from sized in unless(own.Row.Stretch.IsIdentity, Stretched(stretched, own.Row.Stretch)).As()
+           from atlas in Scopes.Acquired(new SurfaceAtlas(wall.Texel / found.Meters) {
+               Faces = faces, Up = new Vector3d(Measures.Up.X, Measures.Up.Y, Measures.Up.Z), Crease = Measures.Crease,
+           }.Run(found.Tolerances, stretched))
+           from shapes in Prepared(Seq(Body(atlas.Mesh, Transform.Identity, found.Meters)))
+           select new Unwrapped(wall, properties, own.Index, own.Row, atlas, shapes[0]);
+
+    private IO<MeasuredObject> Measured(Unwrapped laid, MeshScene scene, Option<MeshDrainage> drainage)
+        => (from atlas in Scopes.Acquired(laid.Shape.Atlas(new() { slot = uint.MaxValue, width = (uint)laid.Atlas.Texels.Width, height = (uint)laid.Atlas.Texels.Height }))
+            from surface in (Measures with { Properties = laid.Properties }).Over(scene, laid.Index, atlas, drainage: drainage)
+            from mesh in Scopes.Transfer(laid.Atlas.Mesh.DuplicateMesh, copy => Unstretched(copy, laid.Own.Stretch).Map(_ => copy))
+            select new MeasuredObject(laid.Wall.Body.Object.Path, laid.Wall.Body.Object.Placement, laid.Wall.Faces, mesh, surface, laid.Wall.Alone, laid.Wall.Among)).Bracket();
 
     private static IO<Seq<MeshShape>> Prepared(Seq<MeshBody> bodies)
         => Scopes.Acquired(MeshShape.Prepared(bodies.Strict()), static made => IO.lift(() => made.Iter(static shape => shape.Dispose())));
@@ -196,4 +215,27 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
         (float)linear.M01, (float)linear.M11, (float)linear.M21, 0f,
         (float)linear.M02, (float)linear.M12, (float)linear.M22, 0f,
         0f, 0f, 0f, 1f);
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class MeasuredColors {
+    extension(Seq<MeasuredObject> walls) {
+        public IO<ColorScale> Show(RhinoDoc document, material_property property, ColorScale colors, int lane = 0, float radius = 0f)
+            => from drawn in walls.Colored(property, colors, lane, radius)
+               from shown in new ViewConduit(document) { Figures = Atom(Seq(drawn.Figure)) }.Enable()
+               select drawn.Colors;
+
+        public IO<(ColorScale Colors, Figure Figure)> Colored(material_property property, ColorScale colors, int lane = 0, float radius = 0f)
+            => MaterialBake.InBackground(
+                from plain in IO.lift(() => walls.Map((wall, index) => wall.Surface.Lane(property, lane, radius)
+                    .ToFin(Fault.Of(RhinoReason.Missing, (property, lane, radius), index)).Map(values => new MeasuredTexture(values, colors))).Traverse(identity).As())
+                let fitted = colors.Fitted(plain.Choose(static texture => texture.Domain).Strict())
+                from figures in walls.Zip(plain).Strict().MapM(row =>
+                    from mesh in Scopes.Acquired(Calls.Copied(row.First.Mesh, static copy => ignore(copy.Faces.DeleteFaces(
+                        [.. Enumerable.Range(0, copy.Faces.Count).Where(face => copy.TextureCoordinates[copy.Faces[face].A].X < 0f)]))))
+                    from shaded in (row.Second with { Colors = fitted }).On(mesh)
+                    select (Figure)new Figure.Held(new DrawState { ModelTransform = row.First.Placement }, [shaded]))
+                select (fitted, (Figure)new Figure.Held(new DrawState { ZBiasMode = ZBiasMode.TowardsCamera }, figures)));
+    }
 }

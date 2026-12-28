@@ -4,8 +4,9 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/boolean_model.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
@@ -13,7 +14,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Film_variation {
+typedef struct SUBJECT(variation) Film_variation {
     float amount PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the film as a share of its thickness");
     float width PARAMETER(parameter_unit_meter, 1.0e-5F, 1.0F, "Distance between changes across the direction");
     float length PARAMETER(parameter_unit_meter, 1.0e-5F, 10.0F, "Distance between changes along the direction");
@@ -27,7 +28,7 @@ typedef enum __attribute__((enum_extensibility(closed))) Mark_shape : uint32_t {
     mark_shape_run MEANING("Water that ran down and stopped in a bead")
 } Mark_shape;
 
-typedef struct Scattered_marks {
+typedef struct SUBJECT(variation) Scattered_marks {
     Mark_shape shape;
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Mean distance between marks, 0 for none") USUAL(0.0F, 0.2F);
     float clear PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Share of the area left clear between bursts of marks, 0 spreads them evenly");
@@ -54,28 +55,25 @@ static_assert(sizeof(Film_variation) == 16U && alignof(Film_variation) == 4U && 
 // --- [FILMS]
 
 static inline auto varied(const Film_variation variation, const float2 point, const float texel, const uint field) -> float {
-    const float2 along = rotation(-variation.angle) * point;
-    const auto drawn = [&] { return gradient_noise(along / float2(variation.length, variation.width), field) / noise_deviation * frequency_clamp(texel / variation.width); };
+    const auto turn = rotation(-variation.angle);
+    const float2 size(variation.length, variation.width);
+    const auto drawn = [&] { return gradient_noise(field)(turn * point / size, metal::float2x2(turn[0] * texel / size, turn[1] * texel / size)).value; };
     return variation.amount > 0.0F ? drawn() : 0.0F;
 }
 
 static inline auto roughened(const float2 point, const float size, const float texel, const uint field, const float falloff = 0.8F) -> float {
-    constexpr uint octaves = 7U;
-    const float4 sums = fold(Steps<octaves>(), float4(0.0F), [&](const uint octave, const float4 held) {
-        const float finer = metal::exp2(float(octave));
-        const float weight = metal::exp2(-falloff * float(octave));
-        const float seen = frequency_clamp(texel * finer / size);
-        return held + float4(seen > 0.0F ? weight * seen * gradient_noise(point * finer / size, branch(field, octave)) : 0.0F, weight * weight, 0.0F, 0.0F);
-    });
-    return sums.x / (noise_deviation * metal::sqrt(sums.y));
+    return fbm(field, {.detail = 6.0F, .roughness = metal::exp2(-falloff), .lacunarity = 2.0F})(point / size, texel / size).value;
 }
 
 static inline auto tide_mark(const float distance, const float width) -> float { return metal::exp(-metal::abs(distance) / width); }
 
+static inline auto share_below(const float share, const Dual<2> level) -> float {
+    return share <= 0.0F ? 0.0F : share >= 1.0F ? 1.0F : normal_survival((level.value - normal_quantile(share)) * metal::rsqrt(metal::max(level.variance, FLT_EPSILON)));
+}
+
 static inline auto share_below(const float share, const float level, const float grains_per_texel) -> float {
     const float seen = frequency_clamp(grains_per_texel);
-    const float width = metal::sqrt(1.0F - seen * seen + grains_per_texel * grains_per_texel);
-    return share <= 0.0F ? 0.0F : share >= 1.0F ? 1.0F : normal_survival((level * seen - normal_quantile(share)) / metal::max(width, FLT_EPSILON));
+    return share_below(share, Dual<2>(level * seen, float2(0.0F), metal::float2x2(0.0F), 1.0F - seen * seen + grains_per_texel * grains_per_texel));
 }
 
 // --- [MARKS]
@@ -139,7 +137,7 @@ static inline auto marked(const thread Scattered_marks& marks, const float size,
     };
     const auto ran = [&] {
         const float passed = local.x + reach;
-        const float wander = marks.roughness * marks.width * gradient_noise(float2(local.x / (14.0F * marks.width), 0.5F), key) / noise_deviation;
+        const float wander = marks.roughness * marks.width * gradient_noise(float2(local.x / (14.0F * marks.width), 0.5F), key);
         const float half_width = 0.5F * marks.width * metal::mix(0.5F, 1.0F, draw.z) * (0.65F + 0.35F * metal::smoothstep(0.75F, 1.0F, passed / size));
         const float2 beyond(metal::max(passed - size + half_width, 0.0F) - metal::max(half_width - passed, 0.0F), local.y - wander);
         return spread_mark(half_width - metal::length(beyond), safe_normalize(beyond), texel, 1.0F, rim_width, texel);

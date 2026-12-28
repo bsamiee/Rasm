@@ -4,7 +4,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Runtime;
-using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.RhinoCommon.Display.Drawing;
 
@@ -89,24 +88,28 @@ public sealed record DrawState {
         => toSeq(indices.Reverse()).Traverse(index => Try.lift(() => pipeline.RemoveClippingPlane(index)).Run()).As().Map(static _ => unit);
 
     private unsafe Fin<nint> PushFrame(DisplayPipeline pipeline) {
-        using SimpleArrayGeometryPointer? lights = Lights.Map(static held => new SimpleArrayGeometryPointer(held)).ValueUnsafe();
-        nint replacement = lights?.ConstPointer() ?? nint.Zero;
+        nint[] replacement = Lights.Map(Pointers).IfNone([]);
         return Native.Available
             ? Try.lift(pipeline.Flush).Run().Bind(_ => Native.Sent(ClipTesting, clipping => Native.Sent(Side.Map(static held => held.Line.Value.Beside(held.Opposite)), side => Native.Value<nint>(this, prior => {
-                rhino_frame_projection change = new() {
-                    projection = (void*)Projection.Map(Interop.NativeNonConstPointer).IfNone(nint.Zero),
-                    lights = (void*)replacement,
-                    clipping = clipping,
-                    side = side,
-                    flags = Flags,
-                };
-                return HostNative.rhino_frame_push((void*)Interop.NativeNonConstPointer(pipeline), &change, (rhino_prior_frame**)prior);
+                fixed (nint* lights = replacement) {
+                    rhino_frame_projection change = new() {
+                        projection = (ON_Viewport*)Projection.Map(Interop.NativeNonConstPointer).IfNone(nint.Zero),
+                        lights = (ON_Light**)lights,
+                        light_count = (nuint)Lights.Map(static held => held.Count).IfNone(0),
+                        clipping = clipping,
+                        side = side,
+                        flags = Flags,
+                    };
+                    return HostNative.rhino_frame_push((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), &change, (rhino_prior_frame**)prior);
+                }
             }, pipeline, this))))
             : Fault.Of(RhinoReason.Unavailable, this);
     }
 
+    internal static nint[] Pointers(Seq<Light> lights) => [.. lights.Map(Interop.NativeGeometryConstPointer), nint.Zero];
+
     private static unsafe Fin<Unit> PopFrame(DisplayPipeline pipeline, nint prior)
         => (Try.lift(pipeline.Flush).Run(),
-            Native.Value<Unit>(pipeline, _ => HostNative.rhino_frame_pop((void*)Interop.NativeNonConstPointer(pipeline), (rhino_prior_frame*)prior), pipeline))
+            Native.Value<Unit>(pipeline, _ => HostNative.rhino_frame_pop((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), (rhino_prior_frame*)prior), pipeline))
             .Apply(static (_, _) => unit).As();
 }

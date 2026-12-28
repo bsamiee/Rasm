@@ -43,8 +43,8 @@ const runExecutor = executor(
         commands: Schema.Array(Invocation).annotate({ description: 'Invocations as argument lists, run in order up to the first failure' }),
         checks: executor.withDefault(Schema.Array(Invocation), [], 'Invocations run in order after successful commands, collecting all failures'),
         timeLimit: Schema.Finite.pipe(Schema.optionalKey).annotate({ description: 'Seconds after which a check still running ends with the processes it started' }),
-        results: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Result bundle path of each check by index, replaced by each run' }),
-        stage: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Folder Xcode leaves unwatched, on the volume of the results paths, where xcodebuild writes each result bundle before it moves to its results path, the folder of that path when absent' }),
+        results: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'One output directory per check in order. Each run replaces the directory with its numbered Xcode result bundles' }),
+        stage: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Unwatched folder where Xcode stages results. Defaults to the parent of each output directory' }),
         sdk: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Apple SDK name used to resolve the compiler sysroot and resource directory via xcrun for clang-tidy invocations' }),
         compilerLog: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Workspace-relative file holding the newest Swift compiler invocation of each source the commands of every task naming it compiled' }),
         refresh: Schema.Struct({ folders: Schema.Array(Schema.String), commands: Schema.Array(Invocation).pipe(Schema.optionalKey) })
@@ -61,11 +61,14 @@ const runExecutor = executor(
         const products = (rows: typeof commands, action: string) => new Set(rows.filter((argv) => argv.includes(action)).flatMap((argv) => argv.filter((_, index) => argv[index - 1] === '-testProductsPath').map((path) => resolve(root, path))));
         const paired = products(commands, 'build-for-testing').intersection(products(checks, 'test-without-building'));
         const staged = new Map(yield* Effect.forEach(paired, (path) => Effect.map(fs.makeTempDirectoryScoped({ prefix: 'swift-products-' }), (folder) => [path, join(folder, basename(path))] as const)));
-        const invoke = (argv: Array.NonEmptyReadonlyArray<string>, { added = [], ...options }: { readonly added?: readonly string[] } & Pick<NonNullable<Parameters<typeof runDeveloperTool>[1]>, 'stdout' | 'timeout'> = {}) => {
+        const invoke = (argv: Array.NonEmptyReadonlyArray<string>, { directory, ...options }: { readonly directory?: string | undefined } & Pick<NonNullable<Parameters<typeof runDeveloperTool>[1]>, 'stdout' | 'timeout'> = {}) => {
             const words: Array.NonEmptyReadonlyArray<string> = argv[0] === 'clang-tidy-cache' && __unparsed__.length > 0 ? ['clang-tidy', ...argv.slice(2)] : argv;
             const command = Array.map(words, (word, index) => (words[index - 1] === '-testProductsPath' ? (staged.get(resolve(root, word)) ?? word) : word));
-            const run = command.includes('test-without-building') ? runTests : runDeveloperTool;
-            return run([...command, ...(argv.includes('--') ? clangFlags.slice(1) : clangFlags), ...(argv[0] === program ? __unparsed__ : []), ...added], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', ...options });
+            const extra = argv[0] === program ? __unparsed__ : [];
+            const execution = { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', ...options } as const;
+            return command.includes('test-without-building')
+                ? runTests(command, { ...execution, directory, extra })
+                : runDeveloperTool([...command, ...(argv.includes('--') ? clangFlags.slice(1) : clangFlags), ...extra, ...(directory === undefined ? [] : ['-resultBundlePath', join(directory, '1.xcresult')])], execution);
         };
         const invocations = UndefinedOr.map(compilerLog, (log) => resolve(root, log));
         const sources = new Map(
@@ -133,37 +136,32 @@ const runExecutor = executor(
             });
             return yield* Array.difference(requiredSources, compiledSources).length === 0 ? Effect.succeed(log) : rebuild;
         });
-        const analyzedLog = yield* invocations === undefined
-            ? Effect.as(
-                  Effect.forEach(commands, (argv) => invoke(argv), { discard: true }),
-                  undefined,
-              )
-            : refreshLog(invocations);
-        const bundles = yield* Effect.forEach(results, (path, index) => {
+        const directories = yield* Effect.forEach(results, (path) => {
             const destination = resolve(root, path);
             const staging = resolve(root, stage ?? dirname(destination));
-            return Effect.forEach([dirname(destination), staging], (folder) => fs.makeDirectory(folder, { recursive: true }), { discard: true }).pipe(
+            return fs.makeDirectory(staging, { recursive: true }).pipe(
                 Effect.andThen(fs.makeTempDirectoryScoped({ directory: staging })),
-                Effect.map((folder) => [join(folder, `${index}.xcresult`), destination] as const),
+                Effect.map((folder) => [folder, destination] as const),
             );
         });
-        yield* Effect.validate(
-            checks,
-            (argv, index) =>
-                invoke(
-                    Array.map(argv, (word) => (word === compilerLog ? (analyzedLog ?? word) : (sources.get(word) ?? word))),
-                    { added: bundles.slice(index, index + 1).flatMap(([stagedBundle]) => ['-resultBundlePath', stagedBundle]), timeout: UndefinedOr.map(timeLimit, Duration.seconds) },
-                ),
-            { discard: true },
-        ).pipe(
-            Effect.mapError((errors) => errors.flat()),
-            Effect.ensuring(
-                Effect.filter(bundles, ([stagedBundle]) => fs.exists(stagedBundle)).pipe(
-                    Effect.flatMap((writtenBundles) => (Array.isReadonlyArrayNonEmpty(writtenBundles) ? install(writtenBundles) : Effect.void)),
-                    Effect.orDie,
-                ),
-            ),
-        );
+        const runChecks = Effect.gen(function* () {
+            const analyzedLog = yield* invocations === undefined
+                ? Effect.as(
+                      Effect.forEach(commands, (argv) => invoke(argv), { discard: true }),
+                      undefined,
+                  )
+                : refreshLog(invocations);
+            yield* Effect.validate(
+                checks,
+                (argv, index) =>
+                    invoke(
+                        Array.map(argv, (word) => (word === compilerLog ? (analyzedLog ?? word) : (sources.get(word) ?? word))),
+                        { directory: directories[index]?.[0], timeout: UndefinedOr.map(timeLimit, Duration.seconds) },
+                    ),
+                { discard: true },
+            ).pipe(Effect.mapError((errors) => errors.flat()));
+        });
+        yield* Effect.onExit(runChecks, () => (directories.length === 0 ? Effect.void : install(directories)));
     },
 );
 

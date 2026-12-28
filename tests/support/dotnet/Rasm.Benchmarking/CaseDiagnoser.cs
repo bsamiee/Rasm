@@ -25,7 +25,7 @@ internal sealed record CaseReading {
     public ImmutableArray<int> Launches { get; init; }
 }
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, RespectNullableAnnotations = true)]
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true)]
 [JsonSerializable(typeof(CaseReading))]
 [JsonSerializable(typeof(ImmutableSortedDictionary<string, CaseReading>), TypeInfoPropertyName = "Samples")]
 internal sealed partial class ReadingJson : JsonSerializerContext;

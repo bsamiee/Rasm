@@ -103,10 +103,6 @@ public closed record ProceduralField {
 
     public sealed record SkyKey(Picture Input, Picture Profile, float ReachRetention = 0.8f, Option<Picture> Matte = default) : ProceduralField;
 
-    public sealed record LevelKey(Picture Input, EdgeChannel Channel, Gamut Working, LevelRange Levels, float Softness) : ProceduralField;
-
-    public sealed record GeometryKey(Picture Guide, float Low, float High, Option<Vector3> Axis = default, Option<Picture> Depth = default) : ProceduralField;
-
     public sealed record Peaks(
         Picture Input, Picture Finest, Picture Fine, Picture Coarse, Picture Coarsest, Picture Brightest, float Stops, float Within, Gamut Working) : ProceduralField;
 
@@ -310,22 +306,6 @@ public closed record ProceduralField {
         public float Grain { get; init; }
         public Option<(Picture Vectors, motion_field Field, float Seconds)> Motion { get; init; }
         public Vector2 Speeds { get; init; }
-    }
-
-    public sealed record VideoReception(Picture Picture, Video_path Path) : ProceduralField {
-        public Option<Picture> Following { get; init; }
-        public Seq<Picture> Drives { get; init; }
-        public Option<Picture> Shown { get; init; }
-    }
-
-    public sealed record DisplayResponse(Picture Picture, Display_response Response = default, Option<Picture> Prior = default) : ProceduralField;
-
-    public sealed record DisplayWear(Picture Picture, Display_screen Screen, Display_wear Wear, Option<Picture> Prior = default) : ProceduralField;
-
-    public sealed record DisplayFace(Picture Picture, DisplayMachine Machine, Display_view View, Option<Picture> Prior = default) : ProceduralField {
-        public Option<Picture> Dose { get; init; }
-        public Option<Picture> Wall { get; init; }
-        public Option<Picture> Tile { get; init; }
     }
 }
 

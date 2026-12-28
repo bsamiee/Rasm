@@ -6,6 +6,7 @@
 #include "rhino/errors.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
+#include "rhino/sdk.h"
 #include "rhino/views.h"
 
 #ifdef __cplusplus
@@ -117,13 +118,14 @@ typedef enum rhino_post_effect_stage : uint32_t { rhino_post_effect_stage_early 
 
 // --- [EFFECTS]
 
-[[gnu::nothrow]] rhino_status rhino_post_effect_parameter_write(void* collection, rhino_post_effect_stage stage, rhino_uuid id, rhino_text name, rhino_text_pair parameter, bool on, bool shown);
+[[gnu::nothrow]] rhino_status rhino_post_effect_parameter_write(
+    ON_PostEffects* collection, rhino_post_effect_stage stage, rhino_uuid id, rhino_text name, rhino_text_pair parameter, bool on, bool shown);
 
-[[gnu::nothrow]] rhino_status rhino_post_effect_parameters_restore(void* current, const void* prior, const void* applied, rhino_uuid id);
+[[gnu::nothrow]] rhino_status rhino_post_effect_parameters_restore(ON_PostEffects* current, const ON_PostEffects* prior, const ON_PostEffects* applied, rhino_uuid id);
 
 [[gnu::nothrow]] rhino_status rhino_render_effects_run(rhino_uuid session, const rhino_effect_run* run, const rhino_pixels* pixels);
 
-[[gnu::nothrow]] rhino_status rhino_post_effect_report(void* pipeline, int32_t rows, bool* proceed);
+[[gnu::nothrow]] rhino_status rhino_post_effect_report(IRhRdkPostEffectPipeline* pipeline, int32_t rows, bool* proceed);
 
 #pragma clang assume_nonnull end
 

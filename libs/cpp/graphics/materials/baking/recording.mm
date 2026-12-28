@@ -6,7 +6,9 @@
 #include <vector>
 
 #include "bake.hpp"
+#include "graphics/scheduling/commands.h"
 #include "graphics/scheduling/queue.hpp"
+#include "graphics/scheduling/timing.h"
 
 using graphics::scheduling::Cause;
 using graphics::scheduling::contain;
@@ -33,7 +35,8 @@ auto material_bake::record(const material_window& window, id<MTLCommandBuffer> c
                 static_cast<void>(backing);
             }];
         });
-        return library.queue->encode(steps, commands, pace_).transform([](id<NSObject> _Nullable) static {}).transform_error([](Failure refusal) static {
+        scheduling_commands lent{.current = commands, .longest = static_cast<double>(scheduling_pace_resolve(pace_).command)};
+        return library.queue->encode(steps, lent).outcome.transform_error([](Failure refusal) static {
             refusal.message += refusal.cause == Cause::unsupported ? ". Write the window without a command buffer, which runs it in parts and measures every stage" : "";
             return refusal;
         });

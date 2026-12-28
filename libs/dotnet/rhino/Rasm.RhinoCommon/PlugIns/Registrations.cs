@@ -1,7 +1,6 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Compute;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.Traversals;
@@ -98,11 +97,6 @@ public static class Registrations {
     public static Registration CustomObject<T>() where T : RhinoObject, new() => new Registration.Direct(static _ => use(static () => new T()).Map(unit).Bracket());
 
     public static Registration ObjectManager<T>() where T : IDefined<ObjectManagerDefinition> => new Registration.Direct(static _ => T.Definition.Registered);
-
-    public static Registration Endpoint(string prefix, Type operations)
-        => new Registration.Direct(_ => ComputeEndpoints.Registered.Bind(rows => rows.Find(row => string.Equals(row.Prefix, prefix.Trim('/'), StringComparison.Ordinal)).Match(
-            Some: held => IO.lift(Fault.Unless(held.Operations == operations, RhinoReason.Taken, (prefix, operations))),
-            None: () => ComputeEndpoints.Register(prefix, operations))));
 
     // --- [REGISTRATION]
 

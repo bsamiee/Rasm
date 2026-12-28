@@ -1,5 +1,5 @@
 using CsCheck;
-using Rasm.Geometry.Splines;
+using Rasm.Geometry.Curves;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.RhinoCommon.Modeling.Placement;

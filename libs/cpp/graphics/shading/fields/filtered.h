@@ -98,38 +98,56 @@ struct Place {
     metal::vec<int, lanes> period;
     uint stream;
     uint phase;
+    int slant MEANING("Cells the first axis has moved over each time the second comes round") = 0;
 
     // --- [DOMAINS]
 
-    [[gnu::always_inline]] auto moved(const Dual_vector<lanes, N> next) const -> Place { return {next, pixel, period, stream, phase}; }
+    [[gnu::always_inline]] auto moved(const Dual_vector<lanes, N> next) const -> Place { return {next, pixel, period, stream, phase, slant}; }
 
-    [[gnu::always_inline]] auto branched(const uint index) const -> Place { return {at, pixel, period, branch(stream, index), phase}; }
+    [[gnu::always_inline]] auto branched(const uint index) const -> Place { return {at, pixel, period, branch(stream, index), phase, slant}; }
 
-    [[gnu::always_inline]] auto animated(const uint turns) const -> Place { return {at, pixel, period, stream, phase + turns}; }
+    [[gnu::always_inline]] auto animated(const uint turns) const -> Place { return {at, pixel, period, stream, phase + turns, slant}; }
 
     [[gnu::always_inline]] auto tiled(const metal::vec<int, lanes> cells) const -> Place<Rank, N, Filtered, true> { return {at, pixel, cells, stream, phase}; }
 
+    [[gnu::always_inline]] auto closed(const metal::float2x2 sides) const -> Place<Rank, N, Filtered, true> {
+        const Lattice_tiling tiling = lattice_tiling(sides);
+        const auto laid =
+            Dual_vector<lanes, N>::made([&](const int axis) __attribute__((always_inline)) -> Dual<N> { return axis < 2 ? at[0] * tiling.laid[0][axis] + at[1] * tiling.laid[1][axis] : at[axis]; });
+        return {laid, pixel, lanes_of<lanes, int>([&](const int axis) { return axis < 2 ? tiling.period[axis] : period[axis]; }), stream, phase, tiling.slant};
+    }
+
     [[gnu::always_inline]] auto scaled(const metal::vec<float, lanes> frequency) const -> Place {
         if constexpr (Tiled) {
-            const auto periodic = period > 0 && frequency != 0.0F;
+            constexpr float most = 0x1p30F;
             const metal::vec<float, lanes> times = metal::vec<float, lanes>(period) * metal::abs(frequency);
-            const auto cells = lanes_of<lanes, float>([&](const int axis) { return pattern_repeat_count(times[axis], metal::floor(times[axis])); });
-            const metal::vec<float, lanes> whole = metal::copysign(cells / metal::vec<float, lanes>(metal::max(period, 1)), frequency);
-            return {at * metal::select(frequency, whole, periodic), pixel, metal::select(period, metal::vec<int, lanes>(cells), periodic), stream, phase};
+            const auto multiplied = [&]() __attribute__((always_inline)) -> Place {
+                return {at * frequency, pixel, metal::vec<int, lanes>(metal::min(times, most)), stream, phase, int(metal::clamp(float(slant) * frequency[0] * metal::sign(frequency[1]), -most, most))};
+            };
+            const auto fitted = [&]() __attribute__((always_inline)) -> Place {
+                const auto cells = lanes_of<lanes, float>([&](const int axis) { return pattern_repeat_count(times[axis], metal::floor(times[axis])); });
+                const auto stretch = lanes_of<lanes, float>([&](const int axis) { return axis < 2 ? 1.0F : safe_div(cells[axis], times[axis], 1.0F); });
+                const Place deep{at * (frequency * stretch), pixel, metal::vec<int, lanes>(cells), stream, phase};
+                return deep.closed(metal::float2x2(float2(float(period[0]) * frequency[0], 0.0F), float2(float(slant) * frequency[0], float(period[1]) * frequency[1])));
+            };
+            return metal::all(frequency == metal::rint(frequency)) ? multiplied() : fitted();
         } else {
             return moved(at * frequency);
         }
     }
 
-    [[gnu::always_inline]] auto repeating(const float2 span, const float reach) const -> Place<Rank, N, Filtered, true> {
-        const Lattice_repeat repeat = Lattice_repeat::fitted(span, float2(reach));
-        const auto frequency = lanes_of<lanes, float>([&](const int axis) { return 1.0F / (axis < 2 ? repeat.pitch[axis] : reach); });
-        return moved(at * frequency).tiled(lanes_of<lanes, int>([&](const int axis) { return axis < 2 ? repeat.count[axis] : 0.0F; }));
+    [[gnu::always_inline]] auto repeating(const metal::float2x2 sides, const metal::vec<float, lanes> reach) const -> Place<Rank, N, Filtered, true> {
+        const metal::vec<float, lanes> frequency = 1.0F / reach;
+        return moved(at * frequency).closed(metal::float2x2(sides[0] * frequency.xy, sides[1] * frequency.xy));
+    }
+
+    [[gnu::always_inline]] auto repeating(const float2 span, const metal::vec<float, lanes> reach) const -> Place<Rank, N, Filtered, true> {
+        return repeating(metal::float2x2(float2(span.x, 0.0F), float2(0.0F, span.y)), reach);
     }
 
     // --- [COMPOSITION]
 
-    [[gnu::always_inline]] auto local_place() const -> Place<Rank, lanes, Filtered, Tiled> { return {Dual_vector<lanes, lanes>::variables(at.value()), footprint(), period, stream, phase}; }
+    [[gnu::always_inline]] auto local_place() const -> Place<Rank, lanes, Filtered, Tiled> { return {Dual_vector<lanes, lanes>::variables(at.value()), footprint(), period, stream, phase, slant}; }
 
     template <typename Generator>
     [[gnu::always_inline]] auto local(const Generator generator) const -> Dual<N> {
@@ -649,7 +667,8 @@ struct Field {
         return over([=](const auto& at) __attribute__((always_inline)) { return at.tiled(period); });
     }
 
-    auto repeating(const float2 period, const float reach) const {
+    template <typename Tile, typename Reach>
+    auto repeating(const Tile period, const Reach reach) const {
         return over([=](const auto& at) __attribute__((always_inline)) { return at.repeating(period, reach); });
     }
 
@@ -800,4 +819,91 @@ static inline auto curl(const Field<Body> potential) {
         }
     });
 }
+
+// --- [LEVELS_OF_A_NORMAL_FIELD]
+
+static inline auto positive_share(const Dual<2> field, const float blend = 0.0F) -> Dual<2> {
+    const float width = metal::sqrt(field.variance + (metal::length_squared(field.slope) + blend * blend) / 12.0F + FLT_MIN);
+    const float standard = field.value / width;
+    const float area = normal_survival(-standard);
+    const float density = normal_density(standard);
+    const Dual<2> deviation(width, field.curvature * (field.slope / (12.0F * width)));
+    return density > 0.0F ? (field / deviation).mapped(area, density, -standard * density) : Dual<2>(area);
+}
+
+static inline auto positive_part(const Dual<2> field) -> Dual<2> {
+    const float resolved = metal::length_squared(field.slope) / 12.0F;
+    const float power = field.variance + resolved;
+    const auto averaged = [&]() -> Dual<2> {
+        const auto [share, mean, bend] = Normal_excess::of(field.value, metal::sqrt(power));
+        const float energy = field.value * mean + power * share;
+        const Dual<2> kept = field.mapped(mean, share, bend);
+        const auto slopes = field.slope_covariance * share + Dual<2>::outer(field.slope, field.slope * (share * (1.0F - share)));
+        return {kept.value, kept.slope, kept.curvature, metal::fdim(energy, mean * mean + share * share * resolved), slopes};
+    };
+    return power > FLT_MIN ? averaged() : max(field, 0.0F);
+}
+
+static inline auto patches(const Dual<2> field, const Dual<2> share, const float blend = 0.0F) -> Dual<2> {
+    const auto bordered = [&] {
+        const float quantile = normal_quantile(metal::clamp(share.value, FLT_EPSILON, 1.0F - FLT_EPSILON));
+        const float rate = 1.0F / normal_density(quantile);
+        const Dual<2> lifted = share.mapped(quantile, rate, quantile * rate * rate) * metal::sqrt(1.0F + blend * blend / 12.0F);
+        return positive_share(field + lifted, blend);
+    };
+    return share.value <= 0.0F ? Dual<2>() : share.value >= 1.0F ? Dual<2>(1.0F) : bordered();
+}
+
+static inline auto change_across(const float distance, const float wavelength, const float hurst) -> float {
+    const float reach = safe_div(2.0F * metal::max(distance, 0.0F), wavelength);
+    return reach > 0.0F ? metal::sqrt(2.0F * -expm1(-metal::powr(reach, 2.0F * hurst))) : 0.0F;
+}
+
+// --- [DISTRIBUTIONS]
+
+template <int N>
+static inline auto ranked(const Dual<N> field) -> Dual<N> {
+    const float whole = 1.0F + field.variance;
+    const float inverse = metal::rsqrt(whole);
+    const float standard = field.value * inverse;
+    const float rate = normal_density(standard) * inverse;
+    const float hidden = metal::asin(field.variance / whole) / math_tau * metal::exp(-standard * standard * whole / (whole + field.variance));
+    return with<&Dual<N>::variance>(field.mapped(normal_survival(-standard), rate, -standard * rate * inverse), hidden);
+}
+
+template <int N>
+static inline auto uneven(const Dual<N> field, const float deviation) -> Dual<N> {
+    const float seen = metal::saturate(1.0F - field.variance);
+    const float level = metal::exp(deviation * (field.value - 0.5F * deviation * seen));
+    const float hidden = expm1(deviation * deviation * field.variance);
+    return with<&Dual<N>::variance>(field.mapped(level, deviation * level, deviation * deviation * level), level * level * hidden);
+}
+
+template <int N>
+static inline auto skewed(const Dual<N> field, const float skew) -> Dual<N> {
+    constexpr float least = 0.01F;
+    const auto leaning = [&] {
+        const float side = 2.0F * metal::sinh(metal::asinh(0.5F * skew) / 3.0F);
+        const float deviation = metal::copysign(metal::sqrt(log1p(side * side)), side);
+        return (uneven(field, deviation) - 1.0F) * (1.0F / side);
+    };
+    return metal::abs(skew) > least ? leaning() : field;
+}
+
+MEANING("Draw from 0 to 1 that neighbors within reach share as far as coherence says, 1 for one draw to all of them") static inline auto correlated_draw(
+    const float own, const float2 center, const float2 reach, const float coherence, const float2 period, const uint seed, const float opened = 0.0F) -> float {
+    const auto grouped = [&] {
+        const Lattice_repeat repeat = Lattice_repeat::fitted(period, reach);
+        const Lattice<2> lattice = Lattice<2>::at(center / repeat.pitch, int2(repeat.count));
+        const float2 between = metal::saturate((lattice.local - 0.5F) / metal::max(1.0F - opened, FLT_EPSILON) + 0.5F);
+        const float2 share = metal::select(smootherstep(between), float2(0.0F), repeat.count == 1.0F);
+        const float4 weights = float4(1.0F - share.y, 1.0F - share.y, share.y, share.y) * float4(1.0F - share.x, share.x, 1.0F - share.x, share.x);
+        const float4 samples = lanes_of<4, float>([&](const int bit) { return normal_draws(lattice.neighbor<true>(int2(bit & 1, bit >> 1)), seed).x; });
+        const float local = metal::dot(weights, samples) / metal::length(weights);
+        const float independent = metal::sqrt(metal::max(1.0F - coherence * coherence, 0.0F)) * normal_quantile(own);
+        return normal_survival(-(coherence * local + independent));
+    };
+    return metal::all(reach > 0.0F) && coherence > 0.0F ? grouped() : own;
+}
+
 #endif

@@ -14,6 +14,7 @@
         "../../libs/typescript/macos/darwin",
         "../../libs/typescript/messaging/schema-registry",
         "../../libs/typescript/network/ssh",
+        "../../libs/typescript/system/files",
         "../../libs/typescript/terminal",
         "../../libs/typescript/web/charts",
         "../../libs/typescript/web/effects",

@@ -36,9 +36,9 @@ public struct ImageFlare: Sendable {
                     unsafe colors.withUnsafeBufferPointer { colors in
                         unsafe withUnsafePointer(to: parts) { parts in
                             let scene = unsafe imaging_flare_scene(
-                                flare: flare, lamps: lamps.baseAddress, lamp_count: lamps.count, elements: elements.baseAddress, colors: colors.baseAddress, color_count: colors.count,
-                                glass: glass.flatMap { _ in unsafe parts.pointer(to: \.glass) }, ghosts: ghosts.flatMap { _ in unsafe parts.pointer(to: \.ghosts) },
-                                shafts: shafts.flatMap { _ in unsafe parts.pointer(to: \.shafts) })
+                                flare: flare, lamps: lamps.baseAddress, elements: elements.baseAddress, colors: colors.baseAddress, glass: glass.flatMap { _ in unsafe parts.pointer(to: \.glass) },
+                                ghosts: ghosts.flatMap { _ in unsafe parts.pointer(to: \.ghosts) }, shafts: shafts.flatMap { _ in unsafe parts.pointer(to: \.shafts) },
+                                lamp_count: UInt32(clamping: lamps.count), color_count: UInt32(clamping: colors.count))
                             return unsafe withUnsafePointer(to: scene) { scene in unsafe imaging_flare_plan(scene, request, storage, size, refusal) }
                         }
                     }

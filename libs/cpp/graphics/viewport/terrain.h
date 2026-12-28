@@ -49,7 +49,7 @@ typedef struct viewport_terrain_view {
     uint32_t mapped MEANING("1 lays the whole ground over the picture as a map, 0 sees it from the camera");
 } viewport_terrain_view;
 
-static_assert(sizeof(viewport_terrain_view) == 456U && alignof(viewport_terrain_view) == 8U && __builtin_offsetof(viewport_terrain_view, exposure) == 232U);
+static_assert(sizeof(viewport_terrain_view) == 464U && alignof(viewport_terrain_view) == 8U && __builtin_offsetof(viewport_terrain_view, exposure) == 232U);
 #endif
 
 static_assert(sizeof(viewport_terrain) == 224U && alignof(viewport_terrain) == 4U);

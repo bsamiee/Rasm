@@ -33,8 +33,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_repair_role : u
     imaging_repair_role_allowed MEANING("Where patches may be taken from, above one half in red. Everywhere where nobody supplies it"),
     imaging_repair_role_places MEANING("Displacement to the patch found for each pixel, with 1 in the third lane where there is one"),
     imaging_repair_role_repaired MEANING("The finished picture"),
-    imaging_repair_role_evidence MEANING(
-        "Shares of each pixel that are its own, recorded at another moment, copied from another place, and left to the light around it. The last lane marks what another repair still has to fill")
+    imaging_repair_role_evidence
+    MEANING("Shares of each pixel that are its own, recorded at another moment, copied from another place, and left to the light around it. The last lane marks what another repair still has to fill")
 } imaging_repair_role;
 
 // --- [DONORS]
@@ -57,7 +57,7 @@ typedef struct Repair_donor {
     Repair_evidence evidence;
 } Repair_donor;
 
-typedef struct Imaging_repair {
+typedef struct SUBJECT(quality) Imaging_repair {
     Repair_stage stage MEANING("Where the grain of the picture arose. The difference to a donor is taken there, so grain from a darker place arrives as strong as it has to be");
     float black MEANING("Light below which grain no longer shrinks with the light");
     metal_sampling_code sampling MEANING("Nearest keeps grain whole. The others place a donor between pixels and soften its grain");
@@ -67,7 +67,7 @@ typedef struct Imaging_repair {
 
 // --- [PATCHES]
 
-typedef struct Patch_search {
+typedef struct SUBJECT(quality) Patch_search {
     packed_float2 along MEANING("Unit direction of the courses a hole is filled from, right and down");
     float aside MEANING("Pixels a patch may lie beside its own course. As much as the reach to search everywhere");
     float reach MEANING("Pixels a patch may lie away");
@@ -84,7 +84,7 @@ typedef struct Patch_pass {
     uint32_t draw MEANING("Number of the pass, which draws other places each time");
 } Patch_pass;
 
-typedef struct Picture_repair {
+typedef struct SUBJECT(quality) Picture_repair {
     Imaging_repair repair;
     Patch_search search;
     uint32_t searches MEANING("1 finds patches in the picture and takes them as the first donor");

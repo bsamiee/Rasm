@@ -176,10 +176,7 @@ fn recalculate_reports_oversized_text_and_removes_its_stale_cache() -> Result<()
     sheet.cell_mut("B1").set_formula("A1&A1").set_formula_result_string("stale");
     sheet.cell_mut("C1").set_formula("1+2");
 
-    assert_matches!(
-        recalculate(&mut book, "en", "UTC")?.as_slice(),
-        [Uncached::TextTooLong { at: CellReferenceIndex { sheet: 0, row: 1, column: 2 } }]
-    );
+    assert_matches!(recalculate(&mut book, "en", "UTC")?.as_slice(), [Uncached::TextTooLong { at: CellReferenceIndex { sheet: 0, row: 1, column: 2 } }]);
     let sheet = book.sheet(0)?;
     let cell = sheet.cell("B1").ok_or(Location::caller())?;
     assert_eq!(cell.formula(), "A1&A1");
@@ -216,13 +213,11 @@ fn recalculate_reports_non_classic_circular_errors_as_uncached() -> Result<(), F
     sheet.cell_mut((1, 1)).set_formula("B1+1");
     sheet.cell_mut((2, 1)).set_formula("A1+1");
 
-    assert_matches!(
-        recalculate(&mut book, "en", "UTC")?.as_slice(),
-        [
-            Uncached::Error { at: CellReferenceIndex { sheet: 0, row: 1, column: 1 }, kind: Error::CIRC, .. },
-            Uncached::Error { at: CellReferenceIndex { sheet: 0, row: 1, column: 2 }, kind: Error::CIRC, .. }
-        ]
-    );
+    assert_matches!(recalculate(&mut book, "en", "UTC")?.as_slice(), [Uncached::Error { at: CellReferenceIndex { sheet: 0, row: 1, column: 1 }, kind: Error::CIRC, .. }, Uncached::Error {
+        at: CellReferenceIndex { sheet: 0, row: 1, column: 2 },
+        kind: Error::CIRC,
+        ..
+    }]);
     Ok(())
 }
 

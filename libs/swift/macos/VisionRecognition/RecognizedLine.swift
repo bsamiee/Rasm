@@ -1,6 +1,7 @@
 public import CoreGraphics
+public import Foundation
 internal import NaturalLanguage
-internal import Vision
+public import Vision
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,30 +24,31 @@ public struct RecognizedLine: Encodable, Sendable {
     public let quad: RecognitionQuad?
     public let words: [Word]
     public let alternatives: [Word]
-    public let languages: [String]
-    public let direction: String?
+    public let languages: [Locale.Language]
+    public let direction: RecognizedTextObservation.Direction?
     public let isTitle: Bool
     public let shouldWrapToNextLine: Bool?
 }
 
 extension RecognizedLine.Word {
     init(_ observation: RecognizedTextObservation, in space: ImageSpace) { self.init(text: observation.transcript, quad: space.quad(observation), confidence: observation.confidence.finite) }
+
+    fileprivate init(_ span: Substring, of candidate: RecognizedText, confidence: Float?, in space: ImageSpace) {
+        let box = span.isEmpty ? nil : candidate.boundingBox(for: span.startIndex..<span.endIndex)
+        self.init(text: String(span), quad: box.flatMap(space.quad), confidence: confidence)
+    }
 }
 
 extension RecognizedLine {
-    init(_ observation: RecognizedTextObservation, candidates limit: Int, in space: ImageSpace, words recognized: [RecognizedTextObservation] = []) {
+    init(_ observation: RecognizedTextObservation, candidates limit: Int, in space: ImageSpace) {
         let candidates = observation.topCandidates(limit)
-        let confidence = (candidates.first?.confidence ?? observation.confidence).finite
-        let box = observation.boundingBox.cgRect
-        let words = recognized.filter { word in box.contains(CGPoint(x: word.boundingBox.cgRect.midX, y: word.boundingBox.cgRect.midY)) }.map { word in Word(word, in: space) }
-        let split = candidates.prefix(words.isEmpty ? 1 : 0).flatMap { candidate in
-            candidate.string.wordRanges.map { range in Word(text: String(candidate.string[range]), quad: candidate.boundingBox(for: range).flatMap(space.quad), confidence: confidence) }
-        }
+        let languages = observation.recognitionLanguages
+        let text = candidates.first?.string ?? observation.transcript
+        let words = candidates.first.map { candidate in text.words(language: languages.first?.minimalIdentifier).map { Word($0, of: candidate, confidence: nil, in: space) } }
         self.init(
-            text: observation.transcript, confidence: confidence, quad: space.quad(observation), words: words + split,
-            alternatives: candidates.dropFirst().map { candidate in Word(text: candidate.string, quad: nil, confidence: candidate.confidence.finite) },
-            languages: observation.recognitionLanguages.map(\.minimalIdentifier), direction: observation.textDirection.map { direction in String(describing: direction) }, isTitle: observation.isTitle,
-            shouldWrapToNextLine: observation.shouldWrapToNextLine)
+            text: text, confidence: (candidates.first?.confidence ?? observation.confidence).finite, quad: space.quad(observation), words: words ?? [],
+            alternatives: candidates.dropFirst().map { candidate in Word(candidate.string[...], of: candidate, confidence: candidate.confidence.finite, in: space) }, languages: languages,
+            direction: observation.textDirection, isTitle: observation.isTitle, shouldWrapToNextLine: observation.shouldWrapToNextLine)
     }
 }
 
@@ -55,13 +57,30 @@ extension RecognizedLine {
 extension Float { fileprivate var finite: Self? { isFinite ? self : nil } }
 
 extension String {
-    fileprivate var wordRanges: [Range<Index>] {
+    fileprivate func words(language: String?) -> [Substring] {
         let tokenizer = NLTokenizer(unit: .word)
+        tokenizer.setLanguage(language.map(NLLanguage.init(rawValue:)) ?? .undetermined)
         tokenizer.string = self
         let bounds = startIndex..<endIndex
         let words = tokenizer.tokens(for: bounds)
         let gaps = RangeSet(bounds).subtracting(RangeSet(words)).ranges
-        let symbols = gaps.flatMap { self[$0].split(whereSeparator: \.isWhitespace).map { symbol in symbol.startIndex..<symbol.endIndex } }
-        return (words + symbols).sorted { left, right in left.lowerBound < right.lowerBound }
+        let symbols = gaps.flatMap { self[$0].split(whereSeparator: \.isWhitespace) }
+        return (words.map { self[$0] } + symbols).sorted { left, right in left.startIndex < right.startIndex }
+    }
+}
+
+extension KeyedEncodingContainer {
+    fileprivate mutating func encode(_ languages: [Locale.Language], forKey key: Key) throws(any Error) { try encode(languages.map(\.minimalIdentifier), forKey: key) }
+
+    fileprivate mutating func encodeIfPresent(_ direction: RecognizedTextObservation.Direction?, forKey key: Key) throws(any Error) {
+        let name: String? =
+            switch direction {
+            case .leftToRight: "leftToRight"
+            case .rightToLeft: "rightToLeft"
+            case .topToBottom: "topToBottom"
+            case nil: nil
+            @unknown default: nil
+            }
+        try encodeIfPresent(name, forKey: key)
     }
 }

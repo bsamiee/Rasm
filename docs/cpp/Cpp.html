@@ -354,7 +354,7 @@ h2, h3 { break-after: avoid; }
 </tr>
 <tr>
 <td><code>std::start_lifetime_as</code></td>
-<td><code>std::bit_cast</code> of copied bytes</td>
+<td><code>std::bit_cast</code> of copied bytes, <code>__builtin_assume_aligned</code> in a <code>static_cast</code> for bytes read in place</td>
 </tr>
 <tr>
 <td><code>std::generator</code>, <code>std::execution</code> senders</td>

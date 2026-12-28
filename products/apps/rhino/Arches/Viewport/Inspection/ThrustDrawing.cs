@@ -9,7 +9,7 @@ using Rasm.Editing;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Geometry.Statics;
-using Rasm.Masonry.Stability;
+using Rasm.Masonry;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Details;

@@ -6,10 +6,17 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using UnitsNet.Units;
 
 namespace Rasm.Imaging.Filters;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public sealed record ToneEqualization(
+    int Columns, int Rows,
+    [property: Description("Stops around middle gray the histogram covers")] LevelRange Range,
+    [property: Description("Greatest gain in contrast")] float Limit,
+    [property: Description("Share of the equalized level taken")] float Amount);
 
 public sealed record LocalTone : IEffect<LocalTone>, IDomains<LocalTone> {
     public static LocalTone Default { get; } = new() { Clarity = 0.3f, Texture = 0.2f };
@@ -61,4 +68,25 @@ public sealed record LocalTone : IEffect<LocalTone>, IDomains<LocalTone> {
     private Seq<(float Width, float Gain)> Gains()
         => Seq<(double Octave, float Gain)>((0d, Sharpness), (1.5d, Texture), (4.5d, Clarity), (7.5d, Structure))
             .Map(static band => (Width: PixelExtent.Reference.Share(double.Exp2(band.Octave)), band.Gain)).Strict();
+}
+
+public sealed record Equalize(
+    [property: Description("Greatest gain in contrast")][property: Range(1f, 16f), Usual(1d, 6d)] float Limit = 3f,
+    [property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float Amount = 0.5f) : IEffect<Equalize> {
+    public static Equalize Default { get; } = new();
+
+    [Description("Side of the tiles that share a histogram")]
+    public ShortSideLength Tile { get; init; } = ShortSideLength.Create(1f / 6f);
+    [Description("Stops around middle gray the histogram covers")]
+    public LevelRange Stops { get; init; } = new(-9.5f, 4.5f);
+    [Description("Moves areas and leaves their texture and noise as they are. Off, each pixel moves alone")]
+    public bool KeepsDetail { get; init; } = true;
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+        int Tiles(int length) => int.Clamp((int)double.Round(length / double.Max(1d, Tile.Pixels(context.Canvas)), MidpointRounding.ToEven), 1, 64);
+        ImageFilter.LocalTone areas = new([], context.Working) {
+            Equalization = new ToneEqualization(Tiles(context.Extent.Width), Tiles(context.Extent.Height), Stops, Limit, Amount),
+        };
+        return Amount is 0f ? Option<EffectResult>.None : Some<EffectResult>(new Picture.Filtered(input, KeepsDetail ? areas : areas with { Area = 0f }));
+    }
 }

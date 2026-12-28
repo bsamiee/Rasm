@@ -5,6 +5,10 @@
 #include "graphics/shading/parameter.h"
 #include "pace.h"
 
+#ifdef __OBJC__
+@protocol MTL4CommandQueue;
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -39,6 +43,10 @@ static_assert(sizeof(scheduling_clock) == 24U && alignof(scheduling_clock) == 8U
 // --- [TURNS]
 
 [[gnu::nothrow]] scheduling_pace scheduling_pace_resolve(scheduling_pace pace);
+
+#ifdef __OBJC__
+[[gnu::nothrow]] MEANING("The record every library on the queue shares. It lives as long as the queue") scheduling_clock* scheduling_clock_of(id<MTL4CommandQueue> queue);
+#endif
 
 [[gnu::nothrow]] double scheduling_clock_enter(scheduling_clock* clock, scheduling_pace pace, int64_t now, int64_t* claim);
 

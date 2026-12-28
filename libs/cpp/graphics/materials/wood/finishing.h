@@ -12,7 +12,7 @@
 #include "graphics/materials/loss.h"
 #include "graphics/materials/weathering/fading.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/gaussian_field.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -31,7 +31,7 @@ constexpr constant float2 charring_temperatures(573.0F, 873.0F);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.3F) material_tooling {
+typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_tooling {
     material_tool_marks_rows tools MEANING("Saws, planes, gouges, scrapers and wires in the order they met the board, their directions turned from its length");
     float proud PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Height the densest wood stands over the softest where an edge tore it, a wire dug it out or damp raised the grain") USUAL(0.0F, 0.001F);
     float fuzz PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way to a matte face that torn fibers take it") USUAL(0.0F, 0.4F);
@@ -43,7 +43,7 @@ typedef struct ROLE(finish, 0.3F) material_tooling {
     WEAR
 } material_tooling;
 
-typedef struct ROLE(finish, 0.5F) material_charring {
+typedef struct ROLE(finish, 0.5F) SUBJECT(age) material_charring {
     packed_float3 color COLOR("Color of charcoal, linear Rec.709");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of charcoal") USUAL(0.4F, 0.8F);
     material_fracture_network cracks MEANING("Cracks that open as the charcoal shrinks, no deeper than it");
@@ -62,7 +62,7 @@ typedef struct ROLE(finish, 0.5F) material_charring {
     WEAR
 } material_charring;
 
-typedef struct ROLE(wear, 1.0F) material_greying {
+typedef struct ROLE(wear, 1.0F) SUBJECT(age) material_greying {
     packed_float3 color COLOR("Color of the pale cellulose sun and rain leave, before any mildew");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of its loose fibers") USUAL(0.6F, 1.0F);
     packed_float3 browned COLOR("Color of wood the sun reached and no rain washed, as under an eave");

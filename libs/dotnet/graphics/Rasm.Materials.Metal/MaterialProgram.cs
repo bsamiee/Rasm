@@ -7,8 +7,8 @@ using Metal;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
-using Rasm.Metal;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Textures;
 
@@ -57,7 +57,7 @@ public sealed unsafe class MaterialProgram : IDisposable {
     private readonly Func<MaterialImage, IO<PixelFrame>> _opened;
 
     internal NativeResource Native { get; }
-    internal MaterialLibrary Library { get; }
+    internal MetalMaterials Library { get; }
     internal MaterialPictures Pictures { get; }
 
     public MaterialDesign Design { get; }
@@ -65,10 +65,10 @@ public sealed unsafe class MaterialProgram : IDisposable {
     [Description("Width at which the material shows itself")]
     public UnitsNet.Length Width { get; }
 
-    private MaterialProgram(nint program, MaterialLibrary library, MaterialDesign design, MaterialPictures pictures, Func<MaterialImage, IO<PixelFrame>> opened) {
+    private MaterialProgram(nint program, MetalMaterials library, MaterialDesign design, MaterialPictures pictures, Func<MaterialImage, IO<PixelFrame>> opened) {
         (Library, Design, Pictures, _opened) = (library, design, pictures, opened);
         Native = new NativeResource(program, address => {
-            MaterialLibrary.Table->program_destroy((material_program*)address);
+            MetalMaterials.Interface->program_destroy((material_program*)address);
             pictures.Dispose();
         }, library.Native);
         Width = UnitsNet.Length.FromMeters(Usual.placement.texel);
@@ -78,16 +78,16 @@ public sealed unsafe class MaterialProgram : IDisposable {
 
     // --- [COMPILATION]
 
-    internal static IO<MaterialProgram> Compiled(MaterialLibrary library, MaterialDesign design, Func<MaterialImage, IO<PixelFrame>> opened, params Seq<MaterialPictures> known)
-        => (from held in IO.lift(design.Bound)
-            from owned in IO.lift(Fault.Unless(ReferenceEquals(held.Library, library), MetalReason.Invalid, nameof(MaterialDesign)))
+    internal static IO<MaterialProgram> Compiled(MetalMaterials library, MaterialDesign design, Func<MaterialImage, IO<PixelFrame>> opened, params Seq<MaterialPictures> known)
+        => (from own in IO.lift(design.Under(library))
+            from held in IO.lift(own.Bound)
             from renderer in library.Renderer
-            from pictures in use(MaterialPictures.Of(design, renderer.Textures, opened, known))
+            from pictures in use(MaterialPictures.Of(own, renderer.Textures, opened, known))
             from program in MaterialLibrary.Apart(_ => held.Retained(() => library.Created((_, error) => {
                 material_program* made = null;
                 fixed (nint* textures = pictures.Handles.AsSpan())
-                    return (MaterialLibrary.Table->design_compile(held.Native, (void**)textures, (nuint)pictures.Handles.Length, null, &made, error), (nint)made);
-            }, design.Steps.Map(static step => step.Place), made => new MaterialProgram(made, library, design, pictures, opened))))
+                    return (MetalMaterials.Interface->design_compile(held.Native, (void**)textures, (nuint)pictures.Handles.Length, null, &made, error), (nint)made);
+            }, own.Steps.Map(static step => step.Place), made => new MaterialProgram(made, library, own, pictures, opened))))
             select program).BracketFail();
 
     [Description("Compiles another design. What this one compiled and the pictures it shows are kept, so an edited value takes no longer than reading the design")]
@@ -105,7 +105,7 @@ public sealed unsafe class MaterialProgram : IDisposable {
     internal material_domain Usual => Domain(UnitsNet.Length.Zero, PixelExtent.Validated(1, 1).ThrowIfFail());
 
     internal material_domain Domain(UnitsNet.Length width, PixelExtent extent)
-        => Native.Retained(address => MaterialLibrary.Table->program_domain_read((material_program*)address, (float)width.Meters, (uint)extent.Width, (uint)extent.Height));
+        => Native.Retained(address => MetalMaterials.Interface->program_domain_read((material_program*)address, (float)width.Meters, (uint)extent.Width, (uint)extent.Height));
 
     [Description("Plans a domain and forms nothing yet. Memory is a share of what is free, a quarter where it is 0")]
     public IO<MaterialRaster> Raster(MaterialDomain domain, float memory = 0f, GpuPace? pace = null) => MaterialRaster.Of(this, domain, memory, pace ?? GpuPace.Shared);
@@ -131,7 +131,7 @@ public sealed unsafe class MaterialProgram : IDisposable {
             return Called((program, error) => {
                 fixed (Vector3* points = metersInMaterial.Span)
                 fixed (Vector4* sampled = values)
-                    return MaterialLibrary.Table->program_sample(program, points, (nuint)values.Length, (float)footprint.Meters, property, sampled, error);
+                    return MetalMaterials.Interface->program_sample(program, points, (nuint)values.Length, (float)footprint.Meters, property, sampled, error);
             }, property).Map(_ => ImmutableCollectionsMarshal.AsImmutableArray(values));
         });
 

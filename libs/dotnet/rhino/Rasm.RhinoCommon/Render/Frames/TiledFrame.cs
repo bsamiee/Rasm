@@ -12,12 +12,12 @@ namespace Rasm.RhinoCommon.Render.Frames;
 
 public sealed class TiledFrame : IRenderedFrame {
     private readonly Size _picture;
-    private readonly Seq<(RenderTile Tile, IRenderedFrame Frame)> _tiles;
+    private readonly Seq<(PictureTile Tile, IRenderedFrame Frame)> _tiles;
 
-    private TiledFrame(Size picture, Seq<(RenderTile Tile, IRenderedFrame Frame)> tiles) => (_picture, _tiles) = (picture, tiles);
+    private TiledFrame(Size picture, Seq<(PictureTile Tile, IRenderedFrame Frame)> tiles) => (_picture, _tiles) = (picture, tiles);
 
-    public static Fin<TiledFrame> Of(Size picture, Seq<(RenderTile Tile, IRenderedFrame Frame)> tiles)
-        => Fault.Unless(tiles.ForAll(row => row.Tile.Rendered.Contains(row.Tile.Area) && Viewports.Fits(row.Tile.Rendered, picture))
+    public static Fin<TiledFrame> Of(Size picture, Seq<(PictureTile Tile, IRenderedFrame Frame)> tiles)
+        => Fault.Unless(tiles.ForAll(row => row.Tile.Drawn.Contains(row.Tile.Area) && Viewports.Fits(row.Tile.Drawn, picture))
                 && tiles.Sum(static row => (long)row.Tile.Area.Width * row.Tile.Area.Height) == (long)picture.Width * picture.Height,
                 RhinoReason.Mismatched, (picture, tiles.Map(static row => row.Tile)))
             .Map(_ => new TiledFrame(picture, tiles.Strict()));
@@ -37,9 +37,9 @@ public sealed class TiledFrame : IRenderedFrame {
            from copied in _tiles.Filter(row => row.Tile.Area.IntersectsWith(area)).IterM(row => Copied(row.Tile, row.Frame, channel, area, pixels))
            select pixels;
 
-    private static IO<Unit> Copied(RenderTile tile, IRenderedFrame frame, RenderWindow.StandardChannels channel, Rectangle area, Memory2D<float> pixels) {
+    private static IO<Unit> Copied(PictureTile tile, IRenderedFrame frame, RenderWindow.StandardChannels channel, Rectangle area, Memory2D<float> pixels) {
         Rectangle shared = Rectangle.Intersect(tile.Area, area);
-        return frame.Read(channel, Some(new Rectangle(shared.X - tile.Rendered.X, shared.Y - tile.Rendered.Y, shared.Width, shared.Height))).Bind(read =>
+        return frame.Read(channel, Some(new Rectangle(shared.X - tile.Drawn.X, shared.Y - tile.Drawn.Y, shared.Width, shared.Height))).Bind(read =>
             IO.lift(() => Fault.Unless(read.Height == shared.Height && read.Width == 4 * shared.Width, RhinoReason.Mismatched, (tile, channel, read.Width, read.Height)).Map(_ => {
                 read.Span.CopyTo(pixels.Slice(shared.Y - area.Y, 4 * (shared.X - area.X), shared.Height, 4 * shared.Width).Span);
                 return unit;

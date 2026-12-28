@@ -1,17 +1,21 @@
 import type { AdobeProduct } from '@rasm/adobe-installation/product';
 import type { CompiledScript } from '@rasm/extendscript/compiled-script';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
-import { MediaEncoderProduct } from '@rasm/mediaencoder/product.node';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
+import { MediaEncoderProduct } from '@rasm/mediaencoder/product.node';
 import { Declaration } from '@rasm/object-model/declaration';
+import { ObjectModelError } from '@rasm/object-model/errors';
 import { Array, Cache, Cause, Context, Duration, Effect, Exit, Layer, Option, Record, Schema, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { products } from '#/products';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const HOSTS = Record.fromIterableBy(Record.values(products).filter((product) => 'declarations' in product), Struct.get('host'));
+const HOSTS = Record.fromIterableBy(
+    Record.values(products).filter((product) => 'declarations' in product),
+    Struct.get('host'),
+);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,8 +31,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
             }),
             { capacity: Record.size(HOSTS), timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) },
         );
-        const catalogOf = (host: string, application?: typeof ApplicationCatalog.Application.Type) =>
-            Cache.get(catalogs, { host, href: application?.url.href, release: application === undefined ? undefined : Option.getOrUndefined(Option.orElse(application.build, () => application.version)) });
+        const catalogOf = (host: string, application?: typeof ApplicationCatalog.Application.Type) => Cache.get(catalogs, { host, href: application?.url.href, release: application === undefined ? undefined : Option.getOrUndefined(Option.orElse(application.build, () => application.version)) });
         return {
             index: (host: string, application?: typeof ApplicationCatalog.Application.Type) => Effect.map(catalogOf(host, application), Struct.get('index')),
             declaration: (host: string, name: string, application?: typeof ApplicationCatalog.Application.Type) => Effect.flatMap(catalogOf(host, application), (catalog) => catalog.declaration(name)),
@@ -43,7 +46,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
                         onSome: Effect.fnUntraced(function* (host) {
                             const catalog: Effect.Success<ReturnType<NonNullable<AdobeProduct['declarations']>>> = yield* catalogOf(host);
                             const { addContent } = yield* ToolCall;
-                            const { errors, deprecated } = catalog.check === undefined ? { errors: [], deprecated: [] } : yield* catalog.check(program.text);
+                            const { errors, deprecated } = yield* catalog.check?.(program.text) ?? ObjectModelError.unavailable(`${application.name} declaration checker`)();
                             const describe = ({ line, text }: (typeof errors)[number]) => `${line.pipe(Option.flatMap(program.line), Option.match({ onNone: () => '', onSome: (bodyLine) => `line ${bodyLine}: ` }))}${text}`;
                             const refuse = Effect.gen(function* () {
                                 const { classes, enumerations } = catalog.index;
@@ -64,8 +67,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
     static readonly typeCheckedHosts: readonly string[] = ['photoshop', 'premierepro', 'indesign'];
     static readonly resources = Effect.gen(function* () {
         const [{ index, declaration }, { entries }] = yield* Effect.all([Declarations, ApplicationCatalog]);
-        const applicationFor = (host: string) =>
-            HOSTS[host]?.code === MediaEncoderProduct.code ? Effect.map(entries, (all) => all.find(({ product }) => product === MediaEncoderProduct.code)) : Effect.succeed(undefined);
+        const applicationFor = (host: string) => (HOSTS[host]?.code === MediaEncoderProduct.code ? Effect.map(entries, (all) => all.find(({ product }) => product === MediaEncoderProduct.code)) : Effect.undefined);
         const indexFor = (host: string) => Effect.flatMap(applicationFor(host), (application) => index(host, application));
         const completeHost = () => Effect.succeed([...Host.literals]);
         const indexResource = Server.resource`object-model/${McpSchema.param('host', Host)}`({

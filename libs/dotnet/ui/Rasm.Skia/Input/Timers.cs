@@ -6,7 +6,7 @@ namespace Rasm.Skia.Input;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record FrameSchedule {
+internal closed record FrameSchedule {
     public sealed record Event : FrameSchedule;
 
     public sealed record Frame : FrameSchedule;

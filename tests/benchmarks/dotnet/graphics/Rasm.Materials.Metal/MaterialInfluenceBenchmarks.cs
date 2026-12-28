@@ -1,6 +1,7 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.Imaging.Pixels;
+using Rasm.Materials.Designs;
 
 namespace Rasm.Materials.Metal.Benchmarks;
 
@@ -18,7 +19,7 @@ public class MaterialInfluenceBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        MaterialLibrary library = MaterialLibrary.Default.Run();
+        MetalMaterials library = MetalMaterials.Default.Run();
         MaterialDesign wall = MaterialDesign.Of("wall", MaterialPresets.material_fired_clay_extruded, library)
             .Bind(static clay => clay.Edit(MaterialEdit.Add("pointing", MaterialPresets.material_pointing_cement))).ThrowIfFail();
         _raster = (from program in library.Compile(wall)

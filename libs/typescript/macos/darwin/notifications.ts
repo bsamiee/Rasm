@@ -1,7 +1,3 @@
-import type { Buffer } from 'node:buffer';
-import { closeSync } from 'node:fs';
-import { Socket } from 'node:net';
-import { fromReadable } from '@effect/platform-node/NodeStream';
 import { Array, Context, Effect, Layer, PlatformError, Predicate, Schema, Stream, Struct } from 'effect';
 import { Ffi } from '#/ffi';
 import { sdk } from '#/sdk';
@@ -73,6 +69,7 @@ class DarwinNotifications extends Context.Service<DarwinNotifications>()('@rasm/
                 Effect.acquireRelease(
                     Effect.gen(function* () {
                         const { type, handle, mask } = describe(relayed);
+                        const handler = functions.darwin_notify_relay.pointer;
                         const context = yield* checkErrno(
                             call('relay', functions.strdup, name),
                             () => functions.strdup(name),
@@ -88,7 +85,7 @@ class DarwinNotifications extends Context.Service<DarwinNotifications>()('@rasm/
                         );
                         functions.dispatch_set_context(source, context);
                         functions.dispatch_set_finalizer_f(source, functions.free.pointer);
-                        functions.dispatch_source_set_event_handler_f(source, functions.notify_post.pointer);
+                        functions.dispatch_source_set_event_handler_f(source, handler);
                         functions.dispatch_activate(source);
                         return source;
                     }),
@@ -100,34 +97,13 @@ class DarwinNotifications extends Context.Service<DarwinNotifications>()('@rasm/
                 ).pipe(Effect.asVoid),
             watch: Effect.fnUntraced(function* (names: Array.NonEmptyReadonlyArray<string>) {
                 const unique = Array.dedupe(names);
-                yield* Effect.forEach(unique, (name) => Effect.scoped(register('watch', name)));
                 const descriptorSlot = Int32Array.of(-1);
                 const tokens = yield* Effect.forEach(unique, (name, index) => acquireToken(call('watch', functions.notify_register_file_descriptor, name), (slot) => functions.notify_register_file_descriptor(name, descriptorSlot, index === 0 ? 0 : sdk.constants.NOTIFY_REUSE, slot)));
                 const byToken: ReadonlyMap<number, string> = new Map(Array.zip(tokens, unique));
                 const [descriptor = -1] = descriptorSlot;
-                const { fd, socket } = yield* Effect.acquireRelease(
-                    checkErrno(
-                        call('watch', functions.dup, descriptor),
-                        () => functions.dup(descriptor),
-                        (duplicate) => duplicate === -1,
-                    ).pipe(
-                        Effect.flatMap((duplicate) =>
-                            Effect.try({ try: () => ({ fd: duplicate, socket: new Socket({ fd: duplicate, readable: true, writable: false }) }), catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'Unknown', ...call('watch', Socket, duplicate), cause }) }).pipe(
-                                Effect.tapError(() =>
-                                    Effect.sync(() => {
-                                        closeSync(duplicate);
-                                    }),
-                                ),
-                            ),
-                        ),
-                    ),
-                    (opened) =>
-                        Effect.sync(() => {
-                            opened.socket.destroy();
-                        }),
-                );
-                const read = call('watch', { name: 'read' }, fd);
-                return fromReadable<Buffer, PlatformError.PlatformError>({ evaluate: () => socket, onError: (cause) => PlatformError.systemError({ _tag: 'Unknown', ...read, cause }), readSize: Int32Array.BYTES_PER_ELEMENT, closeOnDone: false }).pipe(
+                const called = call('watch', functions.dup, descriptor);
+                const { bytes, read } = yield* Ffi.readDescriptor(called, checkErrno(called, () => functions.dup(descriptor)).pipe(Effect.bindTo('fd')), Int32Array.BYTES_PER_ELEMENT);
+                return bytes.pipe(
                     Stream.mapEffect((frame) =>
                         frame.length === Int32Array.BYTES_PER_ELEMENT
                             ? Effect.fromNullishOr(byToken.get(frame.readInt32BE())).pipe(Effect.mapError(() => Ffi.invalidError(read, `token ${frame.readInt32BE()} matches no watched notification`)))

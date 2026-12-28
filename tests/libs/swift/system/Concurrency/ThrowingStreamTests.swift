@@ -66,14 +66,17 @@ internal import Testing
         #expect(await reader.value == [.failure(Refusal(field: "end"))])
     }
 
-    @Test func releasingTheStreamCancelsItsProducer() async {
+    @Test func releasingTheStreamCancelsItsProducerAndRunsItsCleanup() async {
         let cancelled = Deferred<Void, Never>()
+        let released = Deferred<Void, Never>()
         let produce: @Sendable (ThrowingStream<Int, Never>.Continuation) async -> Void = { continuation in
+            continuation.onTermination = { _ in released.resolve() }
             continuation.yield(1)
             _ = await Result(catching: Task.waitForCancellation)
             cancelled.resolve()
         }
         #expect(await ThrowingStream(produce).first { _ in true } == 1)
         #expect(await cancelled.outcome() != nil)
+        #expect(await released.outcome() != nil)
     }
 }

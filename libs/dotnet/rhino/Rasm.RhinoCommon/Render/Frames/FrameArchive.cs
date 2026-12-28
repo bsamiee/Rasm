@@ -57,7 +57,7 @@ public sealed class FrameArchive : IRenderedFrame {
            from time in IO.lift(metadata.Time)
            from stored in IO.lift(metadata.Owners)
            from owners in RenderOwnerId.Of(stored, document, guides.Map(static guide => guide.Channel.Channel))
-           from value in Imaging.Files.ImageFile.Exr.Open(layers, source =>
+           from value in Imaging.Files.ImageFile.Exr.Open(layers.To(), source =>
                from light in IO.lift(source.Planes.Find(static plane => plane.Name == Some(RenderChannel.Rgba.Channel.ToString()))
                    .ToFin(Fault.Of(RhinoReason.Missing, (layers, RenderChannel.Rgba.Channel))))
                from extent in IO.lift(light.DisplayExtent.ToFin(Fault.Of(RhinoReason.Missing, (layers, nameof(ExrPlane.DisplayExtent)))))

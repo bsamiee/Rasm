@@ -1,4 +1,4 @@
-internal import Foundation
+package import Foundation
 public import Network
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -22,18 +22,23 @@ public struct LinePeer: ~Copyable, Sendable {
     public func send(_ lines: String...) async throws { try await connection.send(Data(lines.flatMap { line in "\(line)\n".utf8 })) }
 
     public mutating func next() async throws -> String? {
-        switch (unread.firstIndex(of: UInt8(ascii: "\n")), hasEnded) {
-        case (let end?, _):
-            let line = String(decoding: unread[..<end], as: UTF8.self)
-            unread = unread[unread.index(after: end)...]
-            return line
-        case (nil, false):
-            let received = try await connection.receive(atLeast: 1, atMost: 65_536)
+        var line = try Self.next(in: &unread, atEnd: hasEnded)
+        while line == nil, !hasEnded, case let received = try await connection.receive(atLeast: 1, atMost: 65_536) {
+            let scanned = unread.count
             unread.append(received.content)
             hasEnded = received.metadata.endOfStream
-            return try await next()
-        case (nil, true) where unread.isEmpty: return nil
-        case (nil, true): throw Truncated(text: String(decoding: unread, as: UTF8.self))
+            line = try Self.next(in: &unread, atEnd: hasEnded, skipping: scanned)
+        }
+        return line
+    }
+
+    package static func next(in bytes: inout Data, atEnd: Bool, skipping scanned: Int = 0) throws(Truncated) -> String? {
+        switch bytes.dropFirst(scanned).firstIndex(of: UInt8(ascii: "\n")) {
+        case let end?:
+            defer { bytes = bytes[bytes.index(after: end)...] }
+            return String(decoding: bytes[..<end], as: UTF8.self)
+        case nil where atEnd && !bytes.isEmpty: throw Truncated(text: String(decoding: exchange(&bytes, with: Data()), as: UTF8.self))
+        case nil: return nil
         }
     }
 }

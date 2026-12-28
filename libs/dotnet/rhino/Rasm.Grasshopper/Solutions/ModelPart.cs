@@ -66,9 +66,10 @@ public sealed record ModelPart(PartShape Shape) {
     internal Option<(Option<string> Body, MaterialPlacement At)> Sheet
         => Placement.Filter(static at => at.Shape is not TextureMappingType.None).Map(at => (Materials.Head.Map(static material => material.Name), at));
 
-    internal MaterialUse Use(PartMaterial material)
-        => Sheet.Map(sheet => new MaterialUse(material.Name, Some(Channel(sheet.At)),
-            sheet.At.Width || material.Appearance.Repeat || Materials.Choose(static other => other.Appearance.Repeat).Head)).IfNone(new MaterialUse(material.Name));
+    internal Option<UnitsNet.Length> Width(PartMaterial material)
+        => Sheet.Bind(sheet => sheet.At.Width || material.Appearance.Repeat || Materials.Choose(static other => other.Appearance.Repeat).Head);
+
+    internal MaterialUse Use(PartMaterial material) => new(material.Name, Sheet.Map(static sheet => Channel(sheet.At)), Width(material));
 
     internal static int Channel(MaterialPlacement placement)
         => placement.Shape is TextureMappingType.OcsMapping ? 0 : placement.Channel.IfNone(static () => TexturePlacement.AvailableChannel());
@@ -83,36 +84,24 @@ public sealed record ModelPart(PartShape Shape) {
     }
 }
 
-internal sealed record PlacedShape(GeometryBase Shape, Transform Motion) {
+internal sealed record PlacedShape(ModelPart Part, GeometryBase Shape, Transform Motion, Option<PartBlock> Block) {
     private static readonly Func<Extrusion, Brep> s_faced = memo(static (Extrusion extrusion) => extrusion.ToBrep(splitKinkyFaces: false));
 
-    private Option<PartMaterial> Material { get; init; }
-    private Seq<(ComponentIndex Face, PartMaterial Material)> Faces { get; init; }
-    internal Option<MaterialPlacement> Placement { get; private init; }
-    internal Option<PartBlock> Block { get; private init; }
-
-    internal bool HasMaterial => Material.IsSome && Shape is Brep or Surface or SubD or Mesh;
-
-    private Seq<PartMaterial> Materials => Material.ToSeq() + Faces.Map(static face => face.Material);
-
-    internal Option<string> Worn => Materials.Head.Map(static material => material.Name);
-
-    internal Option<UnitsNet.Length> Repeat => Materials.Choose(static material => material.Appearance.Repeat).Head;
+    internal bool HasMaterial => Part.Material.IsSome && Shape is Brep or Surface or SubD or Mesh;
 
     // --- [PARTS]
 
     internal static Seq<PlacedShape> Of(Seq<ModelPart> parts) => parts.Bind(static part => Of(part, Transform.Identity, None, None)).Strict();
 
     private static Seq<PlacedShape> Of(ModelPart part, Transform motion, Option<PartMaterial> around, Option<PartBlock> within) {
-        Option<PartMaterial> material = part.Material || around;
-        return part.Shape switch {
-            BlockPlacement { Block: var block, Motion: var placed } => block.Members.Bind(member => Of(member, motion * placed, material, Some(block))),
-            Extrusion extrusion when !part.Faces.IsEmpty => [Placed(s_faced(extrusion), part.Faces.Map(face => (extrusion.GetBrepFormComponentIndex(face.Face), face.Material)).Strict())],
-            GeometryBase shape => [Placed(shape, part.Faces)],
+        ModelPart worn = part with { Material = part.Material || around };
+        return worn.Shape switch {
+            BlockPlacement { Block: var block, Motion: var placed } => block.Members.Bind(member => Of(member, motion * placed, worn.Material, Some(block))),
+            Extrusion extrusion when !worn.Faces.IsEmpty => [new(worn with {
+                Faces = worn.Faces.Map(face => (extrusion.GetBrepFormComponentIndex(face.Face), face.Material)).Strict(),
+            }, s_faced(extrusion), motion, within)],
+            GeometryBase shape => [new(worn, shape, motion, within)],
         };
-
-        PlacedShape Placed(GeometryBase shape, Seq<(ComponentIndex Face, PartMaterial Material)> faces)
-            => new(shape, motion) { Material = material, Faces = faces, Block = within, Placement = part.Placement.Filter(static at => at.Shape is not TextureMappingType.None) };
     }
 
     internal GeometryBase Moved() => Motion.IsIdentity ? Shape : Calls.Copied(Shape, copy => copy.Transform(Motion)).RunSafe().IfFail(Shape);
@@ -120,8 +109,9 @@ internal sealed record PlacedShape(GeometryBase Shape, Transform Motion) {
     // --- [SURFACES]
 
     internal Seq<(Seq<ComponentIndex> Faces, PartMaterial Material)> Surfaces()
-        => (Material.Filter(_ => HasMaterial).ToSeq().Map(whole => (Faces: Faces.IsEmpty ? [] : Others(), Material: whole)).Filter(rest => Faces.IsEmpty || !rest.Faces.IsEmpty)
-            + toSeq(Faces.GroupBy(static face => face.Material)).Map(static faces => (Faces: toSeq(faces).Map(static face => face.Face).Strict(), Material: faces.Key))).Strict();
+        => (Part.Material.Filter(_ => HasMaterial).ToSeq().Map(whole => (Faces: Part.Faces.IsEmpty ? [] : Others(), Material: whole))
+                .Filter(rest => Part.Faces.IsEmpty || !rest.Faces.IsEmpty)
+            + toSeq(Part.Faces.GroupBy(static face => face.Material)).Map(static faces => (Faces: toSeq(faces).Map(static face => face.Face).Strict(), Material: faces.Key))).Strict();
 
     private Seq<ComponentIndex> Others()
         => toSeq((Shape switch {
@@ -129,7 +119,7 @@ internal sealed record PlacedShape(GeometryBase Shape, Transform Motion) {
             SubD subD => toSeq(subD.Faces).Map(static face => face.ComponentIndex()),
             Mesh mesh => toSeq(Enumerable.Range(0, mesh.Faces.Count)).Map(static face => new ComponentIndex(ComponentIndexType.MeshFace, face)),
             _ => [],
-        }).Except(Faces.Map(static face => face.Face))).Strict();
+        }).Except(Part.Faces.Map(static face => face.Face))).Strict();
 
     // --- [DRAWING]
 

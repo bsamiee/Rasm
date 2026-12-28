@@ -26,7 +26,7 @@ public class MountBenchmarks : IDisposable {
             Mount start = panel.Mount.Show(MountedPanel.Queue(rows), NodaTime.Duration.Zero).ThrowIfFail().Next;
             _start = start;
             _contents = MountedPanel.Queue([.. MountedPanel.RenderQueue(1, TextScript.MixedBidi, revision: 1u), .. rows.Skip(1)]);
-            (Mount next, Dispatch output) = Show().ThrowIfFail();
+            (Mount next, Dispatch output) = Shown();
             Seq<SKRect> damage = toSeq(output.Damaged.Values).Bind(static damage => damage.Areas).Strict();
             Option<SKRect> affected = damage.Head.Map(first => damage.Tail.Fold(first, SKRect.Union));
             bool intact = affected.Exists(static union => !union.IsEmpty && union.Height < MountedPanel.Viewport.Height / 4f)
@@ -41,12 +41,14 @@ public class MountBenchmarks : IDisposable {
     }
 
     [Benchmark]
-    public Fin<(Mount Next, Dispatch Dispatch)> Show() => DigestValidator.Required(_start).Show(_contents, NodaTime.Duration.Zero);
+    public int Show() => Shown().Next.Panes.Count;
+
+    private (Mount Next, Dispatch Dispatch) Shown() => DigestValidator.Required(_start).Show(_contents, NodaTime.Duration.Zero).ThrowIfFail();
 
     [GlobalCleanup]
     public void Verify() {
         try {
-            DigestValidator.RequireEqual(nameof(Show), _expected, MountedPanel.LayoutDigest(Show().ThrowIfFail()));
+            DigestValidator.RequireEqual(nameof(Show), _expected, MountedPanel.LayoutDigest(Shown()));
         } finally {
             Dispose();
         }

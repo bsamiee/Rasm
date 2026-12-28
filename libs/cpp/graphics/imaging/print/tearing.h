@@ -1,11 +1,10 @@
 #pragma once
 
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/bezier.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
@@ -26,7 +25,7 @@ typedef enum Tearing_limit { tearing_limit_rips = 16U, tearing_limit_points = 10
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Paper_tear {
+typedef struct SUBJECT(age) Paper_tear {
     packed_float4 sides PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of the tear from each edge. 0 leaves a cut edge") LANES("left", "top", "right", "bottom");
     float wander PARAMETER(parameter_unit_meter, 1.0e-4F, 0.5F, "Distance between large turns of the tear");
     float core PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Width of the torn inner layer left bare beside the print");
@@ -37,13 +36,13 @@ typedef enum Rip_action : uint32_t {
     rip_action_removed MEANING("What the line closes around is torn away, or what lies to its left where it stays open. Paper under a fastener stays")
 } Rip_action;
 
-typedef struct Rip_point {
+typedef struct SUBJECT(form) Rip_point {
     packed_float2 place PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Place on the sheet, from its center") LANES("across", "down");
 } Rip_point;
 
 ROWS(Rip_point);
 
-typedef struct Paper_rip {
+typedef struct SUBJECT(age) Paper_rip {
     uint32_t first MEANING("Its first point among the points of the sheet");
     uint32_t count PARAMETER(parameter_unit_one, 2.0F, 1024.0F, "Points of the drawn line");
     Rip_action action;
@@ -64,7 +63,7 @@ typedef enum Fastener_kind : uint32_t {
     fastener_kind_paste MEANING("Patch of paste behind the sheet, unseen from the front")
 } Fastener_kind;
 
-typedef struct Paper_fastener {
+typedef struct SUBJECT(age) Paper_fastener {
     Fastener_kind kind;
     packed_float2 center PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Middle of it from the sheet's center") LANES("across", "down");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length and width") LANES("length", "width");

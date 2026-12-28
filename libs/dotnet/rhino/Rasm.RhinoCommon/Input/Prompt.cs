@@ -391,7 +391,7 @@ public static class PromptOptions {
                    range = new Interval(Conversions.Unset(low), Conversions.Unset(high)),
                    format = scale.Notation.Format,
                };
-               return HostNative.rhino_number_option_add((void*)Prompt.Pointer(getter), &option, added);
+               return HostNative.rhino_number_option_add((CRhinoGet*)Prompt.Pointer(getter), &option, added);
            })), getter, value))
            select new PromptOption<T>(index, _ => IO.lift(() => scale.Notation.Based(value[0], length)).Bind(chosen));
 

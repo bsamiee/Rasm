@@ -42,7 +42,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_sensor_quantity
     imaging_sensor_quantity_heat MEANING("Glow of the scene between 8 and 14 um, as a bolometer takes it. Efficiency is then the share of the well filled at 300 K")
 } imaging_sensor_quantity;
 
-typedef struct imaging_sensor {
+typedef struct SUBJECT(tone) imaging_sensor {
     packed_float4 response PARAMETER(
         parameter_unit_one, -1.0F, 1.0F, "What red, green and blue sensels record of linear Rec.709 red, green and blue and of infrared, white being 1 for the most sensitive")[3];
     packed_float3 assumed_infrared PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Infrared light taken for a unit of red, green and blue where no picture states it");
@@ -68,14 +68,14 @@ typedef struct imaging_sensor {
     float smear PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the mean light of its column every sensel gains as a CCD shifts its charge") USUAL(0.0F, 0.01F);
 } imaging_sensor;
 
-typedef struct imaging_sensor_flicker {
+typedef struct SUBJECT(motion) imaging_sensor_flicker {
     packed_float3 depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the red, green and blue light that rises and falls, as phosphors of each color fade at their own rate");
     float frequency PARAMETER(parameter_unit_hertz, 0.0F, 1.0e+6F, "Cycles of the light, twice the frequency of the mains for a lamp that hangs on it") USUAL(50.0F, 2000.0F);
     float duty PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a cycle a dimmed lamp or a flash is on, 0 for a smooth rise and fall") USUAL(0.0F, 1.0F);
     float start PARAMETER(parameter_unit_second, -1.0e+6F, 1.0e+6F, "Time from the start of a cycle to the pictured moment");
 } imaging_sensor_flicker;
 
-typedef struct imaging_sensor_development {
+typedef struct SUBJECT(tone) imaging_sensor_development {
     float detail PARAMETER(
         parameter_unit_one, 0.0F, 1.0F, "Share of what a sensel records beyond its neighbors that its two other colors take. 1 is sharp and leaves noise gray, 0 is soft and leaves it colored");
     float highlights PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light kept past the level at which the first color clips, which tints a clipped lamp");
@@ -83,7 +83,7 @@ typedef struct imaging_sensor_development {
     packed_float2 span LANES("black", "white") PARAMETER(parameter_unit_kelvin, 0.0F, 1.0e+4F, "Temperatures shown as black and as white") USUAL(253.0F, 423.0F);
 } imaging_sensor_development;
 
-typedef struct imaging_sensor_capture {
+typedef struct SUBJECT(tone) imaging_sensor_capture {
     imaging_sensor sensor;
     imaging_sensor_flicker flicker;
     imaging_sensor_development development;

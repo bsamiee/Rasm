@@ -13,6 +13,22 @@ namespace Rasm.Skia.Input;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public closed record EventTarget {
+    public sealed record Focused : EventTarget;
+
+    public sealed record At(SKPoint Point) : EventTarget;
+
+    public sealed record Element(Key Id) : EventTarget;
+
+    public sealed record Surface : EventTarget;
+
+    public Option<SKPoint> Location => this is At at ? InputCoordinates.OptionalFinite(at.Point) : None;
+
+    public EventTarget Transformed(SKMatrix matrix)
+        => this is At at && !matrix.IsIdentity && InputCoordinates.IsFinite(matrix)
+            ? new At(InputCoordinates.Projected(Vector4.Transform((Vector2)at.Point, (SKMatrix44)matrix))) : this;
+}
+
 public sealed record Stylus(Fraction Pressure, Vector2 Tilt, bool Eraser) {
     public Vector2 Tilt { get; init => field = InputCoordinates.Finite(value); } = InputCoordinates.Finite(Tilt);
 }

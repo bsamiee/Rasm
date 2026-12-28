@@ -18,7 +18,7 @@ enum { material_tuft_strands = 1024, material_tuft_window = 24, material_tuft_vi
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_tufts {
+typedef struct SUBJECT(form) material_tufts {
     simd_float2 pitch PARAMETER(parameter_unit_meter, 0.00002F, 0.1F, "Distance between tufts across and along the rows") USUAL(0.0004F, 0.02F);
     float stagger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift of every second row, in tufts");
     float scatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest a tuft strays from its place, in tufts") USUAL(0.0F, 0.6F);
@@ -38,6 +38,7 @@ typedef struct material_tufts {
     float reach PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Distance between the feet of a loop, in tufts along the row. At 1 one yarn runs on from loop to loop") USUAL(0.3F, 1.5F);
     float turn PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Farthest a loop turns out of its row") USUAL(0.0F, 1.2F);
     uint32_t nested PARAMETER(parameter_unit_one, 0, 64, "Neighbors along a row that lie in each other and share one turn, each for itself below 2") USUAL(0, 8);
+    float winding PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Most turns the legs of a loop wind about each other, as yarn that wants to untwist draws it into a closed drop") USUAL(0.0F, 3.0F);
     float crimp PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Standard deviation of a strand's stray from its course, in its own widths") USUAL(0.0F, 2.0F);
     float crimp_length PARAMETER(parameter_unit_meter, 0.00001F, 0.1F, "Length of a strand between one bend and the next") USUAL(0.0003F, 0.01F);
     float bow PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Farthest a strand curls to one side between foot and tip, in its own widths") USUAL(0.0F, 2.0F);
@@ -49,6 +50,8 @@ typedef struct material_tufts {
     auto width(const float thickness) const -> float { return thickness * metal::rsqrt(float(strands) * (1.0F - compression)); }
 
     auto swing(const float2 ground) const -> float { return curl * metal::min(ground.x, ground.y); }
+
+    auto wound(const float thickness, const float turns) const -> float { return 0.5F * thickness * metal::rsqrt(1.0F - compression) * metal::min(turns, 1.0F); }
 
     auto crowding(const float thickness, const float2 ground) const -> float {
         const float2 covered = ground * metal::clamp(spread, 0x1p-4F, 1.0F);
@@ -136,8 +139,8 @@ struct Tuft_strand {
     float start;
     float rounding MEANING("How flat it lies at the tip, straight at 0");
     float bow;
-    float swing MEANING("Meters its tuft swings to either side at the tip");
-    float2 wound MEANING("Half turns it swings through from foot to tip, and where they start");
+    float swing MEANING("Meters its tuft swings to either side at the tip, or the legs of a loop stand off the line they wind about");
+    float2 wound MEANING("Half turns it swings through from foot to tip, below 0 from tip to foot, and where they start");
     float stray;
     float wave;
     float radius;
@@ -164,14 +167,18 @@ struct Tuft_strand {
         const T phase = along / wave;
         const Strand_sway sway = Strand_sway::drawn(key, phase);
         const T bent = (down * (1.0F - down)) * (4.0F * bow);
-        const T swept = (1.0F - down) * swing;
-        const T turned = (1.0F - down) * wound.x + wound.y;
+        const T left = 1.0F - down;
+        const T risen = left * left;
+        const T opened = looped ? 1.0F - risen * risen : left;
+        const T swept = opened * swing;
+        const T turned = left * wound.x + wound.y;
         const T crosswise = cospi(turned - 0.5F);
         const T upward = cospi(turned);
-        const T lift = (1.0F - down * (1.0F - rounding + down * rounding)) * stand + (held * sway.along(phase, 1)) * (0.5F * stray) + swept * (upward * 0.5F + 0.5F);
+        const T lift = (1.0F - down * (1.0F - rounding + down * rounding)) * stand + (held * sway.along(phase, 1)) * (0.5F * stray) + swept * (looped ? upward * side : upward * 0.5F + 0.5F);
         const float reached = level_of(down) * span;
         const float climb = stand * (1.0F - rounding + 2.0F * rounding * level_of(down));
-        const float swerve = swing * (level_of(crosswise) + M_PI_F * wound.x * (1.0F - level_of(down)) * level_of(upward));
+        const float opening = looped ? 4.0F * level_of(risen) * level_of(left) : -1.0F;
+        const float swerve = side * swing * (opening * level_of(crosswise) - M_PI_F * wound.x * level_of(opened) * level_of(upward));
         return {
             along,
             (travel - down * span) * side,
@@ -334,6 +341,8 @@ struct Tuft_search {
             float2 crest;
             metal::float2x2 runs;
             float stand;
+            float swing;
+            float2 wound;
         };
 
         const auto cut = [&]() -> Lay {
@@ -342,7 +351,7 @@ struct Tuft_search {
             const float2 foot = (1.0F - tufts.gathering) * metal::min(tufts.spread, 1.0F) * grid.pitch * place;
             const float2 slope = leaning + safe_div(tip - foot, float2(length));
             const float stand = length * metal::mix(metal::rsqrt(1.0F + metal::length_squared(slope)), metal::rsqrt(1.0F + metal::length_squared(growth.lean)), tufts.level);
-            return {tuft.center + foot + stand * slope, metal::float2x2(-stand * slope, float2(0.0F)), stand};
+            return {tuft.center + foot + stand * slope, metal::float2x2(-stand * slope, float2(0.0F)), stand, tufts.swing(grid.pitch), float2(2.0F * tufts.curls, 2.0F * unit_draws(tuft.key.z, 8U).x)};
         };
         const auto closed = [&]() -> Lay {
             const float2 aside(-tuft.way.y, tuft.way.x);
@@ -351,8 +360,17 @@ struct Tuft_search {
             const float rise = length * metal::rsqrt(1.0F + metal::length_squared(leaning));
             const float2 crest = tuft.center + offset + rise * leaning;
             const float2 foot = tuft.center + (1.0F - tufts.gathering) * offset;
-            const float2 course = 0.5F * tufts.reach * grid.pitch.y * tuft.way;
-            return {crest, metal::float2x2(foot - course - crest, foot + course - crest), metal::max(rise + place.y * safe_div(yarn.thickness * yarn.thickness, width), 0.0F)};
+            const float turns = tufts.winding * unit_draws(tuft.key.w, 9U).x;
+            const float2 course = 0.5F * tufts.reach * grid.pitch.y * (1.0F - metal::min(turns, 1.0F)) * tuft.way;
+            const float2 down = foot - crest;
+            const float facing = turns > 0.0F ? M_1_PI_F * metal::precise::atan2(wedge(down, tuft.way), metal::dot(down, tuft.way)) : 0.0F;
+            return {
+                crest,
+                metal::float2x2(down - course, down + course),
+                metal::max(rise + place.y * safe_div(yarn.thickness * yarn.thickness, width), 0.0F),
+                tufts.wound(yarn.thickness, turns),
+                float2(-2.0F * turns, 2.0F * turns + facing)
+            };
         };
         const Lay laid = tuft.looped ? closed() : cut();
         const float seen = share();
@@ -366,8 +384,8 @@ struct Tuft_search {
             .start = tuft.looped ? 2.0F * growth.length * grid.wrapped(tuft.place).y : 0.0F,
             .rounding = tuft.looped ? 1.0F : tufts.droop,
             .bow = tufts.bow * across * (2.0F * more.w - 1.0F),
-            .swing = tuft.looped ? 0.0F : tufts.swing(grid.pitch),
-            .wound = float2(2.0F * tufts.curls, 2.0F * unit_draws(tuft.key.z, 8U).x),
+            .swing = laid.swing,
+            .wound = laid.wound,
             .stray = tufts.crimp * across,
             .wave = tufts.crimp_length,
             .radius = 0.5F * across * metal::rsqrt(seen),
@@ -439,23 +457,25 @@ struct Tuft_canopy {
     Dual<2> stand MEANING("Height of the canopy in meters");
     float layers MEANING("Strands over a point there");
     float clumping MEANING("Variance of that number over its mean squared, below 0 for tufts laid evenly side by side");
+    float gathering MEANING("What it gains toward the tips, where strands draw together into points and loops lie in one bundle");
     float rounding;
     float splay MEANING("Width its strands gain toward the tip, below 0 where they run to a point");
-    float uneven;
+    float3 tall MEANING("Heights that stand for those of all strands, over their mean");
+    float3 weights MEANING("Share of the crossings that falls to each");
     float2 lay MEANING("Cosine and sine of the climb of what shows");
     float2 hidden MEANING("Variance of the slopes of ridges and valleys finer than a pixel, across and along the rows");
 
     auto above(const float level) const -> float {
-        const float3 tall = metal::max(1.0F + uneven * metal::sqrt(3.0F) * float3(-1.0F, 0.0F, 1.0F), 0.05F);
         const float3 drop = metal::saturate(1.0F - level / tall);
         const float straight = 1.0F - rounding;
         const float3 reached = metal::saturate(safe_div(2.0F * drop, straight + metal::sqrt(straight * straight + 4.0F * rounding * drop)));
         const float3 passed = reached * (1.0F + splay * (1.0F - reached * reached / 3.0F)) / (1.0F + 2.0F / 3.0F * splay);
-        return layers * metal::dot(float3(1.0F / 6.0F, 2.0F / 3.0F, 1.0F / 6.0F), passed);
+        return layers * metal::dot(weights, passed);
     }
 
-    auto covered(const float crossed) const -> float {
-        const float open = metal::abs(clumping) > 0x1p-10F ? metal::powr(metal::max(1.0F + crossed * clumping, FLT_MIN), -1.0F / clumping) : metal::exp(-crossed);
+    auto covered(const float crossed, const float level = 0.0F) const -> float {
+        const float met = clumping + gathering * metal::min(level, 1.5F);
+        const float open = metal::abs(met) > 0x1p-10F ? metal::powr(metal::max(1.0F + crossed * met, FLT_MIN), -1.0F / met) : metal::exp(-crossed);
         return metal::saturate(1.0F - open);
     }
 
@@ -470,10 +490,10 @@ struct Tuft_canopy {
             float seen;
         };
 
-        const float slice = (1.0F + uneven * metal::sqrt(3.0F)) / float(levels);
+        const float slice = tall.z / float(levels);
         return fold(Steps<levels>(), Descent{start, 0.0F}, [&](const uint index, const Descent held) __attribute__((always_inline)) -> Descent {
             const float level = slice * float(levels - 1U - index);
-            const float seen = covered(above(level));
+            const float seen = covered(above(level), level);
             return {step(held.state, seen - held.seen, level + 0.5F * slice), seen};
         }).state;
     }
@@ -502,7 +522,8 @@ inline auto material_tufts::around(const float2 point, const Lattice_repeat grid
     const auto carried = [&](const float2 slope) { return tallest * slope * metal::mix(metal::rsqrt(1.0F + slope * slope + least.yx * least.yx), float2(upright), level); };
     const float jitter = metal::sqrt(many - 1.0F) / many;
     const float2 course = float(longest.looped > 0.0F) * 0.5F * reach * grid.pitch.y * float2(metal::sin(metal::min(turn, M_PI_2_F)), 1.0F);
-    const float margin = strand_width * (0.5F * (1.0F + metal::max(splay, 0.0F)) / seen + bow + farthest * crimp) + metal::max(pixel, yarn.finest) + swing(grid.pitch);
+    const float margin = strand_width * (0.5F * (1.0F + metal::max(splay, 0.0F)) / seen + bow + farthest * crimp) + metal::max(pixel, yarn.finest) + swing(grid.pitch)
+                         + float(longest.looped > 0.0F) * wound(yarn.thickness, winding);
     const float2 opened = 0.5F * grid.pitch * (1.0F + jitter) * metal::max(spread, 1.0F) + course + margin;
     const float2 half_extent = opened + 0.5F * grid.pitch * scatter;
     const float2 low = point - metal::max(carried(longest.lean + loosened), 0.0F) - half_extent;
@@ -533,8 +554,10 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
     const float2 loose = disorder * disorder + opened * opened + growth.disorder * growth.disorder;
     const float straight = metal::length_squared(growth.lean);
     const float slant = metal::sqrt(straight + loose.x + loose.y);
+    const float secant = 1.0F + slant * slant;
+    const float straying = (4.0F * metal::dot(growth.lean * growth.lean, loose) + 1.5F * metal::dot(loose, loose)) / (secant * secant);
     const float free = 1.0F - level * cut;
-    const Dual<2> stand = standing * metal::mix(1.0F, metal::sqrt((1.0F + straight) / (1.0F + slant * slant)), free);
+    const Dual<2> stand = standing * metal::mix(1.0F, metal::sqrt((1.0F + straight) / secant) * metal::powr(1.0F + straying, 0.375F), free);
     const float shortened = metal::mix(1.0F, safe_div(stand.value, growth.length), cut);
     const float carried = stand.value * slant;
     const float halfway = metal::length(float2(0.5F * reach * pitch.y, carried));
@@ -560,9 +583,17 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
     const float clear = metal::exp(-layers);
     const float overlapping = 1.0F + cut * metal::length(growth.lean) * stand.value / metal::min(pitch.x, pitch.y);
     const float evenly = 4.1F * (1.0F - mixing) / metal::max(many * share.x * share.y, 1.0F);
-    const float leaning = free * slant * metal::sqrt(0.5F * (loose.x + loose.y)) / (1.0F + slant * slant);
+    const float kept = metal::mix(trodden, 1.0F, growth.standing);
+    const float pressed = safe_div(1.0F - trodden, kept) * metal::sqrt(growth.standing * (1.0F - growth.standing));
+    const float leaning = free * free * (metal::powr(1.0F + straying, 0.25F) - 1.0F);
+    const float longer = metal::length_squared(float3(height_spread, unevenness, pressed));
     const float crimped = safe_div(crimp * yarn.thickness * metal::rsqrt(many), stand.value);
     const float middle = safe_div(1.0F - (1.0F + layers) * clear, layers * (1.0F - clear), 0.5F);
+    const float uneven = longer + leaning + metal::length_squared(float2(uniform * depth, 0.43F * crimped));
+    const float bent = metal::log(1.0F + uneven);
+    const float3 tall = metal::exp(metal::sqrt(3.0F * bent) * float3(-1.0F, 0.0F, 1.0F) - 0.5F * bent);
+    const float running = metal::clamp(safe_div(longer - safe_div(leaning, metal::max(slant * slant, 0.05F)), uneven), -1.0F, 1.0F);
+    const float3 crossings = float3(1.0F / 6.0F, 2.0F / 3.0F, 1.0F / 6.0F) * metal::powr(tall, running);
     const float2 seen = 1.0F - metal::smoothstep(0.5F, 1.0F, (metal::abs(footprint[0]) + metal::abs(footprint[1])) / pitch);
     const float2 steepness = 2.0F * stand.value / (even * pitch);
     const float2 valleys = metal::saturate(4.0F * (1.0F - even)) * even * (1.0F - mixing);
@@ -571,9 +602,11 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
         .stand = stand + 0.5F * cut * swing(pitch),
         .layers = layers,
         .clumping = metal::max(0.45F * (1.0F - 1.0F / many) / overlapping - evenly, -0.9F / metal::max(layers, 1.0F)),
+        .gathering = 2.0F * bunched * cut / overlapping + growth.looped * float(strands > 1U),
         .rounding = rounding,
         .splay = splay * cut,
-        .uneven = metal::length(float3(metal::length(float2(height_spread, unevenness)), uniform * depth, metal::length(float2(1.2F * leaning, 0.43F * crimped)))),
+        .tall = tall,
+        .weights = crossings / (crossings.x + crossings.y + crossings.z),
         .lay = safe_normalize(float2(metal::mix(carried, halfway, growth.looped), stand.value * (1.0F - rounding + 2.0F * rounding * middle))),
         .hidden = valleys * steepness * steepness * (1.0F - seen * seen) / 3.0F
     };

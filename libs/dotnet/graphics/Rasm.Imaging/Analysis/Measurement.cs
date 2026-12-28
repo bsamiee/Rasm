@@ -1,11 +1,12 @@
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Numerics;
 using CommunityToolkit.HighPerformance;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Color.Calibration;
 using Rasm.Imaging.Pixels;
+using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Analysis;
 
@@ -97,3 +98,112 @@ public sealed record ScopeCells(PixelExtent Plot, ReadOnlyMemory2D<Vector4> Cell
 }
 
 public sealed record PictureComparison(double Psnr, Option<double> Nrmse, PixelFrame Difference);
+
+[Description("A value to read from pictures, with every measurement it takes. Readings combine into one, which a renderer takes in one pass")]
+public sealed record Reading<T> : K<Reading, T> {
+    private readonly Func<Func<Picture.Measured, Option<object>>, Fin<T>> _value;
+
+    internal Reading(Seq<Picture.Measured> measured, Func<Func<Picture.Measured, Option<object>>, Fin<T>> value) => (Measured, _value) = (measured, value);
+
+    public Seq<Picture.Measured> Measured { get; }
+
+    public Reading<TResult> Map<TResult>(Func<T, TResult> map) => new(Measured, found => _value(found).Map(map));
+
+    [Description("The value, from what a renderer found for each measurement")]
+    public Fin<T> From(Func<Picture.Measured, Option<object>> found) => _value(found);
+}
+
+public sealed class Reading : Applicative<Reading> {
+    public static K<Reading, TValue> Pure<TValue>(TValue value) => new Reading<TValue>([], _ => value);
+
+    public static K<Reading, TResult> Map<TSource, TResult>(Func<TSource, TResult> f, K<Reading, TSource> ma) => ma.As().Map(f);
+
+    public static K<Reading, TResult> Apply<TSource, TResult>(K<Reading, Func<TSource, TResult>> mf, K<Reading, TSource> ma) {
+        Reading<Func<TSource, TResult>> left = mf.As();
+        Reading<TSource> right = ma.As();
+        return new Reading<TResult>((left.Measured + right.Measured).Distinct(),
+            found => (left.From(found), right.From(found)).Apply(static (map, value) => map(value)).As());
+    }
+
+    public static K<Reading, TResult> Apply<TSource, TResult>(K<Reading, Func<TSource, TResult>> mf, Memo<Reading, TSource> ma) => Apply(mf, ma.Value);
+}
+
+[SmartEnum]
+public sealed partial class LightingKey {
+    public static readonly LightingKey HighKey = new(RgbModels.StandardRgb.ToLinear(0.45d), 2f, float.PositiveInfinity);
+    public static readonly LightingKey MidKey = new(RgbModels.StandardRgb.ToLinear(0.22d), 3f, 0.42f);
+    public static readonly LightingKey LowKey = new(double.NegativeInfinity, float.PositiveInfinity, float.PositiveInfinity);
+
+    private readonly double _minimumMean;
+    private readonly float _maximumRatio;
+    private readonly float _maximumSplit;
+
+    internal bool Holds(MeasuredLighting lighting) => lighting.MeanLuminance >= _minimumMean && lighting.Ratio <= _maximumRatio && lighting.Split <= _maximumSplit;
+}
+
+public sealed record PaletteEntry(Vector3 Color, Vector2 Position, float Share) {
+    public static Seq<PaletteEntry> Merge(Seq<PaletteEntry> clusters, Gamut working)
+        => toSeq(clusters.OrderByDescending(static cluster => cluster.Share)
+            .Select(cluster => {
+                Vector3 level = cluster.Color / float.Max(Vector3.Dot(working.Luminance, cluster.Color), FrameStatistic.Floor);
+                (double lightness, double red, double yellow) = new Unicolour(working.Configuration, ColourSpace.RgbLinear, level.X, level.Y, level.Z)
+                    .ConvertToConfiguration(Configuration.Default).Oklab.Tuple;
+                return (Entry: cluster, Perceived: new Vector3((float)lightness, (float)red, (float)yellow));
+            })
+            .Aggregate(Lst<(PaletteEntry Entry, Vector3 Perceived)>.Empty, static (kept, next) =>
+                kept.Index()
+                    .Select(pair => (Distance: Vector3.DistanceSquared(pair.Item.Perceived, next.Perceived), pair.Index))
+                    .Where(static candidate => candidate.Distance < 0.08f * 0.08f)
+                    .DefaultIfEmpty((float.PositiveInfinity, -1))
+                    .Min() switch {
+                        (_, -1) => kept.Add(next),
+                        (_, var index) => kept.SetItem(index, kept[index] with { Entry = kept[index].Entry with { Share = kept[index].Entry.Share + next.Entry.Share } }),
+                    })
+            .Select(static held => held.Entry)
+            .OrderByDescending(static entry => entry.Share));
+}
+
+public sealed record MeasuredLighting(
+    Vector3 KeyColor, Vector3 FillColor, Vector3 AmbientColor, float Ratio, float Range, float MeteredExposure, float MeanLuminance,
+    Vector2 Direction, float Hardness, float Split, bool Backlit, Seq<PaletteEntry> Clusters) {
+    public LightingKey Key => toSeq(LightingKey.Items).Find(key => key.Holds(this)).IfNone(LightingKey.LowKey);
+
+    [Description("Colored lights among the two widest clusters, the one on the key's side first")]
+    public Seq<PaletteEntry> Gels
+        => toSeq(Clusters.Take(2)
+            .Filter(static entry => new Unicolour(ColourSpace.Rgb, entry.Color.X, entry.Color.Y, entry.Color.Z).Hsb.S >= 0.18d)
+            .OrderByDescending(entry => Vector2.Dot(entry.Position * new Vector2(1f, -1f), Direction)));
+}
+
+public sealed record FlowSettings {
+    public static FlowSettings Default { get; } = new();
+
+    [Description("Lightness step per pixel below which a patch takes the motion around it")]
+    [Range(0f, 1f, MinimumIsExclusive = true)] public float Contrast { get; init; } = 0.004f;
+
+    [Description("Lightness error at which a pixel loses half its say")]
+    [Range(0f, 1f, MinimumIsExclusive = true)] public float Outlier { get; init; } = 0.12f;
+
+    [Description("Refinements of each vector")]
+    [Range(1, 32)] public int Steps { get; init; } = 3;
+
+    [Description("Pixels both directions may disagree by and still be trusted")]
+    [Range(0f, float.MaxValue, MinimumIsExclusive = true)] public float Tolerance { get; init; } = 0.5f;
+
+    [Description("Share of its length a vector may disagree by on top")]
+    [Range(0f, 1f)] public float Relative { get; init; } = 0.02f;
+
+    [Description("Share of the textured picture that has to agree for both to be one shot, 0 to find no cut")]
+    [Range(0f, 1f)] public float Cut { get; init; } = 0.25f;
+
+    [Description("Farthest motion between the pictures")]
+    public ShortSideLength Reach { get; init; } = ShortSideLength.Create(0.12f);
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class Readings {
+    extension<T>(K<Reading, T> reading) {
+        public Reading<T> As() => (Reading<T>)reading;
+    }
+}

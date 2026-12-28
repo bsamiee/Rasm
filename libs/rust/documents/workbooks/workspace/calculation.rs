@@ -1,10 +1,10 @@
-use core::hash::{BuildHasher, BuildHasherDefault};
+use core::hash::{BuildHasher as _, BuildHasherDefault};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::DefaultHasher;
 
 use formualizer_common::LiteralValue;
 use indexmap::{IndexMap, IndexSet};
-use itertools::Itertools;
+use itertools::Itertools as _;
 use petgraph::stable_graph::StableDiGraph;
 use rasm_graphs::dependencies::{DependencyError, evaluation};
 
@@ -44,17 +44,11 @@ enum Calculation {
 // --- [SCHEMA] --------------------------------------------------------------------------
 
 impl Schema {
-    pub(super) fn sheet(&self, sheet: SheetId) -> Result<&Sheet, ModelError> {
-        self.sheets.get(&sheet).map(|book| &self.books[book].sheets[&sheet]).ok_or(ModelError::MissingSheet(sheet))
-    }
+    pub(super) fn sheet(&self, sheet: SheetId) -> Result<&Sheet, ModelError> { self.sheets.get(&sheet).map(|book| &self.books[book].sheets[&sheet]).ok_or(ModelError::MissingSheet(sheet)) }
 
-    pub(super) fn field(&self, sheet: SheetId, field: FieldId) -> Result<&Field, ModelError> {
-        self.sheet(sheet)?.fields.get(&field).ok_or(ModelError::WrongField { sheet, field })
-    }
+    pub(super) fn field(&self, sheet: SheetId, field: FieldId) -> Result<&Field, ModelError> { self.sheet(sheet)?.fields.get(&field).ok_or(ModelError::WrongField { sheet, field }) }
 
-    pub(super) fn definition(&self, field: FieldId) -> Result<&Field, ModelError> {
-        self.field(*self.fields.get(&field).ok_or(ModelError::MissingField(field))?, field)
-    }
+    pub(super) fn definition(&self, field: FieldId) -> Result<&Field, ModelError> { self.field(*self.fields.get(&field).ok_or(ModelError::MissingField(field))?, field) }
 
     pub(super) fn known(&self, field: FieldId) -> &Field {
         let sheet = self.fields[&field];
@@ -70,13 +64,9 @@ impl Schema {
         self.rules[&sheet].defaults.iter().filter_map(|&id| self.known(id).default.as_ref().map(|value| (id, value)))
     }
 
-    pub(super) fn required(&self, sheet: SheetId) -> impl Iterator<Item = FieldId> + '_ {
-        self.rules[&sheet].required.iter().copied()
-    }
+    pub(super) fn required(&self, sheet: SheetId) -> impl Iterator<Item = FieldId> + '_ { self.rules[&sheet].required.iter().copied() }
 
-    pub(super) fn calculated(&self, sheet: SheetId) -> impl Iterator<Item = FieldId> + '_ {
-        self.rules[&sheet].calculated.iter().copied()
-    }
+    pub(super) fn calculated(&self, sheet: SheetId) -> impl Iterator<Item = FieldId> + '_ { self.rules[&sheet].calculated.iter().copied() }
 
     pub(super) fn compile(mut books: IndexMap<WorkbookId, Workbook>) -> Result<Self, ModelError> {
         let mut schema = Self::default();
@@ -88,11 +78,11 @@ impl Schema {
                     schema.fields.insert(id, sheet).is_none().then_some(()).ok_or(ModelError::DuplicateField(id))?;
                     let linked = matches!(field.kind, FieldKind::Link { .. });
                     let calculated = field.kind.computed();
-                    let typed = field.result.as_deref().is_none_or(|kind| {
-                        matches!(field.kind, FieldKind::Formula(_) | FieldKind::Rollup { .. }) && !kind.computed() && !matches!(kind, FieldKind::Link { .. })
-                    });
-                    (typed && !(calculated && field.required || (calculated || linked) && (field.unique || field.default.is_some())))
-                        .then_some(()).ok_or(ModelError::Definition(id))?;
+                    let typed = field
+                        .result
+                        .as_deref()
+                        .is_none_or(|kind| matches!(field.kind, FieldKind::Formula(_) | FieldKind::Rollup { .. }) && !kind.computed() && !matches!(kind, FieldKind::Link { .. }));
+                    (typed && !(calculated && field.required || (calculated || linked) && (field.unique || field.default.is_some()))).then_some(()).ok_or(ModelError::Definition(id))?;
                     field.default = field.default.take().map(|value| field.kind.normalized(value).ok_or(ModelError::Definition(id))).transpose()?;
                     schema.indexed.extend(field.unique.then_some(id));
                     rules.required.extend(field.required.then_some(id));
@@ -130,10 +120,16 @@ impl Schema {
                 let target = match field.kind.relation() {
                     Some(relation) => {
                         let target = self.resolve(sheet, relation, |source, depth| inputs.push((source, depth)))?;
-                        self.indexed.extend(relation.via.iter().filter_map(|link| match link {
-                            Link::Match { from, to } => Some([*from, *to]),
-                            _ => None,
-                        }).flatten());
+                        self.indexed.extend(
+                            relation
+                                .via
+                                .iter()
+                                .filter_map(|link| match link {
+                                    Link::Match { from, to } => Some([*from, *to]),
+                                    _ => None,
+                                })
+                                .flatten(),
+                        );
                         target
                     }
                     None => sheet,
@@ -196,9 +192,7 @@ impl Calculation {
             Self::Formula { relation, program } => {
                 let rows = relation.as_ref().map(|relation| state.related_rows(row, relation, traversal).collect::<Vec<_>>());
                 let seed = BuildHasherDefault::<DefaultHasher>::default().hash_one((evaluation.seed, key));
-                let value = program.evaluate_with(&Evaluation { seed, ..*evaluation }, |input| {
-                    rows.as_ref().map_or_else(|| state.value(row, input).clone(), |rows| state.column(rows, input))
-                });
+                let value = program.evaluate_with(&Evaluation { seed, ..*evaluation }, |input| rows.as_ref().map_or_else(|| state.value(row, input).clone(), |rows| state.column(rows, input)));
                 Some(value)
             }
         }
@@ -227,16 +221,13 @@ impl Schema {
                 }
             }
         };
-        match full {
-            true => dirty.extend(self.plan.keys().enumerate().map(|(rank, id)| (rank, after.rows[&self.fields[id]].iter().copied().collect()))),
-            false => {
-                changes.cells.iter().for_each(|(&id, rows)| notify(id, rows, after, &mut dirty));
-                for (sheet, rows) in changes.inserted.iter().copied().into_group_map_by(|id| after.records[id].sheet) {
-                    self.calculated(sheet).filter_map(|id| self.plan.get_index_of(&id)).for_each(|rank| dirty.entry(rank).or_default().extend(&rows));
-                }
-                for &(rank, owner) in &self.volatile {
-                    dirty.entry(rank).or_default().extend(&after.rows[&owner]);
-                }
+        if full { dirty.extend(self.plan.keys().enumerate().map(|(rank, id)| (rank, after.rows[&self.fields[id]].iter().copied().collect()))) } else {
+            changes.cells.iter().for_each(|(&id, rows)| notify(id, rows, after, &mut dirty));
+            for (sheet, rows) in changes.inserted.iter().copied().into_group_map_by(|id| after.records[id].sheet) {
+                self.calculated(sheet).filter_map(|id| self.plan.get_index_of(&id)).for_each(|rank| dirty.entry(rank).or_default().extend(&rows));
+            }
+            for &(rank, owner) in &self.volatile {
+                dirty.entry(rank).or_default().extend(&after.rows[&owner]);
             }
         }
 
@@ -244,7 +235,7 @@ impl Schema {
         while let Some((rank, rows)) = dirty.pop_first() {
             let Some((&id, operation)) = self.plan.get_index(rank) else { continue };
             let result = self.known(id).result.as_deref();
-            let mut changed = IndexSet::new();
+            let mut recalculated = IndexSet::new();
             for row in rows {
                 let Some(_) = after.records.get(&row) else { continue };
                 let key = (row, id);
@@ -257,12 +248,12 @@ impl Schema {
                         Some(value) => after.computed.insert(key, value.into()),
                         None => after.computed.remove(&key),
                     };
-                    changed.insert(row);
+                    recalculated.insert(row);
                 });
             }
-            (!changed.is_empty()).then(|| {
-                (!full).then(|| notify(id, &changed, after, &mut dirty));
-                changes.cells.insert(id, changed);
+            (!recalculated.is_empty()).then(|| {
+                (!full).then(|| notify(id, &recalculated, after, &mut dirty));
+                changes.cells.insert(id, recalculated);
             });
         }
     }

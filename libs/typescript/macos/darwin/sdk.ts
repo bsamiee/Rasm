@@ -695,6 +695,7 @@ const sdk = {
         darwin_vision_text_start: { arguments: ['pointer', 'pointer', 'u64', 'pointer'], return: 'pointer', image: '@rpath/libDarwinExports.dylib', symbol: 'darwin_vision_text_start' },
         darwin_vision_request_copy_result: { arguments: ['pointer', 'pointer'], return: 'u8', image: '@rpath/libDarwinExports.dylib', symbol: 'darwin_vision_request_copy_result' },
         darwin_vision_request_close: { arguments: ['pointer'], return: 'void', image: '@rpath/libDarwinExports.dylib', symbol: 'darwin_vision_request_close' },
+        darwin_notify_relay: { arguments: ['pointer'], return: 'void', image: '@rpath/libDarwinExports.dylib', symbol: 'darwin_notify_relay' },
         darwin_low_power_mode_read: { arguments: [], return: 'bool', image: '@rpath/libDarwinExports.dylib', symbol: 'darwin_low_power_mode_read' },
         darwin_low_power_mode_observe: { arguments: ['pointer'], return: 'pointer', image: '@rpath/libDarwinExports.dylib', symbol: 'darwin_low_power_mode_observe' },
         darwin_low_power_mode_stop: { arguments: ['pointer'], return: 'void', image: '@rpath/libDarwinExports.dylib', symbol: 'darwin_low_power_mode_stop' },

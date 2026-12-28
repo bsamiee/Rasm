@@ -169,10 +169,10 @@ const open = Effect.gen(function* () {
         const next = feeds ? yield* target(pass, size) : last;
         const fresh: { readonly uniformVersions: Values; readonly params: Params } = { uniformVersions: {}, params: {} };
         const stageState = MutableRef.make({ ...fresh, last, next, version: 0, owed: 0, idle: 0 });
-        return (uniforms: Values, { params: targetParams, settles }: Look, delta: number) => {
+        const draw = (uniforms: Values, { params: targetParams, settles }: Look, delta: number) => {
             const before = MutableRef.get(stageState);
             const { 'frameValues.delta': _, ...own } = selectUniforms(program, uniforms);
-            const params = Record.filter(targetParams, (_value, name) => `paramValues.${name}` in program.uniformSetters);
+            const params = Record.filter(targetParams, (_value, name) => `paramValues.${name}` in program.uniformSetters || `beforeValues.${name}` in program.uniformSetters);
             const uniformVersions = versions(own);
             const hasChanged = before.version === 0 || !Equal.equals([uniformVersions, params], [before.uniformVersions, before.params]);
             const idle = hasChanged ? 0 : before.idle + delta;
@@ -193,11 +193,12 @@ const open = Effect.gen(function* () {
             MutableRef.set(stageState, { ...before, ...(works && { uniformVersions, params }), last: pair.last, next: pair.next, version, idle, owed: works ? Math.max(owed - times * each, 0) : Math.min(owed, each) });
             return { works: hasChanged || (hasFeedback && idle < settles), image: { texture: pair.last.texture, version } };
         };
+        return { draw, inputs: pass === CLOSING ? {} : program.uniformSetters };
     });
 
     const run = (stages: readonly Effect.Success<ReturnType<typeof stage>>[], uniforms: Values, look: Look, delta: number) =>
         stages.reduce<{ readonly uniforms: Values; readonly works: boolean }>(
-            (before, draw, index) => {
+            (before, { draw }, index) => {
                 const { works, image: drawingFrame } = draw(before.uniforms, look, delta);
                 return { uniforms: { ...before.uniforms, [`passFrame${index}`]: drawingFrame, drawingFrame }, works: works || before.works };
             },
@@ -238,10 +239,10 @@ const open = Effect.gen(function* () {
                 (passes, index) => Effect.all({ stages: Effect.forEach(index < layers.length - 1 ? [...passes, CLOSING] : passes, (pass) => stage(pass, size), { concurrency: 'unbounded' }), ramp: image(gl.LINEAR, gl.LINEAR, gl.MIRRORED_REPEAT), records: image(gl.NEAREST, gl.NEAREST) }),
                 { concurrency: 'unbounded' },
             );
-            const linkedPrograms = yield* Effect.forEach(layers.flat(), ({ fragment }) => Cache.get(programs, fragment));
+            const usesPicture = (index: number) => drawings.some(({ stages }, layer) => stages.some(({ inputs }) => `picture${index}Frame` in inputs || (index === 0 && layer === 0 && 'sourceFrame' in inputs)));
             const surfaceState = MutableRef.make<{ readonly uniformVersions: Values; readonly fence: WebGLSync | null }>({ uniformVersions: {}, fence: null });
             return {
-                pictureSlots: pictures.flatMap((_, index) => (linkedPrograms.some(({ uniformSetters }) => `picture${index}Frame` in uniformSetters || (index === 0 && 'sourceFrame' in uniformSetters)) ? [index] : [])),
+                pictureSlots: [...pictures.keys()].filter(usesPicture),
                 picture: (source: TexImageSource, index: number) =>
                     Effect.try({
                         try: () =>

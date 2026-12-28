@@ -21,6 +21,8 @@ namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct Grips;
+
 struct Grip_binding {
     std::weak_ptr<Scene> display;
     rhino_handle list;

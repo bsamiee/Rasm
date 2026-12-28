@@ -53,7 +53,7 @@ public sealed class PlacedGraph {
     internal PlacedGraph(Graph graph, GraphLayout layout, Vector2 facing, CancellationToken token) {
         Graph = graph;
         HashMap<Key, Vector2> sizes = graph.Nodes.Fold(HashMap<Key, Vector2>(), (map, node) => map.TryAdd(node.Key, node.Measured(layout, graph.Collapsed.Contains(node.Key))));
-        Positions = NodePlacement.Positions(graph, layout, facing, sizes, token);
+        Positions = new NodePlacement(graph, layout, sizes, token).Positions(facing);
         HashMap<Key, SKRect> boxes = sizes.Map((key, size) => SKRect.Create(Positions.Find(key).IfNone(Vector2.Zero), new SKSize(size)));
         Overlaps = GraphBounds.Overlaps(boxes.Filter((key, _) => graph.Placed.ContainsKey(key)));
 
@@ -135,26 +135,23 @@ public sealed class PlacedGraph {
             .Filter(key => Wires.Find(key).Exists(static route => route.IsFail))).Distinct().Strict();
     }
 
-    public Option<Key> HitNode(Vector2 at, float slop = 0f)
-        => Probe(at, slop).Bind(box => _nodeIndex.QueryEntries(box).Rev()
-            .Find(entry => SKRect.Inflate(entry.Bounds, slop, slop).Contains(SKRect.Create(at, SKSize.Empty))).Map(static entry => entry.Item));
+    public Option<Key> HitNode(Vector2 at, float slop = 0f) => _nodeIndex.Query(Around(at, slop)).Last;
 
-    public Option<PortKey> HitPort(Vector2 at, float radius) => Probe(at, radius).Bind(_ => _portIndex.Nearest(at, radius));
+    public Option<PortKey> HitPort(Vector2 at, float radius) => _portIndex.Nearest(at, radius);
 
     public Option<Key> HitWire(Vector2 at, float slop = 0f)
-        => Probe(at, slop).Bind(box => toSeq(from key in _wireIndex.Query(box).Rev()
-                                             from route in Wires[key].ToSeq()
-                                             let distance = route.DistanceTo(at)
-                                             where distance <= route.HitWidth * 0.5f + slop
-                                             orderby distance
-                                             select key).Head);
+        => toSeq(from key in _wireIndex.Query(Around(at, slop)).Rev()
+                 from route in Wires[key].ToSeq()
+                 let distance = route.DistanceTo(at)
+                 where distance <= route.HitWidth * 0.5f + slop
+                 orderby distance
+                 select key).Head;
 
     [Description("The way of a wire the graph may not hold yet. Given a pointer, it ends there")]
     public Fin<WireRoute> Route(Wire wire, Option<Vector2> pointer = default, CancellationToken token = default)
         => _router.Route([wire], pointer, token)[wire.Identity];
 
-    private static Option<SKRect> Probe(Vector2 at, float radius)
-        => Figure.Placeable(at) && radius is >= 0f and < float.PositiveInfinity ? SKRect.Inflate(SKRect.Create(at, SKSize.Empty), radius, radius) : None;
+    private static SKRect Around(Vector2 at, float slop) => SKRect.Inflate(SKRect.Create(at, SKSize.Empty), slop, slop);
 
     // --- [ARRANGING]
 
@@ -168,11 +165,8 @@ public sealed class PlacedGraph {
     [Description("Places for nodes with equal gaps between the first and the last")]
     public HashMap<Key, Vector2> Distributed(Seq<Key> nodes, PhysicalAxis axis) {
         Seq<Placed<GraphNode>> targets = toSeq(nodes.Choose(_nodes.Find).OrderBy(target => axis.Of(target.Box.Location))).Strict();
-        if (targets.Count <= 2)
-            return toHashMap(targets.Map(static target => (target.Value.Key, (Vector2)target.Box.Location)));
-
-        float start = axis.Of(targets[0].Box.Location);
-        float gap = (axis.End(targets[^1].Box) - start - targets.Sum(target => axis.Of(target.Box.Size))) / (targets.Count - 1);
+        float start = targets.Head.Map(first => axis.Of(first.Box.Location)).IfNone(0f);
+        float gap = (targets.Last.Map(last => axis.End(last.Box)).IfNone(0f) - start - targets.Sum(target => axis.Of(target.Box.Size))) / int.Max(1, targets.Count - 1);
         return toHashMap(targets.Zip(targets.Scan(start, (cursor, target) => cursor + axis.Of(target.Box.Size) + gap),
             (target, at) => (target.Value.Key, axis.With(target.Box.Location, at))));
     }
@@ -199,8 +193,7 @@ internal static class GraphBounds {
 
     internal static HashMap<Key, Vector2> Separate(
         Seq<(Key Key, SKRect Box, bool Fixed, Option<PhysicalAxis> Travel)> boxes, Vector2 gap, CancellationToken token) {
-        float across = gap.X is > 0f and < float.PositiveInfinity ? gap.X : 0f;
-        float down = gap.Y is > 0f and < float.PositiveInfinity ? gap.Y : 0f;
+        Vector2 room = Figure.Placeable(gap) ? Vector2.Max(gap, Vector2.Zero) : Vector2.Zero;
         return toSeq(boxes.OrderBy(static item => item.Fixed ? 0 : item.Travel.IsSome ? 1 : 2))
             .Fold((Positions: HashMap<Key, Vector2>(), Walls: Seq<SKRect>()), (state, item) => {
                 token.ThrowIfCancellationRequested();
@@ -209,7 +202,7 @@ internal static class GraphBounds {
                 SKRect settled = SKRect.Create(corner, box.Size);
                 float reach = float.Max(float.Max(float.Abs(settled.Left), float.Abs(settled.Right)), float.Max(float.Abs(settled.Top), float.Abs(settled.Bottom)));
                 float rounding = 4f * (float.BitIncrement(reach) - reach);
-                return (state.Positions.TryAdd(item.Key, corner), state.Walls.Add(SKRect.Inflate(settled, across - rounding, down - rounding)));
+                return (state.Positions.TryAdd(item.Key, corner), state.Walls.Add(SKRect.Inflate(settled, room.X - rounding, room.Y - rounding)));
             }).Positions;
 
         Vector2 Closest(SKRect box, Seq<SKRect> walls, Option<PhysicalAxis> travel) {

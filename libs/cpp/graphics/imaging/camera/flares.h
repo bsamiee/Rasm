@@ -8,7 +8,7 @@
 #include "lens.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
 #else
@@ -43,10 +43,11 @@ typedef struct Anchor_parameters {
 
 // --- [LAMP]
 
-typedef struct imaging_lamp {
+typedef struct SUBJECT(light) imaging_lamp {
     Anchor_parameters anchor MEANING("Place on the picture, or a target the camera sees");
-    packed_float3 light MEANING("Light of its disc, in the scale of the picture");
-    float radius MEANING("Radius of its disc in short sides of the picture, which lights the ghosts, softens their edges and widens the spikes of a star");
+    packed_float3 light PARAMETER(parameter_unit_one, 0.0F, 1.0e+9F, "Light of its disc, in the scale of the picture") USUAL(0.0F, 1000.0F);
+    float radius PARAMETER(parameter_unit_short_side, 0.0F, 16.0F, "Radius of its disc in short sides of the picture, which lights the ghosts, softens their edges and widens the spikes of a star")
+        USUAL(0.0F, 0.1F);
     float measured PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its light read from the scene at its place, where its stated light is then a factor on what is read. 0 outside the frame");
 } imaging_lamp;
 
@@ -68,12 +69,12 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_flare_measure :
     imaging_flare_measure_shown MEANING("Share of the lamp that shows")
 } imaging_flare_measure;
 
-typedef struct imaging_flare_answer {
+typedef struct SUBJECT(light) imaging_flare_answer {
     imaging_flare_measure measure MEANING("What the element answers as the lamp moves or hides");
-    packed_float2 point MEANING("The stated point in short sides from the middle, right and down");
-    packed_float2 range MEANING("Measures at which the answer starts and is whole, in either order");
-    packed_float3 light MEANING("Factor on its red, green and blue light by then, 0 to fade it out");
-    float size MEANING("Factor on its size by then");
+    packed_float2 point LANES("right", "down") PARAMETER(parameter_unit_short_side, -16.0F, 16.0F, "The stated point in short sides from the middle, right and down") USUAL(-1.0F, 1.0F);
+    packed_float2 range LANES("start", "whole") PARAMETER(parameter_unit_one, -16.0F, 16.0F, "Measures at which the answer starts and is whole, in either order") USUAL(-1.0F, 1.0F);
+    packed_float3 light PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on its red, green and blue light by then, 0 to fade it out") USUAL(0.0F, 2.0F);
+    float size PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on its size by then") USUAL(0.0F, 4.0F);
     float turn PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn it has made by then");
 } imaging_flare_answer;
 
@@ -83,62 +84,72 @@ typedef struct imaging_flare_ramp {
     float offset;
 } imaging_flare_ramp;
 
-typedef struct imaging_flare_element {
+typedef struct SUBJECT(light) imaging_flare_element {
     imaging_flare_shape shape;
     uint32_t copies PARAMETER(
         parameter_unit_one, 1, imaging_flare_copy_limit, "Times it shows along the line from the lamp through the axis of the lens, the middle of the picture unless the lens is shifted or tilted");
     imaging_flare_ramp colors MEANING("Its colors among those of the flare, from the first copy to the last, or from its middle outward for one alone. None leaves the color of the lamp");
-    packed_float3 light MEANING("Factor on the red, green and blue light of the lamp");
-    float first MEANING("Place of the first copy on that line, 1 at the lamp, 0 at the axis, below 0 across from the lamp");
-    float last MEANING("Place of the last copy");
-    float spacing MEANING("Power that gathers copies at the first place, 1 for even steps");
-    packed_float2 offset MEANING("Short sides right and down from that line, which places a piece of a streak or a second row by hand");
-    float pitch
-        MEANING("Short sides between copies on a square grid about the first place, as the small lenses of a sensor send a lamp back. The square of an odd number fills it. 0 for copies on the line");
-    float growth MEANING("Share by which the last copy, or the farthest of a grid, is larger than the first");
+    packed_float3 light PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on the red, green and blue light of the lamp") USUAL(0.0F, 4.0F);
+    float first PARAMETER(parameter_unit_one, -16.0F, 16.0F, "Place of the first copy on that line, 1 at the lamp, 0 at the axis, below 0 across from the lamp") USUAL(-2.0F, 2.0F);
+    float last PARAMETER(parameter_unit_one, -16.0F, 16.0F, "Place of the last copy") USUAL(-2.0F, 2.0F);
+    float spacing PARAMETER(parameter_unit_one, 0.01F, 100.0F, "Power that gathers copies at the first place, 1 for even steps") USUAL(0.5F, 3.0F);
+    packed_float2 offset LANES("right", "down")
+        PARAMETER(parameter_unit_short_side, -16.0F, 16.0F, "Short sides right and down from that line, which places a piece of a streak or a second row by hand") USUAL(-1.0F, 1.0F);
+    float pitch PARAMETER(parameter_unit_short_side,
+        0.0F,
+        16.0F,
+        "Short sides between copies on a square grid about the first place, as the small lenses of a sensor send a lamp back. The square of an odd number fills it. 0 for copies on the line")
+        USUAL(0.0F, 0.5F);
+    float growth PARAMETER(
+        parameter_unit_one, -1.0F, 100.0F, "Share by which the last copy is larger than the first. On a grid, share of its distance from the lamp by which a copy is drawn out along it")
+        USUAL(-0.5F, 2.0F);
     float variation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which copies differ in place, and in size, where a smaller one keeps its light");
-    float size MEANING("Short sides within which a glow holds half of its light, that a star or a streak reaches, or of the radius of a ring or an opening");
-    float width MEANING("Short sides across a streak where it has half its light, or across a ring");
-    float softness MEANING("Short sides over which haze softens a glow, or an edge fades");
-    float falloff MEANING("Power of the fade along a star or a streak");
-    float fullness MEANING("Power beyond 1 on the distance along a streak, which keeps it bright toward its ends. 1 with a falloff of 0.5 is a round opening drawn out to a line");
+    float size PARAMETER(parameter_unit_short_side, 0.0F, 16.0F, "Short sides within which a glow holds half of its light, that a star or a streak reaches, or of the radius of a ring or an opening")
+        USUAL(0.0F, 1.0F);
+    float width PARAMETER(parameter_unit_short_side, 0.0F, 16.0F, "Short sides across a streak where it has half its light, or across a ring") USUAL(0.0F, 0.1F);
+    float softness PARAMETER(parameter_unit_short_side, 0.0F, 16.0F, "Short sides over which haze softens a glow, or an edge fades") USUAL(0.0F, 0.1F);
+    float falloff PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Power of the fade along a star or a streak") USUAL(0.0F, 4.0F);
+    float fullness PARAMETER(
+        parameter_unit_one, 0.0F, 100.0F, "Power beyond 1 on the distance along a streak, which keeps it bright toward its ends. 1 with a falloff of 0.5 is a round opening drawn out to a line")
+        USUAL(0.0F, 8.0F);
     float taper PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which a streak narrows to a point at its ends");
-    float lamps MEANING("Widths of the lamp a streak is wider by, 1 as a cylinder draws it");
+    float lamps PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Widths of the lamp a streak is wider by, 1 as a cylinder draws it") USUAL(0.0F, 2.0F);
     float turn PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Direction of a streak or of the first spike of a star, clockwise from the right");
     uint32_t spikes MEANING("Spikes of a star, 0 for those the opening gives");
-    float rays MEANING("Rays of dust around a whole turn of a star");
-    float sharpness MEANING("Power on spikes and rays, which thins them");
-    float shimmer MEANING("Place in the noise of the rays, which moves them with time");
+    float rays PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Rays of dust around a whole turn of a star") USUAL(0.0F, 100.0F);
+    float sharpness PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Power on spikes and rays, which thins them") USUAL(0.5F, 20.0F);
+    float shimmer PARAMETER(parameter_unit_one, -1.0e+6F, 1.0e+6F, "Place in the noise of the rays, which moves them with time");
     float lean PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Light of an opening gathered at the limb toward the lamp, below 0 away from it, as a bent ghost shows");
     float rim PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of an opening gathered all around its rim");
     metal_seed_parameters seed;
     imaging_flare_answer answer;
 } imaging_flare_element;
 
-typedef struct imaging_flare {
+typedef struct SUBJECT(light) imaging_flare {
     Lens lens;
     metal_noise_source_parameters dust MEANING("Noise of the rays of a star");
-    float reflected MEANING("Factor on the light the faces of the glass reflect, 1 as in nature");
-    uint32_t elements MEANING("Rows of imaging_flare_element");
+    float reflected PARAMETER(parameter_unit_one, 0.0F, 1.0e+6F, "Factor on the light the faces of the glass reflect, 1 as in nature") USUAL(0.0F, 4.0F);
+    uint32_t elements SUPPLIED("Rows of imaging_flare_element");
 } imaging_flare;
 
 // --- [GHOSTS_OF_A_PICTURE]
 
-typedef struct imaging_ghost_copies {
+typedef struct SUBJECT(light) imaging_ghost_copies {
     uint32_t count PARAMETER(parameter_unit_one, 1, imaging_ghost_limit, "Reflections between pairs of faces, each an image of the whole picture");
-    packed_float2 sizes MEANING("Size of the first and the last image over that of the picture, below 0 upside down");
-    packed_float2 softness MEANING("Short sides by which the first and the last image are out of focus, as a standard deviation");
+    packed_float2 sizes LANES("first", "last") PARAMETER(parameter_unit_one, -16.0F, 16.0F, "Size of the first and the last image over that of the picture, below 0 upside down") USUAL(-2.0F, 2.0F);
+    packed_float2 softness LANES("first", "last") PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Short sides by which the first and the last image are out of focus, as a standard deviation")
+        USUAL(0.0F, 0.05F);
     float modulation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its two other colors the coating of each pair takes");
-    float shift MEANING("Growth of red against blue in the image, as a share");
+    float shift PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Growth of red against blue in the image, as a share") USUAL(-0.05F, 0.05F);
 } imaging_ghost_copies;
 
 // --- [SHAFTS]
 
-typedef struct imaging_shafts {
+typedef struct SUBJECT(light) imaging_shafts {
     imaging_lamp lamp MEANING("The lamp behind what casts the shafts. Its light is a factor on what the source holds, and its disc softens an edge the more the farther it stands from what cast it");
-    float reach MEANING("Short sides over which light gathers toward the lamp");
+    float reach PARAMETER(parameter_unit_short_side, 0.0F, 16.0F, "Short sides over which light gathers toward the lamp") USUAL(0.0F, 2.0F);
     float density PARAMETER(parameter_unit_one, 0.0F, 1.5F, "Share of the way to the lamp over which light gathers, above 1 for past it") USUAL(0.0F, 1.0F);
-    float falloff MEANING("Power of the fade along a shaft");
+    float falloff PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Power of the fade along a shaft") USUAL(0.0F, 4.0F);
     float jitter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a step by which samples stray, which trades bands for noise");
     uint32_t samples PARAMETER(parameter_unit_one, 1, imaging_shafts_sample_limit, "Most samples along a shaft");
     float shade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture held back where the lamp is hidden, which draws dark bands among the bright. 0 adds light alone") USUAL(0.0F, 0.5F);
@@ -172,16 +183,16 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_flare_role : ui
     imaging_flare_role_light MEANING("Light of all parts, linear, which glare takes as its spread. Alpha holds the share of the picture the shafts hold back")
 } imaging_flare_role;
 
-typedef struct imaging_flare_scene {
+typedef struct SUBJECT(light) imaging_flare_scene {
     imaging_flare flare;
     const imaging_lamp* _Nullable lamps;
-    size_t lamp_count;
     const imaging_flare_element* _Nullable elements;
     const packed_float4* _Nullable colors MEANING("Linear colors the ramps of the elements read");
-    size_t color_count;
     const Lens_prescription* _Nullable glass MEANING("Faces whose reflections of the lamps are traced");
     const imaging_ghost_copies* _Nullable ghosts MEANING("Images of the whole picture in the glass");
     const imaging_shafts* _Nullable shafts MEANING("Shafts around what stands before their lamp");
+    uint32_t lamp_count PARAMETER(parameter_unit_one, 0, imaging_lamp_limit, "Lamps");
+    uint32_t color_count PARAMETER(parameter_unit_one, 0, 65536, "Colors");
 } imaging_flare_scene;
 
 [[gnu::nothrow]] MEANING("Passes that draw the light a lens and the air add to a picture. Each part left out costs nothing") size_t imaging_flare_plan(
@@ -370,9 +381,12 @@ template <typename Colors>
             const float along = copies.count > 1U ? metal::saturate(even) : 0.0F;
             const float place = element.pitch > 0.0F ? element.first : metal::mix(element.first, element.last, falloff_power(along, element.spacing));
             const float scale = 1.0F - variation * draw.x;
-            const float size = scale * grown * (1.0F + element.growth * along);
-            const float2 middle = place * view.lamp + float2(element.offset) + element.pitch * (rotation(turn) * cell);
-            const Flare_shade shade = shaded({view.at - middle, middle, size * element.size, size * element.width, size * element.softness, scale, metal::copysign(1.0F, place)});
+            const float2 step = element.pitch * (rotation(turn) * cell);
+            const float2 drawn_out = 0.5F * element.growth * step;
+            const float size = scale * grown * (element.pitch > 0.0F ? 1.0F : 1.0F + element.growth * along);
+            const float2 middle = place * view.lamp + float2(element.offset) + step;
+            const Flare_shade shade =
+                shaded({segment_offset(view.at - middle, -drawn_out, drawn_out), middle, size * element.size, size * element.width, size * element.softness, scale, metal::copysign(1.0F, place)});
             const float4 color = metal::any(shade.light > 0.0F) ? colors(element.colors, copies.count > 1U ? along : shade.place) : float4(0.0F);
             return held + metal::max(shade.light, 0.0F) * color.rgb * color.a;
         });

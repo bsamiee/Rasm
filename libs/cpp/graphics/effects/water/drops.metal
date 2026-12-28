@@ -15,24 +15,23 @@ static inline auto half_width(const constant effect_drops_frame& frame, const fl
 
 static inline auto film_left(const constant effect_drops_frame& frame, const float width, const float speed) -> float { return 0.9F * width * metal::powr(frame.capillary * speed, 2.0F / 3.0F); }
 
-static inline auto across_segment(const float2 point, const float2 from, const float2 to) -> float {
-    const float2 along = to - from;
-    return metal::distance(point, from + along * metal::saturate(safe_div(metal::dot(point - from, along), metal::length_squared(along))));
+static inline auto pane_point(const constant effect_drops_frame& frame, const uint2 position, const uint2 extent) -> float2 {
+    const float4 placed(frame.placed);
+    return (placed.xy + placed.zw * shading::sample_position(position) / float2(extent)) * float2(frame.size);
 }
 
 template <typename State, typename Step>
 [[gnu::always_inline]] static inline auto fold_near(
     const constant effect_drops_frame& frame, const device uint* const starts, const device uint2* const sorted, const float2 at, const State start, const Step step) -> State {
-    constexpr uint rows = 3U;
     const int2 home = int2(metal::floor(at / frame.cell));
     const int2 last(int(frame.across) - 1, int(frame.down) - 1);
     const int2 low = metal::clamp(home - 1, 0, last);
     const int2 high = metal::clamp(home + 1, 0, last);
-    return fold(Steps<rows>(uint(high.y - low.y + 1)), start, [&](const uint row, const State held) {
+    return fold(Steps<3U>(uint(high.y - low.y + 1)), start, [&](const uint row, const State held) {
         const uint first = (uint(low.y) + row) * frame.across;
         const uint begin = starts[first + uint(low.x)];
         const uint end = starts[first + uint(high.x) + 1U];
-        return fold(Steps<effect_drops_most_neighbors / rows>(end - begin), held, [&](const uint index, const State found) { return step(sorted[begin + index].y, found); });
+        return fold(Steps<effect_drops_most + effect_drops_most_arrivals>(end - begin), held, [&](const uint index, const State found) { return step(sorted[begin + index].y, found); });
     });
 }
 
@@ -45,7 +44,6 @@ template <typename State, typename Step>
     const device effect_drop* const before [[buffer(2)]],
     constant effect_drops_frame& frame [[buffer(3)]],
     constant effect_drops_stroke* const strokes [[buffer(4)]]) {
-    constexpr float water = 998.0F;
     constexpr float micrometer = 1.0e-6F;
     constexpr float kept_of_splash = 0.5F;
     constexpr float smallest = 2.0e-5F;
@@ -75,7 +73,7 @@ template <typename State, typename Step>
         const float grown = metal::max(drop.volume + area * (metal::max(frame.settled, 0.0F) * micrometer - frame.dried), 0.0F);
         const float2 pushed = float2(frame.pull) + float2(frame.blown) / metal::max(wide, smallest);
         const float strength = metal::length(pushed);
-        const float net = water * grown * strength - frame.held * wide * (drop.speed > 0.0F ? moving_hold : 1.0F);
+        const float net = grown * strength - frame.held * wide * (drop.speed > 0.0F ? moving_hold : 1.0F);
         const float fastest = 0.5F * frame.cell / metal::max(frame.elapsed, FLT_MIN);
         const float wanted = metal::min(safe_div(metal::max(net, 0.0F), frame.drag * wide), fastest);
         const float speed = wanted > 0.0F ? metal::mix(drop.speed, wanted, -expm1(-frame.elapsed / settling)) : 0.0F;
@@ -85,13 +83,13 @@ template <typename State, typename Step>
         const float lost = 2.0F * wide * film_left(frame, wide, speed) * metal::length(step);
         const float wiped = fold(Steps<effect_drops_most_strokes>(frame.strokes), 1.0F, [&](const uint each, const float held) {
             const constant effect_drops_stroke& stroke = strokes[each];
-            return across_segment(next, float2(stroke.from), float2(stroke.to)) < 0.5F * stroke.width ? held * (1.0F - stroke.wiped) : held;
+            return metal::length(segment_offset(next, float2(stroke.from), float2(stroke.to))) < 0.5F * stroke.width ? held * (1.0F - stroke.wiped) : held;
         });
         const float volume = metal::max(grown - lost, 0.5F * grown) * wiped;
         const bool stays = half_width(frame, volume) > smallest && metal::all(next > -wide && next < size + wide);
         return effect_drop{packed_float2(next), packed_float2(step), stays ? volume : 0.0F, speed};
     };
-    const effect_drop found = drop.volume > 0.0F ? stepped() : drop;
+    const effect_drop found = drop.volume > 0.0F && (frame.restarted != 0U || frame.elapsed > 0.0F) ? stepped() : drop;
     const uint2 cell = uint2(metal::clamp(int2(metal::floor(float2(found.at) / frame.cell)), 0, int2(int(frame.across) - 1, int(frame.down) - 1)));
     moved[index] = found;
     cells[index] = uint2(found.volume > 0.0F ? cell.y * frame.across + cell.x : frame.across * frame.down, index);
@@ -170,35 +168,37 @@ template <typename State, typename Step>
     constexpr float micrometers = 1.0e6F;
     constexpr float most_fog = 40.0F;
     const uint2 position = grid_position();
-    const float2 point = shading::sample_position(position) * frame.pixel;
+    const float2 point = shading::sample_position(position) * frame.texel;
     const float2 held = metal::is_null_texture(before) ? float2(0.0F) : before.read(position).rg;
     const float2 aged(metal::max(held.x - frame.dried * micrometers, 0.0F), metal::clamp(held.y + frame.settled, 0.0F, most_fog));
     const float2 swept = fold_near(frame, starts, sorted, point, aged, [&](const uint index, const float2 found) {
         const effect_drop drop = drops[index];
         const float wide = half_width(frame, drop.volume);
-        const bool covered = across_segment(point, float2(drop.at) - float2(drop.moved), float2(drop.at)) < wide;
+        const bool covered = metal::length(segment_offset(point, float2(drop.at) - float2(drop.moved), float2(drop.at))) < wide;
         return covered ? float2(metal::max(found.x, micrometers * film_left(frame, wide, drop.speed)), 0.0F) : found;
     });
     const float2 wiped = fold(Steps<effect_drops_most_strokes>(frame.strokes), swept, [&](const uint index, const float2 found) {
         const constant effect_drops_stroke& stroke = strokes[index];
-        const float share = metal::smoothstep(0.0F, 1.0F, (0.5F * stroke.width - across_segment(point, float2(stroke.from), float2(stroke.to))) / metal::max(0.15F * stroke.width, frame.pixel));
+        const float inside = 0.5F * stroke.width - metal::length(segment_offset(point, float2(stroke.from), float2(stroke.to)));
+        const float share = metal::smoothstep(0.0F, 1.0F, inside / metal::max(0.15F * stroke.width, frame.texel));
         return found * (1.0F - share * stroke.wiped) + float2(0.0F, share * stroke.breathed);
     });
     output.write(float4(wiped, 0.0F, 0.0F), position);
 }
 
 [[kernel]] void effect_drops_formed(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> film [[texture(1)]],
+    metal::texture2d<float> film [[texture(1)]],
     const device effect_drop* const drops [[buffer(0)]],
     const device uint* const starts [[buffer(1)]],
     const device uint2* const sorted [[buffer(2)]],
     constant effect_drops_frame& frame [[buffer(3)]]) {
+    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     constexpr float millimeters = 1000.0F;
     constexpr float drawn_out = 2.5F;
     constexpr float necked = 0.15F;
     const uint2 position = grid_position();
-    const float2 point = shading::sample_position(position) * frame.pixel;
-    const float2 left = film.read(position).rg;
+    const float2 point = pane_point(frame, position, texture_extent(output));
+    const float2 left = film.sample(smooth, point / (frame.texel * float2(texture_extent(film)))).rg;
     const Drop_cap cap{frame.sine, frame.cosine};
     const float seen = 1.0F - metal::smoothstep(0.2F * bead_pitch, 0.5F * bead_pitch, frame.pixel);
     const Drop_form beads = seen > 0.0F ? Drop_field{cap, frame.shape, bead_pitch, branch(frame.seed, 3U)}(point, 1.0e-6F * left.x) : Drop_form{0.0F, float2(0.0F)};
@@ -215,41 +215,51 @@ template <typename State, typename Step>
 }
 
 [[kernel]] void effect_drops_drawn(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float> scene [[texture(1)]],
-    metal::texture2d<float, metal::access::read> form [[texture(2)]],
+    metal::texture2d<float, metal::access::read> scene [[texture(1)]],
+    metal::texture2d<float> light [[texture(2)]],
+    metal::texture2d<float, metal::access::read> form [[texture(3)]],
     constant effect_drops_frame& frame [[buffer(0)]]) {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::mirrored_repeat, metal::filter::linear, metal::mip_filter::linear);
-    constexpr float index = 1.333F;
     constexpr float hidden = 4.0F;
     constexpr float scattered = 0.12F;
     const uint2 position = grid_position();
-    const float2 size = float2(texture_extent(output));
-    const float2 at = shading::sample_position(position);
+    const uint2 extent = texture_extent(output);
     const auto drawn = [&] {
         struct Turned {
             float2 shift;
             float passed;
         };
 
+        const float2 at = pane_point(frame, position, extent);
+        const float2 size(frame.size);
+        const float4 seen(frame.seen);
+        const float2 texels = float2(texture_extent(light));
+        const float density = texels.x / (seen.z * size.x);
+        const float widest = 0.25F * metal::max(texels.x, texels.y);
+        const auto shown = [&](const float2 shift, const float across) {
+            return light.sample(smooth, ((at + shift) / size - seen.xy) / seen.zw, metal::level(metal::log2(metal::max(metal::min(across, widest), 1.0F))));
+        };
         const auto turned = [&](const uint2 pixel) {
-            const float4 water = form.read(metal::min(pixel, texture_extent(form) - 1U));
+            const float4 water = form.read(pixel);
             const float3 normal = metal::normalize(float3(-water.yz, 1.0F));
-            const float3 leaving = metal::refract(float3(0.0F, 0.0F, 1.0F), -normal, index);
+            const float3 leaving = metal::refract(float3(0.0F, 0.0F, 1.0F), -normal, water_index);
             const bool wet = water.x > 0.0F;
             const bool out = leaving.z > 0.0F;
-            return Turned{wet && out ? frame.focal * leaving.xy / metal::max(leaving.z, 0.2F) : float2(0.0F), wet ? (out ? 1.0F - dielectric_fresnel(leaving.z, index) : 0.0F) : 1.0F};
+            return Turned{wet && out ? frame.focal * leaving.xy / metal::max(leaving.z, 0.2F) : float2(0.0F), wet ? (out ? 1.0F - dielectric_fresnel(leaving.z, water_index) : 0.0F) : 1.0F};
         };
         const Turned here = turned(position);
-        const float2 right = turned(position + uint2(1U, 0U)).shift - here.shift + float2(1.0F, 0.0F);
-        const float2 below = turned(position + uint2(0U, 1U)).shift - here.shift + float2(0.0F, 1.0F);
-        const float footprint = metal::max(metal::max(metal::length(right), metal::length(below)), 1.0F);
-        const float widest = 0.25F * metal::max(size.x, size.y);
-        const float4 passed = scene.sample(smooth, (at + here.shift) / size, metal::level(metal::log2(metal::min(footprint, widest))));
-        const float4 room = scene.sample(smooth, at / size, metal::level(metal::log2(widest)));
-        const float4 seen = float4(metal::mix(0.3F * room.rgb, passed.rgb, here.passed), passed.a);
-        const float fog = -expm1(-form.read(position).w / hidden);
-        const float4 veiled = scene.sample(smooth, at / size, metal::level(metal::log2(metal::max(scattered * frame.focal, 1.0F))));
-        return fog > 0.0F ? metal::mix(seen, metal::mix(veiled, room, 0.25F), fog) : seen;
+        const auto spread = [&] {
+            const int2 aside = metal::select(int2(1), int2(-1), position + 1U >= extent);
+            const float2 right = turned(uint2(metal::max(int2(position) + int2(aside.x, 0), 0))).shift - here.shift + float2(float(aside.x) * frame.pixel, 0.0F);
+            const float2 below = turned(uint2(metal::max(int2(position) + int2(0, aside.y), 0))).shift - here.shift + float2(0.0F, float(aside.y) * frame.pixel);
+            return shown(here.shift, density * metal::max(metal::length(right), metal::length(below)));
+        };
+        const float4 water = form.read(position);
+        const float4 passed = water.x > 0.0F || metal::is_null_texture(scene) ? spread() : scene.read(position);
+        const float4 room = shown(float2(0.0F), widest);
+        const float4 through = float4(metal::mix(0.3F * room.rgb, passed.rgb, here.passed), passed.a);
+        const float fog = -expm1(-water.w / hidden);
+        return fog > 0.0F ? metal::mix(through, metal::mix(shown(float2(0.0F), density * scattered * frame.focal), room, 0.25F), fog) : through;
     };
-    output.write(display_encoded(metal::is_null_texture(scene) ? float4(0.0F) : drawn(), frame.encoding), position);
+    output.write(display_encoded(metal::is_null_texture(light) ? float4(0.0F) : drawn(), frame.encoding), position);
 }

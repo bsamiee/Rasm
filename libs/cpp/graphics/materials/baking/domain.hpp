@@ -4,6 +4,7 @@
 #import <Metal/MTLTexture.h>
 #import <Metal/MTLTypes.h>
 #include <objc/objc.h>
+#include <simd/simd.h>
 
 #include <algorithm>
 #include <array>
@@ -98,7 +99,6 @@ struct Host_object {
 
 struct Domain {
     material_domain bounds;
-    float footprint{};
     Host_object owner{};
     Relief_domain relief{.texel_size = bounds.placement.texel, .across = bounds.across, .down = bounds.down};
     Texels extent{.x = bounds.width, .y = bounds.height};
@@ -108,7 +108,9 @@ struct Domain {
 
     auto all() const -> Window { return {.size = extent}; }
 
-    auto texel() const -> float { return footprint > 0.0F ? footprint : bounds.placement.texel; }
+    auto size() const -> simd_float2 { return simd_float2{static_cast<float>(extent.x), static_cast<float>(extent.y)} * relief.texel_size; }
+
+    auto at_pitch(float pitch) const -> Domain;
 
     auto over(const Window& window) const -> Relief_domain;
 

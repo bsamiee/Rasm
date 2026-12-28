@@ -131,11 +131,11 @@ internal sealed class OverlayHost<TState> where TState : notnull {
            from accepted in IO.lift(() => adopted(first.Widget, first.State))
            select ((host, new ShownWidget(IO.lift(() => Volatile.Read(ref host._closed) ? BoundingBox.Empty : host._current.Value.Bounds).OnMainThread, unserved(painted.Widget)) {
                Targets = IO.lift(() => host.Shown.Targets(host.Scope)),
-               ViewBounds = viewport => IO.lift(() => host.InView(viewport, host._current.Value.BoundsIn)).OnMainThread,
-               ViewInput = viewport => IO.lift(() => host.AcceptsInput(viewport)).OnMainThread,
-               Presented = IO.lift(() => host.Presentation(host._current.Value.Request)),
+               BoundsIn = viewport => IO.lift(() => host.InView(viewport, host._current.Value.BoundsIn)).OnMainThread,
+               AcceptsInputIn = viewport => IO.lift(() => host.AcceptsInput(viewport)).OnMainThread,
+               Presentation = IO.lift(() => host.Presentation(host._current.Value.Request)),
                Refreshed = IO.lift(static () => new object()).Bind(request => refreshWith(() => request).Map(_ => host.Presentation(request))),
-               CurrentNeeds = IO.lift(() => unserved(host.Shown)),
+               UnservedNow = IO.lift(() => unserved(host.Shown)),
                Defined = IO.lift(() => host.Shown),
                IsAdopting = () => host.Shown.AwaitingSamples,
                Painted = pipeline => IO.lift(() => Volatile.Read(ref host._closed) ? unit : host._current.Value.Paint(pipeline)),

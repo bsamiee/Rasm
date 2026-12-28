@@ -20,6 +20,29 @@ using Wacton.Unicolour;
 
 namespace Rasm.Metal.Pipelines;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal enum ShaderFunction {
+    AirLayer, AtmosphereMultipleScattering, AtmosphereOpticalDepth, BrushResolve, ChartScaledColors, ClearSky, ClearSkyScattering, CloudLayer, CloudShading,
+    ColorProgram, ColorProgramFragment, CornerColors, DefocusGather, DefocusLayers,
+    DefocusLimited, DefocusMagnitude, DefocusReduce, DefocusReduceGuided, DefocusResolve, DepthMeters, Distance, EffectPrismDelays,
+    EffectPrismPicture, EffectTransitionContainer, EffectTransitionCurtain, EffectTransitionFlat, EffectTransitionGenie, EffectTransitionMelt,
+    EffectTransitionMorph, EffectTransitionPage, EffectTransitionPanels, GamutCheck, ImagingAntialiasSignal, ImagingCoherentLines, ImagingColorMoves,
+    ImagingCorrelation, ImagingCubicUpsample, ImagingDefectsFound, ImagingDensity, ImagingDepthVeil, ImagingDigest, ImagingEdgeMatte, ImagingEdgeResponse,
+    ImagingExtremum, ImagingExtremumRuns, ImagingFilmClouds, ImagingFilmDevelopment, ImagingFilmDyes, ImagingFilmExposure, ImagingFilmFinish, ImagingFilmGrain,
+    ImagingFilmHalation, ImagingFilmInhibition, ImagingFilmPrinting, ImagingFilmProjection, ImagingFilmReduction, ImagingFilmSpread, ImagingFilmTransmission,
+    ImagingFlickerRemoved, ImagingFlowAgreement, ImagingFlowCut, ImagingFlowMatch, ImagingFringesRemoved,
+    ImagingGamutFit, ImagingGlitch, ImagingLineResponse, ImagingMotionChoices, ImagingMotionExtremes, ImagingNoiseDeviations,
+    ImagingNoiseFiltered, ImagingNoiseHalved, ImagingNoiseMeasurement, ImagingNoiseMerged, ImagingNoiseRestored, ImagingNoiseStabilized, ImagingOutlineClaim,
+    ImagingOverlaid, ImagingPeakKey, ImagingReferencePicture, ImagingRepairDifferences, ImagingRepaired, ImagingResidualRestored,
+    ImagingScopeCells, ImagingScopeTallies, ImagingSelectiveGrade, ImagingSharpen, ImagingSpreadJoined, ImagingSpreadReduced, ImagingStructureTensor,
+    ImagingTransfer, NegativeDesaturation, Opaque, PbrNeutral, PixelConversion, PopulationRelax, Premultiply,
+    PresentConvert, PresentConvertArray, PresentCopy, PresentCopyArray, Quantized, RampTotals, Reciprocal, SpreadResolve, StarInstrumentReach,
+    StarInstrumentSpread, StippleCentroid, StippleDots, StippleLabels, StippleMeasure, StippleSeeds, StippleStamp, ToneCurveLogarithmic, ToneCurveRational,
+    ToneCurveSegmented, ToneCurveSigmoid, UnitNormals, Unpremultiply, ViewportMarked, ViewportOccluded, ViewportOcclusionFiltered, ViewportShadowed,
+    WatercolorDried, WatercolorLaid, WatercolorSpread, ImagingWarp, ImagingWarpPlaces, ImagingWarpStrokes,
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [Mapper(RequiredMappingStrategy = RequiredMappingStrategy.Target, PropertyNameMappingStrategy = PropertyNameMappingStrategy.SnakeCase)]
@@ -29,6 +52,15 @@ public static partial class ShaderTypes {
 
     extension(bool value) {
         public uint Flag => value ? 1u : 0u;
+    }
+
+    extension(ColorEncoding encoding) {
+        internal shading_color_encoding Stored
+            => new() {
+                primaries = encoding.Gamut == Gamut.DisplayP3 ? shading_color_primaries.display_p3
+                    : encoding.Gamut == Gamut.Rec2020 ? shading_color_primaries.rec2020 : shading_color_primaries.rec709,
+                transfer = encoding.Transfer is Transfer.Linear ? shading_color_transfer.linear : shading_color_transfer.srgb,
+            };
     }
 
     internal static Blending_mode_code Code(this BlendingMode item)
@@ -49,12 +81,6 @@ public static partial class ShaderTypes {
             BlendingSpace.Signal => new Blending_parameters { space = Blending_space_code.signal },
         } with { mode = mode.Code(), white = space.White, luminance = space.Working.Luminance };
 
-    internal static film_stock_code Code(this FilmStock item)
-        => item.Map(vision3Tungsten500: film_stock_code.vision3_500t, vision3Daylight250: film_stock_code.vision3_250d, ektachrome100: film_stock_code.ektachrome_100d,
-            portra400: film_stock_code.portra_400, ektar100: film_stock_code.ektar_100, triX400: film_stock_code.tri_x_400, vision2383: film_stock_code.vision_2383,
-            kodachrome64: film_stock_code.kodachrome_64, threeStrip: film_stock_code.three_strip, dyeTransfer: film_stock_code.dye_transfer, colorInfrared: film_stock_code.color_infrared,
-            instant: film_stock_code.instant, colorPaper: film_stock_code.color_paper, silverPaper: film_stock_code.silver_paper, scanner: film_stock_code.scanner);
-
     internal static film_mark_code Code(this FilmMarkShape item)
         => item.Map(stroke: film_mark_code.stroke, particle: film_mark_code.particle, fiber: film_mark_code.fiber, mold: film_mark_code.mold, water: film_mark_code.water);
 
@@ -71,16 +97,9 @@ public static partial class ShaderTypes {
             PixelContent.Values => metal_pixel_alpha.opaque,
         };
 
-    internal static imaging_measure Code(this EdgeChannel item)
-        => item.Map(luma: imaging_measure.light, color: imaging_measure.power, hue: imaging_measure.hue, saturation: imaging_measure.saturation,
-            value: imaging_measure.peak, alpha: imaging_measure.coverage);
-
     // --- [RECORDS]
 
-    public static metal_iris_parameters Parameters(this Iris iris) => Map(iris) with {
-        blades = int.Min(iris.Blades, CameraTypes.iris_most_blades),
-        rotation = (float)double.Ieee754Remainder(iris.Rotation, double.Tau),
-    };
+    public static metal_iris_parameters Parameters(this Iris iris) => iris.Parameters(iris.Circumradius);
 
     public static Fin<metal_noise_source_parameters> Parameters(this NoiseSource source, double time, float fourthCoordinate = 0f) {
         metal_noise_source_parameters basis = source.Basis.Parameters();
@@ -211,11 +230,6 @@ public static partial class ShaderTypes {
     [MapNestedProperties(nameof(Octaves.Slope))]
     public static partial metal_octaves_parameters Parameters(this Octaves source);
 
-    [MapValue(nameof(metal_iris_parameters.skew), 0f)]
-    [MapValue(nameof(metal_iris_parameters.play), 0f)]
-    [MapValue(nameof(metal_iris_parameters.seed), 0u)]
-    private static partial metal_iris_parameters Map(Iris source);
-
     private static shading_camera_distortion Parameters(this LensDistortion lens)
         => new() { k1 = (float)lens.K1, k2 = (float)lens.K2, p1 = (float)lens.P1, p2 = (float)lens.P2, k3 = (float)lens.K3 };
 
@@ -267,12 +281,6 @@ public static partial class ShaderTypes {
     internal static partial Fringe_removal Parameters(this ImageFilter.FringeRemoval source, Light_weights light);
 
     internal static partial Flicker_removal Parameters(this ImageFilter.FlickerRemoval source);
-
-    internal static partial Foreground_estimate Parameters(this ImageFilter.Foreground source, uint refined);
-
-    internal static partial Mosaic_finish Finish(this Tiling.MosaicCells source);
-
-    internal static partial Mosaic_finish Finish(this Tiling.MosaicSites source);
 
     internal static metal_distribution_parameters Parameters(this Distribution source, Func<Picture, metal_table_texture> bind)
         => source switch {
@@ -370,8 +378,6 @@ public static partial class ShaderTypes {
         => new() { to_xyz = gamut.ToXyz.Packed(), from_xyz = Matrix4x4.Invert(gamut.ToXyz, out Matrix4x4 back) ? back.Packed() : default };
 
     internal static metal_grid_origin Parameters(this Point origin) => new() { x = uint.CreateSaturating(origin.X), y = uint.CreateSaturating(origin.Y) };
-
-    internal static film_stock_code Code(this Option<FilmStock> stock) => stock.Map(static held => held.Code()).IfNone(film_stock_code.none);
 
     [UserMapping]
     private static float Micrometers(UnitsNet.Length value) => (float)value.Micrometers;

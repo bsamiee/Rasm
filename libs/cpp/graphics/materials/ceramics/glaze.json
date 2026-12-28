@@ -106,7 +106,7 @@
             "base": "crackle",
             "melt": {
                 "cracks": {
-                    "pattern": { "network": { "sheets": 1, "ratio": 0.45, "segment": 5.0, "step": 0.105, "branches": 2, "branch_angle": 0.48, "branch_length": 0.28 }, "filling": { "base": "calcified_stain", "open": 0.3 }, "chips": { "base": "crumbled_lip", "size": 0.0015, "gathering": 0.0005 } },
+                    "pattern": { "network": { "sheets": 1, "ratio": 0.45, "segment": 5.0, "step": 0.1, "branches": 2, "branch_angle": 0.48, "branch_length": 0.28 }, "filling": { "base": "calcified_stain", "open": 0.3 }, "chips": { "base": "crumbled_lip", "size": 0.0015, "gathering": 0.0005 } },
                     "curl": 0.3,
                     "loosened": 1.7
                 },
@@ -155,7 +155,7 @@
         },
         "turquoise": {
             "base": "clear",
-            "source": "Haft rang and Mughal tiles with 2.2 to 2.4 percent copper oxide in 0.1 to 0.55 mm of alkaline glaze, https://discovery.ucl.ac.uk/1436575/1/1-s2.0-S0305440314002283-main.pdf",
+            "source": "Haft rang and Mughal tiles with 2.2 to 2.4 percent copper oxide in 0.1 to 0.55 mm of alkaline glaze, https://discovery.ucl.ac.uk/1436575/1/1-s2.0-S0305440314002283-main.pdf. Stray fitted to L* of 26 turquoise and 27 blue haft rang tiles, 5 and 6 units either way, https://sfera.unife.it/bitstream/11392/2389473/1/780.pdf",
             "melt": {
                 "pigments": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.0225 }], "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.002 }] },
                 "film": { "thickness": 0.0003, "cling": 0.3, "batch": 0.12, "drainage": 0.003, "gathering": 0.3, "roughness": 0.08, "ior": 1.55 },
@@ -163,7 +163,7 @@
             },
             "temperature": 1223.0,
             "spread": 15.0,
-            "stray": 0.2,
+            "stray": 0.25,
             "maturity": 1223.0,
             "pour": { "amplitude": 5e-5, "wavelength": 0.09 }
         },

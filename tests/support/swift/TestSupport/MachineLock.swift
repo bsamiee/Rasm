@@ -1,4 +1,4 @@
-internal import Dispatch
+internal import Files
 public import Foundation
 internal import System
 internal import Testing
@@ -9,52 +9,87 @@ public struct MachineLock: Sendable {
     private struct Holder: Codable {
         let name: String
         let process: Int32
-        let owner: Int32
+    }
+
+    private struct Mark: Codable {
         let epoch: String
+        let owner: Holder
+        let borrower: Holder?
     }
 
     private let file: URL
     private let epoch: String
-    private let line = DispatchQueue(label: "MachineLock")
 
     public init(_ file: URL, epoch: String = "") { (self.file, self.epoch) = (file, epoch) }
 
-    private var holder: Holder? {
-        switch FileManager.default.contents(atPath: file.path(percentEncoded: false)) {
-        case let mark? where !mark.isEmpty: do { return try JSONDecoder().decode(Holder.self, from: mark) } catch { return Holder(name: "An unknown process", process: 0, owner: 0, epoch: epoch) }
-        default: return nil
+    private var mark: Mark? {
+        get throws {
+            switch try file.contents() {
+            case let data? where !data.isEmpty:
+                do {
+                    let mark = try JSONDecoder().decode(Mark.self, from: data)
+                    return mark.epoch == epoch ? mark : nil
+                } catch { return Mark(epoch: epoch, owner: Holder(name: "An unknown process", process: 0), borrower: nil) }
+            default: return nil
+            }
         }
     }
+
+    private var lender: Mark? { get throws { try mark.flatMap { $0.owner.process == getppid() ? $0 : nil } } }
 
     @discardableResult public func withLock<Value>(recover: (_ holder: String) async throws -> Void = { _ in }, _ body: () async throws -> Value) async throws -> Value {
-        switch holder?.owner == getppid() {
-        case true: return try await marking(recover, body)
-        case false:
-            let turn = try await withCheckedThrowingContinuation { (turn: CheckedContinuation<FileDescriptor, any Error>) in
-                line.async {
-                    let path = FilePath(file.path(percentEncoded: false))
-                    turn.resume(with: Result { try FileDescriptor.open(path, .readWrite, options: [.create, .exclusiveLock, .closeOnExec], permissions: .ownerReadWrite) })
+        let loan = file.appendingPathExtension("loan")
+        let current = Holder(name: Test.current?.name ?? "A child process", process: getpid())
+        func begin(_ mark: Mark, after previous: Holder?) async throws {
+            switch previous {
+            case let dead?: try await recover("\(dead.name) in process \(dead.process)")
+            case nil: ()
+            }
+            try Task.checkCancellation()
+            try save(mark)
+        }
+        let borrowed: Value? =
+            switch try lender {
+            case .some:
+                try await locked(loan) { () async throws -> Value? in
+                    switch try lender {
+                    case let parent?:
+                        try await begin(Mark(epoch: epoch, owner: parent.owner, borrower: current), after: parent.borrower)
+                        return try await Result(catching: body).get { try save(Mark(epoch: epoch, owner: parent.owner, borrower: nil)) }
+                    case nil: return nil
+                    }
+                }
+            case nil: nil
+            }
+        return switch borrowed {
+        case let value?: value
+        case nil:
+            try await locked(file.appendingPathExtension("owner")) {
+                try await locked(loan) {
+                    let previous = try mark
+                    try await begin(Mark(epoch: epoch, owner: current, borrower: nil), after: previous?.borrower ?? previous?.owner)
+                }
+                return try await Result(catching: body).get {
+                    try await locked(loan) {
+                        switch try mark {
+                        case let active? where active.owner.process == current.process && active.borrower == nil: try save(nil)
+                        default: ()
+                        }
+                    }
                 }
             }
-            defer { do { try turn.close() } catch { preconditionFailure("\(file) stays locked: \(error)") } }
-            return try await marking(recover, body)
         }
     }
 
-    private func marking<Value>(_ recover: (_ holder: String) async throws -> Void, _ body: () async throws -> Value) async throws -> Value {
-        let before = holder
-        let lender = before.flatMap { before in before.owner == getppid() ? Holder(name: before.name, process: before.owner, owner: before.owner, epoch: epoch) : nil }
-        let own = Holder(name: Test.current?.name ?? "A child process", process: getpid(), owner: lender?.process ?? getpid(), epoch: epoch)
-        switch before {
-        case let dead? where dead.epoch == epoch && dead.process != getppid(): try await recover("\(dead.name) in process \(dead.process)")
-        case .some, nil: ()
-        }
-        try JSONEncoder().encode(own).write(to: file)
-        let result = await Result { try await body() }
-        switch holder?.process == own.process {
-        case true: try (lender.map { lender in try JSONEncoder().encode(lender) } ?? Data()).write(to: file)
-        case false: ()
-        }
-        return try result.get()
+    private func locked<Value>(_ url: URL, _ body: () async throws -> Value) async throws -> Value {
+        try Task.checkCancellation()
+        let descriptor = try FileDescriptor.open(url.filePath, .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite)
+        return try await Result {
+            do { try await descriptor.lock(.exclusive) } catch where Task.isCancelled { throw CancellationError() }
+            try Task.checkCancellation()
+            return try await body()
+        }.get { try descriptor.close() }
     }
+
+    private func save(_ mark: Mark?) throws { try (mark.map { try JSONEncoder().encode($0) } ?? Data()).write(to: file, options: .atomic) }
 }

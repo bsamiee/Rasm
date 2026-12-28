@@ -194,6 +194,13 @@ static inline auto read_or(const Texture texture, const uint2 at, const decltype
     return metal::is_null_texture(texture) ? absent : texture.read(at);
 }
 
+static inline auto sampled_or(const metal::texture2d<float> texture, const float2 uv, const float4 absent) -> float4 {
+    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+    return metal::is_null_texture(texture) ? absent : texture.sample(linear, uv, metal::level(0.0F));
+}
+
+static inline auto texel_under(const float2 uv, const uint2 extent) -> uint2 { return metal::min(uint2(metal::saturate(uv) * float2(extent)), metal::subsat(extent, uint2(1U))); }
+
 template <typename Texture, typename Value, typename Place>
 static inline auto write_bound(const Texture texture, const Value value, const Place at) -> void {
     metal::is_null_texture(texture) ? void() : texture.write(value, at);
@@ -231,6 +238,12 @@ static inline auto same_chart(const metal::texture2d<uint, metal::access::read> 
 static inline auto table_size(const metal_table_texture table) -> uint { return table.get_width() * table.get_height(); }
 
 static inline auto table_entry(const metal_table_texture table, const uint index) -> float4 { return table.read(uint2(index % table.get_width(), index / table.get_width())); }
+
+static inline auto table_sample(const metal::texture2d<float> table, const float2 uv) -> float4 {
+    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+    const float2 extent(texture_extent(table));
+    return table.sample(linear, (metal::saturate(uv) * (extent - 1.0F) + 0.5F) / extent, metal::level(0.0F));
+}
 
 template <typename Table>
 static inline auto ramp_sample(const Table table, const uint first, const uint count, const float offset, const float position) -> float4 {

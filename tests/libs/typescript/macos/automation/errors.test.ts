@@ -112,7 +112,7 @@ describe('AutomationError.Result', () => {
     });
 
     it.each([
-        { name: 'a session whose every field has a default', value: AutomationRpcs.LoginSession, failure: { reason: 'screenLocked' }, message: '{"reason":"screenLocked"}' },
+        { name: 'a login session', value: AutomationRpcs.LoginSession, failure: { reason: 'screenLocked' }, message: '{"reason":"screenLocked"}' },
         { name: 'text', value: Schema.String, failure: 'locked', message: 'locked' },
     ])('keeps a failure it cannot read a failure, over $name', ({ value, failure, message }) => {
         const read = Schema.decodeSync(Schema.toCodecJson(AutomationError.Result(value)))({ $error: failure }).pipe(Result.flip, Result.getOrThrow);

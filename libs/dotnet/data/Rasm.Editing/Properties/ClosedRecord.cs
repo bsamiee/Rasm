@@ -29,6 +29,11 @@ internal static class ClosedRecord {
     internal static bool Offers(Type root, Type held)
         => held is { IsAbstract: false, IsNestedPrivate: false, IsNestedFamily: false, IsNestedFamANDAssem: false } && (held.IsVisible || !root.IsVisible);
 
+    internal static string Identifier(Type root, Type held)
+        => held.DeclaringType is { } holder && Derives(holder, root) ? $"{Identifier(root, holder)}.{held.Name}" : held.Name;
+
+    private static bool Derives(Type held, Type root) => held.BaseType is { } parent && (parent.HasSameMetadataDefinitionAs(root) || Derives(parent, root));
+
     // --- [MEMBERS]
 
     internal static Seq<(string Name, string Identifier, object Item)> Members(Type root) => s_members(root);
@@ -40,7 +45,7 @@ internal static class ClosedRecord {
                                            from item in Read(root, member).ToSeq()
                                            where !Offers(root, item.GetType())
                                            select (Name: member.GetCustomAttribute<DisplayAttribute>()?.GetName() ?? StateShape.Worded(member.Name),
-                                               Identifier: owner == root ? member.Name : $"{owner.Name}.{member.Name}", Item: item)).DistinctBy(static row => row.Item)).Strict();
+                                               Identifier: owner == root ? member.Name : $"{Identifier(root, owner)}.{member.Name}", Item: item)).DistinctBy(static row => row.Item)).Strict();
     }
 
     private static Option<object> Read(Type root, MemberInfo member)

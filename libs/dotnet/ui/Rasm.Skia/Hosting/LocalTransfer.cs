@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using LanguageExt.ClassInstances;
+using Rasm.Editing;
 using Rasm.Skia.Interactions;
+using Wacton.Unicolour;
 
 namespace Rasm.Skia.Hosting;
 
@@ -17,7 +19,7 @@ public static class LocalTransfer {
     private static readonly Atom<Registry> s_registry = Atom(new Registry([], None));
 
     public static Option<string> Carry(DataTransfer transfer) {
-        return transfer is DataTransfer.Keys or DataTransfer.Color ? Some(Registered()) : None;
+        return transfer is Seq<Seq<Key>> or Unicolour ? Some(Registered()) : None;
 
         string Registered() {
             string id = Guid.NewGuid().ToString("N");
@@ -52,6 +54,6 @@ public static class LocalTransfer {
     public static Option<DataTransfer> Files(IEnumerable<string> paths) {
         Seq<FileSystemInfo> entries = toSeq(paths).Filter(static path => path.Length > 0)
             .Map(static FileSystemInfo (path) => Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path)).Strict();
-        return entries.IsEmpty ? None : new DataTransfer.Files(entries);
+        return entries.IsEmpty ? None : Some<DataTransfer>(entries);
     }
 }

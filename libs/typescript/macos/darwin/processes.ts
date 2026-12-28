@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { constants } from 'node:os';
-import { Array, ByteSize, Context, DateTime, Duration, Effect, Function, Layer, Option, type PlatformError, Record, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, ByteSize, Context, DateTime, Duration, Effect, Function, Layer, Option, type PlatformError, Record, Result, Schedule, Schema, Stream, String, Struct } from 'effect';
 import { Ffi } from '#/ffi';
 import { DarwinNotifications } from '#/notifications';
 import { sdk } from '#/sdk';
@@ -28,9 +28,20 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
         const find = (pid: number, method: string) =>
             Effect.suspend(() => {
                 const record = Buffer.alloc(kinfo_proc.size);
-                return sysctl(call(method, undefined, pid), Int32Array.of(CTL_KERN, KERN_PROC, KERN_PROC_PID, pid))(record).pipe(Effect.map((length) => Array.head(decodeRecords(record.subarray(0, length)))));
+                const called = call(method, functions.sysctl, pid);
+                return sysctl(
+                    called,
+                    Int32Array.of(CTL_KERN, KERN_PROC, KERN_PROC_PID, pid),
+                )(record).pipe(
+                    Effect.filterOrFail(
+                        (length) => length === 0 || length === record.length,
+                        (length) => Ffi.invalidError(called, `wrote ${length} of ${record.length} bytes`),
+                    ),
+                    Effect.map((length) => (length === 0 ? Option.none() : Option.some(decodeRecord(record)))),
+                );
             });
-        const readTable = Ffi.readRows(kinfo_proc.size, sysctl(call('list'), Int32Array.of(CTL_KERN, KERN_PROC, KERN_PROC_ALL))).pipe(Effect.map(decodeRecords));
+        const list = call('list', functions.sysctl);
+        const readTable = Ffi.readRows(kinfo_proc.size, sysctl(list, Int32Array.of(CTL_KERN, KERN_PROC, KERN_PROC_ALL)), list);
         const toEntry = Effect.fnUntraced(function* (record: ReturnType<typeof decodeRecords>[number], method: string) {
             const pid = record['kp_proc.p_pid'];
             const path = Buffer.alloc(PROC_PIDPATHINFO_MAXSIZE);
@@ -39,10 +50,11 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 () => functions.proc_pidpath(pid, path, path.length),
                 (length, errno) => length <= 0 && ![0, constants.errno.ENOENT, constants.errno.ESRCH].includes(errno),
             );
+            const started = startOf(record);
             return {
                 pid,
-                instance: instanceOf(record),
-                started: DateTime.makeUnsafe(startOf(record)),
+                instance: started.toString(),
+                started: DateTime.makeUnsafe(Number(started / 1000n)),
                 ppid: record['kp_eproc.e_ppid'],
                 pgid: record['kp_eproc.e_pgid'],
                 uid: record['kp_eproc.e_ucred.cr_uid'],
@@ -56,7 +68,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
         const verify = ({ pid, instance }: Instance, method: string) =>
             find(pid, method).pipe(
                 Effect.filterOrFail(
-                    Option.exists((record) => instanceOf(record) === instance),
+                    Option.exists((record) => startOf(record).toString() === instance),
                     () => Ffi.notFoundError(call(method, functions.sysctl, pid), `instance ${instance} of process ${pid} exited`),
                 ),
                 Effect.asVoid,
@@ -86,11 +98,20 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
             const length = yield* checkErrno(called, () => functions.proc_pidinfo(process.pid, flavor, 0n, info, size), isUnread).pipe(withVerifiedProcess(process, method));
             return yield* length === size ? Effect.succeed(info) : Effect.fail(Ffi.invalidError(called, `wrote ${length} of ${size} bytes`));
         });
-        const listDescriptors = ({ pid }: Instance, method: string) => Ffi.readRows(proc_fdinfo.size, (area) => checkErrno(call(method, functions.proc_pidinfo, pid), () => functions.proc_pidinfo(pid, PROC_PIDLISTFDS, 0n, area, area?.length ?? 0), isUnread)).pipe(Effect.map(decodeDescriptors));
+        const listDescriptors = ({ pid }: Instance, method: string) => {
+            const called = call(method, functions.proc_pidinfo, pid);
+            return Ffi.readRows(proc_fdinfo.size, (area) => checkErrno(called, () => functions.proc_pidinfo(pid, PROC_PIDLISTFDS, 0n, area, area?.length ?? 0), isUnread), called).pipe(Effect.map(decodeDescriptors));
+        };
         const readFile = Effect.fnUntraced(
             function* ({ pid }: Instance, descriptor: number) {
                 const info = Buffer.alloc(vnode_fdinfowithpath.size);
-                yield* checkErrno(call('openFiles', functions.proc_pidfdinfo, pid), () => functions.proc_pidfdinfo(pid, descriptor, PROC_PIDFDVNODEPATHINFO, info, info.length), isUnread);
+                const called = call('openFiles', functions.proc_pidfdinfo, pid);
+                yield* checkErrno(called, () => functions.proc_pidfdinfo(pid, descriptor, PROC_PIDFDVNODEPATHINFO, info, info.length), isUnread).pipe(
+                    Effect.filterOrFail(
+                        (length) => length === info.length,
+                        (length) => Ffi.invalidError(called, `descriptor ${descriptor} wrote ${length} of ${info.length} bytes`),
+                    ),
+                );
                 const file = decodeFile(info);
                 return {
                     descriptor,
@@ -106,42 +127,65 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
         );
         return {
             list: Effect.gen(function* () {
-                const listed = yield* Effect.flatMap(
-                    readTable,
-                    Effect.forEach((record) => toEntry(record, 'list')),
-                );
-                const running = new Map((yield* readTable).map((record) => [record['kp_proc.p_pid'], startOf(record)]));
-                return listed.filter(({ pid, started }) => running.get(pid) === DateTime.toEpochMillis(started));
+                const listed = yield* Effect.forEach(decodeRecords(yield* readTable), (record) => toEntry(record, 'list'));
+                const running = new Map(decodeStarts(yield* readTable).map((record) => [record['kp_proc.p_pid'], startOf(record).toString()]));
+                return listed.filter(({ pid, instance }) => running.get(pid) === instance);
             }),
             instance: read,
             verify: (process: Instance) => verify(process, 'verify'),
             watch: (pid: number) =>
                 Stream.unwrap(
                     Effect.gen(function* () {
-                        const replaced = `${module}/${pid}/exec`;
-                        const exited = `${module}/${pid}/exit`;
-                        const posted = yield* notifications.watch([replaced, exited]);
-                        yield* notifications.relay(replaced, { _tag: 'Process', pid, events: ['DISPATCH_PROC_EXEC'] });
-                        yield* notifications.relay(exited, { _tag: 'Process', pid, events: ['DISPATCH_PROC_EXIT'] });
-                        const replacements = posted.pipe(
-                            Stream.takeWhile((name) => name === replaced),
+                        const changed = `${module}/${pid}`;
+                        const posted = yield* notifications.watch([changed]);
+                        yield* notifications.relay(changed, { _tag: 'Process', pid, events: ['DISPATCH_PROC_EXEC', 'DISPATCH_PROC_EXIT'] });
+                        const first = yield* read(pid);
+                        const updates = posted.pipe(
+                            Stream.merge(Stream.fromSchedule(Schedule.spaced('1 second')), { haltStrategy: 'left' }),
                             Stream.mapEffect(() => read(pid)),
                             Stream.catchReason('PlatformError', 'NotFound', () => Stream.empty),
                         );
-                        return Stream.fromEffect(read(pid)).pipe(Stream.concat(replacements), Stream.changes);
+                        return Stream.make(first).pipe(
+                            Stream.concat(updates),
+                            Stream.takeWhile(({ instance, stat }) => instance === first.instance && stat !== 'SZOMB'),
+                            Stream.changesWith((previous, current) => Option.getOrUndefined(previous.executable) === Option.getOrUndefined(current.executable) && previous.comm === current.comm),
+                        );
                     }),
                 ),
             invocation: Effect.fnUntraced(function* (process: Instance) {
                 const called = call('invocation', functions.sysctl, process.pid);
-                const argumentArea = yield* Ffi.readRows(1, sysctl(called, Int32Array.of(CTL_KERN, KERN_PROCARGS2, process.pid))).pipe(withVerifiedProcess(process, 'invocation'));
-                const count = argumentArea.readInt32LE();
-                const zero = argumentArea.indexOf(0, Int32Array.BYTES_PER_ELEMENT);
-                const strings = argumentArea.toString('utf-8', Int32Array.BYTES_PER_ELEMENT + (Math.trunc((zero - Int32Array.BYTES_PER_ELEMENT) / BigUint64Array.BYTES_PER_ELEMENT) + 1) * BigUint64Array.BYTES_PER_ELEMENT).split('\0');
-                yield* zero !== -1 && strings.at(-1) === '' && strings.length > count ? Effect.void : Effect.fail(Ffi.invalidError(called, `KERN_PROCARGS2 held ${strings.length - 1} strings for ${count} arguments`));
-                const variables = strings.slice(count, -1);
-                const end = variables.indexOf('');
-                const environment = Record.fromEntries(Array.filterMap(variables.slice(0, end).toReversed(), (variable) => Result.liftPredicate(variable.indexOf('='), (equals) => equals > 0, Function.constVoid).pipe(Result.map((equals) => [variable.slice(0, equals), variable.slice(equals + 1)] as const))));
-                return { executable: argumentArea.toString('utf-8', Int32Array.BYTES_PER_ELEMENT, zero), arguments: strings.slice(0, count), environment: end === -1 ? Option.none() : Option.some(environment) };
+                const area = yield* Ffi.readRows(1, sysctl(called, Int32Array.of(CTL_KERN, KERN_PROCARGS2, process.pid)), called).pipe(withVerifiedProcess(process, 'invocation'));
+                const header = Int32Array.BYTES_PER_ELEMENT;
+                const alignment = BigUint64Array.BYTES_PER_ELEMENT;
+                const zero = area.indexOf(0, header);
+                const start = header + Math.ceil((zero + 1 - header) / alignment) * alignment;
+                yield* zero >= header && start <= area.length ? Effect.void : Effect.fail(Ffi.invalidError(called, `KERN_PROCARGS2 held no complete executable in ${area.length} bytes`));
+                const count = area.readInt32LE();
+                const ends = Array.unfold({ from: start, remaining: count }, ({ from, remaining }) =>
+                    remaining > 0
+                        ? Option.map(
+                              Option.liftPredicate(area.indexOf(0, from), (end) => end >= 0),
+                              (end) => [end, { from: end + 1, remaining: remaining - 1 }] as const,
+                          )
+                        : Option.none(),
+                );
+                yield* ends.length === count ? Effect.void : Effect.fail(Ffi.invalidError(called, `KERN_PROCARGS2 held ${ends.length} strings for ${count} arguments`));
+                const offset = (index: number) => (ends[index - 1] ?? start - 1) + 1;
+                return {
+                    executable: area.toString('utf-8', header, zero),
+                    arguments: ends.map((end, index) => area.toString('utf-8', offset(index), end)),
+                    get environment() {
+                        const from = offset(count);
+                        const end = area.indexOf('\0\0', from - 1);
+                        return end === -1
+                            ? Option.none()
+                            : Option.some(
+                                  Record.fromEntries(
+                                      Array.filterMap(area.toString('utf-8', from, end).split('\0').toReversed(), (variable) => Result.liftPredicate(variable.indexOf('='), (equals) => equals > 0, Function.constVoid).pipe(Result.map((equals) => [variable.slice(0, equals), variable.slice(equals + 1)] as const))),
+                                  ),
+                              );
+                    },
+                };
             }),
             workingDirectory: (process: Instance) => Effect.map(readInfo(process, 'workingDirectory', PROC_PIDVNODEPATHINFO, proc_vnodepathinfo.size), (info) => Ffi.decodeStruct(proc_vnodepathinfo.fields)(info)['pvi_cdir.vip_path']),
             architecture: Effect.fnUntraced(function* (process: Instance) {
@@ -185,11 +229,12 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeRecord = Ffi.decodeStruct(sdk.structs.kinfo_proc.fields);
 const decodeRecords = Ffi.decodeStructs(sdk.structs.kinfo_proc);
+const decodeStarts = Ffi.decodeStructs({ size: sdk.structs.kinfo_proc.size, fields: Struct.pick(sdk.structs.kinfo_proc.fields, ['kp_proc.p_pid', 'kp_proc.p_starttime.tv_sec', 'kp_proc.p_starttime.tv_usec']) });
 const decodeDescriptors = Ffi.decodeStructs(sdk.structs.proc_fdinfo);
 const decodeFile = Ffi.decodeStruct(sdk.structs.vnode_fdinfowithpath.fields);
-const instanceOf = (record: ReturnType<typeof decodeRecords>[number]) => `${record['kp_proc.p_starttime.tv_sec']}`;
-const startOf = (record: ReturnType<typeof decodeRecords>[number]) => Number(record['kp_proc.p_starttime.tv_sec']) * 1000 + Math.trunc(record['kp_proc.p_starttime.tv_usec'] / 1000);
+const startOf = (record: ReturnType<typeof decodeStarts>[number]) => record['kp_proc.p_starttime.tv_sec'] * 1_000_000n + BigInt(record['kp_proc.p_starttime.tv_usec']);
 const isUnread = (length: number, errno: number) => length <= 0 && errno !== 0;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

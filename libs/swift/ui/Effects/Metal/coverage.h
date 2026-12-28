@@ -2,7 +2,6 @@
 
 #include <metal_stdlib>
 
-#include "graphics/effects/blur.h"
 #include "graphics/effects/effect.h"
 #include "graphics/shading/textures.h"
 

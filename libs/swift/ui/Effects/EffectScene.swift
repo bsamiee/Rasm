@@ -11,6 +11,7 @@ internal import simd
     public enum Eye: Sendable {
         case camera(Camera)
         case photograph(BackgroundCamera = BackgroundCamera(), height: Float = 1.6)
+        case panorama(height: Float = 1.6)
     }
 
     @MemberwiseInit(.public) public struct Whole: Sendable {
@@ -62,6 +63,11 @@ extension EffectScene.Eye {
         case .photograph(let camera, let eyeHeight):
             var pose = camera.parameters(width: width, height: height)
             pose.view_to_world.rows.3 = SIMD4(0, eyeHeight, 0, 1)
+            return shading_camera_view(camera: pose, depth: shading_camera_depth(scale: 1, offset: 0, empty: 0, reciprocal: 0), jitter: .zero)
+        case .panorama(let eyeHeight):
+            var pose = BackgroundCamera(direction: SIMD3(0, 0, -1)).parameters(width: width, height: height)
+            pose.view_to_world.rows.3 = SIMD4(0, eyeHeight, 0, 1)
+            (pose.lens.kind, pose.lens.size) = (.equirectangular, SIMD2(2 * .pi, .pi))
             return shading_camera_view(camera: pose, depth: shading_camera_depth(scale: 1, offset: 0, empty: 0, reciprocal: 0), jitter: .zero)
         }
     }

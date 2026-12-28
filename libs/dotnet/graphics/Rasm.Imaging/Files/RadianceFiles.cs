@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Drawing;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -52,14 +53,14 @@ internal static class RadianceFiles {
         public Fin<PixelContent> Content
             => Find(Primaries).Match(
                 None: static () => Fin.Succ(Gamut.StandardRgb),
-                Some: static text => LutFormat.Numbers(text).Bind(static held => held is [var redX, var redY, var greenX, var greenY, var blueX, var blueY, var whiteX, var whiteY]
+                Some: static text => LutText.Numbers(text).Bind(static held => held is [var redX, var redY, var greenX, var greenY, var blueX, var blueY, var whiteX, var whiteY]
                     ? Gamut.Of(new(redX, redY), new(greenX, greenY), new(blueX, blueY), new WhitePoint(whiteX, whiteY)).ToOption() : None)
                     .ToFin(Fault.Of(ImagingReason.Malformed, (Primaries, text))))
                 .Map<PixelContent>(static gamut => new PixelContent.Colors(AlphaConvention.Opaque, ColorEncoding.Linear(gamut)));
 
         public Fin<Vector3> Gain
             => Variables.Filter(static row => row.Key is Exposure or Correction)
-                .Traverse(static row => LutFormat.Numbers(row.Value).Bind(static held => held switch {
+                .Traverse(static row => LutText.Numbers(row.Value).Bind(static held => held switch {
                     [> 0f and var one] => Some(new Vector3(one)),
                     [> 0f and var red, > 0f and var green, > 0f and var blue] => Some(new Vector3(red, green, blue)),
                     _ => None,
@@ -71,7 +72,31 @@ internal static class RadianceFiles {
 
     // --- [READING]
 
-    internal static IO<FileMetadata> Described(Stream stream, string path) => IO.lift(() => Opened(stream, path).Map(static header => header.Metadata));
+    internal static IO<OpenedImage> Image(ImageBytes bytes, string path)
+        => from stream in use(() => ImageFile.Reader(bytes))
+           from header in IO.lift(() => Opened(stream, path))
+           let lines = new Scanlines(stream, header)
+           select new OpenedImage(header.Metadata, IO.pure(Seq<string>()), reading => IO.lift(reading.Layer.Match(
+               Some: static layer => Fault.Of(ImagingReason.NoSamples, layer), None: () => Pixels(lines, header, path, reading))));
+
+    private static Fin<PixelStream> Pixels(Scanlines lines, Header header, string path, ImageReading reading)
+        => from stated in header.Content
+           from gain in header.Gain
+           from space in header.Find(Format).IfNone(Rgbe) switch {
+               Rgbe => Fin.Succ(Matrix4x4.Identity),
+               Xyze => stated.Encoding.Map(static encoding => encoding.Gamut.FromXyz).IfNone(Matrix4x4.Identity),
+               var other => Fault.Of(ImagingReason.Unsupported, (path, other)),
+           }
+           from extent in header.Lines.Name is 'X'
+               ? PixelExtent.Validated(header.Lines.Count, header.Samples.Count) : PixelExtent.Validated(header.Samples.Count, header.Lines.Count)
+           let light = space * Matrix4x4.CreateScale(gain)
+           let content = reading.Values ? new PixelContent.Values() : stated
+           select PixelStream.Declared(extent, content) with {
+               Read = region => IO.lift(Fin<PixelFrame> (environment) => PixelExtent.Validated(region.Width, region.Height).Bind(size => {
+                   (PixelFrame frame, Memory2D<Vector4> canvas) = PixelFrame.Blank(region.Location, size, extent, content);
+                   return frame.Checked(path, reading.Partial, lines.Fill(region, light, canvas, environment.Token).AsEnumerable());
+               })),
+           };
 
     private static Fin<Header> Opened(Stream stream, string path) {
         Seq<string> lines = toSeq(Enumerable.InfiniteSequence(0, 1).Select(_ => Line()).TakeWhile(static line => line.Length > 0)).Strict();
@@ -93,41 +118,52 @@ internal static class RadianceFiles {
                     : Fault.Of(ImagingReason.Malformed, (path, text));
     }
 
-    internal static IO<PixelFrame> Decoded(Stream stream, string path)
-        => from header in IO.lift(() => Opened(stream, path))
-           from content in IO.lift(header.Content)
-           from gain in IO.lift(header.Gain)
-           from space in IO.lift(header.Find(Format).IfNone(Rgbe) switch {
-               Rgbe => Fin.Succ(Matrix4x4.Identity),
-               Xyze => content.Encoding.Map(static encoding => encoding.Gamut.FromXyz).IfNone(Matrix4x4.Identity),
-               var other => Fault.Of(ImagingReason.Unsupported, (path, other)),
-           })
-           from extent in IO.lift(header.Lines.Name is 'X'
-               ? PixelExtent.Validated(header.Lines.Count, header.Samples.Count) : PixelExtent.Validated(header.Samples.Count, header.Lines.Count))
-           from frame in PixelFrame.Filled(extent, content, canvas => IO.lift(Fin<Unit> (environment) =>
-               Filled(stream, header, space * Matrix4x4.CreateScale(gain), canvas, environment.Token)))
-           select frame;
+    private sealed class Scanlines(Stream stream, Header header) {
+        private readonly Lock _gate = new();
+        private readonly long[] _starts = [stream.Position, .. new long[header.Lines.Count]];
+        private int _known;
 
-    private static Fin<Unit> Filled(Stream stream, Header header, Matrix4x4 light, Memory2D<Vector4> canvas, CancellationToken token) {
-        int width = header.Samples.Count;
-        using MemoryOwner<byte> owner = MemoryOwner<byte>.Allocate(checked(4 * width));
-        Span2D<Vector4> pixels = canvas.Span;
-        for (int line = 0; line < header.Lines.Count; line++) {
-            if (token.IsCancellationRequested) return Errors.Cancelled;
-            if (!Scanline(stream, owner.Span, width)) return Fault.Of(ImagingReason.Malformed, line);
+        internal Option<PixelDamage> Fill(Rectangle region, Matrix4x4 light, Memory2D<Vector4> canvas, CancellationToken token) {
+            (int low, int high) = header.Lines.Name is 'X' ? (region.Left, region.Right) : (region.Top, region.Bottom);
+            int first = header.Lines.Ascends ? low : header.Lines.Count - high;
+            int width = header.Samples.Count;
+            using MemoryOwner<byte> owner = MemoryOwner<byte>.Allocate(checked(4 * width));
+            Span2D<Vector4> pixels = canvas.Span;
+            pixels.Clear();
+            for (int line = first; line < first + high - low; line++) {
+                token.ThrowIfCancellationRequested();
+                if (!Read(line, owner.Span)) return new PixelDamage(region, Fault.Of(ImagingReason.Malformed, line));
 
-            ReadOnlySpan<byte> coded = owner.Span;
-            int across = header.Lines.Ascends ? line : header.Lines.Count - 1 - line;
-            for (int sample = 0; sample < width; sample++) {
-                int along = header.Samples.Ascends ? sample : width - 1 - sample;
-                byte exponent = coded[3 * width + sample];
-                Vector3 stored = new Vector3(coded[sample] + 0.5f, coded[width + sample] + 0.5f, coded[2 * width + sample] + 0.5f) * (exponent is 0 ? 0f : float.ScaleB(1f, exponent - 136));
-                (int y, int x) = header.Lines.Name is 'X' ? (along, across) : (across, along);
-                pixels[y, x] = new Vector4(Vector3.Transform(stored, light), 1f);
+                ReadOnlySpan<byte> coded = owner.Span;
+                int across = header.Lines.Ascends ? line : header.Lines.Count - 1 - line;
+                for (int sample = 0; sample < width; sample++) {
+                    int along = header.Samples.Ascends ? sample : width - 1 - sample;
+                    (int y, int x) = header.Lines.Name is 'X' ? (along, across) : (across, along);
+                    if (!region.Contains(x, y)) continue;
+
+                    byte exponent = coded[3 * width + sample];
+                    Vector3 stored = new Vector3(coded[sample] + 0.5f, coded[width + sample] + 0.5f, coded[2 * width + sample] + 0.5f) * (exponent is 0 ? 0f : float.ScaleB(1f, exponent - 136));
+                    pixels[y - region.Top, x - region.Left] = new Vector4(Vector3.Transform(stored, light), 1f);
+                }
             }
+
+            return None;
         }
 
-        return unit;
+        private bool Read(int line, Span<byte> planes) {
+            lock (_gate) {
+                int next = int.Min(_known, line);
+                do {
+                    stream.Position = _starts[next];
+                    if (!Scanline(stream, planes, header.Samples.Count)) return false;
+
+                    _starts[++next] = stream.Position;
+                    _known = int.Max(_known, next);
+                } while (next <= line);
+
+                return true;
+            }
+        }
     }
 
     private static bool Scanline(Stream stream, Span<byte> planes, int width) {
@@ -149,7 +185,8 @@ internal static class RadianceFiles {
                 if (value < 0) return false;
 
                 plane[..count].Fill((byte)value);
-                stream.ReadExactly(code > LongestLiteral ? [] : plane[..count]);
+                if (code <= LongestLiteral && stream.ReadAtLeast(plane[..count], count, throwOnEndOfStream: false) < count) return false;
+
                 plane = plane[count..];
             }
         }

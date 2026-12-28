@@ -14,7 +14,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 1.0F) material_shrinkage {
+typedef struct ROLE(finish, 1.0F) SUBJECT(age) material_shrinkage {
     material_fractures pattern MEANING("Plan of the cracks, drawn at any size: how plates part, stray and settle, what lies in a crack and how its lips broke. The law below brings it to scale, opens "
                                        "it and gives its depth and curl");
     float depth PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth of the layer that dried, cooled or cured, which sets how far apart it cracks, 0 for a sound one") USUAL(0.0003F, 0.1F);
@@ -35,8 +35,6 @@ typedef struct ROLE(finish, 1.0F) material_shrinkage {
 #ifdef __METAL_VERSION__
     auto active(const float layer) const -> bool { return layer * spacing * loss > 0.0F && pattern.network.active(); }
 
-    auto active() const -> bool { return active(depth); }
-
     auto ripened() const -> float { return safe_div(cycles, cycles + ripening); }
 
     auto reached(const thread Surface_state& held) const -> Dual<2> { return saturate(shrunk * (1.0F - drying * held.moisture.field())); }
@@ -44,8 +42,6 @@ typedef struct ROLE(finish, 1.0F) material_shrinkage {
     auto breadth(const float layer) const -> float;
 
     auto cracks(const float layer, const uint piece = 0U) const -> material_fractures;
-
-    auto cracks() const -> material_fractures { return cracks(depth); }
 
     auto split(const thread material_fractures& set, const thread Fracture_ground& ground, const Dual<2>& reached, const float beyond = 0.0F) const -> Fractured;
 
@@ -107,38 +103,37 @@ inline auto material_shrinkage::breadth(const float layer) const -> float {
 template <typename Older>
 [[gnu::always_inline]] inline auto material_shrinkage::parted(const thread Surface_state& held, const Dual<2>& reached, const Older older) const -> Surface_state {
     const auto plated = [&] {
-        const material_fractures set = cracks();
+        const material_fractures set = cracks(depth);
         const Fractured found = split(set, held, reached);
-        return bordered(set, found, fractured(set, found, held, [&](const Surface_state plate) { return older(plate, found); }, reached));
+        return bordered(set, found, set.sealed(older(set.parted(held, found)), held, filled(set, found, reached)));
     };
-    return reached.value > 0.0F && active() ? plated() : older(held, Fractured{.edge = INFINITY, .stock = held.stock});
+    return reached.value > 0.0F && active(depth) ? plated() : older(held);
 }
 
 [[gnu::always_inline]] inline auto material_shrinkage::broken(const thread Surface_state& held, const Dual<2>& pressed) const -> Surface_state {
     const Surface_piece plate = held.pieces.finest();
     const Dual<2> brittle = saturate(pressed * (1.0F - drying * held.moisture.field()));
-    return with<&material_shrinkage::depth>(*this, plate.key != 0U && metal::isfinite(plate.depth) ? plate.depth : depth).parted(
-        held, brittle, [](const Surface_state left, const Fractured&) { return left; });
+    return with<&material_shrinkage::depth>(*this, plate.key != 0U && metal::isfinite(plate.depth) ? plate.depth : depth).parted(held, brittle, [](const Surface_state left) { return left; });
 }
 
 [[gnu::always_inline]] inline auto material_shrinkage::lost(const Surface_state held) const -> Surface_loss {
     const Dual<2> share = reached(held);
     const auto opened = [&] {
-        const material_fractures set = cracks();
-        const Fractured crack = split(set, Fracture_ground::on(held), share);
+        const material_fractures set = cracks(depth);
+        const Fractured crack = split(set, Fracture_ground::on(held, {.own = held.unit.own}, held.surroundings.worn.value), share);
         return Surface_loss{filled(set, crack, share).taken, crack.stock};
     };
-    return share.value > 0.0F && active() ? opened() : Surface_loss{Dual<2>(), held.site};
+    return share.value > 0.0F && active(depth) ? opened() : Surface_loss{Dual<2>(), held.site};
 }
 
 [[gnu::always_inline]] inline auto material_shrinkage::operator()(const Surface_state held, const Surface_state found) const -> Surface_state {
     const Dual<2> share = reached(found);
     const auto plated = [&] {
-        const material_fractures set = cracks();
-        const Fractured crack = split(set, with<&Fracture_ground::worn>(Fracture_ground::on(found), held.surroundings.worn.value), share);
+        const material_fractures set = cracks(depth);
+        const Fractured crack = split(set, Fracture_ground::on(found, {.own = found.unit.own}, held.surroundings.worn.value), share);
         return bordered(set, crack, set.finished(held, found, crack, share));
     };
-    return share.value > 0.0F && active() ? plated() : held;
+    return share.value > 0.0F && active(depth) ? plated() : held;
 }
 
 #endif

@@ -1,33 +1,128 @@
 {
     "material_constituent": { "crust": { "color": [0.42, 0.27, 0.16], "free_path": [0.0006, 0.0003, 0.00015], "roughness": 0.45, "ior": 1.5 } },
+    "material_strands": {
+        "scars": { "length": 0.05, "length_spread": 1.0, "width": 0.0011, "width_spread": 0.8, "depth": 5e-5, "depth_spread": 0.7, "curvature_spread": 14.0, "orientation_spread": 3.0, "density": 0.012, "density_spread": 1.0, "taper": 0.7, "seed": 8 },
+        "corium": { "length": 0.0012, "length_spread": 1.0, "width": 5.7e-5, "width_spread": 1.5, "depth": 2.5e-5, "depth_spread": 0.6, "curvature_spread": 900.0, "orientation_spread": 3.1416, "density": 1.2, "density_spread": 0.8, "taper": 0.6, "seed": 31 }
+    },
+    "material_grain_pattern": {
+        "calf": {
+            "rows": { "pitch": [0.0009, 0.0008], "stagger": 0.5, "irregularity": 0.6 },
+            "bend": 0.2,
+            "width": 0.35,
+            "steepness": 0.24,
+            "fullness": 0.9,
+            "spread": 0.35,
+            "rounding": 0.5,
+            "sets": 2,
+            "ratio": 0.45,
+            "persistence": 0.7,
+            "patch": 0.05,
+            "patching": 0.35,
+            "strain": 0.1,
+            "regions": { "belly": 0.6, "neck": 0.8 },
+            "seed": 2
+        },
+        "pebble": {
+            "rows": { "pitch": [0.0046, 0.0038], "stagger": 0.5, "irregularity": 0.65 },
+            "bend": 0.2,
+            "width": 0.3,
+            "steepness": 0.45,
+            "fullness": 0.8,
+            "spread": 0.35,
+            "rounding": 0.5,
+            "sets": 3,
+            "ratio": 0.4,
+            "persistence": 0.6,
+            "patch": 0.06,
+            "patching": 0.4,
+            "strain": 0.5,
+            "regions": { "belly": 0.8, "neck": 0.6 },
+            "seed": 1
+        },
+        "shoulder": { "base": "calf", "rows": { "pitch": [0.0016, 0.0013] }, "steepness": 0.24, "regions": { "belly": 0.6, "neck": 1.2 }, "seed": 4 },
+        "morocco": {
+            "rows": { "pitch": [0.0011, 0.0013], "stagger": 0.5, "irregularity": 0.5 },
+            "joined": [1.0, 2.4],
+            "bend": 0.2,
+            "width": 0.5,
+            "steepness": 0.4,
+            "fullness": 1.2,
+            "spread": 0.3,
+            "rounding": 0.5,
+            "sets": 2,
+            "ratio": 0.4,
+            "persistence": 0.5,
+            "patch": 0.04,
+            "patching": 0.3,
+            "strain": 0.2,
+            "regions": { "belly": 0.7, "neck": 0.4 },
+            "seed": 3
+        },
+        "boarded": { "source": "Rolled under a cork board along the spine, then across it", "base": "calf", "rows": { "pitch": [0.0012, 0.0012], "stagger": 0.0, "irregularity": 0.35 }, "steepness": 0.3, "strain": 0.4, "seed": 9 },
+        "pigskin": {
+            "rows": { "pitch": [0.0036, 0.0032], "stagger": 0.5, "irregularity": 0.4 },
+            "bend": 0.2,
+            "width": 0.35,
+            "steepness": 0.14,
+            "fullness": 0.9,
+            "spread": 0.3,
+            "rounding": 0.5,
+            "sets": 3,
+            "ratio": 0.4,
+            "persistence": 0.8,
+            "patch": 0.05,
+            "patching": 0.3,
+            "strain": 0.1,
+            "regions": { "belly": 0.6, "neck": 0.4 },
+            "seed": 5
+        },
+        "lambskin": { "base": "calf", "rows": { "pitch": [0.0007, 0.0006] }, "steepness": 0.12, "strain": 0.15, "seed": 6 },
+        "ostrich": { "rows": { "pitch": [0.0032, 0.0028], "stagger": 0.5, "irregularity": 0.7 }, "bend": 0.2, "width": 0.18, "steepness": 0.3, "fullness": 1.0, "spread": 0.4, "rounding": 0.5, "sets": 2, "ratio": 0.45, "persistence": 0.7, "strain": 0.1, "seed": 7 },
+        "haircell": {
+            "source": "Deviation of 16.4 and 17.5 um over 3 mm of two embossed leathers, nanovea.com processed leather surface finish",
+            "rows": { "pitch": [0.0014, 0.0013], "stagger": 0.5, "irregularity": 0.8 },
+            "bend": 0.2,
+            "width": 0.35,
+            "steepness": 0.22,
+            "fullness": 1.3,
+            "spread": 0.25,
+            "rounding": 0.5,
+            "sets": 1,
+            "ratio": 0.5,
+            "persistence": 1.0,
+            "seed": 8
+        }
+    },
     "material_follicles": {
-        "calf": { "base": "cattle", "groups": { "pitch": [0.00023, 0.00019] }, "radius": 2e-5, "source": "Follicles keep their number while the skin grows, so a calf is denser than grown cattle, doi 10.1071/AR9540745. Density authored" },
+        "calf": { "base": "cattle", "groups": { "pitch": [0.00032, 0.00028] }, "spacing": 0.00012, "radius": 1.5e-5, "source": "Follicles keep their number while the skin grows, so a calf is denser than grown cattle, doi 10.1071/AR9540745. Density authored" },
         "cattle": {
-            "groups": { "pitch": [0.00027, 0.00023], "stagger": 0.5, "irregularity": 0.5 },
-            "members": 1,
-            "closed": 0.05,
-            "radius": 3e-5,
-            "radius_spread": 0.3,
-            "slant": 0.6,
+            "groups": { "pitch": [0.00039, 0.00034], "stagger": 0.5, "irregularity": 0.5 },
+            "members": 3,
+            "spacing": 0.00014,
+            "gathering": 1.0,
+            "scatter": 0.6,
+            "radius": 1.8e-5,
+            "radius_spread": 0.17,
+            "slant": 0.89,
             "depth": 1.2,
             "thinning": 0.5,
             "regions": { "belly": 0.4 },
-            "source": "1344 to 1920 follicles per cm2 on back and side of grown cattle, 2000 to 2496 on neck, belly and upper limbs, doi 10.1007/BF01463867. Mouths authored"
+            "source": "Open mouths of one sample of cow crust, 2263 per cm2 at 51 um across and 1.89 times as long as wide, JALCA 111:308, 2016. Hairs drawn together in threes, authored"
         },
         "goat_coarse": {
-            "groups": { "pitch": [0.00064, 0.00052], "stagger": 0.5, "irregularity": 0.35 },
+            "groups": { "pitch": [0.000628, 0.00051], "stagger": 0.5, "irregularity": 0.35 },
             "members": 3,
             "spacing": 0.00014,
             "arch": 0.35,
             "scatter": 0.0875,
-            "radius": 2e-5,
+            "radius": 1.7e-5,
             "radius_spread": 0.2,
-            "slant": 0.8,
+            "slant": 1.16,
             "depth": 1.5,
             "thinning": 0.5,
-            "source": "31 follicles per mm2 on the back and 10 on the belly of a black goat, bjvr.uobasrah.edu.iq/article_174163. Groups authored"
+            "source": "Open mouths of goat crust, 936 coarse and 1248 fine per cm2 at 2.16 times as long as wide, neighbors 36 um apart, JALCA 111:308, 2016. Rows of 3 authored"
         },
-        "goat_fine": { "base": "goat_coarse", "members": 7, "spacing": 6e-5, "radius": 1.1e-5, "slant": 0.6, "depth": 1.2 },
+        "goat_fine": { "base": "goat_coarse", "members": 4, "spacing": 3.6e-5, "radius": 9.4e-6, "source": "Same" },
         "pig": {
             "groups": { "pitch": [0.0036, 0.0032], "stagger": 0.5, "irregularity": 0.4 },
             "members": 3,
@@ -45,7 +140,7 @@
             "source": "24 to 28 hairs per cm2 of back, doi 10.3389/fcell.2021.721979. Groups authored"
         },
         "ostrich": {
-            "groups": { "pitch": [0.014, 0.0078], "stagger": 0.5, "irregularity": 0.3, "division": 1.0 },
+            "groups": { "pitch": [0.0118, 0.01365], "stagger": 0.5, "irregularity": 0.3 },
             "members": 1,
             "bald": 0.15,
             "thinning": 0.5,
@@ -54,28 +149,20 @@
             "radius_spread": 0.08,
             "depth": 0.45,
             "lid": 0.55,
-            "nodule": 0.00172,
+            "nodule": 0.00152,
             "rise": 0.2,
             "oval": 0.18,
             "lean": 0.4,
             "stain": 0.45,
-            "source": "Quill nodules 3.42 to 3.45 mm across at 159 to 244 days, doi 10.4102/jsava.v91i0.2000. Density and height authored"
+            "source": "60.1 quills per dm2 at 3.04 mm on the crown, 35.7 at 3.59 mm on the lower flank, Brand et al. 2018, doi 10.4314/sajas.v48i1.20. Height authored",
+            "regions": { "belly": 0.24 }
         }
     },
-    "material_buffing": {
-        "suede": {
-            "nap": "suede",
-            "fibers": { "length": 0.0005, "length_spread": 0.7, "width": 5e-5, "width_spread": 0.6, "depth": 3e-5, "depth_spread": 0.6, "curvature_spread": 700.0, "orientation_spread": 0.7, "density": 1.3, "density_spread": 0.8, "taper": 0.8, "seed": 4 },
-            "matting": 0.0002,
-            "gap": 0.45,
-            "sanding": 1.0
-        },
-        "nubuck": { "nap": { "direction": 0.4, "lean": 0.8, "disorder": 0.3, "strokes": 0.5, "stroke_length": 0.07, "stroke_width": 0.03, "length": 8e-5, "clump": 0.0003, "hollow": 0.35, "cover": 0.35, "seed": 2 }, "sanding": 0.35 }
-    },
-    "material_strands": { "scars": { "length": 0.05, "length_spread": 1.0, "width": 0.0011, "width_spread": 0.8, "depth": 5e-5, "depth_spread": 0.7, "curvature_spread": 14.0, "orientation_spread": 3.0, "density": 0.012, "density_spread": 1.0, "taper": 0.7, "seed": 8 } },
     "material_hide": {
-        "calf": { "body": "crust", "anatomy": "side", "grain": "calf", "folds": "folded", "follicles": [{ "name": "cattle", "base": "calf" }], "scars": "scars", "uptake": 0.6, "matting": 0.5, "diffuse_roughness": 0.4, "seed": 1 },
+        "calf": { "synonyms": ["calfskin", "box calf"], "body": "crust", "anatomy": "side", "grain": "calf", "folds": "folded", "follicles": [{ "name": "cattle", "base": "calf" }], "scars": "scars", "uptake": 0.6, "matting": 0.5, "diffuse_roughness": 0.4, "seed": 1, "plating": 0.5 },
+        "boarded_calf": { "synonyms": ["willow calf", "box grain"], "base": "calf", "grain": "boarded", "folds": { "steepness": 0.0 }, "seed": 12 },
         "cow": {
+            "synonyms": ["milled cowhide", "pebble grain leather"],
             "body": { "base": "crust", "roughness": 0.3 },
             "anatomy": "bend",
             "grain": "pebble",
@@ -84,15 +171,15 @@
             "veins": "vessels",
             "veining": { "belly": 1.5 },
             "follicles": [{ "name": "cattle", "base": "cattle" }],
-            "drum": { "color": [0.0435, 0.0208, 0.0161], "depth": 1.0, "absorption": 0.0, "mottling": 0.08, "reach": 0.05, "seed": 2 },
             "uptake": 0.5,
             "matting": 0.6,
-            "milling": 0.05,
             "diffuse_roughness": 0.4,
             "seed": 2,
-            "source": "Color, roughness, paler creases and the 4.5 mm cells of ambientCG Leather 030, a procedural CC0 material 0.45 m wide. Depth authored"
+            "source": "Paler creases and the 4.5 mm cells of ambientCG Leather 030, a procedural CC0 material 0.45 m wide. Depth authored",
+            "plating": 0.8
         },
         "bull_shoulder": {
+            "synonyms": ["shoulder", "drawn grain"],
             "body": "crust",
             "anatomy": "shoulder",
             "grain": "shoulder",
@@ -105,9 +192,11 @@
             "uptake": 0.6,
             "matting": 0.45,
             "diffuse_roughness": 0.4,
-            "seed": 10
+            "seed": 10,
+            "plating": 0.4
         },
         "goat": {
+            "synonyms": ["kid", "morocco"],
             "body": "crust",
             "anatomy": "goat",
             "grain": "morocco",
@@ -118,15 +207,51 @@
             "uptake": 0.6,
             "matting": 0.5,
             "diffuse_roughness": 0.4,
-            "seed": 3
+            "seed": 3,
+            "plating": 0.3
         },
-        "pig": { "body": "crust", "anatomy": "side", "grain": "pigskin", "follicles": [{ "name": "pig", "base": "pig" }], "uptake": 0.6, "matting": 0.5, "diffuse_roughness": 0.4, "seed": 4 },
-        "lamb": { "body": "crust", "anatomy": { "base": "side", "stretch": 0.25 }, "grain": "lambskin", "folds": "folded", "uptake": 0.5, "matting": 0.3, "diffuse_roughness": 0.4, "seed": 5 },
+        "pig": { "synonyms": ["pigskin"], "body": "crust", "anatomy": "side", "grain": "pigskin", "follicles": [{ "name": "pig", "base": "pig" }], "uptake": 0.6, "matting": 0.5, "diffuse_roughness": 0.4, "seed": 4 },
+        "lamb": { "synonyms": ["nappa", "sheepskin"], "body": "crust", "anatomy": { "base": "side", "stretch": 0.25 }, "grain": "lambskin", "folds": "folded", "uptake": 0.5, "matting": 0.3, "diffuse_roughness": 0.4, "seed": 5, "plating": 0.6 },
         "crushed_lamb": { "base": "lamb", "folds": { "base": "crushed", "lines": { "rounding": 0.07 } }, "seed": 9 },
-        "ostrich": { "body": "crust", "anatomy": { "heading": 0.2, "breadth": 0.05, "transition": 0.18, "flank": 1.1, "softness": 0.7, "drift": 0.012, "region": 0.15 }, "grain": "ostrich", "follicles": [{ "name": "ostrich", "base": "ostrich" }], "uptake": 0.6, "matting": 0.4, "diffuse_roughness": 0.4, "seed": 6 },
-        "shell_cordovan": { "body": { "base": "crust", "roughness": 0.35 }, "anatomy": "side", "folds": "rolls", "uptake": 0.15, "matting": 0.1, "diffuse_roughness": 0.3, "seed": 11 },
-        "suede": { "body": "crust", "buffing": "suede", "diffuse_roughness": 1.0, "seed": 7 },
-        "haircell": { "source": "Plate cut after fine calf, uptake 1 leaving its pores to the creases alone", "body": "crust", "grain": "haircell", "uptake": 1.0, "seed": 1 },
-        "nubuck": { "body": "crust", "anatomy": "side", "grain": "calf", "folds": "folded", "follicles": [{ "name": "cattle", "base": "calf" }], "buffing": "nubuck", "uptake": 0.4, "diffuse_roughness": 0.8, "seed": 8 }
-    }
+        "ostrich": {
+            "synonyms": ["quill leather"],
+            "body": "crust",
+            "anatomy": { "heading": 0.2, "breadth": 0.05, "transition": 0.18, "flank": 0.68, "softness": 0.7, "drift": 0.012, "region": 0.15 },
+            "grain": "ostrich",
+            "follicles": [{ "name": "ostrich", "base": "ostrich" }],
+            "uptake": 0.6,
+            "matting": 0.4,
+            "diffuse_roughness": 0.4,
+            "seed": 6
+        },
+        "shell_cordovan": { "synonyms": ["horsehide", "cordovan"], "body": { "base": "crust", "roughness": 0.35 }, "anatomy": "side", "folds": "rolls", "uptake": 0.15, "matting": 0.1, "diffuse_roughness": 0.3, "seed": 11 },
+        "haircell": { "source": "Plate cut after fine calf, uptake 1 leaving its pores to the creases alone", "body": "crust", "grain": "haircell", "uptake": 1.0, "seed": 1 }
+    },
+    "material_buffing": {
+        "suede": {
+            "nap": "suede",
+            "fibers": { "length": 0.0005, "length_spread": 0.7, "width": 5.7e-5, "width_spread": 1.5, "depth": 3e-5, "depth_spread": 0.6, "curvature_spread": 700.0, "orientation_spread": 0.7, "density": 1.3, "density_spread": 0.8, "taper": 0.8, "seed": 4 },
+            "matting": 0.0002,
+            "gap": 0.45,
+            "sanding": 1.0
+        },
+        "nubuck": { "nap": { "direction": 0.4, "lean": 0.8, "disorder": 0.3, "strokes": 0.5, "stroke_length": 0.07, "stroke_width": 0.03, "length": 8e-5, "clump": 0.0003, "hollow": 0.35, "cover": 0.35, "seed": 2 }, "sanding": 0.35 }
+    },
+    "material_currying": { "wax": { "load": 0.75, "ior": 1.45, "pull": 0.95, "burnish": 0.7, "haze": 0.35, "haze_spread": 0.35 }, "fatliquor": { "load": 0.12, "ior": 1.46, "pull": 0.2, "burnish": 0.6 }, "oil": { "load": 0.35, "ior": 1.46, "pull": 0.9, "burnish": 0.75 } },
+    "material_scuffing": { "strap": { "share": 0.06, "patch": 0.03, "fraying": 0.25, "bending": 2.0, "crests": 1.0, "thickness": 0.00012, "corium": [0.5, 0.34, 0.2], "fuzz": 0.35, "fibers": "corium", "seed": 5 } },
+    "material_leather_wear": { "milled": { "bending": 0.7 }, "handled": { "bending": 0.35, "rubbing": 0.35, "abrasion": 6e-6 }, "strap": { "bending": 0.7, "rubbing": 0.7, "abrasion": 1.5e-5 } },
+    "material_stamping": {
+        "car_seat": { "rows": { "spacing": [0.0062, 0.0031], "stagger": 0.5, "angle": 1.5708 }, "section": { "corners": [{ "height": -0.18 }, { "place": 0.45, "radius": 0.8 }] }, "gauge": 0.0011, "extent": [0.001, 0.001], "open": 1.0, "finished": 1 },
+        "glove": { "rows": { "spacing": [0.0022, 0.0022], "stagger": 0.5, "angle": 1.5708 }, "section": "rollover", "gauge": 0.0008, "extent": [0.00085, 0.00085], "open": 1.0, "finished": 1 }
+    },
+    "material_dye": {
+        "cognac": { "color": [0.2, 0.055, 0.014], "depth": 0.9, "absorption": 0.6, "mottling": 0.3, "reach": 0.03, "seed": 2 },
+        "logwood": { "color": [0.013, 0.013, 0.014], "depth": 2.2, "absorption": 0.3, "mottling": 0.05, "reach": 0.05, "seed": 2 },
+        "mahogany": { "source": "Mean color of ambientCG Leather 030", "color": [0.0435, 0.0208, 0.0161], "depth": 1.0, "absorption": 0.0, "mottling": 0.08, "reach": 0.05, "seed": 2 },
+        "oxblood": { "color": [0.06, 0.012, 0.008], "depth": 1.4, "absorption": 0.2, "mottling": 0.12, "reach": 0.04, "seed": 7 },
+        "garnet": { "color": [0.18, 0.015, 0.012], "depth": 1.2, "absorption": 0.4, "mottling": 0.1, "reach": 0.03, "seed": 8 }
+    },
+    "material_film": { "pigment": { "thickness": 3.1e-5, "leveling": 0.0001, "cling": 0.35, "roughness": 0.45, "ior": 1.5 }, "patent": { "thickness": 0.00012, "leveling": 0.006, "cling": 0.5, "roughness": 0.05, "ior": 1.5 } },
+    "material_pigmentation": { "ivory_black": { "colorants": [{ "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.2 }] } },
+    "material_stain": { "rained": { "color": [0.36, 0.2, 0.1], "spacing": 0.12, "size": 0.03, "strength": 0.08, "tide": 0.6, "rim": 0.0012, "raggedness": 0.3, "seed": 4 } }
 }

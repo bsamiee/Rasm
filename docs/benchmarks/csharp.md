@@ -20,21 +20,21 @@ BenchmarkDotNet suites under `tests/benchmarks/dotnet/` measure .NET libraries h
 ```text
 tests/
 ├── benchmarks/dotnet/
-│   ├── Directory.Build.props             # BenchmarkDotNet, Rasm.Benchmarking, generated-project settings
+│   ├── Directory.Build.props             # Portable PDBs, settings of projects BenchmarkDotNet generates
 │   └── <category>/<Assembly>/            # Projects under rhino/ run in Rhino
 │       ├── <Assembly>.Benchmarks.csproj  # One per library assembly, with BenchHost for a Metal app
-│       ├── Program.cs                    # BenchmarkEntry.RunConsoleAsync for console hosts
 │       └── <Folder>/<Type>Benchmarks.cs  # One class per library type, folders as in libs/dotnet
 └── support/dotnet/
-    ├── Harness.props                     # LanguageExt.Core, and the harness of the host a project names
+    ├── Harness.props                     # BenchmarkDotNet, Rasm.Benchmarking, and the harness of the host a project names
+    ├── ConsoleBenchHost.cs               # Entry point of projects outside a host application
     ├── Rasm.Benchmarking/                # Profiles, diagnosers, seeded generator, digest validator
     ├── RhinoHost/                        # Rhino startup, display harness, Grasshopper 2 plug-in
     └── MacOSHost/                        # macOS app on Apple silicon, unhosted library elsewhere
 ```
 
-- Projects reference the library they measure and what their own sources name. The folder, the harness and `Rasm.Benchmarking` supply the rest
+- Projects reference the library they measure and what their own sources name. The harness supplies the rest, entry point included
 - `Rasm.Benchmarking` references no host SDK, so Rhino helpers sit in `RhinoHost`
-- Metal projects build off macOS as libraries without source that keep their project edges, so `nx affected` selects them on every system
+- Metal projects build off macOS as libraries without source that keep their project edges, so `nx affected` selects their builds on every system
 - Benchmark ids are full names, `<Namespace>.<Class>.<Method>(<Param>: <value>)`, and case records print a kebab id (`zip-f16-4aov-1920x1080`)
 
 | [INDEX] | [MEMBER]  | [NAME]                                             |
@@ -48,7 +48,9 @@ tests/
 
 ## [03]-[CASES]
 
-Harness validators refuse uncategorized benchmarks and jobs with duplicate arguments. `DeterministicLcg` seeds inputs, and `DigestValidator.RequireEqual` compares result digests:
+`DeterministicLcg` seeds inputs, and `DigestValidator.RequireEqual` compares result digests:
+- Runs fail without a case, which includes a filter that matches nothing
+- Metal and Rhino projects refuse a runtime or toolchain option, as they run inside their host
 - Jobs force tier 1, run one launch of at most 20 iterations at 250 ms, and warm up on Metal alone
 - Category `Interface` marks Rhino cases needing a visible window and an awake display
 - On macOS, Rhino cases and workloads returning `Task` or `ValueTask` count the whole process
@@ -64,9 +66,11 @@ Harness validators refuse uncategorized benchmarks and jobs with duplicate argum
 | :-----: | :---------------------- | :------------------------------------------------- | :-------------- |
 |  [01]   | `proxy`                 | Short run with memory, taking `-- --filter <glob>` | All             |
 |  [02]   | `analysis`              | Short run with memory and disassembly              | Headless, Metal |
-|  [03]   | `simd`                  | Baseline, narrower vectors, and intrinsics off     | Headless        |
+|  [03]   | `simd`                  | Baseline, intrinsics off, and AVX2 off on x64      | Headless        |
 |  [04]   | `trace`                 | CPU sampling through `EventPipeProfiler`           | All             |
 |  [05]   | `headless`, `interface` | Compared run of one Rhino `Configurations` row     | Rhino           |
+
+Projects `main` lacks fail a compared run, as the merge base has nothing to measure. Run `proxy` until they are merged.
 
 Runs on macOS hold the machine awake through `caffeinate`, and each report replaces `.artifacts/dotnet/bench/<project>/<suite>.bench.json`:
 
@@ -146,7 +150,7 @@ Each case names the production change that turns it red and the metric that show
 - `ImageFile` `Png16`: deflate runs serially or in one band, or decoded rows convert serially (`wall_ns`)
 - `ImageFile` `FloatTiff`: strips encode serially or allocate per strip (`wall_ns`, `alloc_bytes`)
 - `ImageFile` EXR cases: chunks decode serially or lose pooled scratch (`wall_ns`, `alloc_bytes`)
-- `PixelStreams` `Reduced`: target rows average serially, or a strip holds the whole source (`wall_ns`, `alloc_bytes`)
+- `PixelStream` `Reduced`: target rows average serially, or a strip holds the whole source (`wall_ns`, `alloc_bytes`)
 - `Document`: layers lose `AsParallel` or allocate per row (`wall_ns`, `alloc_bytes`)
 - `LutFormat` text formats: writers split strings or build with `string.Create` in place of `TryFormat` (`alloc_bytes`, `wall_ns`)
 - `LutFormat` `DirectDrawSurface`: scalar RGB9E5 loop replaces the shared-exponent kernel (`wall_ns`)

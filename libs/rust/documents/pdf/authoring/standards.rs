@@ -38,23 +38,21 @@ impl Press {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn archival(options: &Options) -> Option<Archival> {
-    options.standards.archival.or_else(|| options.serializer.as_ref().and_then(|settings| settings.configuration.validators().archival()))
-}
+pub(super) fn archival(options: &Options) -> Option<Archival> { options.standards.archival.or_else(|| options.serializer.as_ref().and_then(|settings| settings.configuration.validators().archival())) }
 
 pub(super) fn settings(options: &Options, measured: bool) -> Result<SerializeSettings, PdfError> {
     let Options { standards, serializer, structure, .. } = options;
     let configured = serializer.as_ref().map(|settings| settings.configuration);
     let defaults = serializer.clone().unwrap_or_else(|| SerializeSettings { render_svg_glyph_fn: krilla_svg::render_svg_glyph, ..SerializeSettings::default() });
-    let stated = |level: PdfXLevel| {
+    let version = |level: PdfXLevel| {
         [PdfVersion::Pdf14, PdfVersion::Pdf15, PdfVersion::Pdf16, PdfVersion::Pdf17, PdfVersion::Pdf20]
             .into_iter()
             .find(|version| version.as_str().strip_prefix("PDF ") == Some(level.required_pdf_version()))
             .ok_or(PdfError::Press(level))
     };
-    let version = standards.press.as_ref().map(|press| stated(press.level)).transpose()?.or_else(|| configured.map(krilla::configure::Configuration::version));
+    let desired = standards.press.as_ref().map(|press| version(press.level)).transpose()?.or_else(|| configured.map(krilla::configure::Configuration::version));
     let accessibility = standards.accessibility.or_else(|| configured.and_then(|configuration| configuration.validators().accessibility()));
-    let dated = version.into_iter().fold(ConfigurationBuilder::new(), ConfigurationBuilder::with_version);
+    let dated = desired.into_iter().fold(ConfigurationBuilder::new(), ConfigurationBuilder::with_version);
     let archived = archival(options).into_iter().fold(dated, ConfigurationBuilder::with_archival_validator);
     let configuration = accessibility.into_iter().fold(archived, ConfigurationBuilder::with_accessibility_validator).finish().map_err(PdfError::Configuration)?;
     (!measured || configuration.version() >= PdfVersion::Pdf16).ok_or_else(|| PdfError::ViewportVersion(configuration.version()))?;
@@ -63,7 +61,9 @@ pub(super) fn settings(options: &Options, measured: bool) -> Result<SerializeSet
         no_device_cs: standards.press.is_some() || defaults.no_device_cs,
         cmyk_profile: standards.press.as_ref().map(|press| press.intent.icc.clone()).or(defaults.cmyk_profile),
         xmp_metadata: standards.press.is_some() || defaults.xmp_metadata,
-        enable_tagging: !structure.is_empty() || configuration.validators().prohibits(&ValidationError::MissingTagging).is_some(),
+        enable_tagging: serializer.as_ref().is_some_and(|settings| settings.enable_tagging)
+            || !structure.is_empty()
+            || configuration.validators().prohibits(&ValidationError::MissingTagging).is_some(),
         ..defaults
     })
 }
@@ -98,10 +98,7 @@ pub(super) fn close(structure: &mut lopdf::Document, press: &Press, archival: Op
             )?;
             let information = structure.get_dictionary_mut(entry)?;
             information.set(GTS_PDFX_VERSION, text_string(press.level.gts_pdfx_version()));
-            information.set(TRAPPED, match press.trapped {
-                true => "True",
-                false => "False",
-            });
+            information.set(TRAPPED, ["False", "True"][usize::from(press.trapped)]);
             Ok::<_, lopdf::Error>(())
         })
         .transpose()?;
@@ -137,20 +134,25 @@ fn extend_schema(packet: &mut Xmp) -> Result<(), PdfError> {
 
     let schemas = (Namespace::PdfAExtension.url(), "schemas");
     let mut writer = XmpWriter::new();
-    writer.extension_schemas().add_schema().namespace(Namespace::PdfXId).properties().add_property()
+    writer
+        .extension_schemas()
+        .add_schema()
+        .namespace(Namespace::PdfXId)
+        .properties()
+        .add_property()
         .category(true)
         .name(GTS_PDFX_VERSION)
         .value_type("Text")
         .description("Version of ISO 15930 (PDF/X)");
-    let present = packet.property(schemas).next().is_some();
-    match present {
-        false => packet.merge(writer),
-        true => packet.edit_property(schemas, |xot, schemas| {
+    let existing = packet.property(schemas).next();
+    match existing {
+        None => packet.merge(writer),
+        Some(_) => packet.edit_property(schemas, |xot, container| {
             let fragment = xot.parse(&writer.finish(None)).map_err(xot::Error::from)?;
             let rdf = xot.add_namespace(Namespace::Rdf.url());
             let bag_name = xot.add_name_ns("Bag", rdf);
             let item_name = xot.add_name_ns("li", rdf);
-            let bag = element(xot, schemas, bag_name)?;
+            let bag = element(xot, container, bag_name)?;
             let addition = xot.clone_with_prefixes(element(xot, fragment, item_name)?);
             xot.append(bag, addition)?;
             xot.remove(fragment)?;

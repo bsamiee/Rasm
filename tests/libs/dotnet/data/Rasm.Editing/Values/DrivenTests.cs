@@ -76,7 +76,7 @@ public sealed class DrivenTests {
 
     [Fact]
     public void NoPointsPassTheDriverThroughAndOneIsAConstant() {
-        Close(7d, Response<double>.Through, 7d);
+        Close(7d, new Response<double>(), 7d);
         Close(3d, new Response<double>(new Knot<double>(0d, 3d)), 7d);
     }
 

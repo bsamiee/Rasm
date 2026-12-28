@@ -1,7 +1,6 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
-#include "graphics/shading/numerics/special_functions.h"
 #include "sorting.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -111,9 +110,4 @@ static inline auto row_key(const float4 value, const int channel) -> Row_key {
     const uint width = input.get_width();
     const uint place = pairs[position.y * width + position.x].y;
     output.write(input.read(uint2(place % width, place / width)), position);
-}
-
-[[kernel]] void imaging_normal_scores(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> ranks [[texture(1)]]) {
-    const uint2 position = grid_position();
-    output.write(normal_quantile_from_tail(ranks.read(position)), position);
 }

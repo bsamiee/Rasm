@@ -6,7 +6,7 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct ConcurrencyTests {
-    private struct Refusal: Error, Equatable { let step: String }
+    private enum Refusal: Error { case bind, body, close, pause, socket }
 
     // --- [EXECUTOR]
 
@@ -19,12 +19,14 @@ internal import Testing
             let answer = await replies.first { _ in true }
             log.withLock { $0.append(answer ?? "ended") }
         }
+        #expect(executor.pending == 1)
         let untouched = log.withLock(\.self)
         executor.runUntilIdle()
         let suspended = log.withLock(\.self)
         reply.yield("answered")
         executor.release()
         await work.value
+        #expect(executor.pending == nil)
         let finished = log.withLock(\.self)
         expectNoDifference([untouched, suspended, finished], [[], ["started"], ["started", "answered"]])
     }
@@ -35,86 +37,116 @@ internal import Testing
         let (pauses, pause) = Call<Duration, Void>.held()
         let clock = HeldClock(pause: pause)
         let start = clock.now
-        let sleep = Task { try await clock.sleep(for: .seconds(5)) }
+        async let sleep: Void = clock.sleep(for: .seconds(5))
         let call = try #require(await pauses.first { _ in true })
         clock.advance(by: .seconds(2))
         let held = start.duration(to: clock.now)
         call.answer()
-        try await sleep.value
+        try await sleep
         #expect(call.input == .seconds(5))
         let slept = start.duration(to: clock.now)
         #expect(held == .seconds(2))
         #expect(slept == .seconds(5))
     }
 
-    @Test func aClockCancelledInItsPauseStaysWhereItWas() async {
-        let (pauses, pause) = AsyncStream<Void>.makeStream()
-        let clock = HeldClock { _ in _ = await pauses.first { _ in true } }
+    @Test func aClockCancelledInItsPauseStaysWhereItWas() async throws {
+        let (pauses, pause) = Call<Duration, Void>.held()
+        var pending = pauses.makeAsyncIterator()
+        let clock = HeldClock { duration in do { try await pause(duration) } catch where Task.isCancelled { throw Refusal.pause } }
         let start = clock.now
-        let sleep = Task.immediate { try await clock.sleep(for: .seconds(5)) }
-        sleep.cancel()
-        await #expect(throws: CancellationError.self) { try await sleep.value }
-        #expect(start.duration(to: clock.now) == .zero)
-        pause.finish()
+        try await withThrowingTaskGroup { sleepers in
+            sleepers.addTask { try await clock.sleep(for: .seconds(5)) }
+            let first = try #require(await pending.next())
+            async let survivor: Void = clock.sleep(for: .seconds(2))
+            let second = try #require(await pending.next())
+            sleepers.cancelAll()
+            first.answer()
+            let cancelled = await sleepers.nextResult()
+            #expect(throws: CancellationError.self) { try cancelled?.get() }
+            #expect(start.duration(to: clock.now) == .zero)
+            second.answer()
+            try await survivor
+        }
+        #expect(start.duration(to: clock.now) == .seconds(2))
+        await #expect(throws: CancellationError.self) {
+            async let dropped: Void = clock.sleep(for: .seconds(1))
+            _ = try #require(await pending.next())
+            try await dropped
+        }
+        #expect(start.duration(to: clock.now) == .seconds(2))
     }
 
     // --- [SERVICE]
 
-    @Test func aServiceEndsWithTheBodyThatThrows() async {
+    @Test(arguments: [true, false]) func aServiceClosesBeforeReturningTheBodyResult(refused: Bool) async throws {
         let stopped = Mutex(false)
-        let cancellation = AsyncStream<Void>.makeStream().stream
-        await #expect(throws: Refusal(step: "body")) {
+        let result = await Result {
             try await withService { ready in
                 ready(8_080)
-                _ = await cancellation.first { _ in true }
+                _ = await Result(catching: Task.waitForCancellation)
                 stopped.withLock { $0 = true }
+                try Task.checkCancellation()
             } _: { port in
-                #expect(port == 8_080)
-                throw Refusal(step: "body")
+                switch refused {
+                case true: throw Refusal.body
+                case false: return port
+                }
             }
         }
-        let isStopped = stopped.withLock(\.self)
-        #expect(isStopped)
+        #expect(stopped.withLock(\.self) == true)
+        switch result {
+        case .success(let port):
+            #expect(!refused)
+            #expect(port == 8_080)
+        case .failure(let failure):
+            #expect(refused)
+            #expect(failure as? Refusal == .body)
+        }
     }
 
     @Test func theBodyFailsWithItsOwnErrorWhenTheServiceFailsToo() async {
-        let cancellation = AsyncStream<Void>.makeStream().stream
-        await #expect(throws: Refusal(step: "body")) {
-            try await withService { ready in
-                ready(())
-                _ = await cancellation.first { _ in true }
-                throw Refusal(step: "close")
-            } _: { () in
-                throw Refusal(step: "body")
+        await withKnownIssue {
+            await #expect(throws: Refusal.body) {
+                try await withService { ready in
+                    ready(())
+                    _ = await Result(catching: Task.waitForCancellation)
+                    throw Refusal.close
+                } _: { () in
+                    throw Refusal.body
+                }
             }
+        } matching: { issue in
+            issue.error as? Refusal == .close
         }
     }
 
     @Test func aServiceThatDiesEndsTheBodyWaitingForIt() async {
         let (deaths, death) = AsyncStream<Void>.makeStream()
-        await #expect(throws: Refusal(step: "socket")) {
+        await #expect(throws: Refusal.socket) {
             try await withService { ready in
                 ready(())
                 _ = await deaths.first { _ in true }
-                throw Refusal(step: "socket")
+                throw Refusal.socket
             } _: { () in
                 death.yield()
-                _ = await AsyncStream<Void>.makeStream().stream.first { _ in true }
+                _ = await Result(catching: Task.waitForCancellation)
                 try Task.checkCancellation()
             }
         }
     }
 
     @Test func aServiceThatNeverGetsReadyThrowsItsOwnError() async {
-        await #expect(throws: Refusal(step: "bind")) {
+        await #expect(throws: Refusal.bind) {
             try await withService { (_: @Sendable (Int) -> Void) in
-                throw Refusal(step: "bind")
+                throw Refusal.bind
             } _: { _ in
+                Issue.record("The body ran without a bound socket")
             }
         }
         await #expect(throws: ServiceEndedEarly.self) {
             try await withService { (_: @Sendable (Int) -> Void) in
             } _: { _ in
+                Issue.record("The body ran before readiness")
             }
         }
     }

@@ -9,7 +9,6 @@ internal import Desktop
 internal import Encoding
 internal import IdentifiedCollections
 internal import Interface
-internal import OverlayLayout
 internal import SwiftUI
 internal import Tagged
 internal import WindowServer
@@ -76,7 +75,6 @@ final class ActiveGlassPanel: GlassVariantPanel {
     private lazy var radial = RadialMenuOverlayController(configuration: settings.radial, host: host, onTap: { [send] in send(.input(.radialCycleAdvance)) })
     private lazy var zonePreview = ZonePreviewOverlayController(configuration: settings.zones, host: host)
     private lazy var focusBorder = FocusBorderOverlayController(configuration: settings.focusBorder, host: host)
-    private lazy var proxies = ProxyAnimatorController(host: host)
     private var navigation: [UUID: WorkspaceNavigationController] = [:]
     private lazy var switcher: SurfacePanel<SwitcherPanelView> = panel(SwitcherPanelView.profile)
     private lazy var thumbnails = SwitcherThumbnails(clock: clock)
@@ -273,7 +271,8 @@ final class ActiveGlassPanel: GlassVariantPanel {
         case .switcher(let state): present(state, policy: policy, on: connection, accent: accent)
         case .zoneEditor(let edit):
             let editor = edit.layout.map { layout in
-                EditorPanel(source: ZoneEditorModel(layout: layout, referenceSize: edit.displayBounds.size), title: LocalizedStringResource("Apply", bundle: .module), accent: accent) { [send] edited in
+                EditorPanel(source: ZoneEditorModel(layout: layout, referenceSize: edit.displayBounds.size), title: LocalizedStringResource("Apply", bundle: .module), accent: accent) {
+                    [send] edited in
                     send(.execute(command: .zones(.assign(layout: edited.layout, surface: edit.surface))))
                 } cancel: { [send] in
                     send(.interactionCancelled)
@@ -322,41 +321,28 @@ final class ActiveGlassPanel: GlassVariantPanel {
         }
     }
 
-    func animateProxy(
-        _ items: [ProxyAnimationItem], motion: FrameMotion, rendering: WindowMotion.ProxyRendering, on connection: ServerConnection,
-        apply: @Sendable () async -> (report: FrameWriteReport, failures: [WindowServerError])
-    ) async -> (report: FrameWriteReport, failures: [WindowServerError]) {
-        let captures = rendering == .native ? [:] : await ProxyAnimatorController.capture(items, on: connection, pixelBudget: settings.proxyPixelBudget)
-        let strategy: ProxyAnimatorStrategy =
-            switch (rendering, captures.isEmpty) {
-            case (.native, _), (_, true): .windowServerTransform
-            case (.shader, false): .sampledProxy
-            case (.combined, false): .hybrid
-            }
-        let items =
-            switch captures.isEmpty {
-            case true: items
-            case false: backToFront(items)
-            }
-        let style = settings.proxy
-        let bleed = 2 / (NSScreen.screens.map(\.backingScaleFactor).min() ?? 1)
-        let shadowExtent = CGFloat(overlay_shadow_reach(style.shadowFeather)) + bleed
-        let canvas = items.reduce(CGRect.null) { bounds, item in
-            let frame = item.proxy.bounds.union(item.proxy.targetBounds)
-            let pad = CGFloat(item.proxy.shadowPad) + bleed
-            let shadow = style.shadowColor.alpha > 0 ? frame.insetBy(dx: -shadowExtent, dy: -shadowExtent).offsetBy(dx: CGFloat(style.shadowOffset.x), dy: -CGFloat(style.shadowOffset.y)) : .null
-            return bounds.union(frame.insetBy(dx: -pad, dy: -pad)).union(shadow)
+    func proxy(_ moves: [WindowMove], mode: WindowProxyMode, rendering: WindowMotion.ProxyRendering, on connection: ServerConnection) async -> ProxyAnimatorOverlay? {
+        switch rendering {
+        case .native: return nil
+        case .shader, .combined:
+            let captures = await ProxyAnimatorOverlay.capture(moves, on: connection, pixelBudget: settings.proxyPixelBudget)
+            let pictured = mode == .edgePeek ? moves : moves.filter { captures[$0.id] != nil }
+            return pictured.isEmpty
+                ? nil : ProxyAnimatorOverlay(captures.isEmpty ? pictured : backToFront(pictured), mode: mode, rendering: rendering, style: settings.proxy, captures: captures, host: host)
         }
-        proxies.begin(items, by: strategy, on: connection, motion: motion, style: style, captures: captures, in: canvas)
-        defer { proxies.end() }
-        let animationFailure = await WindowServerError.failure { () async throws(WindowServerError) in
-            try await WindowServerError.catching { try await (items.isEmpty ? .instant : motion).steps(clock: self.clock).forEach { progress in try self.proxies.step(to: progress) } }
-        }
-        let written = await apply()
-        return (written.report, [animationFailure].compactMap(\.self) + written.failures)
     }
 
-    private func backToFront(_ items: [ProxyAnimationItem]) -> [ProxyAnimationItem] {
+    func removeBorder(for departed: Set<CGWindowID>, in desktop: DesktopState) {
+        let target = shown.border.flatMap { border in departed.contains(border.id.rawValue) ? desktop.windows[border.id] : nil }
+        switch (shown.border, target) {
+        case (let border?, let window?) where window.creationRank == border.creationRank && window.instance == border.instance:
+            shown.border = nil
+            focusBorder.hide(animated: false)
+        default: ()
+        }
+    }
+
+    private func backToFront(_ items: [WindowMove]) -> [WindowMove] {
         let byID = Dictionary(items.lazy.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let ordered = ((try? ServerConnection.windowIDs()) ?? []).reversed().compactMap { byID[$0] }
         let orderedIDs = Set(ordered.map(\.id))

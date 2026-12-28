@@ -74,16 +74,16 @@ typedef struct mesh_lines mesh_lines;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Takes drawn curves, painted strokes and points, or a datum such as the ground") mesh_status
-    mesh_lines_create(const mesh_line* _Nullable lines, size_t count, mesh_lines* _Nullable* _Nonnull made);
+[[gnu::nothrow]] MEANING("Takes drawn curves, painted strokes and points, or a datum such as the ground") mesh_status mesh_lines_create(
+    const mesh_line* _Nullable lines, size_t count, mesh_lines* _Nullable* _Nonnull made);
 
-[[gnu::nothrow]] MEANING("Finds the edges of one kind on a body") mesh_status
-    mesh_lines_find(const mesh_scene* scene, const mesh_edge_search* search, const uint32_t* _Nullable cancelled, double* _Nullable share, mesh_lines* _Nullable* _Nonnull found);
+[[gnu::nothrow]] MEANING("Finds the edges of one kind on a body") mesh_status mesh_lines_find(
+    const mesh_scene* scene, const mesh_edge_search* search, const uint32_t* _Nullable cancelled, double* _Nullable share, mesh_lines* _Nullable* _Nonnull found);
 
 [[gnu::nothrow]] MEANING("Straight pieces that live as long as the lines") size_t mesh_lines_segments_read(const mesh_lines* lines, const mesh_segment* _Nullable* _Nonnull segments);
 
-[[gnu::nothrow]] MEANING("Nearest line to each site, the last one drawn where strokes lie over each other. Edges on the far side of a thin body are passed over") mesh_status
-    mesh_lines_measure(const mesh_lines* lines, const mesh_scene* scene, const mesh_site* _Nullable sites, size_t count, float reach, packed_float3 up, mesh_line_reading* _Nullable readings);
+[[gnu::nothrow]] MEANING("Nearest line to each site, the last one drawn where strokes lie over each other. Edges on the far side of a thin body are passed over") mesh_status mesh_lines_measure(
+    const mesh_lines* lines, const mesh_scene* scene, const mesh_site* _Nullable sites, size_t count, float reach, packed_float3 up, mesh_line_reading* _Nullable readings);
 
 [[gnu::nothrow]] MEANING("The same readings under every texel of a window as planes, exact at each of them") mesh_status mesh_atlas_lines_measure(const mesh_atlas* atlas,
     const mesh_scene* scene,

@@ -120,7 +120,8 @@ auto replay_list(std::span<const std::uint8_t> bytes) -> std::expected<bool, Mis
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t*, std::size_t);
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* bytes, std::size_t length) {
-    static_cast<void>(
-        rhino::values::elements_of(bytes, length).transform_error([](rhino::values::Rhino_error) static { return rhino::widgets::Mismatch::input; }).and_then(rhino::widgets::replay_list).value());
-    return 0;
+    const auto outcome =
+        rhino::values::elements_of(bytes, length).transform_error([](rhino::values::Rhino_error) static { return rhino::widgets::Mismatch::input; }).and_then(rhino::widgets::replay_list);
+    const auto fail = [] static -> int { __builtin_verbose_trap("lists", "a display list and its model disagree"); };
+    return outcome ? 0 : fail();
 }

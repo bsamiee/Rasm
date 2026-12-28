@@ -132,7 +132,7 @@ extension ServerConnection {
                     case (_, let restore?): throw error.adding([restore])
                     case (_, nil): throw error
                     }
-                case .superseded, nil: throw .cancelled
+                case .superseded, nil: throw WindowServerError.cancelled.adding(restorationFailure.map { [$0] } ?? [])
                 }
             return (WindowFrameChange(windowID: target.id, previous: target.bounds, requested: requested, achieved: achieved), restorationFailure)
         }

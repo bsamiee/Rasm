@@ -13,10 +13,7 @@ internal import simd
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private let glyphStyles: KeyValuePairs<String, GlyphFieldStyle> = [
-    "extrude": .extrude(face: SIMD4(0.95, 0.92, 0.88, 1), wall: SIMD4(0.28, 0.32, 0.45, 1), displacement: SIMD2(12, 16), bevel: 2, light: SIMD2(0.6, -0.8), steps: 32),
-    "neon": .neon(
-        core: SIMD4(1, 0.95, 0.9, 1), gas: SIMD4(1, 0.25, 0.55, 1), bloom: SIMD4(0.95, 0.15, 0.45, 0.8), wall: SIMD4(0.1, 0.1, 0.14, 1), radius: 2.5, bloomRadius: 12, wallRadius: 4,
-        wallOffset: SIMD2(4, 4), power: 1.8), "ink": .ink(tint: SIMD4(0.1, 0.1, 0.14, 1), spread: 1.5, strokeWidth: 2, fiberScale: 4)
+    "extrude": .extrude(face: SIMD4(0.95, 0.92, 0.88, 1), wall: SIMD4(0.28, 0.32, 0.45, 1), displacement: SIMD2(12, 16), bevel: 2, light: SIMD2(0.6, -0.8), steps: 32)
 ]
 
 private let atlasGlyphs = 32
@@ -50,7 +47,7 @@ private let screenPage: vector_page = {
     let pixel: Float = 0.0254 / 96
     var page = vector_page()
     (page.across, page.down, page.unit) = (packed_float3(x: pixel, y: 0, z: 0), packed_float3(x: 0, y: pixel, z: 0), pixel)
-    (page.tooth, page.felt, page.detail, page.roughness) = (6e-5, SIMD2(1.6e-3, 1.6e-3), 5, 0.6)
+    (page.tooth.height, page.tooth.size, page.tooth.detail, page.tooth.roughness) = (6e-5, SIMD2(1.6e-3, 1.6e-3), 5, 0.6)
     return page
 }()
 
@@ -182,7 +179,7 @@ private func registerStrokes() {
             let surfaces = try sharedSurfaces(resolution, of: .cutout)
             let heights = try pictured ? pageHeights(on: surfaces.device) : nil
             var page = screenPage
-            page.picture = pictured ? SIMD2(repeating: 0.02) : .zero
+            page.tooth.picture = pictured ? SIMD2(repeating: 0.02) : .zero
             let deposit = VectorDeposit(medium: charcoal, page: page, heights: heights?.texture, color: SIMD4(0.16, 0.14, 0.12, 0.92))
             return Workload(into: surfaces.output) { step, graph throws(RenderingError) in
                 try graph.encode((heights?.passes ?? []) + [deposit.drawn(VectorDeposit.Stroke(coverage: surfaces.natural[cycling: step]), into: surfaces.output)])

@@ -129,4 +129,25 @@ TEST_CASE("Every place shows the second picture from the moment its arrival stat
     }
 }
 
+TEST_CASE("A pane hides what lies behind it until its cracks part", "[gpu][effects][transitions]") {
+    const auto seed = GENERATE(0U, 1U, 2U);
+    CAPTURE(seed);
+    @autoreleasepool {
+        auto pane = at_moment(effect_transition_breaking_pane, 0.0005F, 0.0F);
+        pane.scene.frame.seed = seed;
+        pane.scene.stock.bevel = 0.0F;
+        pane.scene.light = {};
+        pane.shatter.cracks.radials = 9U;
+        pane.shatter.cracks.forks = 2U;
+        pane.shatter.cracks.straying = 1.0F;
+        pane.shatter.settle = 0.0F;
+        pane.shatter.speed = 0.0F;
+        pane.shatter.tumble = 0.0F;
+        const test::metal::Operation_stage stage{192U, 108U};
+        const auto even = [&](float light) { return stage.plane([=](std::uint32_t, std::uint32_t) -> std::array<float, 4> { return {light, light, light, 1.0F}; }); };
+        const auto seen = stage.picture(effect_transition_plan, pane, effect_transition_role_picture, {{effect_transition_role_first, even(0.0F)}, {effect_transition_role_second, even(1.0F)}});
+        CHECK(std::ranges::max(seen | std::views::transform([](const std::array<float, 4>& texel) static { return texel[0]; })) < 0.01F);
+    }
+}
+
 }

@@ -1,13 +1,12 @@
 #pragma once
 
+#include "field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/vectors.h"
-#include "rows.h"
 
 #ifdef __METAL_VERSION__
-#include "field.h"
 #include "graphics/shading/numerics/bezier.h"
 #else
 #include <stddef.h>
@@ -22,7 +21,7 @@ enum : uint32_t { field_none = ~0U, field_tree_children = 4U, field_tree_levels 
 
 // --- [STROKES]
 
-typedef struct field_waypoint {
+typedef struct SUBJECT(form) field_waypoint {
     packed_float3 position PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Place on the path, in the units distances are asked in");
     float width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Half width of the stroke there");
     packed_float3 facing PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Outward normal of the surface the path lies on, 0, 0, 1 on a page. 0 for a path on no surface, which has no sides");
@@ -51,12 +50,13 @@ typedef struct field_branch_station {
     uint32_t order MEANING("0 on the way that reached its target, one more at each fork off it. Rows of order 0 come first");
 } field_branch_station;
 
-typedef struct field_branch_bends {
+typedef struct SUBJECT(form) field_branch_bends {
     float displacement PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Sway of a piece at its middle over its length") USUAL(0.0F, 0.6F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that sway each further halving keeps. 0 leaves one bend, 0.5 a smooth wander, 1 a ragged line") USUAL(0.3F, 0.8F);
     uint32_t depth PARAMETER(parameter_unit_one, 0, 12, "Times each piece is halved") USUAL(2, 7);
-    float drift MEANING("Place in a slow change of the bends, which pass from one draw to the next between whole numbers. 0 holds them still");
-    packed_float3 facing MEANING("Direction the bends keep out of, as 0, 0, 1 on a sheet. 0 bends to every side");
+    float drift PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Place in a slow change of the bends, which pass from one draw to the next between whole numbers. 0 holds them still")
+        USUAL(0.0F, 8.0F);
+    packed_float3 facing PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the bends keep out of, as 0, 0, 1 on a sheet. 0 bends to every side");
     metal_seed_parameters seed;
 } field_branch_bends;
 
@@ -395,7 +395,7 @@ struct Stroke_place {
 
 // --- [FIELD]
 
-typedef struct field_stroke {
+typedef struct SUBJECT(form) field_stroke {
     field_waypoint_rows waypoints MEANING("Places along every stroke, in meters");
     float width PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on the width of every waypoint") USUAL(0.25F, 4.0F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance past the edge at which a stroke is no longer felt") USUAL(0.0F, 0.5F);

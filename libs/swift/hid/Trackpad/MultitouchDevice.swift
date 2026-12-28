@@ -47,6 +47,27 @@ internal import Synchronization
         public func cancel() { stream.withLock { stream in stream.take() }?.retire() }
     }
 
+    private struct Frames: AsyncSequence, Sendable {
+        struct AsyncIterator: AsyncIteratorProtocol {
+            var frames: AsyncStream<Frame>.Iterator
+            let finish: @Sendable () -> Void
+
+            mutating func next(isolation actor: isolated (any Actor)?) async -> Frame? {
+                switch await frames.next(isolation: actor) {
+                case let frame? where !Task.isCancelled: return frame
+                case let result:
+                    finish()
+                    return result
+                }
+            }
+        }
+
+        let stream: AsyncStream<Frame>
+        let finish: @Sendable () -> Void
+
+        func makeAsyncIterator() -> AsyncIterator { AsyncIterator(frames: stream.makeAsyncIterator(), finish: finish) }
+    }
+
     fileprivate final class Stream: Sendable {
         private static let subscribers = CallbackRegistry<(deviceID: UInt64, deliver: @Sendable (Frame) -> Void)>()
         private static let callback: @convention(c) (MTDevice, UnsafePointer<mt_touch>?, Int32, Double, UInt64, UnsafeMutableRawPointer?) -> Int32 = { _, touches, count, timestamp, number, context in
@@ -63,12 +84,17 @@ internal import Synchronization
         private let hasStopped = Mutex(false)
 
         init(of device: MultitouchDevice, _ deliver: @escaping @Sendable (Frame) -> Void) throws(TrackpadError) {
-            (id, native, registration) = try (device.id, device.opened(), Self.subscribers.register((device.id, deliver)))
-            let isRegistered = unsafe !native.isRunning && native.register(Self.callback, context: registration.context)
-            switch isRegistered {
-            case true: ()
-            case false: throw native.isRunning ? .alreadyStreaming : .registrationFailed
-            }
+            let native = try device.opened()
+            let registration =
+                switch native.isRunning {
+                case true: throw TrackpadError.alreadyStreaming
+                case false: Self.subscribers.register((device.id, deliver))
+                }
+            (id, self.native, self.registration) =
+                switch unsafe native.register(Self.callback, context: registration.context) {
+                case true: (device.id, native, registration)
+                case false: throw TrackpadError.registrationFailed
+                }
         }
 
         func start() -> Int32 { native.start(mode: 0) }
@@ -106,7 +132,7 @@ internal import Synchronization
 
     public static func changes() async -> some AsyncSequence<Void, any Error> & Sendable {
         let manager = HIDDeviceManager()
-        return await manager.monitorNotifications(matchingCriteria: [HIDDeviceManager.DeviceMatchingCriteria(primaryUsage: .genericDesktop(.mouse))]).map { [manager] _ in
+        return await manager.monitorNotifications(matchingCriteria: [.init(primaryUsage: .genericDesktop(.mouse)), .init(deviceUsages: [.digitizers(.touchPad)])]).map { [manager] _ in
             withExtendedLifetime(manager) {}
         }
     }
@@ -137,10 +163,9 @@ internal import Synchronization
     }
 
     private func handle<Handle>(isAvailable: Bool, _ create: (UInt64) -> Handle?) throws(TrackpadError) -> Handle {
-        switch (isAvailable, isAvailable ? create(id) : nil) {
-        case (true, let handle?): handle
-        case (true, nil): throw TrackpadError.deviceNotFound(id)
-        case (false, _): throw TrackpadError.unavailable
+        switch isAvailable ? create(id) : nil {
+        case let handle?: handle
+        case nil: throw isAvailable ? TrackpadError.deviceNotFound(id) : .unavailable
         }
     }
 
@@ -169,33 +194,35 @@ internal import Synchronization
     public func frames(bufferingPolicy: AsyncStream<Frame>.Continuation.BufferingPolicy = .bufferingNewest(1)) throws(TrackpadError) -> some AsyncSequence<Frame, Never> & Sendable {
         let (frames, continuation) = AsyncStream.makeStream(of: Frame.self, bufferingPolicy: bufferingPolicy)
         let subscription = try subscribe { frame in continuation.yield(frame) }
-        continuation.onTermination = { _ in subscription.cancel() }
-        return frames
+        return Frames(stream: frames) {
+            continuation.finish()
+            subscription.cancel()
+        }
     }
 
     // --- [HAPTICS]
 
     public func actuate(_ haptic: Haptic = .alignment) throws(TrackpadError) {
-        switch (Result { () throws(TrackpadError) in try perform(haptic) }, haptic.fallback) {
-        case (.success, _): ()
+        let playback = Result { () throws(TrackpadError) in
+            let actuator = try handle(isAvailable: MTActuator.isAvailable()) { id in MTActuator(deviceID: id) }
+            try Self.requireSuccess(actuator.open())
+            let performed = actuator.actuate(haptic.actuationID, flags: haptic.flags, intensity: haptic.intensity, duration: haptic.duration)
+            let closed = actuator.close()
+            try Self.requireSuccess(performed)
+            return closed
+        }
+        switch (playback, haptic.fallback) {
+        case (.success(KERN_SUCCESS), _): return
+        case (.success(let status), _): throw TrackpadError.actuatorCloseFailed(status)
         case (.failure, let pattern?): Task { @MainActor in NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now) }
         case (.failure(let failure), nil): throw failure
         }
     }
 
-    private func perform(_ haptic: Haptic) throws(TrackpadError) {
-        let actuator = try handle(isAvailable: MTActuator.isAvailable()) { id in MTActuator(deviceID: id) }
-        try Self.requireSuccess(actuator.open())
-        let performed = actuator.actuate(haptic.actuationID, flags: haptic.flags, intensity: haptic.intensity, duration: haptic.duration)
-        let closed = actuator.close()
-        try Self.requireSuccess(performed)
-        try Self.requireSuccess(closed)
-    }
-
     private static func requireSuccess(_ status: Int32) throws(TrackpadError) {
         switch status {
         case KERN_SUCCESS: ()
-        default: throw TrackpadError.actuationFailed(status)
+        default: throw .actuationFailed(status)
         }
     }
 }

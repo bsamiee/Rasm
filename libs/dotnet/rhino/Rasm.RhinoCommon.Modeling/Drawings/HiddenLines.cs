@@ -6,10 +6,43 @@ using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.Traversals;
 using Rhino.DocObjects;
+using Rhino.Geometry.Intersect;
+using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling.Drawings;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public sealed record SectionHatch(int PatternIndex, double Rotation, double Scale) {
+    public static Option<SectionHatch> From(SectionStyle style)
+        => Conversions.Present(style.HatchIndex).Map(index => new SectionHatch(index, style.HatchRotationRadians, style.HatchScale));
+}
+
+public sealed record DrawingSubject(GeometryBase Geometry) {
+    public string Name { get; init; } = "";
+
+    public Transform Xform { get; init; } = Transform.Identity;
+
+    public Seq<Plane> Clips { get; init; }
+
+    public bool OccludingSections { get; init; }
+
+    public Option<SectionHatch> Hatch { get; init; }
+
+    internal BoundingBox Bounds => Geometry.GetBoundingBox(Xform);
+
+    public static Seq<Plane> ClipsOf(ClippingPlaneSurface surface)
+        => (surface.Plane, surface.PlaneDepthEnabled) switch {
+            (var shown, true) => [new Plane(shown.Origin, shown.YAxis, shown.XAxis), shown with { Origin = shown.Origin + surface.PlaneDepth * shown.Normal }],
+            (var shown, false) => [new Plane(shown.Origin, shown.YAxis, shown.XAxis)],
+        };
+
+    internal static Fin<Unit> Valid(Seq<DrawingSubject> subjects)
+        => Calls.Each(subjects, static (subject, index) =>
+            from placed in Fault.Unless(subject.Xform.IsAffine && subject.Xform.TryGetInverse(out _), RhinoReason.Invalid, subject.Xform, index)
+            from clipped in Calls.Each(subject.Clips, (clip, _) => Fault.Unless(clip.IsValid, RhinoReason.Invalid, clip, index))
+            select unit).Map(static _ => unit);
+}
 
 public enum LineKind { Cut, Profile, Edge, Tangent, Curve, Hidden }
 
@@ -331,4 +364,28 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
 
     private static Fin<int> Subject(HiddenLineDrawingObject? source, int index)
         => source?.Tag is int subject ? subject : Fault.Of(RhinoReason.Missing, nameof(HiddenLineDrawingObject), index);
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class CurveSpans {
+    extension(Curve curve) {
+        internal Seq<Interval> SpansWhere(Seq<Plane> planes, double tolerance, Func<Point3d, bool> kept) {
+            Seq<double> cuts = planes.Bind(plane => {
+                using CurveIntersections? events = Intersection.CurvePlane(curve, plane, tolerance);
+                return Conversions.Rows(events).Bind(static hit => hit.IsOverlap ? Seq(hit.OverlapA.T0, hit.OverlapA.T1) : Seq(hit.ParameterA)).Strict();
+            });
+            Seq<double> interior = toSeq(cuts.Filter(parameter => curve.Domain.IncludesParameter(parameter, strict: true)).Distinct().Order()).Strict();
+            return curve.Domain.T0.Cons(interior).Zip(interior.Add(curve.Domain.T1), static (a, b) => new Interval(a, b))
+                .Map(span => (Span: span, Kept: kept(curve.PointAt(span.Mid)))).Strict()
+                .Runs(static (prior, next) => prior.Kept == next.Kept)
+                .Filter(static run => run[0].Kept).Map(static run => new Interval(run[0].Span.T0, run[^1].Span.T1))
+                .Filter(span => curve.GetLength(span) > tolerance).Strict();
+        }
+    }
+
+    extension<T>(Seq<T> rows) {
+        internal Seq<Seq<T>> Runs(Func<T, T, bool> continues)
+            => toSeq(rows.AsEnumerable().Segment((next, prior, _) => !continues(prior, next))).Map(static run => toSeq(run).Strict()).Strict();
+    }
 }

@@ -11,7 +11,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/textures.h"
@@ -47,7 +47,7 @@ typedef enum effect_layer_ink : uint32_t {
     effect_layer_ink_content MEANING("The layer itself, carried from the edge of each region into the joint between them")
 } effect_layer_ink;
 
-typedef struct effect_layer_style {
+typedef struct SUBJECT(light) effect_layer_style {
     packed_float4 color MEANING("Linear Rec.709 and opacity, a factor on the ink of regions and content. A shadow from lamps shows it where light is missing, black for the light alone");
     packed_float2 offset MEANING("Points right and down from the shape to its copy");
     packed_float2 facing MEANING("Direction right and down from which the style is lit. It shows on the side turned that way, 0 for all around");
@@ -99,10 +99,8 @@ PRESET effect_layer_style effect_layer_style_rim = {
 
 #ifndef __METAL_VERSION__
 
-MEANING(
-    "Points by which the shadow of a lamp strays and softens for each point a shape stands above what it shades. The bounds are the place of the layer among the lamps, as origin and size in points")
-
-static inline float effect_layer_lamp_lean(const metal_light lamp, const simd_float4 bounds) {
+MEANING("Points by which the shadow of a lamp strays and softens for each point a shape stands above what it shades. The bounds are the place of the layer among the lamps, as origin and size in "
+        "points") static inline float effect_layer_lamp_lean(const metal_light lamp, const simd_float4 bounds) {
     const float steepest = 4.0F;
     const bool distant = lamp.shape == metal_light_shape_distant;
     const float left = __builtin_fabsf(lamp.center.x - (distant ? 0.0F : bounds.x));

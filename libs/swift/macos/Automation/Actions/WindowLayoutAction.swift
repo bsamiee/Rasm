@@ -142,8 +142,7 @@ extension ApplicationSession {
         case (_, _, _): ()
         }
         return ActionStep.StepOutcome(
-            proof: reached.failure == nil ? .value : .unanswered, frame: reached.frame, route: .accessibility,
-            tried: reached.failure.map { [.accessibility($0)] } ?? [], restored: restored)
+            proof: reached.failure == nil ? .value : .unanswered, frame: reached.frame, route: .accessibility, tried: reached.failure.map { [.accessibility($0)] } ?? [], restored: restored)
     }
 
     private func window(_ target: ElementReference, held id: ElementID?, as expected: AXUIElement? = nil, allowCancelled: Bool = false) throws(AutomationError) -> AXUIElement {

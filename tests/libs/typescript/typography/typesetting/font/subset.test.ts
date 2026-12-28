@@ -3,19 +3,16 @@ import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
 import { FontFace } from '@rasm/typesetting/font/face';
 import { FontLoader } from '@rasm/typesetting/font/loader';
-import { Array, Effect, Option, Order, Schema, Struct } from 'effect';
+import { Array, Effect, flow, Option, Order, Schema, Struct } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const INTER_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')));
-const DIGITS_AV = [0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x41, 0x56];
-
-const PlanJson = Schema.fromJsonString(FontFace.SubsetPlan);
-
-const opened = (data: Uint8Array) => FontLoader.use((loader) => loader.open(data));
-const subsetted = Effect.fnUntraced(function* (plan: Parameters<FontLoader['Service']['subset']>[1]) {
-    return yield* opened(yield* FontLoader.use((loader) => Effect.flatMap(loader.open(INTER_WOFF2), (face) => loader.subset(face, plan))));
-});
+const DIGITS_AV = [...Array.range(0x30, 0x39), 0x41, 0x56];
+const decodePlan = Schema.decodeEffect(Schema.fromJsonString(FontFace.SubsetPlan));
+const opened = (data: Uint8Array) => FontLoader.use(({ open }) => open(data));
+const inter = opened(readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'))));
+const subset = (plan: Parameters<FontLoader['Service']['subset']>[1]) => FontLoader.use((loader) => Effect.flatMap(inter, (face) => loader.subset(face, plan)));
+const subsetted = flow(subset, Effect.flatMap(opened));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -39,7 +36,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('FontLoader.subset', (
     ] as const)(
         'writes a $container file under its signature that opens to the subset code points',
         Effect.fnUntraced(function* ({ container, signature }) {
-            const bytes = yield* FontLoader.use((loader) => Effect.flatMap(loader.open(INTER_WOFF2), (face) => loader.subset(face, { unicodes: { _tag: 'Set', codePoints: [0x41] }, container })));
+            const bytes = yield* subset({ unicodes: { _tag: 'Set', codePoints: [0x41] }, container });
             assert.deepStrictEqual({ signature: [...bytes.subarray(0, 4)], codePoints: [...(yield* opened(bytes)).codePoints] }, { signature, codePoints: [0x41] });
         }),
     );
@@ -60,7 +57,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('FontLoader.subset', (
     methods.effect(
         'refuses an axis the face lacks as Unsupported',
         Effect.fnUntraced(function* () {
-            const error = yield* Effect.flip(FontLoader.use((loader) => Effect.flatMap(loader.open(INTER_WOFF2), (face) => loader.subset(face, { unicodes: { _tag: 'All' }, axes: { ZZZZ: { _tag: 'Pinned', value: 100 } }, container: 'sfnt' }))));
+            const error = yield* Effect.flip(subset({ unicodes: { _tag: 'All' }, axes: { ZZZZ: { _tag: 'Pinned', value: 100 } }, container: 'sfnt' }));
             assert.strictEqual(error._tag === 'TypesettingError' ? error.reason._tag : error._tag, 'Unsupported');
         }),
     );
@@ -68,32 +65,29 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('FontLoader.subset', (
     methods.effect(
         'cuts by a plan a file states in part, and refuses one whose axis tag has five letters',
         Effect.fnUntraced(function* () {
-            const decodePlan = (tag: string) => Schema.decodeEffect(PlanJson)(`{ "unicodes": { "_tag": "Text", "text": "AV" }, "axes": { "${tag}": { "_tag": "Pinned", "value": 700 } } }`);
-            const face = yield* subsetted(yield* Schema.encodeEffect(FontFace.SubsetPlan)(yield* decodePlan('wght')));
-            assert.deepStrictEqual({ weight: face.weight, glyphs: [face.glyph(0x41), face.glyph(0x56)] }, { weight: 700, glyphs: [Option.some(1), Option.some(2)] });
-            assert.isTrue(Schema.isSchemaError(yield* Effect.flip(decodePlan('wghts'))));
+            const plan = (tag: string) => decodePlan(`{ "unicodes": { "_tag": "Text", "text": "AV" }, "axes": { "${tag}": { "_tag": "Pinned", "value": 700 } } }`);
+            const face = yield* subsetted(yield* Schema.encodeEffect(FontFace.SubsetPlan)(yield* plan('wght')));
+            assert.deepStrictEqual({ weight: face.weight, glyphs: face.glyphCount, codePoints: Array.sort(face.codePoints, Order.Number) }, { weight: 700, glyphs: 3, codePoints: [0x41, 0x56] });
+            assert.isTrue(Schema.isSchemaError(yield* Effect.flip(plan('wghts'))));
         }),
     );
 
     methods.effect(
         'keeps source glyph ids under retain and numbers kept glyphs from 1 in source order under renumber',
         Effect.fnUntraced(function* () {
-            const inter = yield* opened(INTER_WOFF2);
-            const faces = yield* Effect.forEach(['retain', 'renumber'] as const, (glyphIds) => subsetted({ unicodes: { _tag: 'Set', codePoints: [0x41, 0x42] }, glyphIds, container: 'sfnt' }));
-            assert.deepStrictEqual(
-                faces.map((face) => [face.glyph(0x41), face.glyph(0x42)]),
-                [
-                    [inter.glyph(0x41), inter.glyph(0x42)],
-                    [Option.some(1), Option.some(2)],
-                ],
-            );
+            const codePoints = [0x42, 0x41];
+            const glyphs = (face: FontFace) => codePoints.map((codePoint) => Option.getOrThrow(face.glyph(codePoint)));
+            const original = glyphs(yield* inter);
+            const faces = yield* Effect.forEach(['retain', 'renumber'] as const, (glyphIds) => subsetted({ unicodes: { _tag: 'Set', codePoints }, glyphIds, container: 'sfnt' }));
+            const sourceOrder = Array.sort(original, Order.Number);
+            assert.deepStrictEqual(faces.map(glyphs), [original, original.map((glyph) => sourceOrder.indexOf(glyph) + 1)]);
         }),
     );
 
     methods.effect(
         'adds the glyph ids a plan names beside the glyphs of its text, mapping their code points',
         Effect.fnUntraced(function* () {
-            const glyph = yield* Effect.fromOption((yield* opened(INTER_WOFF2)).glyph(0x42));
+            const glyph = yield* Effect.fromOption((yield* inter).glyph(0x42));
             const faces = yield* Effect.forEach([[], [glyph]], (glyphs) => subsetted({ unicodes: { _tag: 'Text', text: 'A' }, glyphs, container: 'sfnt' }));
             assert.deepStrictEqual(
                 faces.map((face) => ({ glyphs: face.glyphCount, codePoints: Array.sort(face.codePoints, Order.Number) })),

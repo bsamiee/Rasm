@@ -1,7 +1,6 @@
 using Darkroom.Looks;
 using Darkroom.Output;
 using Darkroom.Output.Formats;
-using Darkroom.Queue.Frames;
 using Darkroom.Queue.Runs;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
@@ -23,6 +22,27 @@ using Rhino;
 namespace Darkroom.Queue.Planning;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+internal closed record QueueTarget {
+    private static readonly NamePart s_jobs = NamePart.Create("jobs");
+
+    internal sealed record Here : QueueTarget;
+
+    internal sealed record JobFile(OutputFolder Folder) : QueueTarget;
+
+    internal sealed record OtherRhino : QueueTarget {
+        public bool Quits { get; init; }
+    }
+
+    private static Fin<OutputFolder> Jobs(OutputFolder folder)
+        => folder switch {
+            OutputFolder.Absolute { Folder: var held } => FolderPath.From(Path.Join(held.To(), s_jobs.To())).Map<OutputFolder>(static jobs => new OutputFolder.Absolute(jobs)),
+            OutputFolder.BesideDocument { Segments: var segments } => new OutputFolder.BesideDocument(segments.Add(s_jobs)),
+        };
+
+    public static Seq<QueueTarget> All(OutputCapture output)
+        => [new Here(), new OtherRhino(), new OtherRhino { Quits = true }, .. Jobs(output.Folder).Map<QueueTarget>(static folder => new JobFile(folder)).ToSeq()];
+}
 
 internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> entries, Seq<FileOutput> outputs,
     Seq<(OutputTarget Target, FileExtension Extension, Seq<NamePart> Parts)> formats, Seq<RenderFinding> refusals) {
@@ -121,7 +141,7 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
                    (moment, view) => (from attempt in retention is not null ? Attempt(retention, moment, opening) : IO.pure(Option<Guid>.None)
                                       from kept in KeptFrames.Capture(view, entry.Id, moment.Number.IfNone(SequenceNumber.MinValue), side, stack, stamp, attempt)
                                       from recorded in Record(kept)
-                                      from files in scope.IsSome ? Files(view) : IO.pure(Seq<StagedFile>())
+                                      from files in scope.IsSome ? Files(view with { Shot = KeptFrames.Shot(doc, kept) }) : IO.pure(Seq<StagedFile>())
                                       select files)) {
                    RecoverFiles = retention is not null ? moment => RecoveredFiles(retention, moment, opening) : null,
                };

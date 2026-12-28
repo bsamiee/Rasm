@@ -5,6 +5,7 @@
 #include "exposure.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
@@ -28,11 +29,9 @@ struct Even_noise {
     float step;
 
     auto operator()(const float2 point, const uint field) const -> float {
-        constexpr float octave_deviation = 0.33F;
         const float persistence = 0.5F * (1.0F - smoothness);
         const float octaves = metal::max(-metal::log2(2.0F * frequency * step), 0.0F);
-        const float deviation = octave_deviation * metal::sqrt((1.0F - persistence) / (1.0F + persistence));
-        return normal_survival(fbm(point * frequency, {.detail = octaves, .roughness = persistence, .lacunarity = 2.0F}, field, frequency * step) / deviation);
+        return normal_survival(fbm(point * frequency, {.detail = octaves, .roughness = persistence, .lacunarity = 2.0F}, field, frequency * step));
     }
 };
 
@@ -165,7 +164,7 @@ struct Wipe_field {
             const float around = spoke - spokes * metal::floor(spoke / spokes);
             const float draw = unit_draws(int4(int(around), int(level), 0, 0), field).x;
             const float scale = frequency * metal::exp2(-0.5F * (levels - float(level)));
-            const float sway = wipe.roughness * gradient_noise(float2(radius * scale, around + 0.5F), branch(field, level)) / scale;
+            const float sway = wipe.roughness * perlin_noise(float2(radius * scale, around + 0.5F), branch(field, level)) / scale;
             return float2((spoke + metal::mix(0.5F, draw, wipe.roughness)) / spokes, sway);
         };
         const auto joined = [&](const uint level, const Forks held) {
@@ -213,7 +212,7 @@ struct Wipe_field {
     }
 
     auto guided(const float shape, const float2 uv) const -> float {
-        const float level = metal::saturate(wipe.influence > 0.0F ? metal::mix(shape, pictures.coverage(wipe.guide, metal::saturate(uv)), wipe.influence) : shape);
+        const float level = metal::saturate(wipe.influence > 0.0F ? metal::mix(shape, pictures.guided(float2(wipe.light), metal::saturate(uv)), wipe.influence) : shape);
         const auto repeated = [&] {
             const float last = metal::ceil(wipe.repeats) - 1.0F;
             const float course = level * wipe.repeats;

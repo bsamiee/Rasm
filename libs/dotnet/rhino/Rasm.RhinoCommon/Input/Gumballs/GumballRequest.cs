@@ -274,7 +274,7 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
         => Native.Dispatch<PreviewContext>(context, held => Session.Run(held.Canvas.Update(*drag)).IfFail(static error => Session.Failed(error).Return(rhino_status.failed)));
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe rhino_status Painted(void* context, void* pipeline)
+    private static unsafe rhino_status Painted(void* context, CRhinoDisplayPipeline* pipeline)
         => Native.Dispatch<PreviewContext>(context, held => held.Canvas.Shown.Handle is { pool: not 0 } handle
             ? HostNative.rhino_display_list_draw((rhino_session*)held.Session, handle, pipeline)
             : rhino_status.done);

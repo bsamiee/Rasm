@@ -46,7 +46,7 @@
                     "period": [0.4, 0.4]
                 }
             },
-            "chips": { "share": 0.3, "size": 0.006, "slope": 0.35, "jag": 0.3, "raggedness": 0.55, "halvings": 3 },
+            "chips": { "share": 0.3, "size": 0.006, "slope": 0.35, "jag": 0.3, "hurst": 0.86, "halvings": 3 },
             "breakout": 0.004,
             "roughness": 0.62,
             "bruising": 1.2,
@@ -54,7 +54,7 @@
         },
         "sunk": {
             "source": "Letters cleared to one depth by a flat diamond cutter stepping inward from their edge. The step, the depth and the chips are estimates",
-            "tools": [{ "name": "disc", "cut": { "feed": 0.0035, "flat": 0.003, "flank": 8.0, "nose": 0.0004, "runout": 0.0002 }, "share": 1.0, "removal": 0.01 }],
+            "tools": [{ "name": "disc", "cut": { "feed": 0.0035, "flat": 0.003, "flank": 8.0, "runout": 0.0002 }, "share": 1.0, "removal": 0.01 }],
             "lay": {
                 "path": {
                     "waypoints": [
@@ -73,7 +73,7 @@
                     "period": [0.6, 0.6]
                 }
             },
-            "chips": { "share": 0.35, "size": 0.008, "slope": 0.4, "jag": 0.3, "raggedness": 0.55, "halvings": 3 },
+            "chips": { "share": 0.35, "size": 0.008, "slope": 0.4, "jag": 0.3, "hurst": 0.86, "halvings": 3 },
             "breakout": 0.006,
             "roughness": 0.66,
             "bruising": 0.6,
@@ -81,7 +81,7 @@
         },
         "scraped": {
             "source": "mvm-ag.ch, Sgraffito: the upper coat is scratched away while both are soft. The medallion of a star, eight petals and two rings is drawn here, one to a square meter, and a design hands the figure a drawing of its own",
-            "tools": [{ "name": "scraper", "cut": { "feed": 0.006, "flat": 0.005, "flank": 1.6, "nose": 0.0006, "runout": 0.0001, "burr": 0.0002, "burr_width": 0.0009 }, "share": 1.0, "removal": 0.0024 }],
+            "tools": [{ "name": "scraper", "cut": { "feed": 0.006, "flat": 0.005, "flank": 1.6, "nose": 0.0002, "runout": 0.0001, "burr": 0.0002, "burr_width": 0.0009 }, "share": 1.0, "removal": 0.0024 }],
             "figure": {
                 "field": {
                     "stage": "field_shape",

@@ -6,7 +6,6 @@
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/sources.h"
-#include "graphics/shading/light/surroundings.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/lit_surface.h"
@@ -34,10 +33,6 @@ struct Surface_fragment {
     uint draw [[flat]];
 };
 
-struct Visible_triangle {
-    uint number [[color(0)]];
-};
-
 namespace {
 
 using shading::basis;
@@ -48,6 +43,7 @@ using shading::Lit;
 using shading::Lit_surface;
 using shading::Mirror_lobe;
 using shading::octahedral_position;
+using shading::on_screen;
 using shading::Received;
 using shading::Seen_lamp;
 using shading::Surroundings;
@@ -93,15 +89,10 @@ struct Viewport_room {
         const auto surrounded = [&] { return Environment{held->environment}.arriving(lobe); };
         return float3(held->ambient) + (metal::is_null_texture(held->environment.filtered) ? float3(0.0F) : surrounded());
     }
-};
-
-struct Viewport_lamps {
-    constant rhino_shading_room* room;
-    constant rhino_shading_lamp* held;
 
     auto lamp(const uint index, const float3 point) const -> Light {
-        const rhino_shading_lamp at = held[index];
-        const metal_light distant = room->distant;
+        const rhino_shading_lamp at = held->lamps[index];
+        const metal_light distant = held->distant;
         const float3 offset = float3(at.place) - at.placed * point;
         const float distance = metal::length(offset);
         const float3 toward = safe_div(offset, float3(distance));
@@ -114,7 +105,7 @@ struct Viewport_lamps {
 
     template <typename Response>
     auto received(const float3 point, const Mirror_lobe lobe, const Response response, const fluorescence body = {}) const -> Received {
-        return fold(Steps<rhino_shading_most_lamps>(room->lamp_count), Received{float3(0.0F), float3(0.0F)}, [&](const uint index, const Received sum) {
+        return fold(Steps<rhino_shading_most_lamps>(held->lamp_count), Received{float3(0.0F), float3(0.0F)}, [&](const uint index, const Received sum) {
             const Light light = lamp(index, point);
             const Lit lit = light.received(point, lobe, response);
             const Seen_lamp seen{float3(light.held.radiance), lamp_source{}};
@@ -158,7 +149,23 @@ auto draw_of(const device rhino_shading_draw* draws, const uint count, const uin
     return partition_point(0U, count, [&](const uint index) { return draws[index].first <= triangle; }) - 1U;
 }
 
+auto placed(const device rhino_shading_draw& draw, const uint vertex, const uint index) -> Surface_fragment {
+    const float3 place(draw.vertices[vertex].place);
+    return {
+        .position = draw.to_clip * float4(place, 1.0F),
+        .place = place,
+        .eye = draw.to_eye * float4(place, 1.0F),
+        .normal = turned(draw.to_eye, float3(draw.vertices[vertex].normal)),
+        .material = draw.to_material * float4(coordinates_of(draw, vertex), 1.0F),
+        .draw = index,
+    };
+}
+
 // --- [PIXELS]
+
+auto triangle_at(const metal::texture2d<uint, metal::access::read> triangles, const uint2 pixel) -> uint {
+    return metal::all(pixel < texture_extent(triangles)) ? triangles.read(pixel).x - 1U : rhino_shading_absent;
+}
 
 template <typename Channel, typename Value>
 auto store(const metal::texture2d<Channel, metal::access::write> into, const uint2 at, const Value value) -> void {
@@ -170,28 +177,20 @@ auto store(const metal::texture2d<Channel, metal::access::write> into, const uin
 // --- [RASTER]
 
 [[vertex]] Surface_fragment rhino_shading_place(const device rhino_shading_draw* draws [[buffer(0)]], const uint vertex_index [[vertex_id]], const uint index [[base_instance]]) {
+    return placed(draws[index], vertex_index, index);
+}
+
+[[vertex]] Surface_fragment rhino_shading_corner(const device rhino_shading_draw* draws [[buffer(0)]], const uint corner [[vertex_id]], const uint index [[base_instance]]) {
     const device rhino_shading_draw& draw = draws[index];
-    const float3 place(draw.vertices[vertex_index].place);
-    return {
-        .position = draw.to_clip * float4(place, 1.0F),
-        .place = place,
-        .eye = draw.to_eye * float4(place, 1.0F),
-        .normal = turned(draw.to_eye, float3(draw.vertices[vertex_index].normal)),
-        .material = draw.to_material * float4(coordinates_of(draw, vertex_index), 1.0F),
-        .draw = index,
-    };
+    return placed(draw, draw.corners[3U * draw.offset + corner], index);
 }
 
-template <bool Cut>
-[[fragment]] Visible_triangle rhino_shading_visible(
+[[fragment]] uint rhino_shading_visible(
     const Surface_fragment in [[stage_in]], const device rhino_shading_draw* draws [[buffer(0)]], const device rhino_shading_cut* cuts [[buffer(1)]], const uint triangle [[primitive_id]]) {
-    const bool cut = Cut && is_cut(draws[in.draw], cuts, in.place);
+    const bool cut = has_cuts && is_cut(draws[in.draw], cuts, in.place);
     cut ? metal::discard_fragment() : void();
-    return {draws[in.draw].first + triangle};
+    return draws[in.draw].first + triangle + 1U;
 }
-
-INSTANTIATE("rhino_shading_visible", fragment, rhino_shading_visible, false);
-INSTANTIATE("rhino_shading_visible_cut", fragment, rhino_shading_visible, true);
 
 // --- [READING]
 
@@ -201,7 +200,7 @@ INSTANTIATE("rhino_shading_visible_cut", fragment, rhino_shading_visible, true);
     device metal::atomic_uint* bounds [[buffer(2)]]) {
     constexpr uint fields = sizeof(rhino_shading_bound) / sizeof(uint);
     const uint2 pixel = grid_position();
-    const uint triangle = triangles.read(pixel).x;
+    const uint triangle = triangle_at(triangles, pixel);
     const uint draw = triangle != rhino_shading_absent ? draw_of(draws, draw_count, triangle) : rhino_shading_absent;
     const bool together = metal::simd_min(draw) == metal::simd_max(draw);
     const uint2 low = metal::simd_min(pixel);
@@ -229,8 +228,7 @@ INSTANTIATE("rhino_shading_visible_cut", fragment, rhino_shading_visible, true);
     constant rhino_shading_grid& grid [[buffer(1)]]) {
     const uint2 texel = grid_position();
     const uint2 pixel = uint2(grid.x, grid.y) + texel * grid.spacing + grid.spacing / 2U;
-    const uint2 extent = texture_extent(triangles);
-    const uint triangle = metal::all(pixel < extent) ? triangles.read(pixel).x : rhino_shading_absent;
+    const uint triangle = grid.draw_count > 0U ? triangle_at(triangles, pixel) : rhino_shading_absent;
     const auto seen_at = [&]() -> Seen_surface {
         const device rhino_shading_draw& draw = draws[draw_of(draws, grid.draw_count, triangle)];
         const device uint* const corners = draw.corners + 3U * (draw.offset + triangle - draw.first);
@@ -240,7 +238,7 @@ INSTANTIATE("rhino_shading_visible_cut", fragment, rhino_shading_visible, true);
         const metal::float3x3 normals = each_corner([&](const uint at) { return turned(draw.to_eye, float3(draw.vertices[at].normal)); });
         const metal::float3x3 materials = each_corner([&](const uint at) { return draw.to_material * float4(coordinates_of(draw, at), 1.0F); });
         const metal::float3x4 clips(draw.to_clip * float4(places_of[0], 1.0F), draw.to_clip * float4(places_of[1], 1.0F), draw.to_clip * float4(places_of[2], 1.0F));
-        const Pixel_share seen = Pixel_share::of(clips, float2(pixel) + 0.5F, float2(extent));
+        const Pixel_share seen = Pixel_share::of(clips, float2(pixel) + 0.5F, float2(texture_extent(triangles)));
         const metal::float2x3 step = seen.moved(materials);
         const float3 facing = safe_normalize(metal::cross(eyes[1] - eyes[0], eyes[2] - eyes[0]));
         const float3 smooth = safe_normalize(seen.at(normals));
@@ -266,13 +264,11 @@ namespace {
 auto shown_at(
     constant rhino_shading_result& result, const metal::texture2d<uint, metal::access::read> triangles, const metal::depth2d<float, metal::access::read> depths, const uint2 extent, const float3 place)
     -> Shown_texel {
-    const float4 clip = result.to_shown * float4(place, 1.0F);
-    const float2 size(texture_extent(triangles));
+    const float4 screen = on_screen(result.to_shown * float4(place, 1.0F), texture_extent(triangles));
     const float spacing(result.grid.spacing);
     const uint2 middle = uint2(result.grid.x, result.grid.y) + result.grid.spacing / 2U;
-    const float2 pixel = (clip.xy / clip.w * float2(0.5F, -0.5F) + 0.5F) * size;
-    const float2 texel = (pixel - float2(middle) - 0.5F) / spacing;
-    const float depth = clip.z / clip.w;
+    const float2 texel = (screen.xy - float2(middle) - 0.5F) / spacing;
+    const float depth = screen.z;
     const float slack = metal::fma(spacing + 1.0F, metal::fwidth(depth), 8.0F * FLT_EPSILON);
     const float2 low = metal::floor(texel);
     const float2 part = texel - low;
@@ -280,14 +276,13 @@ auto shown_at(
         const int2 at = int2(low) + int2(corner);
         const auto belongs = [&] {
             const uint2 read = middle + uint2(at) * result.grid.spacing;
-            const bool inside = metal::all(read < texture_extent(triangles));
-            const uint number = inside ? triangles.read(read).x : rhino_shading_absent;
+            const uint number = triangle_at(triangles, read);
             return number != rhino_shading_absent && number - result.first < result.count && metal::abs(depths.read(read) - depth) <= slack;
         };
         const float2 share = metal::select(1.0F - part, part, bool2(corner));
         return metal::all(at >= 0) && metal::all(at < int2(extent)) && belongs() ? metal::max(share.x * share.y, FLT_MIN) : 0.0F;
     };
-    const float4 weights = result.count > 0U && clip.w > 0.0F ? float4(weight(uint2(0U)), weight(uint2(1U, 0U)), weight(uint2(0U, 1U)), weight(uint2(1U))) : float4(0.0F);
+    const float4 weights = result.count > 0U && screen.w > 0.0F ? float4(weight(uint2(0U)), weight(uint2(1U, 0U)), weight(uint2(0U, 1U)), weight(uint2(1U))) : float4(0.0F);
     const bool2 right(weights.y > weights.x, weights.w > weights.z);
     const float2 rows(metal::max(weights.x, weights.y), metal::max(weights.z, weights.w));
     const bool lower = rows.y > rows.x;
@@ -332,7 +327,6 @@ template <uint... Map>
     const device rhino_shading_cut* cuts [[buffer(1)]],
     constant rhino_shading_result& result [[buffer(2)]],
     constant rhino_shading_room& room [[buffer(3)]],
-    constant rhino_shading_lamp* lamps [[buffer(4)]],
     const metal::texture2d<uint, metal::access::read> triangles [[texture(0)]],
     const metal::depth2d<float, metal::access::read> depths [[texture(1)]],
     const metal::array<metal::texture2d<float>, rhino_shading_most_maps> maps [[texture(2)]]) {
@@ -350,7 +344,8 @@ template <uint... Map>
     const auto lit = [&] {
         const Material_plane plane = Material_plane::of(eye, metal::float2x2(material[0].xy, material[1].xy), normal);
         const Lit_surface at = lit_surface(texel, Tangent_plane{plane.across, plane.down, normal}, toward);
-        return at.lit(Surroundings{Viewport_room{&room}, Viewport_lamps{&room, lamps}, in.eye}, toward, 1.0F, room.white).radiance;
+        const Viewport_room around{&room};
+        return at.lit(Surroundings{around, around, in.eye}, toward, 1.0F, room.white).radiance;
     };
     const float3 light = is_finished ? texel.surface.base.rgb : lit();
     const float3 color = room.encoded != 0U ? srgb_encoded(light) : light;

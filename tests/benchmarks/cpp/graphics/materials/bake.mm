@@ -42,6 +42,7 @@ constexpr std::array recipes{
     std::string_view{"satin_silver+material_pattern_weld/random"},
     std::string_view{"handmade_brick"},
     std::string_view{"material_units/wall_tile+material_mix/clay_red+material_shade_variation/slight+material_pointing/lime"},
+    std::string_view{"material_rammed_earth/ochre+material_weathering/wall_rain"},
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

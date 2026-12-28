@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Drawing;
 using System.Numerics;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
@@ -71,21 +72,14 @@ public closed class Picture : KernelResource {
         public BlendingSpace Space { get; } = space;
         public Option<Picture> Transmission { get; init; }
         public uint Seed { get; init; }
-        public Option<Picture> Matte { get; } = Masked.Of(backdrop, masks);
     }
 
-    public sealed class Masked : InputPass {
-        private const int Most = 4;
+    [Description("What masks select over a picture, from 0 to 1 in gray and at its size. A mask without a picture of its own measures this one, and no masks select everything")]
+    public sealed class Masked(Picture input, Seq<Mask> masks) : InputPass(input) {
+        public Seq<Mask> Masks { get; } = masks;
 
-        public Seq<Mask> Masks { get; }
-        public Option<Picture> Before { get; private init; }
-
-        private Masked(Picture input, Seq<Mask> masks) : base(input) => Masks = masks;
-
-        public static Option<Picture> Of(Picture canvas, Seq<Mask> masks) {
-            Picture input = masks.Traverse(static mask => mask.Matte).As().Bind(static mattes => mattes.Head).IfNone(canvas);
-            return toSeq(masks.Chunk(Most)).Fold(Option<Picture>.None, (before, held) => new Masked(input, toSeq(held)) { Before = before });
-        }
+        [Description("Selection the first mask joins, from 0 to 1 in red")]
+        public Option<Picture> Before { get; init; }
     }
 
     public sealed class Measured(Picture input, Measurement measurement) : InputPass(input) {
@@ -166,6 +160,7 @@ public closed class Picture : KernelResource {
                 PositionalOperation.Unpremultiply => pass.Input.Content.WithAlpha(AlphaConvention.Straight),
             },
             Generated { Field: ProceduralField.Slice slice } => slice.Table.Content,
+            Generated { Field: DrawnVectors drawn } => drawn.Reading is VectorReading.Ink ? new PixelContent.Colors(AlphaConvention.Associated, Some(drawn.Page)) : s_values,
             Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not (Print.Printing.Stage { Wanted: Print.PrintStage.Proof } or Print.Printing.Overprints or Print.Printing.Captured))
                 or ProceduralField.Normals or ProceduralField.Surface or ProceduralField.NoiseMask
                 or ProceduralField.FilmTable or ProceduralField.FlickerStops or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity ? s_values : s_colors,
@@ -220,4 +215,29 @@ public closed class Picture : KernelResource {
                 _ => Option<Warped>.None,
             }).Bind(held => warp.After(held.Warp).Map(Picture (joined) => new Warped(held.Input, joined) { Role = held.Role || role }))
                 .IfNone(() => new Warped(this, warp) { Role = role });
+}
+
+[Description("Pictures of one size at a steady rate, each made when it is drawn")]
+public sealed record PictureSequence(PixelExtent Extent, [property: Description("Pictures a second")] double Rate, Func<int, Picture> Picture) {
+    [Description("How many it holds. None where it has no last one")]
+    public Option<int> Count { get; init; }
+
+    [Description("Number of the picture that shows at a time, below 0 before the first")]
+    public int At(NodaTime.Duration time) => At(time, Rate);
+
+    [Description("A picture of it by number, cut to the shape of another size and scaled to it")]
+    internal Picture Covering(int index, PixelExtent extent) {
+        double scale = double.Max((double)extent.Width / Extent.Width, (double)extent.Height / Extent.Height);
+        Size kept = new(int.Clamp((int)double.Round(extent.Width / scale), 1, Extent.Width), int.Clamp((int)double.Round(extent.Height / scale), 1, Extent.Height));
+        Picture whole = Picture(index);
+        Picture cut = kept == new Size(Extent.Width, Extent.Height)
+            ? whole
+            : new Rasm.Imaging.Picture.Filtered(whole, new ImageFilter.Crop(new Rectangle(new Point((Extent.Width - kept.Width) / 2, (Extent.Height - kept.Height) / 2), kept)));
+        return kept == new Size(extent.Width, extent.Height) ? cut : new Rasm.Imaging.Picture.Filtered(cut, new ImageFilter.Scale(extent, Sampling.Lanczos));
+    }
+
+    [Description("Names a picture without reading it")]
+    internal UInt128 Key(int index) => Picture(index) is Rasm.Imaging.Picture.Image { Source: ImageSource.Deferred read } ? read.Key : (UInt128)(uint)index;
+
+    internal static int At(NodaTime.Duration time, double rate) => int.CreateSaturating(double.Floor(time.TotalSeconds * rate + 1e-6d));
 }

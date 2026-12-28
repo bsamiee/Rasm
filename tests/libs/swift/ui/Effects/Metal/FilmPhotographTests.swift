@@ -14,9 +14,11 @@ internal import simd
 struct FilmPhotographTests {
     private static let stuck = FilmPhotograph(gauge: .super8, stop: imaging_film_stop(start: 0.5, length: 0, crawl: 0, settling: 0), burn: imaging_film_burn_stuck_frame)
 
-    private static func played(_ film: FilmPhotograph, at times: some Sequence<Double>) async throws -> Raster<SIMD4<Float16>> {
+    private static func played(
+        _ film: FilmPhotograph, at times: some Sequence<Double>, over color: (Int, Int) -> SIMD4<Float16> = { _, _ in SIMD4(0.18, 0.18, 0.18, 1) }
+    ) async throws -> Raster<SIMD4<Float16>> {
         let device = try GPU.current.device
-        let source = try device.texture(.rgba16, 96, 72) { _, _ in SIMD4<Float16>(0.18, 0.18, 0.18, 1) }
+        let source = try device.texture(.rgba16, 96, 72, color)
         let output = try device.output(.rgba16, 96, 72)
         let (session, ring) = (ComputeEffectSession(device: device), FrameRing(device: device, depth: .double))
         func show(_ time: Double) async throws {
@@ -38,6 +40,16 @@ struct FilmPhotographTests {
         #expect(try await Self.farthest(sought, Self.played(whole, at: [28.5])) > 0.5)
         #expect(try await Self.farthest(sought, Self.played(Self.stuck, at: stride(from: 0.5, through: 28.5, by: 2))) < 0.01)
         #expect(try await Self.farthest(sought, Self.played(Self.stuck, at: [34, 28.5])) < 0.01)
+    }
+
+    @Test(.gpu, arguments: [0, 1] as [Float]) func aLetterMovesWholeWithTheGateAndLeavesNothingWhereItStood(_ color: Float) async throws {
+        var gate = Film_gate()
+        (gate.opening, gate.focal_length, gate.shift) = (2, 5e4, SIMD2(10 * Film_gauge.super8.picture.x / 96, 0))
+        let film = FilmPhotograph(gauge: .super8, finish: Film_finish(color: color), showing: .init(gate: gate))
+        let seen = try await Self.played(film, at: [0]) { x, _ in 40..<56 ~= x ? SIMD4(0.5, 0.5, 0.5, 1) : .zero }
+        #expect(seen[44, 36] == .zero)
+        #expect(seen[62, 36].w == 1)
+        #expect(seen[62, 36].y > 0.1)
     }
 
     @Test func aFrameDevelopsTheMomentItWasShotAtAndHoldsItWhereTheFilmStands() {

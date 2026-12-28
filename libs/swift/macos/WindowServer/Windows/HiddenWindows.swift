@@ -72,23 +72,26 @@ struct HiddenWindows: Sendable {
         var (next, scanned) = (first, first)
         let numbers = sequence(first: first) { UInt64(exactly: UInt128($0) + 1) }.prefix(max(0, limit))
         let match: Result<AXElementHandle?, AccessibilityError>? = numbers.firstNonNil { number in
-            let answer: Answer
-            do throws(AccessibilityError) { answer = try ask(number, found) } catch { return .failure(error) }
-            scanned = UInt64(clamping: UInt128(number) + 1)
+            let answer = Result { () throws(AccessibilityError) in
+                let answer = try ask(number, found)
+                scanned = UInt64(clamping: UInt128(number) + 1)
+                return answer
+            }
             switch answer {
-            case .window(let window, let element):
+            case .success(.window(let window, let element)):
                 (found[window], next) = (number, scanned)
                 return switch window {
                 case id: .success(element)
                 default: nil
                 }
-            case .part:
+            case .success(.part):
                 next = scanned
                 return nil
-            case .nothing: return nil
-            case .silence:
+            case .success(.nothing): return nil
+            case .success(.silence):
                 scanned = number
                 return .failure(.unanswered)
+            case .failure(let error): return .failure(error)
             }
         }
         return Walk(first: first, found: found, next: next, scanned: scanned, match: match ?? .success(nil))

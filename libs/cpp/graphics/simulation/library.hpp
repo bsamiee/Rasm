@@ -31,10 +31,7 @@ struct simulation_library {
 
     auto device() const -> id<MTLDevice> { return queue().device(); }
 
-    auto storing() const -> graphics::scheduling::Storing {
-        const auto memory = queue().memory();
-        return {.device = memory.device, .host = memory.host};
-    }
+    auto storing() const -> graphics::scheduling::Storing { return {.memory = queue().memory()}; }
 };
 
 namespace graphics::simulation {

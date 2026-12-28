@@ -5,7 +5,7 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct CallbackRegistryTests {
-    @Test func aCallbackAfterItsRegistrationWentFindsNoHandlerAndNoOther() {
+    @Test func aRetiredContextCannotResolveItsHandlerOrANeighbor() {
         let registry = CallbackRegistry<String>()
         var first: CallbackRegistry<String>.Registration? = registry.register("first")
         let late = unsafe first?.context

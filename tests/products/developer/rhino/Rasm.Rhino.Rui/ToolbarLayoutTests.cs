@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Xml.Linq;
 using Rasm.Editing.Properties;
@@ -12,7 +11,7 @@ namespace Rasm.Rhino.Rui.Tests;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-internal sealed record Placement(DayOfWeek Day, [property: Description("from the middle")] bool Centered);
+internal sealed record Placement(DayOfWeek Day, bool Centered);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -23,13 +22,13 @@ public sealed class ToolbarLayoutTests {
     [Fact]
     public void EachContainerOwnsAnIndependentToolbarButSharesTheUnderlyingMacro()
         => Assert.All(Enumerable.Range(1, 8), static count => {
-            CommandItem<Macro>.Run action = new("Plot", new Macro("Print", []));
+            CommandItem<Macro> action = new("Plot", new Macro("Print"));
             ToolbarDefinition bar = new("Output", [[action]]);
             ToolbarDefinition tools = new("Tools", [[action]]);
             RuiFile file = new() {
                 Containers = toSeq(Enumerable.Range(0, count)).Map(index =>
                     new ToolbarContainer(string.Create(CultureInfo.InvariantCulture, $"Layout{index}"),
-                        IterableNE.create(new ToolbarTab(tools), new ToolbarTab(bar) { AsMenu = index is 0 })) {
+                        IterableNE.create(tools, bar with { AsMenu = index is 0 })) {
                         Selected = Some(bar),
                     }),
             };
@@ -54,14 +53,14 @@ public sealed class ToolbarLayoutTests {
 
     [Fact]
     public void APlatformRestrictionReachesTheInnermostSidebarWithoutLeavingADanglingTab() {
-        CommandItem<Macro>.Run item = new("Plot", new Macro("Print", []));
-        CommandItem<Macro>.Run windows = item with { Presentation = item.Presentation with { Platforms = HostPlatforms.Windows } };
+        CommandItem<Macro> item = new("Plot", new Macro("Print"));
+        CommandItem<Macro> windows = item with { Presentation = item.Presentation with { Platforms = HostPlatforms.Windows } };
         ToolbarDefinition output = new("Output", [[item]]);
         ToolbarDefinition queue = new("Queue", [[windows]]);
         ToolbarDefinition tools = new("Tools", [[item]]);
         Guid sidebarTab = Guid.NewGuid();
-        ToolbarContainer sidebar = new("Side", IterableNE.create(new ToolbarTab(output) { Identity = Some(sidebarTab) }, new ToolbarTab(queue)));
-        ToolbarContainer owner = new(new CommandPresentation("Layout") { Platforms = HostPlatforms.Mac }, IterableNE.create(new ToolbarTab(tools) { Sidebar = Some(sidebar) }));
+        ToolbarContainer sidebar = new("Side", IterableNE.create(output with { Tab = Some(sidebarTab) }, queue));
+        ToolbarContainer owner = new(new CommandPresentation("Layout") { Platforms = HostPlatforms.Mac }, IterableNE.create(tools with { Sidebar = Some(sidebar) }));
 
         XDocument document = RuiDocument.Of(typeof(ToolbarLayoutTests).Assembly, new RuiFile { Containers = [owner] }, []).ThrowIfFail();
 
@@ -78,9 +77,9 @@ public sealed class ToolbarLayoutTests {
 
     [Fact]
     public void EachPlatformOpensTheSameFlyoutButRunsItsFirstAvailableCommand() {
-        CommandItem<Macro>.Run windows = new(new CommandPresentation("Print") { Platforms = HostPlatforms.Windows }, new Macro("Print", []));
-        CommandItem<Macro>.Run both = new("Preview", new Macro("PrintDisplay", []));
-        CommandItem<Macro>.Choice choice = new("Output", [windows, both]);
+        CommandItem<Macro> windows = new(new CommandPresentation("Print") { Platforms = HostPlatforms.Windows }, new Macro("Print"));
+        CommandItem<Macro> both = new("Preview", new Macro("PrintDisplay"));
+        CommandItem<Macro> choice = new("Output") { Groups = [[windows, both]], Exclusive = true };
         RuiFile file = new() { Toolbars = [new("Layout", [[choice]])] };
 
         XDocument document = RuiDocument.Of(typeof(ToolbarLayoutTests).Assembly, file, []).ThrowIfFail();
@@ -99,19 +98,19 @@ public sealed class ToolbarLayoutTests {
     public void TheAlternateClickExplainsTheExtraOptionItAppliesToTheSameDay() {
         Property<Placement, DayOfWeek> day = Property.Of(static (Placement state) => state.Day);
         Property<Placement, bool> centered = Property.Of(static (Placement state) => state.Centered);
-        CommandDefinition command = new("Place", static _ => unitIO, CommandProperties.Of(Some(new Placement(DayOfWeek.Friday, Centered: false)), day, centered));
-        ToolbarDefinition bar = new("Days", (command.Items(day) with {
-            Stops = [DayOfWeek.Monday],
-            Alternate = [centered.To(value: true)],
-            Presented = static value => new CommandPresentation(value.ToString()) { Help = "Monday, at its start" },
-        }).Groups);
+        CommandDefinition command = CommandDefinition.Of("Place", new Placement(DayOfWeek.Friday, Centered: false), static (_, _) => unitIO);
+        CommandPresentation shown = new("Monday") { Help = "Monday, at its start" };
+        ToolbarDefinition bar = new("Days", [[command.Item(MacroStep.Of(day, DayOfWeek.Monday)) with {
+            Presentation = shown,
+            Alternate = command.Item(MacroStep.Of(day, DayOfWeek.Monday), MacroStep.Of(centered, value: true)) with { Presentation = shown with { Notes = ["from the middle"] } },
+        }]]);
 
         XDocument document = RuiDocument.Of(typeof(ToolbarLayoutTests).Assembly, new RuiFile { Toolbars = [bar] }, [command]).ThrowIfFail();
 
         XElement button = Assert.Single(document.Descendants("tool_bar_item"));
         Assert.All(Seq<(string Click, string Script, string Help)>(
             ("left_macro_id", "! _Place _Day=_Monday", "Monday, at its start"),
-            ("right_macro_id", "! _Place _Day=_Monday _Centered=_Yes", "Monday, at its start, from the middle")), expected => {
+            ("right_macro_id", "! _Place _Day=_Monday _Centered=_Yes", "Monday, at its start · from the middle")), expected => {
                 Guid id = (Guid)Assert.Single(button.Elements(expected.Click));
                 XElement macro = Assert.Single(document.Descendants("macro_item"), row => (Guid?)row.Attribute("guid") == id);
                 Assert.Equal(expected.Script, macro.Element("script")?.Value);
@@ -122,8 +121,8 @@ public sealed class ToolbarLayoutTests {
 
     [Fact]
     public void AStaticToolbarCannotPromiseADynamicCheckMarkOnTheAlternateClick() {
-        CommandItem<Macro>.Run alternate = new("Lock", new Macro("Lock", [])) { Marked = new Condition<Option<RhinoDoc>>(static _ => IO.pure(value: true)) };
-        CommandItem<Macro>.Run primary = new("Select", new Macro("SelAll", [])) { Alternate = Some(alternate) };
+        CommandItem<Macro> alternate = new("Lock", new Macro("Lock")) { Marked = new Condition<Option<RhinoDoc>>(static _ => IO.pure(value: true)) };
+        CommandItem<Macro> primary = new("Select", new Macro("SelAll")) { Alternate = Some(alternate) };
         RuiFile file = new() { Toolbars = [new("Edit", [[primary]])] };
 
         Expect.FailedReason(RuiDocument.Of(typeof(ToolbarLayoutTests).Assembly, file, []), RuiReason.Unsupported);

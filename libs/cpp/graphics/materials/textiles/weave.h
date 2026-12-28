@@ -10,10 +10,10 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/strands.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -30,7 +30,7 @@ enum { material_float_yarns = 32 };
 
 // --- [YARN_SYSTEMS]
 
-typedef struct material_yarns {
+typedef struct SUBJECT(pattern) material_yarns {
     material_yarn yarn;
     float pitch PARAMETER(parameter_unit_meter, 0.00001F, 0.1F, "Distance from one yarn to the next") USUAL(0.0002F, 0.003F);
     float count_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of log yarn count between threads, measured in length per unit mass") USUAL(0.0F, 0.35F);
@@ -48,7 +48,7 @@ typedef struct material_yarns {
 
 ROWS(material_yarns);
 
-typedef struct material_selvage {
+typedef struct SUBJECT(form) material_selvage {
     float width PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width of the cloth from its left edge at the origin to its right one, 0 for cloth without edges") USUAL(0.1F, 3.0F);
     float fringe PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of weft left standing past the outermost end, 0 where the shuttle turned back into the cloth") USUAL(0.0F, 0.02F);
     uint32_t rib PARAMETER(parameter_unit_one, 0, 32, "Ends and picks that rise together at the edge, 1 for plain weave and 2 for a basket edge, 0 for the weave of the cloth");
@@ -58,7 +58,7 @@ typedef struct material_selvage {
 
 // --- [WEAVE]
 
-typedef struct ROLE(substance, 0.02F) material_weave {
+typedef struct ROLE(substance, 0.02F) SUBJECT(pattern) material_weave {
     material_yarns warp MEANING("Yarns along y");
     material_yarns weft MEANING("Yarns along x");
     material_yarns_rows creel MEANING("Further yarns the orders name");
@@ -78,7 +78,7 @@ typedef struct ROLE(substance, 0.02F) material_weave {
     float distortion PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of the grid from straight lines") USUAL(0.0F, 0.001F);
     float distortion_reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance over which the grid strays") USUAL(0.01F, 0.2F);
     uint32_t reverse PARAMETER(parameter_unit_one, 0, 1, "1 shows the back");
-    uint32_t seed MEANING("Draw of the cloth");
+    uint32_t seed SEED("Draw of the cloth");
 #ifdef __METAL_VERSION__
     template <bool Embedded>
     auto woven(const Surface_state held) const -> Cloth_layer;
@@ -314,7 +314,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const auto at = placed(float2(0.0F), pixel).moved(surface);
             return Dual_vector<2, 2>::made([&](const int axis) {
                 const auto wave = gradient_noise(branch(seed, uint(axis) + 1U)).repeating(held.period.length, distortion_reach)(at);
-                return surface[axis] + wave.without_unresolved_variance() * (distortion / noise_deviation);
+                return surface[axis] + wave.without_unresolved_variance() * distortion;
             });
         };
         return distortion * distortion_reach > 0.0F ? moved() : surface;
@@ -329,7 +329,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const Dual<2> free = ends.runs.count > 1U ? smoothstep(0.0F, 0.75F * reach, border) : Dual<2>(1.0F);
             const auto at = placed(float2(0.0F), pixel).moved(point);
             const auto wave = gradient_noise(branch(seed, 3U)).repeating(held.period.length, reach)(at);
-            return free * wave * (reach * metal::sqrt(0.5F * yarns->slack) / (M_PI_F * noise_deviation));
+            return free * wave * (reach * metal::sqrt(0.5F * yarns->slack) / M_PI_F);
         };
         return yarns->slack * yarns->pucker > 0.0F ? gathered() : Dual<2>();
     };
@@ -543,6 +543,11 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         return saturate(spread[side] > 0.0F ? assorted() : width);
     };
     const float2 bare = float2(means[0].width, means[1].width) / pitch;
+    const float2 single = 1.0F - metal::min(bare / (cloths + 1.0F), 1.0F);
+    const auto shown_cloth = [&](const uint layer, const float turned) {
+        const float front = metal::mix(float(layer == 0U), float(float(layer) == cloths), back ? 1.0F - turned : turned);
+        return cloths > 0.0F ? metal::mix(single.x * single.y, 1.0F, front) : 1.0F;
+    };
     const auto far = [&](const float width) {
         constexpr uint widest = 2U * neighbors - 1U;
         const auto point = strained(held.stock.point.xy);
@@ -702,11 +707,11 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
                 });
                 return share > 0.0F ? sum
                                           + average_yarn_appearance(yarns->yarn, along, heading, climb, yarns->compression, shown)
-                                                * (share * yarns->yarn.diameter * metal::rsqrt(1.0F - yarns->compression) / means[lane].width)
+                                                * (share * shown_cloth(yarns->layer, in_figure.value) * yarns->yarn.diameter * metal::rsqrt(1.0F - yarns->compression) / means[lane].width)
                                     : sum;
             };
             const Cloth_sample average = sequence_fold(order_runs(order), order.mirrored != 0U, range, Cloth_sample{}, numbered, spun).resolved();
-            const float3 traded = bound ? float3(0.0F) : (exposed - local_top * sett) * safe_div(visible.value * own.upper.value, area.value);
+            const float3 traded = bound || cloths > 0.0F ? float3(0.0F) : (exposed - local_top * sett) * safe_div(visible.value * own.upper.value, area.value);
             const float3 color = metal::max(average.color + traded, 0.0F) * own.tone;
             const Dual<2> height = 0.125F * M_PI_F * own.depth + bending * (1.0F - 2.0F * below) + (1.0F - below) * rise * thickness[side] * arch[side] + gathers;
             const Dual<2> edge = edged ? saturate(0.5F + min(point[0], selvage.width - point[0]) / span[0]) : Dual<2>(1.0F);

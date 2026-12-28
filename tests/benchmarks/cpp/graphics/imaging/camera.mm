@@ -88,11 +88,11 @@ auto stage_of(Extent extent, Flare_part part, std::uint32_t copies) -> std::shar
                 .reflected = 1.0F,
                 .elements = part == Flare_part::elements ? 2U : 0U},
         .lamps = &staged->lamp,
-        .lamp_count = part == Flare_part::elements || part == Flare_part::reflections ? 1U : 0U,
         .elements = staged->elements.data(),
         .glass = part == Flare_part::reflections ? &staged->glass : nullptr,
         .ghosts = part == Flare_part::ghosts ? &staged->ghosts : nullptr,
-        .shafts = part == Flare_part::shafts ? &staged->shafts : nullptr
+        .shafts = part == Flare_part::shafts ? &staged->shafts : nullptr,
+        .lamp_count = part == Flare_part::elements || part == Flare_part::reflections ? 1U : 0U
     };
     return staged;
 }

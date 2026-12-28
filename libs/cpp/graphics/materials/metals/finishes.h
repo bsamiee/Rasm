@@ -3,12 +3,12 @@
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/tool_marks.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.1F) material_metal_finish {
+typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
     material_waviness_rows waves MEANING("Waves the rolls, the mold or the mop left, which every later tool follows");
     material_tool_marks tool;
     material_marks_rows dents MEANING("Hammer, shot, grit, sand grains and gas pores, struck once the tool has cut");
@@ -28,7 +28,7 @@ typedef struct ROLE(finish, 0.1F) material_metal_finish {
     WEAR
 } material_metal_finish;
 
-typedef struct ROLE(finish, 0.1F) material_parting_line {
+typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_parting_line {
     material_waviness waver MEANING("Stray of the line, its waves measured along it");
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the flash at its foot, 0 for none") USUAL(0.001F, 0.006F);
     float height PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height of the flash where the halves of a mold met") USUAL(0.0002F, 0.002F);
@@ -142,7 +142,7 @@ inline auto material_metal_finish::lost(const Surface_state held) const -> Dual<
             .with<&Surface_state::surface, &Surface_state::oxide, &Surface_state::taken, &Surface_state::leveled, &Surface_state::flakes>(
                 with<&metal_surface_properties::conductor>(shown, float4(shown.conductor.rgb, metallic + removed)),
                 held.oxide - removed,
-                held.taken + (met.height.value - contact.relief.height.value) - taken.value,
+                held.taken.field() + min(met.height - contact.relief.height, 0.0F),
                 held.leveled.field() - contact.relief.crest,
                 held.flakes.mixed(shading::Flakes::of(blows.facets, smooth), area))
             .raised(with<&Dual<2>::variance, &Dual<2>::slope_covariance>(moved, hidden, form.slope_covariance));

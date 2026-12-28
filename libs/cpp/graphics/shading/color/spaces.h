@@ -336,8 +336,6 @@ static inline auto display_decoded(const float4 pixel, const metal_pixel_encodin
 
 static inline auto rgb_to_cones(const float3 rgb) -> float3 { return float3(shading_rgb_to_cones(packed_float3(rgb))); }
 
-static inline auto cones_to_rgb(const float3 cones) -> float3 { return float3(shading_cones_to_rgb(packed_float3(cones))); }
-
 static inline auto rgb_to_oklab(const float3 rgb) -> float3 { return float3(shading_rgb_to_oklab(packed_float3(rgb))); }
 
 static inline auto oklab_to_rgb(const float3 lab) -> float3 { return float3(shading_oklab_to_rgb(packed_float3(lab))); }

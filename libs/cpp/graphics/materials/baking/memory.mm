@@ -58,7 +58,7 @@ auto seconds_of(const Stages& stages, const Memory_plan& plan) -> double {
 
 auto side_for(const Stages& stages, double budget, std::uint32_t reduction) -> std::uint32_t {
     const auto& bounds = stages.recorder.domain.bounds;
-    const auto room = std::min(surface_share * budget, static_cast<double>(stages.recorder.storing.device.maxBufferLength));
+    const auto room = std::min(surface_share * budget, static_cast<double>(stages.recorder.storing.memory.device.maxBufferLength));
     const auto available = std::sqrt(room / static_cast<double>(stages.tile_bytes()));
     const auto requested = std::max(reduction, std::bit_ceil(std::min(largest_tile, std::max(bounds.width, bounds.height))));
     const auto permitted = static_cast<std::uint32_t>(std::clamp(available, 1.0, static_cast<double>(requested)));

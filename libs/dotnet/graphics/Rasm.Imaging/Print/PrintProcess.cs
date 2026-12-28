@@ -6,12 +6,25 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Warping;
 using Wacton.Unicolour;
 using static Rasm.Imaging.Media.MediaTypes;
 
 namespace Rasm.Imaging.Print;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public closed record Printing : ProceduralField {
+    public sealed record Stage(PrintedSheet Sheet, PrintStage Wanted) : Printing;
+
+    public sealed record Bits(PrintedSheet Sheet, Plate_setter Setter, Seq<Picture> Labels) : Printing;
+
+    public sealed record Overprints(PrintProcess Process) : Printing;
+
+    public sealed record Captured(Picture Reflectance, Option<Picture> Relief, Vector2 Size, SheetCapture Capture) : Printing;
+
+    public sealed record Form(Seq<BrushStroke> Strokes, Seq<(Structure_source Kind, Picture Picture)> Guides, float Smoothing) : Printing;
+}
 
 public sealed record SpotInk(string Name, Print_ink Ink) {
     public static Seq<SpotInk> Standard { get; } = toSeq(typeof(MediaTypes).GetFields(BindingFlags.Public | BindingFlags.Static))
@@ -117,7 +130,7 @@ public sealed record PrintProcess(
             offset = default,
             turn = 0f,
             stretch = 0f,
-        }) with { Stock = Stock with { tooth = 0f, formation = 0f, flecks = default } };
+        }) with { Stock = Stock with { tooth = default, formation = 0f, flecks = default } };
 
     private static Vector3 Density(Unicolour color)
         => -Vector3.Log(Vector3.Max(ColorMetadata.LinearSrgb.Encoding.Gamut.Linear(color).AsVector3(), new Vector3(1e-3f))) / float.Log(10f);

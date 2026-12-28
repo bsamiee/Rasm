@@ -8,7 +8,6 @@
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/primitives.h"
 #include "motion_blur.hpp"
-#include "motion_plan.h"
 
 namespace graphics::imaging {
 

@@ -7,9 +7,7 @@
 #include <cstdint>
 #include <expected>
 #include <ranges>
-#include <span>
 #include <utility>
-#include <vector>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -68,7 +66,7 @@ auto scale_of(const simulation_reaction_parameters& asked) -> Scale {
 
 auto longest_step(const simulation_reaction_step& frame, double unit) -> double {
     const auto& asked = frame.parameters;
-    const auto weight = [&](double size, std::uint32_t cells) { return std::pow(unit * double{cells} / size, 2.0); };
+    const auto weight = [&](double size, std::uint32_t cells) { return std::pow(unit * cells / size, 2.0); };
     const auto steepness = weight(double{frame.domain.size.x}, frame.cells[0]) + weight(double{frame.domain.size.y}, frame.cells[1]);
     const auto activator = (replicates(asked) ? double{asked.ratio} : 1.0) * 2.0 * double{asked.stretch};
     const auto other = (replicates(asked) ? 1.0 : double{asked.ratio}) * 2.0;
@@ -78,23 +76,26 @@ auto longest_step(const simulation_reaction_step& frame, double unit) -> double 
 auto checked(const simulation_reaction_step& frame) -> std::expected<void, scheduling_refusal> {
     const auto& asked = frame.parameters;
     const std::array sizes{frame.domain.size.x, frame.domain.size.y, frame.domain.size.z};
-    return each_row(std::views::zip(std::span{frame.cells}, sizes),
+    const auto cell = std::max(double{sizes[0]} / frame.cells[0], double{sizes[1]} / frame.cells[1]);
+    const bool divides = replicates(asked);
+    return each_row(std::views::zip(frame.cells, sizes),
         [](const auto& axis, std::uint32_t row) static {
             const auto& [count, size] = axis;
-            return every(within("cells", count, 1.0, row == 3U ? 1.0 : +simulation_most_side, row), within("domain.size", double{size}, least_normal, greatest_finite, row));
+            return every(within("cells", count, 1, row == 3U ? 1 : +simulation_most_side, row), within("domain.size", size, least_normal, greatest_finite, row));
         })
-        .and_then([&] { return every(within("parameters.model", asked.model, 0.0, simulation_reaction_model_fitzhugh_nagumo), within("parameters.rates", double{asked.rates.x}, 0.005, 0.2, 1U)); })
-        .and_then([&] { return within("parameters.rates", double{asked.rates.y}, replicates(asked) ? 0.0 : 0.0005, replicates(asked) ? 0.2 : 0.02, 2U); })
-        .and_then([&] { return within("parameters.ratio", double{asked.ratio}, replicates(asked) ? 0.1 : 0.0, 1.0); })
-        .and_then([&] { return within("parameters.stretch", double{asked.stretch}, 1.0, 5.0); })
         .and_then([&] {
-            const auto cell = std::max(double{sizes[0]} / double{frame.cells[0]}, double{sizes[1]} / double{frame.cells[1]});
-            return within("parameters.spacing", double{asked.spacing}, cell * natural_spacing(asked) / coarsest, greatest_finite);
+            return every(within("parameters.model", asked.model, 0, +simulation_reaction_model_fitzhugh_nagumo),
+                within("parameters.rates", asked.rates.x, 0.005, 0.2, 1U),
+                within("parameters.rates", asked.rates.y, divides ? 0.0 : 0.0005, divides ? 0.2 : 0.02, 2U),
+                within("parameters.ratio", asked.ratio, divides ? 0.1 : 0.0, 1.0),
+                within("parameters.stretch", asked.stretch, 1.0, 5.0),
+                within("parameters.speed", asked.speed, least_normal, greatest_finite),
+                within("parameters.period", asked.period, 0.0, greatest_finite));
         })
-        .and_then([&] { return every(within("parameters.speed", double{asked.speed}, least_normal, greatest_finite), within("parameters.period", double{asked.period}, 0.0, greatest_finite)); })
+        .and_then([&] { return within("parameters.spacing", asked.spacing, cell * natural_spacing(asked) / coarsest, greatest_finite); })
         .and_then([&] {
             const auto [unit, tick] = scale_of(asked);
-            return within("interval", double{frame.interval}, 0.0, std::min(double{most_steps} * longest_step(frame, unit) * tick, greatest_finite));
+            return within("interval", frame.interval, 0.0, std::min(most_steps * longest_step(frame, unit) * tick, greatest_finite));
         });
 }
 
@@ -108,7 +109,7 @@ auto planned(const simulation_reaction_step& frame, const scheduling_request& re
         const auto start = double{frame.time} - double{frame.interval};
         const auto leg_of = [&](std::uint32_t leg) {
             const auto first = leg * simulation_reaction_rings;
-            const auto taken = std::min(steps - std::min(first, steps), +simulation_reaction_rings);
+            const auto taken = std::min<std::uint32_t>(steps - std::min(first, steps), simulation_reaction_rings);
             const auto each = double{frame.interval} / std::max(steps, 1U);
             return Record{simulation_reaction_leg{
                 .domain = frame.domain,

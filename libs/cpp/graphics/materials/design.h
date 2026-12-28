@@ -149,7 +149,9 @@ typedef struct material_edit {
     OPERATION(program_sample, \
         material_status, \
         (material_program * program, const packed_float3* points, size_t count, float footprint, material_property property, packed_float4* values, const material_error* _Nullable* _Nullable error), \
-        MEANING("Samples isolated metric points. Fields that need a raster domain or measured relief take a material_bake")) \
+        MEANING("Forms points in meters, each over a square of the footprint. Relief, weather and a picture without an extent of its own span the width the program shows itself at, from the origin " \
+                "on. A " \
+                "material_sampler does the same on a surface of your own")) \
     OPERATION(program_destroy, void, (material_program* _Nullable program))
 
 MATERIAL_DESIGN_OPERATIONS(MATERIAL_DECLARATION)

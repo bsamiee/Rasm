@@ -1,0 +1,205 @@
+{
+    "Print_ink": {
+        "offset_black": {
+            "source": "color.org/chardata/FOGRA51_Spectral.txt: refusal fitted to the two-ink and three-ink solids of patches 81, 657, 721, 729, 1262, 1266 and 1278",
+            "printed": "reflectance_offset_black",
+            "sheet": "reflectance_coated_paper",
+            "scattering": 20000.0,
+            "refusal": 0.84,
+            "light": 5003.0,
+            "measured": "reflectance"
+        },
+        "offset_cyan": {
+            "source": "color.org/chardata/FOGRA51_Spectral.txt: refusal fitted to the two-ink and three-ink solids of patches 81, 657, 721, 729, 1262, 1266 and 1278",
+            "printed": "reflectance_offset_cyan",
+            "sheet": "reflectance_coated_paper",
+            "scattering": 20000.0,
+            "refusal": 0.33,
+            "light": 5003.0,
+            "measured": "reflectance"
+        },
+        "offset_magenta": {
+            "source": "color.org/chardata/FOGRA51_Spectral.txt: refusal fitted to the two-ink and three-ink solids of patches 81, 657, 721, 729, 1262, 1266 and 1278",
+            "printed": "reflectance_offset_magenta",
+            "sheet": "reflectance_coated_paper",
+            "scattering": 20000.0,
+            "refusal": 0.37,
+            "light": 5003.0,
+            "measured": "reflectance"
+        },
+        "offset_yellow": { "printed": "reflectance_offset_yellow", "sheet": "reflectance_coated_paper", "scattering": 20000.0, "light": 5003.0, "measured": "reflectance" },
+        "newsprint_black": {
+            "source": "color.org/chardata/IFRA26S.txt: density moved to the solid measured on newsprint, refusal fitted to its two-ink and three-ink solids",
+            "printed": "reflectance_offset_black",
+            "sheet": "reflectance_coated_paper",
+            "density": [-0.77, -0.719, -0.742],
+            "scattering": 35000.0,
+            "refusal": 0.8
+        },
+        "newsprint_cyan": {
+            "source": "color.org/chardata/IFRA26S.txt: density moved to the solid measured on newsprint, refusal fitted to its two-ink and three-ink solids",
+            "printed": "reflectance_offset_cyan",
+            "sheet": "reflectance_coated_paper",
+            "density": [-0.734, -0.117, 0.003],
+            "scattering": 35000.0,
+            "refusal": 0.42
+        },
+        "newsprint_magenta": {
+            "source": "color.org/chardata/IFRA26S.txt: density moved to the solid measured on newsprint, refusal fitted to its two-ink and three-ink solids",
+            "printed": "reflectance_offset_magenta",
+            "sheet": "reflectance_coated_paper",
+            "density": [-0.013, -0.66, -0.242],
+            "scattering": 35000.0,
+            "refusal": 0.61
+        },
+        "newsprint_yellow": { "source": "color.org/chardata/IFRA26S.txt: density moved to the solid measured on newsprint", "printed": "reflectance_offset_yellow", "sheet": "reflectance_coated_paper", "density": [0.025, 0.032, -0.547], "scattering": 35000.0 },
+        "risograph_yellow": {
+            "source": "exploriso.info RISO_MZ770_YellowFPinkBlueBlack.icc, targ tag: solid yellow",
+            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0606, 0.0654, 0.0706, 0.0695, 0.0731, 0.3384, 0.8079, 0.8286, 0.8253, 0.8342, 0.8484, 0.8703, 0.8748, 0.8769, 0.8811, 0.8811] },
+            "sheet": "reflectance_office_paper",
+            "scattering": 10000.0,
+            "measured": "reflectance"
+        },
+        "risograph_fluorescent_pink": {
+            "source": "exploriso.info RISO_MZ770_YellowFPinkBlueBlack.icc, targ tag: solid fluorescent pink. Excitation is the light lost against the bare sheet below 0.59 um, emission the light above it past 0.59 um, both fitted",
+            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.2569, 0.4603, 0.7726, 0.696, 0.4259, 0.2357, 0.1397, 0.1555, 0.3421, 1.0974, 1.0749, 0.9978, 0.9289, 0.8982, 0.888, 0.888] },
+            "sheet": "reflectance_office_paper",
+            "scattering": 10000.0,
+            "fluorescence": {
+                "excitation": { "shortest": 0.38, "interval": 0.025, "values": [0.2597, 0.2642, 0.2485, 0.2943, 0.542, 0.7363, 0.8389, 0.8172, 0.5932, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
+                "emission": { "shortest": 0.38, "interval": 0.025, "values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.8288, 0.4598, 0.1706, 0.0382, 0.0, 0.0] },
+                "efficiency": 0.151
+            },
+            "measured": "reflectance"
+        },
+        "risograph_blue": {
+            "source": "exploriso.info RISO_MZ770_YellowFPinkBlueBlack.icc, targ tag: solid blue",
+            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.053, 0.1094, 0.2082, 0.3686, 0.3736, 0.2613, 0.1172, 0.0474, 0.032, 0.0352, 0.0421, 0.0463, 0.0458, 0.0506, 0.0649, 0.0649] },
+            "sheet": "reflectance_office_paper",
+            "scattering": 10000.0,
+            "measured": "reflectance"
+        },
+        "risograph_black": {
+            "source": "exploriso.info RISO_MZ770_YellowFPinkBlueBlack.icc, targ tag: solid black",
+            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0354, 0.0378, 0.0395, 0.0404, 0.0418, 0.0428, 0.0437, 0.0448, 0.0458, 0.0468, 0.0478, 0.0488, 0.0496, 0.0504, 0.0516, 0.0516] },
+            "sheet": "reflectance_office_paper",
+            "scattering": 10000.0,
+            "measured": "reflectance"
+        },
+        "hansa_yellow": {
+            "source": "rit-mcsl.org/StudentResearch/paint_research.zip GOLDEN_fluid_matte_all_sce.txt HansaYellowMedium_100: opaque acrylic",
+            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0402, 0.0392, 0.0396, 0.0405, 0.0455, 0.1289, 0.4408, 0.6391, 0.691, 0.7039, 0.7015, 0.6904, 0.6734, 0.6562, 0.6353, 0.6139] },
+            "scattering": 45000.0,
+            "measured": "reflectance"
+        },
+        "pyrrole_red": {
+            "source": "rit-mcsl.org/StudentResearch/paint_research.zip GOLDEN_fluid_matte_all_sce.txt PyrroleRed_100: opaque acrylic",
+            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0404, 0.038, 0.0379, 0.0387, 0.0387, 0.0388, 0.0383, 0.0412, 0.0544, 0.3704, 0.6763, 0.7704, 0.7889, 0.7919, 0.7801, 0.7655] },
+            "scattering": 55000.0,
+            "measured": "reflectance"
+        },
+        "phthalo_blue": {
+            "source": "rit-mcsl.org/StudentResearch/paint_research.zip GOLDEN_fluid_matte_all_sce.txt PhthaloBlueGShade_060: opaque acrylic, 60 parts to 40 of titanium white",
+            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0788, 0.2312, 0.3365, 0.4758, 0.4558, 0.3434, 0.2028, 0.108, 0.0696, 0.0612, 0.0594, 0.0612, 0.0615, 0.058, 0.0655, 0.1051] },
+            "scattering": 55000.0,
+            "measured": "reflectance"
+        },
+        "phthalo_green": {
+            "source": "rit-mcsl.org/StudentResearch/paint_research.zip GOLDEN_fluid_matte_all_sce.txt PhthaloGreenBShade_100: opaque acrylic",
+            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0465, 0.0478, 0.05, 0.056, 0.0808, 0.0792, 0.0475, 0.0377, 0.0356, 0.0382, 0.0422, 0.046, 0.0488, 0.0481, 0.0494, 0.0522] },
+            "scattering": 12000.0,
+            "measured": "reflectance"
+        },
+        "yellow_ochre": {
+            "source": "rit-mcsl.org/StudentResearch/paint_research.zip GOLDEN_fluid_matte_all_sce.txt YellowOchre_100: opaque acrylic",
+            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0494, 0.0532, 0.0622, 0.0762, 0.0809, 0.1034, 0.1627, 0.2676, 0.3619, 0.3868, 0.3791, 0.3757, 0.3875, 0.4159, 0.447, 0.4583] },
+            "scattering": 28000.0,
+            "measured": "reflectance"
+        },
+        "carbon_black": {
+            "source": "rit-mcsl.org/StudentResearch/paint_research.zip GOLDEN_fluid_matte_all_sce.txt CarbonBlack_100: opaque acrylic",
+            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0489, 0.0486, 0.0486, 0.0482, 0.0479, 0.0477, 0.0474, 0.0478, 0.0478, 0.0477, 0.0481, 0.0478, 0.0485, 0.0484, 0.0489, 0.0478] },
+            "scattering": 70000.0,
+            "measured": "reflectance"
+        },
+        "bone_black": {
+            "source": "chsopensource.org/download/2565 bone black.txt, in acrylic binder, taken as opaque",
+            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0398, 0.0268, 0.0236, 0.022, 0.0223, 0.0219, 0.02, 0.0208, 0.02, 0.02, 0.019, 0.0188, 0.018, 0.018, 0.0184, 0.019] },
+            "scattering": 19000.0,
+            "measured": "reflectance"
+        },
+        "vine_black": {
+            "source": "chsopensource.org/download/94363 gum arabic refletion probe.csv vineblack, taken as opaque",
+            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0758, 0.0598, 0.0574, 0.0546, 0.0534, 0.0532, 0.0528, 0.0528, 0.0531, 0.0532, 0.0536, 0.0541, 0.0544, 0.0547, 0.0549, 0.0552] },
+            "scattering": 21000.0,
+            "measured": "reflectance"
+        },
+        "gamboge": {
+            "source": "chsopensource.org/download/94363 gum arabic refletion probe.csv gamboge, taken as opaque",
+            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0957, 0.039, 0.0225, 0.015, 0.0134, 0.0508, 0.243, 0.4872, 0.6059, 0.6469, 0.6827, 0.7248, 0.7461, 0.7724, 0.8037, 0.8311] },
+            "scattering": 7500.0,
+            "measured": "reflectance"
+        },
+        "indigo": {
+            "source": "chsopensource.org/download/94363 gum arabic refletion probe.csv indigo, taken as opaque",
+            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0873, 0.0742, 0.0689, 0.0599, 0.0524, 0.0462, 0.0411, 0.0384, 0.0375, 0.0377, 0.0389, 0.0416, 0.0475, 0.062, 0.0929, 0.1434] },
+            "scattering": 21000.0,
+            "measured": "reflectance"
+        },
+        "prussian_blue": {
+            "source": "chsopensource.org/download/94363 gum arabic refletion probe.csv prussianblue, taken as opaque",
+            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0578, 0.0462, 0.054, 0.053, 0.0374, 0.024, 0.0176, 0.0146, 0.0132, 0.0131, 0.0141, 0.0157, 0.0174, 0.019, 0.0201, 0.021] },
+            "scattering": 26000.0,
+            "measured": "reflectance"
+        },
+        "lampblack": {
+            "source": "chsopensource.org/download/94363 gum arabic refletion probe.csv lampblack, taken as opaque",
+            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0876, 0.0741, 0.0686, 0.0646, 0.0631, 0.0616, 0.0606, 0.0601, 0.0598, 0.0595, 0.0593, 0.059, 0.0588, 0.0589, 0.0589, 0.0587] },
+            "scattering": 120000.0,
+            "measured": "reflectance"
+        },
+        "thermal_black": { "source": "No measured spectrum found, color chosen by eye", "printed": "reflectance_white_board", "sheet": "reflectance_white_board", "density": [1.301, 1.328, 1.208], "scattering": 20000.0 },
+        "toner_black": { "source": "No measured spectrum found, color chosen by eye", "printed": "reflectance_office_paper", "sheet": "reflectance_office_paper", "density": [1.585, 1.602, 1.62], "scattering": 6500.0 },
+        "ribbon_black": { "source": "No measured spectrum found, color chosen by eye", "printed": "reflectance_white_board", "sheet": "reflectance_white_board", "density": [1.046, 1.071, 0.959], "scattering": 10000.0 },
+        "opaque_white": { "source": "US 4908391 Table II, scattering of 0.12 rutile by volume. Color assumed", "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.32, 0.74, 0.88, 0.89, 0.89, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9] }, "scattering": 178000.0 },
+        "clear_varnish": { "source": "Assumed to take no visible light", "printed": "reflectance_white_board", "sheet": "reflectance_white_board" },
+        "gold_foil": { "source": "refractiveindex.info main/Au/nk/McPeak: conductor_gold. Scatter assumed", "printed": "reflectance_white_board", "sheet": "reflectance_white_board", "metal": { "facing": [1.0533, 0.78328, 0.34247], "edge": [1.0, 0.98, 0.93], "cover": 1.0, "roughness": 0.12 } },
+        "silver_foil": { "source": "refractiveindex.info main/Ag/nk/McPeak: conductor_silver. Scatter assumed", "printed": "reflectance_white_board", "sheet": "reflectance_white_board", "metal": { "facing": [0.98989, 0.9876, 0.97912], "edge": [0.99, 0.99, 0.98], "cover": 1.0, "roughness": 0.12 } },
+        "metallic_gold": {
+            "source": "refractiveindex.info other/alloys/Cu-Zn/nk/Querry-Cu85Zn15: bronze flakes as conductor_brass_85_15. Cover and scatter assumed",
+            "printed": "reflectance_white_board",
+            "sheet": "reflectance_white_board",
+            "scattering": 8000.0,
+            "metal": { "facing": [0.91272, 0.71409, 0.41982], "edge": [0.96, 0.94, 0.86], "cover": 0.8, "roughness": 0.42 }
+        },
+        "pearl_white": { "source": "Titania of 0.055 um on mica, the first order in silver. Cover and scatter assumed", "printed": "reflectance_white_board", "sheet": "reflectance_white_board", "metal": { "cover": 0.5, "roughness": 0.35, "titania": 0.055 } },
+        "inkjet_black": {
+            "source": "redrivercatalog.com Red River Paper Epson P700 P900 ICC Profiles v2.1.zip, RR Aurora Natural Epson P700 P900 v2.icc, targ tag: patch of black at full strength. Scattering estimated",
+            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0226, 0.0235, 0.0245, 0.025, 0.0259, 0.0265, 0.0272, 0.0278, 0.0284, 0.0291, 0.0298, 0.0306, 0.0312, 0.032, 0.0324, 0.0324] },
+            "sheet": "reflectance_rag_paper",
+            "scattering": 20000.0,
+            "measured": "reflectance"
+        },
+        "inkjet_cyan": {
+            "source": "redrivercatalog.com Red River Paper Epson P700 P900 ICC Profiles v2.1.zip, RR Aurora Natural Epson P700 P900 v2.icc, targ tag: patch of cyan at full strength. Scattering estimated",
+            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.1602, 0.4612, 0.6851, 0.8149, 0.8238, 0.7433, 0.5457, 0.2904, 0.1604, 0.1308, 0.1267, 0.1488, 0.1578, 0.1369, 0.1756, 0.1756] },
+            "sheet": "reflectance_rag_paper",
+            "scattering": 20000.0,
+            "measured": "reflectance"
+        },
+        "inkjet_magenta": {
+            "source": "redrivercatalog.com Red River Paper Epson P700 P900 ICC Profiles v2.1.zip, RR Aurora Natural Epson P700 P900 v2.icc, targ tag: patch of magenta at full strength. Scattering estimated",
+            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.297, 0.5141, 0.577, 0.4555, 0.3071, 0.2009, 0.1298, 0.1342, 0.3971, 0.8198, 0.9114, 0.9244, 0.9274, 0.9303, 0.9265, 0.9265] },
+            "sheet": "reflectance_rag_paper",
+            "scattering": 20000.0,
+            "measured": "reflectance"
+        },
+        "inkjet_yellow": {
+            "source": "redrivercatalog.com Red River Paper Epson P700 P900 ICC Profiles v2.1.zip, RR Aurora Natural Epson P700 P900 v2.icc, targ tag: patch of yellow at full strength. Scattering estimated",
+            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0404, 0.0416, 0.0466, 0.0505, 0.0672, 0.3283, 0.8377, 0.9021, 0.9202, 0.9279, 0.9307, 0.9335, 0.9341, 0.9351, 0.9292, 0.9292] },
+            "sheet": "reflectance_rag_paper",
+            "scattering": 20000.0,
+            "measured": "reflectance"
+        }
+    }
+}

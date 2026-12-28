@@ -15,7 +15,7 @@ enum { material_corrosion_products = 4 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_pollutant_response {
+typedef struct SUBJECT(age) material_pollutant_response {
     float loss PARAMETER(parameter_unit_micrometer,
         0.0F,
         100.0F,
@@ -27,7 +27,7 @@ typedef struct material_pollutant_response {
     float warming PARAMETER(parameter_unit_per_kelvin, -1.0F, 1.0F, "Growth of the logarithm of the loss with warmth above it");
 } material_pollutant_response;
 
-typedef struct material_corrodibility {
+typedef struct SUBJECT(age) material_corrodibility {
     material_pollutant_response sulfur MEANING("Answer to sulfur dioxide");
     material_pollutant_response chloride MEANING("Answer to sea salt");
     material_pollutant_response sulfide MEANING("Answer to hydrogen sulfide, by its share of the air");
@@ -37,7 +37,7 @@ typedef struct material_corrodibility {
     float dissolving PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0F, 0.1F, "Metal the rain that runs off carries dissolved, 0.0022 for copper") USUAL(0.0005F, 0.02F);
 } material_corrodibility;
 
-typedef struct material_corrosion_product {
+typedef struct SUBJECT(color) material_corrosion_product {
     material_deposit matter;
     float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0F, 8000.0F, "Density of the solid, 0 for no such product");
     float metal PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mass of metal in a mass of product");
@@ -55,7 +55,7 @@ typedef struct material_corrosion_product {
 #endif
 } material_corrosion_product;
 
-typedef struct material_pitting {
+typedef struct SUBJECT(age) material_pitting {
     nucleation_sites sites MEANING("Places where the film breaks and attack goes inward");
     float depth PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Depth of a pit over its radius, 0 for none") USUAL(0.05F, 0.6F);
     float rim PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Height of the raised rim over the depth of the pit") USUAL(0.0F, 0.4F);
@@ -65,15 +65,13 @@ typedef struct material_pitting {
     float chloride PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 1500.0F, "Sea salt settling at which pits form at half their full rate, 0 in any air") USUAL(30.0F, 600.0F);
 } material_pitting;
 
-typedef struct material_scaling {
+typedef struct SUBJECT(age) material_scaling {
     material_detachment shedding MEANING("Where the crust lets go, for how long and in what sheets");
-    float lift PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height the crust bulges ahead of a broken edge") USUAL(0.0F, 0.002F);
-    float reach PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Distance over which it bulges") USUAL(0.002F, 0.03F);
     float regrowth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the first rate at which bared ground corrodes again under its inner layer");
     uint32_t reserved;
 } material_scaling;
 
-typedef struct material_streaking {
+typedef struct SUBJECT(age) material_streaking {
     material_fronts tracks MEANING("Points the water starts from");
     material_run run MEANING("Shape it cuts below each");
     float threshold PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Flow that starts to cut, over that at the start of a full track") USUAL(0.1F, 0.5F);
@@ -83,7 +81,7 @@ typedef struct material_streaking {
     uint32_t reserved;
 } material_streaking;
 
-typedef struct material_corrosion_system {
+typedef struct SUBJECT(age) material_corrosion_system {
     material_corrodibility metal MEANING("How the metal answers the air");
     material_corrosion_product inner MEANING("Dense film that clings to the metal and fills before a crust can stand on it");
     material_corrosion_product outer MEANING("Products of the loose crust, which take over from one another with age, wetting, sulfur and salt")[material_corrosion_products];
@@ -97,7 +95,7 @@ typedef struct material_corrosion_system {
     material_streaking streaking MEANING("Tracks running water cuts into the crust");
 } material_corrosion_system;
 
-typedef struct ROLE(wear, 0.3F) material_corrosion {
+typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_corrosion {
     material_corrosion_system system MEANING("Metal, its products and the forms its corrosion takes");
     shading_climate climate MEANING("Air the metal stands in, its rain before what the object keeps off");
     float age PARAMETER(parameter_unit_year, 0.0F, 500.0F, "Time in the open, 0 for bright metal");
@@ -114,7 +112,7 @@ typedef struct ROLE(wear, 0.3F) material_corrosion {
 } material_corrosion;
 
 static_assert(sizeof(material_corrodibility) == 88U && sizeof(material_corrosion_product) == 144U && sizeof(material_pitting) == 48U);
-static_assert(sizeof(material_scaling) == sizeof(material_detachment) + 16U && sizeof(material_streaking) == sizeof(material_fronts) + sizeof(material_run) + 20U);
+static_assert(sizeof(material_scaling) == sizeof(material_detachment) + 8U && sizeof(material_streaking) == sizeof(material_fronts) + sizeof(material_run) + 20U);
 static_assert(sizeof(material_corrosion_system)
               == sizeof(material_corrodibility) + (1U + material_corrosion_products) * sizeof(material_corrosion_product) + sizeof(material_fronts) + sizeof(material_crust) + sizeof(material_pitting)
                      + sizeof(material_scaling) + sizeof(material_streaking) + 12U);
@@ -122,8 +120,8 @@ static_assert(sizeof(material_corrosion) == sizeof(material_corrosion_system) + 
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -333,9 +331,8 @@ inline auto material_corrosion::stained(const Surface_state held, const Dual<2> 
     const float since = metal::isfinite(shed.since) ? metal::max(shed.since, 0.0F) : 0.0F;
     const float again = loss_after(first_year * scaling.regrowth, system.metal, since).value;
     const Dual<2> regrown = min(Dual<2>(again * mixture.expansion), whole) * bared;
-    const Dual<2> bulge = shed.beside(scaling.reach) * (1.0F - shed.share) * scaling.lift;
     const Deposit outer{whole - fallen + regrown, metal::mix(under.outer.age, since, bared), under.outer.mottle, under.outer.mound * (1.0F - bared)};
-    return {under.loss + again * bared, under.lifted + bulge, under.inner, outer};
+    return {under.loss + again * bared, under.lifted + shed.lift, under.inner, outer};
 }
 
 [[gnu::always_inline]] static inline auto streaked(const material_streaking streaking, const Surface_state held, const Dual<2> age, const Corrosion_layers under) -> Corrosion_layers {
@@ -429,8 +426,7 @@ static inline auto parted(const material_deposit matter, const float seen) -> ma
         return stained(held, halo)
             .replaced(surface, covered, held.constituent + uint(veiled > 0.5F) + uint(hidden > 0.5F))
             .raised((inner.depth + outer.depth + max(made.lifted - rubbed, 0.0F) - made.loss) * covered)
-            .with<&Surface_state::conductor, &Surface_state::oxide, &Surface_state::deposit, &Surface_state::pores, &Surface_state::flakes, &Surface_state::age>(
-                share > 0.0F ? Band_spectrum() : held.conductor,
+            .with<&Surface_state::oxide, &Surface_state::deposit, &Surface_state::pores, &Surface_state::flakes, &Surface_state::age>(
                 metal::max(held.oxide, share * (1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F))),
                 held.deposit + (1.0F - held.deposit) * veiled,
                 pores,

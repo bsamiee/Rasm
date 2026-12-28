@@ -2,7 +2,7 @@
 
 #include "fronts.h"
 #include "graphics/materials/stage.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "growth.h"
@@ -13,7 +13,7 @@ enum { material_leak_rows = 12 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_spring {
+typedef struct SUBJECT(age) material_spring {
     packed_float2 place PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Where water leaves, right and down from the origin of the material, as below a bolt, a pipe or the end of a sill");
     float size PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Width and length of its run over those stated") USUAL(0.3F, 2.0F);
     float load PARAMETER(parameter_unit_one, 0.0F, 10.0F, "What it leaves over a full run") USUAL(0.2F, 1.0F);
@@ -21,7 +21,7 @@ typedef struct material_spring {
 
 ROWS(material_spring);
 
-typedef struct material_run {
+typedef struct SUBJECT(age) material_run {
     float length PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Distance a run fades over at the mean growth rate of the largest sources") USUAL(0.02F, 0.5F);
     float width PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Half width of that run at its source, beyond the source itself") USUAL(0.001F, 0.01F);
     float spreading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Half width a run gains over the distance it fell") USUAL(0.0F, 0.05F);
@@ -44,10 +44,10 @@ typedef struct material_run {
 #endif
 } material_run;
 
-typedef struct ROLE(wear, 0.3F) material_leaks {
+typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_leaks {
     material_deposit matter MEANING("What the water carries and leaves behind");
-    material_fronts sources MEANING(
-        "Places it leaks from, the dose being years: drawn ones, and any line stated, as a fixing, a crack, a joint or a stroke. Coating failures supply additional sources as they open");
+    material_fronts sources
+        MEANING("Places it leaks from, the dose being years: drawn ones, and any line stated, as a fixing, a crack, a joint or a stroke. Coating failures supply additional sources as they open");
     float age PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time the sources have been open, 0 for none");
     material_run run MEANING("Shape the water draws below each");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness left at the source of a full run") USUAL(0.000001F, 0.0005F);
@@ -66,7 +66,7 @@ static_assert(sizeof(material_spring) == 16U && sizeof(material_run) == 28U && s
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

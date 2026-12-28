@@ -1,4 +1,5 @@
 using System.Globalization;
+using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -54,11 +55,11 @@ internal static class SearchMatches {
         internal View Meter => new View.Layers(View.Empty, ValueTrack.Bar.Filled(match.Score, StyleRole.Span)) { Align = UnitPoint.BottomLeading }.Grown();
 
         internal string Said(CultureInfo culture)
-            => new QuantityFormat(culture).Listed(((float)match.Score).ToString("P0", culture).Cons(match.Facts.Map(fact => string.Join(' ', fact.Text.Cons(fact.Share.Map(share => Percent(share, culture)).ToSeq())))));
+            => new QuantityFormat(culture).Listed(Percent(match.Score, culture).Cons(match.Facts.Map(fact => string.Join(' ', fact.Text.Cons(fact.Share.Map(share => Percent(share, culture)).ToSeq())))));
 
         internal Option<View> Explained(Search asked, CultureInfo culture, Func<SearchFact, Option<IO<Unit>>> followed)
             => match.Facts.IsEmpty ? None : Some<View>(new View.Overflowing(PhysicalAxis.Horizontal, match.Facts.Map(fact => Shown(fact, asked, culture, followed(fact))),
-                hidden => CommandAppearance.Badge($"+{hidden.Count.ToString(culture)}") with { Behavior = Behavior.None with { Help = match.Reasons(asked, culture) } }));
+                hidden => CommandAppearance.Badge($"+{culture.Figure(hidden.Count)}") with { Behavior = Behavior.None with { Help = match.Reasons(asked, culture) } }));
 
         internal Option<View> Reasons(Search asked, CultureInfo culture)
             => match.Facts.IsEmpty ? None : Some<View>(new View.Flex(PhysicalAxis.Vertical, match.Facts.Map(fact => Shown(fact, asked, culture, None))) { Gap = Gap.Inner });
@@ -77,5 +78,5 @@ internal static class SearchMatches {
             Behavior = Behavior.None with { Interaction = followed.Map<Interaction>(static run => new Interaction.Press(_ => run)) },
         };
 
-    private static string Percent(Fraction share, CultureInfo culture) => ((float)share).ToString("P0", culture);
+    private static string Percent(Fraction share, CultureInfo culture) => new QuantityFormat(culture).Write(Scale.Percent.Notation, (float)share);
 }

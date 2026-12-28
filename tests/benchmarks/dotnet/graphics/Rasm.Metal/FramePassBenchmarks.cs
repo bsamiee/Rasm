@@ -7,6 +7,7 @@ using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Textures;

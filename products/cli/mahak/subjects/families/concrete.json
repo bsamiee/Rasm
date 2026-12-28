@@ -15,10 +15,17 @@
                 "stage": "material_concrete",
                 "base": "smooth_cast",
                 "matrix": { "body": { "color": [0.548, 0.531, 0.503] } },
-                "cement": { "dryness": 0.15, "drying": { "share": 0.4, "size": 0.35, "border": 0.04 } },
-                "form": { "panels": { "size": [100, 100] }, "release": 0.0, "adhesion": 0.0, "prying": 0.0 },
-                "skin": { "share": 0.2, "size": 0.4, "hurst": 1.0, "border": 0.002 },
-                "depth": 0.0004
+                "cement": {
+                    "dryness": {
+                        "field": { "stage": "material_patches", "share": 0.4, "size": 0.35, "hurst": 0.5, "border": 0.04, "seed": 51 },
+                        "knots": [
+                            [0.0, -0.15],
+                            [1.0, 0.225]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                "form": { "tears": { "share": 0.2, "size": 0.4, "hurst": 1.0, "border": 0.002 }, "depth": 0.0004 }
             }
         ]
     },
@@ -31,10 +38,17 @@
                 "stage": "material_concrete",
                 "base": "smooth_cast",
                 "matrix": { "body": { "color": [0.392, 0.396, 0.4] }, "relief": 0.0012, "pitch": 0.03 },
-                "cement": { "dryness": 0.11, "drying": { "share": 0.35, "size": 0.6, "border": 0.1 } },
-                "form": { "panels": { "size": [100, 100] }, "release": 0.0, "adhesion": 0.0, "prying": 0.0 },
-                "skin": { "share": 0.12, "size": 0.6, "hurst": 1.0, "border": 0.004 },
-                "depth": 0.002
+                "cement": {
+                    "dryness": {
+                        "field": { "stage": "material_patches", "share": 0.35, "size": 0.6, "hurst": 0.5, "border": 0.1, "seed": 51 },
+                        "knots": [
+                            [0.0, -0.096],
+                            [1.0, 0.179]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                "form": { "tears": { "share": 0.12, "size": 0.6, "hurst": 1.0, "border": 0.004 }, "depth": 0.002 }
             },
             {
                 "stage": "material_fractures",
@@ -115,15 +129,26 @@
         "name": "polyhaven-concrete-layers-02",
         "reference": "Concrete Layers 02_Poly Haven",
         "formed": [
+            { "stage": "material_units", "base": "board_form", "size": [3.5975, 0.2475], "edge": { "chips": { "share": 0.2, "size": 0.03, "slope": 0.35, "jag": 0.4, "hurst": 0.62 } } },
+            { "stage": "material_sawing", "base": "plain" },
+            { "stage": "material_log", "base": "pine" },
+            { "stage": "material_tooling", "base": "bandsawn", "proud": 0.0003 },
             {
                 "stage": "material_concrete",
                 "base": "board_marked",
                 "matrix": { "body": { "color": [0.203, 0.192, 0.173] }, "relief": 0.003, "pitch": 0.02 },
-                "cement": { "dryness": 0.14, "drying": { "share": 0.32, "size": 0.4, "border": 0.08, "stretch": 0.4 } },
+                "cement": {
+                    "dryness": {
+                        "field": { "stage": "material_patches", "share": 0.32, "size": 0.4, "hurst": 0.5, "border": 0.08, "seed": 51 },
+                        "knots": [
+                            [0.0, -0.09],
+                            [1.0, 0.19]
+                        ],
+                        "blend": "linear"
+                    }
+                },
                 "air": { "volume": 0.025 },
-                "form": { "panels": { "size": [3.5975, 0.2475], "edge": { "chips": { "share": 0.2, "size": 0.03, "slope": 0.35, "jag": 0.4, "hurst": 0.62 } } } },
-                "skin": { "share": 0.08, "size": 0.05, "stretch": 2.4 },
-                "depth": 0.004
+                "form": { "tears": { "share": 0.08, "size": 0.05, "stretch": 2.4 }, "depth": 0.004 }
             }
         ]
     },
@@ -131,23 +156,50 @@
         "name": "board-form-damaged",
         "reference": "Damaged Board Form Concrete Wall_12601_Poliigon",
         "width": 2.5,
-        "formed": [{ "stage": "material_concrete", "base": "torn_board_marked", "matrix": { "body": { "color": [0.474, 0.371, 0.294] } }, "cement": { "dryness": 0.22, "drying": { "share": 0.16, "size": 0.16, "border": 0.04, "stretch": 0.84 } } }]
+        "formed": [
+            { "chain": "worn_board_form" },
+            {
+                "stage": "material_concrete",
+                "base": "torn_board_marked",
+                "matrix": { "body": { "color": [0.474, 0.371, 0.294] } },
+                "cement": {
+                    "dryness": {
+                        "field": { "stage": "material_patches", "share": 0.16, "size": 0.16, "hurst": 0.5, "border": 0.04, "seed": 51 },
+                        "knots": [
+                            [0.0, -0.057],
+                            [1.0, 0.298]
+                        ],
+                        "blend": "linear"
+                    }
+                }
+            }
+        ]
     },
     {
         "name": "panel-grey",
         "reference": "Panel Concrete Wall, Grey_12852_Poliigon",
         "width": 2.5,
         "formed": [
+            { "stage": "material_units", "base": "precast_panels", "size": [3.595, 0.495], "joint": [0.005, 0.005], "depth": 0.014, "edge": { "base": "square", "chips": { "share": 0.25, "size": 0.02, "slope": 0.4, "jag": 0.3, "hurst": 0.74, "halvings": 3 } } },
             {
                 "stage": "material_concrete",
                 "base": "steel_formed",
                 "matrix": { "body": { "color": [0.35, 0.326, 0.294] } },
-                "cement": { "dryness": 0.15, "drying": { "share": 0.32, "size": 0.4, "border": 0.08 } },
+                "cement": {
+                    "dryness": {
+                        "field": { "stage": "material_patches", "share": 0.32, "size": 0.4, "hurst": 0.5, "border": 0.08, "seed": 51 },
+                        "knots": [
+                            [0.0, -0.096],
+                            [1.0, 0.204]
+                        ],
+                        "blend": "linear"
+                    }
+                },
                 "lifts": { "height": 0.0 },
                 "ties": { "radius": 0.0 },
                 "vibration": 0.0,
                 "air": { "volume": 0.03 },
-                "form": { "panels": { "size": [3.595, 0.495], "joint": [0.005, 0.005], "depth": 0.02, "edge": { "chips": { "share": 0.25, "size": 0.02, "slope": 0.4, "jag": 0.3, "hurst": 0.74, "halvings": 3 } } }, "joint": { "recess": 0.014, "feather": 4.0 }, "opened": 1.0, "leak": 0.05, "washout": 0.0 }
+                "form": { "transfer": 0.0 }
             },
             { "stage": "material_spots", "base": "ironstone", "color": [0.44, 0.33, 0.22], "dark": [0.33, 0.24, 0.16], "opacity": 0.55, "size": 0.02, "share": 0.12, "relief": 0.0, "raggedness": 0.35, "grading": 0.6, "halvings": 3 }
         ]
@@ -156,7 +208,22 @@
         "name": "polyhaven-concrete-floor-worn-001",
         "reference": "Concrete Floor Worn 001_Poly Haven",
         "formed": [
-            { "stage": "material_concrete", "base": "trowelled", "matrix": { "body": { "color": [0.089, 0.091, 0.085] } }, "cement": { "dryness": 0.15, "drying": { "share": 0.4, "size": 1.1, "border": 0.2 } }, "joints": { "width": 0.0 } },
+            {
+                "stage": "material_concrete",
+                "base": "trowelled",
+                "matrix": { "body": { "color": [0.089, 0.091, 0.085] } },
+                "cement": {
+                    "dryness": {
+                        "field": { "stage": "material_patches", "share": 0.4, "size": 1.1, "hurst": 0.5, "border": 0.2, "seed": 51 },
+                        "knots": [
+                            [0.0, -0.109],
+                            [1.0, 0.164]
+                        ],
+                        "blend": "linear"
+                    }
+                }
+            },
+            { "stage": "material_fractures", "base": "slab_shrinkage" },
             { "stage": "material_abrasion", "base": "trodden" },
             { "stage": "material_scratches", "base": "hairlines" }
         ]
@@ -166,8 +233,23 @@
         "reference": "Smooth Poured Concrete Floor_12989_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_concrete", "base": "trowelled", "matrix": { "body": { "color": [0.352, 0.272, 0.207] } }, "cement": { "dryness": 0.2, "drying": { "share": 0.4, "size": 0.8, "border": 0.2 } }, "joints": { "width": 0.0 } },
-            { "stage": "material_application", "base": "trowel" }
+            {
+                "stage": "material_concrete",
+                "base": "trowelled",
+                "matrix": { "body": { "color": [0.352, 0.272, 0.207] } },
+                "cement": {
+                    "dryness": {
+                        "field": { "stage": "material_patches", "share": 0.4, "size": 0.8, "hurst": 0.5, "border": 0.2, "seed": 51 },
+                        "knots": [
+                            [0.0, -0.145],
+                            [1.0, 0.218]
+                        ],
+                        "blend": "linear"
+                    }
+                }
+            },
+            { "stage": "material_application", "base": "trowel" },
+            { "stage": "material_fractures", "base": "slab_shrinkage" }
         ]
     }
 ]

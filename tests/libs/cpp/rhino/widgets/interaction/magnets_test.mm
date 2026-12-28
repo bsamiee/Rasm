@@ -10,8 +10,6 @@
 
 #include "rhino/geometry.hpp"
 #include "rhino/widgets/interaction/holds.hpp"
-#include "rhino/widgets/interaction/inversions.hpp"
-#include "rhino/widgets/interaction/magnets.hpp"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/readers.hpp"
 #include "rhino/widgets/lists/rows.hpp"

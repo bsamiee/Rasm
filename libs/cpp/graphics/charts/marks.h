@@ -5,8 +5,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -20,7 +19,7 @@ typedef enum __attribute__((enum_extensibility(closed))) chart_constant : uint32
 
 // --- [MARKS]
 
-typedef struct chart_shape {
+typedef struct SUBJECT(form) chart_shape {
     float corners PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Points of the outline, 0 for a disk") USUAL(3.0F, 8.0F);
     float inset PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which the sides are drawn in between two points, as in a star");
     float roundness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the shape its points are rounded by");
@@ -39,7 +38,7 @@ typedef struct chart_mark_columns {
     chart_channel opacity;
 } chart_mark_columns;
 
-typedef struct chart_marks {
+typedef struct SUBJECT(form) chart_marks {
     chart_frame frame;
     chart_page page;
     chart_mark_columns rows;
@@ -75,7 +74,7 @@ typedef struct chart_cushion {
     packed_float2 curvature MEANING("Change of that slope from the low ends to the high");
 } chart_cushion;
 
-typedef struct chart_bars {
+typedef struct SUBJECT(form) chart_bars {
     chart_frame frame;
     chart_page page;
     chart_bar_columns rows;
@@ -103,9 +102,8 @@ static_assert(sizeof(chart_bars) == 1128U && __builtin_offsetof(chart_bars, cush
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Cushion of a tile that rises inside its parent, by the shares of the frame it covers")
-
-static inline chart_cushion chart_cushion_within(const chart_cushion parent, const chart_interval tile, const float height) {
+MEANING("Cushion of a tile that rises inside its parent, by the shares of the frame it covers") static inline chart_cushion chart_cushion_within(
+    const chart_cushion parent, const chart_interval tile, const float height) {
     const float across = tile.high.x - tile.low.x;
     const float up = tile.high.y - tile.low.y;
     const float bend_across = -8.0F * height / (across * across);

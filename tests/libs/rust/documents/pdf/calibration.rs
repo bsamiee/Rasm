@@ -2,6 +2,7 @@ use core::assert_matches;
 use core::num::NonZero;
 use core::panic::Location;
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use approx::assert_relative_eq;
 use geo_types::Coord;
@@ -11,13 +12,13 @@ use kurbo::{Affine, Line, Point, Rect, Shape, Size};
 use linesweeper::FillRule;
 use nonempty_collections::nev;
 use pdf_writer::{Name, Pdf, Ref};
-use rasm_drawing::{Placement, PositiveLength};
 use rasm_drawing::pages::{Page, Scale, Viewport};
 use rasm_drawing::regions::Region;
+use rasm_drawing::{Placement, PositiveLength};
 use rasm_pdf::authoring::{Options, Paper, author};
 use rasm_pdf::editing::assembly::{Part, assemble};
 use rasm_pdf::extraction::paths;
-use rasm_pdf::measurement::geospatial::{self, GeospatialError};
+use rasm_pdf::measurement::geospatial::{self, RegistrationError};
 use rasm_pdf::measurement::rectilinear::{Calibration, calibrate, locate, measures};
 use rasm_pdf::{Document, PdfError};
 use rasm_site::crs::Crs;
@@ -48,12 +49,9 @@ fn drawing(placement: Affine) -> Result<Page, Failure> {
 }
 
 fn projected_survey(document: &Document) -> Result<Document, Failure> {
-    let crs = Crs::try_from(Cow::Borrowed("EPSG:27700")).map_err(GeospatialError::from)?;
-    let controls = [
-        (Point::new(0.0, 0.0), Coord { x: 525_000.0, y: 180_000.0 }),
-        (Point::new(100.0, 0.0), Coord { x: 527_000.0, y: 180_000.0 }),
-        (Point::new(0.0, 100.0), Coord { x: 525_000.0, y: 178_000.0 }),
-    ];
+    let crs = Crs::try_from(Cow::Borrowed("EPSG:27700")).map_err(RegistrationError::from)?;
+    let controls =
+        [(Point::new(0.0, 0.0), Coord { x: 525_000.0, y: 180_000.0 }), (Point::new(100.0, 0.0), Coord { x: 527_000.0, y: 180_000.0 }), (Point::new(0.0, 100.0), Coord { x: 525_000.0, y: 178_000.0 })];
     Ok(geospatial::register(document, [(0, geospatial::Calibration { area: Rect::new(0.0, 0.0, 100.0, 100.0), crs: &crs, controls: &controls, .. })])?)
 }
 
@@ -84,14 +82,14 @@ fn authored_shear_requires_explicitly_disabling_rectilinear_measurement() -> Res
     let layers = paths(&visual, [0], None, TOLERANCE)?;
     let [display] = layers.as_array::<1>().ok_or(Location::caller())?;
     let [art] = display.marks.as_array::<1>().ok_or(Location::caller())?;
-    assert_eq!(art.display_path().bounding_box(), Rect::new(30.0, 15.0, 45.0, 25.0));
+    assert_eq!(Shape::bounding_box(&art.display_path()), Rect::new(30.0, 15.0, 45.0, 25.0));
     Ok(())
 }
 
 #[test]
 fn authored_measurement_uses_the_native_surface_transform() -> Result<(), Failure> {
     let surface = geom::Size::from_wh(200.0, 180.0).ok_or(Location::caller())?;
-    let options = Options { page_settings: [(0, Paper { surface: Some(surface), .. })].into_iter().collect(), ..Options::new(TOLERANCE) };
+    let options = Options { page_settings: BTreeMap::from([(0, Paper { surface: Some(surface), .. })]), ..Options::new(TOLERANCE) };
     let document = author([drawing(Affine::translate((30.0, 15.0)))?], &options)?;
     let layers = paths(&document, [0], None, TOLERANCE)?;
     let [display] = layers.as_array::<1>().ok_or(Location::caller())?;
@@ -110,10 +108,9 @@ fn interleaved_calibration_keeps_units_order_and_page_geometry() -> Result<(), F
     let mut pdf = Pdf::new();
     let mut ids = Ref::new(1);
     let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b"", b"", b""], |index, page| {
-        match index {
-            1 => { page.crop_box(pdf_writer::Rect::new(20.0, 10.0, 180.0, 90.0)).rotate(90).pair(Name(b"UserUnit"), 2.0_f32); }
-            _ => (),
-        }
+        (index == 1).then(|| {
+            page.crop_box(pdf_writer::Rect::new(20.0, 10.0, 180.0, 90.0)).rotate(90).pair(Name(keys::USER_UNIT), 2.0_f32);
+        });
     })?;
     pdf.catalog(ids.bump()).pages(tree);
     let document = Document::new(pdf.finish(), None)?;
@@ -158,14 +155,10 @@ fn assembly_preserves_the_secondary_pages_adobe_geospatial_extension() -> Result
 fn invalid_latitude_is_reported_on_registration_and_reading() -> Result<(), Failure> {
     let bounds = Rect::new(0.0, 0.0, 100.0, 100.0);
     let source = raw_pdf([b""])?;
-    let crs = Crs::try_from(Cow::Borrowed("EPSG:4326")).map_err(GeospatialError::from)?;
-    let controls = [
-        (Point::new(0.0, 100.0), Coord { x: -30.0, y: 70.0 }),
-        (Point::new(100.0, 100.0), Coord { x: -10.0, y: 70.0 }),
-        (Point::new(0.0, 0.0), Coord { x: -30.0, y: 95.0 }),
-    ];
+    let crs = Crs::try_from(Cow::Borrowed("EPSG:4326")).map_err(RegistrationError::from)?;
+    let controls = [(Point::new(0.0, 100.0), Coord { x: -30.0, y: 70.0 }), (Point::new(100.0, 100.0), Coord { x: -10.0, y: 70.0 }), (Point::new(0.0, 0.0), Coord { x: -30.0, y: 95.0 })];
     let calibration = geospatial::Calibration { area: bounds, crs: &crs, controls: &controls, .. };
-    assert_matches!(geospatial::register(&source, [(0, calibration)]), Err(GeospatialError::Latitude(95.0)));
+    assert_matches!(geospatial::register(&source, [(0, calibration)]), Err(RegistrationError::Latitude(95.0)));
 
     let mut pdf = Pdf::new();
     let mut ids = Ref::new(1);
@@ -183,6 +176,6 @@ fn invalid_latitude_is_reported_on_registration_and_reading() -> Result<(), Fail
     let document = Document::new(pdf.finish(), None)?;
     let found = geospatial::viewports(&document, 0)?.into_iter().collect::<Result<Vec<_>, _>>()?;
     let [reference] = found.as_array::<1>().ok_or(Location::caller())?;
-    assert_matches!(reference.affine(as_const!(PositiveFinite, 0.001)), Err(GeospatialError::Latitude(95.0)));
+    assert_matches!(reference.affine(as_const!(PositiveFinite, 0.001)), Err(RegistrationError::Latitude(95.0)));
     Ok(())
 }

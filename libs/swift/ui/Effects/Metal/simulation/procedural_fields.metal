@@ -3,21 +3,17 @@
 #include <metal_stdlib>
 
 #include "callable.h"
-#include "color/views.h"
 #include "graphics/effects/particles/populations.h"
 #include "graphics/effects/procedural.h"
 #include "graphics/effects/sky/lightning.h"
-#include "graphics/effects/volumes/fire.h"
 #include "graphics/imaging/filters/distance_transform.h"
-#include "graphics/imaging/patterns/density.h"
+#include "graphics/imaging/patterns/ornament.h"
+#include "graphics/imaging/patterns/shapes.h"
 #include "graphics/imaging/procedural/atmosphere.h"
-#include "graphics/imaging/procedural/embers.h"
-#include "graphics/imaging/procedural/patterns.h"
-#include "graphics/imaging/procedural/shapes.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/ornament.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 
@@ -57,10 +53,10 @@ struct Bolt {
 };
 
 struct Pattern_grid {
-    Grid_layer record;
+    imaging_ornament_picture record;
 
     auto operator()(const Site at) const -> float4 {
-        const float4 layer = grid_shade(record, at.ink(0U), at.ink(1U), at.ink(2U), transform(record.frame) * float3(at.texel(), 1.0F));
+        const float4 layer = ornament_painted(record, Ornament::in(at.payload), at.texel(), [&](const uint entry) { return at.ink(entry); });
         return at.shown(source_over(at.linear(at.color), layer));
     }
 };
@@ -135,9 +131,6 @@ struct Alpha_outline {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 INSTANTIATE_NAMED_VIEW("starfield", Starfield);
-INSTANTIATE_NAMED_VIEW("imaging_density_step", Layer_view<density_layer<Table_texels>>);
-INSTANTIATE_NAMED_VIEW("flame", Layer_view<flame_drawn<Table_texels>>);
-INSTANTIATE_NAMED_VIEW("embers", Layer_view<embers_from<Table_texels>>);
 INSTANTIATE_NAMED_VIEW("lightning", Bolt);
 INSTANTIATE_NAMED_EFFECT("image_lightning", Bolt);
 INSTANTIATE_NAMED_VIEW("pattern_grid", Pattern_grid);

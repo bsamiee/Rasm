@@ -38,14 +38,14 @@ typedef enum __attribute__((enum_extensibility(closed))) film_evidence_code : ui
     film_evidence_code_measured
 } film_evidence_code;
 
-typedef struct Film_spectrum {
+typedef struct SUBJECT(tone) Film_spectrum {
     float shortest PARAMETER(parameter_unit_micrometer, 0.3F, 1.0F, "Wavelength of the first value");
     float interval PARAMETER(parameter_unit_micrometer, 0.0F, 1.0F, "Step between values");
-    uint32_t count PARAMETER(parameter_unit_one, 0, film_spectrum_limit, "Values in use, 0 where nothing was measured");
+    uint32_t count COUNTS("values");
     float values PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Quantity at each wavelength, evenly spaced from the first")[film_spectrum_limit];
 } Film_spectrum;
 
-typedef struct Film_characteristic {
+typedef struct SUBJECT(tone) Film_characteristic {
     float toe PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Log exposure in lux seconds where the straight line starts");
     float shoulder PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Log exposure in lux seconds where it ends");
     float contrast PARAMETER(parameter_unit_one, 0.0F, 15.0F, "Image formed for a tenfold exposure on the straight line, 0 for a layer the stock lacks");
@@ -53,12 +53,12 @@ typedef struct Film_characteristic {
     float shoulder_width PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Log exposure over which the shoulder bends");
 } Film_characteristic;
 
-typedef struct Film_population {
+typedef struct SUBJECT(pattern) Film_population {
     float mass PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Image one crystal forms times its area in um2");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the layer's image these crystals form against its other populations, at most half for the fast and for the slow ones");
 } Film_population;
 
-typedef struct Film_layer {
+typedef struct SUBJECT(tone) Film_layer {
     Film_spectrum sensitivity MEANING("Sensitivity to energy, 1 at its peak, and none outside the values");
     Film_characteristic curve MEANING("Image the exposed crystals form, which rises with exposure in every stock");
     packed_float3 dyes PARAMETER(parameter_unit_one, 0.0F, 4.0F, "First, second and third dye a unit of this image forms, all 0 for a layer that only holds others back");
@@ -69,30 +69,30 @@ typedef struct Film_layer {
     float reciprocity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Exponent by which an exposure past one second loses effect");
 } Film_layer;
 
-typedef struct Film_layer_crystals {
+typedef struct SUBJECT(pattern) Film_layer_crystals {
     Film_population speeds MEANING("Fast, medium and slow crystals, which develop in that order")[film_population_count];
     float fog PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Variance of the clear layer times its area in um2, which fades as the layer fills");
 } Film_layer_crystals;
 
-typedef struct Film_granularity {
+typedef struct SUBJECT(pattern) Film_granularity {
     Film_layer_crystals layers MEANING("Crystals of each layer")[film_layer_limit];
     float size_spread PARAMETER(parameter_unit_one, 0.0F, 1.5F, "Deviation of the logarithm of crystal area among crystals of one speed");
     float cloud_density PARAMETER(parameter_unit_one, 0.01F, 4.0F, "Density at the center of one dye cloud, which sets its radius");
 } Film_granularity;
 
-typedef struct Film_halation {
+typedef struct SUBJECT(light) Film_halation {
     packed_float4 shares PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its light that a clear base returns to the first to the fourth layer");
     float thickness PARAMETER(parameter_unit_micrometer, 10.0F, 500.0F, "Thickness of the base");
     float index PARAMETER(parameter_unit_one, 1.0F, 2.0F, "Refractive index of the base");
     float antihalation PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Density of the backing that light crosses before it returns");
 } Film_halation;
 
-typedef struct Film_support {
+typedef struct SUBJECT(light) Film_support {
     float reflectance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light a white base such as paper returns without an image, 0 for a clear one");
     Film_spectrum density MEANING("Density of the base with its tint, its fog and the colored couplers of clear film");
 } Film_support;
 
-typedef struct Film_development {
+typedef struct SUBJECT(tone) Film_developer {
     float seconds PARAMETER(parameter_unit_second, 1.0F, 1.0e+5F, "Published time in the developer that sets the contrast");
     float temperature PARAMETER(parameter_unit_kelvin, 250.0F, 400.0F, "Published temperature of that developer");
     float activation PARAMETER(parameter_unit_kelvin, 0.0F, 2.0e+4F, "Activation energy per mole divided by the gas constant");
@@ -100,7 +100,7 @@ typedef struct Film_development {
     float push_step PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Doublings of the time that push the film by a stop");
     float speed_gain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Log exposure of speed gained for a doubling of the time");
     float exhaustion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Log exposure a layer loses to its own by-products for a unit of image in a bath nothing stirs");
-} Film_development;
+} Film_developer;
 
 typedef struct Film_evidence {
     film_evidence_code sensitivity;
@@ -109,18 +109,18 @@ typedef struct Film_evidence {
     film_evidence_code grain;
     film_evidence_code inhibition;
     film_evidence_code optics MEANING("Depths, scatter, halation, backing and base");
-    film_evidence_code development;
+    film_evidence_code developer;
     film_evidence_code reciprocity;
 } Film_evidence;
 
-typedef struct Film_stock {
+typedef struct SUBJECT(tone) Film_stock {
     Film_layer layers MEANING("Layers that record light. The first three stand for red, green and blue where a control names those")[film_layer_limit];
     Film_spectrum dyes MEANING("Density of a unit of each dye, cyan, magenta and yellow in most stocks and silver alone in a black and white one")[film_dye_count];
     Film_support support;
     Film_granularity grain MEANING("Crystals of the layers. Those of another stock can stand here");
     Film_halation halation MEANING("Light the base returns. That of another stock can stand here");
     float inhibitor_reach PARAMETER(parameter_unit_micrometer, 0.0F, 100.0F, "Deviation of the inhibitor that spreads from developing crystals");
-    Film_development development;
+    Film_developer developer;
     float middle_exposure PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Log exposure in lux seconds a meter gives an 18 percent gray");
     float middle_image PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Image in which a print on this stock holds a middle gray, 0 for a density of 1");
     float balance PARAMETER(parameter_unit_kelvin, 2000.0F, 25000.0F, "Light under which the layers record gray alike");
@@ -130,7 +130,7 @@ typedef struct Film_stock {
 } Film_stock;
 
 static_assert(sizeof(Film_spectrum) == 336U && sizeof(Film_characteristic) == 20U && sizeof(Film_population) == 8U && sizeof(Film_layer) == 400U);
-static_assert(sizeof(Film_granularity) == 120U && sizeof(Film_halation) == 28U && sizeof(Film_support) == 340U && sizeof(Film_development) == 28U && sizeof(Film_evidence) == 32U);
+static_assert(sizeof(Film_granularity) == 120U && sizeof(Film_halation) == 28U && sizeof(Film_support) == 340U && sizeof(Film_developer) == 28U && sizeof(Film_evidence) == 32U);
 static_assert(sizeof(Film_stock) == 3180U && alignof(Film_stock) == 4U);
 
 // --- [PRESETS]
@@ -1155,28 +1155,28 @@ PRESET Film_spectrum film_spectrum_block_magenta SOURCE("Chosen, one band for ea
 PRESET Film_spectrum film_spectrum_block_yellow SOURCE("Chosen, one band for each primary") = {
     .shortest = 0.38F, .interval = 0.01F, .count = 17U, .values = {1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 0.998F, 0.977F, 0.777F, 0.223F, 0.023F, 0.00193F, 0.000158F, 1.3e-5F}
 };
-PRESET Film_development film_development_ecn2 SOURCE("Kodak H-24.07, 3:00 at 41.1 C and 3:40 for a stop. Activation, still bath and exhaustion assumed") = {
+PRESET Film_developer film_developer_ecn2 SOURCE("Kodak H-24.07, 3:00 at 41.1 C and 3:40 for a stop. Activation, still bath and exhaustion assumed") = {
     .seconds = 180.0F, .temperature = 314.25F, .activation = 8000.0F, .still = 0.7F, .push_step = 0.29F, .speed_gain = 0.21F, .exhaustion = 0.12F
 };
-PRESET Film_development film_development_c41 SOURCE("Kodak Z-131, 3:15 at 37.8 C and 3:45 for a stop. Activation, still bath and exhaustion assumed") = {
+PRESET Film_developer film_developer_c41 SOURCE("Kodak Z-131, 3:15 at 37.8 C and 3:45 for a stop. Activation, still bath and exhaustion assumed") = {
     .seconds = 195.0F, .temperature = 310.95F, .activation = 8000.0F, .still = 0.7F, .push_step = 0.206F, .speed_gain = 0.29F, .exhaustion = 0.12F
 };
-PRESET Film_development film_development_e6 SOURCE("Kodak Z-119, first developer 6:00 at 38 C and 8:00 for a stop. Activation, still bath and exhaustion assumed") = {
+PRESET Film_developer film_developer_e6 SOURCE("Kodak Z-119, first developer 6:00 at 38 C and 8:00 for a stop. Activation, still bath and exhaustion assumed") = {
     .seconds = 360.0F, .temperature = 311.15F, .activation = 8000.0F, .still = 0.7F, .push_step = 0.415F, .speed_gain = 0.6F, .exhaustion = 0.1F
 };
-PRESET Film_development film_development_k14 SOURCE("First developer of K-14, 2:00 at 37.8 C. The rest assumed as for E-6") = {
+PRESET Film_developer film_developer_k14 SOURCE("First developer of K-14, 2:00 at 37.8 C. The rest assumed as for E-6") = {
     .seconds = 120.0F, .temperature = 310.95F, .activation = 8000.0F, .still = 0.7F, .push_step = 0.415F, .speed_gain = 0.6F, .exhaustion = 0.1F
 };
-PRESET Film_development film_development_d76 SOURCE(
+PRESET Film_developer film_developer_d76 SOURCE(
     "Kodak F-4017, 6:45 at 20 C, activation fitted to the five temperatures of its table, still bath from its small and large tanks. Push and exhaustion assumed") = {
     .seconds = 405.0F, .temperature = 293.15F, .activation = 7651.0F, .still = 0.75F, .push_step = 0.4F, .speed_gain = 0.2F, .exhaustion = 0.2F
 };
-PRESET Film_development film_development_ecp2 SOURCE("Kodak H-24.09, 3:00 at 36.7 C. The rest assumed") = {
+PRESET Film_developer film_developer_ecp2 SOURCE("Kodak H-24.09, 3:00 at 36.7 C. The rest assumed") = {
     .seconds = 180.0F, .temperature = 309.85F, .activation = 8000.0F, .still = 0.7F, .push_step = 0.263F, .speed_gain = 0.19F, .exhaustion = 0.08F
 };
-PRESET Film_development film_development_ra4 SOURCE(
+PRESET Film_developer film_developer_ra4 SOURCE(
     "Kodak E-4070, 0:45 at 35 C. The rest assumed") = {.seconds = 45.0F, .temperature = 308.15F, .activation = 8000.0F, .still = 0.7F, .push_step = 0.3F, .speed_gain = 0.15F, .exhaustion = 0.05F};
-PRESET Film_development film_development_tray SOURCE(
+PRESET Film_developer film_developer_tray SOURCE(
     "Assumed, paper developer at 20 C") = {.seconds = 90.0F, .temperature = 293.15F, .activation = 7651.0F, .still = 0.8F, .push_step = 0.3F, .speed_gain = 0.15F, .exhaustion = 0.1F};
 PRESET Film_granularity film_granularity_vision3_500t = {
     .layers =
@@ -1302,295 +1302,412 @@ PRESET Film_halation film_halation_color_paper = {.shares = {0.03F, 0.03F, 0.03F
 PRESET Film_halation film_halation_silver_paper = {.shares = {0.03F, 0.0F, 0.0F, 0.0F}, .thickness = 230.0F, .index = 1.5F, .antihalation = 1.0F};
 PRESET Film_halation film_halation_scanner = {.shares = {0.0F, 0.0F, 0.0F, 0.0F}, .thickness = 100.0F, .index = 1.5F, .antihalation = 1.0F};
 PRESET
-    Film_stock
-        film_stock_vision3_500t
-            SOURCE("Kodak H-1-5219, charts traced, grain fitted to its rms curves through 48 um. Inhibition, depths, halation and clouds assumed") =
-                {.layers =
-                        {{.sensitivity =
-                                 {.shortest = 0.45F,
-                                     .interval = 0.01F,
-                                     .count = 29U,
-                                     .values =
-                                         {
-                                             0.0F, 4.06e-5F, 0.000128F, 0.000406F, 0.00128F, 0.00406F, 0.0128F, 0.0181F, 0.0197F, 0.0166F, 0.0151F, 0.0283F, 0.0493F, 0.117F, 0.349F, 0.489F, 0.653F, 0.912F, 0.856F, 0.84F, 1.0F, 0.905F, 0.435F, 0.173F, 0.0346F, 0.0069F, 0.00138F, 0.000275F, 5.48e-5F
-                                         }},
-                             .curve = {.toe = -3.04F, .shoulder = 0.706F, .contrast = 0.539F, .toe_width = 0.282F, .shoulder_width = 0.399F},
-                             .dyes = {1.0F, 0.0F, 0.0F},
-                             .inhibition = {0.14F, 0.12F, 0.05F, 0.0F},
-                             .depth = 21.0F,
-                             .scatter = 3.02F,
-                             .completion = 0.833F,
-                             .reciprocity = 0.1F},
-                            {.sensitivity =
-                                    {.shortest = 0.39F,
-                                        .interval = 0.01F,
-                                        .count = 25U,
-                                        .values =
-                                            {
-                                                0.0F, 5.47e-5F, 0.000173F, 0.000547F, 0.00173F, 0.00547F, 0.0173F, 0.0225F, 0.0287F, 0.0633F, 0.162F, 0.272F, 0.369F, 0.467F, 0.606F, 0.827F, 1.0F, 0.833F, 0.653F, 0.425F, 0.092F, 0.00896F, 0.00179F, 0.000357F, 7.12e-5F
-                                            }},
-                                .curve = {.toe = -3.02F, .shoulder = 0.848F, .contrast = 0.448F, .toe_width = 0.26F, .shoulder_width = 0.447F},
-                                .dyes = {0.0F, 1.0F, 0.0F},
-                                .inhibition = {0.12F, 0.14F, 0.09F, 0.0F},
-                                .depth = 14.0F,
-                                .scatter = 3.41F,
-                                .completion = 0.833F,
-                                .reciprocity = 0.1F},
-                            {.sensitivity =
-                                    {.shortest = 0.38F,
-                                        .interval = 0.01F,
-                                        .count = 19U,
-                                        .values =
-                                            {
-                                                0.444F, 0.721F, 0.98F, 1.0F, 0.958F, 0.929F, 0.84F, 0.763F, 0.739F, 0.71F, 0.475F, 0.271F, 0.128F, 0.0503F, 0.0166F, 0.00324F, 0.000647F, 0.000129F, 2.58e-5F
-                                            }},
-                                .curve = {.toe = -3.01F, .shoulder = 0.717F, .contrast = 0.52F, .toe_width = 0.223F, .shoulder_width = 0.365F},
-                                .dyes = {0.0F, 0.0F, 1.0F},
-                                .inhibition = {0.05F, 0.09F, 0.14F, 0.0F},
-                                .depth = 7.0F,
-                                .scatter = 5.35F,
-                                .completion = 0.833F,
-                                .reciprocity = 0.1F}},
-                    .dyes = {film_spectrum_negative_cyan, film_spectrum_negative_magenta, film_spectrum_negative_yellow},
-                    .support =
-                        {.density =
+Film_stock
+    film_stock_vision3_500t
+        SOURCE("Kodak H-1-5219, charts traced, grain fitted to its rms curves through 48 um. Inhibition, depths, halation and clouds assumed") =
+            {.layers =
+                    {{.sensitivity =
+                             {.shortest = 0.45F,
+                                 .interval = 0.01F,
+                                 .count = 29U,
+                                 .values =
+                                     {0.0F,
+                                         4.06e-5F,
+                                         0.000128F,
+                                         0.000406F,
+                                         0.00128F,
+                                         0.00406F,
+                                         0.0128F,
+                                         0.0181F,
+                                         0.0197F,
+                                         0.0166F,
+                                         0.0151F,
+                                         0.0283F,
+                                         0.0493F,
+                                         0.117F,
+                                         0.349F,
+                                         0.489F,
+                                         0.653F,
+                                         0.912F,
+                                         0.856F,
+                                         0.84F,
+                                         1.0F,
+                                         0.905F,
+                                         0.435F,
+                                         0.173F,
+                                         0.0346F,
+                                         0.0069F,
+                                         0.00138F,
+                                         0.000275F,
+                                         5.48e-5F}},
+                         .curve = {.toe = -3.04F, .shoulder = 0.706F, .contrast = 0.539F, .toe_width = 0.282F, .shoulder_width = 0.399F},
+                         .dyes = {1.0F, 0.0F, 0.0F},
+                         .inhibition = {0.14F, 0.12F, 0.05F, 0.0F},
+                         .depth = 21.0F,
+                         .scatter = 3.02F,
+                         .completion = 0.833F,
+                         .reciprocity = 0.1F},
+                        {.sensitivity =
+                                {.shortest = 0.39F,
+                                    .interval = 0.01F,
+                                    .count = 25U,
+                                    .values =
+                                        {0.0F,
+                                            5.47e-5F,
+                                            0.000173F,
+                                            0.000547F,
+                                            0.00173F,
+                                            0.00547F,
+                                            0.0173F,
+                                            0.0225F,
+                                            0.0287F,
+                                            0.0633F,
+                                            0.162F,
+                                            0.272F,
+                                            0.369F,
+                                            0.467F,
+                                            0.606F,
+                                            0.827F,
+                                            1.0F,
+                                            0.833F,
+                                            0.653F,
+                                            0.425F,
+                                            0.092F,
+                                            0.00896F,
+                                            0.00179F,
+                                            0.000357F,
+                                            7.12e-5F}},
+                            .curve = {.toe = -3.02F, .shoulder = 0.848F, .contrast = 0.448F, .toe_width = 0.26F, .shoulder_width = 0.447F},
+                            .dyes = {0.0F, 1.0F, 0.0F},
+                            .inhibition = {0.12F, 0.14F, 0.09F, 0.0F},
+                            .depth = 14.0F,
+                            .scatter = 3.41F,
+                            .completion = 0.833F,
+                            .reciprocity = 0.1F},
+                        {.sensitivity =
                                 {.shortest = 0.38F,
                                     .interval = 0.01F,
-                                    .count = 41U,
+                                    .count = 19U,
                                     .values =
-                                        {0.5F,
-                                            0.55F,
-                                            0.6F,
-                                            0.675F,
-                                            0.75F,
-                                            0.807F,
-                                            0.865F,
-                                            0.842F,
-                                            0.812F,
-                                            0.777F,
-                                            0.745F,
-                                            0.715F,
-                                            0.718F,
-                                            0.72F,
-                                            0.65F,
-                                            0.56F,
-                                            0.542F,
-                                            0.525F,
-                                            0.529F,
-                                            0.533F,
-                                            0.497F,
-                                            0.405F,
-                                            0.31F,
-                                            0.253F,
-                                            0.237F,
-                                            0.217F,
-                                            0.17F,
-                                            0.16F,
-                                            0.15F,
-                                            0.147F,
-                                            0.145F,
-                                            0.143F,
-                                            0.14F,
-                                            0.132F,
-                                            0.124F,
-                                            0.116F,
-                                            0.108F,
-                                            0.1F,
-                                            0.093F,
-                                            0.086F,
-                                            0.0791F}}},
-                    .grain = film_granularity_vision3_500t,
-                    .halation = film_halation_motion_picture_negative,
-                    .inhibitor_reach = 11.0F,
-                    .development = film_development_ecn2,
-                    .middle_exposure = -1.59F,
-                    .balance = 3200.0F,
-                    .image = film_image_code_exposed,
-                    .evidence = {
-                        .sensitivity = film_evidence_code_measured,
-                        .dyes = film_evidence_code_measured,
-                        .curve = film_evidence_code_fitted,
-                        .grain = film_evidence_code_fitted,
-                        .inhibition = film_evidence_code_estimated,
-                        .optics = film_evidence_code_estimated,
-                        .development = film_evidence_code_estimated,
-                        .reciprocity = film_evidence_code_estimated
-                    }};
+                                        {0.444F, 0.721F, 0.98F, 1.0F, 0.958F, 0.929F, 0.84F, 0.763F, 0.739F, 0.71F, 0.475F, 0.271F, 0.128F, 0.0503F, 0.0166F, 0.00324F, 0.000647F, 0.000129F, 2.58e-5F}},
+                            .curve = {.toe = -3.01F, .shoulder = 0.717F, .contrast = 0.52F, .toe_width = 0.223F, .shoulder_width = 0.365F},
+                            .dyes = {0.0F, 0.0F, 1.0F},
+                            .inhibition = {0.05F, 0.09F, 0.14F, 0.0F},
+                            .depth = 7.0F,
+                            .scatter = 5.35F,
+                            .completion = 0.833F,
+                            .reciprocity = 0.1F}},
+                .dyes = {film_spectrum_negative_cyan, film_spectrum_negative_magenta, film_spectrum_negative_yellow},
+                .support =
+                    {.density =
+                            {.shortest = 0.38F,
+                                .interval = 0.01F,
+                                .count = 41U,
+                                .values =
+                                    {0.5F,
+                                        0.55F,
+                                        0.6F,
+                                        0.675F,
+                                        0.75F,
+                                        0.807F,
+                                        0.865F,
+                                        0.842F,
+                                        0.812F,
+                                        0.777F,
+                                        0.745F,
+                                        0.715F,
+                                        0.718F,
+                                        0.72F,
+                                        0.65F,
+                                        0.56F,
+                                        0.542F,
+                                        0.525F,
+                                        0.529F,
+                                        0.533F,
+                                        0.497F,
+                                        0.405F,
+                                        0.31F,
+                                        0.253F,
+                                        0.237F,
+                                        0.217F,
+                                        0.17F,
+                                        0.16F,
+                                        0.15F,
+                                        0.147F,
+                                        0.145F,
+                                        0.143F,
+                                        0.14F,
+                                        0.132F,
+                                        0.124F,
+                                        0.116F,
+                                        0.108F,
+                                        0.1F,
+                                        0.093F,
+                                        0.086F,
+                                        0.0791F}}},
+                .grain = film_granularity_vision3_500t,
+                .halation = film_halation_motion_picture_negative,
+                .inhibitor_reach = 11.0F,
+                .developer = film_developer_ecn2,
+                .middle_exposure = -1.59F,
+                .balance = 3200.0F,
+                .image = film_image_code_exposed,
+                .evidence = {
+                    .sensitivity = film_evidence_code_measured,
+                    .dyes = film_evidence_code_measured,
+                    .curve = film_evidence_code_fitted,
+                    .grain = film_evidence_code_fitted,
+                    .inhibition = film_evidence_code_estimated,
+                    .optics = film_evidence_code_estimated,
+                    .developer = film_evidence_code_estimated,
+                    .reciprocity = film_evidence_code_estimated
+                }};
 PRESET
-    Film_stock
-        film_stock_vision3_250d
-            SOURCE("Kodak H-1-5207, charts traced, grain fitted to its rms curves through 48 um. Inhibition, depths, halation and clouds assumed") =
-                {.layers =
-                        {{.sensitivity =
-                                 {.shortest = 0.48F,
-                                     .interval = 0.01F,
-                                     .count = 26U,
-                                     .values =
-                                         {
-                                             0.0F, 4.91e-5F, 0.000155F, 0.000491F, 0.00155F, 0.00449F, 0.00435F, 0.0053F, 0.00866F, 0.0145F, 0.0572F, 0.185F, 0.299F, 0.457F, 0.636F, 0.698F, 0.825F, 1.0F, 0.889F, 0.428F, 0.162F, 0.0572F, 0.00583F, 0.00116F, 0.000232F, 4.63e-5F
-                                         }},
-                             .curve = {.toe = -2.78F, .shoulder = 0.795F, .contrast = 0.562F, .toe_width = 0.263F, .shoulder_width = 0.394F},
-                             .dyes = {1.0F, 0.0F, 0.0F},
-                             .inhibition = {0.14F, 0.12F, 0.05F, 0.0F},
-                             .depth = 21.0F,
-                             .scatter = 4.68F,
-                             .completion = 0.833F,
-                             .reciprocity = 0.1F},
-                            {.sensitivity =
-                                    {.shortest = 0.38F,
-                                        .interval = 0.01F,
-                                        .count = 26U,
-                                        .values =
-                                            {
-                                                0.00181F, 0.00574F, 0.017F, 0.0143F, 0.012F, 0.0103F, 0.00882F, 0.01F, 0.0135F, 0.0161F, 0.0361F, 0.152F, 0.258F, 0.378F, 0.477F, 0.62F, 0.818F, 1.0F, 0.802F, 0.601F, 0.376F, 0.0737F, 0.00843F, 0.00168F, 0.000335F, 6.69e-5F
-                                            }},
-                                .curve = {.toe = -2.75F, .shoulder = 0.948F, .contrast = 0.466F, .toe_width = 0.262F, .shoulder_width = 0.408F},
-                                .dyes = {0.0F, 1.0F, 0.0F},
-                                .inhibition = {0.12F, 0.14F, 0.09F, 0.0F},
-                                .depth = 14.0F,
-                                .scatter = 3.12F,
-                                .completion = 0.833F,
-                                .reciprocity = 0.1F},
-                            {.sensitivity =
-                                    {.shortest = 0.38F,
-                                        .interval = 0.01F,
-                                        .count = 18U,
-                                        .values =
-                                            {0.344F, 0.505F, 0.802F, 0.826F, 0.788F, 0.86F, 0.898F, 0.803F, 0.918F, 1.0F, 0.458F, 0.0832F, 0.0333F, 0.0133F, 0.00417F, 0.000831F, 0.000166F, 3.31e-5F}},
-                                .curve = {.toe = -2.75F, .shoulder = 0.826F, .contrast = 0.539F, .toe_width = 0.219F, .shoulder_width = 0.357F},
-                                .dyes = {0.0F, 0.0F, 1.0F},
-                                .inhibition = {0.05F, 0.09F, 0.14F, 0.0F},
-                                .depth = 7.0F,
-                                .scatter = 2.84F,
-                                .completion = 0.833F,
-                                .reciprocity = 0.1F}},
-                    .dyes = {film_spectrum_negative_cyan, film_spectrum_negative_magenta, film_spectrum_negative_yellow},
-                    .support =
-                        {.density =
+Film_stock
+    film_stock_vision3_250d
+        SOURCE("Kodak H-1-5207, charts traced, grain fitted to its rms curves through 48 um. Inhibition, depths, halation and clouds assumed") =
+            {.layers =
+                    {{.sensitivity =
+                             {.shortest = 0.48F,
+                                 .interval = 0.01F,
+                                 .count = 26U,
+                                 .values =
+                                     {0.0F,
+                                         4.91e-5F,
+                                         0.000155F,
+                                         0.000491F,
+                                         0.00155F,
+                                         0.00449F,
+                                         0.00435F,
+                                         0.0053F,
+                                         0.00866F,
+                                         0.0145F,
+                                         0.0572F,
+                                         0.185F,
+                                         0.299F,
+                                         0.457F,
+                                         0.636F,
+                                         0.698F,
+                                         0.825F,
+                                         1.0F,
+                                         0.889F,
+                                         0.428F,
+                                         0.162F,
+                                         0.0572F,
+                                         0.00583F,
+                                         0.00116F,
+                                         0.000232F,
+                                         4.63e-5F}},
+                         .curve = {.toe = -2.78F, .shoulder = 0.795F, .contrast = 0.562F, .toe_width = 0.263F, .shoulder_width = 0.394F},
+                         .dyes = {1.0F, 0.0F, 0.0F},
+                         .inhibition = {0.14F, 0.12F, 0.05F, 0.0F},
+                         .depth = 21.0F,
+                         .scatter = 4.68F,
+                         .completion = 0.833F,
+                         .reciprocity = 0.1F},
+                        {.sensitivity =
                                 {.shortest = 0.38F,
                                     .interval = 0.01F,
-                                    .count = 41U,
+                                    .count = 26U,
                                     .values =
-                                        {
-                                            0.52F, 0.58F, 0.64F, 0.71F, 0.78F, 0.835F, 0.89F, 0.857F, 0.833F, 0.818F, 0.78F, 0.723F, 0.67F, 0.69F, 0.65F, 0.56F, 0.545F, 0.53F, 0.526F, 0.522F, 0.49F, 0.39F, 0.28F, 0.237F, 0.23F, 0.215F, 0.2F, 0.203F, 0.205F, 0.207F, 0.21F, 0.205F, 0.2F, 0.193F, 0.185F, 0.178F, 0.17F, 0.157F, 0.143F, 0.13F, 0.117F
-                                        }}},
-                    .grain = film_granularity_vision3_250d,
-                    .halation = film_halation_motion_picture_negative,
-                    .inhibitor_reach = 11.0F,
-                    .development = film_development_ecn2,
-                    .middle_exposure = -1.29F,
-                    .balance = 5500.0F,
-                    .image = film_image_code_exposed,
-                    .evidence = {
-                        .sensitivity = film_evidence_code_measured,
-                        .dyes = film_evidence_code_measured,
-                        .curve = film_evidence_code_fitted,
-                        .grain = film_evidence_code_fitted,
-                        .inhibition = film_evidence_code_estimated,
-                        .optics = film_evidence_code_estimated,
-                        .development = film_evidence_code_estimated,
-                        .reciprocity = film_evidence_code_estimated
-                    }};
-PRESET
-    Film_stock
-        film_stock_portra_400
-            SOURCE("Kodak E-4050, charts traced. Kodak states no rms, so red and green crystals follow 500T and the blue ones 250D, which is balanced for daylight as this film is") =
-                {.layers =
-                        {{.sensitivity =
-                                 {.shortest = 0.44F,
-                                     .interval = 0.01F,
-                                     .count = 28U,
-                                     .values =
-                                         {
-                                             0.0F, 6.21e-5F, 0.000196F, 0.000621F, 0.00196F, 0.00605F, 0.00847F, 0.0115F, 0.0149F, 0.0162F, 0.0149F, 0.0157F, 0.0264F, 0.0509F, 0.128F, 0.261F, 0.368F, 0.491F, 0.595F, 0.623F, 0.657F, 1.0F, 0.73F, 0.115F, 0.0109F, 0.00218F, 0.000434F, 8.67e-5F
-                                         }},
-                             .curve = {.toe = -2.65F, .shoulder = 2.04F, .contrast = 0.649F, .toe_width = 0.185F, .shoulder_width = 0.0517F},
-                             .dyes = {1.0F, 0.0F, 0.0F},
-                             .inhibition = {0.14F, 0.12F, 0.05F, 0.0F},
-                             .depth = 21.0F,
-                             .scatter = 4.93F,
-                             .completion = 0.286F,
-                             .reciprocity = 0.12F},
-                            {.sensitivity =
-                                    {.shortest = 0.38F,
-                                        .interval = 0.01F,
-                                        .count = 26U,
-                                        .values =
-                                            {0.0164F,
-                                                0.0522F,
-                                                0.103F,
-                                                0.0997F,
-                                                0.0828F,
-                                                0.0712F,
-                                                0.0629F,
-                                                0.0612F,
-                                                0.0643F,
-                                                0.0731F,
-                                                0.129F,
-                                                0.231F,
-                                                0.32F,
-                                                0.388F,
-                                                0.48F,
-                                                0.608F,
-                                                0.835F,
-                                                1.0F,
-                                                0.851F,
-                                                0.648F,
-                                                0.425F,
-                                                0.0962F,
-                                                0.0122F,
-                                                0.00242F,
-                                                0.000484F,
-                                                9.65e-5F}},
-                                .curve = {.toe = -2.71F, .shoulder = 2.39F, .contrast = 0.44F, .toe_width = 0.121F, .shoulder_width = 0.86F},
-                                .dyes = {0.0F, 1.0F, 0.0F},
-                                .inhibition = {0.12F, 0.14F, 0.09F, 0.0F},
-                                .depth = 14.0F,
-                                .scatter = 3.12F,
-                                .completion = 0.286F,
-                                .reciprocity = 0.12F},
-                            {.sensitivity =
-                                    {.shortest = 0.38F,
-                                        .interval = 0.01F,
-                                        .count = 18U,
-                                        .values =
-                                            {0.142F, 0.407F, 0.949F, 1.0F, 0.9F, 0.916F, 0.894F, 0.814F, 0.861F, 0.954F, 0.49F, 0.109F, 0.0368F, 0.0143F, 0.0042F, 0.000837F, 0.000167F, 3.33e-5F}},
-                                .curve = {.toe = -2.86F, .shoulder = 2.45F, .contrast = 0.628F, .toe_width = 0.13F, .shoulder_width = 0.0316F},
-                                .dyes = {0.0F, 0.0F, 1.0F},
-                                .inhibition = {0.05F, 0.09F, 0.14F, 0.0F},
-                                .depth = 7.0F,
-                                .scatter = 2.68F,
-                                .completion = 0.286F,
-                                .reciprocity = 0.12F}},
-                    .dyes = {film_spectrum_negative_cyan, film_spectrum_negative_magenta, film_spectrum_negative_yellow},
-                    .support =
-                        {.density =
+                                        {0.00181F,
+                                            0.00574F,
+                                            0.017F,
+                                            0.0143F,
+                                            0.012F,
+                                            0.0103F,
+                                            0.00882F,
+                                            0.01F,
+                                            0.0135F,
+                                            0.0161F,
+                                            0.0361F,
+                                            0.152F,
+                                            0.258F,
+                                            0.378F,
+                                            0.477F,
+                                            0.62F,
+                                            0.818F,
+                                            1.0F,
+                                            0.802F,
+                                            0.601F,
+                                            0.376F,
+                                            0.0737F,
+                                            0.00843F,
+                                            0.00168F,
+                                            0.000335F,
+                                            6.69e-5F}},
+                            .curve = {.toe = -2.75F, .shoulder = 0.948F, .contrast = 0.466F, .toe_width = 0.262F, .shoulder_width = 0.408F},
+                            .dyes = {0.0F, 1.0F, 0.0F},
+                            .inhibition = {0.12F, 0.14F, 0.09F, 0.0F},
+                            .depth = 14.0F,
+                            .scatter = 3.12F,
+                            .completion = 0.833F,
+                            .reciprocity = 0.1F},
+                        {.sensitivity =
                                 {.shortest = 0.38F,
                                     .interval = 0.01F,
-                                    .count = 41U,
+                                    .count = 18U,
                                     .values =
-                                        {
-                                            0.72F, 0.705F, 0.69F, 0.68F, 0.75F, 0.785F, 0.82F, 0.813F, 0.8F, 0.78F, 0.76F, 0.74F, 0.76F, 0.79F, 0.74F, 0.66F, 0.627F, 0.6F, 0.58F, 0.52F, 0.43F, 0.32F, 0.24F, 0.207F, 0.197F, 0.194F, 0.19F, 0.195F, 0.2F, 0.205F, 0.21F, 0.215F, 0.22F, 0.217F, 0.215F, 0.212F, 0.21F, 0.208F, 0.205F, 0.203F, 0.2F
-                                        }}},
-                    .grain = film_granularity_portra_400,
-                    .halation = film_halation_still_negative,
-                    .inhibitor_reach = 11.0F,
-                    .development = film_development_c41,
-                    .middle_exposure = -1.44F,
-                    .balance = 5500.0F,
-                    .image = film_image_code_exposed,
-                    .evidence = {
-                        .sensitivity = film_evidence_code_measured,
-                        .dyes = film_evidence_code_measured,
-                        .curve = film_evidence_code_fitted,
-                        .grain = film_evidence_code_estimated,
-                        .inhibition = film_evidence_code_estimated,
-                        .optics = film_evidence_code_estimated,
-                        .development = film_evidence_code_estimated,
-                        .reciprocity = film_evidence_code_estimated
-                    }};
+                                        {0.344F, 0.505F, 0.802F, 0.826F, 0.788F, 0.86F, 0.898F, 0.803F, 0.918F, 1.0F, 0.458F, 0.0832F, 0.0333F, 0.0133F, 0.00417F, 0.000831F, 0.000166F, 3.31e-5F}},
+                            .curve = {.toe = -2.75F, .shoulder = 0.826F, .contrast = 0.539F, .toe_width = 0.219F, .shoulder_width = 0.357F},
+                            .dyes = {0.0F, 0.0F, 1.0F},
+                            .inhibition = {0.05F, 0.09F, 0.14F, 0.0F},
+                            .depth = 7.0F,
+                            .scatter = 2.84F,
+                            .completion = 0.833F,
+                            .reciprocity = 0.1F}},
+                .dyes = {film_spectrum_negative_cyan, film_spectrum_negative_magenta, film_spectrum_negative_yellow},
+                .support =
+                    {.density =
+                            {.shortest = 0.38F,
+                                .interval = 0.01F,
+                                .count = 41U,
+                                .values =
+                                    {
+                                        0.52F, 0.58F, 0.64F, 0.71F, 0.78F, 0.835F, 0.89F, 0.857F, 0.833F, 0.818F, 0.78F, 0.723F, 0.67F, 0.69F, 0.65F, 0.56F, 0.545F, 0.53F, 0.526F, 0.522F, 0.49F, 0.39F, 0.28F, 0.237F, 0.23F, 0.215F, 0.2F, 0.203F, 0.205F, 0.207F, 0.21F, 0.205F, 0.2F, 0.193F, 0.185F, 0.178F, 0.17F, 0.157F, 0.143F, 0.13F, 0.117F
+                                    }}},
+                .grain = film_granularity_vision3_250d,
+                .halation = film_halation_motion_picture_negative,
+                .inhibitor_reach = 11.0F,
+                .developer = film_developer_ecn2,
+                .middle_exposure = -1.29F,
+                .balance = 5500.0F,
+                .image = film_image_code_exposed,
+                .evidence = {
+                    .sensitivity = film_evidence_code_measured,
+                    .dyes = film_evidence_code_measured,
+                    .curve = film_evidence_code_fitted,
+                    .grain = film_evidence_code_fitted,
+                    .inhibition = film_evidence_code_estimated,
+                    .optics = film_evidence_code_estimated,
+                    .developer = film_evidence_code_estimated,
+                    .reciprocity = film_evidence_code_estimated
+                }};
 PRESET
-    Film_stock film_stock_ektar_100
+Film_stock
+    film_stock_portra_400
+        SOURCE("Kodak E-4050, charts traced. Kodak states no rms, so red and green crystals follow 500T and the blue ones 250D, which is balanced for daylight as this film is") =
+            {.layers =
+                    {{.sensitivity =
+                             {.shortest = 0.44F,
+                                 .interval = 0.01F,
+                                 .count = 28U,
+                                 .values =
+                                     {0.0F,
+                                         6.21e-5F,
+                                         0.000196F,
+                                         0.000621F,
+                                         0.00196F,
+                                         0.00605F,
+                                         0.00847F,
+                                         0.0115F,
+                                         0.0149F,
+                                         0.0162F,
+                                         0.0149F,
+                                         0.0157F,
+                                         0.0264F,
+                                         0.0509F,
+                                         0.128F,
+                                         0.261F,
+                                         0.368F,
+                                         0.491F,
+                                         0.595F,
+                                         0.623F,
+                                         0.657F,
+                                         1.0F,
+                                         0.73F,
+                                         0.115F,
+                                         0.0109F,
+                                         0.00218F,
+                                         0.000434F,
+                                         8.67e-5F}},
+                         .curve = {.toe = -2.65F, .shoulder = 2.04F, .contrast = 0.649F, .toe_width = 0.185F, .shoulder_width = 0.0517F},
+                         .dyes = {1.0F, 0.0F, 0.0F},
+                         .inhibition = {0.14F, 0.12F, 0.05F, 0.0F},
+                         .depth = 21.0F,
+                         .scatter = 4.93F,
+                         .completion = 0.286F,
+                         .reciprocity = 0.12F},
+                        {.sensitivity =
+                                {.shortest = 0.38F,
+                                    .interval = 0.01F,
+                                    .count = 26U,
+                                    .values =
+                                        {0.0164F,
+                                            0.0522F,
+                                            0.103F,
+                                            0.0997F,
+                                            0.0828F,
+                                            0.0712F,
+                                            0.0629F,
+                                            0.0612F,
+                                            0.0643F,
+                                            0.0731F,
+                                            0.129F,
+                                            0.231F,
+                                            0.32F,
+                                            0.388F,
+                                            0.48F,
+                                            0.608F,
+                                            0.835F,
+                                            1.0F,
+                                            0.851F,
+                                            0.648F,
+                                            0.425F,
+                                            0.0962F,
+                                            0.0122F,
+                                            0.00242F,
+                                            0.000484F,
+                                            9.65e-5F}},
+                            .curve = {.toe = -2.71F, .shoulder = 2.39F, .contrast = 0.44F, .toe_width = 0.121F, .shoulder_width = 0.86F},
+                            .dyes = {0.0F, 1.0F, 0.0F},
+                            .inhibition = {0.12F, 0.14F, 0.09F, 0.0F},
+                            .depth = 14.0F,
+                            .scatter = 3.12F,
+                            .completion = 0.286F,
+                            .reciprocity = 0.12F},
+                        {.sensitivity =
+                                {.shortest = 0.38F,
+                                    .interval = 0.01F,
+                                    .count = 18U,
+                                    .values = {0.142F, 0.407F, 0.949F, 1.0F, 0.9F, 0.916F, 0.894F, 0.814F, 0.861F, 0.954F, 0.49F, 0.109F, 0.0368F, 0.0143F, 0.0042F, 0.000837F, 0.000167F, 3.33e-5F}},
+                            .curve = {.toe = -2.86F, .shoulder = 2.45F, .contrast = 0.628F, .toe_width = 0.13F, .shoulder_width = 0.0316F},
+                            .dyes = {0.0F, 0.0F, 1.0F},
+                            .inhibition = {0.05F, 0.09F, 0.14F, 0.0F},
+                            .depth = 7.0F,
+                            .scatter = 2.68F,
+                            .completion = 0.286F,
+                            .reciprocity = 0.12F}},
+                .dyes = {film_spectrum_negative_cyan, film_spectrum_negative_magenta, film_spectrum_negative_yellow},
+                .support =
+                    {.density =
+                            {.shortest = 0.38F,
+                                .interval = 0.01F,
+                                .count = 41U,
+                                .values =
+                                    {
+                                        0.72F, 0.705F, 0.69F, 0.68F, 0.75F, 0.785F, 0.82F, 0.813F, 0.8F, 0.78F, 0.76F, 0.74F, 0.76F, 0.79F, 0.74F, 0.66F, 0.627F, 0.6F, 0.58F, 0.52F, 0.43F, 0.32F, 0.24F, 0.207F, 0.197F, 0.194F, 0.19F, 0.195F, 0.2F, 0.205F, 0.21F, 0.215F, 0.22F, 0.217F, 0.215F, 0.212F, 0.21F, 0.208F, 0.205F, 0.203F, 0.2F
+                                    }}},
+                .grain = film_granularity_portra_400,
+                .halation = film_halation_still_negative,
+                .inhibitor_reach = 11.0F,
+                .developer = film_developer_c41,
+                .middle_exposure = -1.44F,
+                .balance = 5500.0F,
+                .image = film_image_code_exposed,
+                .evidence = {
+                    .sensitivity = film_evidence_code_measured,
+                    .dyes = film_evidence_code_measured,
+                    .curve = film_evidence_code_fitted,
+                    .grain = film_evidence_code_estimated,
+                    .inhibition = film_evidence_code_estimated,
+                    .optics = film_evidence_code_estimated,
+                    .developer = film_evidence_code_estimated,
+                    .reciprocity = film_evidence_code_estimated
+                }};
+PRESET
+Film_stock
+    film_stock_ektar_100
         SOURCE("Kodak E-4046, charts traced. Crystals estimated from 250D. The blue layer holds the others back half as much as in the motion picture films, whose value drew its blue too strong") =
             {.layers =
                     {{.sensitivity =
@@ -1693,7 +1810,7 @@ PRESET
                 .grain = film_granularity_ektar_100,
                 .halation = film_halation_still_negative,
                 .inhibitor_reach = 11.0F,
-                .development = film_development_c41,
+                .developer = film_developer_c41,
                 .middle_exposure = -0.84F,
                 .balance = 5500.0F,
                 .image = film_image_code_exposed,
@@ -1704,101 +1821,123 @@ PRESET
                     .grain = film_evidence_code_estimated,
                     .inhibition = film_evidence_code_estimated,
                     .optics = film_evidence_code_estimated,
-                    .development = film_evidence_code_estimated,
+                    .developer = film_evidence_code_estimated,
                     .reciprocity = film_evidence_code_estimated
                 }};
 PRESET
-    Film_stock
-        film_stock_ektachrome_100d
-            SOURCE("Kodak H-1-5294, charts traced, grain fitted to its rms curves through 48 um. Inhibition, depths, halation and clouds assumed") =
-                {.layers =
-                        {{.sensitivity =
-                                 {.shortest = 0.51F,
-                                     .interval = 0.01F,
-                                     .count = 21U,
-                                     .values =
-                                         {
-                                             0.0F, 5.74e-5F, 0.000181F, 0.000574F, 0.00181F, 0.00418F, 0.00627F, 0.0266F, 0.121F, 0.2F, 0.289F, 0.404F, 0.556F, 0.811F, 1.0F, 0.278F, 0.0388F, 0.00793F, 0.00195F, 0.00039F, 7.78e-5F
-                                         }},
-                             .curve = {.toe = -2.18F, .shoulder = -0.445F, .contrast = 1.78F, .toe_width = 0.169F, .shoulder_width = 0.268F},
-                             .dyes = {1.0F, 0.0F, 0.0F},
-                             .inhibition = {0.04F, 0.05F, 0.02F, 0.0F},
-                             .depth = 20.0F,
-                             .scatter = 6.69F,
-                             .completion = 1.66F,
-                             .reciprocity = 0.05F},
-                            {.sensitivity =
-                                    {.shortest = 0.41F,
-                                        .interval = 0.01F,
-                                        .count = 24U,
-                                        .values =
-                                            {
-                                                0.0F, 4e-5F, 0.000127F, 0.0004F, 0.00127F, 0.004F, 0.0127F, 0.0379F, 0.114F, 0.229F, 0.33F, 0.461F, 0.645F, 0.9F, 1.0F, 0.999F, 0.993F, 0.516F, 0.0817F, 0.018F, 0.00338F, 0.000675F, 0.000135F, 2.69e-5F
-                                            }},
-                                .curve = {.toe = -2.15F, .shoulder = -0.823F, .contrast = 2.54F, .toe_width = 0.168F, .shoulder_width = 0.304F},
-                                .dyes = {0.0F, 1.0F, 0.0F},
-                                .inhibition = {0.05F, 0.04F, 0.035F, 0.0F},
-                                .depth = 12.0F,
-                                .scatter = 4.16F,
-                                .completion = 1.66F,
-                                .reciprocity = 0.05F},
-                            {.sensitivity =
-                                    {.shortest = 0.38F,
-                                        .interval = 0.01F,
-                                        .count = 18U,
-                                        .values =
-                                            {0.021F,
-                                                0.0664F,
-                                                0.225F,
-                                                0.554F,
-                                                0.842F,
-                                                1.0F,
-                                                0.685F,
-                                                0.698F,
-                                                0.713F,
-                                                0.458F,
-                                                0.104F,
-                                                0.0424F,
-                                                0.0244F,
-                                                0.0133F,
-                                                0.00612F,
-                                                0.00122F,
-                                                0.000244F,
-                                                4.86e-5F}},
-                                .curve = {.toe = -2.32F, .shoulder = -0.951F, .contrast = 2.54F, .toe_width = 0.158F, .shoulder_width = 0.331F},
-                                .dyes = {0.0F, 0.0F, 1.0F},
-                                .inhibition = {0.02F, 0.035F, 0.04F, 0.0F},
-                                .depth = 6.0F,
-                                .scatter = 3.41F,
-                                .completion = 1.66F,
-                                .reciprocity = 0.05F}},
-                    .dyes = {film_spectrum_ektachrome_cyan, film_spectrum_ektachrome_magenta, film_spectrum_ektachrome_yellow},
-                    .support =
-                        {.density =
+Film_stock
+    film_stock_ektachrome_100d
+        SOURCE("Kodak H-1-5294, charts traced, grain fitted to its rms curves through 48 um. Inhibition, depths, halation and clouds assumed") =
+            {.layers =
+                    {{.sensitivity =
+                             {.shortest = 0.51F,
+                                 .interval = 0.01F,
+                                 .count = 21U,
+                                 .values =
+                                     {0.0F,
+                                         5.74e-5F,
+                                         0.000181F,
+                                         0.000574F,
+                                         0.00181F,
+                                         0.00418F,
+                                         0.00627F,
+                                         0.0266F,
+                                         0.121F,
+                                         0.2F,
+                                         0.289F,
+                                         0.404F,
+                                         0.556F,
+                                         0.811F,
+                                         1.0F,
+                                         0.278F,
+                                         0.0388F,
+                                         0.00793F,
+                                         0.00195F,
+                                         0.00039F,
+                                         7.78e-5F}},
+                         .curve = {.toe = -2.18F, .shoulder = -0.445F, .contrast = 1.78F, .toe_width = 0.169F, .shoulder_width = 0.268F},
+                         .dyes = {1.0F, 0.0F, 0.0F},
+                         .inhibition = {0.04F, 0.05F, 0.02F, 0.0F},
+                         .depth = 20.0F,
+                         .scatter = 6.69F,
+                         .completion = 1.66F,
+                         .reciprocity = 0.05F},
+                        {.sensitivity =
+                                {.shortest = 0.41F,
+                                    .interval = 0.01F,
+                                    .count = 24U,
+                                    .values =
+                                        {0.0F,
+                                            4e-5F,
+                                            0.000127F,
+                                            0.0004F,
+                                            0.00127F,
+                                            0.004F,
+                                            0.0127F,
+                                            0.0379F,
+                                            0.114F,
+                                            0.229F,
+                                            0.33F,
+                                            0.461F,
+                                            0.645F,
+                                            0.9F,
+                                            1.0F,
+                                            0.999F,
+                                            0.993F,
+                                            0.516F,
+                                            0.0817F,
+                                            0.018F,
+                                            0.00338F,
+                                            0.000675F,
+                                            0.000135F,
+                                            2.69e-5F}},
+                            .curve = {.toe = -2.15F, .shoulder = -0.823F, .contrast = 2.54F, .toe_width = 0.168F, .shoulder_width = 0.304F},
+                            .dyes = {0.0F, 1.0F, 0.0F},
+                            .inhibition = {0.05F, 0.04F, 0.035F, 0.0F},
+                            .depth = 12.0F,
+                            .scatter = 4.16F,
+                            .completion = 1.66F,
+                            .reciprocity = 0.05F},
+                        {.sensitivity =
                                 {.shortest = 0.38F,
                                     .interval = 0.01F,
-                                    .count = 41U,
+                                    .count = 18U,
                                     .values =
-                                        {
-                                            0.25F, 0.225F, 0.2F, 0.194F, 0.188F, 0.182F, 0.176F, 0.17F, 0.169F, 0.168F, 0.167F, 0.166F, 0.165F, 0.164F, 0.163F, 0.162F, 0.161F, 0.16F, 0.161F, 0.162F, 0.163F, 0.164F, 0.165F, 0.166F, 0.167F, 0.168F, 0.169F, 0.17F, 0.169F, 0.168F, 0.168F, 0.167F, 0.166F, 0.165F, 0.165F, 0.164F, 0.163F, 0.162F, 0.162F, 0.161F, 0.16F
-                                        }}},
-                    .grain = film_granularity_ektachrome_100d,
-                    .halation = film_halation_ektachrome_100d,
-                    .inhibitor_reach = 9.0F,
-                    .development = film_development_e6,
-                    .middle_exposure = -0.99F,
-                    .balance = 5500.0F,
-                    .image = film_image_code_unexposed,
-                    .evidence = {
-                        .sensitivity = film_evidence_code_measured,
-                        .dyes = film_evidence_code_measured,
-                        .curve = film_evidence_code_fitted,
-                        .grain = film_evidence_code_fitted,
-                        .inhibition = film_evidence_code_estimated,
-                        .optics = film_evidence_code_estimated,
-                        .development = film_evidence_code_estimated,
-                        .reciprocity = film_evidence_code_estimated
-                    }};
+                                        {0.021F, 0.0664F, 0.225F, 0.554F, 0.842F, 1.0F, 0.685F, 0.698F, 0.713F, 0.458F, 0.104F, 0.0424F, 0.0244F, 0.0133F, 0.00612F, 0.00122F, 0.000244F, 4.86e-5F}},
+                            .curve = {.toe = -2.32F, .shoulder = -0.951F, .contrast = 2.54F, .toe_width = 0.158F, .shoulder_width = 0.331F},
+                            .dyes = {0.0F, 0.0F, 1.0F},
+                            .inhibition = {0.02F, 0.035F, 0.04F, 0.0F},
+                            .depth = 6.0F,
+                            .scatter = 3.41F,
+                            .completion = 1.66F,
+                            .reciprocity = 0.05F}},
+                .dyes = {film_spectrum_ektachrome_cyan, film_spectrum_ektachrome_magenta, film_spectrum_ektachrome_yellow},
+                .support =
+                    {.density =
+                            {.shortest = 0.38F,
+                                .interval = 0.01F,
+                                .count = 41U,
+                                .values =
+                                    {
+                                        0.25F, 0.225F, 0.2F, 0.194F, 0.188F, 0.182F, 0.176F, 0.17F, 0.169F, 0.168F, 0.167F, 0.166F, 0.165F, 0.164F, 0.163F, 0.162F, 0.161F, 0.16F, 0.161F, 0.162F, 0.163F, 0.164F, 0.165F, 0.166F, 0.167F, 0.168F, 0.169F, 0.17F, 0.169F, 0.168F, 0.168F, 0.167F, 0.166F, 0.165F, 0.165F, 0.164F, 0.163F, 0.162F, 0.162F, 0.161F, 0.16F
+                                    }}},
+                .grain = film_granularity_ektachrome_100d,
+                .halation = film_halation_ektachrome_100d,
+                .inhibitor_reach = 9.0F,
+                .developer = film_developer_e6,
+                .middle_exposure = -0.99F,
+                .balance = 5500.0F,
+                .image = film_image_code_unexposed,
+                .evidence = {
+                    .sensitivity = film_evidence_code_measured,
+                    .dyes = film_evidence_code_measured,
+                    .curve = film_evidence_code_fitted,
+                    .grain = film_evidence_code_fitted,
+                    .inhibition = film_evidence_code_estimated,
+                    .optics = film_evidence_code_estimated,
+                    .developer = film_evidence_code_estimated,
+                    .reciprocity = film_evidence_code_estimated
+                }};
 PRESET Film_stock film_stock_kodachrome_64 SOURCE(
     "Kodak E-88, charts read by eye to 0.03 of density. Crystals follow Ektachrome, scaled to its visual rms of 10, scatter from its modulation transfer. Inhibition, depths and halation assumed") =
     {.layers =
@@ -1889,7 +2028,7 @@ PRESET Film_stock film_stock_kodachrome_64 SOURCE(
         .grain = film_granularity_kodachrome_64,
         .halation = film_halation_kodachrome_64,
         .inhibitor_reach = 7.0F,
-        .development = film_development_k14,
+        .developer = film_developer_k14,
         .middle_exposure = -0.81F,
         .balance = 5500.0F,
         .image = film_image_code_unexposed,
@@ -1900,588 +2039,692 @@ PRESET Film_stock film_stock_kodachrome_64 SOURCE(
             .grain = film_evidence_code_estimated,
             .inhibition = film_evidence_code_estimated,
             .optics = film_evidence_code_estimated,
-            .development = film_evidence_code_estimated,
+            .developer = film_evidence_code_estimated,
             .reciprocity = film_evidence_code_estimated
         }};
 PRESET
-    Film_stock
-        film_stock_color_infrared
-            SOURCE("Kodak TI-2562 for Aerochrome III 1443, charts read by eye to 0.05 of density. Its first layer records infrared. Every layer sees blue, so it is exposed through a yellow filter. "
-                   "Crystals follow Ektachrome, scaled to its visual rms of 23. Depths, scatter and halation assumed") =
-                {.layers =
-                        {
-                            {.sensitivity =
-                                    {.shortest = 0.38F,
-                                        .interval = 0.01F,
-                                        .count = 54U,
-                                        .values = {0.417F, 0.547F, 0.692F, 0.816F, 0.912F, 0.972F, 1.0F, 0.946F, 0.832F, 0.615F, 0.417F, 0.305F, 0.227F, 0.168F, 0.171F, 0.253F, 0.208F, 0.14F, 0.112F, 0.117F, 0.131F, 0.148F, 0.176F, 0.209F, 0.228F, 0.244F, 0.263F, 0.287F, 0.316F, 0.347F, 0.384F, 0.429F, 0.472F, 0.501F, 0.518F, 0.525F, 0.507F, 0.471F, 0.437F, 0.407F, 0.38F, 0.363F, 0.356F, 0.351F, 0.346F, 0.339F, 0.319F, 0.286F, 0.251F, 0.214F, 0.166F, 0.0872F, 0.0234F, 0.00123F}},
-                                .curve = {.toe = -0.805F, .shoulder = -0.548F, .contrast = 13.5F, .toe_width = 0.13F, .shoulder_width = 0.216F},
-                                .dyes = {1.0F, 0.0F, 0.0F},
-                                .depth = 20.0F,
-                                .scatter = 9.0F,
-                                .completion = 1.66F,
-                                .reciprocity = 0.1F},
-                            {.sensitivity =
-                                    {
-                                        .shortest = 0.38F, .interval = 0.01F, .count = 34U, .values = {0.589F, 0.651F, 0.692F, 0.664F, 0.599F, 0.525F, 0.43F, 0.323F, 0.234F, 0.16F, 0.105F, 0.0666F, 0.0434F, 0.0328F, 0.026F, 0.0224F, 0.0224F, 0.026F, 0.0328F, 0.0434F, 0.0666F, 0.105F, 0.158F, 0.234F, 0.333F, 0.468F, 0.72F, 0.988F, 0.708F, 0.236F, 0.0372F, 0.0103F, 0.00203F, 0.000144F}
-                                    },
-                                .curve = {.toe = -1.45F, .shoulder = -0.459F, .contrast = 3.69F, .toe_width = 0.24F, .shoulder_width = 0.22F},
-                                .dyes = {0.0F, 1.0F, 0.0F},
-                                .depth = 12.0F,
-                                .scatter = 7.0F,
-                                .completion = 1.66F,
-                                .reciprocity = 0.1F},
-                            {.sensitivity =
-                                    {
-                                        .shortest = 0.38F, .interval = 0.01F, .count = 26U, .values = {0.38F, 0.496F, 0.631F, 0.785F, 0.891F, 0.906F, 0.912F, 0.862F, 0.762F, 0.676F, 0.602F, 0.562F, 0.603F, 0.697F, 0.794F, 0.878F, 0.962F, 1.0F, 0.975F, 0.912F, 0.603F, 0.214F, 0.038F, 0.00862F, 0.000911F, 6.03e-5F}
-                                    },
-                                .curve = {.toe = -1.02F, .shoulder = -0.817F, .contrast = 13.5F, .toe_width = 0.119F, .shoulder_width = 0.156F},
-                                .dyes = {0.0F, 0.0F, 1.0F},
-                                .depth = 6.0F,
-                                .scatter = 6.0F,
-                                .completion = 1.66F,
-                                .reciprocity = 0.1F}
-                        },
-                    .dyes = {film_spectrum_aerochrome_cyan, film_spectrum_aerochrome_magenta, film_spectrum_aerochrome_yellow},
-                    .support = {.density = {.shortest = 0.3F, .interval = 0.6F, .count = 2U, .values = {0.15F, 0.15F}}},
-                    .grain = film_granularity_color_infrared,
-                    .halation = film_halation_color_infrared,
-                    .inhibitor_reach = 9.0F,
-                    .development = film_development_e6,
-                    .middle_exposure = -0.6F,
-                    .balance = 5500.0F,
-                    .image = film_image_code_unexposed,
-                    .evidence = {
-                        .sensitivity = film_evidence_code_measured,
-                        .dyes = film_evidence_code_measured,
-                        .curve = film_evidence_code_fitted,
-                        .grain = film_evidence_code_estimated,
-                        .inhibition = film_evidence_code_chosen,
-                        .optics = film_evidence_code_estimated,
-                        .development = film_evidence_code_estimated,
-                        .reciprocity = film_evidence_code_estimated
-                    }};
-PRESET
-    Film_stock
-        film_stock_tri_x_400
-            SOURCE("Kodak F-4017, charts traced, grain fitted to its rms of 17, reciprocity fitted to its exposure table. Depth, halation and clouds assumed") =
-                {.layers =
-                        {
-                            {.sensitivity =
-                                    {.shortest = 0.38F,
-                                        .interval = 0.01F,
-                                        .count = 32U,
-                                        .values =
-                                            {
-                                                1.0F, 0.991F, 0.971F, 0.947F, 0.914F, 0.865F, 0.804F, 0.735F, 0.65F, 0.548F, 0.451F, 0.375F, 0.333F, 0.331F, 0.359F, 0.401F, 0.446F, 0.489F, 0.524F, 0.55F, 0.545F, 0.497F, 0.459F, 0.477F, 0.504F, 0.426F, 0.185F, 0.0274F, 0.00496F, 0.00141F, 0.000282F, 5.62e-5F
-                                            }},
-                                .curve = {.toe = -2.71F, .shoulder = 0.49F, .contrast = 0.602F, .toe_width = 0.23F, .shoulder_width = 0.25F},
-                                .dyes = {1.0F, 0.0F, 0.0F},
-                                .depth = 8.0F,
-                                .scatter = 3.6F,
-                                .completion = 0.551F,
-                                .reciprocity = 0.37F}
-                        },
-                    .dyes = {film_spectrum_even},
-                    .support = {.density = {.shortest = 0.3F, .interval = 0.6F, .count = 2U, .values = {0.32F, 0.32F}}},
-                    .grain = film_granularity_tri_x_400,
-                    .halation = film_halation_tri_x_400,
-                    .inhibitor_reach = 8.0F,
-                    .development = film_development_d76,
-                    .middle_exposure = -1.6F,
-                    .balance = 5500.0F,
-                    .image = film_image_code_exposed,
-                    .evidence = {
-                        .sensitivity = film_evidence_code_measured,
-                        .dyes = film_evidence_code_measured,
-                        .curve = film_evidence_code_fitted,
-                        .grain = film_evidence_code_fitted,
-                        .inhibition = film_evidence_code_chosen,
-                        .optics = film_evidence_code_estimated,
-                        .development = film_evidence_code_fitted,
-                        .reciprocity = film_evidence_code_fitted
-                    }};
-PRESET
-    Film_stock
-        film_stock_vision_2383
-            SOURCE("Kodak H-1-2383, charts traced, grain fitted to its rms curves through 48 um. Depths, halation and clouds assumed") =
-                {.layers =
-                        {{.sensitivity =
-                                 {.shortest = 0.52F,
-                                     .interval = 0.01F,
-                                     .count = 26U,
-                                     .values =
-                                         {
-                                             0.0F, 2.8e-5F, 8.86e-5F, 0.00028F, 0.000886F, 0.0028F, 0.00886F, 0.0422F, 0.0558F, 0.0769F, 0.12F, 0.171F, 0.204F, 0.218F, 0.275F, 0.457F, 0.74F, 1.0F, 0.906F, 0.488F, 0.168F, 0.0139F, 0.00278F, 0.000554F, 0.000111F, 2.21e-5F
-                                         }},
-                             .curve = {.toe = 1.09F, .shoulder = 1.44F, .contrast = 12.0F, .toe_width = 0.185F, .shoulder_width = 0.204F},
-                             .dyes = {1.0F, 0.0F, 0.0F},
-                             .depth = 8.0F,
-                             .scatter = 1.97F,
-                             .completion = 1.08F,
-                             .reciprocity = 0.1F},
-                            {.sensitivity =
-                                    {.shortest = 0.38F,
-                                        .interval = 0.01F,
-                                        .count = 24U,
-                                        .values =
-                                            {0.0F,
-                                                2.67e-5F,
-                                                8.46e-5F,
-                                                0.000267F,
-                                                0.000846F,
-                                                0.00267F,
-                                                0.00846F,
-                                                0.0267F,
-                                                0.0377F,
-                                                0.0531F,
-                                                0.0737F,
-                                                0.112F,
-                                                0.158F,
-                                                0.174F,
-                                                0.184F,
-                                                0.218F,
-                                                0.381F,
-                                                1.0F,
-                                                0.283F,
-                                                0.0867F,
-                                                0.0266F,
-                                                0.00119F,
-                                                0.000238F,
-                                                4.74e-5F}},
-                                .curve = {.toe = 0.705F, .shoulder = 1.26F, .contrast = 7.48F, .toe_width = 0.211F, .shoulder_width = 0.199F},
-                                .dyes = {0.0F, 1.0F, 0.0F},
-                                .depth = 4.0F,
-                                .scatter = 1.25F,
-                                .completion = 1.08F,
-                                .reciprocity = 0.1F},
-                            {.sensitivity =
-                                    {.shortest = 0.38F,
-                                        .interval = 0.01F,
-                                        .count = 15U,
-                                        .values = {0.185F, 0.134F, 0.11F, 0.123F, 0.175F, 0.278F, 0.361F, 0.552F, 0.907F, 1.0F, 0.27F, 0.0276F, 0.00309F, 0.000259F, 5.11e-5F}},
-                                .curve = {.toe = 0.379F, .shoulder = 0.898F, .contrast = 8.04F, .toe_width = 0.23F, .shoulder_width = 0.0714F},
-                                .dyes = {0.0F, 0.0F, 1.0F},
-                                .depth = 12.0F,
-                                .scatter = 3.12F,
-                                .completion = 1.08F,
-                                .reciprocity = 0.1F}},
-                    .dyes = {film_spectrum_print_cyan, film_spectrum_print_magenta, film_spectrum_print_yellow},
-                    .support =
-                        {.density =
+Film_stock
+    film_stock_color_infrared
+        SOURCE("Kodak TI-2562 for Aerochrome III 1443, charts read by eye to 0.05 of density. Its first layer records infrared. Every layer sees blue, so it is exposed through a yellow filter. "
+               "Crystals follow Ektachrome, scaled to its visual rms of 23. Depths, scatter and halation assumed") =
+            {.layers =
+                    {{.sensitivity =
+                             {.shortest = 0.38F,
+                                 .interval = 0.01F,
+                                 .count = 54U,
+                                 .values =
+                                     {0.417F,
+                                         0.547F,
+                                         0.692F,
+                                         0.816F,
+                                         0.912F,
+                                         0.972F,
+                                         1.0F,
+                                         0.946F,
+                                         0.832F,
+                                         0.615F,
+                                         0.417F,
+                                         0.305F,
+                                         0.227F,
+                                         0.168F,
+                                         0.171F,
+                                         0.253F,
+                                         0.208F,
+                                         0.14F,
+                                         0.112F,
+                                         0.117F,
+                                         0.131F,
+                                         0.148F,
+                                         0.176F,
+                                         0.209F,
+                                         0.228F,
+                                         0.244F,
+                                         0.263F,
+                                         0.287F,
+                                         0.316F,
+                                         0.347F,
+                                         0.384F,
+                                         0.429F,
+                                         0.472F,
+                                         0.501F,
+                                         0.518F,
+                                         0.525F,
+                                         0.507F,
+                                         0.471F,
+                                         0.437F,
+                                         0.407F,
+                                         0.38F,
+                                         0.363F,
+                                         0.356F,
+                                         0.351F,
+                                         0.346F,
+                                         0.339F,
+                                         0.319F,
+                                         0.286F,
+                                         0.251F,
+                                         0.214F,
+                                         0.166F,
+                                         0.0872F,
+                                         0.0234F,
+                                         0.00123F}},
+                         .curve = {.toe = -0.805F, .shoulder = -0.548F, .contrast = 13.5F, .toe_width = 0.13F, .shoulder_width = 0.216F},
+                         .dyes = {1.0F, 0.0F, 0.0F},
+                         .depth = 20.0F,
+                         .scatter = 9.0F,
+                         .completion = 1.66F,
+                         .reciprocity = 0.1F},
+                        {.sensitivity =
                                 {.shortest = 0.38F,
                                     .interval = 0.01F,
-                                    .count = 41U,
+                                    .count = 34U,
                                     .values =
                                         {
-                                            0.25F, 0.185F, 0.12F, 0.105F, 0.09F, 0.085F, 0.08F, 0.075F, 0.07F, 0.065F, 0.06F, 0.055F, 0.05F, 0.049F, 0.048F, 0.047F, 0.046F, 0.045F, 0.044F, 0.043F, 0.042F, 0.041F, 0.04F, 0.0395F, 0.039F, 0.0385F, 0.038F, 0.0375F, 0.037F, 0.0365F, 0.036F, 0.0355F, 0.035F, 0.034F, 0.033F, 0.032F, 0.031F, 0.03F, 0.03F, 0.03F, 0.03F
-                                        }}},
-                    .grain = film_granularity_vision_2383,
-                    .halation = film_halation_vision_2383,
-                    .inhibitor_reach = 6.0F,
-                    .development = film_development_ecp2,
-                    .middle_image = 1.0F,
-                    .balance = 3200.0F,
-                    .image = film_image_code_exposed,
-                    .evidence = {
-                        .sensitivity = film_evidence_code_measured,
-                        .dyes = film_evidence_code_measured,
-                        .curve = film_evidence_code_fitted,
-                        .grain = film_evidence_code_fitted,
-                        .inhibition = film_evidence_code_chosen,
-                        .optics = film_evidence_code_estimated,
-                        .development = film_evidence_code_estimated,
-                        .reciprocity = film_evidence_code_estimated
-                    }};
+                                            0.589F, 0.651F, 0.692F, 0.664F, 0.599F, 0.525F, 0.43F, 0.323F, 0.234F, 0.16F, 0.105F, 0.0666F, 0.0434F, 0.0328F, 0.026F, 0.0224F, 0.0224F, 0.026F, 0.0328F, 0.0434F, 0.0666F, 0.105F, 0.158F, 0.234F, 0.333F, 0.468F, 0.72F, 0.988F, 0.708F, 0.236F, 0.0372F, 0.0103F, 0.00203F, 0.000144F
+                                        }},
+                            .curve = {.toe = -1.45F, .shoulder = -0.459F, .contrast = 3.69F, .toe_width = 0.24F, .shoulder_width = 0.22F},
+                            .dyes = {0.0F, 1.0F, 0.0F},
+                            .depth = 12.0F,
+                            .scatter = 7.0F,
+                            .completion = 1.66F,
+                            .reciprocity = 0.1F},
+                        {.sensitivity =
+                                {.shortest = 0.38F,
+                                    .interval = 0.01F,
+                                    .count = 26U,
+                                    .values =
+                                        {
+                                            0.38F, 0.496F, 0.631F, 0.785F, 0.891F, 0.906F, 0.912F, 0.862F, 0.762F, 0.676F, 0.602F, 0.562F, 0.603F, 0.697F, 0.794F, 0.878F, 0.962F, 1.0F, 0.975F, 0.912F, 0.603F, 0.214F, 0.038F, 0.00862F, 0.000911F, 6.03e-5F
+                                        }},
+                            .curve = {.toe = -1.02F, .shoulder = -0.817F, .contrast = 13.5F, .toe_width = 0.119F, .shoulder_width = 0.156F},
+                            .dyes = {0.0F, 0.0F, 1.0F},
+                            .depth = 6.0F,
+                            .scatter = 6.0F,
+                            .completion = 1.66F,
+                            .reciprocity = 0.1F}},
+                .dyes = {film_spectrum_aerochrome_cyan, film_spectrum_aerochrome_magenta, film_spectrum_aerochrome_yellow},
+                .support = {.density = {.shortest = 0.3F, .interval = 0.6F, .count = 2U, .values = {0.15F, 0.15F}}},
+                .grain = film_granularity_color_infrared,
+                .halation = film_halation_color_infrared,
+                .inhibitor_reach = 9.0F,
+                .developer = film_developer_e6,
+                .middle_exposure = -0.6F,
+                .balance = 5500.0F,
+                .image = film_image_code_unexposed,
+                .evidence = {
+                    .sensitivity = film_evidence_code_measured,
+                    .dyes = film_evidence_code_measured,
+                    .curve = film_evidence_code_fitted,
+                    .grain = film_evidence_code_estimated,
+                    .inhibition = film_evidence_code_chosen,
+                    .optics = film_evidence_code_estimated,
+                    .developer = film_evidence_code_estimated,
+                    .reciprocity = film_evidence_code_estimated
+                }};
 PRESET
-    Film_stock
-        film_stock_three_strip
-            SOURCE("Assumed after descriptions of the beam splitter camera. The red record lies behind the blue one, so it is the softest") =
-                {.layers =
-                        {{.sensitivity =
-                                 {.shortest = 0.53F,
-                                     .interval = 0.01F,
-                                     .count = 24U,
-                                     .values =
-                                         {
-                                             0.0F, 0.00012F, 0.000884F, 0.00509F, 0.0228F, 0.0796F, 0.216F, 0.458F, 0.755F, 0.969F, 0.986F, 0.882F, 0.707F, 0.506F, 0.325F, 0.186F, 0.0956F, 0.0439F, 0.0181F, 0.00665F, 0.00219F, 0.000644F, 0.00017F, 4.01e-5F
-                                         }},
-                             .curve = {.toe = -1.25F, .shoulder = 1.85F, .contrast = 0.65F, .toe_width = 0.25F, .shoulder_width = 0.3F},
-                             .dyes = {1.0F, 0.0F, 0.0F},
-                             .depth = 8.0F,
-                             .scatter = 13.0F,
-                             .completion = 0.551F,
-                             .reciprocity = 0.3F},
-                            {.sensitivity =
-                                    {.shortest = 0.42F,
-                                        .interval = 0.01F,
-                                        .count = 23U,
-                                        .values =
-                                            {
-                                                0.0F, 6.25e-5F, 0.000335F, 0.00153F, 0.00598F, 0.0198F, 0.0561F, 0.135F, 0.278F, 0.487F, 0.726F, 0.923F, 1.0F, 0.902F, 0.662F, 0.395F, 0.191F, 0.0756F, 0.0243F, 0.00633F, 0.00134F, 0.000232F, 3.26e-5F
-                                            }},
-                                .curve = {.toe = -1.25F, .shoulder = 1.85F, .contrast = 0.65F, .toe_width = 0.25F, .shoulder_width = 0.3F},
-                                .dyes = {0.0F, 1.0F, 0.0F},
-                                .depth = 8.0F,
-                                .scatter = 5.0F,
-                                .completion = 0.551F,
-                                .reciprocity = 0.3F},
-                            {.sensitivity =
-                                    {.shortest = 0.38F,
-                                        .interval = 0.01F,
-                                        .count = 19U,
-                                        .values =
-                                            {0.0657F,
-                                                0.135F,
-                                                0.249F,
-                                                0.411F,
-                                                0.607F,
-                                                0.801F,
-                                                0.946F,
-                                                1.0F,
-                                                0.923F,
-                                                0.726F,
-                                                0.487F,
-                                                0.278F,
-                                                0.135F,
-                                                0.0561F,
-                                                0.0198F,
-                                                0.00598F,
-                                                0.00153F,
-                                                0.000335F,
-                                                6.25e-5F}},
-                                .curve = {.toe = -1.25F, .shoulder = 1.85F, .contrast = 0.65F, .toe_width = 0.25F, .shoulder_width = 0.3F},
-                                .dyes = {0.0F, 0.0F, 1.0F},
-                                .depth = 8.0F,
-                                .scatter = 6.0F,
-                                .completion = 0.551F,
-                                .reciprocity = 0.3F}},
-                    .dyes = {film_spectrum_even, film_spectrum_even, film_spectrum_even},
-                    .support = {.density = {.shortest = 0.3F, .interval = 0.6F, .count = 2U, .values = {0.12F, 0.12F}}},
-                    .grain = film_granularity_three_strip,
-                    .halation = film_halation_three_strip,
-                    .inhibitor_reach = 8.0F,
-                    .development = film_development_d76,
-                    .middle_exposure = 0.0F,
-                    .balance = 5500.0F,
-                    .image = film_image_code_exposed,
-                    .separate = 1U,
-                    .evidence = {
-                        .sensitivity = film_evidence_code_estimated,
-                        .dyes = film_evidence_code_chosen,
-                        .curve = film_evidence_code_estimated,
-                        .grain = film_evidence_code_estimated,
-                        .inhibition = film_evidence_code_chosen,
-                        .optics = film_evidence_code_estimated,
-                        .development = film_evidence_code_estimated,
-                        .reciprocity = film_evidence_code_estimated
-                    }};
-PRESET
-    Film_stock film_stock_dye_transfer
-        SOURCE("Assumed. Each matrix carries one record and its dye spreads in the gelatin of the blank, so the print adds no grain") =
+Film_stock
+    film_stock_tri_x_400
+        SOURCE("Kodak F-4017, charts traced, grain fitted to its rms of 17, reciprocity fitted to its exposure table. Depth, halation and clouds assumed") =
             {.layers =
-                    {{.sensitivity = film_spectrum_even,
-                         .curve = {.toe = 0.0F, .shoulder = 1.25F, .contrast = 2.7F, .toe_width = 0.12F, .shoulder_width = 0.15F},
+                    {
+                        {.sensitivity =
+                                {.shortest = 0.38F,
+                                    .interval = 0.01F,
+                                    .count = 32U,
+                                    .values =
+                                        {
+                                            1.0F, 0.991F, 0.971F, 0.947F, 0.914F, 0.865F, 0.804F, 0.735F, 0.65F, 0.548F, 0.451F, 0.375F, 0.333F, 0.331F, 0.359F, 0.401F, 0.446F, 0.489F, 0.524F, 0.55F, 0.545F, 0.497F, 0.459F, 0.477F, 0.504F, 0.426F, 0.185F, 0.0274F, 0.00496F, 0.00141F, 0.000282F, 5.62e-5F
+                                        }},
+                            .curve = {.toe = -2.71F, .shoulder = 0.49F, .contrast = 0.602F, .toe_width = 0.23F, .shoulder_width = 0.25F},
+                            .dyes = {1.0F, 0.0F, 0.0F},
+                            .depth = 8.0F,
+                            .scatter = 3.6F,
+                            .completion = 0.551F,
+                            .reciprocity = 0.37F}
+                    },
+                .dyes = {film_spectrum_even},
+                .support = {.density = {.shortest = 0.3F, .interval = 0.6F, .count = 2U, .values = {0.32F, 0.32F}}},
+                .grain = film_granularity_tri_x_400,
+                .halation = film_halation_tri_x_400,
+                .inhibitor_reach = 8.0F,
+                .developer = film_developer_d76,
+                .middle_exposure = -1.6F,
+                .balance = 5500.0F,
+                .image = film_image_code_exposed,
+                .evidence = {
+                    .sensitivity = film_evidence_code_measured,
+                    .dyes = film_evidence_code_measured,
+                    .curve = film_evidence_code_fitted,
+                    .grain = film_evidence_code_fitted,
+                    .inhibition = film_evidence_code_chosen,
+                    .optics = film_evidence_code_estimated,
+                    .developer = film_evidence_code_fitted,
+                    .reciprocity = film_evidence_code_fitted
+                }};
+PRESET
+Film_stock
+    film_stock_vision_2383
+        SOURCE("Kodak H-1-2383, charts traced, grain fitted to its rms curves through 48 um. Depths, halation and clouds assumed") =
+            {.layers =
+                    {{.sensitivity =
+                             {.shortest = 0.52F,
+                                 .interval = 0.01F,
+                                 .count = 26U,
+                                 .values =
+                                     {
+                                         0.0F, 2.8e-5F, 8.86e-5F, 0.00028F, 0.000886F, 0.0028F, 0.00886F, 0.0422F, 0.0558F, 0.0769F, 0.12F, 0.171F, 0.204F, 0.218F, 0.275F, 0.457F, 0.74F, 1.0F, 0.906F, 0.488F, 0.168F, 0.0139F, 0.00278F, 0.000554F, 0.000111F, 2.21e-5F
+                                     }},
+                         .curve = {.toe = 1.09F, .shoulder = 1.44F, .contrast = 12.0F, .toe_width = 0.185F, .shoulder_width = 0.204F},
                          .dyes = {1.0F, 0.0F, 0.0F},
                          .depth = 8.0F,
-                         .scatter = 12.0F},
-                        {.sensitivity = film_spectrum_even,
-                            .curve = {.toe = 0.0F, .shoulder = 1.25F, .contrast = 2.7F, .toe_width = 0.12F, .shoulder_width = 0.15F},
+                         .scatter = 1.97F,
+                         .completion = 1.08F,
+                         .reciprocity = 0.1F},
+                        {.sensitivity =
+                                {.shortest = 0.38F,
+                                    .interval = 0.01F,
+                                    .count = 24U,
+                                    .values =
+                                        {0.0F,
+                                            2.67e-5F,
+                                            8.46e-5F,
+                                            0.000267F,
+                                            0.000846F,
+                                            0.00267F,
+                                            0.00846F,
+                                            0.0267F,
+                                            0.0377F,
+                                            0.0531F,
+                                            0.0737F,
+                                            0.112F,
+                                            0.158F,
+                                            0.174F,
+                                            0.184F,
+                                            0.218F,
+                                            0.381F,
+                                            1.0F,
+                                            0.283F,
+                                            0.0867F,
+                                            0.0266F,
+                                            0.00119F,
+                                            0.000238F,
+                                            4.74e-5F}},
+                            .curve = {.toe = 0.705F, .shoulder = 1.26F, .contrast = 7.48F, .toe_width = 0.211F, .shoulder_width = 0.199F},
                             .dyes = {0.0F, 1.0F, 0.0F},
-                            .depth = 6.0F,
-                            .scatter = 12.0F},
-                        {.sensitivity = film_spectrum_even,
-                            .curve = {.toe = 0.0F, .shoulder = 1.25F, .contrast = 2.7F, .toe_width = 0.12F, .shoulder_width = 0.15F},
-                            .dyes = {0.0F, 0.0F, 1.0F},
                             .depth = 4.0F,
-                            .scatter = 12.0F}},
-                .dyes = {film_spectrum_transfer_cyan, film_spectrum_transfer_magenta, film_spectrum_transfer_yellow},
-                .support = {.density = {.shortest = 0.3F, .interval = 0.6F, .count = 2U, .values = {0.05F, 0.05F}}},
-                .grain = film_granularity_dye_transfer,
-                .halation = film_halation_dye_transfer,
-                .inhibitor_reach = 0.0F,
-                .development = film_development_tray,
+                            .scatter = 1.25F,
+                            .completion = 1.08F,
+                            .reciprocity = 0.1F},
+                        {.sensitivity =
+                                {.shortest = 0.38F,
+                                    .interval = 0.01F,
+                                    .count = 15U,
+                                    .values = {0.185F, 0.134F, 0.11F, 0.123F, 0.175F, 0.278F, 0.361F, 0.552F, 0.907F, 1.0F, 0.27F, 0.0276F, 0.00309F, 0.000259F, 5.11e-5F}},
+                            .curve = {.toe = 0.379F, .shoulder = 0.898F, .contrast = 8.04F, .toe_width = 0.23F, .shoulder_width = 0.0714F},
+                            .dyes = {0.0F, 0.0F, 1.0F},
+                            .depth = 12.0F,
+                            .scatter = 3.12F,
+                            .completion = 1.08F,
+                            .reciprocity = 0.1F}},
+                .dyes = {film_spectrum_print_cyan, film_spectrum_print_magenta, film_spectrum_print_yellow},
+                .support =
+                    {.density =
+                            {.shortest = 0.38F,
+                                .interval = 0.01F,
+                                .count = 41U,
+                                .values =
+                                    {
+                                        0.25F, 0.185F, 0.12F, 0.105F, 0.09F, 0.085F, 0.08F, 0.075F, 0.07F, 0.065F, 0.06F, 0.055F, 0.05F, 0.049F, 0.048F, 0.047F, 0.046F, 0.045F, 0.044F, 0.043F, 0.042F, 0.041F, 0.04F, 0.0395F, 0.039F, 0.0385F, 0.038F, 0.0375F, 0.037F, 0.0365F, 0.036F, 0.0355F, 0.035F, 0.034F, 0.033F, 0.032F, 0.031F, 0.03F, 0.03F, 0.03F, 0.03F
+                                    }}},
+                .grain = film_granularity_vision_2383,
+                .halation = film_halation_vision_2383,
+                .inhibitor_reach = 6.0F,
+                .developer = film_developer_ecp2,
                 .middle_image = 1.0F,
                 .balance = 3200.0F,
                 .image = film_image_code_exposed,
                 .evidence = {
-                    .sensitivity = film_evidence_code_chosen,
-                    .dyes = film_evidence_code_estimated,
-                    .curve = film_evidence_code_estimated,
-                    .grain = film_evidence_code_chosen,
+                    .sensitivity = film_evidence_code_measured,
+                    .dyes = film_evidence_code_measured,
+                    .curve = film_evidence_code_fitted,
+                    .grain = film_evidence_code_fitted,
                     .inhibition = film_evidence_code_chosen,
                     .optics = film_evidence_code_estimated,
-                    .development = film_evidence_code_chosen,
-                    .reciprocity = film_evidence_code_chosen
+                    .developer = film_evidence_code_estimated,
+                    .reciprocity = film_evidence_code_estimated
                 }};
 PRESET
-    Film_stock
-        film_stock_instant
-            SOURCE("Assumed. Dyes that no exposed silver holds travel to the surface, over a white pigment that stands in for paper") =
-                {.layers =
-                        {{.sensitivity =
-                                 {.shortest = 0.5F,
-                                     .interval = 0.01F,
-                                     .count = 27U,
-                                     .values =
-                                         {
-                                             0.0F, 4.01e-5F, 0.00017F, 0.000644F, 0.00219F, 0.00665F, 0.0181F, 0.0439F, 0.0956F, 0.186F, 0.325F, 0.506F, 0.707F, 0.882F, 0.986F, 0.98F, 0.835F, 0.607F, 0.375F, 0.198F, 0.0889F, 0.034F, 0.0111F, 0.00309F, 0.000732F, 0.000148F, 2.54e-5F
-                                         }},
-                             .curve = {.toe = -2.55F, .shoulder = -1.15F, .contrast = 0.72F, .toe_width = 0.2F, .shoulder_width = 0.28F},
-                             .dyes = {1.0F, 0.0F, 0.0F},
-                             .inhibition = {0.03F, 0.03F, 0.03F, 0.0F},
-                             .depth = 30.0F,
-                             .scatter = 18.0F,
-                             .completion = 1.2F,
-                             .reciprocity = 0.25F},
-                            {.sensitivity =
-                                    {.shortest = 0.41F,
-                                        .interval = 0.01F,
-                                        .count = 25U,
-                                        .values =
-                                            {
-                                                0.0F, 8.36e-5F, 0.000335F, 0.0012F, 0.00387F, 0.0111F, 0.0286F, 0.0657F, 0.135F, 0.249F, 0.411F, 0.607F, 0.801F, 0.946F, 1.0F, 0.902F, 0.662F, 0.395F, 0.191F, 0.0756F, 0.0243F, 0.00633F, 0.00134F, 0.000232F, 3.26e-5F
-                                            }},
-                                .curve = {.toe = -2.55F, .shoulder = -1.15F, .contrast = 0.72F, .toe_width = 0.2F, .shoulder_width = 0.28F},
-                                .dyes = {0.0F, 1.0F, 0.0F},
-                                .inhibition = {0.03F, 0.03F, 0.03F, 0.0F},
-                                .depth = 20.0F,
-                                .scatter = 16.0F,
-                                .completion = 1.2F,
-                                .reciprocity = 0.25F},
-                            {.sensitivity =
-                                    {.shortest = 0.38F,
-                                        .interval = 0.01F,
-                                        .count = 21U,
-                                        .values =
-                                            {
-                                                0.178F, 0.291F, 0.438F, 0.607F, 0.775F, 0.912F, 0.99F, 0.986F, 0.882F, 0.707F, 0.506F, 0.325F, 0.186F, 0.0956F, 0.0439F, 0.0181F, 0.00665F, 0.00219F, 0.000644F, 0.00017F, 4.01e-5F
-                                            }},
-                                .curve = {.toe = -2.55F, .shoulder = -1.15F, .contrast = 0.72F, .toe_width = 0.2F, .shoulder_width = 0.28F},
-                                .dyes = {0.0F, 0.0F, 1.0F},
-                                .inhibition = {0.03F, 0.03F, 0.03F, 0.0F},
-                                .depth = 10.0F,
-                                .scatter = 14.0F,
-                                .completion = 1.2F,
-                                .reciprocity = 0.25F}},
-                    .dyes = {film_spectrum_instant_cyan, film_spectrum_instant_magenta, film_spectrum_instant_yellow},
-                    .support =
-                        {.reflectance = 0.78F,
-                            .density =
+Film_stock
+    film_stock_three_strip
+        SOURCE("Assumed after descriptions of the beam splitter camera. The red record lies behind the blue one, so it is the softest") =
+            {.layers =
+                    {{.sensitivity =
+                             {.shortest = 0.53F,
+                                 .interval = 0.01F,
+                                 .count = 24U,
+                                 .values =
+                                     {
+                                         0.0F, 0.00012F, 0.000884F, 0.00509F, 0.0228F, 0.0796F, 0.216F, 0.458F, 0.755F, 0.969F, 0.986F, 0.882F, 0.707F, 0.506F, 0.325F, 0.186F, 0.0956F, 0.0439F, 0.0181F, 0.00665F, 0.00219F, 0.000644F, 0.00017F, 4.01e-5F
+                                     }},
+                         .curve = {.toe = -1.25F, .shoulder = 1.85F, .contrast = 0.65F, .toe_width = 0.25F, .shoulder_width = 0.3F},
+                         .dyes = {1.0F, 0.0F, 0.0F},
+                         .depth = 8.0F,
+                         .scatter = 13.0F,
+                         .completion = 0.551F,
+                         .reciprocity = 0.3F},
+                        {.sensitivity =
+                                {.shortest = 0.42F,
+                                    .interval = 0.01F,
+                                    .count = 23U,
+                                    .values =
+                                        {0.0F,
+                                            6.25e-5F,
+                                            0.000335F,
+                                            0.00153F,
+                                            0.00598F,
+                                            0.0198F,
+                                            0.0561F,
+                                            0.135F,
+                                            0.278F,
+                                            0.487F,
+                                            0.726F,
+                                            0.923F,
+                                            1.0F,
+                                            0.902F,
+                                            0.662F,
+                                            0.395F,
+                                            0.191F,
+                                            0.0756F,
+                                            0.0243F,
+                                            0.00633F,
+                                            0.00134F,
+                                            0.000232F,
+                                            3.26e-5F}},
+                            .curve = {.toe = -1.25F, .shoulder = 1.85F, .contrast = 0.65F, .toe_width = 0.25F, .shoulder_width = 0.3F},
+                            .dyes = {0.0F, 1.0F, 0.0F},
+                            .depth = 8.0F,
+                            .scatter = 5.0F,
+                            .completion = 0.551F,
+                            .reciprocity = 0.3F},
+                        {.sensitivity =
                                 {.shortest = 0.38F,
                                     .interval = 0.01F,
-                                    .count = 41U,
+                                    .count = 19U,
                                     .values =
-                                        {0.09F,
-                                            0.08F,
-                                            0.07F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F,
-                                            0.05F}}},
-                    .grain = film_granularity_instant,
-                    .halation = film_halation_instant,
-                    .inhibitor_reach = 12.0F,
-                    .development = {.seconds = 180.0F, .temperature = 294.15F, .activation = 6000.0F, .still = 1.0F, .push_step = 0.3F, .speed_gain = 0.1F},
-                    .middle_exposure = -1.78F,
-                    .balance = 5500.0F,
-                    .image = film_image_code_unexposed,
-                    .evidence = {
-                        .sensitivity = film_evidence_code_estimated,
-                        .dyes = film_evidence_code_estimated,
-                        .curve = film_evidence_code_estimated,
-                        .grain = film_evidence_code_estimated,
-                        .inhibition = film_evidence_code_estimated,
-                        .optics = film_evidence_code_estimated,
-                        .development = film_evidence_code_estimated,
-                        .reciprocity = film_evidence_code_estimated
-                    }};
+                                        {0.0657F,
+                                            0.135F,
+                                            0.249F,
+                                            0.411F,
+                                            0.607F,
+                                            0.801F,
+                                            0.946F,
+                                            1.0F,
+                                            0.923F,
+                                            0.726F,
+                                            0.487F,
+                                            0.278F,
+                                            0.135F,
+                                            0.0561F,
+                                            0.0198F,
+                                            0.00598F,
+                                            0.00153F,
+                                            0.000335F,
+                                            6.25e-5F}},
+                            .curve = {.toe = -1.25F, .shoulder = 1.85F, .contrast = 0.65F, .toe_width = 0.25F, .shoulder_width = 0.3F},
+                            .dyes = {0.0F, 0.0F, 1.0F},
+                            .depth = 8.0F,
+                            .scatter = 6.0F,
+                            .completion = 0.551F,
+                            .reciprocity = 0.3F}},
+                .dyes = {film_spectrum_even, film_spectrum_even, film_spectrum_even},
+                .support = {.density = {.shortest = 0.3F, .interval = 0.6F, .count = 2U, .values = {0.12F, 0.12F}}},
+                .grain = film_granularity_three_strip,
+                .halation = film_halation_three_strip,
+                .inhibitor_reach = 8.0F,
+                .developer = film_developer_d76,
+                .middle_exposure = 0.0F,
+                .balance = 5500.0F,
+                .image = film_image_code_exposed,
+                .separate = 1U,
+                .evidence = {
+                    .sensitivity = film_evidence_code_estimated,
+                    .dyes = film_evidence_code_chosen,
+                    .curve = film_evidence_code_estimated,
+                    .grain = film_evidence_code_estimated,
+                    .inhibition = film_evidence_code_chosen,
+                    .optics = film_evidence_code_estimated,
+                    .developer = film_evidence_code_estimated,
+                    .reciprocity = film_evidence_code_estimated
+                }};
 PRESET
-    Film_stock
-        film_stock_color_paper
-            SOURCE("Kodak E-4070 for Endura Premier, charts read by eye. Reflection density turned into dye by the light that crosses the image twice. Crystals, scatter and depths assumed") =
-                {.layers =
-                        {{.sensitivity =
-                                 {.shortest = 0.52F,
-                                     .interval = 0.01F,
-                                     .count = 24U,
-                                     .values =
-                                         {0.0F,
-                                             0.024F,
-                                             0.025F,
-                                             0.0263F,
-                                             0.0294F,
-                                             0.0343F,
-                                             0.0417F,
-                                             0.0505F,
-                                             0.0631F,
-                                             0.0864F,
-                                             0.135F,
-                                             0.219F,
-                                             0.251F,
-                                             0.258F,
-                                             0.299F,
-                                             0.477F,
-                                             0.776F,
-                                             0.981F,
-                                             0.871F,
-                                             0.424F,
-                                             0.158F,
-                                             0.0547F,
-                                             0.0209F,
-                                             0.00307F}},
-                             .curve = {.toe = -1.28F, .shoulder = -1.18F, .contrast = 11.3F, .toe_width = 0.127F, .shoulder_width = 0.141F},
-                             .dyes = {1.0F, 0.0F, 0.0F},
-                             .depth = 5.0F,
-                             .scatter = 10.0F,
-                             .completion = 1.08F,
-                             .reciprocity = 0.1F},
-                            {.sensitivity =
-                                    {.shortest = 0.41F,
-                                        .interval = 0.01F,
-                                        .count = 20U,
-                                        .values =
-                                            {0.0F,
-                                                0.00891F,
-                                                0.0118F,
-                                                0.0158F,
-                                                0.0221F,
-                                                0.0316F,
-                                                0.0465F,
-                                                0.0708F,
-                                                0.128F,
-                                                0.186F,
-                                                0.186F,
-                                                0.186F,
-                                                0.265F,
-                                                0.529F,
-                                                1.0F,
-                                                0.123F,
-                                                0.00891F,
-                                                0.00265F,
-                                                0.000579F,
-                                                7.08e-5F}},
-                                .curve = {.toe = -1.28F, .shoulder = -1.18F, .contrast = 8.92F, .toe_width = 0.11F, .shoulder_width = 0.114F},
-                                .dyes = {0.0F, 1.0F, 0.0F},
-                                .depth = 9.0F,
-                                .scatter = 10.0F,
-                                .completion = 1.08F,
-                                .reciprocity = 0.1F},
-                            {.sensitivity =
-                                    {.shortest = 0.38F,
-                                        .interval = 0.01F,
-                                        .count = 15U,
-                                        .values = {0.0257F, 0.0592F, 0.0977F, 0.0867F, 0.0981F, 0.145F, 0.194F, 0.282F, 0.513F, 0.94F, 0.457F, 0.0575F, 0.00457F, 0.000646F, 4.05e-5F}},
-                                .curve = {.toe = -1.3F, .shoulder = -1.17F, .contrast = 6.35F, .toe_width = 0.107F, .shoulder_width = 0.106F},
-                                .dyes = {0.0F, 0.0F, 1.0F},
-                                .depth = 13.0F,
-                                .scatter = 10.0F,
-                                .completion = 1.08F,
-                                .reciprocity = 0.1F}},
-                    .dyes = {film_spectrum_paper_cyan, film_spectrum_paper_magenta, film_spectrum_paper_yellow},
-                    .support = {.reflectance = 0.89F, .density = film_spectrum_clear},
-                    .grain = film_granularity_color_paper,
-                    .halation = film_halation_color_paper,
-                    .inhibitor_reach = 4.0F,
-                    .development = film_development_ra4,
-                    .middle_image = 0.35F,
-                    .balance = 3000.0F,
-                    .image = film_image_code_exposed,
-                    .evidence = {
-                        .sensitivity = film_evidence_code_measured,
-                        .dyes = film_evidence_code_measured,
-                        .curve = film_evidence_code_fitted,
-                        .grain = film_evidence_code_estimated,
-                        .inhibition = film_evidence_code_chosen,
-                        .optics = film_evidence_code_estimated,
-                        .development = film_evidence_code_estimated,
-                        .reciprocity = film_evidence_code_estimated
-                    }};
+Film_stock film_stock_dye_transfer SOURCE("Assumed. Each matrix carries one record and its dye spreads in the gelatin of the blank, so the print adds no grain") = {
+    .layers =
+        {{.sensitivity = film_spectrum_even,
+             .curve = {.toe = 0.0F, .shoulder = 1.25F, .contrast = 2.7F, .toe_width = 0.12F, .shoulder_width = 0.15F},
+             .dyes = {1.0F, 0.0F, 0.0F},
+             .depth = 8.0F,
+             .scatter = 12.0F},
+            {.sensitivity = film_spectrum_even,
+                .curve = {.toe = 0.0F, .shoulder = 1.25F, .contrast = 2.7F, .toe_width = 0.12F, .shoulder_width = 0.15F},
+                .dyes = {0.0F, 1.0F, 0.0F},
+                .depth = 6.0F,
+                .scatter = 12.0F},
+            {.sensitivity = film_spectrum_even,
+                .curve = {.toe = 0.0F, .shoulder = 1.25F, .contrast = 2.7F, .toe_width = 0.12F, .shoulder_width = 0.15F},
+                .dyes = {0.0F, 0.0F, 1.0F},
+                .depth = 4.0F,
+                .scatter = 12.0F}},
+    .dyes = {film_spectrum_transfer_cyan, film_spectrum_transfer_magenta, film_spectrum_transfer_yellow},
+    .support = {.density = {.shortest = 0.3F, .interval = 0.6F, .count = 2U, .values = {0.05F, 0.05F}}},
+    .grain = film_granularity_dye_transfer,
+    .halation = film_halation_dye_transfer,
+    .inhibitor_reach = 0.0F,
+    .developer = film_developer_tray,
+    .middle_image = 1.0F,
+    .balance = 3200.0F,
+    .image = film_image_code_exposed,
+    .evidence = {
+        .sensitivity = film_evidence_code_chosen,
+        .dyes = film_evidence_code_estimated,
+        .curve = film_evidence_code_estimated,
+        .grain = film_evidence_code_chosen,
+        .inhibition = film_evidence_code_chosen,
+        .optics = film_evidence_code_estimated,
+        .developer = film_evidence_code_chosen,
+        .reciprocity = film_evidence_code_chosen
+    }
+};
 PRESET
-    Film_stock
-        film_stock_silver_paper
-            SOURCE("Assumed, a bromide paper of grade 2 whose range of exposure is 1.1") =
-                {.layers =
-                        {
-                            {.sensitivity =
-                                    {.shortest = 0.38F,
-                                        .interval = 0.01F,
-                                        .count = 26U,
-                                        .values =
-                                            {
-                                                0.726F, 0.835F, 0.923F, 0.98F, 1.0F, 0.978F, 0.912F, 0.815F, 0.707F, 0.607F, 0.536F, 0.504F, 0.509F, 0.536F, 0.558F, 0.55F, 0.47F, 0.319F, 0.17F, 0.0715F, 0.0238F, 0.00635F, 0.00143F, 0.000302F, 7.14e-5F, 2.05e-5F
-                                            }},
-                                .curve = {.toe = 0.0F, .shoulder = 0.62F, .contrast = 1.62F, .toe_width = 0.12F, .shoulder_width = 0.13F},
-                                .dyes = {1.0F, 0.0F, 0.0F},
-                                .depth = 8.0F,
-                                .scatter = 9.0F,
-                                .completion = 1.0F,
-                                .reciprocity = 0.3F}
-                        },
-                    .dyes = {film_spectrum_even},
-                    .support = {.reflectance = 0.88F, .density = film_spectrum_clear},
-                    .grain = film_granularity_silver_paper,
-                    .halation = film_halation_silver_paper,
-                    .inhibitor_reach = 6.0F,
-                    .development = film_development_tray,
-                    .middle_image = 0.35F,
-                    .balance = 3000.0F,
-                    .image = film_image_code_exposed,
-                    .evidence = {
-                        .sensitivity = film_evidence_code_estimated,
-                        .dyes = film_evidence_code_chosen,
-                        .curve = film_evidence_code_estimated,
-                        .grain = film_evidence_code_estimated,
-                        .inhibition = film_evidence_code_chosen,
-                        .optics = film_evidence_code_estimated,
-                        .development = film_evidence_code_estimated,
-                        .reciprocity = film_evidence_code_estimated
-                    }};
+Film_stock
+    film_stock_instant
+        SOURCE("Assumed. Dyes that no exposed silver holds travel to the surface, over a white pigment that stands in for paper") =
+            {.layers =
+                    {{.sensitivity =
+                             {.shortest = 0.5F,
+                                 .interval = 0.01F,
+                                 .count = 27U,
+                                 .values =
+                                     {
+                                         0.0F, 4.01e-5F, 0.00017F, 0.000644F, 0.00219F, 0.00665F, 0.0181F, 0.0439F, 0.0956F, 0.186F, 0.325F, 0.506F, 0.707F, 0.882F, 0.986F, 0.98F, 0.835F, 0.607F, 0.375F, 0.198F, 0.0889F, 0.034F, 0.0111F, 0.00309F, 0.000732F, 0.000148F, 2.54e-5F
+                                     }},
+                         .curve = {.toe = -2.55F, .shoulder = -1.15F, .contrast = 0.72F, .toe_width = 0.2F, .shoulder_width = 0.28F},
+                         .dyes = {1.0F, 0.0F, 0.0F},
+                         .inhibition = {0.03F, 0.03F, 0.03F, 0.0F},
+                         .depth = 30.0F,
+                         .scatter = 18.0F,
+                         .completion = 1.2F,
+                         .reciprocity = 0.25F},
+                        {.sensitivity =
+                                {.shortest = 0.41F,
+                                    .interval = 0.01F,
+                                    .count = 25U,
+                                    .values =
+                                        {0.0F,
+                                            8.36e-5F,
+                                            0.000335F,
+                                            0.0012F,
+                                            0.00387F,
+                                            0.0111F,
+                                            0.0286F,
+                                            0.0657F,
+                                            0.135F,
+                                            0.249F,
+                                            0.411F,
+                                            0.607F,
+                                            0.801F,
+                                            0.946F,
+                                            1.0F,
+                                            0.902F,
+                                            0.662F,
+                                            0.395F,
+                                            0.191F,
+                                            0.0756F,
+                                            0.0243F,
+                                            0.00633F,
+                                            0.00134F,
+                                            0.000232F,
+                                            3.26e-5F}},
+                            .curve = {.toe = -2.55F, .shoulder = -1.15F, .contrast = 0.72F, .toe_width = 0.2F, .shoulder_width = 0.28F},
+                            .dyes = {0.0F, 1.0F, 0.0F},
+                            .inhibition = {0.03F, 0.03F, 0.03F, 0.0F},
+                            .depth = 20.0F,
+                            .scatter = 16.0F,
+                            .completion = 1.2F,
+                            .reciprocity = 0.25F},
+                        {.sensitivity =
+                                {.shortest = 0.38F,
+                                    .interval = 0.01F,
+                                    .count = 21U,
+                                    .values =
+                                        {
+                                            0.178F, 0.291F, 0.438F, 0.607F, 0.775F, 0.912F, 0.99F, 0.986F, 0.882F, 0.707F, 0.506F, 0.325F, 0.186F, 0.0956F, 0.0439F, 0.0181F, 0.00665F, 0.00219F, 0.000644F, 0.00017F, 4.01e-5F
+                                        }},
+                            .curve = {.toe = -2.55F, .shoulder = -1.15F, .contrast = 0.72F, .toe_width = 0.2F, .shoulder_width = 0.28F},
+                            .dyes = {0.0F, 0.0F, 1.0F},
+                            .inhibition = {0.03F, 0.03F, 0.03F, 0.0F},
+                            .depth = 10.0F,
+                            .scatter = 14.0F,
+                            .completion = 1.2F,
+                            .reciprocity = 0.25F}},
+                .dyes = {film_spectrum_instant_cyan, film_spectrum_instant_magenta, film_spectrum_instant_yellow},
+                .support =
+                    {.reflectance = 0.78F,
+                        .density =
+                            {.shortest = 0.38F,
+                                .interval = 0.01F,
+                                .count = 41U,
+                                .values =
+                                    {0.09F,
+                                        0.08F,
+                                        0.07F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F,
+                                        0.05F}}},
+                .grain = film_granularity_instant,
+                .halation = film_halation_instant,
+                .inhibitor_reach = 12.0F,
+                .developer = {.seconds = 180.0F, .temperature = 294.15F, .activation = 6000.0F, .still = 1.0F, .push_step = 0.3F, .speed_gain = 0.1F},
+                .middle_exposure = -1.78F,
+                .balance = 5500.0F,
+                .image = film_image_code_unexposed,
+                .evidence = {
+                    .sensitivity = film_evidence_code_estimated,
+                    .dyes = film_evidence_code_estimated,
+                    .curve = film_evidence_code_estimated,
+                    .grain = film_evidence_code_estimated,
+                    .inhibition = film_evidence_code_estimated,
+                    .optics = film_evidence_code_estimated,
+                    .developer = film_evidence_code_estimated,
+                    .reciprocity = film_evidence_code_estimated
+                }};
 PRESET
-    Film_stock film_stock_scanner SOURCE("Chosen. The layers are the channels of a sensor under three diodes and the image is the inverted file, so it adds no crystals, halo or spread") =
+Film_stock
+    film_stock_color_paper
+        SOURCE("Kodak E-4070 for Endura Premier, charts read by eye. Reflection density turned into dye by the light that crosses the image twice. Crystals, scatter and depths assumed") =
+            {.layers =
+                    {{.sensitivity =
+                             {.shortest = 0.52F,
+                                 .interval = 0.01F,
+                                 .count = 24U,
+                                 .values =
+                                     {0.0F,
+                                         0.024F,
+                                         0.025F,
+                                         0.0263F,
+                                         0.0294F,
+                                         0.0343F,
+                                         0.0417F,
+                                         0.0505F,
+                                         0.0631F,
+                                         0.0864F,
+                                         0.135F,
+                                         0.219F,
+                                         0.251F,
+                                         0.258F,
+                                         0.299F,
+                                         0.477F,
+                                         0.776F,
+                                         0.981F,
+                                         0.871F,
+                                         0.424F,
+                                         0.158F,
+                                         0.0547F,
+                                         0.0209F,
+                                         0.00307F}},
+                         .curve = {.toe = -1.28F, .shoulder = -1.18F, .contrast = 11.3F, .toe_width = 0.127F, .shoulder_width = 0.141F},
+                         .dyes = {1.0F, 0.0F, 0.0F},
+                         .depth = 5.0F,
+                         .scatter = 10.0F,
+                         .completion = 1.08F,
+                         .reciprocity = 0.1F},
+                        {.sensitivity =
+                                {.shortest = 0.41F,
+                                    .interval = 0.01F,
+                                    .count = 20U,
+                                    .values =
+                                        {0.0F,
+                                            0.00891F,
+                                            0.0118F,
+                                            0.0158F,
+                                            0.0221F,
+                                            0.0316F,
+                                            0.0465F,
+                                            0.0708F,
+                                            0.128F,
+                                            0.186F,
+                                            0.186F,
+                                            0.186F,
+                                            0.265F,
+                                            0.529F,
+                                            1.0F,
+                                            0.123F,
+                                            0.00891F,
+                                            0.00265F,
+                                            0.000579F,
+                                            7.08e-5F}},
+                            .curve = {.toe = -1.28F, .shoulder = -1.18F, .contrast = 8.92F, .toe_width = 0.11F, .shoulder_width = 0.114F},
+                            .dyes = {0.0F, 1.0F, 0.0F},
+                            .depth = 9.0F,
+                            .scatter = 10.0F,
+                            .completion = 1.08F,
+                            .reciprocity = 0.1F},
+                        {.sensitivity =
+                                {.shortest = 0.38F,
+                                    .interval = 0.01F,
+                                    .count = 15U,
+                                    .values = {0.0257F, 0.0592F, 0.0977F, 0.0867F, 0.0981F, 0.145F, 0.194F, 0.282F, 0.513F, 0.94F, 0.457F, 0.0575F, 0.00457F, 0.000646F, 4.05e-5F}},
+                            .curve = {.toe = -1.3F, .shoulder = -1.17F, .contrast = 6.35F, .toe_width = 0.107F, .shoulder_width = 0.106F},
+                            .dyes = {0.0F, 0.0F, 1.0F},
+                            .depth = 13.0F,
+                            .scatter = 10.0F,
+                            .completion = 1.08F,
+                            .reciprocity = 0.1F}},
+                .dyes = {film_spectrum_paper_cyan, film_spectrum_paper_magenta, film_spectrum_paper_yellow},
+                .support = {.reflectance = 0.89F, .density = film_spectrum_clear},
+                .grain = film_granularity_color_paper,
+                .halation = film_halation_color_paper,
+                .inhibitor_reach = 4.0F,
+                .developer = film_developer_ra4,
+                .middle_image = 0.35F,
+                .balance = 3000.0F,
+                .image = film_image_code_exposed,
+                .evidence = {
+                    .sensitivity = film_evidence_code_measured,
+                    .dyes = film_evidence_code_measured,
+                    .curve = film_evidence_code_fitted,
+                    .grain = film_evidence_code_estimated,
+                    .inhibition = film_evidence_code_chosen,
+                    .optics = film_evidence_code_estimated,
+                    .developer = film_evidence_code_estimated,
+                    .reciprocity = film_evidence_code_estimated
+                }};
+PRESET
+Film_stock
+    film_stock_silver_paper
+        SOURCE("Assumed, a bromide paper of grade 2 whose range of exposure is 1.1") =
+            {.layers =
+                    {
+                        {.sensitivity =
+                                {.shortest = 0.38F,
+                                    .interval = 0.01F,
+                                    .count = 26U,
+                                    .values =
+                                        {
+                                            0.726F, 0.835F, 0.923F, 0.98F, 1.0F, 0.978F, 0.912F, 0.815F, 0.707F, 0.607F, 0.536F, 0.504F, 0.509F, 0.536F, 0.558F, 0.55F, 0.47F, 0.319F, 0.17F, 0.0715F, 0.0238F, 0.00635F, 0.00143F, 0.000302F, 7.14e-5F, 2.05e-5F
+                                        }},
+                            .curve = {.toe = 0.0F, .shoulder = 0.62F, .contrast = 1.62F, .toe_width = 0.12F, .shoulder_width = 0.13F},
+                            .dyes = {1.0F, 0.0F, 0.0F},
+                            .depth = 8.0F,
+                            .scatter = 9.0F,
+                            .completion = 1.0F,
+                            .reciprocity = 0.3F}
+                    },
+                .dyes = {film_spectrum_even},
+                .support = {.reflectance = 0.88F, .density = film_spectrum_clear},
+                .grain = film_granularity_silver_paper,
+                .halation = film_halation_silver_paper,
+                .inhibitor_reach = 6.0F,
+                .developer = film_developer_tray,
+                .middle_image = 0.35F,
+                .balance = 3000.0F,
+                .image = film_image_code_exposed,
+                .evidence = {
+                    .sensitivity = film_evidence_code_estimated,
+                    .dyes = film_evidence_code_chosen,
+                    .curve = film_evidence_code_estimated,
+                    .grain = film_evidence_code_estimated,
+                    .inhibition = film_evidence_code_chosen,
+                    .optics = film_evidence_code_estimated,
+                    .developer = film_evidence_code_estimated,
+                    .reciprocity = film_evidence_code_estimated
+                }};
+PRESET
+Film_stock
+    film_stock_scanner SOURCE("Chosen. The layers are the channels of a sensor under three diodes and the image is the inverted file, so it adds no crystals, halo or spread") =
         {.layers =
                 {{.sensitivity = {.shortest = 0.57F, .interval = 0.01F, .count = 12U, .values = {0.0F, 0.00017F, 0.00387F, 0.0439F, 0.249F, 0.707F, 1.0F, 0.707F, 0.249F, 0.0439F, 0.00387F, 0.00017F}},
                      .curve = {.toe = 0.0F, .shoulder = 1.75F, .contrast = 1.75F, .toe_width = 0.3F, .shoulder_width = 0.2F},
                      .dyes = {1.0F, 0.0F, 0.0F},
                      .depth = 1.0F},
                     {.sensitivity =
-                            {
-                                .shortest = 0.46F, .interval = 0.01F, .count = 15U, .values = {0.0F, 2.09e-5F, 0.000445F, 0.00571F, 0.0439F, 0.203F, 0.563F, 0.938F, 0.938F, 0.563F, 0.203F, 0.0439F, 0.00571F, 0.000445F, 2.09e-5F}
-                            },
+                            {.shortest = 0.46F,
+                                .interval = 0.01F,
+                                .count = 15U,
+                                .values = {0.0F, 2.09e-5F, 0.000445F, 0.00571F, 0.0439F, 0.203F, 0.563F, 0.938F, 0.938F, 0.563F, 0.203F, 0.0439F, 0.00571F, 0.000445F, 2.09e-5F}},
                         .curve = {.toe = 0.0F, .shoulder = 1.75F, .contrast = 1.75F, .toe_width = 0.3F, .shoulder_width = 0.2F},
                         .dyes = {0.0F, 1.0F, 0.0F},
                         .depth = 1.0F},
@@ -2497,7 +2740,7 @@ PRESET
             .grain = film_granularity_scanner,
             .halation = film_halation_scanner,
             .inhibitor_reach = 0.0F,
-            .development = film_development_tray,
+            .developer = film_developer_tray,
             .middle_image = 0.745F,
             .balance = 5500.0F,
             .image = film_image_code_exposed,
@@ -2508,7 +2751,7 @@ PRESET
                 .grain = film_evidence_code_chosen,
                 .inhibition = film_evidence_code_chosen,
                 .optics = film_evidence_code_chosen,
-                .development = film_evidence_code_chosen,
+                .developer = film_evidence_code_chosen,
                 .reciprocity = film_evidence_code_chosen
             }};
 

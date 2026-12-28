@@ -43,7 +43,7 @@ public sealed class ConvolutionTests {
 
     public static TheoryData<PointSpread> OpticalSpreads { get; } = [
         new PointSpread.Veiling(0.05d),
-        new PointSpread.Diffraction(Iris.Create(6, 0d, 0.2d, 0d, 1d), 2d, Gamut.StandardRgb),
+        new PointSpread.Diffraction(new Iris { Blades = 6, Roundness = 0.2f }, 2d, Gamut.StandardRgb),
     ];
 
     [Theory]
@@ -69,6 +69,7 @@ public sealed class ConvolutionTests {
 
         PixelFrame actual = TestHost.Renderer.Rendered(empty, extent).Run();
 
-        Assert.All(actual.Block.ToArray(), static channel => Assert.Equal(0f, channel));
+        Vector4[] texels = [.. actual.View.Span];
+        Assert.All(texels, static pixel => Assert.Equal(Vector4.UnitW, pixel));
     }
 }

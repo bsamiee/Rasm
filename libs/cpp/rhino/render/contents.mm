@@ -85,7 +85,7 @@ auto begin_content_change(const CRhRdkContent& content) -> CRhRdkContent::Change
 
 }
 
-extern "C" rhino_status rhino_content_refresh(const void* content) noexcept {
+extern "C" rhino_status rhino_content_refresh(const CRhRdkContent* content) noexcept {
     return values::boundary(
         [](const CRhRdkContent& target) static {
             return values::require_main_thread().transform([&] {
@@ -93,7 +93,7 @@ extern "C" rhino_status rhino_content_refresh(const void* content) noexcept {
                 edited().Changed();
             });
         },
-        borrowed(static_cast<const CRhRdkContent*>(content)));
+        borrowed(content));
 }
 
 // --- [USER_DATA]
@@ -125,7 +125,7 @@ extern "C" rhino_status rhino_content_data_register(rhino_content_data_key key) 
     });
 }
 
-extern "C" rhino_status rhino_content_data_read(const void* content, rhino_content_data_key key, rhino_rows bytes) noexcept {
+extern "C" rhino_status rhino_content_data_read(const CRhRdkContent* content, rhino_content_data_key key, rhino_rows bytes) noexcept {
     return values::boundary(
         [&key](const CRhRdkContent& target, const rhino_rows& receiver) {
             return with_data(target, key, [&receiver](const Data_key&, auto prior) {
@@ -137,11 +137,11 @@ extern "C" rhino_status rhino_content_data_read(const void* content, rhino_conte
                 });
             });
         },
-        borrowed(static_cast<const CRhRdkContent*>(content)),
+        borrowed(content),
         values::receiver_of(bytes));
 }
 
-extern "C" rhino_status rhino_content_data_write(const void* content, rhino_content_data_key key, const uint8_t* _Nullable data, size_t count) noexcept {
+extern "C" rhino_status rhino_content_data_write(const CRhRdkContent* content, rhino_content_data_key key, const uint8_t* _Nullable data, size_t count) noexcept {
     return values::boundary(
         [&](const CRhRdkContent& target) {
             return with_data(target, key, [&](const Data_key& asked, auto) {
@@ -158,10 +158,10 @@ extern "C" rhino_status rhino_content_data_write(const void* content, rhino_cont
                     values::elements_of(data, count));
             });
         },
-        borrowed(static_cast<const CRhRdkContent*>(content)));
+        borrowed(content));
 }
 
-extern "C" rhino_status rhino_content_data_remove(const void* content, rhino_content_data_key key) noexcept {
+extern "C" rhino_status rhino_content_data_remove(const CRhRdkContent* content, rhino_content_data_key key) noexcept {
     return values::boundary(
         [&key](const CRhRdkContent& target) {
             return with_data(target, key, [&target](const Data_key&, auto prior) {
@@ -177,7 +177,7 @@ extern "C" rhino_status rhino_content_data_remove(const void* content, rhino_con
                     .value_or(std::expected<void, values::Rhino_error>{});
             });
         },
-        borrowed(static_cast<const CRhRdkContent*>(content)));
+        borrowed(content));
 }
 
 // --- [SERIALIZERS]
@@ -270,7 +270,7 @@ auto with_surface(const rhino_bake_surface& surface, auto operate) {
                 .and_then([&] { return values::elements_of(surface.ancestors, surface.ancestor_count); })
                 .and_then(std::bind_front(ancestry_of, std::cref(object)))
                 .and_then([&](const CRhRdkObjectAncestry& ancestry) {
-                    const auto material = borrowed(RhRdkContentAsMaterial(static_cast<const CRhRdkContent*>(surface.material)));
+                    const auto material = borrowed(RhRdkContentAsMaterial(surface.material));
                     return values::require(surface.material == nullptr || material, values::Rhino_error::mismatched).and_then([&] {
                         return std::invoke(operate, object, ancestry, material ? &*material : nullptr);
                     });

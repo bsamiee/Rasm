@@ -62,7 +62,7 @@ public sealed class EdgeConnectionTests {
         using Brep second = right.ToBrep();
         Assert.NotNull(second);
         BoundaryCurve smooth = new(second.Edges[3]) { Continuity = BlendContinuity.Tangency };
-        Fault<RhinoReason> fault = await Expect.FailReasonAsync(new EdgeConnection.Join().Run(ModelGrid.Model, (first.Edges[1], smooth)), RhinoReason.Unsupported);
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(EdgeConnection.Join.Run(ModelGrid.Model, (first.Edges[1], smooth)), RhinoReason.Unsupported);
         Assert.Equal(Some(1), fault.Index);
     }
 }

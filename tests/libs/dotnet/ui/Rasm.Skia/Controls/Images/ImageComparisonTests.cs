@@ -31,7 +31,7 @@ public sealed class ImageComparisonTests(RasterFixture raster) {
         }));
 
     private Seq<SKColor> Colors(View view, params Seq<SKPointI> at) {
-        using SKImage image = raster.Composed(view, s_frame).Image(raster.Format, 1f).Run();
+        using SKImage image = raster.Still(view, s_frame).Image(raster.Format, 1f).Run();
         using SKPixmap pixels = image.PeekPixels();
         return at.Map(point => pixels.GetPixelColor(point.X, point.Y)).Strict();
     }

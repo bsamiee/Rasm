@@ -223,7 +223,7 @@ auto build_sector(const Reader& reader, const rhino_sector& sector) -> Primitive
 }
 
 auto build_path(const Reader& reader, const rhino_path& path) -> Primitive_cache {
-    auto curve = path.places.count > 0U ? curve_through(places_of(reader, path.places), path.degree, path.flags) : curve_through(samples_of(reader, path), path.degree, path.flags);
+    auto curve = path.curve.places.count > 0U ? curve_through(places_of(reader, path.curve.places), path.curve) : curve_through(samples_of(reader, path), path.curve);
     return outlined(stroke_of(std::move(curve), heads_of(path.start_arrow, path.end_arrow)));
 }
 

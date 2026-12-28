@@ -89,7 +89,6 @@ private:
 class Timings {
 public:
     auto timing(std::uint64_t workload) -> std::shared_ptr<Timing>;
-    auto cost(std::uint64_t workload) const -> scheduling_cost;
 
 private:
     struct Entry {
@@ -99,7 +98,7 @@ private:
 
     auto begun() const -> std::shared_ptr<Timing>;
 
-    mutable std::mutex lock_{};
+    std::mutex lock_{};
     std::vector<Entry> recent_{};
 };
 

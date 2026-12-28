@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Metal;
-using ObjCRuntime;
 using Rasm.Imaging.Shading;
 using UnitsNet;
 
@@ -112,11 +111,68 @@ public sealed unsafe class OceanSimulation : SimulationSolver {
             simulation_ocean_planes found = default;
             simulation_ocean_planes* planes = &found;
             return SimulationLibrary.Called(error => NativeMethods.simulation_ocean_planes_read((simulation_ocean*)ocean, (simulation_frame*)instant, planes, error), nameof(OceanSimulation))
-                .Bind(_ => from waves in Plane(planes->waves)
-                           from motion in Plane(planes->motion)
+                .Bind(_ => from waves in Held((nint)planes->waves, nameof(OceanSimulation))
+                           from motion in Held((nint)planes->motion, nameof(OceanSimulation))
                            select new SolvedOcean(waves, motion, planes->bands, frame));
         })));
+}
 
-    private static Fin<IMTLTexture> Plane(void* texture)
-        => Optional(Runtime.GetINativeObject<IMTLTexture>((nint)texture, owns: false)).ToFin(Fault.Of(MetalReason.Missing, nameof(OceanSimulation)));
+// --- [FOAM]
+
+[Description("White water left where crests break, kept on square rings around one middle, each twice as wide as the one inside it")]
+public sealed record OceanFoam([property: Description("Side of the first ring")] UnitsNet.Length Size) {
+    [Description("Middle of the rings along the two axes of the water in meters, which can follow an eye")]
+    public Vector2 Center { get; init; }
+
+    [Range(1, 8)] public uint Rings { get; init; } = 4u;
+
+    [Description("Squeeze of the surface at which foam starts and is full. 1 is a fold")]
+    public Vector2 Breaking { get; init; } = new(0.4f, 0.8f);
+
+    [Description("Travel of the foam over the water in meters a second")]
+    public Vector2 Drift { get; init; }
+
+    [Description("Time in which half of it is gone. Zero keeps it on breaking crests alone")]
+    public NodaTime.Duration HalfLife { get; init; } = NodaTime.Duration.FromSeconds(4);
+
+    internal simulation_foam Record
+        => new() {
+            window = new effect_water_window { center = Center, size = (float)Size.Meters, rings = Rings }, breaking = Breaking, drift = Drift, half_life = (float)HalfLife.TotalSeconds,
+        };
+}
+
+[Description("Foam of one frame. Its texture is whole for as long as the frame is held")]
+public sealed record SolvedFoam(
+    [property: Description("Share of the water under foam, a layer for each ring")] IMTLTexture Cover,
+    [property: Description("Region the rings lie on")] effect_water_window Window,
+    SimulationFrame Frame);
+
+public sealed unsafe class FoamSimulation : SimulationSolver {
+    private FoamSimulation(MetalRenderer renderer, SimulationLibrary library, nint foams)
+        : base(renderer, library, foams, static address => NativeMethods.simulation_foams_destroy((simulation_foams*)address)) { }
+
+    internal static IO<FoamSimulation> Of(SimulationWorld world, SimulationLibrary library, OceanSimulation sea, OceanFoam foam, uint side)
+        => world.Made<simulation_foams, FoamSimulation>(nameof(FoamSimulation), (native, foams, error) => Stated(sea, foam, stated =>
+            NativeMethods.simulation_foams_create(native, stated, side, foams, error)), (renderer, foams) => new FoamSimulation(renderer, library, foams));
+
+    [Description("Holds from the next frame the world solves, over this sea or another of the same world")]
+    public IO<Unit> Edit(OceanSimulation sea, OceanFoam foam)
+        => IO.lift(() => Read(foams => SimulationLibrary.Called(error => Stated(sea, foam, stated =>
+            NativeMethods.simulation_foams_edit((simulation_foams*)foams, stated, error)), nameof(FoamSimulation))));
+
+    public IO<SolvedFoam> Solved(SimulationFrame frame)
+        => IO.lift(() => frame.Read(instant => Read(foams => {
+            simulation_foam_planes found = default;
+            simulation_foam_planes* planes = &found;
+            return SimulationLibrary.Called(error => NativeMethods.simulation_foams_planes_read((simulation_foams*)foams, (simulation_frame*)instant, planes, error), nameof(FoamSimulation))
+                .Bind(_ => Held((nint)planes->cover, nameof(FoamSimulation))).Map(cover => new SolvedFoam(cover, planes->window, frame));
+        })));
+
+    private delegate scheduling_status SceneCall(simulation_foam_scene* scene);
+
+    private static scheduling_status Stated(OceanSimulation sea, OceanFoam foam, SceneCall call)
+        => Read(Some(sea), ocean => {
+            simulation_foam_scene scene = new() { ocean = (simulation_ocean*)ocean, foam = foam.Record };
+            return call(&scene);
+        });
 }

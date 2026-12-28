@@ -46,7 +46,7 @@ public class PaneRendererBenchmarks : IDisposable {
             Painting painting = mount.Panes.Head.Map(static pane => pane.Painting).IfNone(static () => throw new InvalidDataException("The queue pane was not mounted."));
             SKSurfaceProperties properties = new(SKPixelGeometry.Unknown);
             _properties = properties;
-            SKImageInfo format = MountedPanel.RasterFormat.WithSize(Composition.Pixels(size, 1f));
+            SKImageInfo format = MountedPanel.RasterFormat.WithSize(ViewRenderer.Pixels(size, 1f));
             SKSurface surface = SKSurface.Create(format, properties)
                 ?? throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture,
                     $"Skia could not allocate a {format.Width} × {format.Height} raster surface."));

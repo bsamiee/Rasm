@@ -2,7 +2,7 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/strands.h"
-#include "graphics/shading/fields/crack_star.h"
+#include "graphics/shading/fields/star_crack.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -11,9 +11,9 @@
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/cellular.h"
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -27,8 +27,8 @@ enum { material_impact_plies = 3 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_glass_blow {
-    field_crack_star cracks MEANING("Place of the blow and the cracks that run out from it, as a hammer and a stone break one pane in two ways");
+typedef struct SUBJECT(age) material_glass_blow {
+    field_star_crack cracks MEANING("Place of the blow and the cracks that run out from it, as a hammer and a stone break one pane in two ways");
     float hole PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius of what it knocked right through") USUAL(0.0F, 0.02F);
     float crater PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius of the shell it flaked off the near face") USUAL(0.0F, 0.02F);
     float spall PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius of the shell it flaked off the far face") USUAL(0.0F, 0.03F);
@@ -46,7 +46,7 @@ typedef struct material_glass_blow {
 
 ROWS(material_glass_blow);
 
-typedef struct ROLE(wear, 0.3F) material_impact {
+typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_impact {
     material_glass_blow_rows blows MEANING("Blows in the order they landed, the cracks of a later one ending on those of an earlier one");
     material_guide fallen PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pieces that fell out through every ply, read once for each piece, as a corner that left its putty");
     uint32_t pane MEANING("Element they landed on, 0 for a share of the panes, or for a surface that is one pane");
@@ -64,7 +64,7 @@ typedef struct ROLE(wear, 0.3F) material_impact {
     material_strands hairs MEANING("Short cracks that start away from a blow and end before its radials do, none at a density of 0");
     float crumb PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Breadth of the largest crumbs where the glass is crushed, 0 for powder alone") USUAL(0.0002F, 0.003F);
     float tilt PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Standard deviation of the slope of a shard beside the blow") USUAL(0.0F, 0.03F);
-    uint32_t seed MEANING("Draw of the cracks");
+    uint32_t seed SEED("Draw of the cracks");
     STAGE
 #ifdef __METAL_VERSION__
     auto cracked(const struct Glass_pane pane, const material_glass_blow blow, const struct Crack_place star, const uint key, const uint sheet, const struct Broken_glass before) const
@@ -247,7 +247,7 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
     const Steps<field_rows_limit> landed(blows.count);
     const auto placed = [&](const uint index) {
         const material_glass_blow blow = blows.first[index];
-        return with<&material_glass_blow::cracks>(blow, with<&field_crack_star::center>(blow.cracks, packed_float2(float2(blow.cracks.center) + pane.strayed)));
+        return with<&material_glass_blow::cracks>(blow, with<&field_star_crack::center>(blow.cracks, packed_float2(float2(blow.cracks.center) + pane.strayed)));
     };
     const auto split = [&](const uint sheet, const Broken_glass start) {
         const uint field = branch(branch(seed, sheet), 10U);

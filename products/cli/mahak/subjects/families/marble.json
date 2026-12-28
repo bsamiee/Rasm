@@ -4,7 +4,7 @@
         "reference": "Black Veined Marble Polished Stone_13400_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_veined", "base": "nero_marquina" },
+            { "stage": "material_rock", "base": "nero_marquina" },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -13,7 +13,7 @@
         "reference": "Fractured Veined Marble Polished Stone_13394_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_veined", "base": "emperador_gris" },
+            { "stage": "material_rock", "base": "emperador", "minerals": { "calcite": { "body": { "color": [0.02, 0.0165, 0.015] } }, "impurity": { "body": { "color": [0.075, 0.062, 0.055] } } } },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -22,7 +22,7 @@
         "reference": "Nero Saint Laurent Marble Polished Stone, Black_13153_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_veined", "base": "nero_saint_laurent" },
+            { "stage": "material_rock", "base": "nero_saint_laurent" },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -31,7 +31,7 @@
         "reference": "Polished Marble Slab, Dark Grey_13540_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_veined", "base": "bardiglio" },
+            { "stage": "material_rock", "base": "bardiglio" },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -40,7 +40,7 @@
         "reference": "Polished Marble Stone, Deep Blue_13151_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_veined", "base": "azul" },
+            { "stage": "material_rock", "base": "nero_saint_laurent", "minerals": { "calcite": { "body": { "color": [0.005, 0.024, 0.055] } }, "impurity": { "body": { "color": [0.02, 0.03, 0.05] } } } },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -49,7 +49,7 @@
         "reference": "Breccia Veined Marble Slab, Yellow_14081_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_veined", "base": "dorata" },
+            { "stage": "material_rock", "base": "skyros", "minerals": { "calcite": { "body": { "color": [0.4, 0.27, 0.14] } }, "impurity": { "body": { "color": [0.085, 0.06, 0.027] } } }, "strata": { "marble": { "content": [0.33, 0.0, 0.0] } } },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -58,7 +58,7 @@
         "reference": "Calacatta Viola Marble Stone, White And Burgundy_13157_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_veined", "base": "calacatta_viola" },
+            { "stage": "material_rock", "base": "calacatta_viola" },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -67,7 +67,7 @@
         "reference": "Cipollino Marble_Substance",
         "width": 1.0,
         "formed": [
-            { "stage": "material_banded_stone", "base": "cipollino" },
+            { "stage": "material_rock", "base": "cipollino" },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -76,7 +76,7 @@
         "reference": "Palissandro Bronzo Marble Polished Stone, Brown_13162_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_banded_stone", "base": "palissandro" },
+            { "stage": "material_rock", "base": "palissandro" },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -85,7 +85,7 @@
         "reference": "Pavonazzetto Marble_Substance",
         "width": 1.0,
         "formed": [
-            { "stage": "material_veined", "base": "breccia" },
+            { "stage": "material_rock", "base": "breccia" },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -94,7 +94,7 @@
         "reference": "Polished Slab Marble, Sage_12967_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_veined", "base": "ming" },
+            { "stage": "material_rock", "base": "ming" },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -103,7 +103,7 @@
         "reference": "Skyros Marble_Substance",
         "width": 1.0,
         "formed": [
-            { "stage": "material_veined", "base": "skyros" },
+            { "stage": "material_rock", "base": "skyros" },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -112,7 +112,7 @@
         "reference": "Verde Guatemala Marble Polished Stone, Forest Green_13156_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_veined", "base": "verde_guatemala" },
+            { "stage": "material_rock", "base": "verde_guatemala" },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -121,7 +121,7 @@
         "reference": "Calacatta Gold Marble Polished Stone, White_13155_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_veined", "base": "calacatta_gold" },
+            { "stage": "material_rock", "base": "calacatta_gold" },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -130,7 +130,7 @@
         "reference": "Greco Scritto Marble_Substance",
         "width": 1.0,
         "formed": [
-            { "stage": "material_veined", "base": "greco_scritto" },
+            { "stage": "material_rock", "base": "greco_scritto" },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -139,7 +139,7 @@
         "reference": "Marble 006_ambientCG",
         "width": 1.0,
         "formed": [
-            { "stage": "material_veined", "base": "belvedere" },
+            { "stage": "material_rock", "base": "belvedere" },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -148,7 +148,7 @@
         "reference": "Marble 012_ambientCG",
         "width": 1.0,
         "formed": [
-            { "stage": "material_veined", "base": "nuvolato" },
+            { "stage": "material_rock", "base": "nuvolato" },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -157,7 +157,7 @@
         "reference": "Marble 016_ambientCG",
         "width": 1.0,
         "formed": [
-            { "stage": "material_veined", "base": "grigio_carnico" },
+            { "stage": "material_rock", "base": "grigio_carnico" },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -166,7 +166,7 @@
         "reference": "Marble 021_ambientCG",
         "width": 1.0,
         "formed": [
-            { "stage": "material_veined", "base": "dolomite" },
+            { "stage": "material_rock", "base": "dolomite" },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -175,7 +175,7 @@
         "reference": "Polished Veined Marble Slab, Gold And Beige_13542_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_banded_stone", "base": "onyx_gold_veined" },
+            { "stage": "material_rock", "base": "onyx_gold_veined" },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -185,7 +185,7 @@
         "width": 1.5,
         "formed": [
             { "stage": "material_units", "base": "paving" },
-            { "stage": "material_veined", "base": "crema_marfil" },
+            { "stage": "material_rock", "base": "crema_marfil" },
             { "stage": "material_abrasion", "base": "polished" },
             { "stage": "material_pointing", "base": "lime" }
         ]

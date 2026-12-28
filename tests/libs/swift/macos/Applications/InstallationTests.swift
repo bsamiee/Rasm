@@ -63,10 +63,12 @@ private func application(_ name: String, _ plist: [String: Any] = [:], in folder
             try Data(text.utf8).write(to: file)
         }
         let installation = try Installation(at: bundle)
-        let facts = try Facts(
+        let declared = try installation.appIntents
+        let facts = Facts(
             identifier: installation.identifier, name: installation.name, version: installation.version, build: installation.build, policy: installation.activationPolicy,
-            schemes: installation.urlSchemes, extensions: installation.documentTypes?.map(\.extensions), intents: installation.appIntents.map(\.identifier), title: installation.appIntents.first?.title
-        )
+            schemes: installation.urlSchemes, extensions: installation.documentTypes?.map(\.extensions), intents: declared.map(\.identifier), title: declared.first?.title)
+        expectNoDifference(declared.map(\.openAppWhenRun), [true, false])
+        expectNoDifference(declared.compactMap(\.supportedModes), [])
         expectNoDifference(
             facts,
             Facts(

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/errors",
     "version": "0.1.0",
-    "description": "Reason-union domain error fields, formatting, and telemetry attribute derivation over Effect Schema",
+    "description": "Domain errors with typed reasons, telemetry attributes and system error translation for Effect",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -10,6 +10,7 @@
     "sideEffects": false,
     "exports": {
         "./reason": "./reason.ts",
+        "./system-error": "./system-error.ts",
         "./package.json": "./package.json"
     },
     "devDependencies": {

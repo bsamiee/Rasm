@@ -1,9 +1,4 @@
 {
-    "material_paper_coating": {
-        "gloss": { "color": [0.9, 0.9, 0.87], "weight": 0.02, "density": 1500.0, "scattering": 180.0, "leveling": 0.6, "roughness": 0.24, "sides": 2, "brightener": 0.4 },
-        "matt": { "base": "gloss", "weight": 0.014, "density": 1300.0, "scattering": 210.0, "roughness": 0.5 },
-        "white_top": { "base": "matt", "weight": 0.024, "sides": 1, "brightener": 0.0 }
-    },
     "material_calendering": {
         "machine": { "plane": -6e-6, "give": 3e-6, "pressure": 0.3, "polish": 0.1 },
         "super": { "plane": -2e-5, "give": 1e-6, "pressure": 0.55, "polish": 0.4, "closing": 0.12 },

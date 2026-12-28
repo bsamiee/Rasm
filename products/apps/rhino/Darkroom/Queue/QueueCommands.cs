@@ -40,7 +40,7 @@ internal static class QueueCommands {
            from environments in Contents.Rows<RenderEnvironment>(doc)
            from act in new Stages<Menu, RunAct>(menu, static _ =>
                    Prompt.Choose(Wording.Write(LocalText.Culture, "Queue.Prompt"), IO.fail<StageStep<Menu, RunAct>>(Errors.Cancelled))) {
-               Properties = [
+               Properties = _ => [
                    Property.Of(static (Menu menu) => menu.Draft.Label,
                        static (menu, label) => menu with { Draft = menu.Draft with { Name = Conversions.Present(label) } }) with {
                        Name = nameof(QueuedRender.Name), Domain = static _ => new Domain<string>.Text(new TextRules()),

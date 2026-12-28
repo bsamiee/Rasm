@@ -30,7 +30,7 @@ internal static class GradeCommands {
             Key state = Property.Of(static (Effect<T> entry) => entry.State).Key;
             Seq<Property<Effect<T>>> controls = [
                 .. effect.Kind.Mixes ? Seq<Property<Effect<T>>>(
-                    Property.Of(static (Effect<T> entry) => entry.Mix), Property.Of(static (Effect<T> entry) => entry.Blend)) : [],
+                    Property.Of(static (Effect<T> entry) => entry.Mix.Value), Property.Of(static (Effect<T> entry) => entry.Blend)) : [],
                 .. effect.Kind.Exposure.Map(_ => Property.Of(static (Effect<T> entry) => entry.Exposure)).ToSeq(),
                 .. Property.Derived<Effect<T>>().Filter(property => property.Key.Within(state)),
             ];
@@ -38,7 +38,7 @@ internal static class GradeCommands {
                 ? IO.fail<(Effect Effect, string Said)>(Error.New(Wording.Write(LocalText.Culture, "Command.NoSettings", ("name", effect.Kind.Name))))
                 : new Stages<Effect<T>, (Effect Effect, string Said)>(effect, _ =>
                     Prompt.Choose(Wording.Write(LocalText.Culture, "Command.Set"), IO.fail<StageStep<Effect<T>, (Effect, string)>>(Errors.Cancelled)) with { TransparentCommands = false }) {
-                    Properties = controls,
+                    Properties = _ => controls,
                     Changed = static (current, commit) => IO.lift(commit.Change(current))
                         .Map<StageStep<Effect<T>, (Effect Effect, string Said)>>(next => new StageStep<Effect<T>, (Effect Effect, string Said)>.Done((next, commit.Name))),
                 }.Ask(Document);
@@ -62,7 +62,7 @@ internal static class GradeCommands {
             ("Move", Editing(run, static (doc, stack, effect) => Prompt.Of(Wording.Write(LocalText.Culture, "Command.Position"),
                 new ValueRequest<int>(new Domain<int>.Measured(Scale.Count.Within(1d, stack.Effects.Count))) {
                     Default = stack.Effects.Map(static (entry, index) => (entry.Id, Position: index + 1)).Find(row => row.Id == effect.Id).Map(static row => row.Position),
-                }).Ask(doc).Map<EffectEdit>(entered => new EffectEdit.Move(effect.Id, entered.Value - 1)))))),
+                }).Ask(doc).Map<EffectEdit>(entered => new EffectEdit.Move(effect.Id, entered.Value - 1)))))) { Refusal = Refused },
         new("DarkroomLook", static run => Worked(run, "Command.Look",
             ("Apply", Looking(run, static library => library.Stacks.Map(static Look (stack) => stack), AppliedLook)),
             ("Keep", Kept(run)),
@@ -78,7 +78,7 @@ internal static class GradeCommands {
                 Named(command.Document, Some(look.Name)).Bind(name => when(!string.Equals(name, look.Name, StringComparison.Ordinal),
                     Edited(command, library, new LookEdit.Renamed(look.Id, name))).As()))),
             ("Delete", Looking(run, WritableLooks, static (command, library, look) =>
-                Edited(command, library, new LookEdit.Deleted(look.Id)))))),
+                Edited(command, library, new LookEdit.Deleted(look.Id)))))) { Refusal = Refused },
         ];
 
         static IO<Unit> Set(CommandRun run)
@@ -187,11 +187,9 @@ internal static class GradeCommands {
     // --- [PROMPTS]
 
     internal static IO<Unit> Worked(CommandRun run, string prompt, params Seq<(string Verb, IO<Unit> Work)> commands)
-        => (Chosen(run.Document, prompt, commands, static command => command.Verb).Bind(static command => command.Work)
-            | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled),
-                error => IO.lift(() => Wording.Refusal(error, RhinoQuantities.Of(run.Document), LocalText.Culture)).OnMainThread
-                    .Bind(Notice.Tell) >> IO.fail<Unit>(error)))
-            .OnMainThread;
+        => Chosen(run.Document, prompt, commands, static command => command.Verb).Bind(static command => command.Work).OnMainThread;
+
+    internal static string Refused(RhinoDoc doc, Error error) => Wording.Refusal(error, RhinoQuantities.Of(doc), LocalText.Culture);
 
     internal static IO<T> Chosen<T>(RhinoDoc doc, string prompt, Seq<T> items, Func<T, string> named) where T : notnull
         => items.IsEmpty

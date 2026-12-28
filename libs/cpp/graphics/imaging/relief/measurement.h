@@ -36,8 +36,8 @@ typedef enum imaging_relief_role : uint32_t {
     imaging_relief_role_curvature MEANING("Largest and smallest convexity in 1/m in red and green, and the axis of the largest to the right and down") = 6U,
     imaging_relief_role_flow MEANING("Way downhill to the right and down, its length from 0 on level ground toward 1 on steep ground. A caller can hold any other flow") = 7U,
     imaging_relief_role_controls MEANING("Turn of each path in radians in red, and a factor on its length in green") = 8U,
-    imaging_relief_role_mesh_positions MEANING(
-        "Point of a mesh in meters under each texel, and its coverage in alpha. Normals then stand in the frame of that mesh, which needs the three roles after it") = 9U,
+    imaging_relief_role_mesh_positions
+    MEANING("Point of a mesh in meters under each texel, and its coverage in alpha. Normals then stand in the frame of that mesh, which needs the three roles after it") = 9U,
     imaging_relief_role_mesh_charts MEANING("Number of the chart each texel lies in. Texels of two charts are no neighbors") = 10U,
     imaging_relief_role_mesh_normals MEANING("Unit normal of the mesh") = 11U,
     imaging_relief_role_mesh_tangents MEANING("Unit tangent of the mesh, and in alpha the sign of its bitangent, 0 where it has none") = 12U,
@@ -54,7 +54,7 @@ typedef struct imaging_relief_part {
     uint32_t height MEANING("Texels down, 0 for all up to the bottom edge");
 } imaging_relief_part;
 
-typedef struct imaging_relief {
+typedef struct SUBJECT(relief) imaging_relief {
     Relief_domain domain;
     Relief_relaxation relaxation MEANING("Passes that settle heights found from normals");
     Relief_sky_view sky_view;
@@ -70,7 +70,7 @@ typedef struct imaging_relief {
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_region_role : uint32_t {
     imaging_region_role_values MEANING("Picture the rule reads"),
-    imaging_region_role_elements MEANING("Number of the element each texel lies in, which no region leaves"),
+    imaging_region_role_elements MEANING("Number of the element or the chart each texel lies in, which no region leaves"),
     imaging_region_role_labels MEANING("Link from each texel to its piece, which the last pass follows, as 32-bit counts. A caller who makes this image allows texture atomics on it"),
     imaging_region_role_counts MEANING("Regions found in the rows above each row, and all of them after the last row, whether or not they fit"),
     imaging_region_role_pieces MEANING("Region_piece for each part of a region the edges of the tile cut apart"),
@@ -79,7 +79,10 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_region_role : u
                                         "1. All 0 outside every region"),
     imaging_region_role_places MEANING("Meters from the center of its region along the longest spread and across it, then both over the half extent"),
     imaging_region_role_cuts MEANING("Place in the raw block, in meters, that each region was cut from"),
-    imaging_region_role_lifts MEANING("Rise in meters each region was laid with in red, and its slope in green and blue")
+    imaging_region_role_lifts MEANING("Rise in meters each region was laid with in red, and its slope in green and blue"),
+    imaging_region_role_coverage MEANING("Picture above 0 in alpha where a chart lies, as the positions of a mesh. What lies past it is in no region and counts for none, and is named after the "
+                                         "closest texel that a chart covers"),
+    imaging_region_role_entries MEANING("Entry of the region each texel lies in alone, as one 32-bit count, for a caller who needs no more")
 } imaging_region_role;
 
 typedef struct imaging_region_search {
@@ -92,7 +95,10 @@ typedef struct imaging_region_search {
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_outline_role : uint32_t {
     imaging_outline_role_mask MEANING("Picture of drawn shapes, covered inside them"),
-    imaging_outline_role_distance MEANING("Meters to the nearest edge in red, below 0 inside a shape, and the direction out of it to the right and down in green and blue")
+    imaging_outline_role_distance MEANING("Meters to the nearest edge in red, below 0 inside a shape, and the direction out of it to the right and down in green and blue"),
+    imaging_outline_role_coverage
+    MEANING("Picture above 0 in alpha where a chart lies, as the positions of a mesh. Past it the mask goes on by the closest texel, so the border of a chart is no edge"),
+    imaging_outline_role_charts MEANING("Number of the chart each texel lies in. What another chart holds is no edge of this one, however close it lies. A chart ends at the edges of the tile")
 } imaging_outline_role;
 
 typedef struct imaging_outline {
@@ -110,13 +116,13 @@ static_assert(sizeof(imaging_outline) == 24U && alignof(imaging_outline) == 4U);
 
 [[gnu::nothrow]] MEANING("Passes that find heights from normals, and from heights their normals and mip levels, the open sky, curvature and the way downhill, and that carry planes along that way. "
                          "It states the work of the wanted roles alone") size_t
-    imaging_relief_plan(const imaging_relief* relief, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+imaging_relief_plan(const imaging_relief* relief, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Passes that find the connected regions of a picture and measure each. Numbers and regions the caller holds take another stock without a new search") size_t
-    imaging_regions_plan(const imaging_region_search* search, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+imaging_regions_plan(const imaging_region_search* search, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING("Passes that measure the distance to the edge of drawn shapes, finer than a texel. The regions of that distance are the shapes") size_t
-    imaging_outline_plan(const imaging_outline* outline, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that measure the distance to the edge of drawn shapes, finer than a texel. The regions of that distance are the shapes") size_t imaging_outline_plan(
+    const imaging_outline* outline, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

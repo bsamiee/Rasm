@@ -34,11 +34,12 @@ public import SimulationLayout
 
     internal func grid(in frame: EffectFrame) throws(RenderingError) -> Grid {
         let bounds = SIMD2(Float(frame.bounds.width), Float(frame.bounds.height))
-        let extent = bounds / bounds.min() * metersAcross
-        let cell = max(extent.max(), depth) / Float(min(max(cells, 1), Int(simulation_most_side)))
-        try RenderingError.require(cell.isFinite && cell > 0, .parameters)
-        let size = SIMD3(extent, depth > 0 ? depth : cell)
-        return Grid(size: size, cells: pointwiseMax(SIMD3<Int>(size / cell, rounding: .toNearestOrAwayFromZero), .one), space: self)
+        let cell = metersAcross / Float(max(cells, 1))
+        let size = SIMD3(bounds / bounds.min() * metersAcross, depth > 0 ? depth : cell)
+        let counts = size / cell
+        try RenderingError.require(cell > 0 && counts.max().isFinite, .parameters)
+        try RenderingError.require(counts.max() < Float(simulation_most_side) + 0.5, .capacity(Int(min(counts.max(), 1e9)), limit: Int(simulation_most_side)))
+        return Grid(size: size, cells: pointwiseMax(SIMD3<Int>(counts, rounding: .toNearestOrAwayFromZero), .one), space: self)
     }
 }
 
@@ -56,20 +57,26 @@ extension SimulationSpace.Grid {
     }
 
     internal func volumes<Role: Hashable>(
-        _ fields: [(role: Role, field: Field, format: MTLPixelFormat)], at step: SimulationStep, into graph: inout PassGraph
+        _ fields: [(role: Role, field: Field?, format: MTLPixelFormat)], at step: SimulationStep, showing content: FieldPicture?, into graph: inout PassGraph
     ) throws(RenderingError) -> [Role: Pass.Plan.Resource?] {
-        let targets = try fields.map { followed throws(RenderingError) in
+        let followed = fields.compactMap { role, field, format in field.map { field in (role: role, field: field, format: format) } }
+        let targets = try followed.map { followed throws(RenderingError) in
             (role: followed.role, target: FieldTarget(followed.field, into: try graph.texture(descriptor(followed.format), label: "Effects.Simulation.Field")))
         }
-        try graph.encode(Pass.fields(targets.map(\.target), over: FieldBox(size), time: step.time, shutter: step.seconds).passes)
+        try graph.encode(Pass.fields(targets.map(\.target), over: FieldBox(size), time: step.time, shutter: step.seconds, content: content).passes)
         return Dictionary(uniqueKeysWithValues: targets.map { role, target in (role, .texture(target.texture)) })
     }
 
-    internal func field(of pair: (before: any MTLTexture, after: any MTLTexture), share: Double, lanes: Range<Int>, unit: parameter_unit) -> Field {
-        func shown(_ texture: any MTLTexture) -> Field {
-            .picture(.texture(texture), extent: SIMD3(1, 1, size.z), across: space.across.wrap, down: space.down.wrap, through: space.inward.wrap, unit: unit, lanes: lanes)
-        }
-        return share < 1 ? shown(pair.before).combined(.over, with: shown(pair.after), share: Float(share)) : shown(pair.after)
+    internal func field(_ texture: any MTLTexture, lanes: Range<Int>, unit: parameter_unit, scale: Float = 1, offset: Float = 0) -> Field {
+        .picture(
+            .texture(texture), extent: SIMD3(1, 1, size.z), across: space.across.wrap, down: space.down.wrap, through: space.inward.wrap, unit: unit, scale: scale, offset: offset, lanes: lanes)
+    }
+
+    internal func field(
+        of pair: (before: any MTLTexture, after: any MTLTexture), share: Double, lanes: Range<Int>, unit: parameter_unit, scale: Float = 1, offset: Float = 0
+    ) -> Field {
+        let after = field(pair.after, lanes: lanes, unit: unit, scale: scale, offset: offset)
+        return share < 1 ? field(pair.before, lanes: lanes, unit: unit, scale: scale, offset: offset).combined(.over, with: after, share: Float(share)) : after
     }
 
     private func descriptor(_ format: MTLPixelFormat) -> MTLTextureDescriptor {
@@ -78,5 +85,21 @@ extension SimulationSpace.Grid {
         (descriptor.width, descriptor.height, descriptor.depth) = (cells.x, cells.y, cells.z)
         (descriptor.usage, descriptor.storageMode) = ([.shaderRead, .shaderWrite], .private)
         return descriptor
+    }
+}
+
+extension EffectTextures {
+    internal func content(for fields: [Field?], in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> FieldPicture? {
+        switch (source, fields.contains { field in field?.readsContent == true }) {
+        case (let source?, true): .texture(try graph.lightened(source, in: frame.context), holds: .color)
+        case (nil, _), (_, false): nil
+        }
+    }
+}
+
+extension Field {
+    internal func beside(_ second: Self?) -> Self {
+        let first = combined(.product, with: .value(SIMD4(1, 0, 0, 0)), lanes: (.x, .each))
+        return second.map { second in first.combined(.sum, with: second.combined(.product, with: .value(SIMD4(0, 1, 0, 0)), lanes: (.x, .each))) } ?? first
     }
 }

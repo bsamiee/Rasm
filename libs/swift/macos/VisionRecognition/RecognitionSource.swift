@@ -18,36 +18,40 @@ extension RecognitionSource {
     func recognize<Request: TextRecognitionRequest>(
         _ request: Request, orientation stated: CGImagePropertyOrientation?
     ) async throws(RecognitionError) -> (observations: Request.Result, space: ImageSpace) {
-        let (size, orientation) = try properties(orientation: stated)
-        let handler =
-            switch self {
-            case .image(let image): ImageRequestHandler(image, orientation: orientation)
-            case .pixels(let pixels): pixels.withUnsafeBuffer { buffer in ImageRequestHandler(buffer, orientation: orientation) }
-            case .data(let data): ImageRequestHandler(data, orientation: orientation)
-            case .file(let file): ImageRequestHandler(file, orientation: orientation)
-            }
-        let observations = try await RecognitionError.catching {
+        try await RecognitionError.catching {
             try Task.checkCancellation()
-            return try await handler.perform(request)
+            defer { extendLifetime(self) }
+            let orientation = stated ?? .up
+            let (handler, size, applied): (ImageRequestHandler, CGSize, CGImagePropertyOrientation) =
+                switch self {
+                case .image(let image): Self.input(image, orientation: orientation)
+                case .pixels(let pixels): (pixels.withUnsafeBuffer { ImageRequestHandler($0, orientation: orientation) }, CGSize(width: pixels.size.width, height: pixels.size.height), orientation)
+                case .data(let data): try Self.primaryImage(in: CGImageSourceCreateWithData(data as CFData, nil), orientation: stated)
+                case .file(let file): try Self.primaryImage(in: CGImageSourceCreateWithURL(file as CFURL, nil), orientation: stated)
+                }
+            let observations = try await handler.perform(request)
+            try Task.checkCancellation()
+            return (observations, ImageSpace(size: size, orientation: applied, region: request.regionOfInterest))
         }
-        return (observations, ImageSpace(size: size, orientation: orientation, region: request.regionOfInterest))
     }
 
-    private func properties(orientation stated: CGImagePropertyOrientation?) throws(RecognitionError) -> (size: CGSize, orientation: CGImagePropertyOrientation) {
-        switch self {
-        case .image(let image): (CGSize(width: image.width, height: image.height), stated ?? .up)
-        case .pixels(let pixels): (CGSize(width: pixels.size.width, height: pixels.size.height), stated ?? .up)
-        case .data(let data): try Self.properties(of: CGImageSourceCreateWithData(data as CFData, nil), orientation: stated)
-        case .file(let file): try Self.properties(of: CGImageSourceCreateWithURL(file as CFURL, nil), orientation: stated)
-        }
+    private static func input(_ image: CGImage, orientation: CGImagePropertyOrientation) -> (ImageRequestHandler, CGSize, CGImagePropertyOrientation) {
+        (ImageRequestHandler(image, orientation: orientation), CGSize(width: image.width, height: image.height), orientation)
     }
 
-    private static func properties(of source: CGImageSource?, orientation stated: CGImagePropertyOrientation?) throws(RecognitionError) -> (size: CGSize, orientation: CGImagePropertyOrientation) {
-        let fields = source.flatMap { source in CGImageSourceCopyPropertiesAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), nil) as? [CFString: Any] }
-        let embedded = (fields?[kCGImagePropertyOrientation] as? UInt32).flatMap(CGImagePropertyOrientation.init(rawValue:))
-        return switch (fields?[kCGImagePropertyPixelWidth] as? Int, fields?[kCGImagePropertyPixelHeight] as? Int) {
-        case (let width?, let height?): (CGSize(width: width, height: height), stated ?? embedded ?? .up)
-        case (nil, _), (_, nil): throw .vision(VisionError.invalidImage("Image properties cannot be read") as NSError)
+    private static func primaryImage(in source: CGImageSource?, orientation: CGImagePropertyOrientation?) throws(VisionError) -> (ImageRequestHandler, CGSize, CGImagePropertyOrientation) {
+        let primary = source.flatMap { source in
+            let index = CGImageSourceGetPrimaryImageIndex(source)
+            return CGImageSourceCreateImageAtIndex(source, index, nil).map { image in
+                let applied =
+                    orientation ?? ((CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any])?[kCGImagePropertyOrientation] as? UInt32).flatMap(
+                        CGImagePropertyOrientation.init(rawValue:)) ?? .up
+                return input(image, orientation: applied)
+            }
+        }
+        return switch primary {
+        case let primary?: primary
+        case nil: throw .invalidImage("Cannot decode the primary image")
         }
     }
 }
@@ -66,13 +70,18 @@ struct ImageSpace {
     }
 
     func quad(_ box: some QuadrilateralProviding) -> RecognitionQuad? {
-        let corners = [box.topLeft, box.topRight, box.bottomLeft, box.bottomRight].map { corner in corner.toImageCoordinates(from: region, imageSize: size, origin: .upperLeft) }
-        return corners.allSatisfy { corner in corner.x.isFinite && corner.y.isFinite }
-            ? RecognitionQuad(upperLeft: corners[0], upperRight: corners[1], lowerLeft: corners[2], lowerRight: corners[3]) : nil
+        func point(_ corner: NormalizedPoint) -> CGPoint? {
+            let point = corner.toImageCoordinates(from: region, imageSize: size, origin: .upperLeft)
+            return point.x.isFinite && point.y.isFinite ? point : nil
+        }
+        return switch (point(box.topLeft), point(box.topRight), point(box.bottomLeft), point(box.bottomRight)) {
+        case (let upperLeft?, let upperRight?, let lowerLeft?, let lowerRight?): RecognitionQuad(upperLeft: upperLeft, upperRight: upperRight, lowerLeft: lowerLeft, lowerRight: lowerRight)
+        default: nil
+        }
     }
 
     func bounds(_ content: some BoundingRegionProviding) -> CGRect? {
         let rect = content.boundingRegion.boundingBox.toImageCoordinates(from: region, imageSize: size, origin: .upperLeft)
-        return [rect.minX, rect.minY, rect.width, rect.height].allSatisfy(\.isFinite) ? rect : nil
+        return rect.minX.isFinite && rect.minY.isFinite && rect.width.isFinite && rect.height.isFinite ? rect : nil
     }
 }

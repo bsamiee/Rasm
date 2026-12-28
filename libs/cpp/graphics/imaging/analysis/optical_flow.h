@@ -22,13 +22,13 @@ enum { imaging_flow_most_steps = 32, imaging_flow_most_halvings = 4 };
 typedef enum __attribute__((enum_extensibility(closed))) imaging_flow_role : uint32_t {
     imaging_flow_role_first MEANING("The earlier picture, in linear light"),
     imaging_flow_role_second MEANING("The later picture"),
-    imaging_flow_role_forward MEANING(
-        "Motion of the first picture. Found here it leads to the second, in pixels of its own size with confidence in the third lane, below 0 all over where the two are two shots"),
+    imaging_flow_role_forward
+    MEANING("Motion of the first picture. Found here it leads to the second, in pixels of its own size with confidence in the third lane, below 0 all over where the two are two shots"),
     imaging_flow_role_backward MEANING("Motion of the second picture. Found here it leads back to the first"),
     imaging_flow_role_picture MEANING("The frame between them")
 } imaging_flow_role;
 
-typedef struct Imaging_flow {
+typedef struct SUBJECT(motion) Imaging_flow {
     float contrast PARAMETER(parameter_unit_one, 0.0001F, 1.0F, "Lightness step a pixel below which a patch takes the motion around it") USUAL(0.002F, 0.05F);
     float outlier PARAMETER(parameter_unit_one, 0.0001F, 1.0F, "Lightness error at which a texel loses half its say, as where a surface comes into view") USUAL(0.05F, 0.2F);
     float reach PARAMETER(parameter_unit_short_side, 0.0F, 16.0F, "Farthest a point moves from one picture to the other") USUAL(0.01F, 0.5F);
@@ -41,7 +41,7 @@ typedef struct Imaging_flow {
         USUAL(0, 2);
 } Imaging_flow;
 
-typedef struct Imaging_frame_between {
+typedef struct SUBJECT(motion) Imaging_frame_between {
     Imaging_flow flow MEANING("How motion is found where the caller holds none. Its reach also bounds how far a motion the caller holds is followed");
     motion_field forward MEANING("What the caller's motion of the first picture means, its moment counted from that picture. Held alone, it moves the second picture too");
     motion_field backward MEANING("The same of the second picture");
@@ -62,11 +62,11 @@ PRESET Imaging_flow imaging_flow_footage = {.contrast = 0.004F, .outlier = 0.12F
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] MEANING("Passes that find the motion between two pictures, each way") size_t
-    imaging_flow_plan(const Imaging_flow* flow, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that find the motion between two pictures, each way") size_t imaging_flow_plan(
+    const Imaging_flow* flow, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING("Passes that show the frame at a moment between two pictures, along the motion the caller holds or the one found here") size_t
-    imaging_frame_between_plan(const Imaging_frame_between* between, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that show the frame at a moment between two pictures, along the motion the caller holds or the one found here") size_t imaging_frame_between_plan(
+    const Imaging_frame_between* between, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

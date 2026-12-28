@@ -6,7 +6,7 @@ internal import Imaging
 internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
-internal import SwiftUI
+internal import ShadingLayout
 internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -76,52 +76,68 @@ private func slopedInLog(_ color: SIMD3<Float>, _ slope: SIMD3<Float>) -> SIMD3<
     return SIMD3(sloped(color.x, slope.x), sloped(color.y, slope.y), sloped(color.z, slope.z))
 }
 
+private func lifted(_ color: SIMD3<Float>) -> SIMD3<Float> {
+    let beneath = 1 - simd_clamp(color, .zero, .one)
+    return (color + 0.05 * beneath * beneath).mapped { channel in copysign(pow(abs(channel), 1.1), channel) }
+}
+
+private func vignetted(_ source: Picture, _ x: Int, _ y: Int) -> SIMD3<Float> {
+    let extent = SIMD2(Float(source.texels.width), Float(source.texels.height))
+    let reach = 4 * simd_length_squared(SIMD2(Float(x), Float(y)) + 0.5 - extent / 2) / simd_length_squared(extent)
+    let sent = 1 / (1 + 2.2 * reach)
+    return (1 - 0.45 * (1 - sent * sent)) * source[x, y].rgb
+}
+
+private func risen(_ source: Picture, _ x: Int, _ y: Int) -> SIMD3<Float> { exp2(2 * (Float(x) + 0.5) / Float(source.texels.width)) * source[x, y].rgb }
+
 // --- [GRADES]
 
-private let colorEffects = [
-    EffectCase(ColorGradeEffect.Grade.exposure(stops: 0.5), ["step": "exposure"], answer: maps { color in color * Float(2).squareRoot() }),
-    EffectCase(
-        ColorGradeEffect.Grade.channelMixer(red: SIMD3(0.9, 0.1, 0), green: SIMD3(0.05, 0.9, 0.05), blue: SIMD3(0, 0.15, 0.85)), ["step": "channelMixer"],
+private func graded(_ step: String, _ steps: [ColorStep], answer: @escaping @Sendable (_ source: Picture, _ output: Picture) -> [Claim]) -> EffectCase {
+    EffectCase(Grade(steps), ["step": step], answer: answer)
+}
+
+private let across = Field.ramp(from: .zero, to: SIMD3(1, 0, 0))
+private let blue = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0, 0, 1))
+
+private let steps = [
+    graded("exposure", [.exposure(stops: 0.5)], answer: maps { color in color * Float(2).squareRoot() }),
+    graded("exposureOverField", [.exposure(stops: 0, .varying(\.stops, following: Following(across, at: [.init(0, 0), .init(1, 2)], blend: .linear)))], answer: equals(risen)),
+    graded(
+        "mixer", [.mixer(red: SIMD3(0.9, 0.1, 0), green: SIMD3(0.05, 0.9, 0.05), blue: SIMD3(0, 0.15, 0.85))],
         answer: grades { color in SIMD3(0.9 * color.x + 0.1 * color.y, 0.05 * color.x + 0.9 * color.y + 0.05 * color.z, 0.15 * color.y + 0.85 * color.z) }),
-    EffectCase(ColorGradeEffect.WideGamut(gamutCompress: 1), answer: grades(gamutCompressed)),
-    EffectCase(ColorGradeEffect.Grade.cdl(slope: SIMD3(1.1, 1, 0.9)), ["step": "cdl"], answer: grades(within: 0.015) { color in slopedInLog(color, SIMD3(1.1, 1, 0.9)) }),
-    EffectCase(ColorGradeEffect.Mixer(saturationShift: 0.2), answer: changes(detail: 0.9...1.3, touched: 0.02...1)),
-    EffectCase(ColorGradeEffect.ParametricCurves(shadowLift: 0.05, midtoneGamma: 1.1), answer: changes(light: 0.85...1.3, touched: 0.9...1)),
-    EffectCase(ColorGradeEffect.RGBCurves(master: [SIMD3(0, 0, 1), SIMD3(0.5, 0.58, 1.1), SIMD3(1, 1, 1)]), answer: changes(light: 1.02...1.4, touched: 0.9...1)),
-    EffectCase(ColorGradeEffect.Blend(color: Color(.sRGBLinear, red: 0.9, green: 0.3, blue: 0.05)), answer: grades { color in 0.5 * (color + SIMD3(0.9, 0.3, 0.05)) }),
-    EffectCase(
-        ColorGradeEffect.GradientMap(ColorGradient(colors: [PerceptualColor.black, .white], interpolation: .oklab)), ["gradient": "luminance"],
-        answer: grades { color in SIMD3(repeating: color.luminance) }),
-    EffectCase(ColorGradeEffect.ChromaKey(keyColor: .blue), answer: changes(light: 0.3...0.999, touched: 0.01...0.95, balance: nil)),
-    EffectCase(ColorGradeEffect.Vignette(), answer: changes(light: 0.6...0.995, detail: 0.6...1, balance: 0.6...1)),
-    EffectCase(ColorGradeEffect.ToneMap(curve: .aces(), input: .scene(.sRGB)), ["curve": "aces"], answer: grades(acesFitted)),
-    EffectCase(ColorGradeEffect.ToneMap(curve: .pbrNeutral, input: .scene(.sRGB)), ["curve": "pbrNeutral"], answer: grades(khronosNeutral)),
-    EffectCase(ColorGradeEffect.ToneMap(curve: .reinhard(), input: .scene(.sRGB)), ["curve": "reinhard"], answer: grades { color in color / (1 + simd_abs(color)) }),
-    EffectCase(ColorGradeEffect.ToneMap(curve: .filmic(), input: .scene(.sRGB)), ["curve": "filmic"], answer: grades(hable)),
-    EffectCase(ColorGradeEffect.ToneMap(curve: .bt2390(), input: .scene(.sRGB)), ["curve": "bt2390"], answer: grades(within: 0.008, bt2390)),
-    EffectCase(
-        ColorGradeEffect.Threshold(mode: .threshold, foreground: .white, background: .black), ["mode": "threshold"],
-        answer: grades(within: 0.02) { color in SIMD3(repeating: simd_smoothstep(0.45, 0.55, color.luminance)) }),
-    EffectCase(["lattice": "\(lutSize)"], answer: maps(over: 0.97...1, warmed)) { _ throws(RenderingError) in
-        try ColorGradeEffect.Cube(
-            cube: ColorCube(
-                size: lutSize,
-                samples: (0..<(lutSize * lutSize * lutSize)).map { index in
-                    warmed(SIMD3(Float(index % lutSize), Float((index / lutSize) % lutSize), Float(index / (lutSize * lutSize))) / Float(lutSize - 1))
-                }))
+    graded("gamut", [.gamut(compressing: 1)], answer: grades(gamutCompressed)),
+    graded("cdl", [.cdl(slope: SIMD3(1.1, 1, 0.9))], answer: grades(within: 0.015) { color in slopedInLog(color, SIMD3(1.1, 1, 0.9)) }),
+    graded("selective", [.selective(chroma: 1.2, within: .canvas.keyed(near: SIMD3<Float>(blue.linear(.sRGB)), hue: 0.25))], answer: changes(detail: 0.9...1.3, touched: 0.02...1)),
+    graded("primary", [.primary(lift: SIMD3(repeating: 0.05), gamma: SIMD3(repeating: 1.1))], answer: grades(lifted)),
+    graded("curves", [.curves(master: [SIMD3(0, 0, 1), SIMD3(0.5, 0.58, 1.1), SIMD3(1, 1, 1)])], answer: changes(light: 1.02...1.4, touched: 0.9...1)),
+    graded("fill", [.fill(PerceptualColor(gamut: .sRGB, linear: SIMD3(0.9, 0.3, 0.05), alpha: 0.5))], answer: grades { color in 0.5 * (color + SIMD3(0.9, 0.3, 0.05)) }),
+    graded("gradient", [.gradient(ColorGradient(colors: [PerceptualColor.black, .white], interpolation: .oklab))], answer: grades { color in SIMD3(repeating: color.luminance) }),
+    graded("key", [.key(blue)], answer: changes(light: 0.3...0.999, touched: 0.01...0.95, balance: nil)), graded("vignette", [.vignette()], answer: equals(vignetted)),
+    graded("aces", [.tone(.aces)], answer: grades(acesFitted)), graded("neutral", [.tone(.neutral)], answer: grades(khronosNeutral)),
+    graded("reinhard", [.tone(.reinhard())], answer: grades { color in color / (1 + simd_abs(color)) }),
+    graded("filmic", [.exposure(stops: 1), .tone(.filmic())], answer: grades(hable)), graded("display", [.display(peak: 203)], answer: grades(within: 0.008, bt2390)),
+    graded("matte", [.matte(background: .black)], answer: grades(within: 0.02) { color in SIMD3(repeating: simd_smoothstep(0.45, 0.55, color.luminance)) }),
+    EffectCase(["step": "cube", "lattice": "\(lutSize)"], answer: maps(over: 0.97...1, warmed)) { _ throws(RenderingError) in
+        let samples = (0..<(lutSize * lutSize * lutSize)).map { index in
+            warmed(SIMD3(Float(index % lutSize), Float((index / lutSize) % lutSize), Float(index / (lutSize * lutSize))) / Float(lutSize - 1))
+        }
+        let cube = try ColorCube(size: lutSize, samples: samples)
+        return Grade([.cube(cube)])
     }
 ]
 
-private let ditherModes: KeyValuePairs<String, MediaEffect.DitherMode> = ["bayer": .bayer(), "blueNoise": .blueNoise, "whiteNoise": .whiteNoise]
+private let patterns: KeyValuePairs<String, Dither_parameters> = [
+    "bayer": .init(.threshold_code_dispersed, period: 1, doublings: 2), "blueNoise": .init(.threshold_code_sequence, period: 1), "whiteNoise": .init(.threshold_code_white, period: 1)
+]
 
-private let dithers = ditherModes.map { name, mode in
-    let dither = MediaEffect.Dither(mode: mode)
-    return EffectCase(dither, ["mode": name]) { source, output in
-        let steps = Float(dither.levels) - 1
-        let reach = 0.5 * Float(1 + dither.spread) / steps + 0.002
+private let dithers = patterns.map { name, pattern in
+    let (levels, amount): (Float, Float) = (6, 0.85)
+    return EffectCase(Grade([.quantized(levels: levels, amount: amount, by: pattern, curve: .linear)]), ["step": "quantized", "pattern": name]) { source, output in
+        let codes = levels - 1
+        let reach = 0.5 * (1 + amount) / codes + 0.002
         let placed = zip(source.texels.values, output.texels.values).count { own, shown in
-            let codes = steps * shown
-            return simd_reduce_max(simd_abs(codes - codes.rounded(.toNearestOrAwayFromZero))) < 0.01 && simd_reduce_max(simd_abs(shown - own)) <= reach
+            let level = codes * shown
+            return simd_reduce_max(simd_abs(level - level.rounded(.toNearestOrAwayFromZero))) < 0.01 && simd_reduce_max(simd_abs(shown - own)) <= reach
         }
         return [Claim("share of texels on a level no farther than the dither reaches", Float(placed) / Float(source.texels.values.count), in: 0.999...1)]
             + changes(light: 0.95...1.05, detail: 1.05...4, touched: 0.95...1, balance: 0.8...1.2)(source, output)
@@ -141,7 +157,7 @@ private func expectedGain(_ standard: SIMD4<Float>, _ hdr: SIMD4<Float>, _ chann
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal func registerColor() {
-    registerEffects(colorEffects + dithers)
+    registerEffects(steps + dithers)
 
     gainChannels.forEach { name, channels in
         let map = GainMap(minimumLogGain: .zero, maximumLogGain: SIMD3(repeating: 2), headroom: 1...4, channels: channels)

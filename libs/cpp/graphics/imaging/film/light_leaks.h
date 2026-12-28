@@ -9,7 +9,7 @@
 
 typedef enum Light_leak_limit : uint32_t { light_leak_limit_leaks = 16U, light_leak_limit_openings = 255U } Light_leak_limit;
 
-typedef struct Light_leak {
+typedef struct SUBJECT(light) Light_leak {
     Film_frame frame SUPPLIED("Film the light falls on, and where the frame lies on it");
     film_place_code place MEANING("Whether the gaps stay with the camera, or the strip took the light before it ran");
     Film_span span MEANING("Frames the light falls on");

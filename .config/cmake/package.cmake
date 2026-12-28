@@ -457,6 +457,7 @@ function(package_member)
 
     set(compile
         -Weverything
+        -Wno-align-mismatch
         -Wno-c++98-compat-pedantic
         -Wno-c23-extensions
         -Wno-missing-designated-field-initializers

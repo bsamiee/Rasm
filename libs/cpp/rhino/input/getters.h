@@ -7,6 +7,7 @@
 #include "rhino/geometry.h"
 #include "rhino/guides.h"
 #include "rhino/identities.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -26,7 +27,7 @@ typedef enum __attribute__((flag_enum)) rhino_getter_flags : uint32_t {
 
 typedef struct rhino_getter_settings {
     const rhino_guide* _Nullable guide;
-    const void* _Nullable geometry;
+    const ON_Geometry* _Nullable geometry;
     rhino_text preview;
     rhino_getter_flags flags;
     uint32_t reserved;
@@ -102,11 +103,11 @@ typedef struct rhino_input_state {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rhino_status rhino_getter_configure(void* getter, const rhino_getter_settings* settings);
+[[gnu::nothrow]] rhino_status rhino_getter_configure(CRhinoGet* getter, const rhino_getter_settings* settings);
 
-[[gnu::nothrow]] rhino_status rhino_number_option_add(void* getter, const rhino_number_option* option, int32_t* index);
+[[gnu::nothrow]] rhino_status rhino_number_option_add(CRhinoGet* getter, const rhino_number_option* option, int32_t* index);
 
-[[gnu::nothrow]] rhino_status rhino_snap_read(void* _Nullable getter, uint32_t view, rhino_point point, rhino_snap* snap);
+[[gnu::nothrow]] rhino_status rhino_snap_read(CRhinoGetPoint* _Nullable getter, uint32_t view, rhino_point point, rhino_snap* snap);
 
 [[gnu::nothrow]] rhino_status rhino_input_state_read(uint32_t document, rhino_input_state* state);
 

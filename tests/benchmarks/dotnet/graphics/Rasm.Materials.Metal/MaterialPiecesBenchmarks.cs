@@ -1,7 +1,8 @@
 using System.Numerics;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
-using Rasm.Geometry.Paths;
+using Rasm.Geometry.Curves;
+using Rasm.Materials.Designs;
 
 namespace Rasm.Materials.Metal.Benchmarks;
 
@@ -12,7 +13,7 @@ public class MaterialPiecesBenchmarks {
     private const float Length = 0.225f;
     private const float Height = 0.075f;
 
-    private MaterialLibrary? _library;
+    private MetalMaterials? _library;
     private MaterialDesign? _design;
     private MaterialPieces? _last;
     private int _step;
@@ -31,7 +32,7 @@ public class MaterialPiecesBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        _library = MaterialLibrary.Default.Run();
+        _library = MetalMaterials.Default.Run();
         _design = MaterialDesign.Of("wall", MaterialPresets.material_fired_clay_extruded, _library).ThrowIfFail();
         Verify();
     }

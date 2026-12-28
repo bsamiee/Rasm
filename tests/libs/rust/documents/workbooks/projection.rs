@@ -27,17 +27,14 @@ fn imports_absolute_columns_in_the_requested_order_with_typed_values() -> Result
         Data::Int(i64::MAX),
     ]])?;
     let mapping = [(17, count), (16, observed), (15, date), (14, interval), (13, failure), (12, label)];
-    assert_eq!(
-        Import::new(mapping)?.range(&source, Coverage::Overlay(None)).collect::<Result<Vec<_>, _>>()?,
-        [(6, vec![
-            (count, LiteralValue::Int(i64::MAX)),
-            (observed, LiteralValue::DateTime(when)),
-            (date, LiteralValue::Date(started)),
-            (interval, LiteralValue::Duration(TimeDelta::nanoseconds(-2_000_000_001))),
-            (failure, ExcelError::new(ExcelErrorKind::Ref).into()),
-            (label, LiteralValue::Text("0014".to_owned())),
-        ])]
-    );
+    assert_eq!(Import::new(mapping)?.range(&source, Coverage::Overlay(None)).collect::<Result<Vec<_>, _>>()?, [(6, vec![
+        (count, LiteralValue::Int(i64::MAX)),
+        (observed, LiteralValue::DateTime(when)),
+        (date, LiteralValue::Date(started)),
+        (interval, LiteralValue::Duration(TimeDelta::nanoseconds(-2_000_000_001))),
+        (failure, ExcelError::new(ExcelErrorKind::Ref).into()),
+        (label, LiteralValue::Text("0014".to_owned())),
+    ])]);
     assert_matches!(Import::new([(11, count)])?.range(&source, Coverage::Overlay(None)).next(), None);
     assert_matches!(Import::new([(12, count), (13, count)]), Err(ModelError::DuplicateField(field)) if field == count);
     Ok(())
@@ -50,21 +47,15 @@ fn applies_sparse_workbook_rows_by_key_without_erasing_absent_fields() -> Result
     let sheet = SheetId(Uuid::from_u128(7));
     let model = Sheet {
         primary: Some(key),
-        ..Sheet::new("Inventory", [
-            (key, Field { unique: true, ..Field::new("SKU", FieldKind::Text) }),
-            (label, Field::new("Label", FieldKind::Text)),
-            (stock, Field::new("Stock", FieldKind::Number)),
-        ])
+        ..Sheet::new("Inventory", [(key, Field { unique: true, ..Field::new("SKU", FieldKind::Text) }), (label, Field::new("Label", FieldKind::Text)), (stock, Field::new("Stock", FieldKind::Number))])
     };
     let mut workspace = Workspace::new([(WorkbookId(Uuid::from_u128(8)), Workbook::new("Inventory", [(sheet, model)]))])?;
-    workspace.edit(|edit| edit.insert(sheet, existing, [
-        (key, LiteralValue::Text("0007".into())),
-        (label, LiteralValue::Text("Warehouse".into())),
-        (stock, LiteralValue::Number(12.0)),
-    ]))?;
+    workspace.edit(|edit| edit.insert(sheet, existing, [(key, LiteralValue::Text("0007".into())), (label, LiteralValue::Text("Warehouse".into())), (stock, LiteralValue::Number(12.0))]))?;
 
     let mut workbook = rust_xlsxwriter::Workbook::new();
-    workbook.add_worksheet().set_name("Inventory")?
+    workbook
+        .add_worksheet()
+        .set_name("Inventory")?
         .write_string(4, 0, "0007")?
         .write_blank(4, 2, &rust_xlsxwriter::Format::new().set_bold())?
         .write_string(6, 1, "unselected cell")?
@@ -96,16 +87,15 @@ fn replacement_pads_only_the_declared_rows_and_columns_for_both_source_shapes() 
     let [left, right, copy, outside] = [1, 2, 3, 4].map(|id| FieldId(Uuid::from_u128(id)));
     let import = Import::new([(9, right), (8, left), (10, outside), (9, copy)])?;
     let area = Dimensions::new((8, 8), (11, 9));
-    let dense = grid((7, 8), [
-        [Data::from("A heading"), Data::from("B heading"), Data::from("C heading")],
-        [Data::Int(7), Data::Empty, Data::Int(90)],
-        [Data::Empty, Data::Empty, Data::Empty],
-        [Data::Int(8), Data::Int(9), Data::Int(100)],
-    ])?;
-    let sparse = || [
-        ((7, 8), Data::from("A heading")), ((8, 8), Data::Int(7)), ((8, 9), Data::Empty), ((8, 10), Data::Int(90)),
-        ((10, 8), Data::Int(8)), ((10, 9), Data::Int(9)), ((10, 10), Data::Int(100)),
-    ].map(|(position, value)| Ok(calamine::Cell::new(position, value)));
+    let dense = grid((7, 8), [[Data::from("A heading"), Data::from("B heading"), Data::from("C heading")], [Data::Int(7), Data::Empty, Data::Int(90)], [Data::Empty, Data::Empty, Data::Empty], [
+        Data::Int(8),
+        Data::Int(9),
+        Data::Int(100),
+    ]])?;
+    let sparse = || {
+        [((7, 8), Data::from("A heading")), ((8, 8), Data::Int(7)), ((8, 9), Data::Empty), ((8, 10), Data::Int(90)), ((10, 8), Data::Int(8)), ((10, 9), Data::Int(9)), ((10, 10), Data::Int(100))]
+            .map(|(position, value)| Ok(calamine::Cell::new(position, value)))
+    };
 
     let clear = |field| (field, LiteralValue::Empty);
     let populated = vec![(right, LiteralValue::Int(9)), (left, LiteralValue::Int(8)), (copy, LiteralValue::Int(9))];
@@ -113,10 +103,7 @@ fn replacement_pads_only_the_declared_rows_and_columns_for_both_source_shapes() 
     let blank = vec![clear(right), clear(left), clear(copy)];
     let overlay = Coverage::Overlay(Some(area));
     assert_eq!(import.range(&dense, overlay).collect::<Result<Vec<_>, _>>()?, [(8, vec![first.clone()]), (10, populated.clone())]);
-    assert_eq!(
-        import.cells(sparse(), overlay).collect::<Result<Vec<_>, _>>()?,
-        [(8, vec![clear(right), first.clone(), clear(copy)]), (10, populated.clone())],
-    );
+    assert_eq!(import.cells(sparse(), overlay).collect::<Result<Vec<_>, _>>()?, [(8, vec![clear(right), first.clone(), clear(copy)]), (10, populated.clone())],);
     let replacement = Coverage::Replace(area);
     let expected = [(8, vec![clear(right), first, clear(copy)]), (9, blank.clone()), (10, populated), (11, blank)];
     assert_eq!(import.range(&dense, replacement).collect::<Result<Vec<_>, _>>()?, expected);
@@ -151,12 +138,15 @@ fn sparse_rows_expose_duplicate_cells_and_stop_when_row_order_reverses() -> Resu
 fn sparse_rows_do_not_expose_a_record_interrupted_by_a_read_error() -> Result<(), Failure> {
     let field = FieldId(Uuid::from_u128(1));
     let import = Import::new([(2, field)])?;
-    let mut rows = import.cells([
-        Ok(calamine::Cell::new((1, 2), Data::Int(7))),
-        Ok(calamine::Cell::new((2, 2), Data::Int(9))),
-        Err(calamine::Error::Msg("interrupted worksheet")),
-        Ok(calamine::Cell::new((3, 2), Data::Int(10))),
-    ], Coverage::Overlay(None));
+    let mut rows = import.cells(
+        [
+            Ok(calamine::Cell::new((1, 2), Data::Int(7))),
+            Ok(calamine::Cell::new((2, 2), Data::Int(9))),
+            Err(calamine::Error::Msg("interrupted worksheet")),
+            Ok(calamine::Cell::new((3, 2), Data::Int(10))),
+        ],
+        Coverage::Overlay(None),
+    );
     assert_eq!(rows.next().transpose()?, Some((1, vec![(field, LiteralValue::Int(7))])));
     assert_matches!(rows.next(), Some(Err(ProjectionError::Workbook(WorkbooksError::Read(calamine::Error::Msg("interrupted worksheet"))))));
     assert_matches!(rows.next(), None);
@@ -179,10 +169,7 @@ fn import_reports_the_exact_host_error_code_when_the_engine_has_no_equivalent() 
 fn iso_clock_times_keep_their_type_and_chrono_leap_seconds_cannot_be_written_as_a_duration() -> Result<(), Failure> {
     let field = FieldId(Uuid::from_u128(1));
     let record = RecordId(Uuid::from_u128(2));
-    let [clock, leap] = [
-        NaiveTime::from_hms_nano_opt(9, 17, 6, 123_456_789).ok_or(Location::caller())?,
-        NaiveTime::from_hms_nano_opt(23, 59, 59, 1_250_000_000).ok_or(Location::caller())?,
-    ];
+    let [clock, leap] = [NaiveTime::from_hms_nano_opt(9, 17, 6, 123_456_789).ok_or(Location::caller())?, NaiveTime::from_hms_nano_opt(23, 59, 59, 1_250_000_000).ok_or(Location::caller())?];
     let range = grid((4, 6), [[Data::DateTimeIso(clock.to_string())], [Data::DateTimeIso(leap.to_string())]])?;
     let import = Import::new([(6, field)])?;
     let times = import.range(&range, Coverage::Overlay(None)).collect::<Result<Vec<_>, _>>()?;
@@ -202,10 +189,10 @@ fn projects_selected_record_order_and_fields_into_an_xlsx_writer() -> Result<(),
     let [location, stock, archived_location] = [4, 5, 9].map(|n| FieldId(Uuid::from_u128(n)));
     let [north, west, other] = [6, 7, 8].map(|n| RecordId(Uuid::from_u128(n)));
     let fields = [(location, Field::new("Location", FieldKind::Text)), (stock, Field::new("Stock", FieldKind::Integer))];
-    let mut data = Workspace::new([(book, Workbook::new("Inventory", [
-        (sheet, Sheet::new("Available", fields)),
-        (elsewhere, Sheet::new("Archive", [(archived_location, Field::new("Location", FieldKind::Text))])),
-    ]))])?;
+    let mut data = Workspace::new([(
+        book,
+        Workbook::new("Inventory", [(sheet, Sheet::new("Available", fields)), (elsewhere, Sheet::new("Archive", [(archived_location, Field::new("Location", FieldKind::Text))]))]),
+    )])?;
     data.edit(|draft| {
         draft.insert(sheet, north, [(location, LiteralValue::Text("North".to_owned())), (stock, LiteralValue::Int(12))])?;
         draft.insert(sheet, west, [(location, LiteralValue::Text("West".to_owned())), (stock, LiteralValue::Int(0))])?;
@@ -218,10 +205,7 @@ fn projects_selected_record_order_and_fields_into_an_xlsx_writer() -> Result<(),
     let table = columns.range([west, north], Cell::to_data)?;
     let mut output = rust_xlsxwriter::Workbook::new();
     xlsx::block(output.add_worksheet(), (3, 8), &table)?;
-    assert_eq!(
-        xlsx_sheet(output.save_to_buffer()?)?,
-        grid((3, 8), [[Data::from("Stock"), Data::from("Location")], [Data::Float(0.0), Data::from("West")], [Data::Float(12.0), Data::from("North")]])?
-    );
+    assert_eq!(xlsx_sheet(output.save_to_buffer()?)?, grid((3, 8), [[Data::from("Stock"), Data::from("Location")], [Data::Float(0.0), Data::from("West")], [Data::Float(12.0), Data::from("North")]])?);
     assert_matches!(columns.rows([other], Cell::to_data).next(), Some(Err(ProjectionError::Model(ModelError::WrongSheet { record, sheet: target }))) if record == other && target == sheet);
     assert_matches!(columns.range(core::iter::repeat_n(north, MAX_CELLS), Cell::to_data), Err(ProjectionError::Range(_)));
     Ok(())

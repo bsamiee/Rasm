@@ -6,7 +6,6 @@ using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using BitFaster.Caching;
-using CoreImage;
 using Foundation;
 using Metal;
 using Rasm.Imaging;
@@ -16,6 +15,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
 using Rasm.Imaging.Shading;
+using Rasm.Imaging.Video;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Passes;
@@ -29,6 +29,52 @@ namespace Rasm.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public sealed record GpuSupport {
+    [Description("Largest picture a renderer draws. A texture may be larger on some GPUs")]
+    public required PixelExtent Largest { get; init; }
+
+    [Description("Whether the renderer was given a denoiser, which no GPU brings by itself")]
+    public bool Denoising { get; internal init; }
+
+    [Description("Enlargement of one picture on its own")]
+    public required Option<(float Least, float Most)> SpatialScaling { get; init; }
+
+    [Description("Enlargement of a moving view from its depth and motion")]
+    public required Option<(float Least, float Most)> TemporalScaling { get; init; }
+
+    [Description("Enlargement of a noisy moving view that is cleaned on the way")]
+    public required Option<(float Least, float Most)> DenoisedScaling { get; init; }
+
+    [Description("Whether a frame can be made between two others")]
+    public required bool FrameInterpolation { get; init; }
+
+    [Description("What a renderer on this GPU can run, asked without opening one. A GPU no renderer runs on is refused")]
+    public static Fin<GpuSupport> Of(IMTLDevice device)
+        => from runs in Fault.Unless(device.SupportsFamily(MTLGpuFamily.Metal4), MetalReason.Unsupported, device.Name)
+           from largest in PixelExtent.Validated(TexturePool.MaximumExtent, TexturePool.MaximumExtent)
+           let read = Read(device)
+           select new GpuSupport {
+               Largest = largest, SpatialScaling = Within(read.enlargement), TemporalScaling = Within(read.temporal_enlargement), DenoisedScaling = Within(read.denoised_enlargement),
+               FrameInterpolation = read.interpolation.metal3 is not 0u,
+           };
+
+    private static unsafe reconstruction_support Read(IMTLDevice device) => NativeMethods.reconstruction_support_read((void*)(nint)device.Handle);
+
+    private static Option<(float Least, float Most)> Within(reconstruction_effect_support read) => read.metal3 is 0u ? None : Some((read.least_enlargement, read.most_enlargement));
+
+    internal Fin<Unit> Accepts(Picture step)
+        => step switch {
+            Picture.Denoised => Fault.Unless(Denoising, MetalReason.NoDenoiser, nameof(Denoise)),
+            Picture.Reconstructed { Method: var method } => Fault.Unless(method switch {
+                ViewReconstruction.Spatial => SpatialScaling.IsSome,
+                ViewReconstruction.Temporal { Guides.IsSome: var cleaned } => (cleaned ? DenoisedScaling : TemporalScaling).IsSome,
+                ViewReconstruction.Interpolated => FrameInterpolation,
+                ViewReconstruction.Accumulated => true,
+            }, MetalReason.Unsupported, method.GetType().Name),
+            _ => unit,
+        };
+}
+
 public sealed class MetalRenderer : IRenderer, IDisposable {
     private sealed class SharedDevice : IDisposable {
         private readonly ConcurrentDictionary<(Type Kind, object Key), IDisposable> _opened = new();
@@ -39,16 +85,12 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
         internal PipelineCache Pipelines { get; }
         internal TexturePool Textures { get; }
         internal MpsKernelCache MpsKernels { get; }
-        internal GraphCache Graphs { get; }
-        internal HeldResource<CIContext> Context { get; }
 
         internal SharedDevice(IMTLDevice device) {
             Queue = Optional(device.CreateCommandQueue()).ToFin(Fault.Of(MetalReason.Refused, device.Name)).ThrowIfFail();
             Pipelines = new PipelineCache(device);
             Textures = new TexturePool(device);
             MpsKernels = new MpsKernelCache(device);
-            Graphs = new GraphCache(device);
-            Context = new HeldResource<CIContext>(() => CoreImageRendering.Context(Queue));
             _nativeQueue = new HeldResource<IMTL4CommandQueue>(() => Optional(device.CreateMTL4CommandQueue()).ToFin(Fault.Of(MetalReason.Refused, device.Name)));
         }
 
@@ -57,7 +99,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
         public void Dispose() {
             using NSAutoreleasePool pool = new();
-            _ = (toSeq(_opened.Values) + Seq<IDisposable>(_nativeQueue, Graphs, MpsKernels, Pipelines, Textures, Context, Queue))
+            _ = (toSeq(_opened.Values) + Seq<IDisposable>(_nativeQueue, MpsKernels, Pipelines, Textures, Queue))
                 .Map(static owned => Try.lift(owned.Dispose).Run()).Strict().Traverse(identity).As().ThrowIfFail();
         }
     }
@@ -107,8 +149,6 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     public GpuPace Pace { get; }
 
     internal MpsKernelCache MpsKernels => _shared.MpsKernels;
-    internal GraphCache Graphs => _shared.Graphs;
-    internal HeldResource<CIContext> Context => _shared.Context;
     internal Fin<IDenoiser> Denoiser => _denoiser.Value;
 
     [Description("How far the denoiser reads around a pixel, for cleaning a picture in windows that share one input scale")]
@@ -228,8 +268,10 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     private IO<T> Encoded<T>(
         CommandStream buffer, Option<FrameTextures> frame, GraphItem root, Option<IProgress<double>> progress, Option<FramePixels> supplied, Seq<Picture.Measured> readings,
-        string name, Func<CommandScope, IO<T>> made, Func<T, Option<IMTLTexture>> drawn)
+        string name, Func<CommandScope, IO<T>> made, Func<T, Option<IMTLTexture>> drawn, Option<GraphicsStream> coding = default)
         => from graph in IO.lift(() => Graph(root, readings, supplied))
+           from own in IO.lift(coding.Traverse(_ => graph.Digest(root).Map(TextureKey.Pass)).As())
+           from coded in graph.Coded.Filter(row => own != Some(TextureKey.Pass(row.Digest))).IterM(row => Decoded(buffer, row.Picture, row.Frame, row.Digest, supplied))
            let bound = frame.ToSeq().Bind(textures => graph.Identified().Choose(entry =>
                Optional(entry.Node.Work as Work.Supplied).Bind(textures.Bound)
                    .Map(plane => (entry.Node.Digest, Plane: plane, Read: textures.Settled && entry.Required && plane.Digest.IsNone)))).Strict()
@@ -238,11 +280,11 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
            let digests = toHashMap(hashed)
            let contents = toHashMap(bound.Choose(entry => (entry.Plane.Digest || digests.Find(entry.Plane.Texture.Handle)).Map(digest => (entry.Digest, digest))))
            from observed in IO.lift(() => buffer.Resources.Observe(contents))
-           let nodes = graph.Compiled(contents, buffer.Resources.Found)
+           let nodes = graph.Compiled(contents, key => own == Some(key) ? None : buffer.Resources.Found(key))
            let operation = JsonNamingPolicy.SnakeCaseLower.ConvertName(name)
            from scope in IO.lift(() => {
                buffer.Label = buffer.Purpose is CommandPurpose.Lent ? buffer.Label : operation;
-               CommandScope opened = new(this, buffer, frame, graph, operation, nodes.Count, StartSpan(operation), progress);
+               CommandScope opened = new(this, buffer, frame, graph, operation, nodes.Count, StartSpan(operation), progress) { Coding = coding };
                buffer.OnDrop(opened.Drop);
                return opened;
            })
@@ -250,6 +292,28 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
            from released in IO.lift(scope.Drained)
            from _ in IO.lift(() => scope.Finished(drawn(result)).MapFail(scope.Abandon))
            select result;
+
+    // --- [STREAMS]
+
+    private IO<Unit> Decoded(CommandStream buffer, Picture.Generated picture, CodedFrame frame, UInt128 digest, Option<FramePixels> supplied) {
+        return IO.lift(() => buffer.Resources.Found(TextureKey.Pass(digest))).Bind(found => found.IsSome ? unitIO
+            : from own in IO.lift(Fault.Unless(buffer.Purpose is not CommandPurpose.Lent, MetalReason.Unsupported, nameof(CodedFrame)))
+              from streams in IO.lift(() => _shared.Opened(typeof(StreamCache), static _ => Fin.Succ(new StreamCache())))
+              from drawn in IO.lift(() => streams.Taken(frame.Number, number => frame.Earlier(number).Bind(earlier => Digested(new Picture.Generated(picture.Extent, earlier))).ToOption())
+                      .Map(Fin.Succ).IfNone(static () => GraphicsStream.Create().Map(static stream => (Number: -1, Stream: stream))))
+                  .Transferring(resting => toSeq(Range(resting.Number + 1, frame.Number - resting.Number)).IterM(number => Shown(number, resting.Stream))
+                          .Map(_ => streams.Rested(digest, frame.Number, resting.Stream)),
+                      static resting => IO.lift(resting.Stream.Dispose))
+              from kept in IO.lift(() => buffer.Resources.Found(TextureKey.Pass(digest)).ToFin(Fault.Of(MetalReason.OutOfMemory, nameof(CodedFrame))))
+              select unit);
+
+        IO<Unit> Shown(int number, GraphicsStream stream)
+            => from shown in IO.lift(() => number == frame.Number ? picture : frame.Earlier(number).Map(earlier => new Picture.Generated(picture.Extent, earlier)))
+               from ended in Finished(buffer.Pace, commands => Encoded(commands, None, shown, None, supplied, [], nameof(CodedFrame), static _ => unitIO, static _ => None, Some(stream)))
+               select ended;
+
+        Fin<UInt128> Digested(Picture earlier) => Graph(earlier, [], supplied).Bind(graph => graph.Digest(earlier));
+    }
 
     private Fin<PictureGraph> Graph(GraphItem root, Seq<Picture.Measured> readings, Option<FramePixels> supplied)
         => Optional(_graphs.TryGetValue(root.Identity, out KeptGraph? kept) ? kept : null)

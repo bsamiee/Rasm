@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using Darkroom.Filmstrips;
 using Darkroom.Grading;
-using Darkroom.Lighting;
 using Darkroom.Output.Delivery;
 using Darkroom.Output.Proofs;
 using Darkroom.Pictures;

@@ -1,5 +1,6 @@
 using NetTopologySuite.Geometries;
 using Rasm.Materials;
+using Rasm.Materials.Designs;
 using Rasm.Materials.Metal;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;

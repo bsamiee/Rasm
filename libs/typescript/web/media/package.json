@@ -10,7 +10,6 @@
     ],
     "type": "module",
     "sideEffects": [
-        "./dist/ingest/runner.worker.js",
         "./ingest/runner.worker.ts",
         "./view/**/*.css",
         "./viewport/*.css"

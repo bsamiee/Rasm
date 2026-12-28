@@ -1,5 +1,6 @@
 internal import CoreGraphics
 internal import Effects
+internal import EffectsLayout
 internal import Fixtures
 internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
@@ -79,7 +80,10 @@ private let runs = [256, 1_024].map { length in
 private let surfaces = [
     EffectCase(
         Ripple(waves: [Ripple.Wave(style: .init(speed: 1_600, trail: 900), origin: CGPoint(x: 300, y: 300), startTime: -0.5)]), at: .running, answer: changes(light: 0.9...1.4, touched: 0.05...1)),
-    EffectCase(Emboss(), answer: changes(light: 0.8...1.2, detail: 1.01...6))
+    EffectCase(Emboss(), answer: changes(light: 0.8...1.2, detail: 1.01...6)),
+    EffectCase(
+        Emboss().varying(\effect_emboss.strength, following: Following(.ramp(from: .zero, to: SIMD3(1, 0, 0)), at: [.init(0.5, 0), .init(1, 1.25)], blend: .linear)), ["strength": "ramp"],
+        answer: changes(light: 0.9...1.1, detail: 1.005...4, touched: 0.2...0.501))
 ]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

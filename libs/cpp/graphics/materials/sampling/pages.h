@@ -24,10 +24,14 @@ enum : uint32_t { material_object_absent = 0xFFFFFFFFU };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Material_point {
+    packed_float3 at MEANING("Place on the domain in meters, from its first corner");
+    packed_float3 steps MEANING("Width of the step to the right, then the step down, in meters on the domain");
     uint32_t target MEANING("Texel the result goes to, across in the low 16 bits");
-    uint32_t object MEANING("Entry of its object among those of the call");
+    uint32_t entry MEANING("Entry of its object among those of the call");
+    uint32_t object;
+    uint32_t instance;
+    uint32_t face;
     float coverage;
-    uint32_t reserved;
 } Material_point;
 
 typedef struct Material_object {
@@ -79,12 +83,13 @@ typedef struct Material_pages {
     uint32_t columns MEANING("Slots side by side in a prepared map");
     uint32_t count MEANING("Pages of one object at every level together");
     float bias MEANING("Levels the relief is read coarser than the points it is seen at");
+    packed_float2 closing MEANING("Meters past the left and the top edge over which a repeating tile may be cut, 0 for none");
     Material_level level[material_page_levels];
 } Material_pages;
 
-static_assert(sizeof(Material_point) == 16U && sizeof(Material_object) == 16U && sizeof(Material_batch) == 16U);
+static_assert(sizeof(Material_point) == 48U && sizeof(Material_object) == 16U && sizeof(Material_batch) == 16U);
 static_assert(sizeof(Material_page) == 32U && sizeof(Material_listed) == 24U && sizeof(Material_level) == 24U);
-static_assert(sizeof(Material_pages) == 544U && __builtin_offsetof(Material_pages, level) == 64U);
+static_assert(sizeof(Material_pages) == 552U && __builtin_offsetof(Material_pages, level) == 72U);
 
 #ifdef __METAL_VERSION__
 
@@ -102,6 +107,11 @@ struct Page_place {
     bool held;
 };
 
+static inline auto repeated(constant Material_pages& table, const float2 at) -> float2 {
+    const float2 size(table.size);
+    return metal::select(at, at - size * metal::floor(at / size), bool2(table.across == metal_wrap_mode_code_periodic, table.down == metal_wrap_mode_code_periodic));
+}
+
 struct Prepared_pages {
     constant Material_pages& table;
     const device Material_listed* listed;
@@ -110,11 +120,7 @@ struct Prepared_pages {
 
     // --- [PLACES]
 
-    auto wrapped(const float2 at) const -> float2 {
-        const float2 size(table.size);
-        const bool2 repeats(table.across == metal_wrap_mode_code_periodic, table.down == metal_wrap_mode_code_periodic);
-        return metal::select(metal::clamp(at, 0.0F, size), at - size * metal::floor(at / size), repeats);
-    }
+    auto wrapped(const float2 at) const -> float2 { return metal::clamp(repeated(table, at), 0.0F, float2(table.size)); }
 
     auto place(const uint level, const float2 at) const -> Page_place {
         const Material_listed held = listed[object * table.levels + level];
@@ -204,18 +210,19 @@ static inline auto footprint_along(const metal::float2x2 steps, const float fine
     return metal::float2x2(float2(metal::max(metal::abs(metal::determinant(steps)) / height, least), 0.0F), float2(metal::dot(right, down) / height, height));
 }
 
+static inline auto listed_point(const Surface_location at, const uint target, const uint entry, const Material_object own, const float coverage) -> Material_point {
+    return {packed_float3(at.point), packed_float3(float3(at.dx.x, at.dy.xy)), target, entry, own.object, own.instance, own.face, coverage};
+}
+
+static inline auto place_of(const Material_point point) -> Surface_location {
+    const float3 steps(point.steps);
+    return {float3(point.at), float3(steps.x, 0.0F, 0.0F), float3(steps.yz, 0.0F)};
+}
+
 // --- [SPANNING_MAPS]
 
 static inline auto spanning_value(const metal::texture2d<float, metal::access::sample> map, constant Material_pages& table, const float2 at) -> float4 {
     return domain_sample(map, Relief_domain{packed_float2(1.0F), table.across, table.down}, at / float2(table.size) * float2(texture_extent(map)), 0.0F);
-}
-
-template <typename Texture>
-[[gnu::always_inline]] static inline auto spanning_duals(const Texture map, constant Material_pages& table, const float2 at) -> metal::array<Dual<2>, 4> {
-    const float2 density = float2(texture_extent(map)) / float2(table.size);
-    const auto lanes = image_duals(map, Relief_domain{packed_float2(1.0F), table.across, table.down}, at * density);
-    const metal::float2x2 scale(float2(density.x, 0.0F), float2(0.0F, density.y));
-    return collected<4>([&](const uint lane) { return lanes[lane].pulled_back(scale); });
 }
 
 #endif

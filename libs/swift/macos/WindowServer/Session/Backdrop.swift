@@ -148,8 +148,12 @@ extension CABackdropLayer {
         case true: ()
         case false:
             let next = stages.compactMap(\.filter)
-            guard next.count == stages.count else { return false }
-            next.first { [type = ca_filter_variable_blur()] filter in filter.type == type }?.setValue(backdrop.mask(in: size, isMirrored: isMirrored), forKey: ca_filter_input_mask_image())
+            let mask = backdrop.fades ? backdrop.mask(in: size, isMirrored: isMirrored) : nil
+            switch (next.count, mask) {
+            case (stages.count, let mask?): next.first { [type = ca_filter_variable_blur()] filter in filter.type == type }?.setValue(mask, forKey: ca_filter_input_mask_image())
+            case (stages.count, nil) where !backdrop.fades: ()
+            default: return false
+            }
             filters = normalizing + next
         }
         scale = backdrop.captureScale

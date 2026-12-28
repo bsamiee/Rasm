@@ -167,8 +167,7 @@ extension DesktopState {
             case (let zoned?, _): zoned.frame
             case (nil, let prior?) where prior.bounds != display.bounds || prior.usableBounds != display.usableBounds:
                 WindowPlacement(.proportional(from: prior.usableBounds), in: display.usableBounds, current: window.frame, minimumSize: policy.minimumWindowSize)?.frame
-            case (nil, _) where prior?.uuid != display.uuid || !display.bounds.intersects(window.frame):
-                window.frame.clamped(to: display.usableBounds, minSize: policy.minimumWindowSize)
+            case (nil, _) where prior?.uuid != display.uuid || !display.bounds.intersects(window.frame): window.frame.clamped(to: display.usableBounds, minSize: policy.minimumWindowSize)
             case (nil, _): nil
             }
         return move(window.id, to: fitted ?? window.frame, on: display)

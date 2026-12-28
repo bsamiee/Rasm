@@ -271,7 +271,7 @@ def columned(matrix: NDArray[numpy.float64], /) -> Mapping[str, object]:
 def exposed(strip: Strip, /) -> Mapping[str, object]:
     """What a person does with one stock."""
     lamp = {} if strip.light is None else {"lamp": {"temperature": strip.light}}
-    return {"stock": {"base": strip.stock}, "stops": strip.exposure, "process": {"push": strip.push}, **lamp}
+    return {"stock": {"base": strip.stock}, "stops": strip.exposure, "development": {"push": strip.push}, **lamp}
 
 
 def marked(marks: Mapping[str, float], /) -> Mapping[str, object]:

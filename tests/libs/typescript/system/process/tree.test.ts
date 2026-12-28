@@ -1,67 +1,52 @@
 import { assert, describe, it } from '@effect/vitest';
-import { ProcessTable } from '@rasm/process/table';
+import { assertNone, assertSome } from '@effect/vitest/utils';
 import { ProcessTree } from '@rasm/process/tree';
-import { Array, DateTime, Duration, Effect, Function, Layer, Number, Option, Schema, Struct } from 'effect';
+import { DateTime, Option, Order, Schema, Struct } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const STARTED = DateTime.makeUnsafe('2026-01-01T00:00:10.000Z');
-const row = (pid: number, parent: number, command = 'worker') => ({ pid, instance: `${pid}`, parentPid: parent, started: STARTED, commandLine: command });
-const TREE = new ProcessTree({ processes: [row(1, 0), row(10, 1), row(20, 10), row(30, 20), row(40, 1)] });
+const row = (pid: number, parentPid: number, instance = String(pid)) => ({ pid, instance, parentPid, started: DateTime.makeUnsafe(0), commandLine: 'worker' });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe(ProcessTree, () => {
-    it('answers nothing for a PID outside the tree', () => {
-        assert.deepStrictEqual([TREE.get(999), TREE.subtree(999), TREE.ancestor(999, Function.constTrue)], [Option.none(), Option.none(), Option.none()]);
+    it('walks the latest parent links through a cycle and ignores missing parents', () => {
+        const current = row(20, 30, 'current');
+        const tree = new ProcessTree({ processes: [row(10, 99), row(20, 10, 'former'), row(30, 20), row(40, 30), row(50, 50), current] });
+
+        assertSome(tree.get(20), current);
+        assertSome(tree.ancestor(40), row(30, 20));
+        assertSome(
+            tree.ancestor(40, ({ pid }) => pid < 30),
+            current,
+        );
+        assertNone(tree.ancestor(40, ({ pid }) => pid < 30, { radius: 1 }));
+        assertNone(tree.ancestor(20, ({ pid }) => pid === 20));
+        assertNone(tree.ancestor(10));
+        assertNone(tree.ancestor(50));
+        assertNone(tree.get(99));
+        assertNone(tree.subtree(99));
+        assertNone(tree.ancestor(99));
+        assert.sameMembers(Option.getOrThrow(tree.subtree(20)).processes.map(Struct.get('pid')), [20, 30, 40]);
+        assert.sameMembers(Option.getOrThrow(tree.subtree(20, { radius: 1 })).processes.map(Struct.get('pid')), [20, 30]);
     });
 
-    it('finds the nearest ancestor that matches', () => {
+    it.prop('includes exactly the processes whose parent chain contains the root', { links: Schema.NonEmptyArray(Schema.Tuple([Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 8 })), Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 9 }))])).check(Schema.isMaxLength(14)) }, ({ links }) => {
+        const parents = new Map(links);
+        const tree = new ProcessTree({ processes: links.map(([pid, parent]) => row(pid, parent)) });
+        const descendsFrom = (pid: number, root: number, remaining: number): boolean => {
+            const parent = parents.get(pid);
+            return pid === root || (remaining > 0 && parent !== undefined && descendsFrom(parent, root, remaining - 1));
+        };
+        const pids = [...parents.keys()];
+
+        assert.sameDeepMembers(
+            [...tree.processes],
+            [...parents].map(([pid, parent]) => row(pid, parent)),
+        );
         assert.deepStrictEqual(
-            TREE.ancestor(30, ({ pid }) => pid < 20),
-            Option.some(row(10, 1)),
+            pids.map((pid) => Option.getOrThrow(tree.subtree(pid)).processes.map(Struct.get('pid')).toSorted(Order.Number)),
+            pids.map((root) => pids.filter((pid) => descendsFrom(pid, root, parents.size)).toSorted(Order.Number)),
         );
     });
-
-    it.prop(
-        'agrees with a walk up the last row of each PID, through cycles, orphans, and self-parents',
-        { links: Schema.Array(Schema.Struct({ pid: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 8 })), parent: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 9 })) })).check(Schema.isMaxLength(12)) },
-        ({ links }) => {
-            const rows = links.map(({ pid, parent }, index) => row(pid, parent, `row ${index}`));
-            const last = new Map(rows.map((entry) => [entry.pid, entry]));
-            const tree = new ProcessTree({ processes: rows });
-            const lineage = (start: number) =>
-                Array.unfold({ pid: start, steps: last.size }, ({ pid, steps }) =>
-                    Option.fromUndefinedOr(last.get(pid)).pipe(
-                        Option.filter(() => steps > 0),
-                        Option.map(({ parentPid }) => [pid, { pid: parentPid, steps: steps - 1 }] as const),
-                    ),
-                );
-            const pids = Array.sort(last.keys(), Number.Order);
-            assert.deepStrictEqual(
-                pids.map((pid) => ({
-                    entry: Option.getOrUndefined(tree.get(pid)),
-                    members: Option.map(tree.subtree(pid), ({ processes }) =>
-                        Array.sort(
-                            processes.map((member) => member.pid),
-                            Number.Order,
-                        ),
-                    ),
-                    ancestors: pids.filter((other) => Option.isSome(tree.ancestor(pid, (member) => member.pid === other))),
-                })),
-                pids.map((pid) => ({ entry: last.get(pid), members: Option.some(pids.filter((other) => lineage(other).includes(pid))), ancestors: pids.filter((other) => other !== pid && lineage(pid).includes(other)) })),
-            );
-        },
-    );
-
-    it.effect(
-        'asks the table for each process once',
-        Effect.fnUntraced(
-            function* () {
-                const repeated = new ProcessTree({ processes: [row(10, 1, 'old'), row(10, 1, 'new'), row(20, 1)] });
-                assert.deepStrictEqual([yield* repeated.cpuTime(), yield* new ProcessTree({ processes: [] }).cpuTime()], [Duration.millis(30), Duration.zero]);
-            },
-            Effect.provide(Layer.mock(ProcessTable, { cpuTime: (processes) => Effect.succeed(Duration.millis(Number.sumAll(processes.map(Struct.get('pid'))))) })),
-        ),
-    );
 });

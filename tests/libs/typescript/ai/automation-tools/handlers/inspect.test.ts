@@ -7,7 +7,7 @@ import type { InterfaceElement } from '@rasm/macos-automation/interface/element'
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import type { InterfaceQuery } from '@rasm/macos-automation/interface/query';
 import type { InterfaceTree } from '@rasm/macos-automation/interface/tree';
-import { Array, DateTime, Deferred, Duration, Effect, Fiber, Match, Number, Option, Ref, Result, Schema } from 'effect';
+import { Array, DateTime, Deferred, Duration, Effect, Fiber, Match, Number, Ref, Result, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
 import { FakeApplication } from '#/fake-application';
 
@@ -17,7 +17,7 @@ const decodeTree = Schema.decodeUnknownEffect(Schema.Struct({ tree: Schema.Struc
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { container, control, entry, installation, instance, open, storedControl, window, withSupervisor } = FakeApplication;
+const { container, control, entry, frame, installation, instance, open, storedControl, window, withSupervisor } = FakeApplication;
 const opening = { action: 'open', application: instance.instance } as const;
 const swatches = (children: readonly ReturnType<typeof control>[]) => container(1, 'main', { title: 'Canvas', children: [control(5, 'palette', { text: 'Swatches', kind: 'collection', total: 29, children })] });
 const canvas = (...children: readonly InterfaceElement[]) => [container(1, 'main', { title: 'Canvas', children })];
@@ -40,24 +40,47 @@ const watched = Effect.fnUntraced(function* (first: InterfaceTree) {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect('passes point inspection options to the server and returns XML as a resource', () =>
+it.effect('keeps hit and text positions distinct on the same image and returns inspection XML as a resource', () =>
     Effect.gen(function* () {
         const requests = yield* Ref.make<readonly InterfaceQuery[]>([]);
         const reference = { session: '550e8400-e29b-41d4-a716-446655440000', slot: 0 };
         const xml = '<?xml version="1.0" encoding="UTF-8"?><hierarchy root="0" visited="1"/>';
         const graph = { root: reference, unbound: 0, nodes: [], xml };
         const answer = { matches: [], visited: 1, limits: [] };
-        const { call } = yield* open({ client: { query: ({ query }) => Ref.update(requests, Array.append(query)).pipe(Effect.as({ ...answer, inspection: query.inspection?.xml === undefined ? { root: reference, unbound: 0, nodes: [] } : graph })) } });
+        const range = { _tag: 'value', value: { _tag: 'range', location: 5, length: 2 } } as const;
+        const line = { _tag: 'value', value: { _tag: 'integer', value: '3' } } as const;
+        const response = (query: InterfaceQuery) => (query.parameterized === undefined ? { inspection: query.inspection?.xml === undefined ? { root: reference, unbound: 0, nodes: [] } : graph } : { parameterized: { reference, observation: query.parameterized._tag === 'lineForIndex' ? line : range } });
+        const { call } = yield* open({ client: { capture: () => Effect.succeed({ frames: [Result.succeed(frame)] }), query: ({ query }) => Ref.update(requests, Array.append(query)).pipe(Effect.as({ ...answer, ...response(query) })) } });
         yield* call('applications', opening);
+        yield* call('view');
         const point = { at: [150, 245], in: window.number, space: 'screen' } as const;
         const inspection = { attributes: [], details: [], relationships: ['AXChildren'], maxDepth: 2, arrayOffsets: { AXChildren: 2 }, xml: 'metadata' } as const;
         const omitted = yield* call('inspect', point);
         const { value, content } = yield* call('inspect', { ...point, inspection });
+        const text = yield* call('inspect', { in: { _tag: 'window', id: window.number }, at: [25, 22.5], parameterized: { _tag: 'rangeForPosition', at: [11.5, 62] } });
+        const bound = yield* call('inspect', { in: reference, space: 'screen', parameterized: { _tag: 'rangeForPosition', at: [-23.5, 70] } });
+        const offsets = [
+            { _tag: 'lineForIndex', index: 6 },
+            { _tag: 'rangeForLine', line: 3 },
+            { _tag: 'rangeForIndex', index: 6 },
+        ] as const;
+        const reads = yield* Effect.forEach(offsets, (parameterized) => call('inspect', { in: reference, parameterized }));
         const root: InterfaceQuery['root'] = { _tag: 'point', at: point.at, window: window.number };
+        const element: InterfaceQuery['root'] = { _tag: 'element', ref: reference };
         assert.deepStrictEqual(yield* Ref.get(requests), [
             { root, inspection: {} },
             { root, inspection },
+            { root, parameterized: { _tag: 'rangeForPosition', at: [123, 324] } },
+            { root: element, parameterized: { _tag: 'rangeForPosition', at: [-23.5, 70] } },
+            ...offsets.map((parameterized) => ({ root: element, parameterized })),
         ]);
+        const expected = { reference, observation: range, visited: 1, limits: [] };
+        assert.deepStrictEqual(text.value['parameterized'], { ...expected, window: window.number, at: point.at });
+        assert.deepStrictEqual(bound.value['parameterized'], expected);
+        assert.deepStrictEqual(
+            reads.map((read) => read.value['parameterized']),
+            [{ ...expected, observation: line }, expected, expected],
+        );
         const projected = { root: reference, unbound: 0, nodes: [], visited: 1, limits: [], window: window.number, at: point.at };
         assert.deepStrictEqual(omitted.value['inspection'], projected);
         assert.deepStrictEqual(value['inspection'], projected);
@@ -164,29 +187,38 @@ it.effect('waits past a sequence that moved over an identical tree, and past the
     ),
 );
 
-it.effect.each(['unanswered', 'unresponsive', 'circuitOpen'] as const)('keeps waiting through reads refused as %s until one after a later event is answered', (reason) =>
-    Effect.gen(function* () {
-        const [attempts, entered] = yield* Effect.all([Ref.make(Option.none<number>()), Deferred.make<void>()]);
-        const { call, publish } = yield* open({
-            read: (scope) =>
-                scope._tag === 'application'
-                    ? Ref.updateAndGet(attempts, Option.map(Number.increment)).pipe(
-                          Effect.tap((attempt) => Effect.forEach(Option.toArray(attempt), () => Deferred.succeed(entered, undefined))),
-                          Effect.flatMap(Option.match({ onNone: () => Effect.succeed({ sequence: 1, elements: canvas() }), onSome: (attempt) => (attempt < 3 ? AutomationError.of({ _tag: reason }, 'interface') : Effect.succeed({ sequence: 4, elements: canvas(control(2, 'done', { text: 'Done' })) })) })),
-                      )
-                    : Effect.succeed({ sequence: 0, elements: [] }),
-        });
-        yield* call('applications', opening);
-        yield* Ref.set(attempts, Option.some(0));
-        const waiting = yield* Effect.forkChild(call('inspect', { wait: 20_000 }));
-        yield* Deferred.await(entered);
-        yield* publish(InstanceEvent.make({ instance: instance.instance, sequence: 1, at: DateTime.makeUnsafe(1000), change: { _tag: 'hidden', hidden: false } }));
-        yield* publish(InstanceEvent.make({ instance: instance.instance, sequence: 5, at: DateTime.makeUnsafe(2000), change: { _tag: 'focused', control: 2, kind: 'action' } }));
-        const { value } = yield* Fiber.join(waiting);
-        assert.strictEqual((yield* decodeTree(value)).tree.sequence, 4);
-        assert.deepStrictEqual(value['event'], { _tag: 'focused', control: 2, kind: 'action' });
-        assert.deepStrictEqual(yield* Ref.get(attempts), Option.some(3));
-    }),
+it.effect.each(['unanswered', 'unresponsive', 'circuitOpen'] as const)('coalesces events during a read refused as %s and retries once for the newest event', (reason) =>
+    withSupervisor((settle) =>
+        Effect.gen(function* () {
+            const [attempts, entered, release] = yield* Effect.all([Ref.make(0), Deferred.make<void>(), Deferred.make<void>()]);
+            const read = Effect.gen(function* () {
+                const attempt = yield* Ref.updateAndGet(attempts, Number.increment);
+                yield* attempt === 3 ? Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(release)) : Effect.void;
+                return yield* Match.value(attempt).pipe(
+                    Match.when(1, () => Effect.succeed({ sequence: 1, elements: canvas() })),
+                    Match.whenOr(2, 3, () => AutomationError.of({ _tag: reason }, 'interface')),
+                    Match.orElse(() => Effect.succeed({ sequence: 5, elements: canvas(control(2, 'done', { text: 'Done' })) })),
+                );
+            });
+            const { call, publish } = yield* open({ read: (scope) => (scope._tag === 'application' ? read : Effect.succeed({ sequence: 0, elements: [] })) });
+            const happen = (sequence: number, change: InstanceEvent['change']) => publish(InstanceEvent.make({ instance: instance.instance, sequence, at: DateTime.makeUnsafe(sequence * 1000), change }));
+            const focused = { _tag: 'focused', control: 2, kind: 'action' } as const;
+            yield* call('applications', opening);
+            const waiting = yield* Effect.forkChild(call('inspect', { wait: 20_000 }));
+            yield* settle;
+            yield* happen(2, { _tag: 'hidden', hidden: false });
+            yield* Deferred.await(entered);
+            yield* happen(3, { _tag: 'hidden', hidden: true });
+            yield* happen(5, focused);
+            yield* happen(4, { _tag: 'hidden', hidden: false });
+            yield* settle;
+            yield* Deferred.succeed(release, undefined);
+            const { value } = yield* Fiber.join(waiting);
+            assert.strictEqual((yield* decodeTree(value)).tree.sequence, 5);
+            assert.deepStrictEqual(value['event'], focused);
+            assert.strictEqual(yield* Ref.get(attempts), 4);
+        }),
+    ),
 );
 
 // --- [REMEMBERED]

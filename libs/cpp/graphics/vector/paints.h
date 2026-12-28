@@ -6,7 +6,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/bezier.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
@@ -67,8 +67,8 @@ typedef struct vector_ramp_stop {
 } vector_ramp_stop;
 
 typedef struct vector_mesh_point {
-    packed_float2 position MEANING(
-        "Points follow each other along a row. Where patches overlap, the one nearer the last row shows, then the one nearer the end of its row. So does a patch over itself");
+    packed_float2 position
+        MEANING("Points follow each other along a row. Where patches overlap, the one nearer the last row shows, then the one nearer the end of its row. So does a patch over itself");
     packed_float2 leading MEANING("Control toward the point before it in the row");
     packed_float2 top;
     packed_float2 trailing;

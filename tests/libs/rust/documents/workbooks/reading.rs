@@ -126,10 +126,7 @@ fn records_decode_moments_and_keep_absolute_rows_across_a_failure(#[case] origin
 
 #[test]
 fn named_projection_trims_headers_reorders_tuples_and_skips_unrelated_cells() -> Result<(), Failure> {
-    let range = grid((5, 7), [
-        [" name ".into(), CellErrorType::Ref.into(), " count ".into()],
-        ["fastener".into(), Data::DateTimeIso("invalid".to_owned()), Data::Int(3)],
-    ])?;
+    let range = grid((5, 7), [[" name ".into(), CellErrorType::Ref.into(), " count ".into()], ["fastener".into(), Data::DateTimeIso("invalid".to_owned()), Data::Int(3)]])?;
     let selection = Headers::Selected(&[" count", "name "]);
 
     let tuple = records::<(i64, String)>(range.clone(), selection)?.next().transpose()?;
@@ -151,11 +148,7 @@ fn blank_records_keep_sheet_rows_and_blank_columns_follow_serde_defaults() -> Re
 
     let range = grid((9, 4), [["count".into(), "label".into()], [Data::Empty, "first".into()], [Data::Empty, Data::Empty], [Data::Int(7), Data::Empty]])?;
     let named = records::<Line>(range.clone(), Headers::FirstRow)?.collect::<Result<Vec<_>, _>>()?;
-    assert_eq!(named, [
-        (10, Line { count: None, label: "first".to_owned() }),
-        (11, Line { count: None, label: String::new() }),
-        (12, Line { count: Some(7), label: String::new() }),
-    ]);
+    assert_eq!(named, [(10, Line { count: None, label: "first".to_owned() }), (11, Line { count: None, label: String::new() }), (12, Line { count: Some(7), label: String::new() }),]);
 
     let positional = records::<(Option<i64>, Option<String>)>(range.range((10, 4), (12, 5)), Headers::None)?.collect::<Result<Vec<_>, _>>()?;
     assert_eq!(positional, [(10, (None, Some("first".to_owned()))), (11, (None, None)), (12, (Some(7), None))]);
@@ -203,8 +196,7 @@ fn selected_header_refuses_missing_name() -> Result<(), Failure> {
 #[test]
 fn full_header_reports_error_cell_position() -> Result<(), Failure> {
     let range = grid((7, 8), [["valid".into(), CellErrorType::Ref.into()]])?;
-    assert_matches!(records::<Vec<Data>>(range, Headers::FirstRow).err(),
-        Some(WorkbooksError::Header { row: 7, source: DeError::CellError { err: CellErrorType::Ref, pos: (7, 9) } }));
+    assert_matches!(records::<Vec<Data>>(range, Headers::FirstRow).err(), Some(WorkbooksError::Header { row: 7, source: DeError::CellError { err: CellErrorType::Ref, pos: (7, 9) } }));
     Ok(())
 }
 
@@ -225,7 +217,7 @@ fn reading_an_integer_refuses_fractional_or_out_of_range_cells(#[case] cell: Dat
 
 #[test]
 fn numeric_text_integer_floats_and_wide_targets_are_exact() -> Result<(), Failure> {
-    let sheet = grid((4, 7), [[Data::Float(4_294_967_295.0), "-9223372036854775809".into(), Data::Float(2_f64.powi(127))]])?;
+    let sheet = grid((4, 7), [[Data::Float(4_294_967_295.0), "-9223372036854775809".into(), Data::Float(2.0_f64.powi(127))]])?;
     let decoded = records::<(u32, i128, u128)>(sheet, Headers::None)?.next().transpose()?;
     assert_eq!(decoded, Some((4, (u32::MAX, -9_223_372_036_854_775_809, 1_u128 << 127))));
 
@@ -259,10 +251,12 @@ fn ignored_cells_do_not_block_a_derived_record(#[case] headers: Headers<'_>) -> 
         count: u32,
     }
 
-    let sheet = grid((4, 7), [
-        ["count".into(), "date".into(), "elapsed".into(), "imported formula".into()],
-        [Data::Float(3.0), Data::DateTimeIso("malformed".to_owned()), Data::DurationIso("P1M".to_owned()), CellErrorType::Ref.into()],
-    ])?;
+    let sheet = grid((4, 7), [["count".into(), "date".into(), "elapsed".into(), "imported formula".into()], [
+        Data::Float(3.0),
+        Data::DateTimeIso("malformed".to_owned()),
+        Data::DurationIso("P1M".to_owned()),
+        CellErrorType::Ref.into(),
+    ]])?;
     assert_eq!(records::<Quantity>(sheet, headers)?.next().transpose()?, Some((5, Quantity { count: 3 })));
     Ok(())
 }
@@ -276,10 +270,7 @@ fn excel_tables_decode_using_metadata_with_or_without_visible_headers(#[case] he
     let row = top + u32::from(header_row);
     let sheet = book.add_worksheet();
     sheet.set_name("Inventory")?.write(row, 5, "bracket")?.write(row, 6, 2)?;
-    sheet.add_table(top, 5, row + 1, 6, &Table::new().set_name("Stock").set_header_row(header_row).set_columns(&[
-        TableColumn::new().set_header("Item"),
-        TableColumn::new().set_header("Count"),
-    ]))?;
+    sheet.add_table(top, 5, row + 1, 6, &Table::new().set_name("Stock").set_header_row(header_row).set_columns(&[TableColumn::new().set_header("Item"), TableColumn::new().set_header("Count")]))?;
     let Sheets::Xlsx(mut book) = open(book.save_to_buffer()?, None)? else {
         return Err(Location::caller().into());
     };

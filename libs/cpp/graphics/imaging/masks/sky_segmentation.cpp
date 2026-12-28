@@ -34,7 +34,7 @@ enum class Heading : std::uint32_t { right, left, down, up };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto swept(Plan& plan, Resource coarse, const scheduling_resource& cells, float retention) -> Resource {
+auto swept(Plan& plan, Resource coarse, const scheduling_resource& cells, const imaging_sky& sky) -> Resource {
     constexpr std::array round{Heading::down, Heading::right, Heading::left, Heading::up};
     constexpr std::array headings{round, round};
     return std::ranges::fold_left(headings | std::views::join, Resource::none, [&](Resource reached, Heading heading) {
@@ -45,7 +45,7 @@ auto swept(Plan& plan, Resource coarse, const scheduling_resource& cells, float 
             .cut = scheduling_axis_flags_all,
             .weight = static_cast<float>(across ? cells.extent[0] : cells.extent[1])
         };
-        return plan.run(pass, cells, {.resources = {coarse, reached}, .records = {Record{Sky_sweep{.axis = std::to_underlying(heading), .retention = retention}}}});
+        return plan.run(pass, cells, {.resources = {coarse, reached}, .records = {Record{sky}, Record{std::to_underlying(heading)}}});
     });
 }
 
@@ -59,14 +59,14 @@ auto planned(const imaging_sky& sky, const scheduling_request& request) -> std::
         const auto matte = plan.supplied(imaging_sky_role_matte, plane(scheduling_format_any, 0U, 0U));
         const auto profile = plan.run({.function = "sky_profile", .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {sky_profile_threads, 1U, 1U}},
             as_role(imaging_sky_role_profile, plane(scheduling_format_rgba32_float, profile_texels, 1U)),
-            {.resources = {picture, matte}, .records = {Record{Sky_profile{.band = sky.band}}}});
+            {.resources = {picture, matte}, .records = {Record{sky}}});
         const auto halvings = static_cast<std::uint32_t>(std::bit_width((std::max(std::min(request.width, request.height), 1U) - 1U) / analysis_side));
         const auto small = plane(content.format, pyramid_level_side(request.width, halvings), pyramid_level_side(request.height, halvings));
         const auto cells = plane(content.format, (small.extent[0] + sky_coarse_stride - 1U) / sky_coarse_stride, (small.extent[1] + sky_coarse_stride - 1U) / sky_coarse_stride);
         const auto source = reduced(plan, picture, content, halvings, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture});
         const auto key = plan.run({.function = "sky_key"}, small, {.resources = {source, profile, matte}});
         const auto coarse = plan.run({.function = "sky_coarse"}, cells, {.resources = {key}});
-        const auto edge = plan.run({.function = "sky_matte"}, small, {.resources = {source, key, swept(plan, coarse, cells, sky.retention)}});
+        const auto edge = plan.run({.function = "sky_matte"}, small, {.resources = {source, key, swept(plan, coarse, cells, sky)}});
         plan.output({.function = "sky_refine"}, as_role(imaging_sky_role_sky, plan.picture(scheduling_format_r16_float)), {.resources = {picture, edge}});
         return plan;
     });

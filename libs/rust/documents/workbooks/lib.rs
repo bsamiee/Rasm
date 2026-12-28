@@ -1,4 +1,4 @@
-#![feature(float_conversions, integer_casts, mut_restriction)]
+#![feature(float_conversions, integer_casts, mut_restriction, never_type, nonpoison_rwlock, sync_nonpoison)]
 #![cfg_attr(feature = "interchange", feature(convert_float_to_int))]
 
 // --- [MODULES] -------------------------------------------------------------------------

@@ -3,14 +3,20 @@
         "standard": { "source": "BS 3921, 215 by 102.5 by 65 mm", "size": [0.215, 0.065, 0.1025] },
         "roman": { "size": [0.295, 0.041, 0.0925] },
         "barsian": { "source": "Smith 1937, Barsian, Ars Islamica 4, p. 16", "size": [0.27, 0.055, 0.27] },
-        "seljuk": { "source": "Bakirer 1980, METU JFA 6(2), p. 149, half bricks of the first group", "size": [0.21, 0.04, 0.1] }
+        "seljuk": { "source": "Bakirer 1980, METU JFA 6(2), p. 149, half bricks of the first group", "size": [0.21, 0.04, 0.1] },
+        "chinese": { "source": "Science Popularization China, solid clay brick", "size": [0.24, 0.053, 0.115] },
+        "samanid": { "source": "Mohammadi and others 2015, p. 37", "size": [0.24, 0.035, 0.24] }
     },
     "material_unit_kind": {
+        "plain": { "name": "plain" },
         "stretcher": { "name": "stretcher" },
         "header": { "name": "header" },
         "three_quarter_bat": { "name": "three_quarter_bat" },
+        "half_bat": { "name": "half_bat" },
+        "snapped_header": { "name": "snapped_header" },
         "queen_closer": { "name": "queen_closer" },
         "soldier": { "name": "soldier" },
+        "sailor": { "name": "sailor" },
         "shiner": { "name": "shiner" },
         "rowlock": { "name": "rowlock" },
         "upright": { "name": "upright" },
@@ -18,10 +24,13 @@
         "burnt": { "name": "burnt" },
         "squint": { "name": "squint" },
         "sunk": { "name": "sunk", "source": "Estimate, as no source states the depth", "projection": -0.03 },
-        "raised": { "name": "raised", "projection": 0.009 },
+        "raised": { "name": "raised", "source": "Estimate, as no source states how far", "projection": 0.009 },
         "plug": { "source": "Smith 1936, Manars, 5 mm at Gar", "name": "plug", "projection": -0.005 },
-        "cornerwise": { "name": "cornerwise", "turn": 0.7854 },
-        "cavity": { "name": "cavity", "vacant": 1 }
+        "cornerwise": { "synonyms": ["arris brick"], "source": "The Modern Bricklayer 2, cornices, and photographs of the Samanid tomb: turned 45 degrees in plan", "name": "cornerwise", "turn": 0.7854 },
+        "proud": { "source": "Mitchell 1904, p. 90, and Rivington 1904, p. 36: a quarter brick", "name": "proud", "projection": 0.056 },
+        "dentil": { "base": "proud", "name": "dentil" },
+        "open_joint": { "synonyms": ["raked rising joint"], "name": "open_joint", "vacancy": "joint" },
+        "cavity": { "name": "cavity", "vacancy": "open" }
     },
     "material_joint_width": {
         "perpend": { "source": "Guide to Standards and Tolerances 2015, Victoria: beds of 10 mm within 3 mm, perpends of 5 mm or more", "name": "perpend", "width": 0.01, "least": 0.005, "most": 0.015, "depth": 0.02 },
@@ -41,47 +50,83 @@
         "squint_header": { "source": "AN.1.1 to AN.1.3 for corners of 150, 135 and 120 degrees, https://bespokebrick.com/brick-education/special-shapes/", "span": [0.25, 0, 0], "around": [0.75, 0, 0], "kind": "squint" },
         "soldier": { "span": [0, 1, 0], "kind": "soldier", "quarters": 1 },
         "shiner": { "span": [1, 0, 0], "kind": "shiner" },
-        "rowlock": { "span": [0, 1, 0], "kind": "rowlock", "quarters": 1 }
+        "rowlock": { "span": [0, 1, 0], "kind": "rowlock", "quarters": 1 },
+        "bat_end": { "base": "quoin_header", "around": [0.75, 0, 0] },
+        "half_bat": { "span": [0.5, 0, 0], "kind": "half_bat" },
+        "stretching_course": { "span": [0, 1, 0], "inside": "stretchers" },
+        "lapped_course": { "span": [0, 1, 0], "inside": "lapped" },
+        "heading_course": { "span": [0, 1, 0], "inside": "headers" },
+        "edge_course": { "span": [0, 0, 1], "inside": "on_edge" }
     },
     "material_division": {
+        "courses": { "name": "courses", "axis": "up", "joint": "bed" },
         "stretchers": { "name": "stretchers", "axis": "along", "cut": "middle", "joint": "perpend", "least": [0.25, 0, 0], "endings": [{ "name": "squint", "units": ["squint_stretcher"] }], "units": ["stretcher"] },
-        "lapped": { "name": "lapped", "axis": "along", "cut": "middle", "joint": "perpend", "shift": [0.5, 0, 0], "least": [0.25, 0, 0], "first": ["quoin_header"], "endings": [{ "name": "squint", "units": ["squint_header"] }], "units": ["stretcher"] },
-        "headers": { "name": "headers", "axis": "along", "cut": "middle", "joint": "perpend", "shift": [0.25, 0, 0], "least": [0, 0, 0.5], "first": ["quoin_header", "queen_closer"], "units": ["header"] },
+        "lapped": { "base": "stretchers", "name": "lapped", "shift": [0.5, 0, 0], "first": ["quoin_header"], "endings": [{ "name": "squint", "units": ["squint_header"] }] },
+        "headers": {
+            "source": "McKay 1944, Building Construction 2, p. 36: the closer stands next to the quoin header, and both together show a quarter less than the quoin stretcher",
+            "name": "headers",
+            "axis": "along",
+            "cut": "middle",
+            "joint": "perpend",
+            "shift": [0.25, 0, 0],
+            "least": [0, 0, 0.5],
+            "first": ["quoin_header", "queen_closer"],
+            "endings": [{ "name": "squint", "units": ["squint_header", "queen_closer"] }],
+            "units": ["header"]
+        },
         "leaves": { "name": "leaves", "axis": "through", "joint": "collar", "units": [{ "span": [0, 0, 1] }] },
-        "hollow": { "name": "hollow", "axis": "through", "joint": "tight", "first": [{ "span": [0, 0, 1] }], "units": [{ "kind": "cavity" }], "last": [{ "span": [0, 0, 1] }] }
+        "hollow": { "base": "trap", "name": "hollow", "first": [{ "span": [0, 0, 1] }], "last": [{ "span": [0, 0, 1] }] },
+        "trap": { "name": "trap", "axis": "through", "joint": "tight", "first": [{ "span": [0, 1, 0] }], "units": [{ "kind": "cavity" }], "last": [{ "span": [0, 1, 0] }] },
+        "solid": { "name": "solid", "axis": "through", "joint": "collar", "units": [{ "span": [0, 1, 0] }] },
+        "on_edge": { "name": "on_edge", "axis": "along", "cut": "middle", "joint": "perpend", "least": [0.5, 0, 0], "units": ["rowlock", { "base": "shiner", "inside": "trap" }] }
+    },
+    "material_bond_letter": {
+        "lying": { "name": "-", "kind": "stretcher", "joined": "along" },
+        "standing": { "name": "|", "kind": "upright", "quarters": 1, "joined": "up" },
+        "lying_shiner": { "base": "lying", "kind": "shiner" },
+        "standing_sailor": { "base": "standing", "kind": "sailor" },
+        "half_bat": { "name": "o", "kind": "half_bat" },
+        "brick_run": { "base": "lying", "name": ".", "longest": 3 },
+        "open_joint": { "name": "+", "kind": "open_joint" },
+        "glazed_end": { "name": "+", "kind": "glazed" },
+        "plain_tile": { "base": "lying", "name": ".", "kind": "plain", "longest": 4 },
+        "glazed_tile": { "base": "lying", "name": "+", "kind": "glazed", "longest": 4 }
     },
     "material_bond": {
         "running": {
+            "synonyms": ["stretcher bond", "half bond", "band-e goshad", "بند گشاد"],
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
-            "kinds": ["stretcher", "header", "squint"],
-            "divisions": [
-                {
-                    "axis": "up",
-                    "joint": "bed",
+            "kinds": ["stretcher", "header", "three_quarter_bat", "half_bat", "queen_closer", "squint"],
+            "divisions": [{ "base": "courses", "units": ["stretching_course", "lapped_course"] }, "stretchers", "lapped"]
+        },
+        "double_stretcher": {
+            "base": "running",
+            "synonyms": ["paired courses", "rag-chin-e do raj", "رگ‌چین دو رج"],
+            "source": "Shekofteh and others 2015, p. 92, fig. 5.3",
+            "divisions": {
+                "courses": {
                     "units": [
-                        { "span": [0, 1, 0], "inside": "stretchers" },
-                        { "span": [0, 1, 0], "inside": "lapped" }
+                        { "base": "stretching_course", "count": 2 },
+                        { "base": "lapped_course", "count": 2 }
                     ]
-                },
-                "stretchers",
-                "lapped"
-            ]
+                }
+            }
         },
         "third": {
-            "kinds": ["stretcher"],
+            "base": "running",
+            "synonyms": ["raking third bond"],
             "divisions": [
-                { "axis": "up", "joint": "bed", "units": [{ "span": [0, 1, 0], "inside": "stretchers" }] },
+                { "base": "courses", "units": ["stretching_course"] },
                 { "base": "stretchers", "cut": "last", "advance": [0.33333334, 0, 0], "endings": [] }
             ]
         },
         "quarter_raking": { "base": "third", "divisions": { "stretchers": { "advance": [0.25, 0, 0] } } },
         "zigzag": {
+            "base": "running",
             "source": "Bakirer 1980, METU JFA 6(2), p. 156",
-            "kinds": ["stretcher"],
             "divisions": [
                 {
-                    "axis": "up",
-                    "joint": "bed",
+                    "base": "courses",
                     "units": [
                         { "span": [0, 1, 0], "count": 4, "inside": "rising" },
                         { "span": [0, 1, 0], "count": 4, "inside": "falling" }
@@ -91,42 +136,37 @@
                 { "base": "stretchers", "name": "falling", "cut": "last", "advance": [-0.25, 0, 0], "endings": [] }
             ]
         },
-        "stack": { "base": "third", "divisions": { "stretchers": { "cut": "ends", "advance": [0, 0, 0] } } },
+        "stack": { "base": "third", "synonyms": ["stacked bond"], "divisions": { "stretchers": { "cut": "ends", "advance": [0, 0, 0] } } },
         "header": {
+            "base": "running",
+            "synonyms": ["heading bond"],
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
-            "kinds": ["header", "three_quarter_bat"],
             "divisions": [
-                {
-                    "axis": "up",
-                    "joint": "bed",
-                    "units": [
-                        { "span": [0, 1, 0], "inside": "whole" },
-                        { "span": [0, 1, 0], "inside": "lapped" }
-                    ]
-                },
-                { "name": "whole", "axis": "along", "cut": "middle", "joint": "perpend", "least": [0, 0, 0.5], "units": ["header"] },
-                { "name": "lapped", "axis": "along", "cut": "middle", "joint": "perpend", "shift": [0.25, 0, 0], "least": [0, 0, 0.5], "first": ["three_quarter_bat"], "units": ["header"] }
+                { "base": "courses", "units": [{ "span": [0, 1, 0], "inside": "whole" }, "lapped_course"] },
+                { "base": "headers", "name": "whole", "shift": [0, 0, 0], "first": ["bat_end"] },
+                { "base": "headers", "name": "lapped", "first": ["three_quarter_bat"], "endings": [{ "name": "squint", "units": ["squint_stretcher"] }] }
             ]
         },
         "flemish": {
+            "base": "running",
+            "synonyms": ["double Flemish bond"],
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
-            "kinds": ["stretcher", "header", "queen_closer"],
             "divisions": [
                 {
-                    "axis": "up",
-                    "joint": "bed",
+                    "base": "courses",
                     "units": [
                         { "span": [0, 1, 0], "inside": "stretcher_first" },
                         { "span": [0, 1, 0], "inside": "header_first" }
                     ]
                 },
-                { "name": "stretcher_first", "axis": "along", "cut": "middle", "joint": "perpend", "least": [0.5, 0, 0], "units": ["stretcher", "header"] },
-                { "name": "header_first", "axis": "along", "cut": "middle", "joint": "perpend", "shift": [0.75, 0, 0], "least": [0.5, 0, 0], "first": ["quoin_header", "queen_closer"], "units": ["stretcher", "header"] }
+                { "base": "stretchers", "name": "stretcher_first", "least": [0.5, 0, 0], "endings": [{ "name": "squint", "units": ["squint_stretcher", "header"] }], "units": ["stretcher", "header"] },
+                { "base": "headers", "name": "header_first", "shift": [0.75, 0, 0], "least": [0.5, 0, 0], "units": ["stretcher", "header"] }
             ]
         },
         "flemish_diaper": {
             "base": "flemish",
-            "kinds": ["stretcher", "header", "queen_closer", "burnt"],
+            "synonyms": ["diapering", "burnt headers"],
+            "kinds": { "[6]": "burnt" },
             "drawings": [
                 {
                     "name": "lozenges",
@@ -142,138 +182,55 @@
             "diaper": "lozenges"
         },
         "monk": {
+            "base": "flemish",
+            "synonyms": ["Yorkshire bond", "flying Flemish bond"],
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
-            "kinds": ["stretcher", "header", "queen_closer"],
-            "divisions": [
-                {
-                    "axis": "up",
-                    "joint": "bed",
-                    "units": [
-                        { "span": [0, 1, 0], "inside": "stretcher_first" },
-                        { "span": [0, 1, 0], "inside": "header_first" }
-                    ]
-                },
-                { "name": "stretcher_first", "axis": "along", "cut": "middle", "joint": "perpend", "least": [0.5, 0, 0], "units": [{ "base": "stretcher", "count": 2 }, "header"] },
-                { "name": "header_first", "axis": "along", "cut": "middle", "joint": "perpend", "shift": [0.75, 0, 0], "least": [0.5, 0, 0], "first": ["quoin_header", "queen_closer"], "units": ["header", { "base": "stretcher", "count": 2 }] }
-            ]
+            "divisions": { "stretcher_first": { "endings": [{ "name": "squint", "units": ["squint_stretcher", "stretcher", "header"] }], "units": [{ "base": "stretcher", "count": 2 }, "header"] }, "header_first": { "units": ["header", { "base": "stretcher", "count": 2 }] } }
         },
         "sussex": {
+            "base": "flemish",
+            "synonyms": ["Flemish garden wall bond"],
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
-            "kinds": ["stretcher", "header", "three_quarter_bat"],
-            "divisions": [
-                {
-                    "axis": "up",
-                    "joint": "bed",
-                    "units": [
-                        { "span": [0, 1, 0], "inside": "stretcher_first" },
-                        { "span": [0, 1, 0], "inside": "header_first" }
-                    ]
-                },
-                { "name": "stretcher_first", "axis": "along", "cut": "middle", "joint": "perpend", "least": [0.5, 0, 0], "units": [{ "base": "stretcher", "count": 3 }, "header"] },
-                { "name": "header_first", "axis": "along", "cut": "middle", "joint": "perpend", "shift": [1.25, 0, 0], "least": [0.5, 0, 0], "first": ["quoin_header", "three_quarter_bat"], "units": ["header", { "base": "stretcher", "count": 3 }] }
-            ]
+            "divisions": {
+                "stretcher_first": { "endings": [{ "name": "squint", "units": ["squint_stretcher"] }], "units": [{ "base": "stretcher", "count": 3 }, "header"] },
+                "header_first": { "shift": [1.25, 0, 0], "first": ["quoin_header", "three_quarter_bat"], "endings": [{ "name": "squint", "units": ["squint_header", "three_quarter_bat", "stretcher"] }], "units": ["header", { "base": "stretcher", "count": 3 }] }
+            }
         },
-        "english": {
-            "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
-            "kinds": ["stretcher", "header", "queen_closer"],
-            "divisions": [
-                {
-                    "axis": "up",
-                    "joint": "bed",
-                    "units": [
-                        { "span": [0, 1, 0], "inside": "stretchers" },
-                        { "span": [0, 1, 0], "inside": "headers" }
-                    ]
-                },
-                { "base": "stretchers", "endings": [] },
-                "headers"
-            ]
+        "sussex_queen": {
+            "base": "sussex",
+            "title": "Sussex, turned with queen closers",
+            "synonyms": ["Scotch bond"],
+            "source": "McKay 1944, Building Construction 2, p. 49",
+            "divisions": {
+                "stretcher_first": { "shift": [2, 0, 0], "first": ["stretcher", "stretcher"], "endings": [], "units": ["header", { "base": "stretcher", "count": 3 }] },
+                "header_first": { "shift": [0.75, 0, 0], "first": ["quoin_header", "queen_closer"], "endings": [], "units": [{ "base": "stretcher", "count": 3 }, "header"] }
+            }
         },
+        "english": { "base": "running", "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997", "divisions": [{ "base": "courses", "units": ["stretching_course", "heading_course"] }, "stretchers", "headers"] },
         "english_cross": {
+            "base": "english",
+            "synonyms": ["St Andrew's cross bond"],
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
-            "kinds": ["stretcher", "header", "queen_closer"],
             "divisions": [
-                {
-                    "axis": "up",
-                    "joint": "bed",
-                    "units": [
-                        { "span": [0, 1, 0], "inside": "stretchers" },
-                        { "span": [0, 1, 0], "inside": "headers" },
-                        { "span": [0, 1, 0], "inside": "crossed" },
-                        { "span": [0, 1, 0], "inside": "headers" }
-                    ]
-                },
-                { "base": "stretchers", "endings": [] },
+                { "base": "courses", "units": ["stretching_course", "heading_course", { "span": [0, 1, 0], "inside": "crossed" }, "heading_course"] },
+                "stretchers",
                 "headers",
-                { "base": "lapped", "name": "crossed", "first": ["stretcher", "header"], "endings": [] }
+                { "base": "lapped", "name": "crossed", "first": ["stretcher", "header"], "endings": [{ "name": "squint", "units": ["squint_stretcher", "header"] }] }
             ]
         },
         "dutch": {
+            "base": "english_cross",
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
-            "kinds": ["stretcher", "header", "three_quarter_bat"],
-            "divisions": [
-                {
-                    "axis": "up",
-                    "joint": "bed",
-                    "units": [
-                        { "span": [0, 1, 0], "inside": "stretchers" },
-                        { "span": [0, 1, 0], "inside": "headers" },
-                        { "span": [0, 1, 0], "inside": "crossed" },
-                        { "span": [0, 1, 0], "inside": "headers" }
-                    ]
-                },
-                { "base": "stretchers", "shift": [0.75, 0, 0], "first": ["three_quarter_bat"], "endings": [] },
-                { "base": "headers", "shift": [0, 0, 0], "first": [{ "base": "quoin_header", "around": [0.75, 0, 0] }] },
-                { "base": "lapped", "name": "crossed", "shift": [0.25, 0, 0], "first": ["three_quarter_bat", "header"], "endings": [] }
-            ]
+            "divisions": { "stretchers": { "shift": [0.75, 0, 0], "first": ["three_quarter_bat"] }, "headers": { "shift": [0, 0, 0], "first": ["bat_end"] }, "crossed": { "shift": [0.25, 0, 0], "first": ["three_quarter_bat", "header"] } }
         },
-        "english_garden_wall": {
-            "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
-            "kinds": ["stretcher", "header", "queen_closer"],
-            "divisions": [
-                {
-                    "axis": "up",
-                    "joint": "bed",
-                    "units": [
-                        { "span": [0, 1, 0], "inside": "stretchers" },
-                        { "span": [0, 1, 0], "inside": "lapped" },
-                        { "span": [0, 1, 0], "inside": "stretchers" },
-                        { "span": [0, 1, 0], "inside": "headers" }
-                    ]
-                },
-                { "base": "stretchers", "endings": [] },
-                { "base": "lapped", "endings": [] },
-                "headers"
-            ]
-        },
-        "common": {
-            "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
-            "kinds": ["stretcher", "header", "queen_closer"],
-            "divisions": [
-                {
-                    "axis": "up",
-                    "joint": "bed",
-                    "units": [
-                        { "span": [0, 1, 0], "inside": "stretchers" },
-                        { "span": [0, 1, 0], "inside": "lapped" },
-                        { "span": [0, 1, 0], "inside": "stretchers" },
-                        { "span": [0, 1, 0], "inside": "lapped" },
-                        { "span": [0, 1, 0], "inside": "stretchers" },
-                        { "span": [0, 1, 0], "inside": "headers" }
-                    ]
-                },
-                { "base": "stretchers", "endings": [] },
-                { "base": "lapped", "endings": [] },
-                "headers"
-            ]
-        },
+        "english_garden_wall": { "base": "running", "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997", "divisions": [{ "base": "courses", "units": ["stretching_course", "lapped_course", "stretching_course", "heading_course"] }, "stretchers", "lapped", "headers"] },
+        "common": { "base": "english_garden_wall", "synonyms": ["American bond"], "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997", "divisions": { "courses": { "units": ["stretching_course", "lapped_course", "stretching_course", "lapped_course", "stretching_course", "heading_course"] } } },
         "common_uneven": {
+            "base": "running",
             "source": "Lifts of four to six stretching courses in an order of their own",
-            "kinds": ["stretcher", "header", "queen_closer"],
             "divisions": [
                 {
-                    "axis": "up",
-                    "joint": "bed",
+                    "base": "courses",
                     "shuffled": 1,
                     "units": [
                         { "span": [0, 5, 0], "inside": "lift_4" },
@@ -281,137 +238,93 @@
                         { "span": [0, 7, 0], "inside": "lift_6" }
                     ]
                 },
-                {
-                    "name": "lift_4",
-                    "axis": "up",
-                    "joint": "bed",
-                    "units": [
-                        { "span": [0, 1, 0], "count": 4, "inside": "broken" },
-                        { "span": [0, 1, 0], "inside": "headers" }
-                    ]
-                },
-                {
-                    "name": "lift_5",
-                    "axis": "up",
-                    "joint": "bed",
-                    "units": [
-                        { "span": [0, 1, 0], "count": 5, "inside": "broken" },
-                        { "span": [0, 1, 0], "inside": "headers" }
-                    ]
-                },
-                {
-                    "name": "lift_6",
-                    "axis": "up",
-                    "joint": "bed",
-                    "units": [
-                        { "span": [0, 1, 0], "count": 6, "inside": "broken" },
-                        { "span": [0, 1, 0], "inside": "headers" }
-                    ]
-                },
-                { "base": "stretchers", "name": "broken", "advance": [0.5, 0, 0], "endings": [] },
+                { "base": "courses", "name": "lift_4", "units": ["stretching_course", "lapped_course", "stretching_course", "lapped_course", "heading_course"] },
+                { "base": "courses", "name": "lift_5", "units": ["stretching_course", "lapped_course", "stretching_course", "lapped_course", "stretching_course", "heading_course"] },
+                { "base": "courses", "name": "lift_6", "units": ["stretching_course", "lapped_course", "stretching_course", "lapped_course", "stretching_course", "lapped_course", "heading_course"] },
+                "stretchers",
+                "lapped",
                 "headers"
             ]
         },
         "wild": {
-            "kinds": ["stretcher", "header"],
+            "base": "running",
+            "synonyms": ["random bond", "wilder Verband"],
             "divisions": [
-                { "axis": "up", "joint": "bed", "units": [{ "span": [0, 1, 0], "inside": "course" }] },
-                { "name": "course", "axis": "along", "cut": "middle", "joint": "perpend", "stray": [0.5, 0, 0], "least": [0.5, 0, 0], "shuffled": 1, "units": ["stretcher", "stretcher", "header", "stretcher", "header"] }
+                { "base": "courses", "units": [{ "span": [0, 1, 0], "inside": "course" }] },
+                { "base": "stretchers", "name": "course", "stray": [0.5, 0, 0], "least": [0.5, 0, 0], "shuffled": 1, "endings": [], "units": ["stretcher", "stretcher", "header", "stretcher", "header"] }
             ]
         },
         "soldier_band": {
-            "kinds": ["stretcher", "header", "soldier"],
-            "divisions": [
-                {
-                    "axis": "up",
-                    "joint": "bed",
-                    "units": [
-                        { "span": [0, 1, 0], "inside": "stretchers" },
-                        { "span": [0, 1, 0], "inside": "lapped" },
-                        { "span": [0, 1, 0], "inside": "stretchers" },
-                        { "span": [0, 1, 0], "inside": "lapped" },
-                        { "span": [0, 1, 0], "inside": "stretchers" },
-                        { "span": [1, 0, 0], "inside": "soldiers" }
-                    ]
-                },
-                { "base": "stretchers", "endings": [] },
-                { "base": "lapped", "endings": [] },
-                { "name": "soldiers", "axis": "along", "cut": "middle", "joint": "perpend", "units": ["soldier"] }
-            ]
-        },
-        "basket_weave": {
-            "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
-            "kinds": ["stretcher", "soldier"],
-            "divisions": [
-                { "axis": "up", "joint": "bed", "units": [{ "span": [1, 0, 0], "inside": "panels" }] },
-                {
-                    "name": "panels",
-                    "axis": "along",
-                    "cut": "middle",
-                    "joint": "perpend",
-                    "advance": [1, 0, 0],
-                    "units": [
-                        { "span": [1, 0, 0], "inside": "lying" },
-                        { "span": [1, 0, 0], "inside": "standing" }
-                    ]
-                },
-                { "name": "lying", "axis": "up", "joint": "bed", "units": [{ "span": [0, 1, 0], "kind": "stretcher" }] },
-                { "name": "standing", "axis": "along", "joint": "perpend", "units": ["soldier"] }
-            ]
+            "base": "running",
+            "synonyms": ["soldier course"],
+            "kinds": { "[6]": "soldier" },
+            "divisions": [{ "base": "courses", "units": ["stretching_course", "lapped_course", "stretching_course", "lapped_course", { "span": [1, 0, 0], "inside": "soldiers" }] }, "stretchers", "lapped", { "name": "soldiers", "axis": "along", "cut": "middle", "joint": "perpend", "units": ["soldier"] }]
         },
         "roman_bands": {
-            "kinds": ["stretcher", "header"],
+            "base": "running",
             "sizes": [{ "base": "roman", "name": "roman" }],
             "divisions": [
-                {
-                    "axis": "up",
-                    "joint": "bed",
-                    "units": [
-                        { "span": [0, 1, 0], "inside": "stretchers" },
-                        { "span": [0, 1, 0], "inside": "lapped" },
-                        { "span": [0, 1, 0], "inside": "stretchers" },
-                        { "span": [0, 1, 0], "count": 2, "size": "roman", "inside": "roman" }
-                    ]
-                },
-                { "base": "stretchers", "endings": [] },
-                { "base": "lapped", "endings": [] },
-                { "base": "stretchers", "name": "roman", "advance": [0.5, 0, 0], "units": [{ "base": "stretcher", "size": "roman" }], "endings": [] }
+                { "base": "courses", "units": ["stretching_course", "lapped_course", { "span": [0, 1, 0], "count": 2, "size": "roman", "inside": "roman" }] },
+                "stretchers",
+                "lapped",
+                { "base": "stretchers", "name": "roman", "advance": [0.5, 0, 0], "endings": [], "units": [{ "base": "stretcher", "size": "roman" }] }
+            ]
+        },
+        "corbel_band": {
+            "base": "running",
+            "synonyms": ["oversailing courses", "pish kardan", "پیش‌کردن"],
+            "source": "Mitchell 1904, p. 90, and BIA Technical Note 36A: a quarter brick a course",
+            "divisions": [
+                { "base": "courses", "units": ["stretching_course", "lapped_course", "stretching_course", "lapped_course", { "span": [0, 3, 0], "inside": "corbel" }] },
+                "stretchers",
+                "lapped",
+                { "base": "courses", "name": "corbel", "corbel": 0.056, "units": ["heading_course", { "span": [0, 1, 0], "inside": "whole" }] },
+                "headers",
+                { "base": "headers", "name": "whole", "shift": [0, 0, 0], "first": [], "endings": [] }
+            ]
+        },
+        "dentil_band": {
+            "base": "running",
+            "synonyms": ["dentil course"],
+            "source": "Rivington 1904, p. 36, fig. 117, and Rich, pp. 81-82",
+            "kinds": { "[6]": "proud", "[7]": "dentil" },
+            "divisions": [
+                { "base": "courses", "units": ["stretching_course", "lapped_course", "stretching_course", "lapped_course", { "base": "lapped_course", "kind": "proud" }, { "span": [0, 1, 0], "kind": "dentil", "inside": "dentils" }, { "base": "stretching_course", "kind": "proud" }] },
+                "stretchers",
+                "lapped",
+                { "base": "headers", "name": "dentils", "shift": [0, 0, 0], "first": [], "endings": [], "units": ["header", { "base": "header", "kind": "dentil" }] }
+            ]
+        },
+        "dogtooth_band": {
+            "base": "running",
+            "synonyms": ["dog's-tooth course", "hound's tooth", "dandan-mushi", "دندان‌موشی"],
+            "source": "The Modern Bricklayer 2, cornices, course 3, and Rivington 1904, p. 36",
+            "kinds": { "[6]": "cornerwise" },
+            "divisions": [
+                { "base": "courses", "units": ["stretching_course", "lapped_course", "stretching_course", "lapped_course", { "span": [0, 1, 0], "kind": "cornerwise", "inside": "teeth" }] },
+                "stretchers",
+                "lapped",
+                { "name": "teeth", "axis": "along", "cut": "middle", "joint": "perpend", "units": [{ "span": [0, 0, 1.4142], "kind": "cornerwise" }] }
             ]
         },
         "one_brick_flemish": {
             "base": "flemish",
             "divisions": [
-                {
-                    "axis": "up",
-                    "joint": "bed",
-                    "units": [
-                        { "span": [0, 1, 0], "inside": "stretcher_first" },
-                        { "span": [0, 1, 0], "inside": "header_first" }
-                    ]
-                },
-                { "name": "stretcher_first", "axis": "along", "cut": "middle", "joint": "perpend", "least": [0.5, 0, 0], "units": [{ "base": "stretcher", "inside": "leaves" }, "header"] },
-                { "name": "header_first", "axis": "along", "cut": "middle", "joint": "perpend", "shift": [0.75, 0, 0], "least": [0.5, 0, 0], "first": ["quoin_header", { "base": "queen_closer", "inside": "leaves" }], "units": [{ "base": "stretcher", "inside": "leaves" }, "header"] },
+                { "name": "courses" },
+                { "name": "stretcher_first", "units": [{ "base": "stretcher", "inside": "leaves" }, "header"] },
+                { "name": "header_first", "first": ["quoin_header", { "base": "queen_closer", "inside": "leaves" }], "endings": [{ "name": "squint", "units": ["squint_header", { "base": "queen_closer", "inside": "leaves" }] }], "units": [{ "base": "stretcher", "inside": "leaves" }, "header"] },
                 "leaves"
             ]
         },
         "tied_cavity": {
+            "base": "one_brick_flemish",
             "source": "Emmitt, Barry's Construction of Buildings, p. 232: bonding bricks laid across the cavity",
-            "kinds": ["stretcher", "header", "queen_closer", "cavity"],
+            "kinds": { "[6]": "cavity" },
             "divisions": [
-                {
-                    "axis": "up",
-                    "joint": "bed",
-                    "units": [
-                        { "span": [0, 1, 0], "inside": "stretcher_first" },
-                        { "span": [0, 1, 0], "inside": "header_first" }
-                    ]
-                },
+                { "name": "courses" },
                 {
                     "name": "stretcher_first",
-                    "axis": "along",
-                    "cut": "middle",
-                    "joint": "perpend",
-                    "least": [0.5, 0, 0],
+                    "endings": [],
                     "units": [
                         { "base": "stretcher", "inside": "hollow" },
                         { "base": "header", "inside": "tie" }
@@ -419,11 +332,7 @@
                 },
                 {
                     "name": "header_first",
-                    "axis": "along",
-                    "cut": "middle",
-                    "joint": "perpend",
-                    "shift": [0.75, 0, 0],
-                    "least": [0.5, 0, 0],
+                    "endings": [],
                     "first": [
                         { "base": "quoin_header", "inside": "tie" },
                         { "base": "queen_closer", "inside": "hollow" }
@@ -437,32 +346,228 @@
                 { "name": "tie", "axis": "through", "joint": "collar", "first": [{ "span": [1, 0, 0] }], "units": [{ "kind": "queen_closer" }] }
             ]
         },
-        "rat_trap": {
-            "source": "McKay, Building Construction 2, p. 50, fig. 18 F",
-            "kinds": ["shiner", "rowlock", "three_quarter_bat", "cavity"],
+        "english_one_and_half": {
+            "base": "english",
+            "source": "Mitchell 1904, pp. 62-65, rule 4",
             "divisions": [
                 {
-                    "axis": "up",
-                    "joint": "bed",
+                    "base": "courses",
                     "units": [
-                        { "span": [0, 0, 1], "inside": "rowlock_first" },
-                        { "span": [0, 0, 1], "inside": "bat_first" }
+                        { "span": [0, 1, 0], "inside": "stretching" },
+                        { "span": [0, 1, 0], "inside": "heading" }
                     ]
                 },
-                { "name": "rowlock_first", "axis": "along", "cut": "middle", "joint": "perpend", "least": [0.5, 0, 0], "units": ["rowlock", { "base": "shiner", "inside": "trap" }] },
-                { "name": "bat_first", "axis": "along", "cut": "middle", "joint": "perpend", "shift": [0.5, 0.5, 0], "least": [0.5, 0, 0], "first": ["three_quarter_bat"], "units": ["rowlock", { "base": "shiner", "inside": "trap" }] },
-                { "name": "trap", "axis": "through", "joint": "tight", "first": [{ "span": [0, 1, 0] }], "units": [{ "kind": "cavity" }], "last": [{ "span": [0, 1, 0] }] }
+                {
+                    "name": "stretching",
+                    "axis": "through",
+                    "joint": "collar",
+                    "units": [
+                        { "span": [0, 0, 1], "inside": "stretchers" },
+                        { "span": [1, 0, 0], "inside": "headers" }
+                    ]
+                },
+                {
+                    "name": "heading",
+                    "axis": "through",
+                    "joint": "collar",
+                    "units": [
+                        { "span": [1, 0, 0], "inside": "headers" },
+                        { "span": [0, 0, 1], "inside": "stretchers" }
+                    ]
+                },
+                "stretchers",
+                "headers"
+            ]
+        },
+        "english_two": {
+            "base": "english_one_and_half",
+            "divisions": {
+                "stretching": {
+                    "units": [
+                        { "span": [0, 0, 1], "inside": "stretchers" },
+                        { "span": [1, 0, 0], "inside": "headers" },
+                        { "span": [0, 0, 1], "inside": "stretchers" }
+                    ]
+                },
+                "heading": { "units": [{ "span": [1, 0, 0], "inside": "headers" }] }
+            }
+        },
+        "single_flemish": {
+            "base": "flemish",
+            "synonyms": ["Flemish face on English backing"],
+            "source": "Mitchell 1904, pp. 62-64: facing headers cut in half",
+            "kinds": { "[6]": "snapped_header" },
+            "divisions": [
+                {
+                    "base": "courses",
+                    "units": [
+                        { "span": [0, 1, 0], "inside": "stretching" },
+                        { "span": [0, 1, 0], "inside": "heading" }
+                    ]
+                },
+                {
+                    "name": "stretching",
+                    "axis": "through",
+                    "joint": "collar",
+                    "units": [
+                        { "span": [0, 0, 1], "inside": "stretcher_first" },
+                        { "span": [1, 0, 0], "inside": "headers" }
+                    ]
+                },
+                {
+                    "name": "heading",
+                    "axis": "through",
+                    "joint": "collar",
+                    "units": [
+                        { "span": [0, 0, 1], "inside": "header_first" },
+                        { "span": [0, 0, 1], "inside": "middle" },
+                        { "span": [0, 0, 1], "inside": "stretchers" }
+                    ]
+                },
+                { "name": "stretcher_first", "units": ["stretcher", { "base": "header", "kind": "snapped_header" }] },
+                { "name": "header_first", "units": ["stretcher", { "base": "header", "kind": "snapped_header" }] },
+                "headers",
+                { "base": "headers", "name": "middle", "first": ["half_bat", "queen_closer"], "endings": [], "units": ["half_bat"] },
+                "stretchers"
+            ]
+        },
+        "quetta": {
+            "base": "running",
+            "source": "12th Canadian Masonry Symposium, paper 151, p. 4: Flemish on both faces, upright pockets for bars, at least one and a half bricks thick. The places follow from a lap of a quarter length",
+            "kinds": { "[6]": "cavity" },
+            "drawings": [
+                {
+                    "name": "even",
+                    "columns": 3,
+                    "plan": 1,
+                    "across": [0.5, 0, 0],
+                    "rise": [0.5, 0, 0],
+                    "perpend": "perpend",
+                    "bed": "perpend",
+                    "letters": [
+                        { "name": "-", "kind": "stretcher", "joined": "along" },
+                        { "name": "=", "kind": "stretcher", "joined": "along" },
+                        { "name": "|", "kind": "header", "joined": "up" },
+                        { "name": "!", "kind": "header", "joined": "up" },
+                        { "name": "o", "kind": "cavity" }
+                    ],
+                    "marks": ["!==", "!o|", "--|"]
+                },
+                {
+                    "name": "odd",
+                    "columns": 3,
+                    "plan": 1,
+                    "across": [0.5, 0, 0],
+                    "rise": [0.5, 0, 0],
+                    "perpend": "perpend",
+                    "bed": "perpend",
+                    "letters": [
+                        { "name": "-", "kind": "stretcher", "joined": "along" },
+                        { "name": "=", "kind": "stretcher", "joined": "along" },
+                        { "name": "|", "kind": "header", "joined": "up" },
+                        { "name": "!", "kind": "header", "joined": "up" },
+                        { "name": "o", "kind": "cavity" }
+                    ],
+                    "marks": ["==!", "|o!", "|--"]
+                }
+            ],
+            "divisions": [
+                {
+                    "base": "courses",
+                    "units": [
+                        { "span": [0, 1, 0], "inside": "even" },
+                        { "span": [0, 1, 0], "inside": "odd" }
+                    ]
+                },
+                { "name": "even", "drawing": "even" },
+                { "name": "odd", "drawing": "odd", "shift": [0.25, 0, 0] }
+            ]
+        },
+        "rat_trap": {
+            "synonyms": ["Chinese bond", "brick-on-edge Flemish", "无眠空斗墙"],
+            "source": "McKay 1944, Building Construction 2, p. 50, fig. 18 F, jambs and quoins solid",
+            "kinds": ["shiner", "rowlock", "three_quarter_bat", "cavity"],
+            "divisions": [
+                { "base": "courses", "units": ["edge_course", { "span": [0, 0, 1], "inside": "bat_first" }] },
+                { "base": "on_edge", "first": ["rowlock", { "base": "shiner", "inside": "solid" }] },
+                { "base": "on_edge", "name": "bat_first", "shift": [0.5, 0.5, 0], "first": [{ "base": "three_quarter_bat", "inside": "solid" }] },
+                "trap",
+                "solid"
+            ]
+        },
+        "silverlock": {
+            "base": "rat_trap",
+            "title": "Silverlock's bond",
+            "synonyms": ["Dearne's bond"],
+            "source": "McKay 1944, Building Construction 2, p. 50, fig. 18 E",
+            "kinds": { "[4]": "header" },
+            "divisions": [{ "base": "courses", "units": [{ "span": [0, 0, 1], "inside": "stretchers" }, "lapped_course"] }, { "base": "stretchers", "endings": [], "units": [{ "base": "shiner", "inside": "trap" }] }, { "base": "headers", "name": "lapped", "first": ["three_quarter_bat"], "endings": [] }, "trap"]
+        },
+        "chinese_hollow": {
+            "base": "silverlock",
+            "title": "Chinese hollow wall, one course on edge to a flat one",
+            "synonyms": ["kong dou qiang", "空斗墙", "一眠一斗"],
+            "source": "Science Popularization China, 空斗墙, as a search engine quotes it",
+            "divisions": [{ "base": "courses", "units": [{ "span": [0, 1, 0], "inside": "flat" }, "edge_course"] }, { "base": "headers", "name": "flat", "shift": [0, 0, 0], "first": [], "endings": [] }, "on_edge", "trap"]
+        },
+        "chinese_hollow_two": {
+            "base": "chinese_hollow",
+            "title": "Chinese hollow wall, two courses on edge to a flat one",
+            "synonyms": ["一眠二斗"],
+            "divisions": [
+                { "base": "courses", "units": [{ "span": [0, 1, 0], "inside": "flat" }, "edge_course", { "span": [0, 0, 1], "inside": "crossed" }] },
+                { "base": "headers", "name": "flat", "shift": [0, 0, 0], "first": [], "endings": [] },
+                "on_edge",
+                { "base": "on_edge", "name": "crossed", "shift": [0.5, 0.5, 0] },
+                "trap"
+            ]
+        },
+        "chinese_hollow_three": { "base": "chinese_hollow_two", "title": "Chinese hollow wall, three courses on edge to a flat one", "synonyms": ["一眠三斗"], "divisions": { "courses": { "units": [{ "span": [0, 1, 0], "inside": "flat" }, "edge_course", { "span": [0, 0, 1], "inside": "crossed" }, "edge_course"] } } },
+        "pierced_screen": {
+            "base": "running",
+            "synonyms": ["jali", "honeycomb wall", "fakhr o madin", "moshabbak", "فخر و مدین", "مشبک"],
+            "source": "Shekofteh and others 2015, p. 94, for the technique. A bearing of a quarter brick is the usual honeycomb",
+            "kinds": { "[6]": "cavity" },
+            "divisions": [
+                {
+                    "base": "courses",
+                    "units": [
+                        { "span": [0, 1, 0], "inside": "even" },
+                        { "span": [0, 1, 0], "inside": "odd" }
+                    ]
+                },
+                { "base": "stretchers", "name": "even", "endings": [], "units": ["stretcher", { "span": [0.5, 0, 0], "kind": "cavity" }] },
+                { "base": "stretchers", "name": "odd", "shift": [0.75, 0, 0], "endings": [], "units": ["stretcher", { "span": [0.5, 0, 0], "kind": "cavity" }] }
+            ]
+        },
+        "samanid_weave": {
+            "base": "running",
+            "synonyms": ["ajor-kari-ye hasiri", "آجرکاری حصیری"],
+            "source": "Photographs of the Samanid tomb, Bukhara: stacks of three between bricks turned on their corner",
+            "kinds": { "[6]": "cornerwise" },
+            "divisions": [
+                {
+                    "base": "courses",
+                    "units": [
+                        { "span": [0, 1, 0], "count": 3, "inside": "even" },
+                        { "span": [0, 1, 0], "count": 3, "inside": "odd" }
+                    ]
+                },
+                { "base": "stretchers", "name": "even", "endings": [], "units": ["stretcher", { "span": [0.5, 0, 0], "kind": "cornerwise" }] },
+                { "base": "stretchers", "name": "odd", "shift": [0.75, 0, 0], "endings": [], "units": ["stretcher", { "span": [0.5, 0, 0], "kind": "cornerwise" }] }
             ]
         },
         "plugged": {
+            "synonyms": ["brick-end plugs", "koluk-band", "tupi", "kur-band", "کلوک‌بند", "توپی ته‌آجری"],
             "source": "Bakirer 1980, METU JFA 6(2), p. 153-154: quarter bricks in rising joints of 50 to 80 mm",
             "kinds": ["stretcher", "plug"],
             "divisions": [
-                { "axis": "up", "joint": "bed", "units": [{ "span": [0, 1, 0], "inside": "course" }] },
+                { "base": "courses", "units": [{ "span": [0, 1, 0], "inside": "course" }] },
                 { "name": "course", "axis": "along", "cut": "middle", "joint": "perpend", "advance": [0.5, 0.5, 0], "least": [0.5, 0, 0], "units": ["stretcher", { "span": [0, 1, 0], "kind": "plug" }] }
             ]
         },
         "raised_headers": {
+            "base": "plugged",
             "source": "Bakirer 1980, METU JFA 6(2), p. 153-157",
             "kinds": ["header", "raised", "plug"],
             "drawings": [
@@ -478,10 +583,7 @@
                 }
             ],
             "diaper": "lozenges",
-            "divisions": [
-                { "axis": "up", "joint": "bed", "units": [{ "span": [0, 1, 0], "inside": "course" }] },
-                { "name": "course", "axis": "along", "cut": "middle", "joint": "perpend", "advance": [0, 0.5, 0.5], "units": ["header", { "span": [0, 1, 0], "kind": "plug" }] }
-            ]
+            "divisions": { "course": { "advance": [0, 0.5, 0.5], "least": [0, 0, 0], "units": ["header", { "span": [0, 1, 0], "kind": "plug" }] } }
         },
         "raised_cross": {
             "source": "https://next.archnet.org/sites/3827",
@@ -503,28 +605,199 @@
             ],
             "divisions": [{ "drawing": "cross" }, { "name": "ground", "axis": "along", "joint": "perpend", "advance": [0.5, 0, 0], "least": [0, 0, 1], "units": ["stretcher"] }]
         },
-        "hazarbaf": {
-            "source": "Bakirer 1980, METU JFA 6(2), p. 157-160: bricks lying and upright, each course one thickness and joint further along",
-            "kinds": ["stretcher", "upright"],
+        "gol_andaz": {
+            "synonyms": ["gol-chin", "diaper of whole, half and end bricks", "گل‌انداز", "گلچین"],
+            "source": "Shekofteh and others 2015, p. 93, fig. 7",
+            "kinds": ["half_bat", "stretcher", "plug"],
+            "divisions": [
+                {
+                    "base": "courses",
+                    "units": [
+                        { "span": [0, 1, 0], "inside": "pairs" },
+                        { "span": [0, 1, 0], "inside": "whole" },
+                        { "span": [0, 1, 0], "inside": "split" },
+                        { "span": [0, 1, 0], "inside": "end" },
+                        { "span": [0, 1, 0], "inside": "pairs" },
+                        { "span": [0, 1, 0], "inside": "end" },
+                        { "span": [0, 1, 0], "inside": "split" },
+                        { "span": [0, 1, 0], "inside": "whole" }
+                    ]
+                },
+                { "name": "pairs", "axis": "along", "joint": "perpend", "units": [{ "span": [0.6666667, 0, 0], "kind": "half_bat" }] },
+                {
+                    "name": "whole",
+                    "axis": "along",
+                    "joint": "perpend",
+                    "shift": [-0.5, 0, 0],
+                    "units": [
+                        { "span": [1, 0, 0], "kind": "stretcher" },
+                        { "span": [0.33333334, 0, 0], "kind": "plug" }
+                    ]
+                },
+                { "name": "split", "axis": "along", "joint": "perpend", "shift": [0.33333334, 0, 0], "units": [{ "span": [0.6666667, 0, 0], "kind": "half_bat" }] },
+                {
+                    "name": "end",
+                    "axis": "along",
+                    "joint": "perpend",
+                    "shift": [-0.16666667, 0, 0],
+                    "units": [
+                        { "span": [0.33333334, 0, 0], "kind": "plug" },
+                        { "span": [1, 0, 0], "kind": "stretcher" }
+                    ]
+                }
+            ]
+        },
+        "lozenge_joints": {
+            "title": "Lozenges in open rising joints",
+            "synonyms": ["gol-andaz", "گل‌انداز"],
+            "source": "Shekofteh and others 2015, p. 93, fig. 8, and Smith 1936, Manars, pp. 326-327",
+            "kinds": ["stretcher", "open_joint"],
             "drawings": [
                 {
-                    "name": "steps",
-                    "columns": 7,
-                    "step": 1,
+                    "name": "lozenges",
+                    "columns": 16,
                     "across": [0, 1, 0],
                     "rise": [0, 1, 0],
                     "perpend": "perpend",
                     "bed": "bed",
-                    "letters": [
-                        { "name": "-", "kind": "stretcher", "joined": "along" },
-                        { "name": "|", "kind": "upright", "quarters": 1, "joined": "up" }
-                    ],
-                    "marks": ["----|||"]
+                    "letters": ["brick_run", "open_joint"],
+                    "marks": [
+                        ".+...+.....+...+",
+                        "+...+...+...+...",
+                        "...+...+.+...+..",
+                        "..+...+...+...+.",
+                        ".+...+.....+...+",
+                        "+...+...+...+...",
+                        "...+...+.+...+..",
+                        "..+...+...+...+.",
+                        "...+...+.+...+..",
+                        "+...+...+...+...",
+                        ".+...+.....+...+",
+                        "..+...+...+...+.",
+                        "...+...+.+...+..",
+                        "+...+...+...+...",
+                        ".+...+.....+...+",
+                        "..+...+...+...+."
+                    ]
                 }
             ],
+            "divisions": [{ "drawing": "lozenges" }]
+        },
+        "kufic_joints": {
+            "base": "lozenge_joints",
+            "title": "Square Kufic in open rising joints",
+            "synonyms": ["khatt-e moaqqali dar band", "rag-chin-e moaqqali", "خط معقلی در بند"],
+            "source": "Minaret of Saraban, Isfahan: Shekofteh and others 2015, p. 94, fig. 11, and Smith 1936, Manars, pp. 326-335",
+            "drawings": [
+                {
+                    "name": "panel",
+                    "columns": 32,
+                    "step": 16,
+                    "across": [0, 1, 0],
+                    "rise": [0, 1, 0],
+                    "perpend": "perpend",
+                    "bed": "bed",
+                    "letters": ["brick_run", "open_joint"],
+                    "marks": [
+                        "+...+...+...+...+...+...+...+...",
+                        ".....+.....+...+...+...+...+...+",
+                        "..+...+...+...+...+...+...+...+.",
+                        ".+.+...+.+...+...+...+...+...+..",
+                        "+...+...+...+...+...+...+...+...",
+                        ".+.+.......+...+...+...+...+....",
+                        "+.+...+...+...+...+...+...+...+.",
+                        ".....+.+...+.......+.+...+...+.+",
+                        "+...+...+...+...+.+.+...+...+...",
+                        ".....+.+.+.....+.+.....+...+...+",
+                        "..+...+...+...+...+...+...+...+.",
+                        ".+.+.+.+.+.....+.+.......+...+..",
+                        "+...+...+...+...+...+...+...+...",
+                        ".+.+.+.....+.......+.+.....+....",
+                        "..+...+...+...+...+...+...+...+.",
+                        ".....+...+...+.....+.+...+...+.."
+                    ]
+                }
+            ],
+            "divisions": [{ "drawing": "panel" }]
+        },
+        "bannai_kufic": {
+            "base": "kufic_joints",
+            "title": "Banna'i, square Kufic in glazed brick ends",
+            "synonyms": ["banna'i", "moaqqali-ye yek-ragi", "بنایی", "معقلی یک‌رگی"],
+            "source": "Keshavarzi and Feizabi, pp. 57-58, with the text of the minaret of Saraban",
+            "kinds": ["stretcher", "glazed"],
+            "drawings": { "panel": { "letters": ["brick_run", "glazed_end"] } }
+        },
+        "bannai": {
+            "base": "bannai_kufic",
+            "title": "Banna'i lozenges",
+            "synonyms": ["banna'i", "بنایی"],
+            "source": "Bakirer 1980, METU JFA 6(2), p. 155-156: glazed bricks sorted into stepped lozenges",
+            "drawings": [
+                {
+                    "name": "lozenges",
+                    "columns": 12,
+                    "across": [0, 1, 0],
+                    "rise": [0, 1, 0],
+                    "perpend": "perpend",
+                    "bed": "bed",
+                    "letters": ["brick_run", "glazed_end"],
+                    "marks": [".....+.+....", "....+...+...", "...+.....+..", "..+.......+.", ".+.........+", "+...........", ".+.........+", "..+.......+.", "...+.....+..", "....+...+...", ".....+.+....", "......+....."]
+                }
+            ],
+            "divisions": [{ "drawing": "lozenges" }]
+        },
+        "muaqqali": {
+            "title": "Mu'aqqali, square Kufic in tile",
+            "synonyms": ["moaqqali-ye sade", "square Kufic", "معقلی"],
+            "source": "Keshavarzi and Feizabi, pp. 56-57, and Khesht Azin Fam: pieces of one to four squares",
+            "kinds": ["plain", "glazed"],
+            "drawings": [
+                {
+                    "name": "text",
+                    "columns": 16,
+                    "across": [0, 1, 0],
+                    "rise": [0, 1, 0],
+                    "perpend": "perpend",
+                    "bed": "bed",
+                    "letters": ["plain_tile", "glazed_tile"],
+                    "marks": [
+                        "+++.+++++++++++.",
+                        "+.+.............",
+                        "+++.+++++++.+++.",
+                        "+.........+++.+.",
+                        "+.+++++++++.+++.",
+                        "+...............",
+                        "+++++++.+++.+++.",
+                        "........+.+.+.+.",
+                        "+++++++.+++++++.",
+                        "+.........+.+.+.",
+                        "+.+++++++++.+++.",
+                        "................",
+                        "+++.+++++++++++.",
+                        "+.+++...........",
+                        "+++.+++++++++++.",
+                        "................"
+                    ]
+                }
+            ],
+            "divisions": [{ "drawing": "text" }]
+        },
+        "hazarbaf": {
+            "synonyms": ["khofte va raste", "patkin", "diagonal bond", "هزارباف", "خفته و راسته"],
+            "source": "Bakirer 1980, METU JFA 6(2), p. 157-160: bricks lying and upright, each course one thickness and joint further along",
+            "kinds": ["stretcher", "upright"],
+            "drawings": [{ "name": "steps", "columns": 7, "step": 1, "across": [0, 1, 0], "rise": [0, 1, 0], "perpend": "perpend", "bed": "bed", "letters": ["lying", "standing"], "marks": ["----|||"] }],
             "divisions": [{ "drawing": "steps" }]
         },
+        "hazarbaf_zigzag": {
+            "base": "hazarbaf",
+            "synonyms": ["khofte va raste-ye jenaghi", "خفته و راسته جناغی"],
+            "source": "Bakirer 1980, METU JFA 6(2), pp. 160-161, constructed from the rule: the step changes hand",
+            "drawings": { "steps": { "columns": 7, "step": 0, "marks": ["|----||", "||----|", "|||----", "-|||---", "--|||--", "---|||-", "--|||--", "-|||---", "|||----", "||----|", "|----||", "----|||"] } }
+        },
         "barsian": {
+            "synonyms": ["khofte va raste", "خفته و راسته"],
             "source": "Minaret of the Friday mosque at Barsian, 1097: Smith 1936, Manars, figs 207-208, and Smith 1937, Barsian, Ars Islamica 4, p. 16. Read from the photograph to one module",
             "kinds": ["stretcher", "soldier", "sunk"],
             "drawings": [
@@ -536,55 +809,45 @@
                     "perpend": "perpend",
                     "bed": "bed",
                     "letters": [
-                        { "name": "-", "inside": "ground", "joined": "along" },
+                        { "name": "-", "kind": "stretcher", "joined": "along", "longest": 3 },
                         { "name": "|", "kind": "soldier", "quarters": 1, "joined": "up" },
                         { "name": "o", "kind": "sunk", "joined": "along" }
                     ],
                     "marks": ["oo||---|||---||o", "o||---||-||---||", "||---||---||---|", "|---||-----||---", "---||---|---||--", "--||---|||---||-", "-||---||o||---||", "||---||ooo||---|", "-||---||o||---||", "--||---|||---||-", "---||---|---||--", "|---||-----||---", "||---||---||---|", "o||---||-||---||"]
                 }
             ],
-            "divisions": [{ "drawing": "lozenges" }, { "name": "ground", "axis": "along", "joint": "perpend", "advance": [0, 0, 0], "least": [0.33333334, 0, 0], "units": ["stretcher"] }]
+            "divisions": [{ "drawing": "lozenges" }]
         },
-        "herringbone": {
+        "herringbone": { "base": "hazarbaf", "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997", "drawings": { "steps": { "columns": 4, "across": [0.5, 0, 0], "rise": [0.5, 0, 0], "marks": ["--||"] } } },
+        "double_herringbone": { "base": "hazarbaf", "source": "Hammond, Practical Bricklaying, p. 10: each arm doubled, bricks three courses long", "drawings": { "steps": { "columns": 12, "step": 2, "marks": ["---||||---||", "---||---||||"] } } },
+        "basket_weave": {
             "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
-            "kinds": ["stretcher", "upright"],
-            "drawings": [
+            "kinds": ["stretcher", "soldier"],
+            "divisions": [
+                { "base": "courses", "units": [{ "span": [1, 0, 0], "inside": "panels" }] },
                 {
-                    "name": "nested",
-                    "columns": 4,
-                    "step": 1,
-                    "across": [0.5, 0, 0],
-                    "rise": [0.5, 0, 0],
-                    "perpend": "perpend",
-                    "bed": "bed",
-                    "letters": [
-                        { "name": "-", "kind": "stretcher", "joined": "along" },
-                        { "name": "|", "kind": "upright", "quarters": 1, "joined": "up" }
-                    ],
-                    "marks": ["--||"]
-                }
-            ],
-            "divisions": [{ "drawing": "nested" }]
+                    "name": "panels",
+                    "axis": "along",
+                    "cut": "middle",
+                    "joint": "perpend",
+                    "advance": [1, 0, 0],
+                    "units": [
+                        { "span": [1, 0, 0], "kind": "stretcher", "inside": "lying" },
+                        { "span": [1, 0, 0], "kind": "soldier", "inside": "standing" }
+                    ]
+                },
+                { "base": "courses", "name": "lying", "units": [{ "span": [0, 1, 0] }] },
+                { "name": "standing", "axis": "along", "joint": "perpend", "units": ["soldier"] }
+            ]
         },
-        "bannai": {
-            "source": "Bakirer 1980, METU JFA 6(2), p. 155-156: glazed bricks sorted into stepped lozenges",
-            "kinds": ["stretcher", "glazed"],
-            "drawings": [
-                {
-                    "name": "lozenges",
-                    "columns": 12,
-                    "across": [0, 1, 0],
-                    "rise": [0, 1, 0],
-                    "perpend": "perpend",
-                    "bed": "bed",
-                    "letters": [
-                        { "name": ".", "inside": "ground", "joined": "along" },
-                        { "name": "#", "kind": "glazed" }
-                    ],
-                    "marks": [".....#.#....", "....#...#...", "...#.....#..", "..#.......#.", ".#.........#", "#...........", ".#.........#", "..#.......#.", "...#.....#..", "....#...#...", ".....#.#....", "......#....."]
-                }
-            ],
-            "divisions": [{ "drawing": "lozenges" }, { "name": "ground", "axis": "along", "joint": "perpend", "advance": [0.5, 0, 0], "least": [0, 1, 0], "units": ["stretcher"] }]
-        }
+        "single_basket": {
+            "base": "basket_weave",
+            "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997",
+            "kinds": ["shiner", "sailor", "half_bat"],
+            "drawings": [{ "name": "squares", "columns": 4, "across": [0.5, 0, 0], "rise": [0.5, 0, 0], "perpend": "perpend", "bed": "bed", "letters": ["lying_shiner", "standing_sailor", "half_bat"], "marks": ["--||", "||||", "||--"] }],
+            "divisions": [{ "drawing": "squares" }]
+        },
+        "double_basket": { "base": "single_basket", "drawings": { "squares": { "marks": ["--||", "--||", "||--", "||--"] } } },
+        "pinwheel": { "base": "single_basket", "synonyms": ["whirling square"], "drawings": { "squares": { "columns": 3, "marks": ["--|", "|o|", "|--"] } } }
     }
 }

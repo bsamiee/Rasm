@@ -7,7 +7,6 @@
 #include "folding.h"
 #include "fractures.h"
 #include "graphics/materials/forming.h"
-#include "graphics/materials/stated_steps.h"
 #include "impressions.h"
 #include "layering.h"
 #include "nap.h"
@@ -25,7 +24,7 @@ MATERIAL_LOSS(material_engraving, &material_engraving::figure, &material_engravi
 MATERIAL_STAGE(material_filling);
 MATERIAL_STAGE(material_folding);
 MATERIAL_STAGE(material_flow);
-MATERIAL_LOSS(material_fractures);
+MATERIAL_LOSS(material_fractures, &material_fractures::star);
 MATERIAL_STAGE(material_imprints, &material_imprints::breaking);
 MATERIAL_LOSS(material_rind);
 MATERIAL_STAGE(material_nap);

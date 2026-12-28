@@ -3,7 +3,7 @@ use std::collections::HashSet;
 
 use formualizer_common::LiteralValue;
 use indexmap::{IndexMap, IndexSet};
-use itertools::{Either, Itertools};
+use itertools::{Either, Itertools as _};
 
 use super::calculation::Schema;
 use super::{Record, State};
@@ -13,7 +13,7 @@ use crate::{Field, FieldId, FieldKind, Link, ModelError, RecordId, Relation, She
 // --- [BINDING] -------------------------------------------------------------------------
 
 impl Link {
-    pub(super) fn inverse(self) -> Self {
+    pub(super) const fn inverse(self) -> Self {
         match self {
             Self::Forward(id) => Self::Reverse(id),
             Self::Reverse(id) => Self::Forward(id),
@@ -24,33 +24,31 @@ impl Link {
 
 impl Schema {
     pub(super) fn resolve(&self, sheet: SheetId, relation: &Relation, mut watch: impl FnMut(FieldId, usize)) -> Result<SheetId, ModelError> {
-        let target = relation.via.iter().enumerate().try_fold(sheet, |current, (depth, &link)| {
-            match link {
-                Link::Forward(id) => {
-                    watch(id, depth);
-                    match self.field(current, id)?.kind {
-                        FieldKind::Link { sheet, .. } => Ok(sheet),
-                        _ => Err(ModelError::ExpectedLink(id)),
-                    }
+        let target = relation.via.iter().enumerate().try_fold(sheet, |current, (depth, &link)| match link {
+            Link::Forward(id) => {
+                watch(id, depth);
+                match self.field(current, id)?.kind {
+                    FieldKind::Link { sheet, .. } => Ok(sheet),
+                    _ => Err(ModelError::ExpectedLink(id)),
                 }
-                Link::Reverse(id) => {
-                    watch(id, depth + 1);
-                    match self.definition(id)?.kind {
-                        FieldKind::Link { sheet, .. } if sheet == current => Ok(self.fields[&id]),
-                        FieldKind::Link { .. } => Err(ModelError::WrongField { sheet: current, field: id }),
-                        _ => Err(ModelError::ExpectedLink(id)),
-                    }
+            }
+            Link::Reverse(id) => {
+                watch(id, depth + 1);
+                match self.definition(id)?.kind {
+                    FieldKind::Link { sheet, .. } if sheet == current => Ok(self.fields[&id]),
+                    FieldKind::Link { .. } => Err(ModelError::WrongField { sheet: current, field: id }),
+                    _ => Err(ModelError::ExpectedLink(id)),
                 }
-                Link::Match { from, to } => {
-                    let source = &self.scalar(current, from)?.kind;
-                    let target = &self.definition(to)?.kind;
-                    let textual = |kind: &FieldKind| matches!(kind, FieldKind::Text | FieldKind::Select(_));
-                    let compatible = mem::discriminant(source) == mem::discriminant(target) || textual(source) && textual(target);
-                    (compatible && !source.computed() && !matches!(source, FieldKind::MultiSelect(_))).then_some(()).ok_or(ModelError::Keys { from, to })?;
-                    watch(from, depth);
-                    watch(to, depth + 1);
-                    Ok(self.fields[&to])
-                }
+            }
+            Link::Match { from, to } => {
+                let source = &self.scalar(current, from)?.kind;
+                let target = &self.definition(to)?.kind;
+                let textual = |kind: &FieldKind| matches!(kind, FieldKind::Text | FieldKind::Select(_));
+                let compatible = mem::discriminant(source) == mem::discriminant(target) || textual(source) && textual(target);
+                (compatible && !source.computed() && !matches!(source, FieldKind::MultiSelect(_))).then_some(()).ok_or(ModelError::Keys { from, to })?;
+                watch(from, depth);
+                watch(to, depth + 1);
+                Ok(self.fields[&to])
             }
         })?;
         relation.filter.validate(|input| {
@@ -93,7 +91,9 @@ impl<'schema> Traversal<'schema> {
                 rest
             }
         };
-        while let [link, rest @ ..] = remaining && !self.current.is_empty() {
+        while let [link, rest @ ..] = remaining
+            && !self.current.is_empty()
+        {
             self.next.clear();
             state.extend_hop(self.current.iter().copied(), *link, self.schema, &mut self.next);
             mem::swap(&mut self.current, &mut self.next);
@@ -104,9 +104,7 @@ impl<'schema> Traversal<'schema> {
 }
 
 impl State {
-    pub(super) fn related(&self, row: RecordId, relation: &Relation, schema: &Schema) -> Vec<RecordId> {
-        self.related_rows(row, relation, &mut Traversal::new(schema)).collect()
-    }
+    pub(super) fn related(&self, row: RecordId, relation: &Relation, schema: &Schema) -> Vec<RecordId> { self.related_rows(row, relation, &mut Traversal::new(schema)).collect() }
 
     pub(super) fn related_rows<'state>(&'state self, row: RecordId, relation: &'state Relation, traversal: &'state mut Traversal<'_>) -> impl Iterator<Item = RecordId> + use<'state> {
         let schema: &'state Schema = traversal.schema;
@@ -118,29 +116,29 @@ impl State {
         match (&relation.filter, relation.sort.as_slice()) {
             (Filter::All(filters), []) if filters.is_empty() => Either::Left(rows),
             (filter, sort) => {
-                let sort = sort.iter().copied().map(|sort| sort.bind(schema.known(sort.field))).collect::<Vec<_>>();
+                let sort = sort.iter().copied().map(|sort| sort.bind(schema.output(schema.known(sort.field)))).collect::<Vec<_>>();
                 let mut fields = filter.origin_fields();
                 let origins = fields.next().map_or_else(IndexMap::new, |first| {
                     let record: &Record = &self.records[&row];
                     iter::once(first).chain(fields).map(|field| (field, self.content_from((row, record), (field, schema.known(field))))).collect::<IndexMap<_, _>>()
                 });
-                let rows = rows.map(move |row| {
-                    let record: &Record = &self.records[&row];
-                    (row, record)
-                }).filter(move |&row| {
-                    filter.matches(|input| match input {
-                        Input::Candidate(field) => self.content_from(row, (field, schema.known(field))),
-                        Input::Origin(field) => origins[&field],
+                let rows = rows
+                    .map(move |row| {
+                        let record: &Record = &self.records[&row];
+                        (row, record)
                     })
-                });
+                    .filter(move |&row| {
+                        filter.matches(|input| match input {
+                            Input::Candidate(field) => self.content_from(row, (field, schema.known(field))),
+                            Input::Origin(field) => origins[&field],
+                        })
+                    });
                 Either::Right(ordered(rows, &sort, move |row, column| self.value_from(row, column)).map(|(row, _)| row))
             }
         }
     }
 
-    pub(super) fn extend_reachable(
-        &self, rows: impl IntoIterator<Item = RecordId>, path: &[Link], traversal: &mut Traversal<'_>, output: &mut IndexSet<RecordId>,
-    ) {
+    pub(super) fn extend_reachable(&self, rows: impl IntoIterator<Item = RecordId>, path: &[Link], traversal: &mut Traversal<'_>, output: &mut IndexSet<RecordId>) {
         match path {
             [] => output.extend(rows),
             [link] => self.extend_hop(rows.into_iter(), *link, traversal.schema, output),
@@ -157,9 +155,7 @@ impl State {
         .copied()
     }
 
-    fn key(&self, row: RecordId, field: FieldId) -> Option<&LiteralValue> {
-        self.records.get(&row)?.values.get(&field)
-    }
+    fn key(&self, row: RecordId, field: FieldId) -> Option<&LiteralValue> { self.records.get(&row)?.values.get(&field) }
 
     fn extend_hop(&self, rows: impl Iterator<Item = RecordId>, link: Link, schema: &Schema, output: &mut IndexSet<RecordId>) {
         match link {

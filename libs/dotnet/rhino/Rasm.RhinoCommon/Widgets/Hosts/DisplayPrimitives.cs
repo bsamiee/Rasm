@@ -64,9 +64,12 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
             };
         });
 
-    private static rhino_path_flags CurveFlags(Primitive.Path path)
-        => (path.Interpolated ? rhino_path_flags.interpolated : rhino_path_flags.none)
-            | (path.Closed ? rhino_path_flags.closed : rhino_path_flags.none);
+    private rhino_curve Curve(Primitive.Path path)
+        => new() {
+            places = programs.Lowered(path.Through, programs.Lowered),
+            degree = int.Max(1, path.Degree),
+            flags = (path.Interpolated ? rhino_curve_flags.interpolated : rhino_curve_flags.none) | (path.Closed ? rhino_curve_flags.closed : rhino_curve_flags.none),
+        };
 
     private rhino_range Position(Option<ScalarPoint> point)
         => point.IsSome ? programs.Lowered(point.ToSeq(), programs.Lowered) : default;
@@ -75,13 +78,13 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
         => DisplayRows.Intern(_railed, new DisplayPrograms.Located<Rail>(rail, programs.LocationOf), placed => _rails.Add((placed.Value.Shape switch {
             RailShape.Geometry { Curve: var curve } => new rhino_rail { geometry = rows.Geometry(curve) },
             RailShape.Path { Value.Through.Count: < 2 and var count } => rows.Failing(Fault.Of(RhinoReason.Missing, count), default(rhino_rail)),
-            RailShape.Path { Value: var path } => new rhino_rail { places = programs.Lowered(path.Through, programs.Lowered), degree = int.Max(1, path.Degree), path_flags = CurveFlags(path) },
+            RailShape.Path { Value: var path } => new rhino_rail { path = Curve(path) },
             RailShape.Circular or RailShape.Stationed => new rhino_rail { geometry = rows.Geometry(placed.Value) },
         })
             with {
             from = programs.Lowered(placed.Value.From),
             to = programs.Lowered(placed.Value.To),
-            flags = placed.Value.ByLength ? rhino_rail_flags.by_length : rhino_rail_flags.none,
+            by_length = placed.Value.ByLength,
             curve = placed.Value.Scaling.Lowered,
             mappings = _railMaps.Add(placed.Value.Mappings, mapping => new rhino_rail_map {
                 curve = mapping.Curve.Lowered, domain = mapping.Domain, from = programs.Lowered(mapping.From), to = programs.Lowered(mapping.To),
@@ -155,15 +158,14 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
                 Primitive.Path { Through: [var at] } => At(programs.Lowered(at)),
                 Primitive.Path path => Add(rhino_primitive_kind.path, new() {
                     path = new() {
-                        places = programs.Lowered(path.Through, programs.Lowered), degree = int.Max(1, path.Degree), start_arrow = path.Start, end_arrow = path.End,
-                        flags = CurveFlags(path) | (path.ScreenRectangle ? rhino_path_flags.screen_rectangle : rhino_path_flags.none),
+                        curve = Curve(path), start_arrow = path.Start, end_arrow = path.End, screen_rectangle = path.ScreenRectangle,
                     }
                 }, styles.Gradient(path.Fill, environment), path.Hatch),
                 Primitive.Samples { Values: [var value], Across: var across, Along: var along }
                     => At(programs.Lowered(new ScalarPoint(across.From, along.From + (along.To - along.From) * value, 0d))),
                 Primitive.Samples { Values: var values, Across: var across, Along: var along } => Add(rhino_primitive_kind.path, new() {
                     path = new() {
-                        samples = programs.Samples(values), spans = programs.Lowered(Seq(across, along)), degree = 1,
+                        curve = new() { degree = 1 }, samples = programs.Samples(values), spans = programs.Lowered(Seq(across, along)),
                     }
                 }),
                 Primitive.Ruler ruler => Add(rhino_primitive_kind.ruler, new() { ruler = Ruler(ruler, label) }, styles.Gradient(ruler.Stroke, environment)),
@@ -204,7 +206,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
                     geometry = new() {
                         geometry = rows.Geometry(shape.Value), texture = shape.Texture.Map(styles.Text).IfNone(default(rhino_range)),
                         display = shape.Display, feature_angle = shape.FeatureAngle, lighting = lighting, gloss = gloss,
-                        flags = pattern.IsSome ? rhino_geometry_primitive_flags.pattern : rhino_geometry_primitive_flags.none,
+                        pattern = pattern.IsSome,
                     }
                 },
             });
@@ -222,7 +224,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
                 places = Places(held.Places),
                 most = held.Most,
                 priority = held.Priority,
-                flags = held.Leads ? rhino_label_flags.leads : rhino_label_flags.none,
+                leads = held.Leads,
             }
         });
 
@@ -232,8 +234,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
             grip.Dot.Iter(text => Label(new Primitive.Label(text, grip.At), at));
             return grip.Direction.Iter(mark => Add(rhino_primitive_kind.path, new() {
                 path = new() {
-                    places = programs.Lowered(Seq(at, programs.Lowered(grip.At + mark.Along * mark.Length.IfNone(1f))), static point => point),
-                    degree = 1,
+                    curve = new() { places = programs.Lowered(Seq(at, programs.Lowered(grip.At + mark.Along * mark.Length.IfNone(1f))), static point => point), degree = 1 },
                     start_arrow = mark.OneWay ? DimensionStyle.ArrowType.None : DimensionStyle.ArrowType.SolidTriangle,
                     end_arrow = DimensionStyle.ArrowType.SolidTriangle,
                 }

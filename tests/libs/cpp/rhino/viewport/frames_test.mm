@@ -210,6 +210,7 @@ struct Frame {
     rhino_frame_projection change{
         .projection = nullptr,
         .lights = nullptr,
+        .light_count = 0U,
         .clipping = nullptr,
         .side = nullptr,
         .flags = static_cast<rhino_frame_push_flags>(rhino_frame_push_flags_clears_depth | rhino_frame_push_flags_saves_back_buffer | rhino_frame_push_flags_disables_color_write),

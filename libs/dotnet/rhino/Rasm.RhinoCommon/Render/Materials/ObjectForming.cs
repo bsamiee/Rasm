@@ -44,28 +44,31 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
     [Description("Width of one texel on the object. Omit for that of the design where it repeats")]
     public Option<UnitsNet.Length> Texel { get; init; }
 
+    [Description("Texels along the longer side of the maps of one object at most. A larger object is formed in wider texels")]
+    public int Side { get; init; } = 1 << 12;
+
     private SurfaceMeasurement Measuring
         => Measurement with { Measures = Measurement.Measures with { Properties = (Measurement.Measures.Properties + LaidObject.Reads).Distinct().Strict() } };
 
     // --- [ASSIGNMENT]
 
     [Description("Gives each object a target reaches maps of its own, in one undo step. An object without a procedural material and a piece of a block keep what they have, and are missing from the answer")]
-    public IO<Seq<FormedMaterial>> Assign(RhinoDoc doc, MaterialTarget target)
-        => (from reached in target.Reached(doc)
-            from measured in Scopes.Acquired(Measuring.Measure(doc, reached.Filter(static row => row.Placed.Within.IsEmpty).Strict()))
-            from made in Assign(doc, measured)
-            select made).Bracket();
+    public IO<Seq<FormedMaterial>> Assign(RhinoDoc doc, MaterialTarget target) => target.Reached(doc).Bind(reached => Assign(doc, reached));
 
-    [Description("The same for objects measured already, with at least the properties of LaidObject.Reads")]
-    public IO<Seq<FormedMaterial>> Assign(RhinoDoc doc, Seq<MeasuredObject> measured)
-        => from worn in measured.Filter(static wall => wall.Path.Count is 1).ChooseM(wall => Found(doc, wall))
-           from gamma in MaterialBake.Decoding(Some(doc))
-           from ready in worn.MapM(wall => Readied(doc, wall))
-           from first in ready.MapM(row => row.Baked(row.Stages[0], gamma).Map(bake => (Row: row, Bake: bake)))
-           from placed in first.IsEmpty ? IO.pure(Seq<(Ready Row, FormedMaterial Material)>())
-               : Commits.Commit(doc, "Guide a Material by the Building", first.MapM(row => Placed(doc, row.Row, row.Bake).Map(material => (row.Row, Material: material)))).OnMainThread
-           from finer in placed.IterM(row => row.Row.Stages.Tail.IterM(extent => row.Row.Baked(extent, gamma).Bind(row.Material.Kept)))
-           select placed.Map(static row => row.Material).Strict();
+    [Description("The same for surfaces a caller holds. An edit given with its name is one undo step with the maps it leads to, as a stroke painted on a wall. Where forming fails, neither stays")]
+    public IO<Seq<FormedMaterial>> Assign(RhinoDoc doc, Seq<ReachedSurface> surfaces, Option<(string Name, IO<Unit> Change)> edit = default)
+        => (from measured in Scopes.Acquired(Measuring.Measure(doc, surfaces.Filter(static row => row.Placed.Within.IsEmpty).Strict()))
+            from gamma in MaterialBake.Decoding(Some(doc))
+            let first = measured.ChooseM(wall => Found(doc, wall)).Bind(worn => worn.MapM(wall =>
+                Readied(doc, wall).Bind(row => row.Baked(row.Stages[0], gamma).Map(bake => (Row: row, Bake: bake)))))
+            from placed in edit.Match(
+                Some: change => Commits.Commit(doc, change.Name, change.Change >> first.Bind(rows => Placed(doc, rows))),
+                None: () => first.Bind(rows => Commits.Commit(doc, "Guide a Material by the Building", Placed(doc, rows))))
+            from finer in placed.IterM(row => row.Row.Stages.Tail.IterM(extent => row.Row.Baked(extent, gamma).Bind(row.Material.Kept)))
+            select placed.Map(static row => row.Material).Strict()).Bracket();
+
+    private static IO<Seq<(Ready Row, FormedMaterial Material)>> Placed(RhinoDoc doc, Seq<(Ready Row, MaterialBake Bake)> rows)
+        => rows.MapM(row => Placed(doc, row.Row, row.Bake).Map(material => (row.Row, Material: material))).OnMainThread;
 
     [Description("Gives objects the shared design back, in one undo step, and answers how many had maps of their own")]
     public static IO<int> Release(RhinoDoc doc, MaterialTarget target)
@@ -107,7 +110,7 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
         => from laid in LaidObject.Of(doc, worn.Finish, worn.Measured, Measuring.Measures)
            from maps in worn.Finish.Maps(laid, Some(doc))
            let texel = Texel.IfNone(() => worn.Finish.Width / worn.Finish.Texels)
-           from stages in IO.lift(Seq(texel * 4, texel).Traverse(width => laid.Extent(width)).As())
+           from stages in IO.lift(Seq(texel * 4, texel).Traverse(width => laid.Extent(Side, Some(width))).As())
            let finest = stages[^1]
            select new Ready(worn, maps, stages.Distinct().Strict(), worn.Surface with { Texel = laid.Measured.Surface.Texel * laid.Measured.Surface.Coverage.Extent.Width / finest.Width, Sheet = laid.Sheet });
 
@@ -185,12 +188,12 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
 
     // --- [FILES]
 
-    [Description("Properties of a finish on one object, in the lengths of the object, with the mesh whose texture coordinates place them. Any property can be asked for, also those Rhino has no slot for")]
-    public IO<(MaterialMaps Maps, MeasuredObject Surface)> Maps(RhinoDoc doc, ReachedSurface surface, MaterialFinish finish, Seq<material_property> properties)
+    [Description("Properties of a finish on one object, in the lengths of the object, in a picture no wider or higher than side. The mesh of the answer has their texture coordinates, and is the caller's to dispose. Any property can be asked for, also those Rhino has no slot for")]
+    public IO<(MaterialMaps Maps, MeasuredObject Surface)> Maps(RhinoDoc doc, ReachedSurface surface, MaterialFinish finish, int side, Seq<material_property> properties)
         => (from measured in Scopes.Acquired(Measuring.Measure(doc, [surface]))
             from laid in LaidObject.Of(doc, finish, measured[0], Measuring.Measures)
             from source in finish.Maps(laid, Some(doc))
-            from extent in IO.lift(laid.Extent(Texel.IfNone(() => finish.Width / finish.Texels)))
+            from extent in IO.lift(laid.Extent(side))
             from maps in MaterialBake.InBackground(source.Read(extent, properties))
             from sized in IO.lift(maps.At(measured[0].Surface.Texel * measured[0].Surface.Coverage.Extent.Width))
             select (sized, measured[0])).BracketFail();

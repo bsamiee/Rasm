@@ -10,9 +10,11 @@ internal import SwiftUI
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private let mosaics = [
-    EffectCase(MediaEffect.Mosaic(), answer: changes(light: 0.95...1.05, detail: 0...0.05, touched: 0.95...1, balance: 0.9...1.1)),
-    EffectCase(MediaEffect.ASCIIMosaic(), answer: changes(light: 0.05...1.2, detail: 0.02...4, touched: 0.95...1, balance: nil))
+    EffectCase(Mosaic(), answer: changes(light: 0.95...1.05, detail: 0...0.05, touched: 0.95...1, balance: 0.9...1.1)),
+    EffectCase(GlyphMosaic(), answer: changes(light: 0.05...1.2, detail: 0.02...4, touched: 0.95...1, balance: nil))
 ]
+
+private let brush = EffectCase(Kuwahara(), answer: changes(detail: 0.01...0.6))
 
 private func hatchLayers(_ count: Int) -> [Hatch_layer] {
     (0..<count).map { index in
@@ -34,7 +36,7 @@ private let hatchings = [2, 6].map { count in
 
 private func pigment(_ body: metal_pigment, grain: Float, density: Float) -> imaging_paint_pigment { imaging_paint_pigment(body: body, share: 0.5, grain: grain, density: density, staining: 0.3) }
 
-private let watercolor = EffectCase(answer: changes(light: 0.5...2.03, detail: 0.02...1.5, touched: 0.95...1, balance: 0.1...1.6)) { surfaces throws(RenderingError) in
+private let watercolor = EffectCase(answer: changes(light: 0.5...2.03, detail: 0.02...1.5, touched: 0.95...1, balance: 0.1...1.6)) { _ throws(RenderingError) in
     var palette = imaging_paint_palette()
     (palette.pigments.0, palette.pigments.1) = (pigment(pigment_ultramarine, grain: 4, density: 2_350), pigment(pigment_yellow_ochre, grain: 4, density: 3_000))
     (palette.count, palette.binder, palette.roughness) = (2, 1.4, 0.9)
@@ -43,9 +45,10 @@ private let watercolor = EffectCase(answer: changes(light: 0.5...2.03, detail: 0
     (step.wash.strength, step.wash.water, step.wash.unevenness, step.wash.pooling, step.wash.ending, step.wash.bare) = (1, 1.5e-4, 0.5, 0.03, 0.25, 0.05)
     var water = imaging_paint_water()
     (water.viscosity, water.drying, water.rim, water.rim_width, water.spreading, water.straying) = (1e-3, 600, 0.5, 2e-4, 1e-3, 0.5)
-    let sheet = imaging_paint_sheet(color: .init(x: 0.9, y: 0.9, z: 0.85), pixel: 1, relief_size: .init(x: 0.05, y: 0.05), relief_angle: 0, tooth: 1e-4, sizing: 1)
-    let relief = try scalarR16Texture(device: surfaces.device, width: 256, height: 256, frame: 0)
-    return Painting(painting: ImagePainting(palette: palette, sheet: sheet, water: water, steps: [step], relief: relief))
+    var tooth = paper_tooth()
+    (tooth.height, tooth.size, tooth.detail, tooth.roughness) = (6e-5, SIMD2(1.6e-3, 1.6e-3), 5, 0.6)
+    let sheet = imaging_paint_sheet(color: .init(x: 0.9, y: 0.9, z: 0.85), pixel: 1e-4, tooth: tooth, grain: 0, sizing: 1)
+    return Painting(painting: ImagePainting(palette: palette, sheet: sheet, water: water, steps: [step]))
 }
 
 private let stipples = [1_024, 8_192].map { dots in
@@ -57,4 +60,4 @@ private let stipples = [1_024, 8_192].map { dots in
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-internal func registerPainting() { registerEffects(mosaics + hatchings + stipples + [watercolor]) }
+internal func registerPainting() { registerEffects(mosaics + hatchings + stipples + [brush, watercolor]) }

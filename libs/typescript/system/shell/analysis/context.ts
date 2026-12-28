@@ -1,5 +1,5 @@
-import { Array, Cache, type Cause, Chunk, Data, Effect, Equal, Function, HashMap, Number, Option, type Record, Ref, String, Struct } from 'effect';
-import { type Assign, type Node, type Redirect, RedirOperator, type Stmt, type Word } from 'sh-syntax';
+import { Array, Cache, type Cause, Chunk, Data, Effect, Equal, Function, HashMap, Match, Number, Option, Predicate, type Record, Ref, String, Struct } from 'effect';
+import { type Assign, BinCmdOperator, type CmdSubst, type Node, ProcOperator, type ProcSubst, type Redirect, RedirOperator, type Stmt, type Word } from 'sh-syntax';
 import { Arguments } from '#/analysis/arguments';
 import { CommandWord } from '#/analysis/command-word';
 import { Invocation } from '#/analysis/invocation';
@@ -17,9 +17,12 @@ import type { Script } from '#/syntax/script';
 
 const input = { descriptors: ['0'], modes: ['read'] } as const;
 const output = { descriptors: ['1'], modes: ['write'] } as const;
-const appendedOutput = { descriptors: ['1'], modes: ['write', 'append'] } as const;
+const appendedOutput = { ...output, modes: ['write', 'append'] } as const;
 const stdoutAndStderr = ['1', '2'] as const;
-const redirections: Record<RedirOperator, Pick<Redirection, 'descriptors' | 'modes'> & { readonly feeds?: (text: string) => string }> = {
+const closed = Equal.byReferenceUnsafe<Descriptor>({ stdin: { _tag: 'Closed' }, outputs: [] });
+const inherited: Descriptor = { stdin: { _tag: 'Inherited' }, outputs: [] };
+const duplication = /^(?<descriptor>\d+)(?<move>-)?$/v;
+const operators: Record<RedirOperator, Pick<Redirection, 'descriptors' | 'modes'> & { readonly feeds?: (text: string) => string }> = {
     [RedirOperator.RdrIn]: input,
     [RedirOperator.RdrInOut]: { ...input, modes: ['read', 'write'] },
     [RedirOperator.DplIn]: { ...input, modes: ['duplicate'] },
@@ -40,6 +43,7 @@ const redirections: Record<RedirOperator, Pick<Redirection, 'descriptors' | 'mod
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Redirection = Invocation['redirections'][number];
+type Descriptor = { readonly stdin: Invocation['stdin']; readonly outputs: readonly (string | Invocation['pipes'][number])[]; readonly offset?: Ref.Ref<Option.Option<number>> };
 type Services = {
     readonly parse: (source: string, dialect: Dialect) => Effect.Effect<Script, ShellError>;
     readonly probe: (shell: string, environment: Record.ReadonlyRecord<string, string>) => Effect.Effect<Option.Option<Dialect>>;
@@ -63,7 +67,9 @@ class AnalysisContext extends Data.Class<{
     readonly isErrexitIgnored: boolean;
     readonly loops: number;
     readonly isReturnAllowed: boolean;
-    readonly placement: Pick<Invocation, 'contexts' | 'stage' | 'stdin' | 'background' | 'loop'>;
+    readonly placement: Pick<Invocation, 'contexts' | 'stage' | 'background' | 'loop'>;
+    readonly descriptors: HashMap.HashMap<string, Descriptor>;
+    readonly pipeStderr: boolean;
 }> {
     static readonly start = Effect.fnUntraced(function* (script: Script, services: Services) {
         const [files, invocations, loopedCommands, parsed] = yield* Effect.all([
@@ -72,7 +78,6 @@ class AnalysisContext extends Data.Class<{
             Ref.make(0),
             Cache.make({ capacity: Infinity, lookup: ({ source, dialect }: { readonly source: string; readonly dialect: Dialect }) => services.parse(source, dialect) }),
         ]);
-        const placement = { contexts: [], stage: Option.none(), stdin: Invocation.Stdin.Inherited(), background: false, loop: Option.none() };
         return new AnalysisContext({
             services: { ...services, parse: (source, dialect) => Cache.get(parsed, { source, dialect }) },
             files,
@@ -87,22 +92,40 @@ class AnalysisContext extends Data.Class<{
             isErrexitIgnored: false,
             loops: 0,
             isReturnAllowed: false,
-            placement,
+            placement: { contexts: [], stage: Option.none(), background: false, loop: Option.none() },
+            descriptors: HashMap.empty(),
+            pipeStderr: false,
         });
     });
 
-    // --- [SITUATION]
+    // --- [EXECUTION]
 
-    with(change: Partial<Pick<AnalysisContext, 'invocations' | 'script' | 'remote' | 'openScripts' | 'expandedAliases' | 'calls' | 'programs' | 'isErrexitIgnored' | 'loops' | 'isReturnAllowed'>>): AnalysisContext {
+    with(change: Partial<Pick<AnalysisContext, 'invocations' | 'script' | 'remote' | 'openScripts' | 'expandedAliases' | 'calls' | 'programs' | 'isErrexitIgnored' | 'loops' | 'isReturnAllowed' | 'descriptors' | 'pipeStderr' | 'placement'>>): AnalysisContext {
         return new AnalysisContext({ ...this, ...change });
     }
 
-    set(placement: Partial<AnalysisContext['placement']>): AnalysisContext {
-        return new AnalysisContext({ ...this, placement: { ...this.placement, ...placement } });
+    set({ stdin, ...placement }: Partial<AnalysisContext['placement'] & Pick<Invocation, 'stdin'>>): AnalysisContext {
+        const descriptors = stdin === undefined || stdin === this.stdinAt() ? this.descriptors : HashMap.set(this.descriptors, '0', { ...closed, stdin });
+        return this.with({ descriptors, placement: { ...this.placement, ...placement } });
     }
 
     enter(...frames: Invocation['contexts']): AnalysisContext {
         return this.set({ contexts: [...frames, ...this.placement.contexts] });
+    }
+
+    substitute(body: CmdSubst | ProcSubst): AnalysisContext {
+        const reads = body.type === 'ProcSubst' && body.op === ProcOperator.CmdOut;
+        const descriptors = body.type === 'CmdSubst' && body.replyVar ? this.descriptors : HashMap.remove(this.descriptors, reads ? '0' : '1');
+        return this.with({ descriptors, pipeStderr: false, placement: { ...this.placement, stage: Option.none(), contexts: [{ _tag: 'Substitution' }, ...this.placement.contexts] } });
+    }
+
+    pipeline(stage: Option.Option.Value<Invocation['stage']>, outgoing: BinCmdOperator | undefined): AnalysisContext {
+        const { script } = this;
+        const { pipeline, index } = stage;
+        const stdin: Invocation['stdin'] = { _tag: 'Piped', script, pipeline, index: index - 1 };
+        const connected = index === 0 ? this.descriptors : HashMap.set(this.descriptors, '0', { ...closed, stdin });
+        const descriptors = outgoing === undefined ? connected : HashMap.set(connected, '1', { ...closed, outputs: [{ script, pipeline, index }] });
+        return this.with({ descriptors, pipeStderr: outgoing === BinCmdOperator.PipeAll, placement: { ...this.placement, stage: Option.some(stage) } });
     }
 
     loop(clause: Node, condition: boolean): AnalysisContext {
@@ -130,13 +153,13 @@ class AnalysisContext extends Data.Class<{
     }
 
     capture<A, E>(work: (context: AnalysisContext) => Effect.Effect<A, E>): Effect.Effect<readonly [A, readonly Invocation[]], E> {
-        return Effect.flatMap(Ref.make(Chunk.empty<Invocation>()), (invocations) => Effect.zip(work(this.with({ invocations })), Effect.map(Ref.get(invocations), distinct)));
+        return Effect.flatMap(Ref.make(Chunk.empty<Invocation>()), (invocations) => Effect.zip(work(this.with({ invocations })), Effect.map(Ref.get(invocations), Array.dedupe)));
     }
 
     invoke(command: Pick<Invocation, 'stmt' | 'words' | 'redirections'> & Partial<Pick<Invocation, 'assigns'>>, scope: Scope, program: Invocation['program'], usage: Option.Option<Usage> = Option.none()): Invocation {
         const { cwd } = scope;
         const args = Arguments.parse(usage, command.words, cwd);
-        const opaque = Invocation.Program.$match(program, { Function: () => false, Builtin: () => args.opaque && Option.isSome(Option.flatMap(usage, Struct.get('operands'))), External: () => args.opaque, Shell: () => false, Unknown: () => true });
+        const opaque = Match.valueTags(program, { Function: Function.constFalse, Builtin: () => args.opaque && Option.isSome(Option.flatMap(usage, Struct.get('operands'))), External: () => args.opaque, Shell: Function.constFalse, Unknown: Function.constTrue });
         return new Invocation({
             assigns: [],
             ...command,
@@ -144,10 +167,12 @@ class AnalysisContext extends Data.Class<{
             stmt: Equal.byReferenceUnsafe(command.stmt),
             script: this.script,
             program,
+            stdin: this.stdinAt(),
+            pipes: Array.dedupe(stdoutAndStderr.flatMap((fd) => this.#descriptor(fd).outputs.filter((target) => typeof target !== 'string'))),
             arguments: args,
             opaque,
             inner: [],
-            host: Option.match(this.remote, { onNone: () => Invocation.Host.Local({ cwd }), onSome: (name) => Invocation.Host.Remote({ name }) }),
+            host: Option.isSome(this.remote) ? { _tag: 'Remote', name: this.remote.value } : { _tag: 'Local', cwd },
         });
     }
 
@@ -206,75 +231,148 @@ class AnalysisContext extends Data.Class<{
 
     // --- [REDIRECTIONS]
 
-    redirect(redirs: readonly Redirect[], scope: Scope): readonly Redirection[] {
-        return redirs.map(({ op, n, word, hdoc }) => {
-            const [, [expansion]] = this.expand(Array.fromNullishOr(hdoc ?? word), scope);
-            const target = Option.map(Option.fromUndefinedOr(expansion), ({ fields: [field = Field.unknown(Origin.Unsupported())] }) => field);
-            const isFile = op === RedirOperator.DplOut && n === null && Option.exists(Option.flatMap(target, Struct.get('text')), (text) => !/^(?:\d*-?|p)$/v.test(text));
-            const { descriptors, modes, feeds } = redirections[isFile ? RedirOperator.RdrAll : op];
-            const text = feeds === undefined ? Option.none() : Option.map(Option.flatMap(target, Struct.get('text')), feeds);
-            return { modes, descriptors: n === null ? descriptors : [n.value], target: modes.includes('duplicate') ? target : Option.map(target, (field) => field.resolve(scope.cwd)), text };
-        });
+    redirect(redirs: readonly Redirect[], scope: Scope): Effect.Effect<Pick<Invocation, 'redirections'> & { readonly scope: Scope; readonly context: AnalysisContext; readonly isFailed: boolean }> {
+        const initial = { scope, opened: HashMap.empty<string, Descriptor>(), redirections: Chunk.empty<Redirection>(), isFailed: false };
+        const multios = scope.isEnabled('multios');
+        const apply = (state: typeof initial, op: RedirOperator, n: Redirect['n'], field: Field) => {
+            const { opened, redirections } = state;
+            const spelling = Option.getOrUndefined(field.text);
+            const source = spelling !== undefined && operators[op].modes.includes('duplicate') ? duplication.exec(spelling)?.groups : undefined;
+            const close = spelling === '-';
+            const coprocess = spelling === 'p' && !scope.dialect.isBash;
+            const file = op === RedirOperator.DplOut && n === null && spelling !== undefined && source === undefined && !close && !coprocess;
+            const { descriptors, modes, feeds } = operators[file ? RedirOperator.RdrAll : op];
+            const copy = modes.includes('duplicate');
+            const target = copy || feeds !== undefined ? field : field.resolve(state.scope.cwd);
+            const destinations = n === null ? descriptors : [descriptorNumber(n.value)];
+            const text = feeds === undefined ? Option.none<string>() : Option.map(field.text, feeds);
+            const redirect: Redirection = { descriptors: destinations, modes, target: Option.some(target), text };
+            const from = source?.['descriptor'];
+            const donor = from === undefined ? inherited : this.#descriptor(from, opened);
+            const fails = copy && !close && (donor === closed || (from === undefined && spelling !== undefined && !coprocess));
+            const read = modes.includes('read');
+            const device = Option.contains(target.text, '/dev/null');
+            const files = modes.includes('write') && !device ? Option.toArray(target.text) : [];
+            const contents = read && device ? Option.some('') : text;
+            const stdin: Invocation['stdin'] = read && !device ? { _tag: 'File', path: target } : closed.stdin;
+            const supplied: Invocation['stdin'] = feeds !== undefined || Option.isSome(contents) ? { _tag: 'Text', text: contents } : stdin;
+            return fails
+                ? Effect.succeed({ ...state, isFailed: true })
+                : Effect.gen({ self: this }, function* () {
+                      const [path] = files;
+                      yield* path !== undefined && Option.isNone(this.remote) ? this.#store(path, Option.some(''), read || modes.includes('append')) : Effect.void;
+                      const duplicated = close ? closed : donor;
+                      const channel = copy ? duplicated : yield* openedDescriptor(supplied, files);
+                      const bindings = yield* Effect.reduce(
+                          destinations,
+                          () => opened,
+                          (current, fd) => {
+                              const prior = this.#descriptor(fd, current);
+                              const combine = multios && channel !== closed && prior !== closed && (HashMap.has(current, fd) || prior.stdin._tag === 'Piped' || prior.outputs.some(Predicate.isObject));
+                              return combine ? Effect.map(this.#combine(prior, channel), (value) => HashMap.set(current, fd, value)) : Effect.succeed(HashMap.set(current, fd, channel));
+                          },
+                      );
+                      const moved = from !== undefined && source?.['move'] !== undefined ? HashMap.set(bindings, descriptorNumber(from), closed) : bindings;
+                      return { ...state, opened: moved, redirections: Chunk.append(redirections, redirect) };
+                  });
+        };
+        const expand = (state: typeof initial, { op, n, word, hdoc }: Redirect) => {
+            const body = op === RedirOperator.Hdoc || op === RedirOperator.DashHdoc;
+            const subject = body ? hdoc : word;
+            const expansion = subject === null ? undefined : this.script.expand(subject, { scope: state.scope, programs: this.programs });
+            const after = { ...state, scope: expansion?.scope ?? state.scope, isFailed: Option.isSome(expansion?.failed ?? Option.none()) };
+            const fields = expansion?.fields ?? [body ? Field.known('') : Field.unknown(Origin.Unsupported())];
+            return Effect.reduce(
+                fields,
+                () => after,
+                (current, field) => (current.isFailed ? Effect.succeed(current) : apply(current, op, n, field)),
+            );
+        };
+        const run = Effect.reduce(
+            redirs,
+            () => initial,
+            (state, redirect) => (state.isFailed ? Effect.succeed(state) : expand(state, redirect)),
+        );
+        return redirs.length === 0 && !this.pipeStderr
+            ? Effect.succeed({ context: this, scope, redirections: [], isFailed: false })
+            : Effect.map(run, (state) => {
+                  const opened = this.pipeStderr && !state.isFailed ? HashMap.set(state.opened, '2', this.#descriptor('1', state.opened)) : state.opened;
+                  const context = this.with({ descriptors: HashMap.union(this.descriptors, opened), pipeStderr: false });
+                  return { context, scope: state.scope, redirections: Chunk.toReadonlyArray(state.redirections), isFailed: state.isFailed };
+              });
     }
 
-    feed(redirects: readonly Redirection[]): AnalysisContext {
-        const source = Array.findLast(redirects, ({ descriptors, modes }) => descriptors.includes('0') && modes.some((mode) => mode !== 'write' && mode !== 'append'));
-        const { Text, Closed, File } = Invocation.Stdin;
-        return Option.match(source, {
-            onNone: () => this,
-            onSome: ({ modes, target, text }) => {
-                const isCopy = modes.includes('duplicate');
-                const isClosed = Option.contains(Option.flatMap(target, Struct.get('text')), isCopy ? '-' : '/dev/null');
-                const file = File({ path: Option.getOrElse(isCopy ? Option.none() : target, () => Field.unknown(Origin.Unsupported())) });
-                const opened = isClosed ? Closed() : file;
-                return this.set({ stdin: modes.includes('here-document') ? Text({ text }) : opened });
-            },
-        });
+    #descriptor(fd: string, opened?: AnalysisContext['descriptors']): Descriptor {
+        const key = descriptorNumber(fd);
+        const local = opened === undefined ? undefined : Option.getOrUndefined(HashMap.get(opened, key));
+        return local ?? Option.getOrElse(HashMap.get(this.descriptors, key), () => inherited);
+    }
+
+    #combine(prior: Descriptor, next: Descriptor): Effect.Effect<Descriptor> {
+        const outputs = [...prior.outputs, ...next.outputs];
+        const combined = Effect.zipWith(this.read(prior), this.read(next), (left, right) => Option.zipWith(left, right, String.concat));
+        return next.stdin._tag === 'Closed' ? Effect.succeed({ ...next, outputs }) : Effect.flatMap(combined, (text) => openedDescriptor({ _tag: 'Text', text }, outputs));
+    }
+
+    // --- [INPUT]
+
+    stdinAt(fd = '0'): Invocation['stdin'] {
+        return this.#descriptor(fd).stdin;
+    }
+
+    read(fd: string | Descriptor = '0'): Effect.Effect<Option.Option<string>> {
+        const { stdin, offset } = Predicate.isString(fd) ? this.#descriptor(fd) : fd;
+        const contents = stdin._tag === 'File' ? this.fetch(stdin.path) : Effect.succeed(stdin._tag === 'Text' ? stdin.text : Option.none<string>());
+        return offset === undefined ? contents : Effect.zipWith(contents, Ref.get(offset), (text, start) => Option.zipWith(text, start, (value, index) => value.slice(index)));
+    }
+
+    readAll(fd = '0'): Effect.Effect<Option.Option<string>> {
+        return Effect.tap(this.read(fd), (text) => this.consume(fd, Option.getOrUndefined(Option.map(text, String.length))));
+    }
+
+    consume(fd: string, characters: number | undefined): Effect.Effect<void> {
+        const { offset } = this.#descriptor(fd);
+        return offset === undefined ? Effect.void : Ref.update(offset, (position) => Option.zipWith(position, Option.fromUndefinedOr(characters), Number.sum));
     }
 
     // --- [FILES]
 
-    load(file: string, missing: Option.Option<string> = Option.none()): Effect.Effect<Option.Option<string>> {
+    #load(file: string, missing: Option.Option<string> = Option.none()): Effect.Effect<Option.Option<string>> {
         return Effect.flatMap(Ref.get(this.files), (files) => Option.match(HashMap.get(files, file), { onNone: () => Effect.orElseSucceed(this.services.read(file), () => missing), onSome: Effect.succeed }));
     }
 
-    store(file: string, contents: Option.Option<string>, append: boolean): Effect.Effect<void> {
-        const prior = append ? this.load(file, Option.some('')) : Effect.succeedSome('');
-        return Effect.flatMap(prior, (current) =>
-            Ref.update(
-                this.files,
-                HashMap.set(
-                    file,
-                    Option.zipWith(current, contents, (before, text) => `${before}${text}`),
-                ),
-            ),
-        );
+    #store(file: string, contents: Option.Option<string>, append: boolean): Effect.Effect<void> {
+        const prior = append ? this.#load(file, Option.some('')) : Effect.succeedSome('');
+        return Effect.flatMap(prior, (current) => Ref.update(this.files, HashMap.set(file, Option.zipWith(current, contents, String.concat))));
     }
 
     fetch(path: Field): Effect.Effect<Option.Option<string>> {
-        return Option.match(Option.isNone(this.remote) ? path.text : Option.none(), { onNone: () => Effect.succeedNone, onSome: (file) => this.load(file) });
+        return Option.match(Option.isNone(this.remote) ? path.text : Option.none(), { onNone: () => Effect.succeedNone, onSome: (file) => this.#load(file) });
     }
 
-    record({ redirections: redirects, stdin, arguments: args }: Invocation, printed: Option.Option<string> = Option.none()): Effect.Effect<void> {
-        const isCopy = args.flags.length === 0 && Option.exists(args.input, ({ roles }) => roles.includes('copy'));
-        const copied = isCopy && stdin._tag === 'Text' ? stdin.text : Option.none<string>();
-        const redirected = redirects.flatMap(({ descriptors, modes, target }) => (modes.includes('write') ? Option.toArray(target).map((path) => ({ path, text: descriptors.includes('1') ? Option.orElse(printed, () => copied) : Option.none(), append: modes.includes('append') })) : []));
-        const files = Option.isNone(this.remote) ? [...args.writes.map((path) => ({ path, text: copied, append: false })), ...redirected] : [];
-        return Effect.forEach(files, ({ path, text, append }) => Option.match(path.text, { onNone: () => Effect.void, onSome: (file) => this.store(file, text, append) }), { discard: true });
+    record({ arguments: args }: Invocation, printed: Option.Option<string> = Option.none()): Effect.Effect<void> {
+        const writes = args.writes.flatMap(({ text }) => Option.toArray(text));
+        const copy = args.flags.length === 0 && Option.exists(args.input, ({ roles }) => roles.includes('copy'));
+        const stdout = this.#descriptor('1').outputs.filter(Predicate.isString);
+        const stderr = this.#descriptor('2').outputs.filter(Predicate.isString);
+        const captured = writes.length + stdout.length + stderr.length > 0;
+        const copied = copy && captured ? this.readAll() : Effect.succeedNone;
+        const ignored = copy && !captured ? this.consume('0', undefined) : Effect.void;
+        return Option.isSome(this.remote) || !captured
+            ? ignored
+            : Effect.flatMap(copied, (contents) => {
+                  const text = Option.orElse(printed, () => contents);
+                  const destinations = Option.isNone(text) ? [...stdout, ...stderr] : stdout;
+                  const files = Option.contains(text, '') ? [] : destinations;
+                  return Effect.all([...writes.map((file) => this.#store(file, contents, false)), ...files.map((file) => this.#store(file, text, true))], { discard: true });
+              });
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const distinct = (chunk: Chunk.Chunk<Invocation>): readonly Invocation[] => {
-    const invocations = Chunk.toReadonlyArray(chunk);
-    const distinctInvocations = new Set(
-        Map.groupBy(invocations, ({ stmt }) => stmt)
-            .values()
-            .flatMap((repeated) => Array.dedupe(repeated)),
-    );
-    return invocations.filter((invocation) => distinctInvocations.has(invocation));
-};
+const descriptorNumber = String.replace(/^0+(?=\d)/v, '');
+const openedDescriptor = (stdin: Descriptor['stdin'], outputs: Descriptor['outputs']): Effect.Effect<Descriptor> => (stdin._tag === 'Closed' ? Effect.succeed({ stdin, outputs }) : Effect.map(Ref.make(Option.some(0)), (offset) => ({ stdin, outputs, offset })));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

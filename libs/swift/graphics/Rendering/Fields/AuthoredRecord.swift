@@ -35,6 +35,18 @@ public struct AuthoredRecord: Equatable, Sendable {
 
     private init(name: String, bytes: Data, members: [Member], controls: [FieldControl]) { (self.name, self.bytes, self.members, self.controls) = (name, bytes, members, controls) }
 
+    package func driven(by control: FieldControl) -> Self { Self(name: name, bytes: bytes, members: members, controls: controls + [control]) }
+
+    package func setting<Record: BitwiseCopyable, Value: BitwiseCopyable>(_ member: KeyPath<Record, Value>, to value: Value) -> Self {
+        let place = MemoryLayout<Record>.place(of: member)
+        let stated = withUnsafeBytes(of: value) { bytes in unsafe Data(bytes) }
+        return Self(name: name, bytes: bytes.prefix(place) + stated + bytes.dropFirst(place + stated.count), members: members, controls: controls)
+    }
+
+    package func holding<Record: BitwiseCopyable>(_ field: Field, at member: KeyPath<Record, UInt32>) -> Self {
+        Self(name: name, bytes: bytes, members: members + [Member(offset: MemoryLayout<Record>.place(of: member), content: .field(field))], controls: controls)
+    }
+
     package func followed(by rows: Data) -> Self { rows.isEmpty ? self : followed(by: Self(name: name, bytes: rows, members: [], controls: [])) }
 
     package func followed(by next: Self) -> Self {

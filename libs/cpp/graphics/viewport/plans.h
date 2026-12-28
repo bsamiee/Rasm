@@ -6,7 +6,9 @@
 #include "lines.h"
 #include "marks.h"
 #include "measures.h"
+#include "model.h"
 #include "terrain.h"
+#include "textures.h"
 #include "tones.h"
 #include "visibility.h"
 
@@ -18,6 +20,9 @@ extern "C" {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+[[gnu::nothrow]] MEANING("Draws that show the bodies of a model, cut open where a section has planes. They write the four pictures every operation on a surface reads") size_t viewport_model_plan(
+    const viewport_model* model, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
 [[gnu::nothrow]] MEANING("Passes that read one number from each pixel of a surface, with its coverage") size_t viewport_measure_plan(
     const viewport_measuring* measuring, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
@@ -26,6 +31,9 @@ extern "C" {
 
 [[gnu::nothrow]] MEANING("Passes that shade a surface by a table of tones, or by the color of its material alone") size_t viewport_tone_plan(
     const viewport_toning* toning, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Passes that lay a repeating picture over surfaces from the planes they face, as a color for their tones or as a relief for their normals") size_t viewport_texture_plan(
+    const viewport_texturing* texturing, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Passes that lighten ridges, darken creases and part near from far over a picture") size_t viewport_relief_plan(
     const viewport_relief* relief, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

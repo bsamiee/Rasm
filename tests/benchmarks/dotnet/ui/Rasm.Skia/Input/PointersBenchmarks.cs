@@ -47,7 +47,7 @@ public class PointersBenchmarks : IDisposable {
                 PointerMotion.Hover => new InputEvent.Hover(Some(at)),
                 PointerMotion.Scroll => new InputEvent.Scroll(EditPhase.Step, at, new Vector2(0f, -ScrollStep)) { Precise = true },
             };
-            (Mount next, Dispatch output) = Route();
+            (Mount next, Dispatch output) = Routed();
             DigestValidator.Require(nameof(Route), Motion switch {
                 PointerMotion.Hover => next.Hovered.Exists(static key => key is Key.Path { Segments: var path } && path.Last == Some<Key>(new Key.Ordinal(TargetRow))),
                 PointerMotion.Scroll => output.Taken
@@ -62,12 +62,14 @@ public class PointersBenchmarks : IDisposable {
     }
 
     [Benchmark]
-    public (Mount Next, Dispatch Dispatch) Route() => DigestValidator.Required(_mount).Receive(MountedPanel.Pane, DigestValidator.Required(_input), NodaTime.Duration.Zero);
+    public bool Route() => Routed().Dispatch.Taken;
+
+    private (Mount Next, Dispatch Dispatch) Routed() => DigestValidator.Required(_mount).Receive(MountedPanel.Pane, DigestValidator.Required(_input), NodaTime.Duration.Zero);
 
     [GlobalCleanup]
     public void Verify() {
         try {
-            DigestValidator.RequireEqual(nameof(Route), _expected, MountedPanel.LayoutDigest(Route()));
+            DigestValidator.RequireEqual(nameof(Route), _expected, MountedPanel.LayoutDigest(Routed()));
         } finally {
             Dispose();
         }

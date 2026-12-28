@@ -1,5 +1,5 @@
 diff --git a/index.d.ts b/index.d.ts
-index fe1d1c7..51aa3c6 100644
+index fe1d1c7..d27cacd 100644
 --- a/index.d.ts
 +++ b/index.d.ts
 @@ -54,6 +54,11 @@ export class MIMEType {
@@ -14,3 +14,12 @@ index fe1d1c7..51aa3c6 100644
      /**
       * @returns `true` if this instance represents [a HTML MIME type](https://mimesniff.spec.whatwg.org/#html-mime-type)
       */
+@@ -112,7 +117,7 @@ export namespace MIMEType {
+         set(key: string, value: string): this;
+         clear(): void;
+         delete(key: string): boolean;
+-        forEach(callbackfn: (value: string, key: string, map: Map<string, string>) => void, thisArg?: any): void;
++        forEach(callbackfn: (value: string, key: string, parameters: MIMETypeParameters) => void, thisArg?: unknown): void;
+         keys(): IterableIterator<string>;
+         values(): IterableIterator<string>;
+         entries(): IterableIterator<[string, string]>;

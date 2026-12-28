@@ -2,7 +2,7 @@
 
 #include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "lanes.h"
@@ -10,10 +10,9 @@
 #include "treads.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -33,7 +32,7 @@ constexpr constant float hardness_growth = 30.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_silhouette_part {
+typedef struct SUBJECT(form) material_silhouette_part {
     packed_float2 near PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Middle of its near end, to the right and ahead of the middle of the outline, over the length of the outline");
     packed_float2 far PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Middle of its far end");
     float breadth PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Breadth at the near end over that length, 0 for no part");
@@ -46,7 +45,7 @@ static_assert(sizeof(material_silhouette_part) == 32U);
 
 ROWS(material_silhouette_part);
 
-typedef struct material_silhouette {
+typedef struct SUBJECT(form) material_silhouette {
     material_silhouette_part_rows parts MEANING("Rounded bars that make up the outline in any order, as heel, arch and ball, two claws, or a pad and four toes");
     material_guide drawn MEANING("Where no bars do, what draws the outline, as a stroke, a shape or a picture of distances: meters from its edge, below 0 inside. The extent of the field is the page "
                                  "it is drawn on, its front up");
@@ -61,7 +60,7 @@ typedef struct material_silhouette {
 #endif
 } material_silhouette;
 
-typedef struct material_indenter {
+typedef struct SUBJECT(form) material_indenter {
     material_silhouette outline MEANING("Outline of a right foot, a hoof, a paw or a stamp, seen from above. The page of the face where none is stated");
     material_guide face MEANING("Height of its face above its lowest point in meters, as a seal, a coin, a leaf or the palm of a hand in a picture, on a page of its own with the front up");
     material_tread tread MEANING("Bars and grooves of a sole or a tire");
@@ -84,7 +83,7 @@ typedef struct material_indenter {
 #endif
 } material_indenter;
 
-typedef struct material_bearing {
+typedef struct SUBJECT(form) material_bearing {
     float pressure PARAMETER(parameter_unit_pascal, 0.0F, 1.0e10F, "Pressure that sinks a foot one centimeter into the ground while loose and dry, 0 for ground nothing marks")
         USUAL(5000.0F, 2000000.0F);
     float stiffening PARAMETER(parameter_unit_one, 0.05F, 4.0F, "Exponent of pressure against depth, near 1 for dry sand and near 0.2 for wet clay that keeps giving") USUAL(0.2F, 1.2F);
@@ -108,7 +107,7 @@ typedef struct material_bearing {
 #endif
 } material_bearing;
 
-typedef struct ROLE(wear, 1.5F) material_tracks {
+typedef struct ROLE(wear, 1.5F) SUBJECT(relief) material_tracks {
     material_lanes lanes MEANING("Ways taken, their gauge the track of an axle or the distance between left and right prints. The teeth of a rake are lanes close together");
     material_indenter indenter MEANING("Right foot, hoof, paw, wheel or tooth that presses");
     float stride PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between two prints of one foot") USUAL(0.2F, 1.6F);
@@ -123,7 +122,7 @@ typedef struct ROLE(wear, 1.5F) material_tracks {
     STAGE
 } material_tracks;
 
-typedef struct material_imprint {
+typedef struct SUBJECT(relief) material_imprint {
     material_indenter indenter;
     packed_float2 place PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Where its middle came down, to the right and down");
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction its front points in, or a wheel or a roller runs in");
@@ -133,7 +132,7 @@ typedef struct material_imprint {
 
 ROWS(material_imprint);
 
-typedef struct ROLE(finish, 0.4F) material_imprints {
+typedef struct ROLE(finish, 0.4F) SUBJECT(relief) material_imprints {
     material_imprint_rows marks MEANING("What was pressed in, in the order it was done, each meeting the ground as the ones before it left it");
     material_bearing strength MEANING("Strength of what they press into, taken from its hardness and its water where no pressure is stated");
     material_shrinkage breaking MEANING("How plates that had dried, or a crust of the depth stated, break under them");
@@ -307,8 +306,8 @@ inline auto material_indenter::resting(const Outline_measure print, const Dual_v
     return 0.5F * (bend.x * (squared(place[0]) - sides.x * sides.x / 12.0F) + bend.y * (squared(place[1]) - sides.y * sides.y / 12.0F));
 }
 
-inline auto material_indenter::pressed(
-    const Impression& before, const Dual_vector<2, 2>& place, const Impression_section& section, const Dual<2>& ragged, const uint name, const Dual<2>& rest) const -> Impression {
+inline auto material_indenter::pressed(const Impression& before, const Dual_vector<2, 2>& place, const Impression_section& section, const Dual<2>& ragged, const uint name, const Dual<2>& rest) const
+    -> Impression {
     const float2 sides = page();
     const auto paged = [&] { return Outline_sample{max(abs(place[0]) - 0.5F * sides.x, abs(place[1]) - 0.5F * sides.y), 1.0F, 0.5F * metal::min(sides.x, sides.y)}; };
     const Outline_sample found = rolling() ? Outline_sample{abs(place[0]) - 0.5F * width, 1.0F, 0.5F * width} : outline.stated() ? outline(place, length) : paged();
@@ -429,8 +428,7 @@ inline auto material_tracks::operator()(const Surface_state held) const -> Surfa
         };
         const auto crossing = [&](const uint index, const Impression& before) {
             const uint own = index > 0U ? branch(lanes.seed, uint(material_track_crossings) + index) : lanes.seed;
-            const material_lanes ways =
-                with<&material_lanes::direction, &material_lanes::seed>(lanes, lanes.direction + disorder * (2.0F * unit_draws(uint2(branch(own, 3U))).x - 1.0F), own);
+            const material_lanes ways = with<&material_lanes::direction, &material_lanes::seed>(lanes, lanes.direction + disorder * (2.0F * unit_draws(uint2(branch(own, 3U))).x - 1.0F), own);
             const float2 ahead = bearing(ways.direction);
             const Lane_place place = ways.placed(at, step, held.period);
             const auto rolled = [&](const Track_lane way, const Impression& so) {

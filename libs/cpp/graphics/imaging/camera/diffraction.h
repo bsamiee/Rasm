@@ -1,0 +1,115 @@
+#pragma once
+
+#include "aperture.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "lens.h"
+
+#ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/iteration.h"
+#endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+PRESET float airy_zero = 3.83170597F;
+PRESET float airy_wavelength = 0.55F;
+
+enum { imaging_diffraction_pupil_limit = 4096, imaging_diffraction_ray_limit = 64, imaging_diffraction_tap_limit = 256 };
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_diffraction_role : uint32_t {
+    imaging_diffraction_role_aperture MEANING("Picture hung in the opening, by whose mean light passes: a cut shape, eyelashes, scratches"),
+    imaging_diffraction_role_pupil MEANING("Waves each point of the opening lets through, in red, and their power, in blue"),
+    imaging_diffraction_role_picture MEANING("Where the light of one point lands, in red, green and blue, around column width / 2 and row height / 2")
+} imaging_diffraction_role;
+
+typedef struct imaging_diffraction {
+    metal_iris_parameters iris;
+    Lens_glass glass MEANING("What stands in the opening beside the blades. A ring, a grain of dust and a soft edge each bend light their own way");
+    float radius PARAMETER(parameter_unit_pixel, 0.0F, 65536.0F, "Distance from the middle to the first dark ring of an equally wide round opening, at 0.55 um") USUAL(0.5F, 16.0F);
+    float dispersion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Growth of the spread with wavelength, 1 as in nature and 0 for a colorless star");
+    metal_working_gamut gamut SUPPLIED("Primaries the light is given in");
+} imaging_diffraction;
+
+typedef struct imaging_diffraction_axis {
+    float spacing MEANING("Pixels of the spread from one row of the result to the next");
+    float middle MEANING("Row of the result where the spread has its middle");
+    float squeeze MEANING("Size of the opening down its texture over its size along the lines this pass sums");
+} imaging_diffraction_axis;
+
+typedef struct imaging_diffraction_view {
+    uint32_t rays MEANING("Directions the light leaves in");
+    uint32_t taps MEANING("Steps along each of them");
+    float threshold PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light at which a highlight starts to spread, 0 for all of it") USUAL(0.0F, 4.0F);
+} imaging_diffraction_view;
+
+static_assert(sizeof(imaging_diffraction_axis) == 12U && sizeof(imaging_diffraction_view) == 12U && __builtin_offsetof(imaging_diffraction, glass) == 36U
+              && __builtin_offsetof(imaging_diffraction, radius) == 72U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [RELATIONS]
+
+MEANING("Distance to the first dark ring in pixels, for a picture of this height") static inline float imaging_diffraction_radius(const Lens_focus focus, const float height) {
+    return 1.0e-6F * airy_wavelength * airy_zero / 3.14159265F * focus.f_number / (1.0F - focus.focal_length / focus.distance) * height / focus.sensor_height;
+}
+
+MEANING("The star of a lens closed by so many stops, below 0 for one opened. Its spikes grow with the rings. The dust stays where it lies, so it covers more of a smaller "
+        "opening") static inline imaging_diffraction
+imaging_diffraction_stopped(imaging_diffraction star, const float stops) {
+    const float narrowed = __builtin_powf(2.0F, 0.5F * stops);
+    star.radius *= narrowed;
+    star.glass.speck *= narrowed;
+    return star;
+}
+
+MEANING("Distance to the first dark ring of the shortest light that is counted, in pixels") static inline float imaging_diffraction_narrowest(const float radius, const float dispersion) {
+    return radius * (1.0F - dispersion * (1.0F - visible_light.shortest / airy_wavelength));
+}
+
+#ifdef __METAL_VERSION__
+
+// --- [VIEWS]
+
+template <typename Tap>
+[[gnu::always_inline]] static inline auto diffracted(const imaging_diffraction_view view, const float2 position, const device float4* const profile, const Tap tap) -> float4 {
+    const float4 center = tap(position);
+    const auto exposed = [&](const float4 light) { return bright_light(light.rgb, view.threshold * light.a, 0.0F); };
+    const float3 direct = exposed(center);
+    const auto starred = [&] {
+        const float3 gained = fold(Steps<uint(imaging_diffraction_ray_limit)>(view.rays), float3(0.0F), [&](const uint ray, const float3 total) {
+            const float2 way = profile[view.taps + ray].xy;
+            return fold(Steps<uint(imaging_diffraction_tap_limit)>(view.taps), total, [&](const uint step, const float3 sum) {
+                const float4 energy = profile[step];
+                return metal::fma(exposed(tap(position + energy.w * way)) - direct, energy.rgb, sum);
+            });
+        });
+        return float4(center.a > 0.0F ? center.rgb + gained : float3(0.0F), center.a);
+    };
+    return view.taps > 0U && view.rays > 0U ? starred() : center;
+}
+#endif
+
+#ifndef __METAL_VERSION__
+#include "graphics/scheduling/plan.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#pragma clang assume_nonnull begin
+
+// --- [PLANS]
+
+[[gnu::nothrow]] MEANING("Passes that draw the star a point becomes as its light bends around the edge of the opening and all that stands in it, as the spread of a convolution") size_t
+imaging_diffraction_plan(const imaging_diffraction* diffraction, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
+}
+#endif
+#endif

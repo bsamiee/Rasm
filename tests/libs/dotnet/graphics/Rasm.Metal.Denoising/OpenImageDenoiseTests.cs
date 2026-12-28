@@ -4,6 +4,7 @@ using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Textures;
 using Rasm.Testing;

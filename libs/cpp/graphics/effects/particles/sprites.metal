@@ -3,7 +3,7 @@
 #include "graphics/effects/volumes/froxels.h"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/shading/camera.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"

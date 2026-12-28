@@ -18,7 +18,7 @@ public sealed partial class TriangulationPart {
     public static readonly TriangulationPart Hull = new(static mesh => new ConvexHull(mesh.GetEdges(GeometryFactory.Default)).GetConvexHull());
 
     [UseDelegateFromConstructor]
-    private partial Geometry Of(DelaunayTriangulationBuilder mesh);
+    private partial NetTopologySuite.Geometries.Geometry Of(DelaunayTriangulationBuilder mesh);
 
     internal Seq<Observation> Placed(PlotFrame frame, Seq<Vector2> sites) {
         Coordinate[] placed = [.. Meshes.Sited(frame, sites).Map(static site => site.At)];
@@ -65,7 +65,7 @@ internal static class Meshes {
         => toSeq(frame.Placed(sites).Select(static (at, index) => (At: at, Index: index)).Where(static site => Figure.Placeable(site.At))
             .DistinctBy(static site => site.At).Select(static site => (At: new Coordinate(site.At.X, site.At.Y), site.Index))).Strict();
 
-    internal static Option<Observation> Celled(PlotFrame frame, uint key, Geometry cell)
+    internal static Option<Observation> Celled(PlotFrame frame, uint key, NetTopologySuite.Geometries.Geometry cell)
         => cell.Paths.Head.Bind(path => {
             Point center = cell.Centroid;
             return Observation.Outlined(frame, new Key.Ordinal(key), (float)(cell is Polygon ? cell.Area : cell.Length), new SKPoint((float)center.X, (float)center.Y), path);

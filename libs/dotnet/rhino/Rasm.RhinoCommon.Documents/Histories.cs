@@ -1,0 +1,232 @@
+using System.Runtime.CompilerServices;
+using QuikGraph;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.Traversals;
+using Rhino;
+using Rhino.ApplicationSettings;
+using Rhino.Commands;
+using Rhino.DocObjects;
+using Rhino.DocObjects.Custom;
+using Rhino.Runtime;
+
+namespace Rasm.RhinoCommon.Documents;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public sealed record HistoryGraph(ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>> Graph, HashSet<Guid> Missing);
+
+public sealed record HistoryRecordInfo(Guid Id, Guid CommandId, int Version, Seq<Guid> Antecedents, Seq<Guid> Descendants);
+
+public abstract record HistoryReplay(int Version) {
+    public bool CopyOnReplace { get; init; }
+
+    public bool ReplayOnAttributeChange { get; init; }
+
+    public abstract IO<Unit> Replay(ReplayHistoryData data);
+}
+
+public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Func<T, IO<Seq<GeometryPair>>> Build) : HistoryReplay(Version) where T : notnull {
+    public bool ReplaceAttributes { get; init; }
+
+    // --- [EXECUTION]
+
+    public IO<Seq<Guid>> Run(RhinoDoc doc, Command command, T inputs, Option<ObjectAttributes> attributes = default)
+        => (from built in Outputs(inputs)
+            from supported in IO.lift(() => Calls.Each(built, static (pair, index) => Prepared(pair, index, existing: null)))
+            from record in use(() => new HistoryRecord(command, Version) { CopyOnReplaceObject = CopyOnReplace })
+            from written in Inputs.Write(doc, record, inputs)
+            from placed in ObjectEdits.Add(doc, built.Map(pair => pair.Attributes.IsSome ? pair : pair with { Attributes = attributes }), Some(record)).Uninterrupted
+            select placed).Bracket().OnMainThread;
+
+    private IO<Seq<GeometryPair>> Outputs(T inputs)
+        => Scopes.Captured(Build(inputs).Map(static pairs => pairs.Strict()), static pairs =>
+            pairs.Bind(static pair => Seq<CommonObject>(pair.Geometry) + pair.Attributes.Map<CommonObject>(static held => held).ToSeq()));
+
+    // --- [REPLAY]
+
+    public override IO<Unit> Replay(ReplayHistoryData data)
+        => Histories.Replaying((
+            from version in IO.lift(() => Fault.Unless(data.HistoryVersion == Version, RhinoReason.Mismatched, (data.HistoryVersion, Version)))
+            from inputs in Inputs.Read(data)
+            from built in Outputs(inputs)
+            let held = data.Results
+            from prepared in IO.lift(() => Calls.Each(built, (pair, index) => {
+                Option<RhinoObject> existing = Optional(held.ElementAtOrDefault(index)?.ExistingObject);
+                return Prepared(pair with {
+                    Attributes = pair.Attributes.Filter(_ => ReplaceAttributes) || existing.Map(static live => live.Attributes) || pair.Attributes,
+                }, index, existing.ValueUnsafe());
+            }))
+            let count = prepared.Count
+            from results in count == held.Length ? IO.pure(held) : IO.lift(() => {
+                data.UpdateResultArray(Enumerable.Range(0, count).Select(index => held.ElementAtOrDefault(index)));
+                return data.Results;
+            })
+            from matched in IO.lift(Fault.Unless(results.Length == count, RhinoReason.Mismatched, results.Length))
+            from applied in IO.lift(() => prepared.FoldM(unit, (_, update) => update(data, results)).As())
+            select applied).Bracket().OnMainThread);
+
+    private static Fin<Func<ReplayHistoryData, ReplayHistoryResult[], Fin<Unit>>> Prepared(GeometryPair pair, int index, RhinoObject? existing) {
+        GeometryBase geometry = pair.Geometry;
+        ObjectType type = geometry.ObjectType;
+        bool native = type is ObjectType.MorphControl or ObjectType.Cage || geometry is Centermark or OrdinateDimension or DetailView or ClippingPlaneSurface;
+        return geometry switch {
+            _ when !geometry.IsValidWithLog(out string log) => Fault.Of(RhinoReason.Invalid, type, index, Error.New(log)),
+            _ when existing is CustomCurveObject or CustomMeshObject or CustomBrepObject or CustomPointObject && existing.ObjectType != type =>
+                Fault.Of(RhinoReason.Unsupported, (existing.ObjectType, type), index),
+            _ when native && Native.Available =>
+                Fin.Succ<Func<ReplayHistoryData, ReplayHistoryResult[], Fin<Unit>>>((data, _) => NativeUpdate(data, index, geometry, pair.Attributes)),
+            _ when HostUpdate(geometry, pair.Attributes.ValueUnsafe()) is { } update =>
+                Fin.Succ<Func<ReplayHistoryData, ReplayHistoryResult[], Fin<Unit>>>((_, results) => Fault.Unless(update(results[index]), RhinoReason.Declined, type, index)),
+            _ => native ? Native.Unavailable : Fault.Of(RhinoReason.Unsupported, type, index),
+        };
+    }
+
+    private static Func<ReplayHistoryResult, bool>? HostUpdate(GeometryBase geometry, ObjectAttributes? attributes)
+        => geometry switch {
+            Point point => result => result.UpdateToPoint(point.Location, attributes),
+            PointCloud cloud => result => result.UpdateToPointCloud(cloud, attributes),
+            TextDot dot => result => result.UpdateToTextDot(dot, attributes),
+            LinearDimension dimension => result => result.UpdateToLinearDimension(dimension, attributes),
+            RadialDimension dimension => result => result.UpdateToRadialDimension(dimension, attributes),
+            AngularDimension dimension => result => result.UpdateToAngularDimension(dimension, attributes),
+            TextEntity text => result => result.UpdateToText(text, attributes),
+            Leader leader => result => result.UpdateToLeader(leader, attributes),
+            Hatch hatch => result => result.UpdateToHatch(hatch, attributes),
+            InstanceReferenceGeometry instance => result => result.UpdateToInstanceReferenceGeometry(instance, attributes),
+            SubD subd => result => result.UpdateToSubD(subd, attributes),
+            Mesh mesh => result => result.UpdateToMesh(mesh, attributes),
+            Extrusion extrusion => result => result.UpdateToExtrusion(extrusion, attributes),
+            Brep brep => result => result.UpdateToBrep(brep, attributes),
+            ClippingPlaneSurface clip => !clip.PlaneDepthEnabled && !clip.ParticipationListsEnabled && clip.ViewportIds() is [_, ..] views
+                ? result => result.UpdateToClippingPlane(
+                    clip.Plane with { Origin = clip.PointAt(clip.Domain(0).T0, clip.Domain(1).T0) }, clip.GetExtents(0).Length, clip.GetExtents(1).Length, views, attributes)
+                : null,
+            Surface surface => result => result.UpdateToSurface(surface, attributes),
+            Curve curve => result => result.UpdateToCurve(curve, attributes),
+            _ => null,
+        };
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_pObjectPairArray")]
+    private static extern ref nint ObjectPairs(ReplayHistoryData data);
+
+    private static unsafe Fin<Unit> NativeUpdate(ReplayHistoryData data, int index, GeometryBase geometry, Option<ObjectAttributes> attributes)
+        => Native.Value<byte>((geometry.ObjectType, Index: index), _ => DocumentNative.rhino_history_result_update(
+                (void*)ObjectPairs(data), index, (ON_Geometry*)Interop.NativeGeometryConstPointer(geometry),
+                (ON_3dmObjectAttributes*)attributes.Match(Some: Native.ConstPointer, None: static () => 0)),
+                geometry, attributes.ValueUnsafe(), data)
+            .Map(static _ => unit);
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static unsafe class Histories {
+    private static readonly AsyncLocal<int> s_replayDepth = new();
+    private static readonly Atom<(int Depth, bool Prior)> s_replayPause = Atom((Depth: 0, Prior: false));
+    private static readonly Atom<(int Depth, (bool Recording, bool NextCommand) Prior)> s_recordingPause
+        = Atom((Depth: 0, Prior: (Recording: false, NextCommand: false)));
+
+    // --- [GRAPH]
+
+    public static IO<HistoryGraph> Graph(RhinoDoc doc, Guid id)
+        => GraphSearch.Reach(
+                [id],
+                vertex => IO.lift(() => Optional(doc.Objects.FindId(vertex))
+                    .Filter(static found => !found.IsDeleted)
+                    .Map(found => Conversions.Rows(found.HistoryParents()).Map(parent => new SEquatableEdge<Guid>(parent, vertex))
+                        + Conversions.Rows(found.HistoryChildren()).Map(child => new SEquatableEdge<Guid>(vertex, child)))),
+                static (vertex, edges) => edges.IfNone([]).Map(edge => edge.GetOtherVertex(vertex)))
+            .Map(static reached => {
+                HashSet<Guid> missing = toHashSet(reached.Vertices.Filter(vertex => reached.Readings[vertex].ToOption().Bind(identity).IsNone));
+                ILookup<Guid, SEquatableEdge<Guid>> outgoing = reached.Vertices
+                    .Bind(vertex => reached.Readings[vertex].ToSeq().Bind(static reading => reading.ToSeq()).Bind(static edges => edges))
+                    .Distinct().ToLookup(static edge => edge.Source);
+                return new HistoryGraph(reached.Vertices.ToBidirectionalGraph(vertex => outgoing[vertex]).ToArrayBidirectionalGraph(), missing);
+            })
+            .OnMainThread;
+
+    public static IO<(bool MissingAntecedents, bool Descendant, bool Antecedent)> Relation(RhinoDoc doc, Guid id, Guid other)
+        => IO.lift(() => Native.Value<rhino_history_relation>((id, other), relation => DocumentNative.rhino_history_relation_read(
+                new rhino_object { document = doc.RuntimeSerialNumber, id = id }, other, relation))
+            .Map(static relation => (relation.missing_antecedents, relation.descendant, relation.antecedent))).OnMainThread;
+
+    public static IO<HistoryRecordInfo> RecordInfo(RhinoDoc doc, Guid recordId)
+        => IO.lift(() => Native.Rows<rhino_history_record, Guid, Guid, Guid, Guid>(recordId, static id => id, static id => id,
+                (facts, antecedents, descendants) => DocumentNative.rhino_history_record_read(doc.RuntimeSerialNumber, recordId, facts, antecedents, descendants))
+            .Map(read => new HistoryRecordInfo(recordId, read.Value.command, read.Value.version, read.Rows, read.Extra))).OnMainThread;
+
+    // --- [BREAKS]
+
+    public static IO<int> Broken(bool reset = false)
+        => IO.lift(() => Native.Value<int>(reset, held => DocumentNative.rhino_history_broken_count_read(reset, held))).OnMainThread;
+
+    public static IO<Unit> ReportBroken(RhinoDoc doc, Option<Command> command = default, bool drag = false)
+        => IO.lift(() => {
+            Guid id = Conversions.Unset(command.Map(static held => held.Id));
+            return Native.Value<Unit>((id, drag), _ => DocumentNative.rhino_history_broken_report(doc.RuntimeSerialNumber, id, drag));
+        }).OnMainThread;
+
+    // --- [REPLAY]
+
+    public static bool IsReplaying => s_replayDepth.Value > 0;
+
+    internal static IO<T> Replaying<T>(IO<T> body)
+        => IO.liftVAsync(async environment => {
+            int prior = s_replayDepth.Value;
+            s_replayDepth.Value = prior + 1;
+            try {
+                return await body.RunAsync(environment).ConfigureAwait(false);
+            } finally {
+                s_replayDepth.Value = prior;
+            }
+        });
+
+    public static IO<T> PauseRecording<T>(RhinoDoc doc, IO<T> body)
+        => IO.lift(static () => Native.Available).Bind(native => native
+            ? IO.lift(() => doc.RuntimeSerialNumber).OnMainThread
+                .Bind(static serial => Native.Acquire(serial, (session, handle) => DocumentNative.rhino_history_recording_pause(session, serial, handle)))
+                .Bind(_ => body).Bracket()
+            : Paused(
+                s_recordingPause,
+                static () => (Recording: HistorySettings.RecordingEnabled, NextCommand: HistorySettings.RecordNextCommand),
+                static held => (HistorySettings.RecordingEnabled, HistorySettings.RecordNextCommand) = held,
+                (Recording: false, NextCommand: false),
+                body));
+
+    public static IO<T> PauseReplay<T>(IO<T> body)
+        => Paused(s_replayPause, static () => HistorySettings.UpdateEnabled, static held => HistorySettings.UpdateEnabled = held, paused: false, body);
+
+    private static IO<T> Paused<TState, T>(Atom<(int Depth, TState Prior)> pauses, Func<TState> read, Action<TState> write, TState paused, IO<T> body)
+        => Scopes.Acquired(
+                IO.lift(() => {
+                    TState current = read();
+                    write(paused);
+                    return ignore(pauses.Swap(held => (held.Depth + 1, held.Depth is 0 ? current : held.Prior)));
+                }).OnMainThread,
+                _ => IO.lift(() => {
+                    (int depth, TState prior) = pauses.Swap(static held => (held.Depth - 1, held.Prior));
+                    return Conversions.Present(depth is 0, prior).Iter(write);
+                }).OnMainThread)
+            .Bind(_ => body).Bracket();
+
+    public static IO<Unit> Replay(RhinoDoc doc)
+        => IO.lift(() => Native.Value<byte>(doc.RuntimeSerialNumber, _ => DocumentNative.rhino_history_replay(doc.RuntimeSerialNumber))).OnMainThread.Map(static _ => unit);
+
+    // --- [PURGES]
+
+    public static IO<Unit> DeleteRecord(RhinoDoc doc, Guid objectId)
+        => IO.lift(() => Conversions.Required(doc.Objects.FindId(objectId), subject: objectId)
+                .Bind(found => Fault.Unless(found.HasHistoryRecord(), RhinoReason.Missing, objectId)
+                    .Bind(_ => Fault.Unless(found.DeleteHistoryRecord(), RhinoReason.Declined, objectId))))
+            .OnMainThread;
+
+    public static IO<Unit> PurgeRecord(RhinoDoc doc, Guid recordId)
+        => IO.lift(() => Native.Value<byte>(recordId, _ => DocumentNative.rhino_history_record_purge(doc.RuntimeSerialNumber, recordId)).Map(static _ => unit))
+            .OnMainThread;
+
+    public static IO<(int Purged, Option<int> Hidden)> Purge(RhinoDoc doc, Option<ObjectTarget> objects = default)
+        => objects.Match(
+                Some: target => target.In(doc).Bind(found => IO.lift(() => (Purged: doc.PurgeObjectHistory(found), Hidden: Option<int>.None))),
+                None: () => IO.lift(() => (Purged: doc.PurgeObjectHistory(out int hidden), Hidden: Some(hidden))))
+            .OnMainThread;
+}

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/imaging/color/luminance.h"
+#include "graphics/imaging/color/measures.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -56,7 +56,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_guided_role : u
     imaging_guided_role_smoothed
 } imaging_guided_role;
 
-typedef struct imaging_guided_filter {
+typedef struct SUBJECT(quality) imaging_guided_filter {
     Guide_measure guide;
     float tolerance PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Step of the guide that counts as an edge") USUAL(0.02F, 0.3F);
     uint32_t radius PARAMETER(parameter_unit_pixel, 1U, 4096U, "Half width of the window") USUAL(4U, 64U);

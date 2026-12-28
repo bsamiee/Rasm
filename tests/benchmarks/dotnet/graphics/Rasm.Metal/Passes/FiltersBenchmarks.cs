@@ -37,7 +37,7 @@ public class FiltersBenchmarks : FramePassBenchmarks {
             FilterRegime.GaussianPyramid => new Picture.Filtered(new Picture.Frame(), new ImageFilter.Gaussian(24d, WrapMode.Clamp)),
             FilterRegime.BloomPyramid => new Picture.Filtered(new Picture.Frame(), new ImageFilter.Bloom(6)),
             FilterRegime.LocalToneSurrounds => new Picture.Filtered(new Picture.Frame(), new ImageFilter.LocalTone([(Extent.Share(1d), 0.1f), (Extent.Share(2d), 0f)], Gamut.Acescg) { Lift = new Vector2(1.5f, -2f) }),
-            FilterRegime.BokehGather => new Picture.Filtered(new Picture.Frame(), new ImageFilter.BokehGather(new BokehShape(Iris.Create(6, 0d, 0.2d, 0d, 1d), 0.05d),
+            FilterRegime.BokehGather => new Picture.Filtered(new Picture.Frame(), new ImageFilter.BokehGather(new BokehShape(new Iris { Blades = 6, Roundness = 0.2f }, 0.05d),
                 new Picture.Generated(Extent, new ProceduralField.Focus(
                     DistanceField.Shape.Box(new Vector2(0.25f, 0.125f), 0.25f), FieldPlacement.Default.Frame(Extent), Feather: 0.25f, Power: 2, Cap: 16f)), Smoothing: 0d, Cap: 16d)),
         };

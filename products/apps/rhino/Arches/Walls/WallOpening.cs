@@ -1,4 +1,4 @@
-using Arches.Modeling;
+using System.Runtime.CompilerServices;
 using Arches.Viewport.Drawing;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Commands;
@@ -25,6 +25,25 @@ using Rhino.DocObjects;
 using Rhino.Input.Custom;
 
 namespace Arches.Walls;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal sealed record WallChanges {
+    private static readonly ConditionalWeakTable<RhinoDoc, Atom<WallChanges>> s_documents = [];
+
+    public HashSet<Guid> Touched { get; private init; }
+    public HashSet<Guid> Unsettled { get; private init; }
+
+    public static Atom<WallChanges> In(RhinoDoc doc) => s_documents.GetValue(doc, static _ => Atom(new WallChanges()));
+
+    public Option<WallChanges> Changed(Seq<Guid> walls)
+        => walls.IsEmpty && Unsettled.IsEmpty ? None : Some(this with { Touched = Touched.TryAddRange(walls).TryAddRange(Unsettled), Unsettled = [] });
+
+    public Option<WallChanges> Reverted(Seq<Guid> walls)
+        => walls.IsEmpty ? None : Some(this with { Unsettled = Unsettled.TryAddRange(walls) });
+
+    public WallChanges Settled(Seq<Guid> walls) => this with { Touched = Touched.RemoveRange(walls), Unsettled = Unsettled.RemoveRange(walls) };
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -194,6 +213,7 @@ internal static class WallOpening {
     public static IO<T> Following<T>(RhinoDoc doc, string name, IO<T> edit, bool echo = false)
         => Commits.Commit(doc, name,
             from value in edit
+            from grouped in ArchObjects.Definition.Settled(doc)
             from settled in Settled(doc)
             select value, new Redraw.AllViews(Deferred: true), echo);
 
@@ -207,8 +227,8 @@ internal static class WallOpening {
                from styled in DocumentEvents.AttributesChanged.In(doc).Subscribe(change =>
                    ignore(Conversions.Present(!change.RhinoObject.IsInstanceDefinitionGeometry, WallsOf(change.RhinoObject)).Filter(static walls => !walls.IsEmpty)
                        .Iter(walls => Mark(walls, doc.UndoActive || doc.RedoActive || doc.GetRedoRecords().Length > 0))))
-               from ended in RhinoCommands.Events.In(doc)
-                   .Choose(static notice => Conversions.Present(notice.Result.IsSome && notice.Stack.ForAll(notice.Command.Id.Equals), unit)).Within(_ => Settled(doc))
+               from ended in RhinoCommands.Ended.In(doc)
+                   .Choose(static args => Conversions.Present(Command.GetCommandStack().All(args.CommandId.Equals), unit)).Within(_ => Settled(doc))
                from idle in HostEvent.Of(changes).PerTurn().Within(_ => IO.lift(Command.InCommand).Bind(busy => busy ? unitIO : Settled(doc)))
                select unit;
 
@@ -282,7 +302,7 @@ internal static class WallOpening {
     };
 
     public static IO<Unit> For(RhinoDoc document, Guid arch, bool restore = false)
-        => (Macro.Of(Definition, ScriptWord.Create(restore ? RestoreWall : nameof(Arch)), ScriptValue.Of(arch)) with { Scripted = true }).Run(document, fromMenu: true);
+        => (Macro.Of(Definition, MacroStep.Word(restore ? RestoreWall : nameof(Arch)), MacroStep.Of(arch)) with { Scripted = true }).Run(document, fromMenu: true);
 
     private static bool IsArch(RhinoObject found) => ArchObjects.Definition.OwnerOf(found).IsSome;
 

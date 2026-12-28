@@ -4,10 +4,9 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
@@ -20,7 +19,7 @@ enum { material_fixings_uphill = 16, material_fixings_cycle = 32 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_fixings {
+typedef struct SUBJECT(pattern) material_fixings {
     packed_float2 spacing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between fixings along a unit and across it. 0 along for none, 0 across for one row down each side") USUAL(0.01F, 1.2F);
     packed_float2 margin PARAMETER(parameter_unit_meter,
         0.0F,
@@ -73,15 +72,15 @@ struct Fixing {
 
     auto distance() const -> Dual<2> { return length(along, across); }
 
-    auto covered(const float radius, const float corner = 1.0F) const -> Dual<2> {
+    auto covered(const float2 half_size, const float corner = INFINITY, const float blend = 0.0F) const -> Dual<2> {
         const auto met = [&] {
-            const float2 half_size(radius);
-            const Dual<2> edge = rounded_box(half_size, corner * radius)(along, across).distance;
-            const Dual<2> seen = frequency_clamp(2.0F * length(gradient(edge.without_unresolved_variance())) / metal::min(apart.x, apart.y));
-            const float filled = 4.0F * radius * radius * Shape_bounds::box(half_size, corner * radius).filled;
-            return shape_coverage(edge) * seen + metal::min(filled / (apart.x * apart.y), 1.0F) * (1.0F - seen);
+            const float radius = corner_extent(half_size, corner);
+            const Dual<2> edge = rounded_box(half_size, radius)(along, across).distance;
+            const Dual<2> seen = frequency_clamp(2.0F * max(length(gradient(along)) / apart.x, length(gradient(across)) / apart.y));
+            const float filled = 4.0F * half_size.x * half_size.y * Shape_bounds::box(half_size, radius).filled;
+            return shape_coverage(edge, blend) * seen + metal::min(filled / (apart.x * apart.y), 1.0F) * (1.0F - seen);
         };
-        return own && radius > 0.0F ? met() : Dual<2>();
+        return own && metal::all(half_size > 0.0F) ? met() : Dual<2>();
     }
 };
 

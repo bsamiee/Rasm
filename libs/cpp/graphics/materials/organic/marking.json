@@ -1,6 +1,6 @@
 {
     "material_marking_pattern": {
-        "python": { "lines": { "walls": "fold", "spacing": 0.12, "length": 0.17, "turn": 0.7, "spread": 0.5, "bend": 0.6, "share": 1.0, "aperture": 0.001, "division": 0.8, "seed": 5, "shortest": 0.7, "fraying": 0.4, "finest": 0.071 }, "band": 0.018, "rim_width": 0.0045, "scatter": 0.0018 },
+        "python": { "lines": { "walls": "fold", "spacing": 0.12, "length": 0.17, "turn": 0.7, "spread": 0.5, "bend": 0.6, "share": 1.0, "aperture": 0.001, "division": 0.8, "seed": 5, "shortest": 0.7, "finest": 0.071 }, "band": 0.018, "rim_width": 0.0045, "scatter": 0.0018 },
         "reticulated": {
             "base": "python",
             "lines": {
@@ -22,9 +22,7 @@
                 "branch_angle": 0.54,
                 "branch_length": 0.38,
                 "seed": 9,
-                "gathered": 0.72,
-                "band": [0.18, 0.047],
-                "fraying": 0.65,
+                "bands": { "share": 0.72, "size": 0.047, "finest": 0.0235, "hurst": 0.5, "border": 0.00558, "stretch": 3.83 },
                 "finest": 0.041
             },
             "band": 0.009,

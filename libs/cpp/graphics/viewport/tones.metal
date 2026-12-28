@@ -1,7 +1,8 @@
 #include <metal_stdlib>
 
+#include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/textures.h"
 #include "tones.h"
@@ -59,6 +60,7 @@ template <typename Place, typename Bent>
     const metal::texture2d<float, metal::access::sample> table [[texture(5)]],
     const metal::texture2d<float, metal::access::read> object [[texture(6)]],
     const metal::texture2d<float, metal::access::read> measure [[texture(7)]],
+    const metal::texture2d<float, metal::access::read> tint [[texture(8)]],
     const constant viewport_tone_table& settings [[buffer(0)]],
     constant packed_float4* const colors [[buffer(1)]]) {
     const uint2 pixel = grid_position();
@@ -91,17 +93,14 @@ template <typename Place, typename Bent>
         return present(metal::saturate(safe_div(held - axis.range[0], axis.range[1] - axis.range[0], float(held >= axis.range[0]))), present(held));
     };
     const auto colored = [&](const float2 place) {
-        constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        const auto looked = [&] {
-            const float2 texels = float2(texture_extent(table));
-            return unpremultiply(table.sample(smooth, (place * (texels - 1.0F) + 0.5F) / texels, metal::level(0.0F)));
-        };
         const uint row = surface.identity.material;
-        const float4 tone = metal::is_null_texture(table) ? float4(float3(place.x), 1.0F) : looked();
-        const float4 material = !metal::is_null_texture(object) ? unpremultiply(object.read(pixel)) : row < tones.colors ? float4(colors[row]) : float4(1.0F);
+        const float4 tone = metal::is_null_texture(table) ? float4(float3(place.x), 1.0F) : unpremultiply(table_sample(table, place));
+        const bool bare = metal::is_null_texture(object) || !metal::is_null_texture(tint);
+        const float4 own = read_or(tint, pixel, float4(1.0F)) * (row < tones.colors ? float4(colors[row]) : float4(float(bare)));
+        const float4 material = unpremultiply(source_over(premultiply(own), read_or(object, pixel, float4(0.0F))));
         const float flare =
             tones.highlight > 0.0F ? tones.highlight * metal::powr(metal::saturate(metal::dot(surface.normal, safe_normalize(light + surface.eye))), metal::max(tones.shininess, 1.0F)) : 0.0F;
-        return shading::with_coverage(float4(metal::mix(tone.rgb, tone.rgb * material.rgb, tones.material) + flare, tone.a * material.a), surface.coverage);
+        return with_coverage(float4(metal::mix(tone.rgb, tone.rgb * material.rgb, tones.material) + flare, tone.a * material.a), surface.coverage);
     };
     const float2 place = surface.coverage > 0.0F ? float2(share(tones.across), share(tones.down)) : float2(NAN);
     output.write(present(place) ? colored(place) : float4(0.0F), pixel);

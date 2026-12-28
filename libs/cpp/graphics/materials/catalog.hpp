@@ -174,6 +174,7 @@ public:
     std::vector<material_channel> channels{};
     std::vector<material_chain> histories{};
     std::map<std::string, glz::generic, std::less<>> chains{};
+    std::map<std::string, std::array<double, 3U>, std::less<>> colors{};
 
     auto read(std::string_view listing) -> std::expected<Listed, scheduling::Failure>;
 
@@ -229,8 +230,7 @@ auto as(std::optional<const glz::generic&> value) -> std::optional<const Held&> 
 }
 
 inline auto text_in(const glz::generic& of [[clang::lifetimebound]], std::string_view key) -> std::string_view {
-    const auto held = as<std::string>(member(of, key));
-    return held ? std::string_view{*held} : std::string_view{};
+    return as<std::string>(member(of, key)).transform([](const std::string& held [[clang::lifetimebound]]) static { return std::string_view{held}; }).value_or(std::string_view{});
 }
 
 inline auto number_in(const glz::generic& of, std::string_view key, double absent = 0.0) -> double {
@@ -239,8 +239,9 @@ inline auto number_in(const glz::generic& of, std::string_view key, double absen
 }
 
 inline auto rows_in(const glz::generic& of [[clang::lifetimebound]], std::string_view key) -> std::span<const glz::generic> {
-    const auto held = as<glz::generic::array_t>(member(of, key));
-    return held ? std::span<const glz::generic>{*held} : std::span<const glz::generic>{};
+    return as<glz::generic::array_t>(member(of, key))
+        .transform([](const glz::generic::array_t& held [[clang::lifetimebound]]) static { return std::span<const glz::generic>{held}; })
+        .value_or(std::span<const glz::generic>{});
 }
 
 inline auto text_json(std::string_view held) -> std::optional<glz::generic> { return held.empty() ? std::nullopt : std::optional{glz::generic(held)}; }

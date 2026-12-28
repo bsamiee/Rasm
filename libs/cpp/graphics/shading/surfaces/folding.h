@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
@@ -22,7 +22,7 @@ constexpr constant float crumpled_hurst = 0.72F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Sheet_stiffness {
+typedef struct SUBJECT(form) Sheet_stiffness {
     float thickness PARAMETER(parameter_unit_meter, 1.0e-8F, 0.02F, "Caliper of the sheet") USUAL(1.0e-5F, 5.0e-4F);
     float relaxation PARAMETER(parameter_unit_meter, 1.0e-5F, 10.0F, "Distance from a crease over which the sheet turns back to level, longer than a panel where panels stay flat")
         USUAL(0.002F, 0.05F);
@@ -38,7 +38,7 @@ typedef enum __attribute__((enum_extensibility(closed))) Sheet_crossing : uint32
     sheet_crossing_zigzag MEANING("Pressed through the layers and held to its own side, as the zigzags of a Miura fold")
 } Sheet_crossing;
 
-typedef struct Sheet_crease {
+typedef struct SUBJECT(form) Sheet_crease {
     packed_float2 from PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Point the crease starts at");
     packed_float2 to PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Point it ends at. The side to its right stays down while the other turns over");
     float angle PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Angle the sheet keeps at the crease, below 0 for a valley") USUAL(-0.6F, 0.6F);
@@ -52,7 +52,7 @@ typedef struct Sheet_crease {
 
 ROWS(Sheet_crease);
 
-typedef struct Sheet_crushing {
+typedef struct SUBJECT(form) Sheet_crushing {
     float size PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Length of the ridges the first crushing left") USUAL(0.02F, 0.15F);
     float ratio PARAMETER(parameter_unit_one, 0.2F, 0.95F, "Length of the ridges of one crushing over that of the one before") USUAL(0.5F, 0.8F);
     uint32_t count PARAMETER(parameter_unit_one, 0, sheet_crushings_limit, "Times the sheet gave way, each breaking the facets of the one before, 0 for a flat one");
@@ -277,7 +277,7 @@ static inline auto crushed(const thread Creased_sheet& sheet, const Sheet_crushi
                 const float steepness = metal::length(from.slope);
                 const Dual<2> crest = length(from, Dual<2>(metal::max(breadth * steepness, FLT_EPSILON * span)));
                 const auto patches = [&] {
-                    const Dual<2> standard = gradient_noise(branch(field, 1U)).repeating(period.length, crushing.patch)(place, pixel) * (1.0F / noise_deviation);
+                    const Dual<2> standard = gradient_noise(branch(field, 1U)).repeating(period.length, crushing.patch)(place, pixel);
                     return smoothstep(-border, border, standard.without_unresolved_variance() + normal_quantile(reached));
                 };
                 const Dual<2> share = (reached < 1.0F ? patches() : Dual<2>(1.0F)) * seen;

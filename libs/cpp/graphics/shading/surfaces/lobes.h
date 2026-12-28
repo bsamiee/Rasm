@@ -153,6 +153,12 @@ struct Mirror_lobe {
 
     auto upright() const -> float { return metal::sqrt(1.0F - correlation * correlation); }
 
+    auto breadth(const float3 way) const -> float {
+        const float3 beside = basis(normal, axis)[1];
+        const float2 reach = float2(metal::dot(way, metal::cross(beside, axis)), metal::dot(way, beside)) * float2(rise() * along, across);
+        return metal::sqrt(metal::max(metal::length_squared(reach) + 2.0F * correlation * reach.x * reach.y, 0.0F));
+    }
+
     auto alpha() const -> float {
         const float width = slope();
         return metal::min(width / (1.0F + metal::sqrt(metal::max(1.0F - rounding * width * width, 0.0F))), 1.0F);

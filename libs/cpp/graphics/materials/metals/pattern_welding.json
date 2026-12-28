@@ -1,11 +1,9 @@
 {
     "material_forging": {
-        "ladder": { "pitch": [0.0125, 0.0], "mark": 0.011, "depth": 0.0016, "scatter": 0.03, "seed": 1 },
-        "raindrop": { "pitch": [0.0115, 0.01], "mark": 0.0095, "depth": 0.0018, "stagger": 0.5, "scatter": 0.08, "seed": 2 },
-        "twist": { "bar": 0.03, "twist": 40.0, "ground": 0.45, "mark": 0.01, "seed": 3 },
-        "opposed_twist": { "bar": 0.0095, "twist": 65.0, "ground": 0.35, "alternating": 1, "mark": 0.01, "seed": 4 },
-        "mosaic": { "tile": 0.018, "slice": 0.004, "turns": 1, "mark": 0.01, "seed": 5 },
-        "mirrored_mosaic": { "tile": 0.018, "slice": 0.0, "mirrored": 1, "mark": 0.01, "seed": 6 }
+        "twist": { "pieces": [0.0, 0.03], "slice": 0.0345, "twist": 40.0, "ground": 0.45, "seed": 3 },
+        "opposed_twist": { "pieces": [0.0, 0.0095], "slice": 0.0137, "mirrored": 1, "twist": 65.0, "ground": 0.35, "seed": 4 },
+        "mosaic": { "pieces": [0.018, 0.018], "slice": 0.004, "turns": 1, "seed": 5 },
+        "mirrored_mosaic": { "pieces": [0.018, 0.018], "mirrored": 1, "seed": 6 }
     },
     "material_pattern_weld": {
         "random": {
@@ -15,7 +13,6 @@
                 "beds": { "thickness": 0.0005, "variation": 0.35, "correlation": 0.2, "extent": 60.0, "pinching": 0.4, "doublings": 4, "seed": 1 },
                 "seed": 1
             },
-            "forging": { "mark": 0.01 },
             "darkened": [0.13, 0.13, 0.14],
             "etch": 1.5e-5,
             "undercut": 3e-5,
@@ -35,14 +32,12 @@
         },
         "straight": {
             "base": "random",
-            "source": "Knife makers press or cut marks to between a quarter and a third of the billet and grind it flat, about 2 mm deep at 6 to 8 mm. No measured turns per meter found for twist, set by eye",
             "billet": { "folds": [{ "name": "major", "amplitude": 0.0004, "wavelength": 0.045, "hinge": 0.12, "persistence": 0.02, "roughness": 0.4, "octaves": 3 }], "beds": { "thickness": 0.0003, "variation": 0.25, "correlation": 0.2, "extent": 200.0, "pinching": 0.3, "doublings": 5, "seed": 2 }, "seed": 2 }
         },
-        "ladder": { "base": "straight", "forging": "ladder" },
-        "raindrop": { "base": "straight", "forging": "raindrop" },
-        "twist": { "base": "straight", "billet": { "beds": { "thickness": 0.0011, "seed": 5 }, "seed": 5 }, "forging": "twist" },
+        "twist": { "source": "No measured turns per meter found, set by eye", "base": "straight", "billet": { "beds": { "thickness": 0.0011, "seed": 5 }, "seed": 5 }, "forging": "twist" },
         "opposed_twist": { "base": "twist", "billet": { "beds": { "thickness": 0.0006 } }, "forging": "opposed_twist" },
         "mosaic": { "base": "straight", "billet": { "folds": [{ "name": "major", "amplitude": 0.0045, "wavelength": 0.018, "hinge": 0.3, "persistence": 0.03, "roughness": 0.35, "octaves": 2 }], "beds": { "thickness": 0.0009, "variation": 0.3, "seed": 7 }, "seed": 7 }, "forging": "mosaic" },
-        "mirrored_mosaic": { "base": "mosaic", "forging": "mirrored_mosaic" }
+        "mirrored_mosaic": { "base": "mosaic", "forging": "mirrored_mosaic" },
+        "twisted_mosaic": { "base": "mosaic", "forging": { "base": "mosaic", "twist": 25.0 } }
     }
 }

@@ -24,7 +24,7 @@ internal static class Reprojections {
         return field switch {
             Reprojection.Relight light => Work.Draw((light, extent), extent, Relit),
             Reprojection.Blur blur =>
-                Fault.Unless(blur.Shutter.IsValid && blur.Interval != NodaTime.Duration.Zero && blur.Discontinuity is > 0f and < float.PositiveInfinity, ImagingReason.Range, blur)
+                Fault.Unless(blur.Interval != NodaTime.Duration.Zero && blur.Discontinuity is > 0f and < float.PositiveInfinity, ImagingReason.Range, blur)
                     .Map(_ => Work.Draw((blur, extent), extent, Exposed)),
             Reprojection.Velocity moved => Work.Transform(moved.Depth, moved, AccumulatedPicture.Moved),
             Reprojection.Flow { Settings: var settings } flow =>
@@ -118,7 +118,7 @@ internal static class Reprojections {
     private static unsafe IO<Unit> Exposed(CommandScope scope, (Reprojection.Blur Blur, PixelExtent Extent) pass, MPSImage destination) {
         Reprojection.Blur blur = pass.Blur;
         float interval = (float)blur.Interval.TotalSeconds;
-        imaging_shutter shutter = blur.Shutter.Parameters;
+        imaging_shutter shutter = blur.Shutter.Parameters();
         Matrix4x4[] poses = Posed(blur.Turned, CameraTypes.imaging_shutter_span(shutter, Vector2.UnitY) / interval);
         imaging_motion_blur record = new() {
             shutter = shutter, motion = ShadingTypes.motion_field_displacement(interval), depth = ShaderTypes.Metered, light = Vector2.UnitY,
@@ -134,8 +134,8 @@ internal static class Reprojections {
             Some: held => {
                 double angle = 2d * double.Acos(double.Min(double.Abs(held.Turn.W), 1d)) * double.Abs(shares.Y - shares.X);
                 int last = int.Clamp((int)double.Ceiling(angle / PoseStep), 1, MostPoses - 1);
-                return [.. Enumerable.Range(0, last + 1).Select(index => held.Lens.Turned(
-                    Quaternion.Normalize(Quaternion.Slerp(Quaternion.Identity, held.Turn, float.Lerp(shares.X, shares.Y, (float)index / last)))))];
+                return [.. Enumerable.Range(0, last + 1).Select(index => CameraTypes.imaging_camera_turned(held.Lens.Parameters(),
+                    Quaternion.Normalize(Quaternion.Slerp(Quaternion.Identity, held.Turn, float.Lerp(shares.X, shares.Y, (float)index / last))).AsVector4()))];
             },
             None: static () => []);
 

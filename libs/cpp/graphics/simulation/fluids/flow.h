@@ -4,7 +4,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/simulation/domain.h"
-#include "graphics/simulation/rows.h"
+#include "graphics/simulation/followed_rows.h"
 #include "matter.h"
 #ifndef __METAL_VERSION__
 #include <stddef.h>
@@ -29,7 +29,7 @@ typedef struct simulation_balance {
     uint32_t reserved;
 } simulation_balance;
 
-typedef struct simulation_fluid_source {
+typedef struct SUBJECT(motion) simulation_fluid_source {
     simulation_shape shape;
     simulation_matter matter MEANING("What the source gives");
     simulation_matter_rates rates MEANING("How quickly it gives each. A rate of 0 leaves that part of the matter as it is, so a heater warms smoke without thinning it");
@@ -46,7 +46,7 @@ typedef struct simulation_fluid_feed {
     float active MEANING("Seconds of the step in which the source gives");
 } simulation_fluid_feed;
 
-typedef struct simulation_fluid_parameters {
+typedef struct SUBJECT(motion) simulation_fluid_parameters {
     packed_float3 gravity PARAMETER(parameter_unit_meter_per_second_squared, -__FLT_MAX__, __FLT_MAX__, "Acceleration of a free fall, 9.81 downward on the ground");
     float buoyancy PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "How strongly weight lifts hot matter and sinks laden matter. 1 for its true weight") USUAL(0.0F, 2.0F);
     packed_float3 wind PARAMETER(parameter_unit_meter_per_second, -__FLT_MAX__, __FLT_MAX__, "Velocity of the matter outside open sides");
@@ -63,7 +63,7 @@ typedef struct simulation_fluid_numbers {
     simulation_fuel fuel;
 } simulation_fluid_numbers;
 
-typedef struct simulation_fluid_step {
+typedef struct SUBJECT(motion) simulation_fluid_step {
     simulation_domain domain;
     simulation_fluid_numbers numbers;
     simulation_air air;
@@ -110,7 +110,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_quantity : u
 
 typedef struct simulation_fluid simulation_fluid;
 
-typedef struct simulation_resolution {
+typedef struct SUBJECT(motion) simulation_resolution {
     float cell PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Side of a velocity cell. An axis shorter than one cell is flat");
     uint32_t refinement PARAMETER(parameter_unit_one, 1, simulation_most_refinement, "Cells of the matter along one velocity cell");
     float courant PARAMETER(parameter_unit_one, 0.1F, 10.0F, "Most velocity cells the flow crosses in one step. The matter keeps pace at any number") USUAL(1.0F, 3.0F);
@@ -120,7 +120,7 @@ typedef struct simulation_resolution {
                                      "matter alike");
 } simulation_resolution;
 
-typedef struct simulation_fluid_scene {
+typedef struct SUBJECT(motion) simulation_fluid_scene {
     simulation_fluid_parameters fluid;
     simulation_air air MEANING("What fills the box at rest, and stands outside its open sides");
     uint32_t tracked MEANING("Quantities kept though no source needs them, a bit for each. Color and age begin with the smoke as it then stands, white and new. Vorticity, divergence and motion are "

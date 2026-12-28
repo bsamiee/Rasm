@@ -1,4 +1,4 @@
-using Rasm.Drafting.Designations;
+using Rasm.Drafting.Naming;
 using System.Collections.Generic;
 using System.Globalization;
 using BenchmarkDotNet.Attributes;
@@ -8,7 +8,7 @@ namespace Rasm.Drafting.Benchmarks;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-public sealed record NamingSchema(NamingStandard Standard, string Broken, Func<Discipline, int, int, string> Format) {
+public sealed record NamingSchema(NamingStandard Standard, string Broken, Func<string, int, int, string> Format) {
     public override string ToString() => Standard.Name.Replace(' ', '-');
 }
 
@@ -28,10 +28,10 @@ public class NamingStandardBenchmarks {
     public static IEnumerable<NamingSchema> Schemas
         => [
             new(NamingStandard.Uds, "A-1O1", static (discipline, sheetType, ordinal) => int.IsEvenInteger(ordinal)
-                ? string.Create(CultureInfo.InvariantCulture, $"{discipline.Key}-{sheetType}{ordinal:D2}-R{ordinal % 9 + 1}")
-                : string.Create(CultureInfo.InvariantCulture, $"{discipline.Key}-{sheetType}{ordinal:D2}")),
+                ? string.Create(CultureInfo.InvariantCulture, $"{discipline}-{sheetType}{ordinal:D2}-R{ordinal % 9 + 1}")
+                : string.Create(CultureInfo.InvariantCulture, $"{discipline}-{sheetType}{ordinal:D2}")),
             new(NamingStandard.Iso19650, "CAMPUS-DES-ZZ-01-DR-A-10A",
-                static (discipline, sheetType, ordinal) => string.Create(CultureInfo.InvariantCulture, $"CAMPUS-DES-ZZ-{sheetType:D2}-DR-{discipline.Key}-{ordinal:D4}")),
+                static (discipline, sheetType, ordinal) => string.Create(CultureInfo.InvariantCulture, $"CAMPUS-DES-ZZ-{sheetType:D2}-DR-{discipline}-{ordinal:D4}")),
         ];
 
     [GlobalSetup]
@@ -39,7 +39,7 @@ public class NamingStandardBenchmarks {
         _standard = Schema.Standard;
         string[] generated = [
             .. Enumerable.Range(0, BatchSize).Select(index =>
-                Schema.Format(Discipline.Items[index % Discipline.Items.Count], index % 6 + 1, index % 90 + 1)),
+                Schema.Format(NamingStandard.Disciplines[index % NamingStandard.Disciplines.Count].Code, index % 6 + 1, index % 90 + 1)),
         ];
         _names = new DeterministicLcg(DeterministicLcg.DefaultSeed).Shuffle(generated).Shuffled;
         _expectedCharacters = _names.Sum(static name => name.Length);
@@ -58,6 +58,6 @@ public class NamingStandardBenchmarks {
             string.Equals(parsed.Text, name, StringComparison.Ordinal)
             && parsed.Fields.Count >= mandatory
             && parsed.Fields.ForAll(static entry => entry.Value.Length > 0)
-            && StandardName.Validated(_standard, toHashMap(parsed.Fields)).Exists(rebuilt => string.Equals(rebuilt.Text, name, StringComparison.Ordinal)))));
+            && StandardName.Validated(_standard, toHashMap(parsed.Fields.Map(static entry => (entry.Field.Key, entry.Value)))).Exists(rebuilt => string.Equals(rebuilt.Text, name, StringComparison.Ordinal)))));
     }
 }

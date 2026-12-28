@@ -22,28 +22,7 @@
             "filling": "settled_silt",
             "source": "Lengths over the breadth of the youngest plate, which the shrinkage of a layer brings to scale"
         },
-        "crazing": {
-            "network": {
-                "walls": { "amplitude": 0.18, "wavelength": 7.5, "hurst": 0.75, "ductility": 0.6 },
-                "spacing": 22.5,
-                "length": 22.5,
-                "closing": 0.5,
-                "turn": 1.3,
-                "spread": 0.6,
-                "bend": 0.7,
-                "share": 1.0,
-                "aperture_spread": 0.35,
-                "scaling": 0.9,
-                "zone": 0.06,
-                "zoning": 0.4,
-                "finest": 1.0,
-                "division": 0.93,
-                "arrest": 1.0,
-                "seed": 50
-            },
-            "filling": "iron_stain",
-            "source": "stained_crazing of fractures.json over the breadth of its youngest pieces, 4 mm"
-        }
+        "crazing": { "base": "stained_crazing", "network": { "closing": 0.5, "arrest": 1.0 }, "source": "The law brings it from pieces of 4 mm to the breadth of its layer" }
     },
     "material_shrinkage": {
         "mud": {
@@ -69,7 +48,7 @@
         "slipping_coat": { "base": "gripped_coat", "pattern": { "network": { "seed": 12 } }, "spacing": 0.065, "curl": 0.2, "source": "studies/evidence/masonry/cement.md, Shorlin: 6.5 depths apart where the ground lets the layer slip" },
         "crazed_concrete": {
             "base": "gripped_coat",
-            "pattern": { "base": "crazing", "network": { "walls": { "amplitude": 0.0539, "wavelength": 1.5 }, "spacing": 4.0, "length": 4.0, "zone": 0.0, "zoning": 0.0, "maturity": 0.4, "division": 0.8, "seed": 13 }, "filling": { "base": "dry_check", "open": 1.0 } },
+            "pattern": { "base": "crazing", "network": { "walls": { "amplitude": 0.0539, "wavelength": 1.5 }, "spacing": 4.0, "length": 4.0, "finest": 1.0, "zone": 0.0, "zoning": 0.0, "maturity": 0.4, "division": 0.8, "seed": 13 }, "filling": { "base": "dry_check", "open": 1.0 } },
             "depth": 0.003,
             "spacing": 0.083,
             "loss": 0.0006,

@@ -105,6 +105,7 @@ private struct ShortcutDestination {
             _ = keys.updateModifiers(event)
             let code = CGKeyCode(event.keyCode)
             switch (event.type, previous.candidate) {
+            case _ where code == Key.unmappedCode: return false
             case (.flagsChanged, _):
                 capture = Capture(keys: keys, candidate: previous.candidate)
                 return false
@@ -216,7 +217,7 @@ public struct ShortcutRecorder: View {
             FieldClearButton(LocalizedStringResource.clearShortcut, isVisible: !recording && label != nil) { session.clear(destination) }
         }.fieldFrame(isActive: recording, pointerStyle: nil).fieldValidation(
             session.isRefused ? .invalid(Text("This window cannot take the keyboard.", bundle: .module)) : session.validation.fieldValidation
-        ).task { await KeyboardLayout.inputSourceChanges().forEach { _ in layoutGeneration &+= 1 } }.observeWindow(onEvent: { event, _ in
+        ).task { await KeyboardLayout.inputSourceChanges(from: .asciiCapable).forEach { _ in layoutGeneration &+= 1 } }.observeWindow(onEvent: { event, _ in
             switch event {
             case .resignedKey, .applicationDeactivated, .willClose, .miniaturized: session.stop()
             default: ()
@@ -241,7 +242,7 @@ enum ShortcutDisplayFormatter: Sendable {
     ]
 
     @MainActor static func keyLabel(for keyCode: CGKeyCode) -> String {
-        let printed = KeyboardLayout.current(from: .asciiCapable)?.legend(for: keyCode)?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        var printed: String? { KeyboardLayout.current(from: .asciiCapable)?.legend(for: keyCode)?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }
         return specialSymbols[keyCode]?.label ?? printed.flatMap { label in label.isEmpty ? nil : Key.keypad.contains(keyCode) ? "\(label)\u{20E3}" : label }
             ?? String(localized: "Key \(Int(keyCode))", bundle: .module)
     }

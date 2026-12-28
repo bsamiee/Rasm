@@ -142,7 +142,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     public Fin<RenderedView> Rendered => _run.Document.ToFin(Fault.Of(RhinoReason.Missing, nameof(StackRun.Document))).Map(doc => {
         FrameSource source = Source;
-        return new RenderedView(_run.Rendering ? source : this, doc, Camera) { Window = Some(source.Window), Time = Time, PreviousCamera = _run.PreviousCamera };
+        return new RenderedView(_run.Rendering ? source : this, doc, Camera) { Window = Some(source.Window), Time = Time, PreviousCamera = _run.PreviousCamera, Shot = _run.Shot };
     });
 
     IO<Size> IRenderedFrame.Size => IO.pure(Camera.Pixels);
@@ -167,6 +167,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                 Document = Some(view.Document),
                 Working = source.Working,
                 Time = view.Time || run.Time,
+                Shot = view.Shot.Bind(held => held.IsSome ? IO.pure(held) : run.Shot),
                 PreviousCamera = view.PreviousCamera || run.PreviousCamera,
             }, view.Camera, source, stamp));
 
@@ -282,6 +283,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                                Camera = run.Camera || Some(Camera),
                                PreviousCamera = run.PreviousCamera || _run.PreviousCamera,
                                Time = run.Time || Time,
+                               Shot = _run.Shot.Bind(held => held.IsSome ? IO.pure(held) : run.Shot),
                                PrintWidth = run.PrintWidth || PrintWidth,
                            }, target)
                            select (graph, frame.Source.Pixels(target)));

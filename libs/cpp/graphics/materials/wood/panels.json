@@ -1,16 +1,22 @@
 {
+    "material_constituent": {
+        "urea_glue": { "source": "Urea resin of a plywood bond as a cut shows it. Color estimated", "color": [0.22, 0.11, 0.055], "roughness": 0.8, "ior": 1.5, "hardness": 0.3 },
+        "hot_melt": { "source": "Color estimated", "color": [0.62, 0.55, 0.42], "roughness": 0.6, "ior": 1.5, "hardness": 0.25 }
+    },
     "material_lathe_checks": {
-        "birch": { "source": "Fitted to beech: no cracks at 0.7 mm, 46 % of the sheet every 1.7 mm at 2.1 mm, about 70 % at 3 mm. Width and lean estimated", "spacing": 0.0017, "depth": 0.8, "thinnest": 0.0007, "width": 5e-5, "lean": 0.6, "run": 0.06, "outward": 0.5 },
+        "birch": { "source": "Birch: 0.34 to 0.56 mm apart at 3.5 mm, 16 to 24 % deep at 0.8 mm, half at 2 mm and 40 to 78 % at 3.5 mm, studies/evidence/wood/anatomy.md. Width and lean estimated", "spacing": 0.0005, "depth": 0.75, "thinnest": 0.00058, "width": 5e-5, "lean": 0.6, "run": 0.06, "outward": 0.5 },
+        "beech": { "base": "birch", "source": "Beech: 46, 64 and 73 % deep at 2.1, 3 and 4.2 mm, which these fit to 2 %, 1.7 mm apart at the first, studies/evidence/wood/anatomy.md", "spacing": 0.0017, "depth": 1.0, "thinnest": 0.00113 },
         "pine": { "source": "Fitted to radiata pine: 40 % of the sheet at 1.5 mm, 65 % at 6 mm. Spacing, width and lean estimated", "spacing": 0.003, "depth": 0.73, "thinnest": 0.00068, "width": 0.00012, "lean": 0.6, "run": 0.06, "outward": 0.5 }
     },
     "material_flaking": {
         "strands": {
-            "source": "Strands 100 to 150 by 20 to 40 mm, EN 300",
-            "chips": { "length": 0.1, "length_spread": 0.8, "width": 0.016, "width_spread": 1.3, "depth": 0.00012, "depth_spread": 0.6, "curvature_spread": 0.8, "orientation_spread": 0.7, "density": 5.0, "taper": 0.12, "effaced": 0.8, "seed": 31, "stiffness": 1.0 },
+            "source": "Large flakes of 110 to 160 by 21 to 43 mm over slivers of 6 to 28 mm: Poly Haven oriented_strand_board at 0.61 mm a pixel. EN 300 names 100 to 150 by 20 to 40. Density, broken ends and heights estimated",
+            "chips": { "length": 0.13, "length_spread": 0.4, "width": 0.029, "width_spread": 0.7, "depth": 0.00012, "depth_spread": 0.6, "curvature_spread": 0.8, "orientation_spread": 0.95, "density": 1.15, "taper": 0.02, "effaced": 0.8, "seed": 31, "stiffness": 1.0 },
             "slicing": 1.0,
-            "distance": 40.0,
-            "shade": 0.35,
-            "raising": 3.0
+            "shade": 0.2,
+            "raising": 3.0,
+            "fines": { "length": 0.013, "length_spread": 1.0, "width": 0.0024, "width_spread": 1.0, "depth": 6e-5, "depth_spread": 0.8, "curvature_spread": 4.0, "orientation_spread": 3.1416, "density": 3.5, "taper": 0.3, "effaced": 0.8, "seed": 37, "stiffness": 1.0 },
+            "splintering": 0.012
         },
         "particles": {
             "chips": { "length": 0.035, "length_spread": 1.2, "width": 0.008, "width_spread": 1.5, "depth": 5e-5, "depth_spread": 0.8, "curvature_spread": 3.0, "orientation_spread": 3.1416, "density": 6.0, "taper": 0.3, "effaced": 0.8, "seed": 32, "stiffness": 1.0 },
@@ -36,44 +42,54 @@
         "hard_dry": { "base": "hard", "source": "Pressed from dry fibers, most of it blond. Color estimated", "body": { "color": [0.34, 0.205, 0.11] } },
         "hard": { "source": "Wet-pressed board of 900 and more, EN 316, dark brown. Color estimated", "body": { "color": [0.15, 0.074, 0.034], "roughness": 0.42, "ior": 1.5 }, "face_density": 1.05, "core_density": 0.95, "skin": 0.0005, "bundle": 0.0022, "flatness": 6.0, "hurst": 0.42, "contrast": 0.14, "fuzz": 1.5e-5 }
     },
+    "material_panel_substance": {
+        "birch_veneer": { "wood": { "wood": "birch", "stem": "pole", "grain": "straight", "trees": 1 }, "veneer": { "base": "rotary", "distance": 0.14, "feed": 0.0015, "pith_scatter": 0.03, "stem_scatter": 1.2 }, "checks": "birch" },
+        "spruce_boards": { "wood": { "wood": "spruce", "stem": "conifer", "grain": "straight", "trees": 12 }, "veneer": "plain" },
+        "pine_veneer": { "wood": { "wood": "pine", "stem": "conifer", "grain": "straight", "trees": 1 }, "veneer": { "base": "rotary", "distance": 0.16, "feed": 0.003, "pith_scatter": 0.03, "stem_scatter": 1.2 }, "checks": "pine" }
+    },
     "material_panel": {
         "birch": {
             "source": "Birch plywood of 13 plies and 18 mm, faces sanded to 1.2 mm",
-            "substances": [{ "name": "birch", "wood": { "wood": "birch", "stem": "pole", "grain": "straight", "trees": 1 }, "veneer": { "base": "rotary", "distance": 0.14, "feed": 0.0015, "pith_scatter": 0.03, "stem_scatter": 1.2 }, "checks": "birch" }],
+            "substances": [{ "name": "birch", "base": "birch_veneer" }],
             "layup": {
                 "plies": [
                     { "name": "face", "thickness": 0.0012, "substance": "birch" },
-                    { "name": "core", "thickness": 0.00142, "substance": "birch", "count": 11, "turn": 1.5708, "crossing": 1.5708 },
-                    { "name": "back", "thickness": 0.0012, "substance": "birch" }
+                    { "name": "core", "thickness": 0.00142, "substance": "birch", "count": 6, "turn": 1.5708, "crossing": 1.5708 }
                 ],
+                "symmetry": "odd",
                 "waves": { "amplitude": 3e-5, "wavelength": 0.06, "finest": 0.02, "hurst": 1.0, "ductility": 1.0 },
-                "adhesive": { "color": [0.22, 0.11, 0.055], "roughness": 0.8, "ior": 1.5, "hardness": 0.3 },
+                "adhesive": "urea_glue",
                 "bond": 8e-5,
                 "dry": { "share": 0.04, "size": 0.035, "finest": 0.035, "hurst": 1.0, "seed": 15 },
                 "gap": 0.00025,
                 "seed": 15
             }
         },
-        "birch_sanded_through": {
-            "base": "birch",
-            "source": "Sanded once too often: the crossed ply and its dark glue show where the face stood high and along the edge",
-            "sanding": { "depth": 0.00095, "unevenness": { "amplitude": 0.00016, "wavelength": 0.16, "finest": 0.05, "hurst": 1.0, "ductility": 1.0 }, "edge": 0.0009, "reach": 0.012 }
-        },
         "pine": {
             "source": "Sheathing of five plies and 12 mm, its core sheets parted by gaps",
-            "substances": [{ "name": "pine", "wood": { "wood": "pine", "stem": "conifer", "grain": "straight", "trees": 1 }, "veneer": { "base": "rotary", "distance": 0.16, "feed": 0.003, "pith_scatter": 0.03, "stem_scatter": 1.2 }, "checks": "pine" }],
+            "substances": [{ "name": "pine", "base": "pine_veneer" }],
             "layup": {
                 "plies": [
                     { "name": "face", "thickness": 0.0015, "substance": "pine" },
-                    { "name": "core", "thickness": 0.003, "substance": "pine", "count": 3, "turn": 1.5708, "crossing": 1.5708, "piece": [0.0, 0.45], "opening": 0.0015 },
-                    { "name": "back", "thickness": 0.0015, "substance": "pine" }
+                    { "name": "core", "thickness": 0.003, "substance": "pine", "count": 2, "turn": 1.5708, "crossing": 1.5708, "piece": [0.0, 0.45], "opening": 0.0015 }
                 ],
+                "symmetry": "odd",
                 "waves": { "amplitude": 6e-5, "wavelength": 0.08, "finest": 0.03, "hurst": 1.0, "ductility": 1.0 },
-                "adhesive": { "color": [0.22, 0.11, 0.055], "roughness": 0.8, "ior": 1.5, "hardness": 0.3 },
+                "adhesive": "urea_glue",
                 "bond": 0.0001,
                 "dry": { "share": 0.05, "size": 0.05, "finest": 0.04, "hurst": 1.0, "seed": 16 },
                 "gap": 0.0008,
                 "seed": 16
+            }
+        },
+        "pine_thin": {
+            "base": "pine",
+            "source": "Sheet of three plies and 6 mm",
+            "layup": {
+                "plies": [
+                    { "name": "face", "thickness": 0.002 },
+                    { "name": "core", "thickness": 0.002, "count": 1 }
+                ]
             }
         },
         "pine_delaminated": {
@@ -89,17 +105,16 @@
             "layup": {
                 "plies": [
                     { "name": "face", "thickness": 0.00065, "substance": "oak" },
-                    { "name": "core", "thickness": 0.0016, "count": 7 },
-                    { "name": "back", "thickness": 0.00065, "substance": "oak" }
+                    { "name": "core", "thickness": 0.0016, "count": 4 }
                 ],
                 "dry": { "share": 0.02 }
             },
-            "band": { "plies": [{ "name": "strip", "thickness": 0.0006, "substance": "oak" }], "adhesive": { "color": [0.62, 0.55, 0.42], "roughness": 0.6, "ior": 1.5, "hardness": 0.25 }, "bond": 0.0001, "seed": 18 }
+            "band": { "plies": [{ "name": "strip", "thickness": 0.0006, "substance": "oak" }], "adhesive": "hot_melt", "bond": 0.0001, "seed": 18 }
         },
         "sapele_burl": { "base": "oak_veneered", "source": "Matched leaves of sapele burl on the same core", "substances": { "oak": { "wood": "sapele_burl", "veneer": "crown_book" } } },
         "laminated_veneer": {
             "source": "Laminated veneer lumber: 3 mm sheets, every grain along the beam, dark lines of phenolic glue",
-            "substances": [{ "name": "spruce", "wood": { "wood": "spruce", "stem": "conifer", "grain": "straight", "trees": 1 }, "veneer": { "base": "rotary", "distance": 0.16, "feed": 0.003, "pith_scatter": 0.03, "stem_scatter": 1.2 }, "checks": "pine" }],
+            "substances": [{ "name": "spruce", "base": "pine_veneer", "wood": { "wood": "spruce", "stem": "conifer", "grain": "straight", "trees": 1 } }],
             "layup": {
                 "plies": [{ "name": "sheet", "thickness": 0.003, "substance": "spruce", "count": 15 }],
                 "waves": { "amplitude": 0.00012, "wavelength": 0.12, "finest": 0.04, "hurst": 1.0, "ductility": 1.0 },
@@ -113,19 +128,18 @@
         "blockboard": {
             "source": "Strips of 25 to 29 mm in makers' sheets, between a crossed sheet and a face each side. Thickness of the sheets estimated",
             "substances": [
-                { "name": "birch", "wood": { "wood": "birch", "stem": "pole", "grain": "straight", "trees": 1 }, "veneer": { "base": "rotary", "distance": 0.14, "feed": 0.0015, "pith_scatter": 0.03, "stem_scatter": 1.2 }, "checks": "birch" },
-                { "name": "spruce", "wood": { "wood": "spruce", "stem": "conifer", "grain": "straight", "trees": 12 }, "veneer": "plain" }
+                { "name": "birch", "base": "birch_veneer" },
+                { "name": "spruce", "base": "spruce_boards" }
             ],
             "layup": {
                 "plies": [
                     { "name": "face", "thickness": 0.0009, "substance": "birch" },
                     { "name": "crossband", "thickness": 0.0018, "substance": "birch", "turn": 1.5708 },
-                    { "name": "strips", "thickness": 0.0126, "substance": "spruce", "piece": [0.9, 0.027], "opening": 0.0003 },
-                    { "name": "backing", "thickness": 0.0018, "substance": "birch", "turn": 1.5708 },
-                    { "name": "back", "thickness": 0.0009, "substance": "birch" }
+                    { "name": "strips", "thickness": 0.0126, "substance": "spruce", "piece": [0.9, 0.027], "opening": 0.0003 }
                 ],
+                "symmetry": "odd",
                 "waves": { "amplitude": 4e-5, "wavelength": 0.027, "finest": 0.02, "hurst": 1.0, "ductility": 1.0 },
-                "adhesive": { "color": [0.22, 0.11, 0.055], "roughness": 0.8, "ior": 1.5, "hardness": 0.3 },
+                "adhesive": "urea_glue",
                 "bond": 9e-5,
                 "dry": { "share": 0.04, "size": 0.03, "finest": 0.03, "hurst": 1.0, "seed": 20 },
                 "gap": 0.0012,
@@ -135,13 +149,13 @@
         "laminboard": { "base": "blockboard", "source": "Core of narrow strips stood on edge, up to 7 mm wide, which keeps the face from showing them", "layup": { "plies": { "strips": { "piece": [1.2, 0.0055], "opening": 4e-5 } } } },
         "cross_laminated": {
             "source": "Spruce lamellae of 30, 40 and 30 mm in turned layers. Lamellae 140 mm wide, a usual size, their joints dry",
-            "substances": [{ "name": "spruce", "wood": { "wood": "spruce", "stem": "conifer", "grain": "straight", "trees": 12 }, "veneer": "plain" }],
+            "substances": [{ "name": "spruce", "base": "spruce_boards" }],
             "layup": {
                 "plies": [
                     { "name": "face", "thickness": 0.03, "substance": "spruce", "piece": [4.0, 0.14], "opening": 0.0008 },
-                    { "name": "core", "thickness": 0.04, "substance": "spruce", "turn": 1.5708, "piece": [4.0, 0.14], "opening": 0.0015 },
-                    { "name": "back", "thickness": 0.03, "substance": "spruce", "piece": [4.0, 0.14], "opening": 0.0008 }
+                    { "name": "core", "thickness": 0.04, "substance": "spruce", "turn": 1.5708, "piece": [4.0, 0.14], "opening": 0.0015 }
                 ],
+                "symmetry": "odd",
                 "adhesive": { "color": [0.72, 0.66, 0.52], "roughness": 0.5, "ior": 1.5, "hardness": 0.25 },
                 "bond": 0.00015,
                 "dry": { "share": 0.02, "size": 0.08, "finest": 0.05, "hurst": 1.0, "seed": 21 },
@@ -150,14 +164,20 @@
             }
         },
         "oriented": {
-            "source": "Strand board of 18 mm in three layers of 0.7 mm flakes, its core half the depth and turned across. Flakes: EN 300",
-            "substances": [{ "name": "strands", "wood": { "wood": { "base": "pine", "sapwood": [0.62, 0.42, 0.24] }, "stem": "pole", "grain": "straight", "trees": 12 }, "flakes": "strands" }],
+            "source": "Strand board of 18 mm in three layers of 0.7 mm flakes, its core half the depth and turned across. Stained and dark wood: 3 % and 4 % of the face of Poly Haven oriented_strand_board, whose colors the heartwood takes",
+            "substances": [
+                {
+                    "name": "strands",
+                    "wood": { "wood": { "base": "pine", "sapwood": [0.62, 0.42, 0.24], "heartwood": [0.32, 0.16, 0.075], "living": 0.068 }, "stem": { "base": "pole", "radius": 0.09 }, "grain": "straight", "defects": { "stain": { "base": "blue_stain", "share": 0.07 } }, "trees": 12 },
+                    "flakes": "strands"
+                }
+            ],
             "layup": {
                 "plies": [
                     { "name": "face", "body": "mat", "thickness": 0.0007, "count": 6, "substance": "strands" },
-                    { "name": "core", "body": "mat", "thickness": 0.0007, "count": 14, "turn": 1.5708, "coarsening": -0.32, "substance": "strands" },
-                    { "name": "back", "body": "mat", "thickness": 0.0007, "count": 6, "substance": "strands" }
+                    { "name": "core", "body": "mat", "thickness": 0.0007, "count": 7, "turn": 1.5708, "coarsening": -0.32, "substance": "strands" }
                 ],
+                "symmetry": "even",
                 "waves": { "amplitude": 0.0003, "wavelength": 0.04, "finest": 0.015, "hurst": 1.0, "ductility": 1.0 },
                 "adhesive": { "color": [0.26, 0.14, 0.06], "roughness": 0.7, "ior": 1.5, "hardness": 0.3 },
                 "bond": 4e-5,
@@ -178,9 +198,9 @@
             "layup": {
                 "plies": [
                     { "name": "face", "body": "mat", "thickness": 0.0003, "count": 8, "substance": "particles" },
-                    { "name": "core", "body": "mat", "thickness": 0.0005, "count": 22, "coarsening": 0.77, "substance": "particles" },
-                    { "name": "back", "body": "mat", "thickness": 0.0003, "count": 8, "substance": "particles" }
+                    { "name": "core", "body": "mat", "thickness": 0.0005, "count": 11, "coarsening": 0.77, "substance": "particles" }
                 ],
+                "symmetry": "even",
                 "waves": { "amplitude": 0.0002, "wavelength": 0.02, "finest": 0.008, "hurst": 1.0, "ductility": 1.0 },
                 "adhesive": { "color": [0.42, 0.25, 0.11], "roughness": 0.7, "ior": 1.5, "hardness": 0.3 },
                 "bond": 2e-5,
@@ -198,8 +218,8 @@
             "source": "Flat-pack furniture: walnut of 0.6 mm on particle board, a strip of the same glued over the edge",
             "base": "chipboard",
             "substances": [{ "name": "particles" }, { "name": "walnut", "wood": { "wood": "walnut", "stem": "pole", "grain": "straight", "trees": 1 }, "veneer": "crown_slip" }],
-            "layup": { "plies": [{ "name": "veneer", "thickness": 0.0006, "substance": "walnut" }, { "name": "face" }, { "name": "core" }, { "name": "back" }, { "name": "backing", "thickness": 0.0006, "substance": "walnut" }] },
-            "band": { "plies": [{ "name": "strip", "thickness": 0.0005, "substance": "walnut" }], "adhesive": { "color": [0.62, 0.55, 0.42], "roughness": 0.6, "ior": 1.5, "hardness": 0.25 }, "bond": 0.0001, "seed": 23 }
+            "layup": { "plies": [{ "name": "veneer", "thickness": 0.0006, "substance": "walnut" }, { "name": "face" }, { "name": "core" }] },
+            "band": { "plies": [{ "name": "strip", "thickness": 0.0005, "substance": "walnut" }], "adhesive": "hot_melt", "bond": 0.0001, "seed": 23 }
         },
         "medium_density": {
             "source": "Medium density fiberboard of 18 mm",
@@ -214,13 +234,13 @@
             "layup": {
                 "plies": [
                     { "name": "veneer", "thickness": 0.0006, "substance": "oak" },
-                    { "name": "board", "thickness": 0.0168 },
-                    { "name": "backing", "thickness": 0.0006, "substance": "oak" }
+                    { "name": "board", "thickness": 0.0168 }
                 ],
-                "adhesive": { "color": [0.62, 0.55, 0.42], "roughness": 0.6, "ior": 1.5, "hardness": 0.25 },
+                "symmetry": "odd",
+                "adhesive": "hot_melt",
                 "bond": 6e-5
             },
-            "band": { "plies": [{ "name": "lipping", "thickness": 0.006, "substance": "oak" }], "adhesive": { "color": [0.62, 0.55, 0.42], "roughness": 0.6, "ior": 1.5, "hardness": 0.25 }, "bond": 0.0001, "seed": 25 }
+            "band": { "plies": [{ "name": "lipping", "thickness": 0.006, "substance": "oak" }], "adhesive": "hot_melt", "bond": 0.0001, "seed": 25 }
         },
         "hardboard": {
             "source": "Hardboard of 3.2 mm, its smooth face",
@@ -246,7 +266,7 @@
     },
     "material_terrazzo": {
         "cork": {
-            "source": "Agglomerated cork sliced from a block. Share, gradation and colors estimated",
+            "source": "Agglomerated cork sliced from a block. Voids: the dark share of ambientCG Cork 001 and 002. Gradation and colors of the binder estimated",
             "mixes": [
                 {
                     "name": "board",
@@ -263,19 +283,31 @@
                                 ]
                             },
                             "shape": "crushed",
-                            "volume": 0.86,
+                            "volume": 0.9,
                             "film": 0.0001,
                             "seed": 33
                         },
                         "parts": [{ "name": "cork", "kind": "cork", "share": 1.0 }]
                     },
-                    "exposure": { "cut": 0.04, "hold": 0.15, "hold_spread": 0.1 }
+                    "exposure": { "cut": 0.04, "hold": 0.15, "hold_spread": 0.1 },
+                    "air": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.004, "passing": 1.0 },
+                                { "opening": 0.002, "passing": 0.4 },
+                                { "opening": 0.001, "passing": 0.0 }
+                            ]
+                        },
+                        "shape": "crushed",
+                        "volume": 0.006,
+                        "seed": 36
+                    }
                 }
             ]
         },
         "cork_fine": {
             "base": "cork",
-            "source": "Sheet for floors and pin boards. Color: ambientCG Cork 004. Grain sizes estimated",
+            "source": "Sheet for floors and pin boards. Color and voids: ambientCG Cork 004. Grain sizes estimated",
             "mixes": {
                 "board": {
                     "chips": {
@@ -290,6 +322,16 @@
                             },
                             "seed": 34
                         }
+                    },
+                    "air": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0016, "passing": 1.0 },
+                                { "opening": 0.0008, "passing": 0.4 },
+                                { "opening": 0.0004, "passing": 0.0 }
+                            ]
+                        },
+                        "volume": 0.04
                     }
                 }
             }

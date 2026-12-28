@@ -1,7 +1,6 @@
 using System.Numerics;
 using CsCheck;
 using Rasm.Geometry.Curves;
-using Rasm.Geometry.Paths;
 using Rasm.Testing;
 using Xunit;
 
@@ -135,10 +134,26 @@ public sealed class ArcPolygonTests {
 
     [Fact]
     public void ATracedCircleHasOneSideHoweverManyStationsItIsReadAt() {
-        Seq<ArcVertex> traced = ArcPolygon.Traced(static angle => Complex.FromPolarCoordinates(3d, angle), [0d, 0.4d, 1d, double.Pi / 2d]);
+        Seq<ArcVertex> traced = ArcPolygon.Traced(static angle => Complex.FromPolarCoordinates(3d, angle), [0d, 0.4d, 1d, double.Pi / 2d], Tolerance);
 
         Assert.Equal(2, traced.Count);
         Assert.Equal(double.Tan(double.Pi / 8d), traced[0].Bulge, 1e-12);
+        Assert.Equal(1.5d * double.Pi, ArcPolygon.Length(traced), 1e-12);
+    }
+
+    [Fact]
+    public void AFlatEllipseIsFollowedToTheToleranceWhereItTurnsHardest() {
+        const double Flat = 0.1d;
+        const double Fine = 1e-5d;
+        ArcPolygon half = new(ArcPolygon.Traced(static angle => new(double.Cos(angle), Flat * double.Sin(angle)), [0d, double.Pi / 2d, double.Pi], Fine));
+
+        Assert.InRange(half.Shell.Count, 5, 200);
+        Assert.Equal(double.Pi * Flat / 2d, half.Area, 3d * Fine);
+        Assert.All(half.Flattened(Fine)[0], static at => {
+            double level = at.Real * at.Real + at.Imaginary * at.Imaginary / (Flat * Flat) - 1d;
+            double slope = 2d * double.Hypot(at.Real, at.Imaginary / (Flat * Flat));
+            Assert.InRange(double.Abs(level) / slope, 0d, 2d * Fine);
+        });
     }
 
     [Fact]

@@ -17,38 +17,43 @@ namespace Rasm.Imaging.Files;
 internal static class AppleFiles {
     private sealed record Original(Func<NSDictionary, CIImage?> Image, Func<CGImageSource?> Source);
 
-    private static readonly ColorEncoding s_light = ColorEncoding.Linear(Gamut.StandardRgb);
-    private static readonly CGBitmapFlags s_bitmap = CGBitmapFlags.FloatComponents | CGBitmapFlags.PremultipliedLast
-        | (BitConverter.IsLittleEndian ? CGBitmapFlags.ByteOrder32Little : CGBitmapFlags.ByteOrder32Big);
-
     internal static Seq<string> Extensions()
         => toSeq(CGImageSource.TypeIdentifiers).Choose(static identifier => Optional(identifier).Bind(static held => Optional(UTType.CreateFromIdentifier(held)))
             .Filter(static type => type.ConformsTo(UTTypes.Image)).Bind(static type => Optional(type.PreferredFilenameExtension)).Map(static extension => $".{extension}")).Strict();
 
     // --- [READING]
 
-    internal static IO<Option<PixelFrame>> Expanded(ImageBytes bytes, string name)
-        => Opened(bytes).Bind(original => IO.lift(() => {
-            using NSDictionary options = new CIImageInitializationOptions { AuxiliaryHdrGainMap = true }.Dictionary;
-            using CIImage? gain = original.Image(options);
-            return gain is not null;
-        }).Bind(gain => gain ? Formed(original, name).Map(Some) : IO.pure(Option<PixelFrame>.None))).Bracket();
+    internal static IO<OpenedImage> Image(ImageBytes bytes, string name)
+        => from original in Opened(bytes)
+           from metadata in Described(original, name)
+           from expands in IO.lift(() => {
+               using NSDictionary options = new CIImageInitializationOptions { AuxiliaryHdrGainMap = true }.Dictionary;
+               using CIImage? gain = original.Image(options);
+               return gain is not null;
+           })
+           select new OpenedImage(metadata, IO.pure(Seq<string>()), reading => reading.Layer.Match(
+               Some: static layer => IO.fail<PixelStream>(Fault.Of(ImagingReason.NoSamples, layer)),
+               None: () => reading.Values ? Pixels(original, name, expanded: false).Map(static pixels => pixels.As(new PixelContent.Values())) : Pixels(original, name, expands))) {
+               Standard = Some(Pixels(original, name, expanded: false)).Filter(_ => expands),
+           };
 
-    internal static IO<PixelFrame> Decoded(ImageBytes bytes, string name, bool values)
-        => values ? Plain(bytes, name).Map(static frame => frame.As(new PixelContent.Values()))
-            : Expanded(bytes, name).Bind(expanded => expanded.Match(Some: IO.pure, None: () => Plain(bytes, name)));
+    private static IO<PixelStream> Pixels(Original original, string name, bool expanded)
+        => from key in IO.lift(static () => CoreImageFrames.Key("kCIImageExpandToHDR"))
+           from settings in use(() => expanded ? new NSMutableDictionary { [key] = NSNumber.FromBoolean(value: true) } : new NSMutableDictionary())
+           from plain in use(static () => new NSDictionary())
+           from stored in use(IO.lift(() => Optional(original.Image(plain)).ToFin(Fault.Of(ImagingReason.Unreadable, name))))
+           from image in use(IO.lift(() => Optional(original.Image(new CIImageInitializationOptions(settings) { ApplyOrientationProperty = true }.Dictionary))
+               .ToFin(Fault.Of(ImagingReason.Unreadable, name))))
+           let gamut = stored.ColorSpace is { IsWideGamutRgb: true } ? Gamut.DisplayP3 : Gamut.StandardRgb
+           let encoding = expanded || image.ContentHeadroom > 1f ? ColorEncoding.Linear(gamut) : new ColorEncoding(gamut, Transfer.Gamma.Srgb)
+           from space in use(IO.lift(() => AppleColorSpaces.Of(encoding)))
+           from extent in IO.lift(PixelExtent.Validated((int)image.Extent.Width, (int)image.Extent.Height))
+           let content = new PixelContent.Colors(AlphaConvention.Associated, encoding)
+           select PixelStream.Declared(extent, content) with { Read = region => image.ToFrame(content, space, region) };
 
-    private static IO<PixelFrame> Plain(ImageBytes bytes, string name)
-        => Sourced(bytes, name, static source =>
-            from settings in use(static () => new CIImageInitializationOptions { ApplyOrientationProperty = true }.Dictionary)
-            from image in use(() => new CIImage(source, source.GetPrimaryImageIndex(), settings))
-            let encoding = image.ContentHeadroom > 1f ? s_light : ColorEncoding.Srgb
-            from space in use(IO.lift(() => AppleColorSpaces.Of(encoding)))
-            from frame in image.ToFrame(new PixelContent.Colors(AlphaConvention.Associated, encoding), space)
-            select frame);
-
-    internal static IO<FileMetadata> Described(ImageBytes bytes, string name)
-        => Sourced(bytes, name, source =>
+    private static IO<FileMetadata> Described(Original original, string name)
+        => (from source in use(IO.lift(() => Optional(original.Source()).ToFin(Fault.Of(ImagingReason.Unreadable, name))))
+            from held in IO.lift(Fault.Unless(source.ImageCount > 0, ImagingReason.UnknownFormat, name))
             from properties in use(IO.lift(() => Optional(source.CopyProperties(dict: null, (int)source.GetPrimaryImageIndex())).ToFin(Fault.Of(ImagingReason.Unreadable, name))))
             let tiff = properties[ImageIO.CGImageProperties.TIFFDictionary] as NSDictionary
             let exif = properties[ImageIO.CGImageProperties.ExifDictionary] as NSDictionary
@@ -57,25 +62,9 @@ internal static class AppleFiles {
                 [(Text(exif?[ImageIO.CGImageProperties.ExifDateTimeOriginal]), Text(exif?[ImageIO.CGImageProperties.ExifOffsetTimeOriginal])),
                     (Text(tiff?[ImageIO.CGImageProperties.TIFFDateTime]), Text(exif?[ImageIO.CGImageProperties.ExifOffsetTime]))],
                 Optional(properties[ImageIO.CGImageProperties.DPIWidth] as NSNumber).Map(static width => width.DoubleValue),
-                Text(tiff?[ImageIO.CGImageProperties.TIFFImageDescription]).ToSeq().Bind(FileMetadata.Fielded)));
+                Text(tiff?[ImageIO.CGImageProperties.TIFFImageDescription]).ToSeq().Bind(FileMetadata.Fielded))).Bracket();
 
     private static Option<string> Text(NSObject? value) => Optional(value?.ToString());
-
-    private static IO<PixelFrame> Formed(Original original, string name)
-        => from key in IO.lift(static () => CoreImageFrames.Key("kCIImageExpandToHDR"))
-           from settings in use(() => new NSMutableDictionary { [key] = NSNumber.FromBoolean(value: true) })
-           let options = new CIImageInitializationOptions(settings) { ApplyOrientationProperty = true }
-           from image in use(IO.lift(() => Optional(original.Image(options.Dictionary)).ToFin(Fault.Of(ImagingReason.Unreadable, name))))
-           from space in use(IO.lift(static () => AppleColorSpaces.Of(s_light)))
-           from frame in image.ToFrame(new PixelContent.Colors(AlphaConvention.Associated, s_light), space)
-           select frame;
-
-    private static IO<T> Sourced<T>(ImageBytes bytes, string name, Func<CGImageSource, IO<T>> read)
-        => (from original in Opened(bytes)
-            from source in use(IO.lift(() => Optional(original.Source()).ToFin(Fault.Of(ImagingReason.Unreadable, name))))
-            from held in IO.lift(Fault.Unless(source.ImageCount > 0, ImagingReason.UnknownFormat, name))
-            from value in read(source)
-            select value).Bracket();
 
     private static IO<Original> Opened(ImageBytes bytes)
         => bytes switch {
@@ -98,44 +87,48 @@ internal static class AppleFiles {
             select (NSData)data);
 
     internal static IO<Unit> Written(ImageFile.GainMap file, FileMetadata metadata, Stream stream)
-        => IO.lift(Fault.Unless(file.Container == ImageFormat.Heic || file.Container == ImageFormat.Jpeg, ImagingReason.Unsupported, file.Container))
-            .Bind(_ => Encoded(file.Pixels, file.Container == ImageFormat.Heic ? UTTypes.Heic : UTTypes.Jpeg, file.Quality, metadata, stream, (image, properties, encoding, share) =>
-                from light in use(() => new CIImage(image))
-                from tone in use(() => new CIToneMapHeadroom { InputImage = light, TargetHeadroom = 1f })
-                from standard in use(IO.lift(() => Optional(tone.OutputImage).ToFin(Fault.Of(ImagingReason.Refused, nameof(CIToneMapHeadroom)))))
-                from tagged in use(() => standard.CreateBySettingProperties(properties))
-                from display in use(IO.lift(() => AppleColorSpaces.Named(encoding.Gamut == Gamut.Rec2020 ? CGColorSpaceNames.ItuR_2020
-                    : encoding.Gamut == Gamut.DisplayP3 ? CGColorSpaceNames.DisplayP3 : CGColorSpaceNames.Srgb)))
-                from context in IO.lift(static () => CoreImageFrames.Context)
-                from key in IO.lift(static () => CoreImageFrames.Key("kCIImageRepresentationHDRImage"))
-                from settings in use(() => new NSMutableDictionary { [key] = light })
-                let options = new CIImageRepresentationOptions(settings) { LossyCompressionQuality = share }
-                from encoded in use(IO.lift(() => file.Container == ImageFormat.Heic
-                    ? Optional(CIFormat.Rgba8.GetConstant()).ToFin(Fault.Of(ImagingReason.Unsupported, CIFormat.Rgba8))
-                        .Bind(format => Optional(context.GetHeifRepresentation(tagged, (CIFormat)format, display, options)).ToFin(Fault.Of(ImagingReason.Refused, file.Container)))
-                    : Optional(context.GetJpegRepresentation(tagged, display, options)).ToFin(Fault.Of(ImagingReason.Refused, file.Container))))
-                select encoded));
+        => Encoded(file.Pixels, UTTypes.Heic, file.Quality, metadata, stream, (image, properties, encoding, share) =>
+            from light in use(() => new CIImage(image))
+            from standard in file.Standard.Match(
+                Some: stated => Shown(stated).Bind(static shown => use(() => new CIImage(shown.Image))),
+                None: () => from tone in use(() => new CIToneMapHeadroom { InputImage = light, TargetHeadroom = 1f })
+                            from mapped in use(IO.lift(() => Optional(tone.OutputImage).ToFin(Fault.Of(ImagingReason.Refused, nameof(CIToneMapHeadroom)))))
+                            select mapped)
+            from tagged in use(() => standard.CreateBySettingProperties(properties))
+            from display in use(IO.lift(() => AppleColorSpaces.Named(encoding.Gamut == Gamut.Rec2020 ? CGColorSpaceNames.ItuR_2020
+                : encoding.Gamut == Gamut.DisplayP3 ? CGColorSpaceNames.DisplayP3 : CGColorSpaceNames.Srgb)))
+            from context in IO.lift(static () => CoreImageFrames.Context)
+            from key in IO.lift(static () => CoreImageFrames.Key("kCIImageRepresentationHDRImage"))
+            from settings in use(() => new NSMutableDictionary { [key] = light })
+            let options = new CIImageRepresentationOptions(settings) { LossyCompressionQuality = share }
+            from encoded in use(IO.lift(() => Optional(CIFormat.Rgba8.GetConstant()).ToFin(Fault.Of(ImagingReason.Unsupported, CIFormat.Rgba8))
+                .Bind(format => Optional(context.GetHeifRepresentation(tagged, (CIFormat)format, display, options)).ToFin(Fault.Of(ImagingReason.Refused, file.Container)))))
+            select encoded);
 
     private static IO<Unit> Encoded(PixelStream pixels, UTType type, int quality, FileMetadata metadata, Stream stream,
         Func<CGImage, NSMutableDictionary, ColorEncoding, float, IO<NSData>> encode)
         => (from ranged in IO.lift(Fault.Unless(quality >= JpegCodec.Qualities.Low && quality <= JpegCodec.Qualities.High, ImagingReason.Range, quality))
-            from encoding in IO.lift(pixels.Content.Encoding.ToFin(Fault.Of(ImagingReason.Unsupported, pixels.Content)))
-            from space in use(IO.lift(() => AppleColorSpaces.Of(encoding)))
-            from frame in pixels.Covering(pixels.Window)
-            from bytes in use(IO.lift(() => frame.Read(AlphaConvention.Associated, CoreImageFrames.Copied)))
-            from provider in use(() => new CGDataProvider(bytes))
-            from bitmap in use(() => new CGImage(frame.Extent.Width, frame.Extent.Height, 8 * sizeof(float), 8 * Unsafe.SizeOf<Vector4>(),
-                CoreImageFrames.RowBytes(frame.Extent), space, s_bitmap, provider, decode: null, shouldInterpolate: false, CGColorRenderingIntent.Default))
-            from image in space.UsesExtendedRange || space.UsesItur2100TF
-                ? use(IO.lift(() => Optional(bitmap.CopyWithCalculatedHdrStats()).ToFin(Fault.Of(ImagingReason.Refused, encoding))))
-                : IO.pure(bitmap)
+            from shown in Shown(pixels)
             from properties in Properties(metadata)
-            from data in encode(image, properties, encoding, (float)(quality / JpegCodec.Qualities.High))
+            from data in encode(shown.Image, properties, shown.Encoding, (float)(quality / JpegCodec.Qualities.High))
             from encoded in use(data.AsStream)
             from written in IO.liftAsync(environment => encoded.CopyToAsync(stream, environment.Token).ToUnit())
             select written)
             .Bracket()
             | @catch(static error => error.IsExceptional, error => IO.fail<Unit>(Fault.Of(ImagingReason.Refused, (type.Identifier, pixels.Extent), inner: error)));
+
+    private static IO<(CGImage Image, ColorEncoding Encoding)> Shown(PixelStream pixels)
+        => from encoding in IO.lift(pixels.Content.Encoding.ToFin(Fault.Of(ImagingReason.Unsupported, pixels.Content)))
+           from space in use(IO.lift(() => AppleColorSpaces.Of(encoding)))
+           from frame in pixels.Covering(pixels.Window)
+           from bytes in use(IO.lift(() => frame.Read(AlphaConvention.Associated, CoreImageFrames.Copied)))
+           from provider in use(() => new CGDataProvider(bytes))
+           from bitmap in use(() => new CGImage(frame.Extent.Width, frame.Extent.Height, 8 * sizeof(float), 8 * Unsafe.SizeOf<Vector4>(), CoreImageFrames.RowBytes(frame.Extent), space,
+               CGBitmapFlags.FloatComponents | CGBitmapFlags.PremultipliedLast | CGBitmapFlags.ByteOrder32Little, provider, decode: null, shouldInterpolate: false, CGColorRenderingIntent.Default))
+           from image in space.UsesExtendedRange || space.UsesItur2100TF
+               ? use(IO.lift(() => Optional(bitmap.CopyWithCalculatedHdrStats()).ToFin(Fault.Of(ImagingReason.Refused, encoding))))
+               : IO.pure(bitmap)
+           select (image, encoding);
 
     private static IO<NSMutableDictionary> Properties(FileMetadata metadata)
         => from properties in use(static () => new NSMutableDictionary())

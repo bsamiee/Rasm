@@ -114,7 +114,7 @@ const layerNoDeps = (options: typeof Options.Type) =>
                 const blocks = yield* Match.value(options).pipe(
                     Match.discriminatorsExhaustive('request')({
                         Text: ({ request: _, ...settings }) => Effect.map(vision.recognizeText(raster, { languages, ...settings }), (lines): readonly Block[] => toLines(lines).map((line) => ({ _tag: 'Paragraph', lines: [line] }))),
-                        Documents: ({ request: _, ...settings }) => Effect.map(vision.recognizeDocument(raster, { languages, minimumTextHeightFraction: 0, ...settings }), ({ documents }) => documents.flatMap((document) => project(document).map(({ block }) => block))),
+                        Documents: ({ request: _, ...settings }) => Effect.map(vision.recognizeDocument(raster, { languages, minimumTextHeightFraction: 0, detectsData: false, detectsBarcodes: false, ...settings }), ({ documents }) => documents.flatMap((document) => project(document).map(({ block }) => block))),
                     }),
                     Effect.catchReason(
                         'PlatformError',

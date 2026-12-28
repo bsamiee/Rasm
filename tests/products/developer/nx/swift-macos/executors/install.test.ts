@@ -34,9 +34,13 @@ describe(installExecutor, () => {
         onTestFinished(() => {
             child.kill();
         });
-        await vi.waitFor(() => {
-            expect(execFileSync('lsappinfo', ['find', `bundlepath=${realpathSync(launched)}`], { encoding: 'utf-8' }).trim()).not.toBe('');
-        });
+        await vi.waitFor(
+            () => {
+                expect(child.exitCode).toBeNull();
+                expect(execFileSync('lsappinfo', ['find', `bundlepath=${realpathSync(launched)}`], { encoding: 'utf-8' }).trim()).not.toBe('');
+            },
+            { timeout: 10_000 },
+        );
 
         const { success } = await installExecutor({ commands: [installCommand(join(workspace.root, 'Applications'))] }, workspace.context({ graph: VIEWER, project: 'Viewer', target: 'install' }));
 

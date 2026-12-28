@@ -7,6 +7,7 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cache, Cause, Effect, Equal, Option, Order, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { SwiftPackage } from '#/swift-package';
+import { XcodeTestPlan } from '#/test-plan';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -21,9 +22,6 @@ const line: Xml.Text = { _tag: 'Text', text: '\n' };
 
 const ContainerPath = Schema.TemplateLiteralParser(['container:', Schema.String]);
 const decodeBuildableReferences = Schema.decodeUnknownOption(Schema.Array(Schema.Struct({ attributes: Schema.Struct({ BlueprintIdentifier: Schema.String, ReferencedContainer: ContainerPath }) })));
-const decodeTestPlanReference = Schema.decodeUnknownResult(Schema.Struct({ attributes: Schema.Struct({ reference: ContainerPath, default: Schema.optionalKey(Schema.String) }) }));
-const decodePlan = Schema.decodeEffect(Schema.Struct({ testTargets: NxWorkspace.listOf(Schema.Record(Schema.String, Schema.Unknown)) }));
-const decodeTestTarget = Schema.decodeUnknownOption(Schema.Struct({ target: Schema.Struct({ containerPath: ContainerPath, name: Schema.String }) }));
 const decodeProject = Schema.decodeEffect(Schema.Struct({ packages: NxWorkspace.listOf(Schema.Struct({ path: Schema.optionalKey(Schema.String) })) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -49,7 +47,7 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, read: (folder: string) 
               const [head] = members;
               const packages = yield* Effect.forEach(Record.values(Array.groupBy(members, Struct.get('folder'))), ([first]) => Effect.map(read(first.folder), ({ products, targets }) => ({ ...first, products, targets })));
               const exportedIds = new Set(packages.flatMap(({ folder, products }) => products.flatMap(({ targets }) => targets.map((name) => join(folder, name)))));
-              const packageTargets = packages.flatMap(({ container, folder, targets }) => targets.map(({ name, type, targetDependencies }) => ({ name, type, container, id: join(folder, name), deps: targetDependencies.map((dep) => join(folder, dep)) })));
+              const packageTargets = packages.flatMap(({ container, folder, targets }) => targets.map(({ name, type, host, targetDependencies }) => ({ name, type, host, container, id: join(folder, name), deps: targetDependencies.map((dep) => join(folder, dep)) })));
               const dependentsById = Record.map(
                   Array.groupBy(
                       packageTargets.flatMap(({ id, deps }) => deps.map((dep) => ({ id, dep }))),
@@ -90,29 +88,24 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, read: (folder: string) 
               ]);
               const schemeEvents = [...events.slice(0, start), ...entryEvents, ...trail, ...events.slice(end), line].flatMap((event): readonly Xml.Event[] => (event._tag === 'Declaration' ? [event, line] : [event]));
               const planReferences = yield* selectEvents(events, 'Scheme', 'TestAction', 'TestPlans', 'TestPlanReference');
-              const planLocations = Array.filterMap(planReferences, (reference) => decodeTestPlanReference(reference)).map(({ attributes }) => ({ planFile: join(base, attributes.reference[1]), primary: attributes.default === 'YES' }));
-              const listings = yield* Effect.forEach(planLocations, ({ planFile }) => decodePlan(readJson<object>(tree, planFile)));
-              const plans = Iterator.zip([planLocations, listings])
-                  .map(([{ planFile, primary }, { testTargets }]) => ({
-                      planFile,
-                      primary,
-                      rows: testTargets.map((entry) => ({
-                          entry,
-                          id: decodeTestTarget(entry).pipe(
-                              Option.map(({ target }) => join(base, target.containerPath[1], target.name)),
-                              Option.getOrUndefined,
-                          ),
-                      })),
-                  }))
-                  .toArray();
-              const otherPlanTargets = new Set(plans.flatMap(({ primary, rows }) => (primary ? [] : rows.map(Struct.get('id')))));
-              const tests = packageTargets.filter(({ type, id }) => type === 'test' && !otherPlanTargets.has(id));
+              const plans = yield* Effect.forEach(XcodeTestPlan.references(base, planReferences), (plan) => Effect.map(XcodeTestPlan.decode(readJson<object>(tree, plan.file)), ({ testTargets }) => ({ ...plan, targets: XcodeTestPlan.targets(base, testTargets) })));
+              const tests = new Map(packageTargets.filter(({ type }) => type === 'test').map((target) => [target.id, target]));
+              const idOf = ({ container, target }: { readonly container: string; readonly target: string }) => join(container, target);
+              const hostedElsewhere = new Set(plans.filter((plan) => !plan.default).flatMap(({ targets }) => targets.filter(Struct.get('whole')).map(({ entry }) => idOf(entry))));
               const folders = new Set(packages.map(Struct.get('folder')));
-              const updates = plans.filter(Struct.get('primary')).flatMap(({ planFile, rows }) => {
-                  const entriesByTarget = new Map(rows.map(({ id, entry }) => [id, entry]));
-                  const foreign = rows.filter(({ id }) => id === undefined || !folders.has(dirname(id))).map(Struct.get('entry'));
-                  const next = [...tests.map(({ id, name, container }) => entriesByTarget.get(id) ?? { target: { containerPath: container, identifier: name, name } }), ...foreign];
-                  return Equal.equals(next, rows.map(Struct.get('entry'))) ? [] : [{ planFile, next }];
+              const updates = plans.flatMap(({ file: planFile, default: primary, targets }) => {
+                  const retained = targets.filter(({ entry }) => !folders.has(entry.container) || tests.has(idOf(entry)));
+                  const entriesByTarget = new Map(retained.map((target) => [idOf(target.entry), target]));
+                  const next = primary
+                      ? [
+                            ...tests.values().flatMap(({ id, host, name, container }) => {
+                                const current = entriesByTarget.get(id);
+                                return host !== undefined && hostedElsewhere.has(id) && current?.whole !== false ? [] : [current?.row ?? { target: { containerPath: container, identifier: name, name } }];
+                            }),
+                            ...retained.filter(({ entry }) => !folders.has(entry.container)).map(Struct.get('row')),
+                        ]
+                      : retained.map(Struct.get('row'));
+                  return Equal.equals(next, targets.map(Struct.get('row'))) ? [] : [{ planFile, next }];
               });
               const stale = !Equal.equals(events.slice(start, end), [...entryEvents, ...trail]);
               yield* stale ? serializeEvents(schemeEvents).pipe(Effect.map((next) => tree.write(file, next))) : Effect.void;

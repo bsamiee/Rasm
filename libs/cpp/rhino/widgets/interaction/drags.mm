@@ -29,8 +29,6 @@
 #include "events.hpp"
 #include "getters.hpp"
 #include "holds.hpp"
-#include "inversions.hpp"
-#include "magnets.hpp"
 #include "pointers.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"

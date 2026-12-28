@@ -1,14 +1,14 @@
 import { d, std } from 'typegpu';
 import { ShaderInputs } from '#/shaders/inputs.gpu';
-import { Program } from '#/shaders/program.gpu';
+import { program } from '#/shaders/program.gpu';
 import { Random } from '#/shaders/random.gpu';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Ridges = Program.field({
+const Ridges = program({
     params: { count: 5, horizon: 0.16, spacing: 0.14, amplitude: 0.3, frequency: 1.6, octaves: 4, crease: 0.3, drift: 0.02, haze: 0.75, sky: 1, rim: 0.25, sheen: 0.03 },
     moves: ['drift'],
-    draw: (p, params) => {
+    field: (p, params) => {
         'use gpu';
         let light = params.sky;
         let tint = d.f32(0);

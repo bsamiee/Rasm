@@ -6,7 +6,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_heat {
+typedef struct SUBJECT(color) material_heat {
     float temperature PARAMETER(parameter_unit_kelvin, 0.0F, 4000.0F, "Temperature where the heat reached, light showing from 800") USUAL(293.0F, 1600.0F);
     float ambient PARAMETER(parameter_unit_kelvin, 0.0F, 4000.0F, "Temperature it falls to far away");
     float origin PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Distance along that direction at which it starts to fall");
@@ -14,19 +14,19 @@ typedef struct material_heat {
     float reach PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Distance over which its excess falls by 2.72, 0 for a body heated through") USUAL(0.02F, 0.5F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the excess between places over the excess") USUAL(0.0F, 0.1F);
     float patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between hot and cool places, 0 for an even heat") USUAL(0.01F, 0.2F);
-    uint32_t seed MEANING("Draw of those places");
+    uint32_t seed SEED("Draw of those places");
 #ifdef __METAL_VERSION__
     auto operator()(const struct Surface_location at) const -> float;
 #endif
 } material_heat;
 
-typedef struct ROLE(wear, 0.3F) material_glow {
+typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
     material_heat heat;
     float chill PARAMETER(parameter_unit_kelvin, 0.0F, 2000.0F, "How much cooler a crust of scale, slag or enamel stands than the metal under it") USUAL(0.0F, 250.0F);
     STAGE
 } material_glow;
 
-typedef struct ROLE(finish, 0.2F) material_heat_tint {
+typedef struct ROLE(finish, 0.2F) SUBJECT(color) material_heat_tint {
     material_heat heat MEANING("Hottest each place stood");
     material_tarnish film MEANING("Oxide, with the thickness it reaches in the time and at the temperature below");
     float hold PARAMETER(parameter_unit_second, 0.0F, 10000000.0F, "Time the metal stood at that heat, 0 for none") USUAL(10.0F, 7200.0F);

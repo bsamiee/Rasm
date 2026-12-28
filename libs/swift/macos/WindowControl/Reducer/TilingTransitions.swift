@@ -76,6 +76,7 @@ struct StripMotion: Equatable, Sendable {
     let targetColumn: UUID
     let geometry: StripWorkspace<WindowSnapshot.ID>.Geometry
     let focusAtEnd: WindowSnapshot.ID?
+    var elapsed: Double?
 
     func viewport(at elapsed: Double) -> StripViewport {
         StripViewport(activeColumnIndex: from.activeColumnIndex, offset: dynamics.spring.motionSample(from: from.offset, to: to.offset, velocity: initialVelocity, at: elapsed).position)
@@ -537,26 +538,28 @@ extension DesktopState {
     }
 
     mutating func advanceStripMotion(for key: LogicalWorkspaceKey, expected: StripMotion, elapsed: Double) -> [DesktopEffect] {
-        let workspace = elapsed >= 0 && isWorkspaceVisible(key) ? layoutWorkspaces[key] : nil
-        return workspace.flatMap { current in current.stripMotion?.revision == expected.revision ? current : nil }.map { current in
-            let ongoing = elapsed < expected.duration
-            let viewport = ongoing ? expected.viewport(at: elapsed) : expected.to
+        let current = layoutWorkspaces[key]
+        switch (current, current?.stripMotion) {
+        case (let current?, let motion?) where motion.revision == expected.revision && isWorkspaceVisible(key) && elapsed.isFinite && elapsed >= 0 && elapsed > (motion.elapsed ?? -.infinity):
+            let ongoing = elapsed < motion.duration
             var moved = current
-            moved.strip = current.strip.scrolling(to: viewport)
+            moved.strip = current.strip.scrolling(to: ongoing ? motion.viewport(at: elapsed) : motion.to)
             let shown = projection(for: key, using: moved)
-            let valid = shown?.stripGeometry == expected.geometry && shown?.strip?.columns.index(id: expected.targetColumn) != nil
+            let valid = shown?.stripGeometry == motion.geometry && shown?.strip?.columns.index(id: motion.targetColumn) != nil
             switch (valid, ongoing) {
             case (true, true):
+                moved.stripMotion?.elapsed = elapsed
                 layoutWorkspaces[key] = moved
                 return moved.strip.viewport == current.strip.viewport ? [] : reconcile(key, using: shown)
             case (true, false):
-                return editLayout(in: key, focusing: expected.focusAtEnd, recordingHistory: false) { workspace in
+                return editLayout(in: key, focusing: motion.focusAtEnd, recordingHistory: false) { workspace in
                     workspace.strip = moved.strip
                     workspace.stripMotion = nil
                 }
             case (false, _): return editLayout(in: key, recordingHistory: false) { workspace in workspace.stripMotion = nil }
             }
-        } ?? []
+        default: return []
+        }
     }
 
     // --- [WINDOW_LIFECYCLE]
@@ -642,11 +645,7 @@ extension DesktopState {
 
     private mutating func ingest(_ snapshot: WindowSnapshot) -> WindowObservation {
         let nativeMembershipConfirmed = snapshot.nativeMembershipConfirmed
-        let replaced =
-            windows[snapshot.id].map { window in
-                window.pid != snapshot.pid || (window.process != nil && snapshot.process != nil && window.process != snapshot.process)
-                    || (window.ownerConnection != nil && snapshot.ownerConnection != nil && window.ownerConnection != snapshot.ownerConnection)
-            } == true
+        let replaced = windows[snapshot.id]?.matches(snapshot) == false
         let retiredSurface = replaced ? managed[snapshot.id]?.home?.surface : nil
         let retired = replaced ? forget(snapshot.id, reconciling: false) : []
         let previous = windows[snapshot.id]
@@ -654,6 +653,7 @@ extension DesktopState {
         let protected = managed[snapshot.id]?.isParked == true
         let window = snapshot.with { next in
             next.creationRank = previous?.creationRank ?? nextCreationRank
+            next.instance = next.instance ?? previous?.instance
             next.process = next.process ?? previous?.process
             next.ownerConnection = next.ownerConnection ?? previous?.ownerConnection
             next.stickyByRule = previous?.stickyByRule
@@ -740,7 +740,7 @@ extension DesktopState {
         return isMissionControlActive ? interruptInput() : reconcileVisibleWorkspaces()
     }
 
-    private mutating func interruptInput() -> [DesktopEffect] {
+    mutating func interruptInput() -> [DesktopEffect] {
         activeGesture = nil
         hover = HoveredWindow()
         return exitInteractionMode()
@@ -842,7 +842,7 @@ extension DesktopState {
 
     mutating func rejectFocus(_ id: WindowSnapshot.ID, restoring previous: Self) -> LogicalWorkspaceKey? {
         switch (windows[id], previous.windows[id]) {
-        case (let window?, let prior?) where window.pid == prior.pid && window.creationRank == prior.creationRank:
+        case (let window?, let prior?) where window.creationRank == prior.creationRank && window.matches(prior):
             windows[id]?.isHidden = prior.isHidden
             windows[id]?.isMinimized = prior.isMinimized
             zoneTabs = zoneTabs.mapKeyedValues { slot, group in

@@ -133,11 +133,6 @@ private struct ProjectedNode {
         let protection = Self.protection(node)
         let available = node.fields.keyed(by: \.name)
         let links = Set(request.relationships)
-        let content: Hierarchy<Element>.Node? =
-            switch protection {
-            case nil: node
-            case .some: nil
-            }
         let names = OrderedSet(request.attributes ?? node.fields.map(\.name)).subtracting(links).subtracting(request.excludingAttributes)
         let required = Set(request.requiredAttributes)
         let optional = names.subtracting(required)
@@ -148,16 +143,13 @@ private struct ProjectedNode {
             case let count where count > request.maxAttributes && !node.limits.contains(.attributes): node.limits + [.attributes]
             default: node.limits
             }
-        let projected: [InterfaceQuery.Results.Field<Element>] = ordered.compactMap { name in
-            let field = available[name]
-            let observed = field.map { InterfaceQuery.Results.Observation($0.observation) } ?? protection
-            return observed.map { value in
-                .init(name: name, observation: value.guarded(name, contentProtection: protection), page: field, limit: request.maxArrayCount, withholding: protection != nil)
-            }
+        let projected: [InterfaceQuery.Results.Field<Element>] = ordered.map { name in
+            let field = available[name] ?? .init(name: name, observation: .missing)
+            return .init(field, limit: request.maxArrayCount, protection: protection)
         }
         self.node = node
         self.links = links
-        self.content = content
+        content = protection == nil ? node : nil
         fields = projected
         let values: [NSAccessibility.Attribute: AttributeValue<Element>] = projected.keyed(by: \.name).compactMapValues { $0.observation.value }
         frame =
@@ -195,8 +187,8 @@ private struct ProjectedNode {
             }
             let parameters = content?.parameterizedAttributeNames.map { result in EncodedResult(result.map { $0.map(\.rawValue) }.mapError(AutomationError.init)) }
             return .init(
-                reference: reference, depth: node.depth, source: node.source, frame: frame, attributes: attributes.map { $0.bind(references) }, edges: edges.map { $0.bind(references) }, actions: actions,
-                parameterizedAttributes: parameters, limits: limits, error: node.error.map { EncodedError(AutomationError($0)) })
+                reference: reference, depth: node.depth, source: node.source, frame: frame, attributes: attributes.map { $0.bind(references) }, edges: edges.map { $0.bind(references) },
+                actions: actions, parameterizedAttributes: parameters, limits: limits, error: node.error.map { EncodedError(AutomationError($0)) })
         }
     }
 }

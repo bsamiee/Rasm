@@ -8,15 +8,92 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
+using SkiaSharp;
 
 namespace Rasm.Skia.Controls.Fields;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+internal sealed record Choices<T>(Bound Owner, Seq<(Key Key, T Item)> Rows, Func<T, Item<T>> Face, Option<Func<T, Key>> Identity, CultureInfo Culture) where T : notnull {
+    private readonly HashMap<Key, T> _items = Keyed.Index(Rows);
+    private readonly HashMap<T, Key> _keys = Keyed.Index(Rows.Map(static row => (row.Item, row.Key)));
+
+    internal static Seq<T> Stated
+        => StateShape.Of<T>() switch {
+            StateShape.Choice { Items: var held } => toSeq(held.Map(static item => item.Item).OfType<T>()),
+            StateShape.Cases { Instances: var held } => toSeq(held.OfType<T>()),
+            StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
+        };
+
+    internal Option<Key> Hover { get; init; }
+    internal Option<Func<Option<T>, IO<Unit>>> Hovered { get; init; }
+
+    internal static Choices<T> Of(Bound owner, Seq<T> offered, Func<T, Item<T>> face, CultureInfo culture, Option<Func<T, Key>> identity = default) {
+        Option<Func<T, Key>> identify = identity || Item.Identifier<T>();
+        return new(owner, toSeq(offered.Distinct().Map((item, index) => (Key: identify.Map(id => id(item)).IfNone(() => item switch {
+            Key key => key,
+            string name => new Key.Named(name),
+            Enum named => new Key.Named(named.ToString()),
+            _ => new Key.Ordinal((uint)index),
+        }).Under(owner.Key), Item: item)).DistinctBy(static row => row.Key)).Strict(), item => face(item).In(culture), identify, culture);
+    }
+
+    // --- [LOOKUP]
+
+    internal Seq<Key> Keys => Rows.Map(static row => row.Key).Strict();
+
+    internal Option<T> Find(Key key) => _items.Find(key);
+
+    internal Option<Key> KeyOf(T item) => Identity.Map(id => id(item).Under(Owner.Key)).Filter(_items.ContainsKey) || _keys.Find(item);
+
+    internal Option<T> Named(string typed)
+        => Rows.Map(static row => row.Item).Find(item => Culture.CompareInfo.Compare(Face(item).Name, typed, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) is 0);
+
+    internal Fin<T> Resolved(string typed)
+        => (Named(typed) || Some(Search.Of(typed)).Filter(static find => !find.Terms.IsEmpty).Bind(find => Found(find).Head)).ToFin(Fault.Of(SkiaReason.Missing, typed));
+
+    private Seq<T> Found(Search find) => Rows.Map(static row => row.Item).Filter(item => find.Matches(Face(item), Culture));
+
+    // --- [LIST]
+
+    internal CollectionView<T> Arranged(Arrangement arrangement, Search find)
+        => new(Bound.ReadOnly(Owner.Key, Owner.Name, Rows.Map(static row => row.Item)), Face, item => KeyOf(item).IfNone(Owner.Key)) {
+            Arrangement = arrangement, Find = find, Hover = Hover, Hovered = Hovered,
+        };
+
+    internal CollectionView<T> Picking(Search find, Option<T> chosen, Func<T, IO<Unit>> pick)
+        => Arranged(new Arrangement.List { ScrollChosenIntoView = true }, find) with {
+            Chosen = Some(Bound.ReadOnly<Selection>(Owner.Key, Owner.Name, new Selection.One(chosen.Bind(KeyOf)))),
+            Activated = Some(pick),
+        };
+
+    internal FieldList Listing(Option<T> chosen, Func<T, IO<Unit>> pick)
+        => new(() => Picking(Search.Everything, chosen, pick)) {
+            Matching = Some<Func<string, Option<View>>>(typed => Some(Search.Of(typed)).Filter(find => Found(find) switch {
+                [] => false,
+                [var only] => !string.Equals(Face(only).Name, typed, StringComparison.Ordinal),
+                _ => true,
+            }).Map<View>(find => Picking(find, Named(typed), pick))),
+        };
+
+    // --- [FACES]
+
+    internal static View Drawn(Item<T> item) {
+        View face = item.Picture.Map(static picture => LivePicture.Pictured(picture)).IfNone(() => new View.Flex(PhysicalAxis.Horizontal,
+            item.Icon.Map<View>(static icon => new View.Glyph(icon)).ToSeq()
+            + Seq<View>(new View.Text(item.Name) { Role = TypeRole.Body, MaxLines = 1 })
+            + item.Note.Map<View>(static note => new View.Text(note) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq()) {
+            Align = UnitPoint.Center,
+        });
+        return face with { Spoken = face.Spoken.Combine(Accessible.Derived with { Label = item.Name, Help = item.Note }) };
+    }
+}
 
 public readonly union Chosen<T>(Bound<T>, Bound<HashSet<T>>, Bound<Seq<T>>) where T : notnull;
 
@@ -155,7 +232,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
     // --- [TOKENS]
 
     private View Tokens(Bound<Seq<T>> value, CultureInfo culture) {
-        Func<T, Key> identify = (Identity || Item<T>.Identifier).IfNone(static () => static item => Item.KeyOf(item));
+        Func<T, Key> identify = (Identity || Item.Identifier<T>()).IfNone(static () => static item => Item.KeyOf(item));
         Seq<(Key Key, T Item)> Counted(Seq<T> held) => held.Fold((Counts: HashMap<Key, uint>(), Tokens: Seq<(Key, T)>()), (state, item) => {
             Key identity = identify(item);
             uint count = state.Counts.Find(identity).IfNone(0u);
@@ -200,5 +277,51 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
         }.Drawn(culture);
 
         Fin<T> Read(string typed) => typed is T text ? choices.Named(typed).IfNone(text) : choices.Resolved(typed);
+    }
+}
+
+public sealed record PickerField<T>(Bound<Option<T>> Value, Func<SKRect, IO<Option<T>>> Pick) : View.Component where T : notnull {
+    public Func<T, Item<T>> Face { get; init; } = static value => Item.Named(unit, value);
+    public Option<string> Placeholder { get; init; }
+    public bool Clears { get; init; } = true;
+    public Seq<View> Actions { get; init; }
+    public Option<Func<Option<T>, IO<Unit>>> Submitted { get; init; }
+
+    public PickerField(Bound<T> value, Func<SKRect, IO<Option<T>>> pick)
+        : this(value.Mapped(static current => Some(current), chosen => chosen.ToFin(Fault.Of(EditingReason.Missing, value.Key))), pick) => Clears = false;
+
+    public override View Build(BuildContext context) {
+        CultureInfo culture = Value.Formatted(context.Format).Culture;
+        Option<T> held = Value.Mixed ? None : Value.Value.Flatten();
+        Option<Item<T>> face = held.Map(item => Face(item).In(culture));
+        Option<AccessValue> spoken = (face.Map(static item => item.Name) || Placeholder).Map<AccessValue>(static text => new AccessValue.Text(text));
+        Option<IO<Unit>> clear = Clears && Value.Settable && held.IsSome ? Some(Apply(None)) : None;
+        View trigger = new Flex(PhysicalAxis.Horizontal,
+            face.Map(Choices<T>.Drawn).IfNone(() => Value.Mixed ? Bound.Blank : new Text { Role = TypeRole.Body, MaxLines = 1, Placeholder = Placeholder }).Stretched(PhysicalAxis.Horizontal),
+            new Layers { Style = StyleRole.Overflow }) {
+            Key = new Key.Named(nameof(Pick)).Under(Value.Key),
+            Align = UnitPoint.Center,
+            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Behavior = Behavior.None with {
+                Interaction = Value.Settable
+                    ? Some<Interaction>(new Interaction.Press(frame => Pick(frame).Bind(picked => picked.IsSome ? Apply(picked) : unitIO)) {
+                        Reset = Value.Restored || Value.Default.Map(_ => Value.Reset),
+                        Delete = clear,
+                    })
+                    : None,
+            },
+            Spoken = (Accessible.Derived with {
+                Role = AccessRole.Button,
+                Label = Readout.Words.Write(culture, "Value.Browse", ("field", Value.Name)),
+                Value = spoken,
+            }).Describing(Value),
+        };
+        return new FieldFrame(Value, trigger) {
+            Cleared = clear,
+            Actions = Actions,
+            Spoken = Accessible.Derived with { Role = AccessRole.Group, Value = spoken },
+        }.Drawn(culture);
+
+        IO<Unit> Apply(Option<T> next) => Value.Write(EditPhase.Commit, next) >> Submitted.Map(submit => submit(next)).IfNone(unitIO);
     }
 }
