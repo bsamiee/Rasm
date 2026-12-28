@@ -3,7 +3,6 @@
 from abc import abstractmethod
 from contextlib import ExitStack
 from enum import IntEnum
-from itertools import starmap
 from typing import ClassVar, Final, Literal, override, Self
 
 import bpy
@@ -14,13 +13,13 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.scopes import Scenes
 from rasm.datablocks.objects.selection import scope_objects
-from rasm.datablocks.objects.state import ObjectState
+from rasm.datablocks.rna.writes import write
 from rasm.materials.surfaces.closures import bsdf
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.materials.texture_maps.sampling import image_texture, ImageSource
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.trees.editing import emptied
-from rasm.records.faults import accumulated, combined, Outcome
+from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import NonNegative, Unit
 from rasm.records.names import label
 from rasm.records.transactions import commit
@@ -72,9 +71,9 @@ class LayerMaterial(msgspec.Struct, frozen=True, kw_only=True):
         shader, aovs = self.nodes()
         nodes = reachable((shader, *aovs), lambda node: (value for _, value in node.inputs if isinstance(value, Expr)))
         if not any(node.members.get("attribute_name") == _REST_POSITION for node in nodes):
-            return Ok(())
-        resting = ObjectState(values={("add_rest_position_attribute",): True})
-        return combined(resting.prepared(), scope_objects(Scenes(names=(scene.name,)), context)).bind(lambda reconcile, pairs: accumulated(starmap(reconcile, pairs)))
+            return Ok(None)
+        objects = scope_objects(Scenes(names=(scene.name,)), context)
+        return objects.bind(lambda items: accumulated(write(item, {"add_rest_position_attribute": True}) for item in items)).map(lambda _: None)
 
     def install(self, namespace: str, /, *, into: bpy.types.Material | None = None, scope: ExitStack | None = None) -> Outcome[bpy.types.Material]:
         """Builds the material, or the nodes of one the caller made, which keeps the nodes somebody added.
