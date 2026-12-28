@@ -46,9 +46,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     private sealed class Exposure(EnvIO scope, MetalRenderer renderer, FrameSource source, double far, long generation, TextureLease rgba,
         Seq<(GuideRole Role, PixelFrame Frame, TextureLease Texture)> textures) : IDisposable {
         private readonly TextureLease _rgba = rgba;
-        private readonly IMTLTexture _light = rgba.Detached();
-        private readonly FrozenDictionary<GuideRole, IMTLTexture> _planes = textures.ToFrozenDictionary(static row => row.Role, static row => row.Texture.Detached());
-        private readonly FrozenDictionary<GuideRole, UInt128> _digests = textures.ToFrozenDictionary(static row => row.Role, static row => TexturePool.Digest(row.Frame));
+        private readonly FrozenDictionary<GuideRole, FrameTexture> _planes = textures.ToFrozenDictionary(static row => row.Role, static row => (FrameTexture)row.Texture);
 
         internal Scoped<EnvIO> Resources { get; } = new(scope);
         internal long Generation { get; } = generation;
@@ -56,12 +54,12 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         internal HashMap<GuideRole, (TextureLease Texture, Lazy<(float Least, float Most)> Range)> Guides { get; }
             = toHashMap(textures.Map(row => (row.Role, (row.Texture, new Lazy<(float, float)>(() => RangeOf(row.Frame, row.Role == GuideRole.Depth, far))))));
 
-        internal FrameTextures Into(IMTLTexture target) => new(_light, target, _planes) { Content = Some(Source.Digest), GuideContents = _digests };
+        internal FrameTextures Into(TextureLease target) => new(_rgba, target, _planes);
 
         internal bool Matches(FrameSource next) => Source.Window == next.Window && Source.Digest == next.Digest && next.Guides.Count == Guides.Count
             && next.Guides.ForAll(row => Holds(row.Role, row.Frame)) && Source.Owners == next.Owners;
 
-        private bool Holds(GuideRole role, PixelFrame frame) => _digests.TryGetValue(role, out UInt128 digest) && digest == TexturePool.Digest(frame);
+        private bool Holds(GuideRole role, PixelFrame frame) => Guides.Find(role).Exists(held => held.Texture.Digest == Some(TexturePool.Digest(frame)));
 
         internal static IO<Exposure> Open(MetalRenderer renderer, FrameSource source, double far, Option<Exposure> prior = default) {
             IO<TextureLease> Leased(PixelFrame frame, Option<TextureLease> held)
@@ -362,7 +360,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                 Encoded(frame, pass, target, measurements).Map(measured => (Picture: target, Measured: measured))));
 
     private IO<HashMap<Picture.Measured, MeasuredValue>> Encoded(Exposure frame, Picture pass, TextureLease target, Seq<Picture.Measured> measurements)
-        => (from buffer in use(_renderer.Encode(pass, frame.Into(target.Detached()), readings: measurements))
+        => (from buffer in use(_renderer.Encode(pass, frame.Into(target), readings: measurements))
             from completed in MetalRenderer.Completed(buffer).Uninterrupted
             from measured in IO.lift(() => MetalRenderer.Measured(buffer))
             select measured).Bracket();

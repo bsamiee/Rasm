@@ -59,18 +59,15 @@ public abstract class FramePassBenchmarks {
             IMTLDevice device = MTLDevice.SystemDefault ?? throw new PlatformNotSupportedException(nameof(MTLDevice.SystemDefault));
             MetalRenderer renderer = use(MetalRenderer.For(device)).Run(scope);
             _renderer = renderer;
-            IMTLTexture Upload(PixelFrame frame) => use(IO.lift(() => renderer.Textures.Leased(frame))).Run(scope).Texture;
-            IMTLTexture AllocateTarget()
-                => use(IO.lift(() => renderer.Textures.Leased(Output, 4, TargetKind.Written, MTLStorageMode.Shared))).Run(scope).Texture;
+            TextureLease Upload(PixelFrame frame) => use(IO.lift(() => renderer.Textures.Leased(frame))).Run(scope);
+            TextureLease AllocateTarget()
+                => use(IO.lift(() => renderer.Textures.Leased(Output, 4, TargetKind.Written, MTLStorageMode.Shared))).Run(scope);
 
             FrameTextures PreparedSource(uint seed) {
                 FramePixels source = Source(seed);
                 PixelFrame frame = source.Frame.IfNone(static () => throw new InvalidOperationException(nameof(FramePixels.Frame)));
                 return new FrameTextures(Upload(frame), AllocateTarget(),
-                    source.Guides.AsIterable().ToFrozenDictionary(static guide => guide.Key, guide => Upload(guide.Value))) {
-                    Content = TexturePool.Digest(frame),
-                    GuideContents = source.Guides.AsIterable().ToFrozenDictionary(static guide => guide.Key, static guide => TexturePool.Digest(guide.Value)),
-                };
+                    source.Guides.AsIterable().ToFrozenDictionary(static guide => guide.Key, guide => (FrameTexture)Upload(guide.Value)));
             }
 
             FrameTextures first = PreparedSource(DeterministicLcg.DefaultSeed);
@@ -162,7 +159,8 @@ public abstract class FramePassBenchmarks {
 
     private protected virtual void RequireResult(FrameTextures frame, Vector4[] pixels) => DigestValidator.Require(nameof(SubmitNextFrame), !pixels.AsSpan().SequenceEqual(ReadPixels(frame.Read)));
 
-    private protected static Vector4[] ReadPixels(IMTLTexture texture) {
+    private protected static Vector4[] ReadPixels(FrameTexture source) {
+        IMTLTexture texture = source.Texture;
         Vector4[] pixels = GC.AllocateUninitializedArray<Vector4>(checked((int)(texture.Width * texture.Height)));
         fixed (Vector4* start = pixels)
             texture.GetBytes((nint)start, texture.Width * (nuint)sizeof(Vector4), MTLRegion.Create2D(0, 0, (int)texture.Width, (int)texture.Height), 0);

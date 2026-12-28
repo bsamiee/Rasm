@@ -28,6 +28,12 @@ public sealed class MetalRendererTests(TestHost host) {
     private static Vector4[] Samples(PixelExtent extent, float scale)
         => PixelSamples.Create(extent.Width, extent.Height, sample => new Vector4(scale * (1 << (sample.Index % 5)), sample.X * 0.25f, sample.Y * 0.5f, 0.25f));
 
+    internal static FrozenDictionary<GuideRole, FrameTexture> Guided(FrameTexture albedo)
+        => new Dictionary<GuideRole, FrameTexture> { [GuideRole.Albedo] = albedo }.ToFrozenDictionary();
+
+    internal static TextureLease Known(IMTLTexture texture, Vector4 texel)
+        => PixelFrame.Row([texel], new PixelContent.Colors(AlphaConvention.Associated)).Bind(frame => TextureLease.Lent(texture, Some(TexturePool.Digest(frame)))).ThrowIfFail();
+
     // --- [WRITES]
 
     [Fact]
@@ -135,11 +141,10 @@ public sealed class MetalRendererTests(TestHost host) {
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, [original]);
         using IMTLTexture guide = TextureSamples.Texture(host.Device, extent, [firstGuide]);
         using IMTLTexture output = TextureSamples.Texture(host.Device, extent, [Vector4.Zero]);
-        UInt128 guideDigest = TexturePool.Digest(PixelFrame.Row([firstGuide], colors).ThrowIfFail());
-        FrameTextures textures = new(input, output, new Dictionary<GuideRole, IMTLTexture> { [GuideRole.Albedo] = guide }.ToFrozenDictionary()) {
-            Content = Some(TexturePool.Digest(PixelFrame.Row([original], colors).ThrowIfFail())),
-            GuideContents = new Dictionary<GuideRole, UInt128> { [GuideRole.Albedo] = guideDigest }.ToFrozenDictionary(),
-        };
+        using TextureLease frame = Known(input, original);
+        using TextureLease first = Known(guide, firstGuide);
+        using TextureLease next = Known(guide, nextGuide);
+        FrameTextures textures = new(frame, output, Guided(first));
         Picture blend = BlendingMode.Normal.Composite(new Picture.Frame(), new Picture.Guide(GuideRole.Albedo), 0.5f, []);
         Picture pass = new Picture.Retained(blend).Exposed(2f);
         MetalRenderer renderer = MetalRenderer.For(host.Device).Run();
@@ -148,11 +153,8 @@ public sealed class MetalRendererTests(TestHost host) {
         initial.WaitUntilCompleted();
         Assert.Equal(new Vector4(2.5f, 1f, 0.5f, 1f), Assert.Single(TextureSamples.Read(output)));
 
-        PixelFrame replacement = PixelFrame.Row([nextGuide], colors).ThrowIfFail();
-        _ = TexturePool.Written(guide, replacement).ThrowIfFail();
-        using MPSCommandBuffer changed = renderer.Encode(pass, textures with {
-            GuideContents = new Dictionary<GuideRole, UInt128> { [GuideRole.Albedo] = TexturePool.Digest(replacement) }.ToFrozenDictionary(),
-        }).Run();
+        _ = TexturePool.Written(guide, PixelFrame.Row([nextGuide], colors).ThrowIfFail()).ThrowIfFail();
+        using MPSCommandBuffer changed = renderer.Encode(pass, textures with { Guides = Guided(next) }).Run();
         changed.Commit();
         changed.WaitUntilCompleted();
 
@@ -384,11 +386,10 @@ public sealed class RendererQueueTests(TestHost host) {
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, [frame]);
         using IMTLTexture guide = TextureSamples.Texture(host.Device, extent, [albedo]);
         using IMTLTexture output = TextureSamples.Texture(host.Device, extent, [Vector4.Zero]);
-        FrameTextures withdrawn = new(input, output, new Dictionary<GuideRole, IMTLTexture> { [GuideRole.Albedo] = guide }.ToFrozenDictionary());
-        FrameTextures hinted = withdrawn with {
-            Content = Some(TexturePool.Digest(PixelFrame.Row([frame], colors).ThrowIfFail())),
-            GuideContents = new Dictionary<GuideRole, UInt128> { [GuideRole.Albedo] = TexturePool.Digest(PixelFrame.Row([albedo], colors).ThrowIfFail()) }.ToFrozenDictionary(),
-        };
+        FrameTextures withdrawn = new(input, output, MetalRendererTests.Guided(guide));
+        using TextureLease knownFrame = MetalRendererTests.Known(input, frame);
+        using TextureLease knownGuide = MetalRendererTests.Known(guide, albedo);
+        FrameTextures hinted = new(knownFrame, output, MetalRendererTests.Guided(knownGuide));
         Picture pass = new Picture.Retained(BlendingMode.Normal.Composite(new Picture.Frame(), new Picture.Guide(GuideRole.Albedo), 0.5f, []));
         MetalRenderer renderer = await MetalRenderer.For(host.Device).RunAsync(token);
         async Task<Vector4> BlendedAsync(FrameTextures textures) {

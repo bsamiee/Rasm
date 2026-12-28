@@ -178,7 +178,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
             => from renderer in Renderer.Match(Some: IO.pure, None: () => MetalRenderer.For(channels.Write.Device))
                from left in IO.lift(frame.Position.Left(graph))
                from buffer in renderer.Encode(left,
-                   new FrameTextures(channels.Read, channels.Write, held.ToFrozenDictionary(static role => role, role => channels.Guides[role.Channel.Id])) {
+                   new FrameTextures(channels.Read, channels.Write, held.ToFrozenDictionary(static role => role, role => (FrameTexture)channels.Guides[role.Channel.Id])) {
                        Region = Conversions.Present(frame.Region.Size != frame.Extent, frame.Region),
                    },
                    Some<IProgress<double>>(frame))

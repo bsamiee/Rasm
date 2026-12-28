@@ -108,9 +108,12 @@ internal sealed class CommandScope {
     // --- [NODES]
 
     internal IO<MPSImage> Encoded(Seq<Node> nodes, Picture root)
-        => IO.lift(() => _graph.Digest(root).Map(digest => ignore(_published = _frame
-                .Filter(textures => textures.Region.IsNone && !nodes.Exists(node => node.Inputs.Exists(input => input == digest)) && textures.Writable(Renderer.Device))
-                .Map(textures => (digest, textures.Write)))))
+        => IO.lift(() =>
+                from kept in _frame.Traverse(textures => textures.Kept(Stream.Resources)).As()
+                from digest in _graph.Digest(root)
+                select ignore(_published = _frame
+                    .Filter(textures => textures.Region.IsNone && !nodes.Exists(node => node.Inputs.Exists(input => input == digest)) && textures.Writable(Renderer.Device))
+                    .Map(textures => (digest, textures.Write.Texture))))
             .Bind(_ => nodes.Index().IterM(entry => Encoded(entry.Item, entry.Index).Map(static _ => unit)))
             .Bind(_ => Image(root));
 

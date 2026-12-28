@@ -181,7 +181,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
                from textures in frame
                from input in Optional(entry.Node.Work as Work.Supplied)
                from plane in textures.Bound(input)
-               select (entry.Node.Digest, plane.Texture, plane.Stamp, entry.Required)).Strict()
+               select (entry.Node.Digest, plane.Texture, Stamp: plane.Digest, entry.Required)).Strict()
            from valid in bound.Filter(static entry => entry.Required).Find(entry => !entry.Texture.Supports(Device, MTLTextureUsage.ShaderRead)).Match(
                Some: static entry => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported,
                    (entry.Texture.Label, entry.Texture.TextureType, entry.Texture.StorageMode, entry.Texture.Usage))),

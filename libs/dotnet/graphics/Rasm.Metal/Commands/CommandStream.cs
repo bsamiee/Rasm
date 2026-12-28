@@ -64,10 +64,10 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     internal Fin<Unit> Output(Option<IO<Unit>> publishing, IMTLTexture source, Option<FrameTextures> frame,
         Action<(double GpuStart, double ScheduleStart, double GpuEnd, double ScheduleEnd), Fin<Unit>> completed)
-        => publishing.Match(Some: static work => Some(work), None: () => frame.Traverse(textures => Fault.Unless(
-            (textures.Write.Width, textures.Write.Height) == (source.Width, source.Height) && textures.Write.ArrayLength >= source.ArrayLength,
-            MetalReason.Mismatch, ((source.Width, source.Height, source.ArrayLength), (textures.Write.Width, textures.Write.Height, textures.Write.ArrayLength)))
-            .Bind(_ => Transfer(source, textures.Write, textures.Region, None))).As())
+        => publishing.Match(Some: static work => Some(work), None: () => frame.Map(static textures => (Target: textures.Write.Texture, textures.Region)).Traverse(written => Fault.Unless(
+            (written.Target.Width, written.Target.Height) == (source.Width, source.Height) && written.Target.ArrayLength >= source.ArrayLength,
+            MetalReason.Mismatch, ((source.Width, source.Height, source.ArrayLength), (written.Target.Width, written.Target.Height, written.Target.ArrayLength)))
+            .Bind(_ => Transfer(source, written.Target, written.Region, None))).As())
             .Map(output => {
                 _onComplete = completed;
                 _copyOutput = output.IfNone(() => IO.pure(unit));
