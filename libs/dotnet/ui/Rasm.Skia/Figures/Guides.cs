@@ -107,7 +107,7 @@ public sealed record Legend(params Seq<LegendEntry> Entries) : View.Component {
             new Text(entry.Label) { Role = TypeRole.Label }) {
             Key = entry.Key,
             Baseline = Baseline.Cap,
-            Accessibility = new() { Label = entry.Label },
+            Accessibility = new() { Role = AccessibilityRole.Group, Label = entry.Label },
         }))) {
             Height = Sizing.Fill,
             Style = StyleRole.Panel,
