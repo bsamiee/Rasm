@@ -1,33 +1,23 @@
+using System.ComponentModel;
 using System.Globalization;
-using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Painting;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Tiling : ProceduralField {
-    public sealed record CellMeans(Picture Input) : Tiling {
-        public static Fin<Picture.Generated> Fit(Picture input, PixelExtent extent, double width, double height) {
-            return from pitch in Fault.Unless(width >= 0d && height >= 0d, ImagingReason.Range, (width, height))
-                   from size in PixelExtent.Validated(Count(extent.Width, width), Count(extent.Height, height))
-                   select new Picture.Generated(size, new CellMeans(input));
-
-            static int Count(int pixels, double pitch) => pitch is 0d ? pixels : int.Clamp(int.CreateSaturating(double.Round(pixels / pitch, MidpointRounding.ToEven)), 1, pixels);
-        }
+    [Description("Pieces set over a picture, each in the color of what it covers or of a glass on hand")]
+    public sealed record Laid(Picture Input, Mosaic Mosaic, HashSeed Cuts, HashSeed Faces, Gamut Working) : Tiling {
+        public Option<Picture> Detail { get; init; }
+        public Option<Picture> Glasses { get; init; }
+        public Option<Picture> Borders { get; init; }
     }
 
-    // --- [MOSAICS]
-
-    public sealed record MosaicCells(Picture Input, double Cell, float Grout, float Bevel, Vector2 Light, Unicolour GroutColor, ColorEncoding Encoding) : Tiling;
-
-    public sealed record MosaicSites(
-        Picture Input, float Pitch, NoiseBasis Sites, HashSeed Seed, float Grout, float Bevel, Vector2 Light, Unicolour GroutColor, ColorEncoding Encoding) : Tiling;
-
-    // --- [GLYPHS]
+    [Description("A picture set in the characters of a sheet")]
+    public sealed record Typeset(Picture Input, GlyphPage Page, Glyphs Sheet, HashSeed Seed, Gamut Working) : Tiling;
 
     public sealed record Glyphs : Tiling {
         public Seq<string> Elements { get; }
@@ -56,8 +46,4 @@ public closed record Tiling : ProceduralField {
                from atlas in PixelExtent.Validated(int.CreateSaturating((long)columns * side), int.CreateSaturating((long)rows * side))
                select new Glyphs(glyphs, font, cell, columns, atlas);
     }
-
-    public sealed record GlyphTiles(
-        Picture Input, Glyphs Atlas, GlyphColoring Coloring, float Saturation, float Jitter, Unicolour Text,
-        Unicolour Background, ColorEncoding Encoding, HashSeed Seed, float FollowEdges = 0f, Option<float> Aspect = default) : Tiling;
 }

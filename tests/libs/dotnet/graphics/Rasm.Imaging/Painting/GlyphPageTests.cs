@@ -6,7 +6,7 @@ namespace Rasm.Imaging.Tests.Painting;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class GlyphCellsTests {
+public sealed class GlyphPageTests {
     [Theory]
     [InlineData(0.25d, 1)]
     [InlineData(16.01d, 17)]

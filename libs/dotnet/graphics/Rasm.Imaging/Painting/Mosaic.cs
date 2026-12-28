@@ -1,71 +1,44 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
-using System.Numerics;
-using Rasm.Editing.Properties;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using UnitsNet;
 using Wacton.Unicolour;
-using Wacton.Unicolour.Datasets;
 
 namespace Rasm.Imaging.Painting;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record Mosaic : IEffect<Mosaic> {
-    public sealed record Square : Mosaic;
+public sealed record Glass(
+    Unicolour Color,
+    [property: Description("Share of its color the glass returns as a mirror does, 1 for gold leaf")][property: Range(0d, 1d)] float Mirror = 0f);
 
-    public sealed record Cellular(
-        [property: Description("Exponent of the Minkowski distance to each site, 2 measuring straight-line distance")][property: Range(0f,
-            float.MaxValue, MinimumIsExclusive = true)]
-        float Exponent = 2f,
-        [property: Description("0 places sites on a square lattice, 1 scatters each across its cell")][property: Range(0f, 1f)] float Randomness = 1f,
-        int Seed = 0) : Mosaic {
-        public EffectClock Clock { get; init; } = EffectClock.Default with { Pace = 0f, Hold = Hold.MinValue };
+public sealed partial record Mosaic : IEffect<Mosaic> {
+    [Description("Time that breaks and sets the pieces anew")]
+    public EffectClock Clock { get; init; } = EffectClock.Default with { Pace = 0f, Hold = Hold.MinValue };
+
+    [Description("Glasses on hand, of which every piece takes the nearest. Without any it keeps the color of the picture")]
+    public Seq<Glass> Glasses { get; init; }
+
+    [Description("Glasses of the rows beside a contour, from the contour outward")]
+    public Seq<Glass> Borders { get; init; }
+
+    [Description("Rendered plane that shows where tesserae shrink")]
+    public Option<PlaneRole> DetailPlane { get; init; }
+
+    public EffectNeeds Needs => Clock.Reseeding with { Guides = DetailPlane.ToSeq() };
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+        return from detail in DetailPlane.Traverse(context.Required).As()
+               from glasses in Table(Glasses)
+               from borders in Table(Borders)
+               let draw = Clock.At(context).Period
+               select Some(context.Replacement(new Tiling.Laid(input, this, context.Seeded(Cuts.Seed, draw), context.Seeded(Setting.Seed, draw), context.Working) {
+                   Detail = detail, Glasses = glasses, Borders = borders,
+               }));
+
+        Fin<Option<Picture>> Table(Seq<Glass> held)
+            => held.IsEmpty
+                ? Option<Picture>.None
+                : Picture.Table([.. held.Map(glass => context.Working.Linear(glass.Color) with { W = glass.Mirror })]).Map(Some);
     }
-
-    [Description("Side of each square cell, or spacing of cellular sites")]
-    [Usual(0.002d, 0.08d)] public ShortSideLength Size { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(24d));
-
-    [Description("Width of the joint between adjacent tiles")]
-    public Option<ShortSideLength> Grout { get; init; }
-
-    public Unicolour GroutColor { get; init; } = Css.Black;
-
-    [Description("Width of the beveled rim of a tile")]
-    public Option<ShortSideLength> Bevel { get; init; }
-
-    [Description("Direction of the light along the tile surface")]
-    public Angle Lighting { get; init; } = Angle.FromDegrees(-45d);
-
-    [Description("Change in exposure across the beveled rim in stops")]
-    public float Relief { get; init; } = 0.65f;
-
-    public static Mosaic Default { get; } = new Square();
-
-    public EffectNeeds Needs
-        => this switch {
-            Square => EffectNeeds.None,
-            Cellular { Clock: var clock } => clock.Reseeding,
-        };
-
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from size in Fault.Unless(Size > 0f && float.IsFinite((float)Lighting.Radians) && float.IsFinite(Relief), ImagingReason.Range, (Size, Lighting, Relief))
-           let pitch = Size.Pixels(context.Canvas)
-           let heading = float.SinCos((float)Lighting.Radians)
-           let light = new Vector2(heading.Cos, heading.Sin) * Relief
-           let grout = (float)Grout.Pixels(context.Canvas)
-           let bevel = (float)Bevel.Pixels(context.Canvas)
-           from field in this switch {
-               Square => Fin.Succ<Tiling>(new Tiling.MosaicCells(input, pitch, grout, bevel, light, GroutColor, context.Encoding)),
-               Cellular cellular => VoronoiNoise.TryCreate(
-                   NoiseDimensions.Two, NoiseBasis.Perlin.Plain.Noise.Octaves, VoronoiFeature.F1, cellular.Exponent,
-                   cellular.Randomness, 0f, out VoronoiNoise? sites, out Fault<ImagingReason>? fault)
-                   ? new Tiling.MosaicSites(
-                       input, (float)pitch, new NoiseBasis.Voronoi(sites), context.Seeded(cellular.Seed, cellular.Clock.At(context).Period),
-                       grout, bevel, light, GroutColor, context.Encoding)
-                   : fault,
-           }
-           select Some(context.Replacement(field));
 }
