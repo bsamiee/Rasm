@@ -44,56 +44,6 @@ public struct ImageTexture: Sendable {
     }
 }
 
-actor PixelBufferTextureCache {
-    private let cache: CVMetalTextureCache
-
-    private init(cache: CVMetalTextureCache) { self.cache = cache }
-
-    nonisolated static func makeContext(
-        queue: any MTLCommandQueue, device: any MTLDevice, color: PixelContract, label: String
-    ) throws(RenderingError) -> (context: CIContext, cache: PixelBufferTextureCache) {
-        var textureCache: CVMetalTextureCache?
-        let status = unsafe CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &textureCache)
-        switch (status, textureCache) {
-        case (kCVReturnSuccess, let cache?):
-            var options: [CIContextOption: Any] = [
-                .cacheIntermediates: false, .cvMetalTextureCache: cache, .name: label, .workingFormat: color.ciFormat(for: .working).rawValue
-            ]
-            options[.workingColorSpace] = try color.colorSpace(for: .working).map { space in space as Any }
-            return (CIContext(mtlCommandQueue: queue, options: options), PixelBufferTextureCache(cache: cache))
-        default: throw .unavailable(.textureCache(status))
-        }
-    }
-
-    func makeTexture(
-        from pixelBuffer: sending CVPixelBuffer, pixelFormat: MTLPixelFormat?, planeIndex: Int
-    ) throws(RenderingError) -> sending (texture: any MTLTexture, handle: CVMetalTexture) {
-        let isPlanar = CVPixelBufferIsPlanar(pixelBuffer)
-        let planeCount = isPlanar ? CVPixelBufferGetPlaneCount(pixelBuffer) : 1
-        let (width, height): (Int, Int) =
-            switch planeIndex {
-            case 0..<planeCount:
-                isPlanar
-                    ? (CVPixelBufferGetWidthOfPlane(pixelBuffer, planeIndex), CVPixelBufferGetHeightOfPlane(pixelBuffer, planeIndex))
-                    : (CVPixelBufferGetWidth(pixelBuffer), CVPixelBufferGetHeight(pixelBuffer))
-            default: throw .unmet(.parameters)
-            }
-        let format = try metalFormat(pixelFormat, for: CVPixelBufferGetPixelFormatType(pixelBuffer), plane: planeIndex)
-        var textureHandle: CVMetalTexture?
-        let status =
-            switch (width, height) {
-            case (1..., 1...): unsafe CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, cache, pixelBuffer, nil, format, width, height, planeIndex, &textureHandle)
-            default: throw .unmet(.parameters)
-            }
-        switch (status, textureHandle, textureHandle.flatMap(CVMetalTextureGetTexture)) {
-        case (kCVReturnSuccess, let handle?, let texture?): return (texture, handle)
-        default: throw .unavailable(status == kCVReturnSuccess ? .texture(width: width, height: height) : .textureCache(status))
-        }
-    }
-
-    func flush() { CVMetalTextureCacheFlush(cache, 0) }
-}
-
 final class ImageResources: MemoryPressureResponder {
     private struct Context: Hashable {
         let device: ObjectIdentifier
@@ -105,20 +55,18 @@ final class ImageResources: MemoryPressureResponder {
 
     let queue: any MTLCommandQueue
     let context: CIContext
-    let textureCache: PixelBufferTextureCache
     let pressure = PressureSubscription()
 
     init(device: any MTLDevice, color: PixelContract, label: String) throws(RenderingError) {
-        let queue: any MTLCommandQueue =
+        queue =
             switch device.makeCommandQueue() {
             case let queue?: queue
-            case nil: throw .renderFailed(nil)
+            case nil: throw .unavailable(.commandQueue)
             }
         queue.label = "\(label).Classic"
-        let resources = try PixelBufferTextureCache.makeContext(queue: queue, device: device, color: color, label: label)
-        self.queue = queue
-        self.context = resources.context
-        self.textureCache = resources.cache
+        var options: [CIContextOption: Any] = [.cacheIntermediates: false, .name: label, .workingFormat: color.ciFormat(for: .working).rawValue]
+        options[.workingColorSpace] = try color.colorSpace(for: .working).map { space in space as Any }
+        context = CIContext(mtlCommandQueue: queue, options: options)
     }
 
     static func shared(for device: any MTLDevice, color: PixelContract) throws(RenderingError) -> ImageResources {
@@ -135,8 +83,7 @@ final class ImageResources: MemoryPressureResponder {
         }
     }
 
-    func applyMemoryPressure(_ level: MemoryPressure) async {
-        await textureCache.flush()
+    func applyMemoryPressure(_ level: MemoryPressure) {
         switch level {
         case .normal, .warning: context.reclaimResources()
         case .critical: context.clearCaches()
@@ -283,10 +230,13 @@ public final class ImagingQueue: MemoryPressureResponder {
         return try ImageGPU.texture(on: device, width: width, height: height, format: format, storage: .shared, usage: usage, over: (surface, planeIndex))
     }
 
-    public func makeMetalTexture(
-        from pixelBuffer: sending CVPixelBuffer, pixelFormat: MTLPixelFormat? = nil, planeIndex: Int = 0
-    ) async throws(RenderingError) -> sending (texture: any MTLTexture, handle: CVMetalTexture) {
-        try await resources.textureCache.makeTexture(from: pixelBuffer, pixelFormat: pixelFormat, planeIndex: planeIndex)
+    public func makeTexture(
+        from pixelBuffer: CVPixelBuffer, pixelFormat: MTLPixelFormat? = nil, planeIndex: Int = 0, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
+    ) throws(RenderingError) -> (texture: any MTLTexture, buffer: CVPixelBuffer) {
+        switch unsafe CVPixelBufferGetIOSurface(pixelBuffer)?.takeUnretainedValue() {
+        case let surface?: (try makeTexture(from: surface, pixelFormat: pixelFormat, planeIndex: planeIndex, usage: usage), pixelBuffer)
+        case nil: throw .unmet(.storageMode(.shared))
+        }
     }
 
     public func picture(rendered texture: any MTLTexture, role: ColorRole = .working) throws(RenderingError) -> ImageTexture {
@@ -294,12 +244,10 @@ public final class ImagingQueue: MemoryPressureResponder {
         return ImageTexture(texture, colorSpace: try colorContract.colorSpace(for: role), orientation: .downMirrored, alpha: alpha)
     }
 
-    public func flushTextureCache() async { await resources.textureCache.flush() }
-
     // --- [MEMORY_PRESSURE]
 
-    public func applyMemoryPressure(_ level: MemoryPressure) async {
-        await resources.applyMemoryPressure(level)
+    public func applyMemoryPressure(_ level: MemoryPressure) {
+        resources.applyMemoryPressure(level)
         switch level {
         case .normal, .warning: ()
         case .critical: ring.releaseIdleMemory()

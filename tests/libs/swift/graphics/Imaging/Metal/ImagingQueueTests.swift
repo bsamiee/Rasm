@@ -138,15 +138,12 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
         #expect(throws: RenderingError.unmet(.parameters)) { _ = try queue.makeTexture(from: surface, planeIndex: planes.count, usage: .shaderRead) }
     }
 
-    @Test(arguments: frames) func theLastPlaneOfAPixelBufferIsATexture(format: OSType, planes: [MTLPixelFormat], widths: [Int]) async throws {
+    @Test(arguments: frames) func theLastPlaneOfAPixelBufferIsATexture(format: OSType, planes: [MTLPixelFormat], widths: [Int]) throws {
         let queue = try ImagingQueue(device: GPU.current.device, depth: .double)
-        let last = try await queue.makeMetalTexture(from: frame(format), planeIndex: planes.count - 1)
+        let last = try queue.makeTexture(from: frame(format), planeIndex: planes.count - 1)
         expectNoDifference(last.texture.pixelFormat, planes.last)
         expectNoDifference(last.texture.width, widths.last)
-        await #expect(throws: RenderingError.unmet(.parameters)) {
-            let buffer = try frame(format)
-            _ = try await queue.makeMetalTexture(from: buffer, planeIndex: planes.count)
-        }
+        #expect(throws: RenderingError.unmet(.parameters)) { _ = try queue.makeTexture(from: frame(format), planeIndex: planes.count) }
     }
 
     // --- [BITMAPS]
