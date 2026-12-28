@@ -369,7 +369,7 @@ struct Highlight {
         const float strongest = metal::max3(taken.x, taken.y, taken.z);
         const auto leaning = carrying(flashing);
         const float within = safe_div(flash, flash + mirrored.mean(first.haze.a * (1.0F - first.haze_within), second.haze.a * (1.0F - second.haze_within)));
-        const auto strewn = [&](const float roughness, const float2 moment) -> Highlight {
+        const auto broadened = [&](const float roughness, const float2 moment) -> Highlight {
             const auto slope = [](const float2 lean) { return lean * metal::rsqrt(metal::max(1.0F - metal::length_squared(lean), FLT_EPSILON)); };
             const float2 apart = slope(first.haze_lean) - slope(second.haze_lean);
             const float spread = within * leaning.weights.x * leaning.weights.y;
@@ -377,8 +377,8 @@ struct Highlight {
             const float whole = lone + spread * metal::length_squared(apart);
             return {1.0F, variance_roughness(metal::min(whole, 1.0F)), safe_div(lone * moment + spread * float2(apart.x * apart.x - apart.y * apart.y, 2.0F * apart.x * apart.y), float2(whole))};
         };
-        const Highlight veil =
-            paired ? strewn(broad.roughness, broad.moment) : strewn(metal::mix(first.haze_roughness, second.haze_roughness, share), metal::mix(first.haze_anisotropy, second.haze_anisotropy, share));
+        const Highlight veil = paired ? broadened(broad.roughness, broad.moment)
+                                      : broadened(metal::mix(first.haze_roughness, second.haze_roughness, share), metal::mix(first.haze_anisotropy, second.haze_anisotropy, share));
 
         const auto coat_turned = Mixture{coated.weights * roughness_variance(float2(first.coat_roughness, second.coat_roughness))};
         const float coat_power = coat_turned.weights.x + coat_turned.weights.y;

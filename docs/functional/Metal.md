@@ -50,7 +50,9 @@ static inline auto dispersed(const Tap tap, const float2 at, const float2 spread
 - Group fixed choices in one struct and pass its value (`fractal<Spec{.octaves = 4U, .ridged = true}>`), as each value names one specialization
 - Keep private header operations `static inline`, and mark members defined outside their record `inline`
 - Take a record over 128 bytes by `const T&`, as Apple GPUs can corrupt fields of one a real call takes or returns by value
-- Return a large record from a large or often called operation through `by_reference`, which leaves the compiler free to call it. Add `[[gnu::always_inline]]` to a small one, and nowhere else
+- Return a large record from an operation called in several places through `by_reference`, so the compiler can call it in place of copying it
+- Mark the lambda it takes (`by_reference([&]() __attribute__((always_inline)) { ... })`), as the lambda gives its record by value
+- Add `[[gnu::always_inline]]` to a small operation that hands a large record on by value, and nowhere else
 - Qualify standard library calls and types with `metal::`
 - Move an invariant to a preparatory operation when it determines resource shape, is reused across commands, or dominates repeated evaluation
 
