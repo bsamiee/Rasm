@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
@@ -114,7 +115,7 @@ public closed partial record Transfer : IConvertible<string> {
         internal shading_transfer Stated { get; }
         public LogCurve Curve => LogCurve.Of(Stated.logarithm);
 
-        public bool Equals(Log? other) => other is not null && string.Equals(Key, other.Key, StringComparison.Ordinal);
+        public bool Equals([NotNullWhen(true)] Log? other) => other is not null && string.Equals(Key, other.Key, StringComparison.Ordinal);
 
         public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(Key);
 
