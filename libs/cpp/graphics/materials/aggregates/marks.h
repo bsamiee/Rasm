@@ -149,6 +149,7 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(pattern) material_spots {
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ground a spot hides, 0 leaving its relief alone");
     float opening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the solid ground a spot opens to liquids, a pit as deep as it goes");
     float film PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Thickness of the film over the body a spot needs before it forms, 0 for none");
+    float penetration PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth a spot goes below the face, which later wear takes with it, 0 for one that goes through the body") USUAL(0.000001F, 0.005F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of a spot");
 #ifdef __METAL_VERSION__
     auto settled(const Surface_state held, const Dual<2> kept = 1.0F, const Dual<2> amplitude = 1.0F, const Dual<2> laid = INFINITY) const -> Surface_state;
@@ -402,7 +403,8 @@ MEANING("Opened to liquids over a share of the solid face, by pits as deep as th
 }
 
 [[gnu::always_inline]] inline auto material_spots::settled(const Surface_state held, const Dual<2> kept, const Dual<2> amplitude, const Dual<2> laid) const -> Surface_state {
-    const Dual<2> retained = film > 0.0F ? kept * smoothstep(0.5F * film, film, laid) : kept;
+    const Dual<2> left = penetration > 0.0F ? kept * (1.0F - held.surroundings.pierced(penetration)) : kept;
+    const Dual<2> retained = film > 0.0F ? left * smoothstep(0.5F * film, film, laid) : left;
     const auto spotted = [&] {
         const Impression found = marks.landed(held.stock);
         const Dual<2> area = found.pressed * retained;
