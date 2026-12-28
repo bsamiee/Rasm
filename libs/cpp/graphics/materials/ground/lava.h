@@ -69,14 +69,17 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
         const float advance = toe.width > 0.0F ? metal::mix(metal::saturate(toe.width), 1.0F, piece.size) : 1.0F;
         const auto form = with<&material_piece::length, &material_piece::width>(toe, toe.length * advance, toe.width / advance);
         const Dual<2> run = piece.along(bed) - 0.5F * (toe.length - form.length) * piece.size;
-        return form.section(piece, run, piece.across(bed));
+        const Heaped_section face = form.section(piece, run, piece.across(bed));
+        const Dual<2> height = max(face.rise + piece.order, 0.0F);
+        const float depth = metal::max(toe.thickness, bed.footprint());
+        const Dual<2> carried_rise = height * smootherstep(saturate(safe_div(-face.edge, depth)));
+        return with<&Heaped_section::support>(face, carried_rise);
     };
     const auto contact = [&](const Heaped& piece) { return toes.draping * metal::min(folds.wavelength, toe.thickness * piece.size); };
     const Heap heap = toes.laid(Heap{}, bed, reach, 0U, [&](const Heaped& piece, const Dual<2>, const Dual<2>) {
         const Heaped_section face = section(piece);
         const float band = contact(piece);
-        const Dual<2> seat = shape_coverage(face.edge + 0.5F * band, band);
-        return with<&Heaped_section::whole, &Heaped_section::rise>(face, face.edge.value < -band, face.rise * seat);
+        return with<&Heaped_section::whole>(face, face.edge.value < -band);
     });
     const uint count = heap.shown();
     const uint sheets = heap.sealed(count) ? 0U : 1U;
@@ -150,7 +153,8 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
         const float opened = cracked ? found.presence.value * metal::exp(-safe_div(metal::max(found.edge.value, 0.0F), halo * depth)) : 0.0F;
         const float warm = metal::mix(face, floor, opened);
         const Surface_state glowing = cooled >> material_glow{.heat = {.temperature = warm, .ambient = warm}};
-        const Dual<2> relief = glowing.height + roped + (spread ? swell(at, branch(seed, 2U)) : Dual<2>());
+        const Dual<2> support = spread ? swell(at, branch(seed, 2U)) : shape.rise + piece.order + toes.draping * (heap.piled - shape.support);
+        const Dual<2> relief = glowing.height + roped + support;
         const Surface_state top = glowing.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::age, &Surface_state::constituent>(at, relief, relief, age, 0U);
         const auto rested = [&]() __attribute__((always_inline)) {
             const Dual<2> edge = shape.edge + toe.broken(piece, flow);
@@ -162,8 +166,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
     };
     const Surface_state skin = fold(Steps<material_heap_layers + 1>(count + sheets), substrate, flowing);
     const float steepness = safe_div(4.0F * toe.thickness, reach.width);
-    const Dual<2> support = mix(heap.highest, heap.piled, toes.draping) * reach.seen(bed);
-    return skin.raised(substrate.height + support + hidden_toes * 0.5F * toes.depth + at.unresolved_slopes(hidden_toes * steepness * steepness));
+    return skin.raised(substrate.height + hidden_toes * 0.5F * toes.depth + at.unresolved_slopes(hidden_toes * steepness * steepness));
 }
 
 #endif
