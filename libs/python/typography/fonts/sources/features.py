@@ -16,7 +16,7 @@ lazy from ufo2ft.featureWriters import CursFeatureWriter, GdefFeatureWriter, Mar
 lazy from ufoLib2 import Font
 
 lazy from rasm.fonts.sources.glyphs import Source
-lazy from rasm.fonts.sources.lookups import ChainedAdjustment, ChainedSubstitution, Context, LigatureSubstitution, Lookup, PairAdjustment, SingleAdjustment, SingleSubstitution, ValueRecord
+lazy from rasm.fonts.sources.lookups import Adjustment, ChainedAdjustment, ChainedSubstitution, Context, Lookup, Substitution, ValueRecord
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ class FeatureWriter(msgspec.Struct, frozen=True, kw_only=True):
         scripts = (OTTags.DEFAULT_SCRIPT, *sorted({*ot_tags_from_script(held) for held in self.source.scripts}))
         systems = dict.fromkeys((*((tag, "dflt") for tag in scripts), *sorted({*held for lookup in self.source.lookups for held in lookup.features.values()})))
         fea = ast.FeatureFile()
-        fea.statements = [*starmap(ast.LanguageSystemStatement, systems), *_statements(self.source, (SingleSubstitution, LigatureSubstitution, ChainedSubstitution), systems, {})]
+        fea.statements = [*starmap(ast.LanguageSystemStatement, systems), *_statements(self.source, (Substitution, ChainedSubstitution), systems, {})]
         return str(fea)
 
     def write(self, font: Font, feaFile: ast.FeatureFile, compiler: FeatureCompiler | None = None) -> bool:  # ruff: ignore[non-lowercase-parameter-name]
@@ -48,7 +48,7 @@ class FeatureWriter(msgspec.Struct, frozen=True, kw_only=True):
             for block in feaFile.statements
             if isinstance(block, ast.FeatureBlock) and block not in before
         }
-        positioning = tuple(_statements(self.source, (SingleAdjustment, PairAdjustment, ChainedAdjustment), systems, inherited))
+        positioning = tuple(_statements(self.source, (Adjustment, ChainedAdjustment), systems, inherited))
         combined = {block.name for block in positioning if isinstance(block, ast.FeatureBlock)}
         feaFile.statements = [
             *(
@@ -72,26 +72,23 @@ def _blocks(name: str, lookup: Lookup, /) -> tuple[ast.LookupBlock, ...]:
     nested: tuple[ast.LookupBlock, ...] = ()
     statements: Iterable[ast.Statement]
     match lookup:
-        case SingleSubstitution(mapping=mapping):
-            statements = (ast.SingleSubstStatement([ast.GlyphClass(list(mapping))], [ast.GlyphClass(list(mapping.values()))], [], [], forceChain=False),) if mapping else ()
-        case LigatureSubstitution(rules=rules):
-            targets = dict(reversed(rules))
+        case Substitution(rules=rules, alternates=alternates):
+            statements = tuple(*_substituted(parts, targets, alternates=alternates, first=not position) for position, (parts, targets) in enumerate(rules.items()))
+        case Adjustment(rules=rules):
             statements = (
-                *(*((ast.SubtableStatement(),) if position else ()), ast.LigatureSubstStatement([], list(map(ast.GlyphName, parts)), [], ast.GlyphName(targets[parts]), forceChain=False))
-                for position, parts in enumerate(dict.fromkeys(parts for parts, _ in rules))
+                ast.PairPosStatement(ast.GlyphName(glyph), _value(change), ast.GlyphName(after[0]), None)
+                if after
+                else ast.SinglePosStatement([(ast.GlyphName(glyph), _value(change))], [], [], forceChain=False)
+                for (glyph, *after), change in rules.items()
             )
-        case SingleAdjustment(values=values):
-            statements = (ast.SinglePosStatement([(ast.GlyphName(glyph), _value(adjustment))], [], [], forceChain=False) for glyph, adjustment in values.items())
-        case PairAdjustment(values=values):
-            statements = (ast.PairPosStatement(ast.GlyphName(first), _value(adjustment), ast.GlyphName(second), None) for (first, second), adjustment in values.items())
         case ChainedSubstitution(rules=rules):
             nested, statements = _chained(name, rules, ast.ChainContextSubstStatement, ast.IgnoreSubstStatement)
         case ChainedAdjustment(rules=rules):
-            still = SingleAdjustment(features=frozendict(), flags=lookup.flags, mark_attachment=lookup.mark_attachment, mark_filtering=lookup.mark_filtering, values=frozendict())
+            still = Adjustment(features=frozendict(), flags=lookup.flags, mark_attachment=lookup.mark_attachment, mark_filtering=lookup.mark_filtering, rules=frozendict())
             lifted = tuple(
-                Context[tuple[SingleAdjustment, ...]](
+                Context[tuple[Adjustment, ...]](
                     backtrack=rule.backtrack,
-                    input=tuple((glyphs, () if change is None else (copy.replace(still, values=frozendict.fromkeys(glyphs, change)),)) for glyphs, change in rule.input),
+                    input=tuple((glyphs, () if change is None else (copy.replace(still, rules=frozendict({(glyph,): change for glyph in glyphs})),)) for glyphs, change in rule.input),
                     lookahead=rule.lookahead,
                 )
                 for rule in rules
@@ -103,32 +100,45 @@ def _blocks(name: str, lookup: Lookup, /) -> tuple[ast.LookupBlock, ...]:
     return (*nested, block)
 
 
+def _substituted(parts: tuple[str, ...], targets: tuple[str, ...], /, *, alternates: bool, first: bool) -> tuple[ast.Statement, ...]:
+    """Statement of one substitution, each ligature after the first in a subtable of its own, as fontTools orders the ligatures of one subtable by length."""
+    match parts, targets:
+        case (glyph,), _ if alternates:
+            return (ast.AlternateSubstStatement([], ast.GlyphName(glyph), [], ast.GlyphClass(list(targets))),)
+        case (glyph,), (target,):
+            return (ast.SingleSubstStatement([ast.GlyphName(glyph)], [ast.GlyphName(target)], [], [], forceChain=False),)
+        case (glyph,), _:
+            return (ast.MultipleSubstStatement([], ast.GlyphName(glyph), [], list(map(ast.GlyphName, targets))),)
+        case _:
+            return (*(() if first else (ast.SubtableStatement(),)), ast.LigatureSubstStatement([], list(map(ast.GlyphName, parts)), [], ast.GlyphName(targets[0]), forceChain=False))
+
+
 def _value(adjustment: ValueRecord, /) -> ast.ValueRecord:
     return ast.ValueRecord(xPlacement=adjustment.x_placement, yPlacement=adjustment.y_placement, xAdvance=adjustment.x_advance, yAdvance=adjustment.y_advance or None)
 
 
-def _chained[L: SingleSubstitution | LigatureSubstitution | SingleAdjustment](
+def _chained[L: Substitution | Adjustment](
     name: str,
     rules: tuple[Context[tuple[L, ...]], ...],
     statement: type[ast.ChainContextSubstStatement | ast.ChainContextPosStatement],
     ignore: type[ast.IgnoreSubstStatement | ast.IgnorePosStatement],
     /,
 ) -> tuple[tuple[ast.LookupBlock, ...], tuple[ast.Statement, ...]]:
-    """Returns the nested lookups the rules apply, each single change packed into the first nested lookup of its kind and flags agreeing on its glyphs, then the chaining statements, each repeated class named once, a rule applying none an exception."""
+    """Returns the nested lookups the rules apply, each change of single glyphs packed into the first nested lookup of its flags agreeing on its glyphs, then the chaining statements, each repeated class named once, a rule applying none an exception."""
 
-    def pack(
-        state: tuple[Map[int, SingleSubstitution | LigatureSubstitution | SingleAdjustment], Map[int, int]], entry: tuple[int, L], /
-    ) -> tuple[Map[int, SingleSubstitution | LigatureSubstitution | SingleAdjustment], Map[int, int]]:
+    def pack(state: tuple[Map[int, Substitution | Adjustment], Map[int, int]], entry: tuple[int, L], /) -> tuple[Map[int, Substitution | Adjustment], Map[int, int]]:
         slots, placed = state
         at, applied = entry
 
-        def merge(held: SingleSubstitution | LigatureSubstitution | SingleAdjustment, /) -> SingleSubstitution | SingleAdjustment | None:
-            """Returns one nested lookup holding the changes of two of the same kind and flags that disagree on no glyph, `None` for any other pair."""
-            match (held.flags, held.mark_attachment, held.mark_filtering) == (applied.flags, applied.mark_attachment, applied.mark_filtering), held, applied:
-                case True, SingleSubstitution(mapping=one), SingleSubstitution(mapping=two) if all(one.get(glyph, change) == change for glyph, change in two.items()):
-                    return copy.replace(held, mapping=one | two)
-                case True, SingleAdjustment(values=one), SingleAdjustment(values=two) if all(one.get(glyph, change) == change for glyph, change in two.items()):
-                    return copy.replace(held, values=one | two)
+        def merge(held: Substitution | Adjustment, /) -> Substitution | Adjustment | None:
+            """Returns one nested lookup holding the changes of two of the same flags that disagree on no glyph, `None` for any other pair."""
+            match held, applied:
+                case _ if (held.flags, held.mark_attachment, held.mark_filtering) != (applied.flags, applied.mark_attachment, applied.mark_filtering):
+                    return None
+                case (Substitution(rules=one, alternates=False), Substitution(rules=two, alternates=False)) if all(one.get(glyphs, change) == change for glyphs, change in two.items()):
+                    return copy.replace(held, rules=one | two)
+                case (Adjustment(rules=one), Adjustment(rules=two)) if all(one.get(glyphs, change) == change for glyphs, change in two.items()):
+                    return copy.replace(held, rules=one | two)
                 case _:
                     return None
 
@@ -137,14 +147,8 @@ def _chained[L: SingleSubstitution | LigatureSubstitution | SingleAdjustment](
 
     uses = tuple((glyphs, held, applied) for rule in rules for glyphs, held in rule.input for applied in held)
     lookups = tuple(dict.fromkeys(applied for _, _, applied in uses))
-    isolated = frozenset(
-        applied
-        for glyphs, held, applied in uses
-        if len(held) > 1
-        or (isinstance(applied, SingleSubstitution) and not all(glyph in applied.mapping for glyph in glyphs))
-        or (isinstance(applied, SingleAdjustment) and not all(glyph in applied.values for glyph in glyphs))
-    )
-    slots, indexes = reduce(pack, enumerate(lookups), (Map[int, SingleSubstitution | LigatureSubstitution | SingleAdjustment].empty(), Map[int, int].empty()))
+    isolated = frozenset(applied for glyphs, held, applied in uses if len(held) > 1 or not applied.rules.keys() >= {(glyph,) for glyph in glyphs})
+    slots, indexes = reduce(pack, enumerate(lookups), (Map[int, Substitution | Adjustment].empty(), Map[int, int].empty()))
     placed = {lookup: indexes[index] for index, lookup in enumerate(lookups)}
     nested = tuple(*_blocks(f"{name}_{index}", lookup) for index, lookup in slots.to_seq())
     counted = Counter(*(*rule.backtrack, *(glyphs for glyphs, _ in rule.input), *rule.lookahead) for rule in rules)

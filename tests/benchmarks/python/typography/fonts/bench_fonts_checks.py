@@ -5,9 +5,8 @@ import pytest
 
 from rasm.fonts.builds import Build
 from rasm.fonts.checks import Check, checked, Finding
-from rasm.fonts.compiled import CompiledFont
-from rasm.fonts.corpora import Corpus
 from rasm.fonts.faces import Face
+from rasm.fonts.opentype import OpenTypeFont
 from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced
 from rasm.testing.outcomes import settled
 
@@ -19,12 +18,12 @@ _CHECKS = tuple(pytest.param(check, id=f"check={check}") for check in (Check.MAR
 
 
 @pytest.mark.parametrize("check", _CHECKS)
-def test_font_checked(benchmark: BenchmarkFixture, face: Face, probe: tuple[bytes, Corpus], build: Build, check: Check) -> None:
+def test_font_checked(benchmark: BenchmarkFixture, probe: tuple[OpenTypeFont, Face], build: Build, check: Check) -> None:
     """Runs one check over the build and its original, each round on fresh fonts whose shaped lines, outlines, and pieces are uncached, equal inputs giving equal findings."""
-    data, corpus = probe
+    original, face = probe
 
     def run() -> tuple[Finding, ...]:
-        return settled(checked(CompiledFont(data=build.font.data), face, original=CompiledFont(data=data), corpus=corpus, checks=(check,)))
+        return settled(checked(OpenTypeFont(data=build.font.data), face, original=OpenTypeFont(data=original.data), checks=(check,)))
 
     findings = benchmark(run)
     assert findings == run()

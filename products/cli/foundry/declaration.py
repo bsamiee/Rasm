@@ -19,13 +19,13 @@ lazy from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 
 class _Text(Face, frozen=True, kw_only=True):
-    """Text face with the original file it is built from."""
+    """Text face with the original it is built from, its path relative to the declaration."""
 
     original: str
 
 
 class _Ornament(OrnamentFace, frozen=True, kw_only=True):
-    """Ornament face with the original file it is built from."""
+    """Ornament face with the original it is built from, its path relative to the declaration."""
 
     original: str
 
@@ -45,13 +45,21 @@ class _Group(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tr
 
     def _converted[T](self, kind: type[T], proportions: Proportions, /) -> tuple[T, ...]:
         base = msgspec.to_builtins(proportions)
-        return tuple(msgspec.convert(row | {"family": self.name, "proportions": base | msgspec.convert(row.get("proportions", {}), dict[str, object])}, type=kind) for row in self.faces)
+        return tuple(
+            msgspec.convert(
+                row
+                | ({"original": f"{self.original}/{original}"} if (original := row.get("original")) else {})
+                | {"family": self.name, "proportions": base | msgspec.convert(row.get("proportions", {}), dict[str, object])},
+                type=kind,
+            )
+            for row in self.faces
+        )
 
 
 class _Family(_Group, frozen=True, kw_only=True):
-    """Text family of one genre, whose faces state the proportions they change, and of the languages it sets."""
+    """Text family starting from a genre's proportions, a text Naskh's by default, whose faces state the ones they change, and of the languages it sets."""
 
-    genre: Genre
+    genre: Genre = Genre.TEXT_NASKH
     languages: tuple[Literal["fa", "ar"], ...] = ("fa", "ar")
 
     @cached_property

@@ -2,6 +2,7 @@
 
 lazy from collections.abc import Callable
 lazy import copy
+lazy from functools import partial
 lazy import math
 lazy import re
 lazy import unicodedata
@@ -11,12 +12,11 @@ lazy from expression.extra.result import catch
 lazy from fontTools.misc.transform import Offset, Scale, Transform
 lazy import pathops
 
-lazy from rasm.fonts.compiled import CompiledFont
 lazy from rasm.fonts.drawing import measures
 lazy from rasm.fonts.faces import Face
 lazy from rasm.fonts.scripts.languages import Tashkil
 lazy from rasm.fonts.sources.glyphs import Glyph, Role, Side, Source
-lazy from rasm.fonts.sources.lookups import ChainedSubstitution, Context, LigatureSubstitution, SingleSubstitution
+lazy from rasm.fonts.sources.lookups import ChainedSubstitution, Context, Substitution
 lazy from rasm.fonts.sources.names import Form
 lazy from rasm.fonts.sources.outlines import Box, Outline
 lazy from rasm.records.faults import Outcome
@@ -68,7 +68,7 @@ def _marked(source: Source, face: Face, stem: Outline, frame: Box, /) -> Source:
                 unit = own.width + stack if own else 0.0
                 return Outline.union(*(nuqta.shifted(x - own.middle[0], y - own.ymin) for x, y in ((-unit / 2, 0.0), (unit / 2, 0.0), (0.0, unit)))) if own else Outline()
 
-    def changed(glyph: Glyph, code: int, /) -> Glyph:
+    def changed(code: int, glyph: Glyph, /) -> Glyph:
         shape, codes = script.marks[code], glyph.codes | {code}
         if glyph.outline and (proportions.marks_kept or abs(glyph.outline.stroke / pen - 1) <= proportions.stroke_tolerance):
             return copy.replace(source.named[glyph.name.text], codes=codes, advance=0.0)
@@ -80,7 +80,8 @@ def _marked(source: Source, face: Face, stem: Outline, frame: Box, /) -> Source:
 
     codes = script.marks.keys() & face.coverage.required
     return source.replaced(
-        *(copy.replace(glyph, advance=0.0) for glyph in source.by_role(Role.MARK)), *(changed(glyph, code) for glyph, code in measures.requested(source, codes) if glyph.role is Role.MARK)
+        *(copy.replace(glyph, advance=0.0) for glyph in source.by_role(Role.MARK)),
+        *(measures.naming(partial(changed, code))(glyph) for glyph, code in measures.requested(source, codes) if glyph.role is Role.MARK),
     )
 
 
@@ -108,16 +109,16 @@ def _fitted(outline: Outline, scale: Callable[[Box], float], /) -> Outline:
 # --- [QURANIC]
 
 
-def annotated(source: Source, face: Face, original: CompiledFont, /) -> Outcome[Source]:
+def annotated(source: Source, face: Face, /) -> Outcome[Source]:
     """Draws each required small letter mark the source lacks as a miniature of the original's text at the vowel pen, thickens hairline signs to it, and reduces a tanwin before an iqlab meem to its vowel under `ccmp`.
 
     Returns:
         Ok(source), `ABSENT` for a face without a drawn stem.
     """
-    return measures.placement(source, original, face.script.stem).map(lambda placed: _annotated(source, face, original, placed[1], placed[2]))
+    return measures.placement(source, face.script.stem).map(lambda placed: _annotated(source, face, placed[1], placed[2]))
 
 
-def _annotated(source: Source, face: Face, original: CompiledFont, stem: Box, scale: Transform, /) -> Source:
+def _annotated(source: Source, face: Face, stem: Box, scale: Transform, /) -> Source:
     script, proportions, fatha = face.script, face.proportions, source.key(face.script.vowels[0])
     pen = source.drawn(fatha).outline.stroke if fatha in source.named else 0.0
     letters = frozenset(code for code in face.coverage.required if unicodedata.category(chr(code)) == "Mn" and code not in script.marks)
@@ -127,7 +128,7 @@ def _annotated(source: Source, face: Face, original: CompiledFont, stem: Box, sc
         for glyph, code in measures.requested(source, letters)
         if pen and not glyph.outline
         for text in _spelled(code).to_option().to_list()
-        for drawn in (measures.text_outline(original, text).transformed(scale),)
+        for drawn in (measures.text_outline(source.original, text).transformed(scale),)
         if (box := drawn.bounds)
         for foot in (box.ymin if Side.of(code) is Side.ABOVE else box.ymax,)
         for factor in (min(width / box.width, height / box.height),)
@@ -138,8 +139,8 @@ def _annotated(source: Source, face: Face, original: CompiledFont, stem: Box, sc
         if glyph.outline and glyph.outline.stroke < 0.85 * pen
     )
     rules = tuple(
-        Context[tuple[SingleSubstitution | LigatureSubstitution, ...]](
-            input=(((source.key(code),), (SingleSubstitution(features=frozendict(), mapping=frozendict({source.key(code): source.key(ord(vowel))})),)),), lookahead=((source.key(meem),),)
+        Context[tuple[Substitution, ...]](
+            input=(((source.key(code),), (Substitution(features=frozendict(), rules=frozendict({(source.key(code),): (source.key(ord(vowel)),)})),)),), lookahead=((source.key(meem),),)
         )
         for code in sorted({code for glyph in source.by_role(Role.MARK) for code in glyph.name.codes if code in glyph.codes})
         for name in (unicodedata.name(chr(code)),)

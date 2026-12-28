@@ -8,14 +8,13 @@ from ufoLib2.objects.info import WidthClass
 lazy from ufo2ft.fontInfoData import normalizeNameForPostscript, normalizeStringForPostscript
 
 from rasm.fonts.scripts.languages import Coverage, Script
-from rasm.records.fields import Name
+from rasm.fonts.sources.names import Code
+from rasm.records.fields import Count, Name, Positive
 from rasm.records.structs import FieldEnum
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Em = Annotated[float, msgspec.Meta(ge=0.0, le=4.0)]
-type Ratio = Annotated[float, msgspec.Meta(gt=0.0)]
-type Count = Annotated[int, msgspec.Meta(ge=1)]
 
 # --- [PROPORTIONS]
 
@@ -25,7 +24,7 @@ class Proportions(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fiel
 
     Attributes:
         alef_height: Height of the stem letter, `None` to keep the drawn size.
-        line_pitch: Least and greatest distance between baselines.
+        line_height: Least and greatest distance between baselines.
         counter_width: Least width of the counters that close first, `None` to keep them.
         dot_gap: Least gap of a dot or hamza off its letter.
         dot_sizes: Areas read as one dot, in nuqtas.
@@ -75,53 +74,53 @@ class Proportions(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fiel
     """
 
     alef_height: Em | None = 0.70
-    line_pitch: tuple[Em, Em] = (1.70, 2.04)
+    line_height: tuple[Em, Em] = (1.70, 2.04)
     counter_width: Em | None = None
     dot_gap: Em = 1 / 24
-    dot_sizes: tuple[Ratio, Ratio] = (0.6, 1.5)
-    dot_elongation: Ratio = 1.5
-    dot_spread: Ratio = 3.0
-    tail_length: Ratio | None = None
+    dot_sizes: tuple[Positive, Positive] = (0.6, 1.5)
+    dot_elongation: Positive = 1.5
+    dot_spread: Positive = 3.0
+    tail_length: Positive | None = None
     tail_step: Em = 0.004
     tail_margin: Em = 0.02
-    tail_slope: Ratio = 0.35
-    tail_least: Ratio = 0.5
+    tail_slope: Positive = 0.35
+    tail_least: Positive = 0.5
     spurs_cut: bool = True
     merge_distance: Em = 0.004
     smooth_angle: float = 25.0
     sliver: Em = 0.004
     snap: Em | None = None
-    mark_weight: Ratio | None = None
-    mark_weights: tuple[Ratio, Ratio] = (0.48, 0.82)
-    least_mark_weight: Ratio | None = 0.05
-    stroke_tolerance: Ratio = 0.08
+    mark_weight: Positive | None = None
+    mark_weights: tuple[Positive, Positive] = (0.48, 0.82)
+    least_mark_weight: Positive | None = 0.05
+    stroke_tolerance: Positive = 0.08
     marks_kept: bool = False
     mark_gap: Em = 0.03
     mark_lifts: tuple[Em, Em] = (0.1, 0.46)
     mark_depth: Count = 2
-    wide_marks: Ratio = 1.15
-    small_marks: Ratio = 0.75
+    wide_marks: Positive = 1.15
+    small_marks: Positive = 0.75
     fatha_angle: float | None = None
     fatha_length: Em | None = None
-    sukun_counter: Ratio | None = None
+    sukun_counter: Positive | None = None
     letter_mark_width: Em = 0.42
-    letter_mark_height: Ratio = 0.45
+    letter_mark_height: Positive = 0.45
     clearance: Em = 0.03
     joined_dot_gap: Em = 0.015
-    word_space_ratio: Ratio = 3.4
+    word_space_ratio: Positive = 3.4
     word_space: tuple[Em, Em] = (0.213, 0.411)
     kern_tolerance: Em = 0.03
     kern_rows: Count = 32
     kashida_length: Em = 0.25
-    join_density: tuple[Ratio, Ratio] = (0.87, 1.58)
+    join_density: tuple[Positive, Positive] = (0.87, 1.58)
     join_sizes: tuple[Count, ...] = (12, 16, 24, 96)
     proportional_digits: bool = False
     digit_bearing: Em | None = None
-    zero_width: Ratio | None = None
-    digit_overlap: Ratio = 0.9
-    word_ligature_size: tuple[Ratio, Ratio] = (1.5, 1.6)
+    zero_width: Positive | None = None
+    digit_overlap: Positive = 0.9
+    word_ligature_size: tuple[Positive, Positive] = (1.5, 1.6)
     mark_line: Em = 0.04
-    ligature_area: Ratio = 0.5
+    ligature_area: Positive = 0.5
 
     @property
     def join_overlap(self) -> float:
@@ -227,9 +226,9 @@ class OrnamentFace(_Named, frozen=True, kw_only=True):
         coverage: Characters the set can map.
     """
 
-    first: Annotated[int, msgspec.Meta(ge=0, le=0x10FFFF)] = 0xE000
+    first: Code = 0xE000
     word_space: Em = 0.217
-    duplicate_overlap: Ratio = 0.998
+    duplicate_overlap: Positive = 0.998
     proportions: Proportions = Proportions(spurs_cut=False, sliver=0.001, snap=0.006)
     coverage: Coverage = Coverage(
         languages=(), characters=frozenset(), composites=(), excluded=frozendict(), blocks=frozenset({"Private Use Area", "Basic Latin", "Latin-1 Supplement", "General Punctuation"})

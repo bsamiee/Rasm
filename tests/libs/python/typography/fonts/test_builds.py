@@ -1,6 +1,6 @@
 """Fonts read and shaped, corpora and shaping approvals, and whole builds: equal bytes for equal inputs, their layout and feature code, WOFF2, UFO originals, and one line across a family."""
 
-from functools import partial
+import copy
 from io import BytesIO, StringIO
 from pathlib import Path
 
@@ -8,15 +8,14 @@ from fontTools.feaLib import ast
 from fontTools.feaLib.parser import Parser
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
-import msgspec
 import pytest
 
-from rasm.fonts.builds import built, compiled
+from rasm.fonts.builds import Build, built
 from rasm.fonts.checks import ShapingTests
-from rasm.fonts.compiled import CompiledFont
 from rasm.fonts.corpora import Corpus
 from rasm.fonts.faces import Face, OrnamentFace
-from rasm.fonts.metrics import VerticalMetrics
+from rasm.fonts.opentype import OpenTypeFont, VerticalMetrics
+from rasm.fonts.scripts.languages import Coverage
 from rasm.fonts.sources.importing import imported
 from rasm.records.faults import Reason
 from rasm.testing.fonts import draw_ttf, probe_font
@@ -24,18 +23,8 @@ from rasm.testing.outcomes import refused, settled
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-NASKH = Face(family="Probe", style="Regular")
+NASKH = Face(family="Probe", style="Regular", coverage=Coverage(texts=Corpus(prose=frozendict(fa=()))))
 BEH = {"uni0628": (600, ((0, 0, 600, 150), (265, -200, 335, -130)))}
-
-# --- [FIXTURES] -------------------------------------------------------------------------
-
-
-@pytest.fixture(scope="module")
-def spelled() -> tuple[bytes, tuple[str, ...]]:
-    """Returns a probe font and runs covering every letter and medial lam-alef shaping."""
-    data, codes = probe_font(22)
-    return data, ("سلام", *("".join(map(chr, codes[start : start + 5])) for start in range(len(codes))))
-
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
@@ -44,10 +33,10 @@ def spelled() -> tuple[bytes, tuple[str, ...]]:
 
 def test_font_contents_open_from_any_wrapper_and_refuse_what_is_no_font() -> None:
     """WOFF2 contents shape as the TrueType contents they wrap, bytes holding no font are refused, and empty text is an empty run."""
-    refused(CompiledFont.of(b"not a font"), Reason.UNREADABLE)
-    font = settled(CompiledFont.of(draw_ttf({"a": (400, ((0, 0, 350, 500),)), "b": (450, ((0, 0, 400, 500),))})))
+    refused(OpenTypeFont.of(b"not a font"), Reason.UNREADABLE)
+    font = settled(OpenTypeFont.of(draw_ttf({"a": (400, ((0, 0, 350, 500),)), "b": (450, ((0, 0, 400, 500),))})))
     run, empty = font.shaped("ab"), font.shaped("")
-    unwrapped = settled(CompiledFont.of(font.woff2))
+    unwrapped = settled(OpenTypeFont.of(font.woff2))
     assert (unwrapped.upem, unwrapped.order, unwrapped.encoded, unwrapped.shaped("ab")) == (font.upem, font.order, font.encoded, run)
     assert (run.width, len(run.clusters)) == (850.0, 2)
     assert (empty.glyphs, empty.serialized) == ((), "")
@@ -66,36 +55,27 @@ def test_corpora_derive_their_runs_and_join_without_repeating_a_text() -> None:
     assert (joint.prose["ar"], joint.marked, joint.words) == (("با", "تا"), ("بَ",), filled.words)
 
 
-def test_approved_shaping_finds_changed_advances_and_forbidden_glyphs(corpus: Corpus) -> None:
-    """Approved tests read back from their JSON, pass on the font they were recorded from, and find the line whose advance changed and the missing glyph a font without a letter shapes to."""
+def test_approved_shaping_names_the_word_that_changed_and_a_forbidden_glyph() -> None:
+    """Approved tests read back from their JSON, pass on the font they were recorded from, and find the one word whose advance changed, with the glyphs of both, and the missing glyph a font without a letter shapes to."""
     refused(ShapingTests.decoded(b"{bad"), Reason.INVALID)
-    glyphs = {"a": (400, ((0, 0, 350, 500),)), "b": (450, ((0, 0, 400, 500),))}
-    base, altered, missing = (CompiledFont(data=draw_ttf(held)) for held in (glyphs, glyphs | {"a": (500, glyphs["a"][1])}, {"a": glyphs["a"]}))
+    glyphs = {"space": (200, ()), "a": (400, ((0, 0, 350, 500),)), "b": (450, ((0, 0, 400, 500),))}
+    base, altered, missing = (OpenTypeFont(data=draw_ttf(held)) for held in (glyphs, glyphs | {"b": (500, glyphs["b"][1])}, {name: glyphs[name] for name in ("space", "a")}))
 
-    approved = ShapingTests.of(base, msgspec.structs.replace(corpus, prose=frozendict(fa=("ab",))))
+    approved = ShapingTests.of(base, Corpus(prose=frozendict(fa=("aa ab",))))
     assert approved.encoded.endswith(b"\n")
     assert settled(ShapingTests.decoded(approved.encoded)) == approved
     assert not approved.regressions(base)
-    assert {subject for subject, _, _ in approved.regressions(altered)} == {"ab"}
-    assert any(bound == "no forbidden glyph" for _, _, bound in approved.regressions(missing))
-
-
-@pytest.mark.limit_memory("16 MB")
-def test_repeated_shaping_is_deterministic_within_memory_budget(spelled: tuple[bytes, tuple[str, ...]]) -> None:
-    """Repeated runs through a warm font produce identical shaping within the peak memory budget."""
-    data, texts = spelled
-    shaped = partial(CompiledFont(data=data).shaped, language="fa")
-    expected = tuple(map(shaped, texts))
-    assert all(tuple(map(shaped, texts)) == expected for _ in range(50))
+    assert {(found.subject, found.measured, found.bound, found.text) for found in approved.regressions(altered)} == {("ab", "a=3+400|b=4+500", "a=3+400|b=4+450", "aa ab")}
+    assert (".notdef", "forbidden") in {(found.subject, found.bound) for found in approved.regressions(missing)}
 
 
 # --- [CONSTRUCTION]
 
 
-def test_an_ornament_set_builds_to_a_font_its_woff2_reads_back(corpus: Corpus) -> None:
+def test_an_ornament_set_builds_to_a_font_its_woff2_reads_back() -> None:
     """A set of one rosette and a space maps the space, the no-break space beside it and the rosette, draws the rosette where the original does, and states its axis values."""
     data = draw_ttf({"space": (300, ()), "rosette": (400, ((40, 0, 360, 400),))}, cmap={0x0020: "space", 0xE000: "rosette"})
-    font = settled(built(CompiledFont(data=data), OrnamentFace(family="Flora", style="Regular"), corpus=corpus)).font
+    font = settled(built(OpenTypeFont(data=data), OrnamentFace(family="Flora", style="Regular"))).font
     with TTFont(BytesIO(font.woff2)) as read:
         cmap, glyphs = read.getBestCmap(), read.getGlyphSet()
         assert cmap is not None
@@ -107,38 +87,67 @@ def test_an_ornament_set_builds_to_a_font_its_woff2_reads_back(corpus: Corpus) -
         assert "STAT" in read
 
 
-def test_equal_inputs_build_equal_text_fonts_with_their_marks_attached(corpus: Corpus) -> None:
+def test_equal_inputs_build_equal_text_fonts_with_their_marks_attached() -> None:
     """Two builds of one face are the same bytes, and the font holds glyph classes and mark positions the UFO states as feature code."""
     data, _ = probe_font(2, required=(0x0627, 0x0628))
-    one, two = (settled(built(CompiledFont(data=data), NASKH, corpus=msgspec.structs.replace(corpus, prose=frozendict(fa=("ببا",))))) for _ in range(2))
+    face = copy.replace(NASKH, coverage=Coverage(texts=Corpus(prose=frozendict(fa=("ببا",)))))
+    one, two = (settled(built(OpenTypeFont(data=data), face)) for _ in range(2))
     assert one.font.data == two.font.data
     assert {"GDEF", "GPOS"} <= set(one.font.tables.keys())
     assert "feature mark" in one.ufo.features.text
 
 
-def test_a_ufo_builds_as_the_font_compiled_from_it(corpus: Corpus, tmp_path: Path) -> None:
-    """The UFO a build writes reads as an original of its own, with the characters and drawings of the font built beside it."""
+def test_a_ufo_reads_as_the_font_compiled_from_it_and_equal_drawings_as_equal_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The UFO a build writes reads as an original of its own, with the characters and drawings of the font built beside it, and one that states no date as the same bytes at any time."""
     data = draw_ttf({"a": (400, ((0, 0, 350, 500),)), "b": (450, ((0, 0, 400, 500),))})
-    build = settled(compiled(settled(imported(CompiledFont(data=data), NASKH)), corpus=corpus))
+    build = settled(imported(OpenTypeFont(data=data), NASKH).bind(Build.of))
+    build.ufo.info.openTypeHeadCreated = None
     build.ufo.save(tmp_path / "Probe.ufo")
-    read = settled(CompiledFont.read(tmp_path / "Probe.ufo"))
-    assert (read.encoded, read.outline("a").area) == (build.font.encoded, build.font.outline("a").area)
-    refused(CompiledFont.read(tmp_path / "absent.ufo"), Reason.UNREADABLE)
+
+    def read(epoch: str, /) -> OpenTypeFont:
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", epoch)
+        return settled(OpenTypeFont.read(tmp_path / "Probe.ufo"))
+
+    font = read("0")
+    assert (font.encoded, font.outline("a").area) == (build.font.encoded, build.font.outline("a").area)
+    assert read("1000000000") == font
+    refused(OpenTypeFont.read(tmp_path / "absent.ufo"), Reason.UNREADABLE)
 
 
-def test_a_family_shares_the_line_of_its_tallest_face(corpus: Corpus) -> None:
+def test_a_build_keeps_the_license_its_original_states() -> None:
+    """The designer, license and embedding permission of an original reach the font and the UFO, where a person edits them."""
+    with TTFont(BytesIO(draw_ttf({"a": (400, ((0, 0, 350, 500),))}))) as tables, BytesIO() as buffer:
+        tables["OS/2"].fsType = 8
+        for number, text in ((9, "A Designer"), (13, "Licensed to one press")):
+            tables["name"].setName(text, number, 3, 1, 0x409)
+        tables.save(buffer)
+        original = settled(OpenTypeFont.of(buffer.getvalue()))
+    build = settled(imported(original, NASKH).bind(Build.of))
+    assert (build.font.info.embedding, build.font.info.names) == ((3,), {9: "A Designer", 13: "Licensed to one press"})
+    assert (build.ufo.info.openTypeNameLicense, build.ufo.info.openTypeOS2Type) == ("Licensed to one press", [3])
+
+
+def test_a_font_that_shaped_text_reaches_another_process() -> None:
+    """A font in use copies as its contents, the way a worker process receives it, and shapes there as it did."""
+    font = OpenTypeFont(data=draw_ttf({"a": (400, ((0, 0, 350, 500),))}))
+    run = font.shaped("a")
+    assert font.tables.keys()
+    assert copy.deepcopy(font).shaped("a") == run
+
+
+def test_a_family_shares_the_line_of_its_tallest_face() -> None:
     """A face takes the line of the family's tallest one and its greatest Windows extents, in its font and its UFO alike, its own heights kept."""
     data = draw_ttf({"x": (500, ((50, 0, 450, 512),))})
-    build = settled(compiled(settled(imported(CompiledFont(data=data), NASKH)), corpus=corpus))
+    build = settled(imported(OpenTypeFont(data=data), NASKH).bind(Build.of))
     tall, wide = (VerticalMetrics(ascender=ascender, descender=descender, win_ascent=win, win_descent=310) for ascender, descender, win in ((2920, -1280, 950), (900, -200, 3950)))
-    moved = build.remetered(build.font.metrics.aligned((build.font.metrics, tall, wide)))
+    moved = build.with_metrics(build.font.metrics.aligned((build.font.metrics, tall, wide)))
     metrics = moved.font.metrics
     assert (metrics.ascender, metrics.descender, metrics.win_ascent, metrics.x_height) == (2920, -1280, 3950, 512)
     assert (moved.ufo.info.ascender, moved.ufo.info.descender, moved.ufo.info.openTypeOS2WinAscent) == (2920, -1280, 3950)
     assert build.ufo.info.ascender == build.font.metrics.ascender
 
 
-def test_feature_code_stays_within_offsets_and_moves_marks_after_attaching_them(corpus: Corpus) -> None:
+def test_feature_code_stays_within_offsets_and_moves_marks_after_attaching_them() -> None:
     """Feature code opens a subtable at the rule splitting a class of the rules before it and after each ligature, names a repeated class once, writes an exception as `ignore sub`, and moves marks after `mark` attached them."""
     names = tuple(f"uni{code:04X}" for code in (*range(0x41, 0x5B), *range(0x61, 0x7B), *range(0xC0, 0xCE)))
     root, *contexts = names
@@ -155,7 +164,7 @@ def test_feature_code_stays_within_offsets_and_moves_marks_after_attaching_them(
     ctx = (*(f"sub [uni0628 uni0644] {root}' {name} by {name};" for name in contexts), f"ignore sub uni0628 {root}' {root};")
     features = f"feature rlig {{ sub uni0644 uni0627 by uni0644_uni0627; sub uni0628 uni0627 by uni0628_uni0627; }} rlig;\nfeature calt {{ {' '.join(ctx)} }} calt;"
     data = draw_ttf(glyphs, features=features)
-    build = settled(built(CompiledFont(data=data), NASKH, corpus=corpus))
+    build = settled(built(OpenTypeFont(data=data), NASKH))
     with StringIO(build.ufo.features.text) as source:
         statements = Parser(source, glyphNames=build.font.order).parse().statements
     lookups = tuple(block.statements for block in statements if isinstance(block, ast.LookupBlock))

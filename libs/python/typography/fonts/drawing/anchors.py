@@ -19,19 +19,17 @@ lazy from ufo2ft.featureWriters.markFeatureWriter import LIGA_SEPARATOR, MARK_PR
 lazy from ufo2ft.filters.propagateAnchors import anchors_traversing_components, get_xy_rotation, rename_anchor_for_scale
 lazy import ufoLib2.objects
 
-lazy from rasm.fonts.compiled import CompiledFont
-lazy from rasm.fonts.corpora import Corpus
 lazy from rasm.fonts.drawing import measures
 lazy from rasm.fonts.faces import Face
 lazy from rasm.fonts.sources.glyphs import Anchor, Glyph, Role, Side, Source
-lazy from rasm.fonts.sources.lookups import ChainedAdjustment, ChainedSubstitution, Context, LigatureSubstitution, SingleSubstitution, ValueRecord
+lazy from rasm.fonts.sources.lookups import ChainedAdjustment, ChainedSubstitution, Context, Substitution, ValueRecord
 lazy from rasm.fonts.sources.outlines import Box, Outline
 lazy from rasm.records.faults import Outcome
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def anchored(source: Source, face: Face, original: CompiledFont, corpus: Corpus, /) -> Outcome[Source]:
+def anchored(source: Source, face: Face, /) -> Outcome[Source]:
     """Anchors every letter, ligature and mark, sets composite marks on their bases, moves dots off a joined neighbor under `calt`, and moves marks off a neighbor after `mark`.
 
     Returns:
@@ -39,22 +37,23 @@ def anchored(source: Source, face: Face, original: CompiledFont, corpus: Corpus,
     """
 
     def finished(_: Glyph, stem: Box, scale: Transform, /) -> Source:
-        done = _attached(source, face, original, corpus, stem, scale.xx)
+        done = _attached(source, face, stem, scale.xx)
         letters, bases = accumulate(tuple(drawn for glyph in done.by_role(role) if (drawn := done.drawn(glyph.name.text)).outline) for role in (Role.LETTER, Role.LIGATURE))
         boxes = {glyph.name.text: box for glyph in bases if (box := glyph.outline.bounds)}
         alternates, dots, variants = _parted(done, face, letters, boxes)
         moves = (*_lifted(done, face, bases, boxes, variants, side) for side in Side)
         return copy.replace(done.replaced(*alternates), lookups=(*done.lookups, *dots, *moves))
 
-    return measures.placement(source, original, face.script.stem).map(lambda placed: finished(*placed))
+    return measures.placement(source, face.script.stem).map(lambda placed: finished(*placed))
 
 
 # --- [ATTACHMENT]
 
 
-def _attached(source: Source, face: Face, original: CompiledFont, corpus: Corpus, stem: Box, scale: float, /) -> Source:
+def _attached(source: Source, face: Face, stem: Box, scale: float, /) -> Source:
     """Sets anchors at the original's median mark clearance in each corpus letter form, spaces as the stem and kashida, and carries them through components."""
-    script, marked = face.script, original.marks
+    script, corpus, original = face.script, face.coverage.corpus, source.original
+    marked = original.marks
     above, below = (
         scale
         * measures.middle(
@@ -76,7 +75,7 @@ def _attached(source: Source, face: Face, original: CompiledFont, corpus: Corpus
         "wide": max((width for _, width in marks), default=stem.width),
     }
     anchorable = {*(glyph.name.text for glyph in source.glyphs if glyph.role in {Role.LETTER, Role.LIGATURE, Role.MARK}), *(source.key(code) for code in (script.dotted_circle,) if code is not None)}
-    seat = partial(_seated, above, below, face.proportions.mark_gap * source.upem, widths, stem)
+    seat = measures.naming(partial(_seated, above, below, face.proportions.mark_gap * source.upem, widths, stem))
     placed = source.replaced(*(seat(glyph) for glyph in source.glyphs if glyph.name.text in anchorable and not glyph.components))
     seats = tuple(
         anchor
@@ -253,9 +252,9 @@ def _parted(source: Source, face: Face, letters: tuple[Glyph, ...], boxes: Mappi
     }
     variants = {name: (name, *(glyph.name.text for _, glyph in held)) for name, held in groupby(alternates.items(), key=lambda item: item[0][0])}
     rules = tuple(
-        Context[tuple[SingleSubstitution | LigatureSubstitution, ...]](
+        Context[tuple[Substitution, ...]](
             backtrack=(others,) * (not after),
-            input=(((name,), (SingleSubstitution(features=frozendict(), mapping=frozendict({name: alternates[name, motion].name.text})),)),),
+            input=(((name,), (Substitution(features=frozendict(), rules=frozendict({(name,): (alternates[name, motion].name.text,)})),)),),
             lookahead=(others,) * after,
         )
         for (name, after, motion), held in groupby(moves, key=lambda row: row[:3])

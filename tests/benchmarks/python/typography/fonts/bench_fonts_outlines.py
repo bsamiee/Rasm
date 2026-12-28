@@ -10,8 +10,9 @@ import re
 import msgspec
 import pytest
 
-from rasm.fonts.compiled import CompiledFont, GlyphRun, PositionedGlyph
-from rasm.fonts.faces import Face
+from rasm.fonts.faces import Proportions
+from rasm.fonts.opentype import GlyphRun, OpenTypeFont, PositionedGlyph
+from rasm.fonts.scripts.languages import Script
 from rasm.fonts.sources.outlines import Box, Outline
 from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced
 
@@ -50,7 +51,7 @@ def _flat(boxes: tuple[Box | None, ...], /) -> tuple[float | None, ...]:
 
 
 @pytest.fixture(scope="module")
-def glyphs(naskh: CompiledFont) -> tuple[Outline, ...]:
+def glyphs(naskh: OpenTypeFont) -> tuple[Outline, ...]:
     """Returns the outline of every glyph of the original that fills any area."""
     return tuple(outline for name in naskh.order if (outline := naskh.outline(name)).area > 0)
 
@@ -59,7 +60,7 @@ def glyphs(naskh: CompiledFont) -> tuple[Outline, ...]:
 
 
 @pytest.mark.parametrize("split", [pytest.param(_words, id="span=word"), pytest.param(lambda _, outlines: (tuple(filter(None, outlines)),), id="span=line")])
-def test_outline_union(benchmark: BenchmarkFixture, naskh: CompiledFont, naskh_runs: tuple[GlyphRun, ...], split: Callable[[GlyphRun, tuple[Outline, ...]], tuple[tuple[Outline, ...], ...]]) -> None:
+def test_outline_union(benchmark: BenchmarkFixture, naskh: OpenTypeFont, naskh_runs: tuple[GlyphRun, ...], split: Callable[[GlyphRun, tuple[Outline, ...]], tuple[tuple[Outline, ...], ...]]) -> None:
     """Unites the placed glyphs of each word or whole line of shaped corpus runs, joins and marks overlapping, each union spanning its glyphs' joint extent."""
     spans = tuple(*split(run, naskh.outlines(run)) for run in naskh_runs)
 
@@ -97,7 +98,7 @@ def test_outline_offset(benchmark: BenchmarkFixture, glyphs: tuple[Outline, ...]
 @pytest.mark.parametrize("select", [pytest.param(_attached, id="pair=mark"), pytest.param(_adjacent, id="pair=letter")])
 def test_outline_gap(
     benchmark: BenchmarkFixture,
-    naskh: CompiledFont,
+    naskh: OpenTypeFont,
     naskh_runs: tuple[GlyphRun, ...],
     select: Callable[[tuple[tuple[PositionedGlyph, Outline], ...], frozenset[str]], tuple[tuple[Outline, Outline], ...]],
 ) -> None:
@@ -123,10 +124,11 @@ def test_outline_gap(
     benchmark.extra_info |= {"digest": digest_bytes(msgspec.json.encode(tuple(round(value, 2) for value in gaps))), **counted(run, calls=4), **traced(run)}
 
 
-def test_outline_restroked(benchmark: BenchmarkFixture, face: Face, naskh: CompiledFont) -> None:
+def test_outline_restroked(benchmark: BenchmarkFixture, naskh: OpenTypeFont) -> None:
     """Restrokes each vowel mark the original draws to the pen the face's least mark weight gives its stem stroke, as the marks step does, each fit no farther from the pen than its mark was or within a twentieth of it."""
-    pen = face.proportions.mark_weights[0] * naskh.outline(naskh.encoded[face.script.stem]).stroke
-    marks = tuple(filter(None, (naskh.outline(naskh.encoded[code]) for code in sorted(face.script.marks.keys() & naskh.encoded.keys()))))
+    script, proportions = Script(), Proportions()
+    pen = proportions.mark_weights[0] * naskh.outline(naskh.encoded[script.stem]).stroke
+    marks = tuple(filter(None, (naskh.outline(naskh.encoded[code]) for code in sorted(script.marks.keys() & naskh.encoded.keys()))))
 
     def run() -> tuple[Outline, ...]:
         return tuple(mark.restroked(pen) for mark in _fresh(marks))

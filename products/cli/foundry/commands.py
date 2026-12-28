@@ -24,7 +24,7 @@ def build(declaration: Path, /, *names: str, output: Path | None = None, folders
     Args:
         declaration: File declaring the set.
         names: Families or faces, the whole set without one.
-        output: Folder of the set's sources, fonts and reports, in the program's cache folder when omitted.
+        output: Folder of the set's sources, fonts and findings, in the program's cache folder when omitted.
         folders: Folders of the program.
 
     Returns:
@@ -39,11 +39,11 @@ def check(declaration: Path, /, *names: str, output: Path | None = None, folders
     Args:
         declaration: File declaring the set.
         names: Families or faces, the whole set without one.
-        output: Folder of the set's sources, fonts and reports, in the program's cache folder when omitted.
+        output: Folder of the set's sources, fonts and findings, in the program's cache folder when omitted.
         folders: Folders of the program.
 
     Returns:
-        A report of each face that passes, or its faults.
+        A report of each face that passes, or a line for each thing one misses.
     """
     return _reported(Project.check, "checked", _opened(declaration, names, output, folders))
 
@@ -54,7 +54,7 @@ def approve(declaration: Path, /, *names: str, output: Path | None = None, folde
     Args:
         declaration: File declaring the set.
         names: Families or faces, the whole set without one.
-        output: Folder of the set's sources, fonts and reports, in the program's cache folder when omitted.
+        output: Folder of the set's sources, fonts and findings, in the program's cache folder when omitted.
         folders: Folders of the program.
 
     Returns:
@@ -70,7 +70,7 @@ async def publish(declaration: Path, destination: Path, /, *names: str, output: 
         declaration: File declaring the set.
         destination: Folder the published files write to.
         names: Families or faces, the whole set without one.
-        output: Folder of the set's sources, fonts and reports, in the program's cache folder when omitted.
+        output: Folder of the set's sources, fonts and findings, in the program's cache folder when omitted.
         folders: Folders of the program.
 
     Returns:
@@ -101,13 +101,9 @@ async def _reported(
         case Ok(project):
             async with as_completed(*(step(project, family) for family in project.families)) as finished:
                 async for family in finished:
-                    for line in _lines(family.return_value, state):
-                        yield line  # ruff: ignore[yield-in-context-manager-in-async-generator]
-
-
-def _lines(family: Outcome[tuple[Built, ...]], state: Literal["checked", "approved"] | None, /) -> tuple[Outcome[Report], ...]:
-    match family:
-        case Error(faults):
-            return (Error(faults),)
-        case Ok(builds):
-            return tuple(Ok(done.reported(state)) for done in builds)
+                    match family.return_value:
+                        case Error(faults):
+                            yield Error(faults)  # ruff: ignore[yield-in-context-manager-in-async-generator]
+                        case Ok(builds):
+                            for done in builds:
+                                yield Ok(done.reported(state))  # ruff: ignore[yield-in-context-manager-in-async-generator]

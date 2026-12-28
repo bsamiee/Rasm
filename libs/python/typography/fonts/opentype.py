@@ -1,11 +1,11 @@
-"""Compiled fonts: their characters, tables and drawings, and text shaped with them through HarfBuzz."""
+"""OpenType fonts as built: their characters, records, metrics and drawings, and text shaped with them through HarfBuzz."""
 
-from copy import copy
-from dataclasses import dataclass
+from copy import copy, replace
+from dataclasses import dataclass, fields
 from datetime import datetime
 from functools import cache, cached_property, partial, reduce
 from typing import Annotated, Literal
-lazy from collections.abc import Callable, Mapping, Sequence
+lazy from collections.abc import Callable, Collection, Mapping, Sequence
 lazy from datetime import UTC
 lazy from io import BytesIO
 lazy from itertools import accumulate, groupby, islice
@@ -22,24 +22,77 @@ lazy from fontTools.ufoLib.errors import UFOLibError
 lazy import ufo2ft
 lazy import ufo2ft.errors
 lazy import ufoLib2
-lazy from uharfbuzz import Buffer, Face, Font, OTLayoutGlyphClass, OTNameIdPredefined, shape
+lazy from uharfbuzz import Buffer, Face, Font, OTLayoutGlyphClass, shape
 
-lazy from rasm.fonts.metrics import VerticalMetrics
 lazy from rasm.fonts.sources.outlines import Box, Outline
 lazy from rasm.records.faults import Fault, Outcome, Reason
 lazy from rasm.records.files import read_bytes
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+INFO_NAMES = frozendict({
+    0: "copyright",
+    7: "trademark",
+    8: "openTypeNameManufacturer",
+    9: "openTypeNameDesigner",
+    10: "openTypeNameDescription",
+    11: "openTypeNameManufacturerURL",
+    12: "openTypeNameDesignerURL",
+    13: "openTypeNameLicense",
+    14: "openTypeNameLicenseURL",
+    19: "openTypeNameSampleText",
+})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 class FontInfo(msgspec.Struct, frozen=True, kw_only=True):
-    """Records a font carries about itself, the version as its major and thousandth parts."""
+    """What a font states about itself.
+
+    Attributes:
+        created: When its first version was drawn.
+        version: Major part and thousandths.
+        vendor: Registered identifier of its foundry.
+        embedding: Bits of `fsType` it sets, the uses its license permits in a document.
+        names: Credits, trademark and license by OpenType name identifier (9 the designer, 13 the license), without the names its face gives it.
+    """
 
     created: Annotated[datetime, msgspec.Meta(tz=True)]
     version: tuple[int, int]
-    copyright: str | None = None
-    designer: str | None = None
     vendor: str | None = None
+    embedding: tuple[int, ...] = ()
+    names: frozendict[int, str] = frozendict()
+
+
+class VerticalMetrics(msgspec.Struct, frozen=True, kw_only=True):
+    """Vertical metrics in font units, the descender negative and the Windows descent positive, with the slant, caret offset and lowest readable size a font states beside them."""
+
+    ascender: int
+    descender: int
+    line_gap: int = 0
+    win_ascent: int
+    win_descent: int
+    x_height: int = 0
+    cap_height: int = 0
+    caret_offset: int = 0
+    italic_angle: float = 0.0
+    lowest_ppem: int = 6
+
+    @property
+    def line_height(self) -> int:
+        """Distance between the baselines of two lines."""
+        return self.ascender - self.descender + self.line_gap
+
+    def aligned(self, family: Collection[VerticalMetrics], /) -> VerticalMetrics:
+        """Returns these metrics at the line of the family's tallest font and the family's greatest Windows extents, the values every font of a family shares."""
+        tallest = max(family, key=lambda metrics: metrics.ascender - metrics.descender, default=self)
+        return replace(
+            self,
+            ascender=tallest.ascender,
+            descender=tallest.descender,
+            win_ascent=max((metrics.win_ascent for metrics in family), default=self.win_ascent),
+            win_descent=max((metrics.win_descent for metrics in family), default=self.win_descent),
+        )
 
 
 class PositionedGlyph(msgspec.Struct, frozen=True, kw_only=True):
@@ -80,49 +133,57 @@ class GlyphRun(msgspec.Struct, frozen=True, kw_only=True):
 
 
 @dataclass(frozen=True, kw_only=True)
-class CompiledFont:
+class OpenTypeFont:
     """TrueType or OpenType file contents, or one font of a collection by its number, with what HarfBuzz and fontTools read from them cached for as long as the font is held."""
 
     data: bytes
     number: int = 0
 
+    def __getstate__(self) -> dict[str, object]:
+        """Returns the fields alone, as what HarfBuzz read stays in its process."""
+        return {field.name: getattr(self, field.name) for field in fields(self)}
+
     # --- [CONSTRUCTION]
 
     @staticmethod
-    def of(data: bytes, /, *, number: int = 0) -> Outcome[CompiledFont]:
+    def of(data: bytes, /, *, number: int = 0) -> Outcome[OpenTypeFont]:
         """Opens TrueType, OpenType, WOFF or WOFF2 contents, or one font of a collection by its number.
 
         Returns:
             Ok(font), `UNREADABLE` for contents HarfBuzz reads no glyph from.
         """
         try:
-            font = CompiledFont.of_tables(TTFont(BytesIO(data), recalcBBoxes=False)) if data[:4] in {b"wOFF", b"wOF2"} else CompiledFont(data=data, number=number)
+            font = OpenTypeFont.of_tables(TTFont(BytesIO(data), recalcBBoxes=False)) if data[:4] in {b"wOFF", b"wOF2"} else OpenTypeFont(data=data, number=number)
         except TTLibError as error:
             return Error(Fault.of(Reason.UNREADABLE, "font", error))
         return Ok(font).filter_with(lambda held: held.native.glyph_count > 0, lambda _: Fault.of(Reason.UNREADABLE, "font", "HarfBuzz reads no glyph"))
 
     @staticmethod
-    def read(path: Path, /, *, number: int = 0) -> Outcome[CompiledFont]:
-        """Reads a font file, or compiles the drawings of a UFO.
+    def read(path: Path, /, *, number: int = 0) -> Outcome[OpenTypeFont]:
+        """Reads a font file, or compiles the drawings of a UFO, dated 1970 where it states no date, so equal drawings give equal bytes.
 
         Returns:
             Ok(font), `UNREADABLE` for a missing file, contents that are no font, or a UFO that does not compile.
         """
         if path.suffix.casefold() not in {".ufo", ".ufoz"}:
-            return read_bytes(path).bind(partial(CompiledFont.of, number=number))
+            return read_bytes(path).bind(partial(OpenTypeFont.of, number=number))
         try:
-            return Ok(CompiledFont.of_tables(ufo2ft.compileTTF(ufoLib2.Font.open(path), useProductionNames=False)))
+            ufo = ufoLib2.Font.open(path)
+            ufo.info.openTypeHeadCreated = ufo.info.openTypeHeadCreated or f"{datetime.fromtimestamp(0, UTC):%Y/%m/%d %H:%M:%S}"
+            tables = ufo2ft.compileTTF(ufo, useProductionNames=False)
+            tables["head"].modified = tables["head"].created
+            return Ok(OpenTypeFont.of_tables(tables))
         except (UFOLibError, ufo2ft.errors.Error, FeatureLibError) as error:
             return Error(Fault.of(Reason.UNREADABLE, path, error))
 
     @staticmethod
-    def of_tables(tables: TTFont, /) -> CompiledFont:
+    def of_tables(tables: TTFont, /) -> OpenTypeFont:
         """Returns the font open fontTools tables hold as they are now, their timestamp left as set."""
         saved = copy(tables)
         saved.flavor, saved.recalcTimestamp = None, False
         with BytesIO() as buffer:
             saved.save(buffer, reorderTables=None)
-            return CompiledFont(data=buffer.getvalue())
+            return OpenTypeFont(data=buffer.getvalue())
 
     # --- [TABLES]
 
@@ -189,15 +250,15 @@ class CompiledFont:
 
     @cached_property
     def info(self) -> FontInfo:
-        """Records the tables state about the font."""
+        """What the tables state about the font."""
         head, os2, named = vars(self.tables["head"]), vars(self.tables["OS/2"]), self.tables["name"].getDebugName
         return msgspec.convert(
             {
                 "created": datetime.fromtimestamp(head["created"] + epoch_diff, UTC),
                 "version": divmod(round(head["fontRevision"] * 1000), 1000),
-                "copyright": (named(OTNameIdPredefined.COPYRIGHT) or "").strip() or None,
-                "designer": (named(OTNameIdPredefined.DESIGNER) or "").strip() or None,
                 "vendor": os2["achVendID"].strip() or None,
+                "embedding": tuple(bit for bit in range(16) if os2["fsType"] >> bit & 1),
+                "names": {number: text for number in INFO_NAMES if (text := (named(number) or "").strip())},
             },
             FontInfo,
         )
@@ -288,7 +349,7 @@ class CompiledFont:
         """Returns the glyphs of a text that draw anything, each with its extent on the line."""
         return self._placed(text, language)[1]
 
-    def extent(self, text: str, language: str | None = None, /) -> Box | None:
+    def ink_bounds(self, text: str, language: str | None = None, /) -> Box | None:
         """Returns the extent of a text's drawing, `None` for a blank text or one holding a character the font lacks."""
         complete, held = self._placed(text, language)
         return reduce(Box.__or__, (box for _, box in held)) if held and complete else None
@@ -296,4 +357,4 @@ class CompiledFont:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CompiledFont", "FontInfo", "GlyphRun", "PositionedGlyph"]
+__all__ = ["FontInfo", "GlyphRun", "OpenTypeFont", "PositionedGlyph", "VerticalMetrics"]
