@@ -515,7 +515,7 @@ inline auto material_bark_damp::held(const Dual<2> right, const Dual<2> above, c
     const auto bared = [&] {
         constexpr float sharpness = 3.0F;
         constexpr float beside = 2.0F;
-        const material_detachment loss{.share = 0.5F, .size = packed_float2(0.5F * float2(furrows.length, furrows.spacing)), .raggedness = 0.6F, .seed = branch(seed, lost)};
+        const material_detachment loss{.share = 0.5F, .size = packed_float2(0.5F * float2(furrows.length, furrows.spacing)), .hurst = 0.74F, .seed = branch(seed, lost)};
         return loss.torn(grown, (since * (1.0F / lasting) - 1.0F) * sharpness + (split ? crack.influence(0.25F * furrows.spacing) * beside : Dual<2>())).share;
     };
     const Dual<2> old = harvest.bare || since.value <= 0.0F ? Dual<2>() : lasting > 0.0F ? bared() * sound : sound;

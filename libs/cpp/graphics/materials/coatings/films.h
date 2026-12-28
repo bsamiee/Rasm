@@ -335,7 +335,7 @@ inline auto material_wrinkles::operator()(const Surface_location at, const Dual<
     constexpr float mean = 0.8F;
     constexpr float2 setting(0.8F, 1.2F);
     const auto skinned = [&] {
-        const Dual<2> swell = ruggedness(at, 2.0F * spacing, 0.0F, seed);
+        const Dual<2> swell = undulation(at, 2.0F * spacing, seed);
         const Dual<2> ridge = sqrt(squared(swell.without_unresolved_variance()) + (mean * mean * swell.variance + crease * crease)) - mean;
         const Dual<2> lost(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, swell.slope_covariance);
         return (ridge + lost) * (onset > 0.0F ? smoothstep(setting.x * onset, setting.y * onset, thickness) : Dual<2>(1.0F)) * depth;

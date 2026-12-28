@@ -251,7 +251,7 @@ inline auto material_lifts::laid(const Surface_location at, const Pattern_period
 
     const Surface_state skin = cast.raised(imprint);
     const auto joined = [&] {
-        const Dual<2> broken = saturate(0.5F + ruggedness(held.site, metal::max(leakage, finest_relief), metal::exp2(-brownian), branch(panels.seed, crumbs)) * 0.5F);
+        const Dual<2> broken = saturate(0.5F + rough(held.site, metal::max(leakage, finest_relief), brownian, branch(panels.seed, crumbs)) * 0.5F);
         const Dual<2> standing = joint.recess < 0.0F ? open * broken : open;
         const Surface_state filling = joint.bedded(cast).raised((1.0F - standing) * joint.recess);
         return pierced(pointed(skin, filling.with<&Surface_state::surface>(held.surface))).with<&Surface_state::stock, &Surface_state::period>(held.stock, held.period);

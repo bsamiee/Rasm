@@ -61,7 +61,7 @@
         "zellige": {
             "cell": "stack",
             "tolerance": { "shift": [0.0004, 0.0004], "size": [0.0006, 0.0006], "tilt": [0.012, 0.012], "turn": 0.005, "thickness": 0.0008, "wander": 0.0004, "reach": 0.03 },
-            "edge": { "chips": { "share": 0.2, "size": 0.01, "slope": 0.25, "jag": 0.4, "raggedness": 0.6, "halvings": 3 }, "width": 0.0012, "depth": 0.0006, "fullness": 1.4, "corner": 0.0008 },
+            "edge": { "chips": { "share": 0.2, "size": 0.01, "slope": 0.25, "jag": 0.4, "hurst": 0.74, "halvings": 3 }, "width": 0.0012, "depth": 0.0006, "fullness": 1.4, "corner": 0.0008 },
             "size": [0.0996, 0.0996],
             "joint": [0.0014, 0.0014],
             "depth": 0.004,
@@ -88,7 +88,7 @@
             "size": [0.0993, 0.0993],
             "joint": [0.0007, 0.0007],
             "tolerance": { "shift": [0.0002, 0.0002], "size": [0.0003, 0.0003], "tilt": [0.012, 0.012], "turn": 0.006, "thickness": 0.0005, "wander": 0.00025, "reach": 0.02, "raggedness": 0.6 },
-            "edge": { "chips": { "share": 0.12, "size": 0.0025, "slope": 0.4, "jag": 0.3, "raggedness": 0.6, "halvings": 2 }, "width": 0.0, "depth": 0.0, "corner": 0.0003 },
+            "edge": { "chips": { "share": 0.12, "size": 0.0025, "slope": 0.4, "jag": 0.3, "hurst": 0.74, "halvings": 2 }, "width": 0.0, "depth": 0.0, "corner": 0.0003 },
             "turns": 1,
             "seed": 64
         },

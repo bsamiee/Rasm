@@ -33,7 +33,7 @@ typedef struct material_strip {
     float width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of the strip, 0 for a sheet over the whole face") USUAL(0.012F, 0.05F);
     float length PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of the strip, 0 for one that runs on");
     float tear PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Deviation of a torn end from a straight cut") USUAL(0.0F, 0.003F);
-    float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Deviation each halving of the width keeps along that end") USUAL(0.3F, 0.7F);
+    float hurst PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Hurst exponent of that end, 1 for smooth bays, 0.4 for ragged ones and 4 for one size alone") USUAL(0.4F, 1.0F);
     float fray PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Longest thread of the scrim left standing past a torn end") USUAL(0.0F, 0.006F);
 #ifdef __METAL_VERSION__
     auto edge(const Surface_location own, const material_interlacing scrim, const uint seed) const -> Dual<2>;
@@ -70,7 +70,7 @@ typedef struct ROLE(finish, 0.1F) material_sheeting {
     float air PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face where it does not touch what it lies on") USUAL(0.0F, 0.4F);
     float pocket PARAMETER(parameter_unit_meter, 0.00001F, 1.0F, "Size of the largest pocket of that air") USUAL(0.001F, 0.03F);
     float lift PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height the sheet stands over a pocket") USUAL(0.0F, 0.0005F);
-    float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Departure of the outline of a pocket each halving of that size keeps") USUAL(0.2F, 0.6F);
+    float hurst PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Hurst exponent of the outline of a pocket, 1 for smooth bays, 0.4 for ragged ones and 4 for one size alone") USUAL(0.4F, 1.0F);
     float drawing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius of the edges it is drawn tight over and of the hollows it bridges, 0 for a sheet laid without a pull") USUAL(0.0F, 0.1F);
     material_marks grains MEANING("Dust and grit caught beneath it, a depth below 0 standing the sheet up in a tent around each");
     packed_float3 dirt COLOR("Color of the dust its adhesive and laps caught, linear Rec.709");
@@ -100,7 +100,7 @@ struct Lapped_sheet {
 inline auto material_strip::edge(const Surface_location own, const material_interlacing scrim, const uint seed) const -> Dual<2> {
     const Dual<2> along = plane_axis(own, float2(1.0F, 0.0F));
     const Dual<2> across = plane_axis(own, float2(0.0F, 1.0F));
-    const Dual<2> torn = tear > 0.0F ? ruggedness(own, float3(metal::max(width, tear)), raggedness, seed) * tear : Dual<2>(0.0F);
+    const Dual<2> torn = tear > 0.0F ? rough(own, metal::max(width, tear), hurst, seed) * tear : Dual<2>(0.0F);
     const Dual<2> beside = width > 0.0F ? abs(across) - 0.5F * width : Dual<2>(-FLT_MAX);
     const Dual<2> end = abs(along) - 0.5F * length + torn;
     const auto frayed = [&](const uint way, const Dual<2> nearest) {
@@ -178,7 +178,7 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
         const float tight = drawing > 0.0F ? metal::saturate(held.shape(drawing).convexity.x * drawing) : 0.0F;
         const float lean = normal_quantile(metal::clamp(air, FLT_EPSILON, 1.0F - FLT_EPSILON)) + surest * (metal::saturate(bridge.value / parting) - tight);
         const float resolved = frequency_clamp(at.footprint() / pocket);
-        const Dual<2> trapped = air > 0.0F ? ruggedness(at, float3(pocket), raggedness, branch(seed, 2U)) + lean : Dual<2>(lean);
+        const Dual<2> trapped = air > 0.0F ? rough(at, pocket, hurst, branch(seed, 2U)) + lean : Dual<2>(lean);
         const Dual<2> pockets = air > 0.0F ? mix(Dual<2>(normal_survival(-lean)), shape_coverage(-trapped), resolved) : Dual<2>(float(lean > 0.0F));
         const Dual<2> lifted = pockets + (1.0F - pockets) * tents.pressed;
         const Dual<2> pillow = lift * air > 0.0F ? -expm1(max(trapped, 0.0F) * -2.0F) * (lift * resolved) : Dual<2>();

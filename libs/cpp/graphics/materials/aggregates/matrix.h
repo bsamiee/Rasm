@@ -111,7 +111,7 @@ typedef struct ROLE(substance, 0.1F) material_matrix {
 
 [[gnu::always_inline]] inline auto material_spots::settled(const Surface_state held, const Dual<2> kept, const Dual<2> amplitude) const -> Surface_state {
     constexpr float least = 0.5F;
-    constexpr float outline = 0.6F;
+    constexpr float outline = 0.74F;
     constexpr float widest = 2.0F;
 
     struct Spot_sample {
@@ -130,7 +130,7 @@ typedef struct ROLE(substance, 0.1F) material_matrix {
     const Dual<2> retained = depth > 0.0F ? kept * formed() : kept;
     const auto scattered = [&] {
         const float stray = metal::min(widest * raggedness, 1.0F - 0.5F * grading);
-        const Dual<2> ragged = raggedness > 0.0F ? max(ruggedness(at, size, outline, branch(seed, 1U)) * raggedness, -stray) : Dual<2>();
+        const Dual<2> ragged = raggedness > 0.0F ? max(rough(at, size, outline, branch(seed, 1U)) * raggedness, -stray) : Dual<2>();
         const auto painted = [&](const Spot_sample before, const Boolean_element<2> spot) {
             const Dual<2> distance = length(spot.local) + ragged;
             const Dual<2> cover = shape_coverage((distance - 1.0F) * spot.radius, grading * spot.radius);

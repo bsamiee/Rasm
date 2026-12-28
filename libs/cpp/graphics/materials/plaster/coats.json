@@ -6,7 +6,7 @@
     },
     "material_application": {
         "sand_float": { "marks": "floated_sand", "pass": [0.18, 0.09], "overlap": 0.3, "swing": 3.1416, "bow": 8.0, "feather": 0.03, "load": 0.05, "burnish": 0.05, "seed": 22 },
-        "sponge_float": { "base": "sand_float", "stipple": [0.008, 0.006], "relief": 0.00012, "persistence": 0.62, "peaking": 0.3 }
+        "sponge_float": { "base": "sand_float", "stipple": [0.008, 0.006], "relief": 0.00012, "hurst": 0.69, "peaking": 0.3 }
     },
     "material_stones": {
         "thrown_pebbles": {
@@ -321,7 +321,7 @@
                 "load": 0.25,
                 "stipple": [0.16, 0.1],
                 "relief": 0.0014,
-                "persistence": 0.5,
+                "hurst": 1.0,
                 "burnish": 0.12,
                 "darkening": -0.05,
                 "push": 0.03,
@@ -476,7 +476,7 @@
                         "push": 0.03,
                         "pressed": 0.25,
                         "returned": [0.5, 0.5],
-                        "seed": 42
+                        "seed": 42, "hurst": 4.0
                     },
                     "thickness": 0.004,
                     "struck": 1.5,

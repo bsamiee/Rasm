@@ -183,7 +183,7 @@
             "lifts": "cast_in_place",
             "form": "sawn_boards",
             "ties": "plugged",
-            "skin": { "share": 0.02, "size": [0.09, 0.015], "raggedness": 0.62, "seed": 71 },
+            "skin": { "share": 0.02, "size": [0.09, 0.015], "hurst": 0.69, "seed": 71 },
             "depth": 0.0014,
             "seed": 8
         },
@@ -194,7 +194,7 @@
             "cement": "lean",
             "form": "worn_boards",
             "ties": { "radius": 0.0 },
-            "skin": { "share": 0.08, "size": [0.15, 0.025], "raggedness": 0.66 },
+            "skin": { "share": 0.08, "size": [0.15, 0.025], "hurst": 0.6 },
             "depth": 0.0032,
             "seed": 10
         },

@@ -11,7 +11,7 @@
                     { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.0008 }
                 ]
             },
-            "strokes": { "stipple": [0.004, 0.004], "relief": 4e-6, "persistence": 0.574, "seed": 84 },
+            "strokes": { "stipple": [0.004, 0.004], "relief": 4e-6, "hurst": 0.8, "seed": 84 },
             "seed": 84
         },
         "ground_enamel": {

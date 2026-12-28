@@ -195,7 +195,7 @@
             "seed": 58
         },
         "aubergine": { "base": "turquoise", "recipe": { "oxides": [{ "base": "manganese", "name": "manganese", "share": 0.03 }] }, "seed": 59 },
-        "brushed_turquoise": { "base": "turquoise", "film": { "leveling": 0.0012 }, "strokes": { "base": "brush", "stipple": [0.004, 0.005], "relief": 3.5e-5, "persistence": 0.574, "peaking": 0.3 }, "temperature": 1187.0, "seed": 60 },
+        "brushed_turquoise": { "base": "turquoise", "film": { "leveling": 0.0012 }, "strokes": { "base": "brush", "stipple": [0.004, 0.005], "relief": 3.5e-5, "hurst": 0.8, "peaking": 0.3 }, "temperature": 1187.0, "seed": 60 },
         "zellige_green": {
             "base": "clear",
             "source": "Glazes of the Dar el Beida palace in Meknès, 0.15 to 0.3 mm thick, https://www.researchgate.net/publication/245334100_Zelliges_from_Dar-El_Beida_Palace_in_Meknes_Morocco_Optical_Absorption_and_Raman_Spectrometry",

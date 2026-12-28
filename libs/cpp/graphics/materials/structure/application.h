@@ -17,6 +17,7 @@
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
+#include "roughness.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -87,7 +88,7 @@ typedef struct ROLE(finish, 0.5F) material_application {
     material_strands marks MEANING("Grooves and ridges bristles, stones, teeth or an edge draw along a pass, the way the tool runs");
     packed_float2 stipple PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length along the pass and width of the lumps nap, droplets or a sponge leave, 0 for none") USUAL(0.0F, 0.03F);
     float relief PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Standard deviation of the lumps") USUAL(0.0F, 0.005F);
-    float persistence PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Height each halving of their size keeps, round lumps at 0 and ragged ones above") USUAL(0.45F, 0.75F);
+    float hurst PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Hurst exponent of those lumps, 4 for round ones of one size, 1 for smooth ones and 0.4 for ragged ones") USUAL(0.4F, 4.0F);
     float peaking PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Lumps stand up as peaks above 0 and sink as pits below it");
     float burnish PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the roughness and open pores a pass of mean load closes");
     float darkening PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Change of tone where the heaviest pass closed the skin, below 0 darker") USUAL(-0.5F, 0.0F);
@@ -167,7 +168,7 @@ static inline auto shape_stipple(const Dual<2> standard, const float peaking) ->
         const float level = safe_div(leveling, run.footprint(), 1.0F);
         const float3 pitch(stipple[0], stipple[1], metal::min(stipple[0], stipple[1]));
         const auto lumps_over = [&](const float wide) {
-            return ruggedness(Surface_location{run.point, run.dx * wide, run.dy * wide}, pitch, persistence, branch(seed, key)).pulled_back(metal::float2x2(1.0F / wide));
+            return rough(Surface_location{run.point, run.dx * wide, run.dy * wide}, pitch, hurst, branch(seed, key)).pulled_back(metal::float2x2(1.0F / wide));
         };
         const auto flowed = [&]() -> Dual<2> {
             const Dual<2> laid_down = lumps_over(1.0F);
@@ -326,11 +327,10 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
             const auto square = [](const float2 v) { return float3(v * v, v.x * v.y); };
             return metal::float3x3(square(frame[0]), square(frame[1]), float3(2.0F * frame[0] * frame[1], metal::dot(frame[0], frame[1].yx)));
         };
-        const float roughest = metal::exp2(-brownian);
         const auto painted = [&](const Application_cover below, const Application_patch patch) __attribute__((always_inline)) -> Application_cover {
             const Surface_location local = patch.path.location();
-            const auto streaked = [&](const float spacing, const uint field) { return ruggedness(local, float3(circling ? spacing : size.x, spacing, spacing), roughest, branch(patch.key, field)); };
-            const auto frayed = [&] { return patch.edge + ruggedness(local, 4.0F * fade, roughest, branch(patch.key, 1U)) * (fade / farthest_deviation); };
+            const auto streaked = [&](const float spacing, const uint field) { return rough(local, float3(circling ? spacing : size.x, spacing, spacing), brownian, branch(patch.key, field)); };
+            const auto frayed = [&] { return patch.edge + rough(local, 4.0F * fade, brownian, branch(patch.key, 1U)) * (fade / farthest_deviation); };
             const Dual<2> inside = shape_coverage(fade > 0.0F && metal::abs(patch.edge.value) < border ? -frayed() : -patch.edge, fade);
             const Application_lane run = run_at(patch);
             const Dual<2> reaching = compliance > 0.0F ? run.load + (ground.height - ground.plane) * (1.0F / compliance) : run.load;

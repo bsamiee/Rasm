@@ -7,6 +7,7 @@
 #include "sawing.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/coverage.h"
@@ -175,7 +176,7 @@ typedef struct material_buds {
 typedef struct material_fibers {
     float bundle PARAMETER(parameter_unit_meter, 0.00001F, 0.01F, "Width of the widest bundle of fibers") USUAL(0.0003F, 0.003F);
     float length PARAMETER(parameter_unit_meter, 0.001F, 1.0F, "Length of a bundle, and of the run a vessel keeps before it weaves aside") USUAL(0.01F, 0.2F);
-    float persistence PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Contrast each halving of their width keeps") USUAL(0.4F, 0.8F);
+    float hurst PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Hurst exponent of the contrast between bundles, 1 where it drifts smoothly, 0.4 for a ragged one and 4 for bundles of one size alone") USUAL(0.3F, 1.0F);
     float contrast PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of density between bundles") USUAL(0.02F, 0.3F);
     float fray PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Distance a bundle strays through the years, which frays their edges on a face") USUAL(0.0F, 0.0005F);
     float swelling PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height solid wood stands above hollow wood once cut") USUAL(0.0F, 0.0001F);
@@ -235,7 +236,7 @@ typedef struct material_log_stain {
     float width PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Distance across the grain between places it reached") USUAL(0.005F, 0.1F);
     float length PARAMETER(parameter_unit_one, 0.1F, 1000.0F, "Length of such a place along the stem over its width") USUAL(1.0F, 40.0F);
     float radial PARAMETER(parameter_unit_one, 0.1F, 100.0F, "Length of such a place along the rays over its width, wedges that narrow toward the pith above 1") USUAL(1.0F, 8.0F);
-    float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Departure of its outline each halving keeps") USUAL(0.3F, 0.7F);
+    float hurst PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Hurst exponent of its outline, 1 for smooth bays, 0.4 for ragged ones and 4 for one size alone") USUAL(0.4F, 1.0F);
     float fading PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Deviations of that outline over which it fades, 0 for a sharp edge") USUAL(0.05F, 1.0F);
     float line PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Width of that line, 0 for none") USUAL(0.0F, 0.0015F);
     float sapwood PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Wood it keeps to: sapwood alone at 1, heartwood alone at -1, both at 0");
@@ -821,7 +822,7 @@ static inline auto sample_fiber_orientation(const material_log_anatomy wood, con
     const Grain_point wound = wood.interlock > 0.0F || lean != 0.0F ? straight.wound(angle.mapped(lean, gain, 2.0F * lean * gain), metal::max(fibers.bundle, wood.ring)) : straight;
     return {
         wound,
-        relief_bands(wound.position(), float3(fibers.length, fibers.bundle, fibers.bundle), fibers.persistence, branch(field, 2U)).height,
+        self_affine(wound.position().at, float3(fibers.length, fibers.bundle, fibers.bundle), fibers.hurst, branch(field, 2U)).height,
         safe_normalize(grained + lean * metal::cross(outward, grained))
     };
 }
@@ -911,7 +912,7 @@ inline auto material_shakes::opened(const Grain_point at, const float scale, con
 }
 
 inline auto material_log_stain::reached(const Grain_point at, const float radius, const uint field) const -> float2 {
-    const Dual<2> outline = ruggedness(at.wedged(radius, radial).location(), float3(length, 1.0F, 1.0F) * width, raggedness, field);
+    const Dual<2> outline = rough(at.wedged(radius, radial).location(), float3(length, 1.0F, 1.0F) * width, hurst, field);
     const Dual<2> metric = metric_relief(at.location(), outline);
     const float beside = 0.5F * line * metal::max(metal::sqrt(metal::length_squared(metric.slope) + metric.slope_variance()), 0.5F / width);
     const auto covered = [&](const float shift, const float blend) { return patches(outline + shift, share, blend).value; };
