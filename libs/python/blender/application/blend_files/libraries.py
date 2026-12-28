@@ -158,17 +158,8 @@ def _is_library_context(value: object, /) -> TypeIs[AbstractContextManager[tuple
 
 
 def create_override[T: bpy.types.ID](block: T, /, *, remap_local_usages: bool = False) -> Outcome[T]:
-    """Overrides one linked data-block. A temporary local user makes an indirect link direct until the override holds it. `remap_local_usages` redirects existing local users too."""
-
-    def override(linked: bpy.types.ID) -> bpy.types.ID | None:
-        with ExitStack() as scope:
-            if linked.is_library_indirect and not linked.is_missing:
-                user = bpy.data.collections.new(linked.name)
-                scope.callback(bpy.data.collections.remove, user)
-                user["reference"] = linked
-            return linked.override_create(remap_local_usages=remap_local_usages)
-
-    return _created(block, override)
+    """Overrides one linked data-block. `remap_local_usages` points local users of the linked one at the override."""
+    return _created(block, lambda linked: linked.override_create(remap_local_usages=remap_local_usages))
 
 
 def create_override_hierarchy[T: bpy.types.ID](block: T, view_layer: bpy.types.ViewLayer, /, *, reference: bpy.types.ID | None = None, do_fully_editable: bool = False) -> Outcome[T]:
@@ -178,7 +169,17 @@ def create_override_hierarchy[T: bpy.types.ID](block: T, view_layer: bpy.types.V
 
 
 def _created[T: bpy.types.ID](block: T, override: Callable[[bpy.types.ID], bpy.types.ID | None], /) -> Outcome[T]:
-    return bpy_call(block, override, block).bind(lambda made: Ok(made) if isinstance(made, type(block)) else Error(Fault.of(Reason.ABSENT, block, member="library override")))
+    """Gives an indirect link a local user until the override holds it, as Blender overrides direct links alone."""
+
+    def create() -> bpy.types.ID | None:
+        with ExitStack() as scope:
+            if block.is_library_indirect and not block.is_missing:
+                user = bpy.data.collections.new(block.name)
+                scope.callback(bpy.data.collections.remove, user)
+                user["reference"] = block
+            return override(block)
+
+    return bpy_call(block, create).bind(lambda made: Ok(made) if isinstance(made, type(block)) else Error(Fault.of(Reason.ABSENT, block, member="library override")))
 
 
 def overridden_properties(block: bpy.types.ID, /) -> Outcome[tuple[Descriptor[bpy.types.Property], ...]]:
