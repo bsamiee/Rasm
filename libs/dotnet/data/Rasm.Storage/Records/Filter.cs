@@ -220,7 +220,7 @@ public static class Filter {
                 MemberExpression { Member.Name: nameof(Option<>.IsNone), Expression: { } source } when OptionalColumn(source) is { } column => new Filter<T>.IsNull(column),
                 MemberExpression { Member.Name: nameof(Option<>.IsSome) or nameof(Nullable<>.HasValue), Expression: { } source } when OptionalColumn(source) is { } column
                     => !new Filter<T>.IsNull(column),
-                _ when ColumnRef.Read<T>(body, row) is { } column => new Filter<T>.Compare(column, CompareOp.Eq, true),
+                _ when ColumnRef.Read<T>(body, row) is { } column => new Filter<T>.Compare(column, CompareOp.Eq, Value: true),
                 _ => throw Unsupported(body),
             };
 
