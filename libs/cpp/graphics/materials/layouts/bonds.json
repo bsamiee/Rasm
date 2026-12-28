@@ -131,7 +131,15 @@
     },
     "material_bond_drawing": {
         "squares": { "across": [0, 1, 0], "rise": [0, 1, 0], "perpend": "perpend", "bed": "bed" },
-        "pockets": { "base": "squares", "columns": 3, "plan": 1, "across": [0.5, 0, 0], "rise": [0.5, 0, 0], "bed": "perpend", "letters": ["lying", { "base": "lying", "name": "=" }, "upright_end", { "base": "upright_end", "name": "!" }, { "name": "o", "kind": "cavity" }] }
+        "pockets": {
+            "base": "squares",
+            "columns": 6,
+            "plan": 1,
+            "across": [0.25, 0, 0],
+            "rise": [0.5, 0, 0],
+            "bed": "perpend",
+            "letters": ["lying", { "base": "lying", "name": "=" }, { "base": "upright_end", "joined": "both" }, { "base": "upright_end", "name": "!", "joined": "both" }, { "name": "o", "kind": "cavity" }]
+        }
     },
     "material_bond": {
         "running": {
@@ -514,16 +522,16 @@
         },
         "quetta": {
             "base": "running",
-            "source": "12th Canadian Masonry Symposium, paper 151, p. 4: Flemish on both faces, upright pockets for bars, at least one and a half bricks thick. The places follow from a lap of a quarter length",
+            "source": "12th Canadian Masonry Symposium, paper 151, p. 4, fig. 3, https://www.canadamasonrydesigncentre.com/wp-content/uploads/12th_symposium/151.pdf: one and a half bricks thick, Flemish on both faces, the header of one on the middle of the stretcher of the other, and two pockets to a repeat with a bar in each. The next course is the same with its faces exchanged, so pockets stand over pockets",
             "kinds": { "[6]": "cavity" },
             "drawings": [
-                { "base": "pockets", "name": "even", "marks": ["!==", "!o|", "--|"] },
-                { "base": "pockets", "name": "odd", "marks": ["==!", "|o!", "|--"] }
+                { "base": "pockets", "name": "even", "marks": ["=!!===", "o!!o||", "----||"] },
+                { "base": "pockets", "name": "odd", "marks": ["====!!", "o||o!!", "-||---"] }
             ],
             "divisions": [
                 { "base": "courses", "units": ["even_course", "odd_course"] },
                 { "name": "even", "drawing": "even" },
-                { "name": "odd", "drawing": "odd", "shift": [0.25, 0, 0] }
+                { "name": "odd", "drawing": "odd" }
             ]
         },
         "rat_trap": {
