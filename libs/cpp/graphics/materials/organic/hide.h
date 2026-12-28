@@ -245,7 +245,7 @@ struct Follicle_relief {
     const float crowd = M_PI_F * metal::exp(set.radius_spread * set.radius_spread) * count * (1.0F - set.closed) / (cell.x * cell.y);
     const float2 covered = metal::min(crowd * radii * radii * stretch, 1.0F);
     const float2 steep = covered * (1.0F + 1.0F / (stretch * stretch)) * float2(set.depth * set.depth, 0.5F * set.rise * set.rise);
-    const Dual<2> draw = grain_deviation(skin.at, radii.x * metal::sqrt(M_PI_F * stretch), 0.0F, covered.x, branch(seed, kind + 2U));
+    const Dual<2> draw = grain_deviation(skin.at, radii.x * metal::sqrt(M_PI_F * stretch.x), 0.0F, covered.x, branch(seed, kind + 2U));
     const Dual<2> mouths = saturate(covered.x + draw * metal::sqrt(covered.x * (1.0F - covered.x))) * (1.0F - set.lid) * (1.0F - before.openness);
     const auto added = [&](const auto part, const Dual<2> mean) { return mix(before.*part + mean, near.*part, seen, 1.0F); };
     return {
