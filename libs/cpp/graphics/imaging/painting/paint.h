@@ -188,6 +188,15 @@ typedef struct SUBJECT(form) imaging_paint_spray {
     uint32_t seed SEED("Draw of the drops");
 } imaging_paint_spray;
 
+typedef struct SUBJECT(form) imaging_paint_rub {
+    float pressure PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of dry pigment the tool can lift at full contact");
+    float width PARAMETER(parameter_unit_meter, 1.0e-6F, 1.0F, "Width of the tool across its way") USUAL(0.001F, 0.02F);
+    float direction PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction on the page or turn from the drawn stroke");
+    float reach PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Farthest the tool carries powder");
+    float settling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the powder that travels only from crests into hollows");
+    float removal PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of lifted powder that leaves the page");
+} imaging_paint_rub;
+
 typedef struct imaging_paint_mist {
     float reach MEANING("Meters past an edge after which half of the paint is left, or over which it fades there");
     float pixel;
@@ -197,7 +206,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_paint_step_kind
     imaging_paint_step_kind_wash MEANING("Water, with or without pigment. Clean water is a drop, stirring and blotting lift paint"),
     imaging_paint_step_kind_brush MEANING("Marks of a loaded brush"),
     imaging_paint_step_kind_glaze MEANING("The dry painting becomes the ground of the layers after it, out of reach of their water"),
-    imaging_paint_step_kind_spray MEANING("Drops from a can or a flicked brush, through a stencil where one is drawn")
+    imaging_paint_step_kind_spray MEANING("Drops from a can or a flicked brush, through a stencil where one is drawn"),
+    imaging_paint_step_kind_rub MEANING("A finger, stump or eraser moving dry pigment on this layer")
 } imaging_paint_step_kind;
 
 typedef struct SUBJECT(form) imaging_paint_step {
@@ -214,6 +224,7 @@ typedef struct SUBJECT(form) imaging_paint_step {
     imaging_paint_wash wash;
     imaging_paint_brush brush;
     imaging_paint_spray spray;
+    imaging_paint_rub rub;
 } imaging_paint_step;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_paint_map : uint32_t {
@@ -258,8 +269,8 @@ static_assert(imaging_paint_limit_pigments == 4U * imaging_paint_limit_planes &&
 static_assert(sizeof(imaging_paint_sheet) == 24U + sizeof(shading_paper_tooth) && sizeof(imaging_paint_water) == 48U && sizeof(imaging_paint_lanes) == 32U && sizeof(imaging_paint_round) == 20U
               && sizeof(imaging_paint_wash) == 36U + 4U * imaging_paint_limit_pigments && sizeof(imaging_paint_brush) == 124U + 8U * imaging_paint_limit_pigments);
 static_assert(sizeof(imaging_paint_medium) == sizeof(imaging_paint_palette) + sizeof(imaging_paint_water)
-              && sizeof(imaging_paint_step) == 16U + sizeof(imaging_paint_wash) + sizeof(imaging_paint_brush) + sizeof(imaging_paint_spray)
-              && sizeof(imaging_paint_spray) == 32U + 4U * imaging_paint_limit_pigments && sizeof(imaging_paint_mist) == 8U && alignof(imaging_paint_step) == 4U);
+              && sizeof(imaging_paint_step) == 16U + sizeof(imaging_paint_wash) + sizeof(imaging_paint_brush) + sizeof(imaging_paint_spray) + sizeof(imaging_paint_rub)
+              && sizeof(imaging_paint_rub) == 24U && sizeof(imaging_paint_spray) == 32U + 4U * imaging_paint_limit_pigments && sizeof(imaging_paint_mist) == 8U && alignof(imaging_paint_step) == 4U);
 static_assert(imaging_paint_role_drawings + 2U * imaging_paint_limit_drawings + imaging_paint_limit_brushes <= 64U);
 
 #ifndef __METAL_VERSION__

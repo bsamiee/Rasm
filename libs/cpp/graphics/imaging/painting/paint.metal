@@ -1375,6 +1375,70 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     write_ground(under, buries ? misted() : bare, at);
 }
 
+// --- [RUBBING]
+
+[[kernel]] void imaging_paint_rubbed(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d_array<float, metal::access::read> painting [[texture(1)]],
+    metal::texture2d<float, metal::access::read> drawing [[texture(2)]],
+    metal::texture2d<float, metal::access::read> contact [[texture(3)]],
+    metal::texture2d<uint, metal::access::read> labels [[texture(4)]],
+    metal::texture2d<float, metal::access::read> numbers [[texture(5)]],
+    const constant imaging_paint_rub& rub [[buffer(0)]],
+    const constant float& pixel [[buffer(1)]]) {
+    struct Touch {
+        float2 way;
+        float pressure;
+        float height;
+    };
+
+    constexpr uint bearings = 8U;
+    constexpr uint rings = 6U;
+    constexpr float total MEANING("Sum of positive fourth powers of the cosines at eight equally spaced bearings") = 1.5F;
+    const uint2 at = grid_position();
+    const int2 extent = int2(texture_extent(painting));
+    const Painted held = Painted::of(painting, at);
+    const auto labeled = same_chart(labels, at);
+    const auto numbered = same_chart(numbers, at);
+    const auto touch = [&](const uint2 place, const thread Painted& state) {
+        const float cover = read_or(drawing, place, float4(1.0F)).w;
+        const float4 stroke = read_or(contact, place, float4(0.0F, 0.0F, 1.0F, 0.0F));
+        const float force = rub.pressure * cover * stroke.z * metal::saturate(1.0F - stroke.y * stroke.y);
+        return Touch{bearing(stroke.w + rub.direction), state.water < driest ? metal::saturate(force) : 0.0F, state.height};
+    };
+    const Touch own = touch(at, held);
+    const auto moved = [&] {
+        const auto passed = [&](const Touch from, const Touch to, const float2 axis, const float distance) {
+            const float cosine = metal::saturate(metal::dot(axis, from.way));
+            const float across = distance * wedge(axis, from.way);
+            const float near = metal::saturate(1.0F - 4.0F * across * across / (rub.width * rub.width));
+            const float down = metal::mix(1.0F, float(from.height > to.height), rub.settling);
+            const float carried = metal::min(from.pressure, to.pressure) * (1.0F - rub.removal);
+            return carried * down * near * cosine * cosine * cosine * cosine / (total * float(rings));
+        };
+        return fold(Steps<bearings * rings>(), Paint_film{}, [&](const uint tap, const Paint_film change) {
+            const uint side = tap % bearings;
+            const float2 direction = bearing(math_tau * float(side % (bearings / 2U)) / float(bearings));
+            const float2 axis = side < bearings / 2U ? direction : -direction;
+            const float distance = rub.reach * (float(tap / bearings) + 0.5F) / float(rings);
+            const int2 cell = int2(at) + int2(metal::rint(axis * (distance / pixel)));
+            const uint2 other = uint2(cell);
+            const auto exchanged = [&] {
+                const Painted there = Painted::of(painting, other);
+                const Touch beside = touch(other, there);
+                return change + there.film() * passed(beside, own, -axis, distance) - held.film() * passed(own, beside, axis, distance);
+            };
+            return metal::all(cell >= 0) && metal::all(cell < extent) && metal::any(other != at) && labeled(other) && numbered(other) ? exchanged() : change;
+        });
+    };
+    const auto rubbed = [&] {
+        const Paint_film change = rub.reach > 0.0F && rub.removal < 1.0F ? moved() : Paint_film{};
+        const Paint_film dry = (held.film() * (1.0F - own.pressure * rub.removal) + change).positive();
+        return Painted{{}, dry, held.height, held.water, held.wet, held.roughness};
+    };
+    const Painted result = own.pressure > 0.0F ? rubbed() : held;
+    result.write(output, at);
+}
+
 // --- [LAYERS]
 
 [[kernel]] void imaging_paint_glaze(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],

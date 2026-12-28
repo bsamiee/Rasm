@@ -123,7 +123,7 @@ public sealed record PaintedSheet : IEffect<PaintedSheet> {
     [Description("Paints it is made with, the first one for steps that name none")]
     public Seq<PaintMedium> Media { get; init; } = [PaintMedium.Watercolor];
 
-    [Description("Washes, marks and sprays, each laid over what the last one left")]
+    [Description("Washes, marks, sprays and rubbings, each laid over what the last one left")]
     public Seq<PaintStep> Steps { get; init; } = [PaintStep.Washed];
 
     [Description("Aim and stencil for each drawing named by a spray step, counted from one")]
@@ -160,7 +160,7 @@ public sealed record PaintFilter(PaintedSheet Work) : ImageFilter {
     [Description("Region of each pixel as a whole number. Paint stays inside its region")] public Option<Picture> Regions { get; init; }
     [Description("What strokes turn along, stop at and move with")] public FormLead Lead { get; init; } = new();
     [Description("Air over the wet sheet, in meters per second to the right and down")] public Option<Picture> Air { get; init; }
-    [Description("Pigment, water, load and coverage, then brush contact. A spray takes its aim from the first picture’s alpha and the openings of its stencil from the second’s red")]
+    [Description("Pigment, water, load and coverage, then brush contact. A rubbing reads coverage in alpha and the position across, pressure and heading in contact. A spray takes its aim from the first picture’s alpha and the openings of its stencil from the second’s red")]
     public Seq<(Option<Picture> Deposit, Option<Picture> Contact)> Strokes { get; init; }
     [Description("A map for lighting the paint elsewhere, in place of the lit painting")] public Option<PaintMap> Surface { get; init; }
 }

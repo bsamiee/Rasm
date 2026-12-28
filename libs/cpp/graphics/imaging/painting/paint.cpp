@@ -296,6 +296,13 @@ auto sprayed(Plan& plan, const Medium_resources& inputs, const imaging_paint_ste
     return step.seconds > 0.0F ? washed(plan, inputs, {.seconds = step.seconds, .wash = {.ending = 1.0F, .seed = spray.seed}}, {}, painted) : painted;
 }
 
+auto rubbed(Plan& plan, const Medium_resources& inputs, const imaging_paint_step& step, const Drawing& drawing, Painting held) -> Painting {
+    held.paint = plan.run({.function = "imaging_paint_rubbed"},
+        inputs.paint,
+        {.resources = {held.paint, drawing.deposit, drawing.contact, inputs.labels, inputs.numbers}, .records = {Record{step.rub}, Record{inputs.work.sheet.pixel}}});
+    return step.seconds > 0.0F ? washed(plan, inputs, {.seconds = step.seconds, .wash = {.ending = 1.0F}}, {}, held) : held;
+}
+
 auto glazed(Plan& plan, const Medium_resources& below, const Medium_resources& inputs, const Painting& held) -> Painting {
     const std::array outputs{inputs.paint, inputs.ground};
     const auto dry =
@@ -323,6 +330,7 @@ auto carried(const imaging_paint_work& work, const scheduling_request& request) 
         return every(within("steps.drawing", step.drawing, paints && !holds(imaging_paint_role_picture) ? 1.0 : 0.0, drawn ? double{imaging_paint_limit_drawings} : 0.0, row),
             within("steps.medium", step.medium, 0.0, work.medium_count, row),
             entry_within_limits<&imaging_paint_work::steps>(step, row, step.seconds),
+            step.kind == imaging_paint_step_kind_rub ? entry_within_limits<&imaging_paint_work::steps>(step, row, step.rub) : std::expected<void, scheduling_refusal>{},
             sprays ? every(entry_within_limits<&imaging_paint_work::steps>(step, row, step.spray), within("steps.spray.finest", step.spray.finest, 0.0, step.spray.coarsest, row))
                    : std::expected<void, scheduling_refusal>{},
             within("steps.brush.width", paints ? step.brush.width : 1.0F, least_normal, greatest_finite, row),
@@ -330,6 +338,8 @@ auto carried(const imaging_paint_work& work, const scheduling_request& request) 
     };
     return every(sized(request),
         within("medium_count", work.medium_count, 1.0, includes(request.held | request.wanted, imaging_paint_role_mixtures) ? 1.0 : double{imaging_paint_limit_media}),
+        within("media", borrowed(work.media, work.medium_count).size(), work.medium_count, work.medium_count),
+        within("steps", borrowed(work.steps, work.step_count).size(), work.step_count, work.step_count),
         within("before", work.before, 0.0, work.medium_count),
         supplies(request, imaging_paint_role_painted_before, "painted_before", holds(imaging_paint_role_ground_before)),
         supplies(request, imaging_paint_role_ground_before, "ground_before", holds(imaging_paint_role_painted_before)),
@@ -425,10 +435,12 @@ auto planned(const imaging_paint_work& work, const scheduling_request& request) 
                 return brushed(plan, inputs, step, drawing, under);
             case imaging_paint_step_kind_spray:
                 return sprayed(plan, inputs, step, drawing, under);
+            case imaging_paint_step_kind_rub:
+                return rubbed(plan, inputs, step, drawing, under);
             case imaging_paint_step_kind_glaze:
                 return Painting{under};
             }
-            __builtin_verbose_trap("imaging", "A step of a painting has one of four kinds");
+            __builtin_verbose_trap("imaging", "A step of a painting has one of five kinds");
         };
         const auto finished = std::ranges::fold_left(borrowed(work.steps, work.step_count), plan.holds(imaging_paint_role_painted_before) ? before() : bare(), painted);
         const auto wanted = [&](imaging_paint_role role, scheduling_format format) { return plan.wants(role) ? as_role(role, plan.picture(format)) : scheduling_resource{}; };
