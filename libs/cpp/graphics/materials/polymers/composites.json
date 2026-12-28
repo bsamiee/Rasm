@@ -16,7 +16,7 @@
         },
         "e_glass": { "source": "Index 1.547, ASTM D 276. Diameter within the 10 to 30 um of US 7886562. Lobe and grouping assumed", "diameter": 1.3e-5, "roughness": 0.15, "ior": 1.547, "disorder": 0.02, "mottle": 0.03, "relief": 0.06, "clumping": 0.45, "tuft": 4.0, "run": 600.0, "roundness": 0.8 }
     },
-    "material_constituent": { "laminating_epoxy": { "absorption": [2.0, 9.0, 45.0], "scattering": [2.0, 2.0, 3.0], "ior": 1.55, "dispersion": 0.03 }, "laminating_polyester": { "absorption": [32.0, 12.0, 24.0], "scattering": [30.0, 30.0, 32.0], "ior": 1.555, "dispersion": 0.028 } },
+    "material_constituent": { "laminating_epoxy": { "absorption": [2.0, 9.0, 45.0], "scattering": [2.0, 2.0, 3.0], "ior": 1.55, "dispersion": 0.03 }, "white_gelcoat": { "source": "Titanium dioxide in isophthalic polyester. Color assumed", "color": [0.78, 0.78, 0.75], "ior": 1.555, "roughness": 0.06, "hardness": 0.3 }, "polyvinyl_foam": { "source": "Cross-linked PVC core of 80 kg/m3, assumed", "color": [0.62, 0.56, 0.36], "free_path": [0.0012, 0.0011, 0.0007], "ior": 1.54, "roughness": 0.9, "hardness": 0.1 }, "laminating_polyester": { "absorption": [32.0, 12.0, 24.0], "scattering": [30.0, 30.0, 32.0], "ior": 1.555, "dispersion": 0.028 } },
     "material_yarn": {
         "carbon_3k": { "fiber": "carbon_filament", "color": [0.035, 0.036, 0.038], "diameter": 0.000459, "unevenness": 0.02, "reach": 0.05, "drift": 5.3, "shade": 0.03, "wander": 0.01 },
         "carbon_12k": { "base": "carbon_3k", "diameter": 0.000868, "unevenness": 0.03, "reach": 0.09, "wander": 0.03 },
@@ -262,6 +262,22 @@
             "unevenness": 0.7,
             "pinholes": { "share": 0.00024 },
             "air": { "volume": 0.012, "seed": 10 }
+        },
+        "boat_hull": {
+            "source": "Gelcoat of 0.5 mm over three mats of 450 g/m2. The gelcoat is 0.4 to 0.6 mm in general practice, recalled",
+            "base": "glass_mat",
+            "substances": [{ "name": "gelcoat", "base": "white_gelcoat" }],
+            "layup": { "plies": [{ "name": "gelcoat", "body": "fill", "thickness": 0.0005, "substance": "gelcoat" }, { "name": "mat", "count": 69 }], "repeats": 1, "seed": 14 },
+            "air": { "seed": 14 }
+        },
+        "foam_cored_hull": {
+            "source": "Skins of the hull above on each side of 15 mm of foam, assumed",
+            "base": "boat_hull",
+            "substances": [
+                { "name": "gelcoat", "base": "white_gelcoat" },
+                { "name": "foam", "base": "polyvinyl_foam" }
+            ],
+            "layup": { "plies": [{ "name": "gelcoat" }, { "name": "mat" }, { "name": "foam", "body": "fill", "thickness": 0.015, "substance": "foam" }, { "name": "back", "body": "mat", "thickness": 5e-5, "count": 69 }], "bond": 5e-5, "seed": 15 }
         },
         "boat_panel": {
             "source": "Roving and mat of the two presets above on each side of half an inch of HRH-10. Glue line of 0.15 mm assumed",

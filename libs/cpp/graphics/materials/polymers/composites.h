@@ -32,6 +32,15 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef enum material_composite_constituent : uint32_t {
+    material_composite_constituent_resin,
+    material_composite_constituent_bubble MEANING("As material_inclusions names one"),
+    material_composite_constituent_fiber,
+    material_composite_constituent_core
+} material_composite_constituent;
+
+ROWS(material_constituent);
+
 // --- [REINFORCEMENT]
 
 typedef struct SUBJECT(form) material_chips {
@@ -67,10 +76,11 @@ typedef struct SUBJECT(form) material_honeycomb {
 // --- [PLATE]
 
 typedef struct ROLE(substance, 0.3F) SUBJECT(form) material_composite {
-    material_layup layup MEANING("Sheets of the cloth, mats of the chopped bundles and cores, with the cured resin between them");
+    material_layup layup MEANING("Sheets of the cloth, mats of the chopped bundles, cores of the comb and fills, with the cured resin between them");
     material_weave cloth MEANING("Tows and draft of the sheets");
     material_chips chopped MEANING("Bundles of the mats");
     material_honeycomb core;
+    material_constituent_rows substances MEANING("Matter of the fills, each naming one: a gelcoat, a skin coat, a core of foam");
     material_constituent resin MEANING("Resin that fills the plate, as light crosses it");
     float fiber_volume PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of a ply that is fiber, the rest resin") USUAL(0.15F, 0.65F);
     float cover PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Mean depth of resin over the highest tow") USUAL(0.0F, 0.0005F);
@@ -129,22 +139,6 @@ struct Tow_section {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [WETTING]
-
-static inline auto wetted_fibers(const Band_spectrum dry, const material_fiber fiber, const float index, const float load, const Band_spectrum ground) -> Band_spectrum {
-    const auto turned = [&](const float outside) {
-        const float ratio = fiber.ior / outside;
-        return 8.0F * M_1_PI_F * load / fiber.diameter * mean_dielectric_fresnel(metal::max(ratio, 1.0F / ratio));
-    };
-    return Pigment{Pigment::from(dry).absorption * turned(1.0F), turned(index)}.over(ground);
-}
-
-static inline auto cut_fibers(const material_fiber fiber, const Band_spectrum color, const Surface_location at, const float3 axis, const float roughness) -> metal_surface_properties {
-    const float packing = 0.5F * fiber.roundness * fiber.roundness;
-    const auto exposed = Cloth_sample::lying(fiber, color.color(), axis * surface_axes(at), float3(0.0F, 0.0F, 1.0F), 0.0F, packing, 0U).lit(dielectric_surface());
-    return with<&metal_surface_properties::roughness, &metal_surface_properties::thin_wall>(beneath(exposed, color), metal::max(exposed.roughness, roughness), 0.0F);
-}
 
 // --- [CHOPPED_FIBERS]
 
@@ -278,26 +272,34 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
     const Laid_ply first = layup.laid(0U, stack);
     const bool woven = first.ply.body == material_ply_body_sheet && stack.depth > 0.0F && metal::max(cloth.warp.yarn.diameter, cloth.weft.yarn.diameter) > 0.0F;
     const bool bundled = first.ply.body == material_ply_body_mat && chopped.chips.active();
+    const bool glazed = first.ply.body == material_ply_body_sheet || first.ply.body == material_ply_body_mat;
     const bool aired = air.volume * air.grading.coarsest() > 0.0F;
     const auto matrix = layup.adhesive.surface();
-    const auto wet = [&](const Band_spectrum dry, const material_fiber fiber, const float load) {
-        return wetted_fibers(dry, fiber, resin.index(), load, Band_spectrum::reflecting(float3(layup.adhesive.color)));
+
+    const auto soaked = [&](const metal_surface_properties dry, const material_fiber fiber, const float load, const float polish) {
+        const auto turned = [&](const float outside) {
+            const float ratio = fiber.ior / outside;
+            return 8.0F * M_1_PI_F * load / fiber.diameter * mean_dielectric_fresnel(metal::max(ratio, 1.0F / ratio));
+        };
+        const Pigment wet{Pigment::from(Band_spectrum::reflecting(dry.base.rgb, dry.metamerism)).absorption * turned(1.0F), turned(resin.index())};
+        return with<&metal_surface_properties::opacity, &metal_surface_properties::roughness, &metal_surface_properties::thin_wall>(
+            beneath(dry, wet.over(Band_spectrum::reflecting(float3(layup.adhesive.color)))), 1.0F, metal::max(dry.roughness, polish), 0.0F);
     };
-    const auto scattered = [&](const float coarsening, const float density, const uint seed) {
+    const auto reinforce = [&](thread Cloth_layer& laid, const bool sheet, const float coarsening, const float density, const uint seed) __attribute__((noinline)) {
         const float scale = metal::exp2(coarsening);
-        return with<&material_chips::chips>(chopped,
-            with<&material_strands::length, &material_strands::width, &material_strands::density, &material_strands::seed>(
-                chopped.chips, chopped.chips.length * scale, chopped.chips.width * scale, density, seed));
+        const auto bundles = with<&material_strands::length, &material_strands::width, &material_strands::density, &material_strands::seed>(
+            chopped.chips, chopped.chips.length * scale, chopped.chips.width * scale, density, seed);
+        laid = sheet ? cloth.woven<true>(laid.state) : with<&material_chips::chips>(chopped, bundles).pressed(laid.state);
     };
-    const auto reinforce = [&](thread Cloth_layer& laid, const bool sheet, const float coarsening, const float density, const uint seed)
-                               __attribute__((noinline)) { laid = sheet ? cloth.woven<true>(laid.state) : scattered(coarsening, density, seed).pressed(laid.state); };
+
+    // --- [FACE]
 
     const auto faced = [&](const float sanded) -> Surface_state {
+        constexpr float most = 64.0F / 9.0F;
         const Surface_state raw = held.with<&Surface_state::height>(held.coat);
         const Surface_location site = first.seat(at);
         const float crown = woven ? tows.crown : bundled ? chopped.crown() : 0.0F;
-        const Surface_state bed =
-            raw.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::element>(matrix, 0U, branch(raw.element ^ layup.seed, 0U)).raised(Dual<2>(sanded - crown));
+        const Surface_state bed = raw.with<&Surface_state::surface, &Surface_state::element>(matrix, branch(raw.element ^ layup.seed, 0U)).raised(Dual<2>(sanded - crown));
         const auto laid = [&] {
             Cloth_layer layer{raw.with<&Surface_state::stock>(site), 0.0F};
             reinforce(layer, woven, first.ply.coarsening, chopped.chips.density, chopped.chips.seed);
@@ -307,25 +309,19 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
         const float share = fibers.opacity.value;
         const Dual<2> crest = woven ? mix(bed.height, fibers.state.height, fibers.opacity, 1.0F) : fibers.state.height;
 
-        const auto holed = [&] {
-            constexpr float most = 64.0F / 9.0F;
-            return woven ? pinholes.landed(site, 0.0F, [&](const Surface_location place) { return tows.gaps(place); }, most) : pinholes.landed(site);
-        };
-        const Impression holes = pinholes.active() && sanded <= 0.0F ? holed() : Impression{};
+        const auto crowded = [&](const Surface_location place) { return woven ? tows.gaps(place) : Dual<2>(1.0F); };
+        const Impression holes = pinholes.active() && sanded <= 0.0F ? pinholes.landed(site, 0.0F, crowded, woven ? most : 1.0F) : Impression{};
         const bool uneven = cover * unevenness * reach > 0.0F && sanded <= 0.0F;
         const Dual<2> poured = uneven ? 1.0F + unevenness * undulation(site, float3(reach), branch(held.element ^ layup.seed, ~1U)) : Dual<2>(1.0F);
         const Dual<2> level = raw.height + crown + cover * poured + holes.rise;
         const Dual<2> top = sanded > 0.0F ? min(crest, level) : crest;
         const Dual<2> depth = level - top;
         const Dual<2> filled = shape_coverage(-depth);
-        const float submersion = metal::max(depth.value, 0.0F);
 
         const material_fiber fiber = !woven ? chopped.fiber : tows.weft_shows(cloth, site.point.xy) ? cloth.weft.yarn.fiber : cloth.warp.yarn.fiber;
-        const auto exposed = with<&metal_surface_properties::opacity, &metal_surface_properties::thin_wall>(fibers.state.surface, 1.0F, 0.0F);
-        const auto soaked = beneath(exposed, wet(Band_spectrum::reflecting(exposed.base.rgb, exposed.metamerism), fiber, fiber_volume * first.ply.depth()));
-        const float polish = sanded > 0.0F ? layup.adhesive.roughness : roughness;
-        const auto starved = phase_mixed(bed.surface, sanded > 0.0F ? soaked : exposed, share);
-        const Dual<2> cured = mix(top, level - shrinkage * depth, filled);
+        const auto bare = with<&metal_surface_properties::opacity, &metal_surface_properties::thin_wall>(fibers.state.surface, 1.0F, 0.0F);
+        const auto wet = soaked(bare, fiber, fiber_volume * first.ply.depth(), 0.0F);
+        const auto drowned = submerged(phase_mixed(matrix, wet, share), resin, sanded > 0.0F ? layup.adhesive.roughness : roughness, metal::max(depth.value, 0.0F));
         const Dual<2> dimples = layup.holds(material_ply_body_core) ? core.dimpled(at, held.period) : Dual<2>();
         const float shadow = holes.pressed.value * fiber_horizon(holes.rise.value, pinholes.size);
         const Surface_state plate = fibers.state.with<&Surface_state::surface,
@@ -335,12 +331,12 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
             &Surface_state::pores,
             &Surface_state::constituent,
             &Surface_state::element,
-            &Surface_state::local_visibility>(phase_mixed(starved, submerged(phase_mixed(bed.surface, soaked, share), resin, polish, submersion), filled.value),
+            &Surface_state::local_visibility>(phase_mixed(phase_mixed(matrix, sanded > 0.0F ? wet : bare, share), drowned, filled.value),
             at,
             top + dimples,
-            cured + dimples,
+            mix(top, level - shrinkage * depth, filled) + dimples,
             max(raw.pores, 1.0F - filled),
-            share > 0.5F ? 1U : 0U,
+            uint(share > 0.5F ? material_composite_constituent_fiber : material_composite_constituent_resin),
             share > 0.5F ? fibers.state.element : bed.element,
             metal::mix(raw.local_visibility, fibers.state.local_visibility, share) * (1.0F - shadow));
         const float median = air.grading.diameter();
@@ -348,37 +344,46 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
         return aired ? plate >> bubbles : plate;
     };
 
-    const auto sawn = [&](const Dual<2> below) -> Surface_state {
+    // --- [CUT]
+
+    const auto sawn = [&](const Dual<2> below, const bool molded) -> Surface_state {
         constexpr float packing = 0.7F;
         constexpr float fullest = 0.95F;
-        const Packed pore = aired ? air.pores(at) : Packed{};
-        const Dual<2> open = aired ? pore.occupied_share() : Dual<2>();
+        const float torn = molded ? 0.0F : layup.adhesive.roughness;
+        const float load = fiber_volume * stack.depth;
+        const Packed pore = aired && !molded ? air.pores(at) : Packed{};
+        const Dual<2> open = aired && !molded ? pore.occupied_share() : Dual<2>();
         const auto stacked = [&](const Laid_ply ply, const Surface_state before) -> Surface_state {
-            const Surface_state body = before.with<&Surface_state::surface, &Surface_state::constituent>(matrix, 0U);
+            const Surface_state body = before.with<&Surface_state::surface, &Surface_state::constituent>(matrix, uint(material_composite_constituent_resin));
             const float2 repeat = ply.index > 0U ? (tows.pitch + float2(chopped.chips.length, chopped.chips.width)) * unit_draws(before.element, 4U).xy : float2(0.0F);
             const Surface_location seat = before.stock.shifted(float3(repeat, 0.0F));
-            const float load = fiber_volume * stack.depth;
-            const Dual<2> above(seat.point.z, float2(seat.dx.z, seat.dy.z));
+            const Dual<2> above = seat.along(float3(0.0F, 0.0F, 1.0F));
+            const auto fibrous = [&](const Surface_state around, const metal_surface_properties dry, const material_fiber fiber, const Dual<2> area, const uint element) {
+                return around.replaced(soaked(dry, fiber, load, torn), area, uint(material_composite_constituent_fiber)).with<&Surface_state::element>(area.value > 0.5F ? element : around.element);
+            };
             const auto sheet = [&] {
                 const Dual<2> rise = above + 0.5F * ply.ply.thickness;
                 return fold(Steps<2U>(), body, [&](const uint side, const Surface_state crossed) {
                     const material_yarn yarn = side == 0U ? cloth.warp.yarn : cloth.weft.yarn;
                     const Tow_section found = tows.section(cloth, seat, rise, ply.ply.thickness, int(side));
-                    const auto face = cut_fibers(yarn.fiber, wet(Band_spectrum::reflecting(float3(yarn.color)), yarn.fiber, load), seat, found.axis, layup.adhesive.roughness);
-                    return crossed.replaced(face, found.area, 1U).with<&Surface_state::element>(found.area.value > 0.5F ? branch(body.element, found.number) : crossed.element);
+                    const float tight = 0.5F * yarn.fiber.roundness * yarn.fiber.roundness;
+                    const auto ends = Cloth_sample::lying(yarn.fiber, float3(yarn.color), found.axis * surface_axes(seat), float3(0.0F, 0.0F, 1.0F), 0.0F, tight, 0U).lit(dielectric_surface());
+                    return fibrous(crossed, ends, yarn.fiber, found.area, branch(body.element, found.number));
                 });
             };
             const auto mat = [&] {
                 Cloth_layer layer{body.with<&Surface_state::stock>(seat), 0.0F};
                 reinforce(layer, false, ply.ply.coarsening, -metal::log(1.0F - metal::min(fiber_volume / packing, fullest)), body.element);
-                const auto bare = layer.state.surface;
-                const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::thin_wall>(
-                    beneath(bare, wet(Band_spectrum::reflecting(bare.base.rgb, bare.metamerism), chopped.fiber, load)), metal::max(bare.roughness, layup.adhesive.roughness), 0.0F);
-                const Dual<2> taken = layer.opacity * shape_coverage(above);
-                return body.replaced(face, taken, 1U).with<&Surface_state::element>(taken.value > 0.5F ? layer.state.element : body.element);
+                return fibrous(body, layer.state.surface, chopped.fiber, layer.opacity * shape_coverage(above), layer.state.element);
+            };
+            const auto poured = [&] {
+                const material_constituent matter = substances.first[metal::clamp(ply.ply.substance, 1U, substances.count) - 1U];
+                const auto face = matter.surface();
+                return body.with<&Surface_state::surface, &Surface_state::hardness>(
+                    with<&metal_surface_properties::roughness>(face, metal::max(face.roughness, torn)), matter.resistance(body.hardness));
             };
             const auto pitted = [&](const Surface_state cured) {
-                return cured.replaced(matrix, open, 2U)
+                return cured.replaced(matrix, open, uint(material_composite_constituent_bubble))
                     .with<&Surface_state::pores, &Surface_state::local_visibility>(max(cured.pores, open), cured.local_visibility * (1.0F - 0.5F * open.value))
                     .raised(pore.front.relief);
             };
@@ -388,16 +393,19 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
             case material_ply_body_mat:
                 return pitted(chopped.chips.active() ? mat() : body);
             case material_ply_body_core:
-                return core.cut(before, ply.ply.thickness, layup.adhesive).with<&Surface_state::constituent>(3U);
+                return core.cut(before, ply.ply.thickness, layup.adhesive).with<&Surface_state::constituent>(uint(material_composite_constituent_core));
+            case material_ply_body_fill:
+                return pitted(substances.count > 0U ? poured() : body);
             }
         };
-        return layup.cut(held, 0U, stacked, below).with<&Surface_state::stock>(at);
+        return layup.cut(held, uint(material_composite_constituent_resin), stacked, below).with<&Surface_state::stock>(at);
     };
 
-    const Dual<2> below(-at.point.z, float2(-at.dx.z, -at.dy.z));
-    const bool bare = first.ply.body == material_ply_body_core;
-    const bool molded = metal::length(below.slope) <= tilted * at.footprint() && below.value <= cover + 0.5F * first.ply.thickness;
-    return stack.depth > 0.0F && (bare || !molded) ? sawn(bare ? below : below - cover) : faced(below.value > finest ? below.value : 0.0F);
+    const Dual<2> below = -at.along(float3(0.0F, 0.0F, 1.0F));
+    const float sanded = below.value > finest ? below.value : 0.0F;
+    const bool level = metal::length(below.slope) <= tilted * at.footprint();
+    const bool shown = glazed && level && below.value <= cover + 0.5F * first.ply.thickness;
+    return shown || stack.depth <= 0.0F ? faced(sanded) : sawn(glazed ? below - cover : below, level && sanded <= 0.0F);
 }
 
 #endif

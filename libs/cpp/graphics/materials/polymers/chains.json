@@ -31,6 +31,25 @@
                 { "stage": "material_composite", "base": "honeycomb_panel" }
             ]
         },
+        "crazed_hull": {
+            "synonyms": ["cracked gelcoat", "fiberglass boat", "spider cracks"],
+            "source": "Gelcoat cracked through where the hull flexed, over chopped mat. Spacing of the cracks assumed",
+            "width": 0.3,
+            "stages": [
+                { "stage": "material_composite", "base": "boat_hull" },
+                { "stage": "material_fractures", "base": "hairlines", "network": { "walls": { "amplitude": 0.0004, "wavelength": 0.01 }, "spacing": 0.03, "length": 0.05, "depth": 0.0005, "aperture": 5e-5, "segment": 0.02, "seed": 24 }, "filling": { "open": 1.0 } }
+            ]
+        },
+        "sawn_hull": {
+            "synonyms": ["cut fiberglass edge"],
+            "source": "The same hull cut square through",
+            "width": 0.02,
+            "stages": [
+                { "stage": "material_sawing", "base": "panel_edge" },
+                { "stage": "material_composite", "base": "boat_hull" }
+            ]
+        },
+        "routed_hull": { "source": "A bevel of 17 degrees, as ground back for a scarfed repair", "width": 0.05, "stages": [{ "stage": "material_sawing", "base": "panel_edge", "angle": 0.3 }, { "stage": "material_composite", "base": "boat_hull" }] },
         "labeled_carton": {
             "synonyms": ["shipping label", "worn label"],
             "source": "Label of 100 by 150 mm on kraft liner, rubbed through its print and its paper to the board. Layout and wear assumed",
