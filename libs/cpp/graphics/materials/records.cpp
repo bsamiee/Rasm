@@ -550,8 +550,11 @@ auto lanes_of(const material_parameter& parameter, const glz::generic& value, st
 
 template <typename Enum>
 auto choose(Enum& held, const glz::generic& value, const std::string& place) -> std::expected<void, Refusal> {
+    const auto& cases = magic_enum::enum_values<Enum>();
     const auto* const text = value.get_if<std::string>();
-    const auto found = text != nullptr ? case_of<Enum>(*text) : std::nullopt;
+    const auto* const number = value.get_if<double>();
+    const auto counted = std::ranges::find_if(cases, [&](Enum one) { return number != nullptr && std::is_eq(static_cast<double>(std::to_underlying(one)) <=> *number); });
+    const auto found = text != nullptr ? case_of<Enum>(*text) : counted != cases.end() ? std::optional{*counted} : std::nullopt;
     held = found.value_or(held);
     return found ? accepted() : refused(material_refusal_unknown, place, std::format("is {}. {}", shown(value), offered(text != nullptr ? *text : std::string{}, case_names<Enum>())));
 }
