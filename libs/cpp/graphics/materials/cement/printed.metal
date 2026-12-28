@@ -3,4 +3,4 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-MATERIAL_STAGE(material_printed_concrete);
+MATERIAL_STAGE(material_printed_wall);
