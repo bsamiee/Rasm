@@ -118,7 +118,7 @@ struct Grain_split {
 };
 
 struct Splintered {
-    Dual<2> depth MEANING("Meters it lies under the face around it") = 0.0F;
+    Dual<2> depth MEANING("Meters it lies under the furrows of the face it came off") = 0.0F;
     Dual<2> share = 0.0F;
     float age MEANING("Years since it came off, over those of the face") = 1.0F;
 };
@@ -268,8 +268,11 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
         return Splintered{-slab.height, slab.area(), metal::mix(0.5F, unit_draws(slab.element).x, seen)};
     };
     const Splintered slab = splinters.active() && !face.end ? shed() : Splintered{};
-    const Dual<2> elapsed = max(1.0F + cloud + unevenness * (soft - 0.5F), 0.0F) * (metal::min(years, held.age) * (1.0F - slab.share * (1.0F - slab.age)));
-    const Dual<2> sunned = elapsed * (brightness * metal::saturate(around.visibility.value * held.local_visibility));
+    const Dual<2> bared = 1.0F - slab.share * (1.0F - slab.age);
+    const Dual<2> outdoors = max(1.0F + cloud + unevenness * (soft - 0.5F), 0.0F) * metal::min(years, held.age);
+    const Dual<2> elapsed = outdoors * bared;
+    const float light = brightness * metal::saturate(around.visibility.value * held.local_visibility);
+    const Dual<2> sunned = elapsed * light;
     const float rinsed = safe_div(rain * (around.rain + around.splash), washing);
     const float soaked = soaked_share(held, 0.0F).value;
     const float coal = charcoal(held.heat);
@@ -285,7 +288,7 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
         spent * -expm1(elapsed * -rinsed),
         settled * metal::mix(mildew_share * (0.5F + soft.value + cloud.value) + wood.pore.share.value, 1.0F, soaked),
         split,
-        soft * sunned * (erosion * -expm1(-rinsed) * (1.0F - standing * coal)) + split.slot.depth + split.crack.influence(round) * round + slab.depth
+        (1.0F - bared * (1.0F - soft)) * outdoors * (light * erosion * -expm1(-rinsed) * (1.0F - standing * coal)) + split.slot.depth + split.crack.influence(round) * round + slab.depth
     };
 }
 
