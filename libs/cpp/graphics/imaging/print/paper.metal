@@ -753,7 +753,7 @@ template <typename Reached>
     constant Sheet_light& lamp [[buffer(2)]],
     constant float& highest [[buffer(3)]]) {
     const uint2 position = grid_position();
-    const int2 extent = int2(texture_extent(relief));
+    const float2 extent = float2(texture_extent(relief));
     const float texel = process.texel_size;
     const Sheet_light light = lamp;
     const float4 color = unpremultiply(reflectance.read(position));
@@ -763,9 +763,9 @@ template <typename Reached>
     const bool surrounded = !metal::is_null_texture(surroundings);
     const float level = surrounded ? beyond(own).x : 0.0F;
     const auto rise = [&](const float2 step) {
-        const int2 at = int2(metal::rint(float2(position) + step));
-        const bool seen = !surrounded || metal::all(at >= 0 && at < extent);
-        const float4 there = seen ? clamped(relief, at) : beyond(own + step * texel);
+        const float2 at = shading::sample_position(position) + step;
+        const bool seen = !surrounded || metal::all(at >= 0.0F && at < extent);
+        const float4 there = seen ? bilinear(relief, at) : beyond(own + step * texel);
         return there.w * (there.x - (seen ? shape.x : level));
     };
     const float lit = light.reaching(rise, highest, texel);
