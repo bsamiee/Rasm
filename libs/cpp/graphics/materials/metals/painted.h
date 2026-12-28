@@ -26,6 +26,7 @@ typedef struct ROLE(substance, 0.2F) material_painted_metal {
 
 #include "graphics/materials/coatings/films.h"
 #include "graphics/materials/composition.h"
+#include "graphics/materials/structure/detachment.h"
 #include "graphics/materials/weathering/growth.h"
 #include "graphics/shading/numerics/dual.h"
 
@@ -33,17 +34,18 @@ typedef struct ROLE(substance, 0.2F) material_painted_metal {
 
 [[gnu::always_inline]] inline auto material_painted_metal::operator()(const Surface_state substrate) const -> Surface_state {
     const float elapsed = failure.active() || metal::min(failure.sites.speed, edge_delay) > 0.0F ? age : 0.0F;
-    const float primer_age = paint.primer.film.thickness > 0.0F ? elapsed * primer : elapsed;
+    const float primer_age = paint.coats.count > 1U ? elapsed * primer : elapsed;
     const float bare_metal_age = metal::min(primer_age, elapsed * bare);
     const Surface_state bare_surface = substrate >> metal;
     const Front opened = bare_metal_age > 0.0F ? failure(bare_surface, bare_metal_age, edge_delay) : Front{};
     const auto intact = [&]() __attribute__((always_inline)) {
-        const material_film film = paint.first_film();
         const auto ground = [&](const Surface_state at) { return corrosion(at >> metal); };
-        const auto under = leveled(substrate, film.thickness > 0.0F ? film.leveling : 0.0F, corrosion(bare_surface), ground);
-        return paint.over(under, bare_surface, {failure, elapsed, edge_delay}, primer_age, opened.covered);
+        const Surface_state corroded = corrosion(bare_surface);
+        const auto failing = with<&material_detachment::fronts, &material_detachment::age, &material_detachment::border_delay>(paint.loss, failure, elapsed, edge_delay);
+        const auto coats = with<&material_paint::loss, &material_paint::undercoat>(paint, failing, primer);
+        return coats.over(corroded, laid_over(substrate, paint.coats.first[0].film, corroded, ground), {.share = opened.covered, .inside = -opened.depth});
     };
-    const Surface_state sealed = opened.covered.value < 1.0F ? intact() : bare_surface;
+    const Surface_state sealed = opened.covered.value < 1.0F ? (paint.coats.count > 0U ? intact() : corrosion(bare_surface)) : bare_surface;
     const auto weathered = [&] {
         const Surface_state exposed = corrosion.over(bare_surface, {.age = corrosion.age + max(opened.age, 0.0F), .covered = 1.0F});
         return covered(sealed, exposed, opened.covered);
