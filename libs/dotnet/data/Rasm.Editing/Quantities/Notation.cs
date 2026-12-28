@@ -553,11 +553,3 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
     [GeneratedRegex("⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+", RegexOptions.CultureInvariant)]
     private static partial Regex Superscripts { get; }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class TextInfoLists {
-    extension(TextInfo text) {
-        public string Listed(Seq<string> items) => string.Join($"{text.ListSeparator} ", items);
-    }
-}
