@@ -97,7 +97,7 @@ internal import simd
     public var clock: SimulationClock { guides.clock }
     public var drivers: EffectDriver {
         let laid: [FieldPicture?] = grounds.flatMap { ground in [ground.form, ground.area] }
-        return EffectDriver([laid.compactMap(\.self).drivers, map?.drivers ?? [], guides.drivers])
+        return [laid.compactMap(\.self).drivers, map?.drivers ?? [], guides.drivers]
     }
     public var authoredColors: [EffectColor] { [ink, paper] }
 
@@ -108,8 +108,8 @@ internal import simd
 
     private var failure: RenderingError? { layers.count > Int(imaging_hatch_most_layers) ? .unmet(.capacity(layers.count, limit: Int(imaging_hatch_most_layers))) : isStraight ? nil : .textureInputs }
 
-    private func record(scale: Float = 1, ink: SIMD4<Float> = .zero, paper: SIMD4<Float> = .zero, weights: SIMD3<Float> = .zero) -> ImagingLayout.Hatching {
-        ImagingLayout.Hatching(
+    private func record(scale: Float = 1, ink: SIMD4<Float> = .zero, paper: SIMD4<Float> = .zero, weights: SIMD3<Float> = .zero) -> imaging_hatching {
+        imaging_hatching(
             ink: ink, paper: paper, luminance: .init(weights), course: course, toning: toning, bend: scale * bend, relief: relief, layers: UInt32(clamping: layers.count), seed: seed)
     }
 

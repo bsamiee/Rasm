@@ -1,5 +1,4 @@
 internal import Algorithms
-internal import Color
 internal import CoreGraphics
 internal import Encoding
 public import Imaging
@@ -117,7 +116,7 @@ extension Retouch {
         let (light, encoding) = try textures.working(.linear, in: frame, into: &graph)
         let scale = scale(in: frame)
         let filling = filling(by: scale).held
-        let search = search?.scaled(by: scale, light: encoding.encoding.gamut.luminanceWeights).held
+        let search = search?.scaled(by: scale, light: frame.context.luminance(of: light)).held
         let working = frame.with { working in working.context.destination = frame.context.destination.linear }
         let (shown, beside): (Shot, [Int: Shot]) =
             try offsets.isEmpty

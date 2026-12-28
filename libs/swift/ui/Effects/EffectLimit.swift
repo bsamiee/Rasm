@@ -76,7 +76,7 @@ extension Limited: ComputeEffect where Base: ComputeEffect {
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         switch limit.mix.value {
-        case 0: .none
+        case 0: .zero
         case _: try base.reach(in: frame) + maskReach(in: frame)
         }
     }
@@ -150,7 +150,7 @@ extension EffectTextures {
     func mixed(in frame: EffectFrame, into graph: inout PassGraph, _ draw: (Self, EffectFrame, inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) {
         switch limit {
         case nil: try draw(self, frame, &graph)
-        case let limit?:
+        case .some:
             let source = try content()
             let (space, form) = (frame.context.destination, frame.context.destination.stored(in: source.pixelFormat))
             var altered = self

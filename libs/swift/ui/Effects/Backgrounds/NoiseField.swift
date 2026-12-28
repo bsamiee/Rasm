@@ -103,7 +103,7 @@ extension SurfaceEffect where Self == NoiseField {
     public static var plasma: Self {
         Self(
             noise: Noise(basis: .magic(depth: 3), distortion: 1, changesPerSecond: 1.4), cell: CGSize(width: 1.0 / 6, height: 1.0 / 6), opacity: 0.65, colors: [.theme(\.selection), .theme(\.accent)],
-            matter: Matter(absorption: 0))
+            matter: .init(absorption: 0))
     }
 
     public static var plasmaBands: Self {
@@ -117,7 +117,7 @@ extension SurfaceEffect where Self == NoiseField {
         let noise = Noise(octaves: Octaves(detail: 4, roughness: 0.52, lacunarity: 2.05), distortion: 0.042, drift: CGSize(width: 0.044, height: 0), changesPerSecond: 0.12)
         return Self(
             noise: noise, cell: CGSize(width: 1.07, height: 0.34), opacity: 1, colors: [.stated(tint.opacity(0)), .stated(tint)], contrast: 1.2, center: UnitPoint(x: 0.5, y: 1),
-            bend: Bend(noise: Noise(changesPerSecond: 0.12), reach: 0.05), matter: Matter(extinction: SIMD3(repeating: 0.68), shadow: 0.32, bank: 0.62))
+            bend: .init(noise: Noise(changesPerSecond: 0.12), reach: 0.05), matter: .init(extinction: SIMD3(repeating: 0.68), shadow: 0.32, bank: 0.62))
     }
 
     public static var themeBackdrop: Self {

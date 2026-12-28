@@ -17,7 +17,7 @@ public import ShadingLayout
         public var wind: SIMD3<Float> = .zero
         public var turning: Float = 0
 
-        @safe public init(_ form: effect_volume, at origin: SIMD3<Float>? = nil, carriedBy wind: SIMD3<Float> = .zero, turning: Float = 0, reading grids: [FieldMember<effect_volume>] = []) {
+        @safe public init(_ form: effect_volume, at origin: SIMD3<Float>? = nil, carriedBy wind: SIMD3<Float> = .zero, turning: Float = 0, reading grids: [FieldMember<effect_volume>] = unsafe []) {
             unsafe (stated, self.origin, self.wind, self.turning) = (AuthoredRecord(form, grids), origin, wind, turning)
         }
 
@@ -68,7 +68,7 @@ public import ShadingLayout
 
     public var drivers: EffectDriver {
         let moves = volumes.contains { volume in volume.wind != .zero || volume.turning != 0 }
-        return EffectDriver([standing.drivers, scene.drivers, moves ? .clock : []])
+        return [standing.drivers, scene.drivers, moves ? .clock : []]
     }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {

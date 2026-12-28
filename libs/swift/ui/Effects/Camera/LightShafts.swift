@@ -5,7 +5,7 @@ internal import ImagingLayout
 internal import MemberwiseInit
 public import Rendering
 internal import ShadingLayout
-internal import SwiftUI
+public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

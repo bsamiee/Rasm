@@ -49,7 +49,7 @@ internal import simd
         public var grain: SIMD3<Float> = SIMD3(repeating: 1)
         public var chroma: Float = 1
         public var wear: imaging_film_damage = .print
-        public var marks: Marks = .init()
+        public var marks: Marks = []
         public var advance: Advance = .every(1)
 
         public static let negative = Self()
@@ -58,7 +58,7 @@ internal import simd
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Gate: Equatable, Sendable {
         public var motion: imaging_film_gate = .projector
-        public var marks: Marks = .init()
+        public var marks: Marks = []
         public var advance: Advance = .every(1)
 
         public static let projector = Self()

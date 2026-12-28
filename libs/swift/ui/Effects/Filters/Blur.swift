@@ -67,7 +67,7 @@ public import SwiftUI
         let source = try textures.content()
         let share = try textures.share(in: frame, into: &graph)
         let opened = try graph.texture(of: opening.drawing, over: textures, in: frame)
-        let work = imaging_blur_work(blur: record(in: frame, share: share.value), frame: imaging_blur_frame(frame, of: source)).held
+        let work = imaging_blur_work(blur: record(in: frame, share: share.value).held, frame: imaging_blur_frame(frame, of: source).held)
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in [.plan(work.plan(of: input, share: share.picture, opening: opened, into: output))]
         }
