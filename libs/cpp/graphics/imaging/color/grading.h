@@ -238,7 +238,8 @@ typedef struct Ink_change {
 } Ink_change;
 
 typedef struct SUBJECT(color) Selective_color_parameters {
-    metal_table_texture families MEANING("Density each channel gains by hue, black included, as three periodic curves laid out like those of Hue_curve_parameters. 0 is magenta, 1/6 is red. A slope of 0 at each family holds its "
+    metal_table_texture families MEANING("Density each channel gains by hue, black included, as three periodic curves laid out like those of Hue_curve_parameters. 0 is magenta, 1/6 is red. A slope "
+                                         "of 0 at each family holds its "
                                          "ink. None changes neutrals alone");
     Ink_change whites;
     Ink_change neutrals;

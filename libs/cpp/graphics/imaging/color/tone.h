@@ -123,8 +123,8 @@ static inline Tone_curve_rational_parameters tone_curve_hable(
     return curve;
 }
 
-MEANING("Curve that keeps middle gray and its contrast, and shows black at the stated light. skew sharpens the turn into the lights above 0 and into the shadows below it") static inline
-    Tone_curve_sigmoid_parameters tone_curve_sigmoid(const Tone_curve_parameters tone_curve, const float contrast, const float skew, const float black) {
+MEANING("Keeps middle gray and its contrast, and shows black at the stated light. skew above 0 opens the shadows and brings the lights to white sooner") static inline Tone_curve_sigmoid_parameters
+tone_curve_sigmoid(const Tone_curve_parameters tone_curve, const float contrast, const float skew, const float black) {
     const float gray = tone_curve.middle_gray;
     const float paper = __builtin_powf(5.0F, -skew);
     const float response = __builtin_powf(gray / tone_curve.peak, 1.0F / paper);
@@ -136,9 +136,9 @@ MEANING("Curve that keeps middle gray and its contrast, and shows black at the s
     return curve;
 }
 
-MEANING("Hable's curve of a toe, a straight part and a shoulder that reaches white the stated stops above 1. Strengths, lengths and the angle run from 0 to 1") static inline
-    Tone_curve_segmented_parameters tone_curve_segmented(
-        const Tone_curve_parameters tone_curve, const float toe_strength, const float toe_length, const float stops, const float shoulder_length, const float shoulder_angle, const float gamma) {
+MEANING("Hable's toe, straight part and shoulder, which reaches white the stated stops above 1. All else but gamma runs from 0 to 1") static inline Tone_curve_segmented_parameters
+tone_curve_segmented(
+    const Tone_curve_parameters tone_curve, const float toe_strength, const float toe_length, const float stops, const float shoulder_length, const float shoulder_angle, const float gamma) {
     const float toe = 0.5F * __builtin_powf(__builtin_fminf(__builtin_fmaxf(toe_length, 0.0F), 1.0F), 2.2F);
     const float lift = (1.0F - __builtin_fminf(__builtin_fmaxf(toe_strength, 0.0F), 1.0F)) * toe;
     const float above = __builtin_fmaxf(stops, 0.0F);
