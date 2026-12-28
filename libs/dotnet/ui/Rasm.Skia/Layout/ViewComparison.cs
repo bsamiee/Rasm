@@ -7,7 +7,7 @@ internal static class ViewComparison {
         => ReferenceEquals(prior, next) || (ReferenceEquals(prior.Behavior, next.Behavior) && prior.Spoken == next.Spoken
             && (prior, next) switch {
                 (View.Component, View.Component) => false,
-                (View.Text a, View.Text b) => a.Spans.Count == b.Spans.Count && a.Spans.Zip(b.Spans).ForAll(static pair => SameReference(pair.First.Part, pair.Second.Part)),
+                (View.Text a, View.Text b) => a.Spans.Count == b.Spans.Count && a.Spans.Zip(b.Spans).ForAll(static pair => SameReference(pair.First.Interaction, pair.Second.Interaction)),
                 (View.List a, View.List b) => ReferenceEquals(a.Element, b.Element) && SameReference(a.Estimate, b.Estimate) && SameReference(a.ExactExtent, b.ExactExtent),
                 (View.Overflowing a, View.Overflowing b) => ReferenceEquals(a.Rest, b.Rest),
                 (View.Opening a, View.Opening b) => ReferenceEquals(a.Opened, b.Opened) && SameReference(a.Dismissed, b.Dismissed) && SameReference(a.Matching, b.Matching),

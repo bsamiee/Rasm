@@ -3,10 +3,10 @@ using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Timelines;
@@ -16,7 +16,7 @@ namespace Rasm.Skia.Controls.Timelines;
 public sealed record Scrubber(PlotPlane.Track Plane, Bound<float> Playhead) : View.Component {
     public Option<SequenceDomain> Domain { get; init; }
     public Option<AxisRange> Bounds { get; init; }
-    public Option<Part.Navigate> Navigation { get; init; }
+    public Option<Interaction.Navigate> Navigation { get; init; }
     public Seq<View> Ground { get; init; }
     public Option<Factor> Fine { get; init; }
     public Seq<float> Detents { get; init; }
@@ -34,7 +34,7 @@ public sealed record Scrubber(PlotPlane.Track Plane, Bound<float> Playhead) : Vi
         Key key = Grips.Keyed(0);
         Seq<View> needle = Needle(Playhead, along);
         View track = Playhead.Settable
-            ? new Part.Drag<float>(Playhead with { Value = Playhead.Value || Playhead.Default || Some(Placed(display.From)) }, new Grips<float>(
+            ? new Interaction.Drag<float>(Playhead with { Value = Playhead.Value || Playhead.Default || Some(Placed(display.From)) }, new Grips<float>(
                 at => [new Grip(key, along.With(Plane.Center, at))],
                 (current, targets, modifiers) => (targets.Head.Map(grip => Placed(along.Of(grip.At), Snaps(modifiers))).IfNone(current), [])) {
                 Placed = Some<Func<float, Vector2, Option<Key>, KeyModifiers, Option<(float Value, Key Key)>>>((_, at, _, modifiers) => Some((Placed(along.Of(at), Snaps(modifiers)), key))),
@@ -47,7 +47,7 @@ public sealed record Scrubber(PlotPlane.Track Plane, Bound<float> Playhead) : Vi
         return new Plotted(Plane, Ground.Add(track.Grown()).Map(view => new Pinned(Plane.Center, view))) {
             Guides = Guides.IfNone(() => [domain.Ruled(along, context.Format)]),
             Style = StyleRole.Lane,
-            Behavior = Behavior.None with { Part = Navigation.Map<Part>(static part => part) },
+            Behavior = Behavior.None with { Interaction = Navigation.Map<Interaction>(static part => part) },
         };
 
         float Placed(double at, bool snap = true) => domain.Quantize(at, display, bounds, snap);

@@ -2,8 +2,8 @@ using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 using SuperLinq;
@@ -39,7 +39,7 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
         HashMap<Key, Seq<Placed>> bands = Keyed.Index(sections.Bind(static section => section.Bands).Map(static band => (KeyOf(band), band)));
         Lazy<HashMap<Key, Key>> entries = new(() => Keyed.Index(sections.Bind(static section => section.Bands).Bind(static band => band.Map(cell => (cell.Row.Key, KeyOf(band))))));
         bool spatial = Collection.Span.IsSome && sections.Count is 1;
-        Part.Choose choose = Collection.Chooser(Rows) with { Entry = key => entries.Value.Find(key).IfNone(key) };
+        Interaction.Choose choose = Collection.Chooser(Rows) with { Entry = key => entries.Value.Find(key).IfNone(key) };
         Accessible speech = Collection.CollectionSpeech(choose, spatial ? AccessRole.Grid : AccessRole.List, PhysicalAxis.Vertical);
         return choose.Drawn(member => new View.Scroll(PhysicalAxis.Vertical, CollectionRows<T>.Lined(
             sections.Map(static section => (section.Name, section.First, section.Bands.Map(KeyOf))), Collection.Addition(context.Format.Culture),

@@ -8,12 +8,12 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using Rasm.Typography;
@@ -326,7 +326,7 @@ public sealed record ElementStyle(Option<StyleRole> Role) {
 public sealed record Behavior : Monoid<Behavior> {
     public static Behavior None { get; } = new();
 
-    public Option<Part> Part { get; init; }
+    public Option<Interaction> Interaction { get; init; }
     public Seq<Command<Unit>> Menu { get; init; }
     public Option<View> Help { get; init; }
     public Option<Uri> Link { get; init; }
@@ -340,7 +340,7 @@ public sealed record Behavior : Monoid<Behavior> {
         => ReferenceEquals(this, None) ? rhs
             : ReferenceEquals(rhs, None) ? this
             : new() {
-                Part = rhs.Part | Part,
+                Interaction = rhs.Interaction | Interaction,
                 Menu = Menu + rhs.Menu,
                 Help = rhs.Help | Help,
                 Link = rhs.Link | Link,

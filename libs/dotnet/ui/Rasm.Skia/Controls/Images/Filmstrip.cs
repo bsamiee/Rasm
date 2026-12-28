@@ -6,9 +6,9 @@ using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
@@ -17,7 +17,7 @@ namespace Rasm.Skia.Controls.Images;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows<T> Rows, Arrangement.Frames Frames) where T : notnull {
-    private sealed record Frame(CollectionRows<T> Rows, Seq<float> Weights, Part.Choose Choose, Option<int> Lead, Option<int> Over, Context Context) {
+    private sealed record Frame(CollectionRows<T> Rows, Seq<float> Weights, Interaction.Choose Choose, Option<int> Lead, Option<int> Over, Context Context) {
         internal SolvedTheme Theme => Context.Theme;
         internal int Count => Rows.Keys.Count;
     }

@@ -6,8 +6,8 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using Rasm.Typography;
@@ -94,7 +94,7 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
         Func<Option<int>, Seq<View>> numbers = Numbering(culture);
         Option<(TextFlow Flow, Bound<TextSelection> Bound)> selecting = SelectedText.Map(bound => (Flow, bound));
         Lift lift = Lift.Text(key => LineOf(key).Map(at => Lines[at]));
-        Part.Choose choose = new(keys.Filter(key => LineOf(key).IsSome).Strict(), Chosen) {
+        Interaction.Choose choose = new(keys.Filter(key => LineOf(key).IsSome).Strict(), Chosen) {
             Anchor = Anchor.Filter(key => keys.Position(key).IsSome),
             Activated = Activated,
             Hovered = Hovered,
@@ -134,7 +134,7 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
                 selecting.Map(held => held.Flow.Selectable(text, at, held.Bound)).IfNone(text).Stretched(PhysicalAxis.Horizontal),
                 .. hidden.Map<View>(count => new Text(string.Create(culture, $"\u2026 +{count}")) {
                     Style = StyleRole.Badge,
-                    Behavior = Behavior.None with { Part = toggle.Map(static run => (Part)new Part.Press(_ => run)) },
+                    Behavior = Behavior.None with { Interaction = toggle.Map(static run => (Interaction)new Interaction.Press(_ => run)) },
                     Spoken = Accessible.Derived with { Role = toggle.IsSome ? AccessRole.Button : AccessRole.Text },
                 }).ToSeq(),
             ]) {

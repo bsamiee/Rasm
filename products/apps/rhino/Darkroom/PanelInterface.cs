@@ -26,11 +26,11 @@ using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rasm.Storage.Files;
 using Rhino;
@@ -213,7 +213,7 @@ internal static class PanelInterface {
                 Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = dismiss },
                 Behavior = Behavior.None with {
                     Help = new View.Text(dismiss),
-                    Part = new Part.Press(_ => search.Value.Write(EditPhase.Cancel, "") >> state.Targets.Head
+                    Interaction = new Interaction.Press(_ => search.Value.Write(EditPhase.Cancel, "") >> state.Targets.Head
                         .Map(workspace => Workspace.Write(workspace.Document, static view => view with { Preview = None })).IfNone(unitIO)),
                 },
             }).ToSeq(),

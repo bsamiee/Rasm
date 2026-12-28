@@ -9,10 +9,10 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rhino;
 using Wacton.Unicolour;
@@ -90,7 +90,7 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
         return new Layers([
             .. Model.Map<View>(static image => new Image(image).Grown()).ToSeq(),
             new Plotted(plane, (fields + traces + keyed + cameras).Map(view => new Pinned(plane.Center, view)) + Legend(plane)) { BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill) },
-            .. Stations.Map<View>(stations => new Part.Drag<Seq<Vector2>>(OnPlan(stations), Grips.Indexed(Lens.identity<Seq<Vector2>>())).Drawn(plane).Grown()).ToSeq(),
+            .. Stations.Map<View>(stations => new Interaction.Drag<Seq<Vector2>>(OnPlan(stations), Grips.Indexed(Lens.identity<Seq<Vector2>>())).Drawn(plane).Grown()).ToSeq(),
         ]).Grown();
 
         Seq<View> Grouped<T>(Seq<PlanCamera> shown, Func<PlanCamera, T> key, Func<PlanCamera, Seq<PlanCamera>, View> draw)

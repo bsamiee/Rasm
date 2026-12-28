@@ -5,7 +5,7 @@ using Eto.Drawing;
 using Eto.Forms;
 using Rasm.Skia.AppKit.Input;
 using Rasm.Skia.Hosting;
-using Rasm.Skia.Parts;
+using Rasm.Skia.Interactions;
 using Wacton.Unicolour;
 
 namespace Rasm.Skia.Eto.Input;

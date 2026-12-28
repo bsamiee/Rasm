@@ -5,8 +5,8 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Commands;
@@ -59,7 +59,7 @@ internal sealed record CommandButton<TState>(Snapshot<TState> State) where TStat
         };
         return control with {
             Style = new(StyleRole.Button) { States = resolved.IsEnabled ? states : states.TryAdd(StyleState.Disabled) },
-            Behavior = Behavior.None with { Part = resolved.Action.Map<Part>(static run => new Part.Press(_ => run)), Help = Hinted(row, spoken.Help) },
+            Behavior = Behavior.None with { Interaction = resolved.Action.Map<Interaction>(static run => new Interaction.Press(_ => run)), Help = Hinted(row, spoken.Help) },
             Spoken = spoken,
         };
     }
@@ -109,15 +109,15 @@ public static class Buttons {
         public View Button(Option<LabelPresentation> labels = default, Option<View> face = default) => row.Button(s_stateless, labels, face);
     }
 
-    public static View.Layers Pressable(Seq<View> face, Option<Part> part, Accessible spoken, HashSet<StyleState> states = default, Option<StyleRole> role = default)
+    public static View.Layers Pressable(Seq<View> face, Option<Interaction> part, Accessible spoken, HashSet<StyleState> states = default, Option<StyleRole> role = default)
         => new(face) {
             Style = new(role || Some(StyleRole.Button)) { States = part.IsSome ? states : states.TryAdd(StyleState.Disabled) },
-            Behavior = Behavior.None with { Part = part, Help = CommandAppearance.HelpTip(spoken.Help || spoken.Label.Filter(_ => !face.Exists(static view => view is View.Text))) },
+            Behavior = Behavior.None with { Interaction = part, Help = CommandAppearance.HelpTip(spoken.Help || spoken.Label.Filter(_ => !face.Exists(static view => view is View.Text))) },
             Spoken = spoken.Combine(Accessible.Derived with { Role = AccessRole.Button }),
         };
 
     public static View.Layers Dismiss(Key key, string label, IO<Unit> remove)
-        => Pressable([], Some<Part>(new Part.Press(_ => remove) { Delete = remove }), Accessible.Derived with { Label = label }, role: StyleRole.Dismiss) with { Key = key };
+        => Pressable([], Some<Interaction>(new Interaction.Press(_ => remove) { Delete = remove }), Accessible.Derived with { Label = label }, role: StyleRole.Dismiss) with { Key = key };
 }
 
 internal static class CommandAppearance {
@@ -152,7 +152,7 @@ internal static class CommandAppearance {
     internal static View Chevron(Option<float> turn)
         => new View.Layers { Style = ElementStyle.Styled(StyleRole.Chevron, new ViewStyle { Turn = turn }).WithState(StyleState.Changed) };
 
-    internal static Part.Choose Hover<TState>(Snapshot<TState> state, Seq<(Key Key, Option<IO<Unit>> Preview)> items, bool live) where TState : notnull {
+    internal static Interaction.Choose Hover<TState>(Snapshot<TState> state, Seq<(Key Key, Option<IO<Unit>> Preview)> items, bool live) where TState : notnull {
         Seq<(Key Key, IO<Unit> Apply)> actions = live ? items.Choose(static item => item.Preview.Map(preview => (item.Key, preview))).Strict() : [];
         HashMap<Key, IO<Unit>> previews = toHashMap(actions);
         return new(actions.Map(static action => action.Key)) {

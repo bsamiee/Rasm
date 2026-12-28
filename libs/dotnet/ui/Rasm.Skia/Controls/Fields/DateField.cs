@@ -11,8 +11,8 @@ using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Fields;
@@ -183,7 +183,7 @@ file sealed record Clock<TDate>(
                 || Bounded(Positioned(held, sign < 0 ? 0d : 1d, StepSize.Normal));
 
         View Scrub() => FieldGrips.Scrubbed(
-            new Part.Drag<TDate>(bound, FieldGrips.Fixed<TDate>(
+            new Interaction.Drag<TDate>(bound, FieldGrips.Fixed<TDate>(
                 held => [new Grip(Grips.Keyed(0), FieldGrips.OnTrack(PhysicalAxis.Horizontal, Share(held)))],
                 (held, _, at, size) => Bounded(Positioned(held, double.Clamp(at.X, 0d, 1d), size))) with {
                 Incremented = Some<Func<TDate, Key, int, StepSize, KeyModifiers, Option<TDate>>>((held, _, steps, size, _) =>
@@ -234,7 +234,7 @@ file sealed record Clock<TDate>(
                 current => headerPattern.Format(days.Get(current).ToYearMonth()));
         }
 
-        Part.Choose choose = new(enabled.Map(static cell => cell.Key), Keyed.Chosen(bound, current => Some<Key>(DayKey(days.Get(current))),
+        Interaction.Choose choose = new(enabled.Map(static cell => cell.Key), Keyed.Chosen(bound, current => Some<Key>(DayKey(days.Get(current))),
             (current, key) => byKey.Find(key).Bind(date => bounded(days.Set(date, current))))) { Picks = true };
         Seq<View> headers = weekdays.Map(offset => (View)new View.Text(culture.DateTimeFormat.GetAbbreviatedDayName((DayOfWeek)(((int)first + offset) % NodaConstants.DaysPerWeek))) {
             Role = TypeRole.Note,
@@ -339,7 +339,7 @@ file static class Clock {
         CultureInfo culture = bound.Formatted(context.Format).Culture;
         View chevron = FieldGrips.Chevron((sign < 0) != context.RightToLeft);
         return Buttons.Pressable([year && doubleChevron ? new View.Flex(PhysicalAxis.Horizontal, chevron, chevron) { Align = UnitPoint.Center } : chevron],
-            destination.Map<Part>(_ => new Part.Press(_ => bound.Edited(new Edit<TDate>(EditPhase.Commit, current => move(current).IfNone(current))))),
+            destination.Map<Interaction>(_ => new Interaction.Press(_ => bound.Edited(new Edit<TDate>(EditPhase.Commit, current => move(current).IfNone(current))))),
             Accessible.Derived with { Label = Readout.Words.Write(culture, key, ("period", destination.Map(describe).IfNone("none"))) }) with {
             Key = new Key.Named(key).Under(bound.Key),
         };

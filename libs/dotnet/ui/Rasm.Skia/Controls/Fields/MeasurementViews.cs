@@ -5,10 +5,10 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
@@ -39,7 +39,7 @@ public static class MeasurementViews {
                 }).Describing(measured.Value),
             } : measured.Reading;
 
-        public Part.Drag<T> Drag(Func<double, Vector2> project, Func<Vector2, StepSize, double> place, params Seq<int> indices) {
+        public Interaction.Drag<T> Drag(Func<double, Vector2> project, Func<Vector2, StepSize, double> place, params Seq<int> indices) {
             return new(measured.Value, FieldGrips.Fixed<T>(Placed, (value, key, at, size) => At(key, index => measured.Adjusted(value, index, (_, _) => place(at, size)))) with {
                 Incremented = Some<Func<T, Key, int, StepSize, KeyModifiers, Option<T>>>((value, key, steps, size, _) => At(key, index => measured.Stepped(value, index, steps, size))),
                 Endpoint = Some<Func<T, Key, int, Option<T>>>((value, key, sign) => At(key, index => measured.Ended(value, index, sign))),
@@ -120,7 +120,7 @@ internal static class FieldGrips {
     internal static View Chevron(bool flipped)
         => new View.Layers { Style = new(StyleRole.Chevron) { Transform = flipped ? Some(SKMatrix.CreateScale(-1f, 1f)) : None } };
 
-    internal static View.Grid Scrubbed<T>(Part.Drag<T> drag, View entry, Option<View> help = default, Option<Key> shared = default) where T : notnull
+    internal static View.Grid Scrubbed<T>(Interaction.Drag<T> drag, View entry, Option<View> help = default, Option<Key> shared = default) where T : notnull
         => new(new Tracks(Sizing.Content, Sizing.Fill) { Shared = shared }, Seq(
             new View.Layers(
                 new View.Text(drag.Value.Name) { Role = TypeRole.Label, MaxLines = 1, VerticalAlignment = Fraction.Half },

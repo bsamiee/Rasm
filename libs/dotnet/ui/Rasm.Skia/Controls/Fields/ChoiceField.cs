@@ -7,10 +7,10 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Fields;
@@ -39,7 +39,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
             Chosen<T>.Many { Values: var many } => many.Focused(values => Some<Selection>(new Selection.Many(toSeq(values).Choose(stated.KeyOf).Distinct())),
                 (values, chosen) => values.Filter(value => stated.KeyOf(value).IsNone).Union(chosen.Ordered.Choose(stated.Find))),
         };
-        Part.Choose choose = new(keys, selection) {
+        Interaction.Choose choose = new(keys, selection) {
             Toggles = multiple,
             Hovered = held.Settable
                 ? Some<Func<Option<Key>, IO<Unit>>>(hovered => hovered.Match(

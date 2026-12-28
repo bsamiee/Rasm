@@ -8,7 +8,7 @@ namespace Rasm.Skia.Mounting;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal closed record Latch {
-    internal sealed record Part(Seq<Key> Owner, Option<(Gesture Gesture, Track Track)> Active) : Latch(Owner);
+    internal sealed record Interaction(Seq<Key> Owner, Option<(Gesture Gesture, Track Track)> Active) : Latch(Owner);
 
     internal sealed record Scroll(Seq<Key> Owner) : Latch(Owner) {
         internal bool Active { get; init; }
@@ -20,25 +20,25 @@ internal closed record Latch {
 
     internal bool Live
         => this switch {
-            Part { Active.IsSome: var live } => live,
+            Interaction { Active.IsSome: var live } => live,
             Scroll scroll => scroll.Active,
         };
 
     internal Seq<IO<Unit>> Cancelled
         => this switch {
-            Part { Active: var active } => active.Map(static live => live.Track.Cancelled()).IfNone([]),
+            Interaction { Active: var active } => active.Map(static live => live.Track.Cancelled()).IfNone([]),
             Scroll => [],
         };
 
     internal Latch Rested
         => this switch {
-            Part part => part with { Active = None },
+            Interaction part => part with { Active = None },
             Scroll scroll => scroll with { Active = false },
         };
 
     internal bool Owned(HitMap map)
         => Owner.Head.Exists(pane => !map.Inert(pane)) && this switch {
-            Part part => map.EnabledPartAt(part.Owner).IsSome,
+            Interaction part => map.EnabledInteractionAt(part.Owner).IsSome,
             Scroll scroll => map.ScrollerAt(scroll.Owner).IsSome,
         };
 
@@ -54,16 +54,16 @@ internal closed record Latch {
             Mount next = pointed with { Pointers = pointed.Pointers with { Coasts = [] } };
             return next.Pointers.Capture.Match(
                 Some: capture => capture switch {
-                    PointerCapture.Part part when phase != EditPhase.Cancel => increment.Scrolling
+                    PointerCapture.Interaction part when phase != EditPhase.Cancel => increment.Scrolling
                         .Map(scroll => (part with { Press = part.Press with { Scrolled = part.Press.Scrolled + scroll.DeviceDelta } }).Tracked(next))
                         .IfNone(next.Handled),
-                    PointerCapture.Part or PointerCapture.Handle or PointerCapture.Pane => next,
+                    PointerCapture.Interaction or PointerCapture.Handle or PointerCapture.Pane => next,
                 },
                 None: () => phase.Switch(
                     (Mount: next, Pane: pane, At: position, Gesture: increment, Now: now),
                     begin: static held => Started(held.Mount, held.Pane, held.At, held.Gesture, EditPhase.Begin, held.Now),
                     preview: static held => Continued(held.Mount with { Pointers = held.Mount.Pointers with { Flung = None } }, held.Gesture, EditPhase.Preview),
-                    step: static held => held.Mount.Pointers.Latch.Exists(static latch => latch is Part { Active.IsSome: true })
+                    step: static held => held.Mount.Pointers.Latch.Exists(static latch => latch is Interaction { Active.IsSome: true })
                         ? Continued(held.Mount, held.Gesture, EditPhase.Preview)
                         : Started(held.Mount, held.Pane, held.At, held.Gesture, EditPhase.Step, held.Now),
                     commit: static held => {
@@ -78,22 +78,22 @@ internal closed record Latch {
         HitMap map = mount.Laid.Map;
         Seq<Seq<Key>> hits = map.Hit(pane, at).Strict();
         Mount ready = phase == EditPhase.Begin ? mount.Routed((mount.Pointers with { Flung = None }).Unlatched) : mount;
-        Seq<(PartOwner Owner, Seq<Key> Hit)> chain = map.Chain(hits);
+        Seq<(InteractionOwner Owner, Seq<Key> Hit)> chain = map.Chain(hits);
         return ready.Pointers.Latch.Filter(_ => phase == EditPhase.Begin).Bind(latch => latch switch {
-            Part part => map.EnabledPartAt(part.Owner).Bind(owner => Offered(owner, hits.Find(hit => hit.StartsWith(owner.Path)).IfNone(owner.Path))),
+            Interaction part => map.EnabledInteractionAt(part.Owner).Bind(owner => Offered(owner, hits.Find(hit => hit.StartsWith(owner.Path)).IfNone(owner.Path))),
             Scroll scroll => gesture.Scrolling.Bind(delta => Scrolled(delta, map.ScrollerAt(scroll.Owner).ToSeq())),
         }).IfNone(() => (gesture.Modifiers.HasFlag(KeyModifiers.Primary)
             || chain.Head.Exists(link => ready.Keys.Focused.Bind(map.Owner).Exists(owner => owner.Path == link.Owner.Path))
             ? Parts() || Scrollers()
             : Scrollers() || Parts()).IfNone(() => phase == EditPhase.Step ? ready : ready with { Pointers = ready.Pointers with { Latch = None } }));
 
-        Option<Mount> Offered(PartOwner owner, Seq<Key> over)
+        Option<Mount> Offered(InteractionOwner owner, Seq<Key> over)
             => phase == EditPhase.Step
                 ? ready.Performed(map, owner, over, gesture)
                 : from paneKey in owner.Path.Head
                   from tree in map.Presented(paneKey)
                   from reply in new HitTarget(tree, owner, over).Began(gesture)
-                  select (ready with { Pointers = ready.Pointers with { Latch = new Part(owner.Path, reply.Track.Map(live => (gesture, live))) } }).Replied(reply);
+                  select (ready with { Pointers = ready.Pointers with { Latch = new Interaction(owner.Path, reply.Track.Map(live => (gesture, live))) } }).Replied(reply);
 
         Option<Mount> Parts() => chain.Choose(link => Offered(link.Owner, link.Hit)).Head;
 
@@ -119,11 +119,11 @@ internal closed record Latch {
 
     private static Mount Continued(Mount mount, Gesture increment, EditPhase phase)
         => mount.Pointers.Latch.Bind(latch => latch switch {
-            Part part => from live in part.Active
+            Interaction part => from live in part.Active
                          from next in live.Gesture.Accumulated(increment)
                          let aimed = next with { Tree = part.Owner.Head.Bind(mount.Laid.Map.Presented) }
                          let reply = phase == EditPhase.Commit ? new Reply(live.Track.Released(aimed), None) : live.Track.Moved(aimed)
-                         select (mount with { Pointers = mount.Pointers with { Latch = new Part(part.Owner, reply.Track.Map(active => (next, active))) } }).Replied(reply),
+                         select (mount with { Pointers = mount.Pointers with { Latch = new Interaction(part.Owner, reply.Track.Map(active => (next, active))) } }).Replied(reply),
             Scroll scroll => from slid in increment.Scrolling
                              where scroll.Active
                              from tree in mount.Laid.Map.Tree(scroll.Owner)

@@ -4,9 +4,9 @@ using Rasm.Imaging.Effects;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
@@ -48,7 +48,7 @@ internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor As
         }) {
             Style = new(s_edge) { Rules = s_plate, States = Selected ? [StyleState.Chosen] : Near ? [StyleState.Hovered] : [] },
             Behavior = Behavior.None with {
-                Part = Inspection.Map<Part>(held => new Part.Press(_ => held.Run)),
+                Interaction = Inspection.Map<Interaction>(held => new Interaction.Press(_ => held.Run)),
                 Help = Inspection.Map<View>(static held => new Text(held.Name)),
             },
             Spoken = Inspection.Map(held => Accessible.Derived with { Role = AccessRole.Button, Label = held.Name })

@@ -7,8 +7,8 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Collections;
@@ -71,7 +71,7 @@ internal static class SearchMatches {
             Align = UnitPoint.Leading,
             Gap = Gap.Inner,
             Style = followed.IsSome ? StyleRole.Link : StyleRole.Caption,
-            Behavior = Behavior.None with { Part = followed.Map<Part>(static run => new Part.Press(_ => run)) },
+            Behavior = Behavior.None with { Interaction = followed.Map<Interaction>(static run => new Interaction.Press(_ => run)) },
         };
 
     private static string Percent(Fraction share, CultureInfo culture) => ((float)share).ToString("P0", culture);

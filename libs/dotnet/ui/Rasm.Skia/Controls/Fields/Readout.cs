@@ -4,9 +4,9 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Fields;

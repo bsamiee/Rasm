@@ -2,10 +2,10 @@ using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
@@ -30,24 +30,24 @@ internal sealed record Pointers {
 
     internal Option<Seq<Key>> Pressed => Capture.Map(static capture => capture.Hit);
 
-    internal Option<PointerCapture.Part> Part
+    internal Option<PointerCapture.Interaction> Interaction
         => Capture.Bind(static capture => capture switch {
-            PointerCapture.Part part => Some(part),
-            PointerCapture.Handle or PointerCapture.Pane => Option<PointerCapture.Part>.None,
+            PointerCapture.Interaction part => Some(part),
+            PointerCapture.Handle or PointerCapture.Pane => Option<PointerCapture.Interaction>.None,
         });
 
     internal Option<PointerCapture.Pane> Grip
         => Capture.Bind(static capture => capture switch {
             PointerCapture.Pane grip => Some(grip),
-            PointerCapture.Part or PointerCapture.Handle => Option<PointerCapture.Pane>.None,
+            PointerCapture.Interaction or PointerCapture.Handle => Option<PointerCapture.Pane>.None,
         });
 
-    internal Option<Track> ActiveTrack => Part.Map(static part => part.Track);
+    internal Option<Track> ActiveTrack => Interaction.Map(static part => part.Track);
 
     internal Option<Seq<Key>> Holding(HitMap map)
-        => from part in Part
+        => from part in Interaction
            where part.Rested || part.Press.Dragged.IsSome
-           from owner in map.EnabledPartAt(part.Owner)
+           from owner in map.EnabledInteractionAt(part.Owner)
            where owner.Edits
            select owner.Path.Inits.Rev().Choose(map.Node).Find(static layout => layout.View.StaysWhileHeld).Map(static layout => layout.Path).IfNone(owner.Path);
 
@@ -121,7 +121,7 @@ internal sealed record Pointers {
         bool Accepted(Seq<Key> hit) => Pressed.Match(
             Some: pressing => hit == pressing || (ActiveTrack.Exists(static track => track.Lifted.IsSome)
                 && hit.Inits.Exists(prefix => map.Node(prefix).Exists(static layout => layout.Drop.IsSome))),
-            None: () => Thumb(map, hit).IsSome || hit.Inits.Exists(prefix => map.PartAt(prefix).IsSome
+            None: () => Thumb(map, hit).IsSome || hit.Inits.Exists(prefix => map.InteractionAt(prefix).IsSome
                 || map.Triggers.Exists(view => view.Anchor == prefix) || map.Node(prefix).Exists(static layout => layout.View.Hovers)));
     }
 
@@ -175,7 +175,7 @@ internal sealed record Pointers {
     private static Seq<IO<Unit>> Left(HoverState state) => Watched(Some(state), state with { Hover = [], Pointer = None, Nearest = None });
 
     private static Seq<IO<Unit>> Watched(Option<HoverState> before, HoverState after)
-        => after.Layout.View.Behavior.Part.Map(part => part.Watched(before.Filter(static held => held.Layout.View.Behavior.Part.IsSome), after)).IfNone([])
+        => after.Layout.View.Behavior.Interaction.Map(part => part.Watched(before.Filter(static held => held.Layout.View.Behavior.Interaction.IsSome), after)).IfNone([])
             + after.Layout.View.Case<View.Plotted>().ToSeq().Bind(plot =>
                 (from hovered in plot.Hovered let at = after.Plotted where before.Bind(static was => was.Plotted) != at select hovered(at)).ToSeq()
                 + (from pointed in plot.Pointed let near = after.Near where before.Bind(static was => was.Near) != near select pointed(near)).ToSeq());
@@ -183,9 +183,9 @@ internal sealed record Pointers {
     // --- [READS]
 
     internal Option<(Seq<Key> Node, Error Reason)> Rejected(HitMap map)
-        => Refusal || (from part in Part
-                       from owner in map.PartAt(part.Owner)
-                       from choose in Optional(owner.Part as Part.Choose)
+        => Refusal || (from part in Interaction
+                       from owner in map.InteractionAt(part.Owner)
+                       from choose in Optional(owner.Interaction as Interaction.Choose)
                        from error in choose.Order.Bind(static order => order.Refused)
                        let target = choose.Tiles(owner.Layout).Find(tile => part.Hit.StartsWith(tile.Layout.Path))
                        select (Node: target.Map(static tile => tile.Layout.Path).IfNone(part.Hit), Reason: error));
@@ -195,7 +195,7 @@ internal sealed record Pointers {
                       from layout in map.Node(near.Plot)
                       from crosshair in layout.View.Case<View.Plotted>().Bind(static plotted => plotted.Crosshair)
                       select (near.Plot, crosshair(near))).ToSeq())
-            .AddOrUpdateRange((from part in Part
+            .AddOrUpdateRange((from part in Interaction
                                from overlay in Previewed(map, part) | part.Track.Preview.Map(figure => Selected(map, part.Owner, figure))
                                select (part.Owner, overlay)).ToSeq());
 
@@ -204,7 +204,7 @@ internal sealed record Pointers {
             Some: static _ => CursorShape.NotAllowed,
             None: () => Capture.Match(
                 Some: static capture => capture switch {
-                    PointerCapture.Part part => part.Track.Cursor,
+                    PointerCapture.Interaction part => part.Track.Cursor,
                     PointerCapture.Handle => CursorShape.Default,
                     PointerCapture.Pane grip => grip.Cursor,
                 },
@@ -241,7 +241,7 @@ internal sealed record Pointers {
            }
            select view;
 
-    internal static Option<View> Previewed(HitMap map, PointerCapture.Part part)
+    internal static Option<View> Previewed(HitMap map, PointerCapture.Interaction part)
         => from lifting in part.Track.Lifted
            from tree in part.Owner.Head.Bind(map.Presented)
            from held in tree.At(part.Owner)
@@ -281,7 +281,7 @@ internal sealed record Pointers {
     }
 
     private static CursorShape Prospective(HitMap map, Seq<Key> path, SKPoint pointer)
-        => (Thumb(map, path).IsSome, path.Inits.Rev().Choose(map.PartAt).Head.Exists(static owner => !owner.Enabled)) switch {
+        => (Thumb(map, path).IsSome, path.Inits.Rev().Choose(map.InteractionAt).Head.Exists(static owner => !owner.Enabled)) switch {
             (true, _) => CursorShape.Default,
             (false, true) => CursorShape.NotAllowed,
             (false, false) => map.Owners(path).Choose(owner => owner.Path.Head.Bind(map.Presented)

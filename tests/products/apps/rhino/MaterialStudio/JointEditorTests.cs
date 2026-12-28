@@ -2,7 +2,7 @@ using System.Numerics;
 using MaterialStudio.Editing;
 using Rasm.Materials;
 using Rasm.Skia.Input;
-using Rasm.Skia.Parts;
+using Rasm.Skia.Interactions;
 using Xunit;
 
 namespace MaterialStudio.Tests;

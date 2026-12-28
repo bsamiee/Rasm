@@ -6,10 +6,10 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Fields;
@@ -53,7 +53,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
         View Editor() => Value.Value.Bind(held => graph.Map(mark => Edited(held, mark))).IfNone(Bound.Blank);
 
         View Edited(Response<double> held, Mark mark) {
-            View canvas = new Part.Drag<Response<double>>(Value, Placed(along, up)) {
+            View canvas = new Interaction.Drag<Response<double>>(Value, Placed(along, up)) {
                 Chosen = Chosen,
                 Fine = Fine,
                 Snaps = Snaps,
@@ -145,7 +145,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
                && held.Knots is [{ At: var first }, .., { At: var last }] && (first, last) != (spread.Least, spread.Most)
            let label = Readout.Words.Write(format.Culture, "Curve.Fit")
            select (View)(Buttons.Pressable([new Text(label) { Role = TypeRole.Label, MaxLines = 1 }],
-               Some<Part>(new Part.Press(_ => Value.Edited(new Edit<Response<double>>(EditPhase.Commit, response => response.Fitted(spread.Least, spread.Most))))),
+               Some<Interaction>(new Interaction.Press(_ => Value.Edited(new Edit<Response<double>>(EditPhase.Commit, response => response.Fitted(spread.Least, spread.Most))))),
                Accessible.Derived with { Label = label }) with { Key = new Key.Named(nameof(Response<double>.Fitted)).Under(Value.Key) });
 
     private double Acting(Response<double> held, IDistribution spread, Scale up) {

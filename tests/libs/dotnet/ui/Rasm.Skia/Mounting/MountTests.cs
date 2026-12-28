@@ -6,13 +6,13 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
@@ -42,7 +42,7 @@ public sealed class MountTests(RasterFixture raster) {
             Key = key,
             BoxSizing = new(Fixed(80f), Fixed(30f)),
             Style = StyleRole.Button,
-            Behavior = Behavior.None with { Part = new Part.Press(_ => run) },
+            Behavior = Behavior.None with { Interaction = new Interaction.Press(_ => run) },
             Spoken = Accessible.Derived with { Role = AccessRole.Button },
         };
 
@@ -194,7 +194,7 @@ public sealed class MountTests(RasterFixture raster) {
         View entry = new View.Text("") {
             Key = s_entry,
             BoxSizing = new(Fixed(80f), Fixed(30f)),
-            Behavior = Behavior.None with { Part = new Part.Enter(new Bound<string>(s_entry, "Tree", Some(""), Observe(edits)) { Settable = true }, new TextRules()) },
+            Behavior = Behavior.None with { Interaction = new Interaction.Enter(new Bound<string>(s_entry, "Tree", Some(""), Observe(edits)) { Settable = true }, new TextRules()) },
         };
         Seq<string> trees = ["oak", "olive", "ash"];
         return raster.Open(new View.Layers(new View.Opening(entry, () => Listed(trees)) {
@@ -356,7 +356,7 @@ public sealed class MountTests(RasterFixture raster) {
         Bound<PlotPlane> bound = new(property, nameof(PlotPlane), Some<PlotPlane>(original), Observe(zoomed)) { Settable = true };
         View plot = new View.Plotted(original, new Pinned(Vector2.Zero, new View.Layers())) {
             BoxSizing = new(Fixed(240f), Fixed(120f)),
-            Behavior = Behavior.None with { Part = new Part.Navigate(bound) },
+            Behavior = Behavior.None with { Interaction = new Interaction.Navigate(bound) },
         };
         Mount mounted = Over().Show([Floating(pane, plot)], NodaTime.Duration.Zero).ThrowIfFail().Next;
         SKPoint center = new(120f, 60f);

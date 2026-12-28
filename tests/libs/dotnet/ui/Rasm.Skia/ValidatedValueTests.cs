@@ -1,8 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Rasm.Editing.Properties;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Media;
-using Rasm.Skia.Plotting;
 using Rasm.Testing;
 using Xunit;
 

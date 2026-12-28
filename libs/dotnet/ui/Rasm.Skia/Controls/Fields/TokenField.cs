@@ -6,8 +6,8 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Fields;
@@ -39,7 +39,7 @@ public sealed record TokenField<T>(Bound<Seq<T>> Value) : View.Component where T
         IO<Unit> Added(T item) => Value.Edited(new Edit<Seq<T>>(EditPhase.Commit, current => current.Add(item)));
         IO<Unit> Removed(Key token) => Value.Edited(new Edit<Seq<T>>(EditPhase.Commit,
             current => Tokens(current).Filter(held => held.Key != token).Map(static held => held.Item)));
-        Part.Choose choose = new(keys) {
+        Interaction.Choose choose = new(keys) {
             Order = Value.Settable ? Some(Value.Focused(current => Some(Tokens(current).Map(static token => token.Key)),
                 (current, order) => Keyed.Reordered(Tokens(current), static token => token.Key, window, order).Map(static token => token.Item))) : None,
             Ordered = Value.Settable,

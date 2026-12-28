@@ -23,12 +23,12 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.Render;
@@ -287,7 +287,7 @@ internal static class Overlays {
             new View.Flex(PhysicalAxis.Vertical, words) { Align = UnitPoint.Bottom }.Grown()) {
             Behavior = Behavior.None with {
                 Help = new View.Text(help),
-                Part = new Part.Press(static _ => unitIO) {
+                Interaction = new Interaction.Press(static _ => unitIO) {
                     Held = Some<Func<bool, IO<Unit>>>(held => Workspace.Write(workspace.Document, view => view with { CornerHeld = held })),
                     Activated = Some<Func<SKRect, IO<Unit>>>(_ => FinishingPanel.Interface.Show(workspace.Document, expand: true).Map(static _ => unit)),
                 },
@@ -396,7 +396,7 @@ internal static class Overlays {
             Align = UnitPoint.Center,
             BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength { Controls = 1f }), new Sizing.Fixed(new StyleLength { Controls = 1f })),
             Style = new ElementStyle(s_tile) { Rules = s_buttons, States = run.IsSome ? states : states.TryAdd(StyleState.Disabled) },
-            Behavior = Behavior.None with { Part = run.Map<Part>(held => new Part.Press(_ => held)), Menu = menu, Help = new View.Text(help.IfNone(label)) },
+            Behavior = Behavior.None with { Interaction = run.Map<Interaction>(held => new Interaction.Press(_ => held)), Menu = menu, Help = new View.Text(help.IfNone(label)) },
             Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = label, Help = help },
         };
 

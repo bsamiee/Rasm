@@ -7,9 +7,9 @@ using Rasm.Skia;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 
 namespace Darkroom.Grading;

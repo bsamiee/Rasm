@@ -2,9 +2,9 @@ using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using Rasm.Typography;
@@ -31,7 +31,7 @@ public sealed class TextMoveTests(RasterFixture raster) {
         View entry = new View.Text(text) {
             Key = field,
             Behavior = Behavior.None with {
-                Part = new Part.Enter(new Bound<string>(field, "Note", Some(text), static _ => unitIO) { Settable = true }, new TextRules()),
+                Interaction = new Interaction.Enter(new Bound<string>(field, "Note", Some(text), static _ => unitIO) { Settable = true }, new TextRules()),
             },
         };
         HostAppearance host = raster.Host with { Modifiers = ModifierConvention.Apple };

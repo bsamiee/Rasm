@@ -1,5 +1,5 @@
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rasm.Testing;
 using SkiaSharp;
@@ -32,9 +32,9 @@ public sealed class DocumentTests(ViewFixture ui) : IClassFixture<ViewFixture> {
     public void ActivatingEachLinkFollowsItsOwnDestination(string markdown, string[] destinations) {
         Atom<Seq<Uri>> followed = Atom(Seq<Uri>());
         DocumentView document = new(markdown) { Followed = Some(Observe(followed)) };
-        Seq<Part.Press> links = toSeq(Flattened(document, ui.Context).OfType<View.Text>()
+        Seq<Interaction.Press> links = toSeq(Flattened(document, ui.Context).OfType<View.Text>()
             .SelectMany(static text => text.Spans).Where(static span => span.Role == Some(StyleRole.Link))
-            .SelectMany(static span => span.Part.ToSeq()).OfType<Part.Press>());
+            .SelectMany(static span => span.Interaction.ToSeq()).OfType<Interaction.Press>());
 
         links.Iter(static link => link.Run(SKRect.Empty).Run());
 

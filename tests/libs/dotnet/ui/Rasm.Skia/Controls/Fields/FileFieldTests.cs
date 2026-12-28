@@ -1,7 +1,7 @@
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Parts;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Tests.Rendering;
 using Rasm.Testing;
 using Xunit;

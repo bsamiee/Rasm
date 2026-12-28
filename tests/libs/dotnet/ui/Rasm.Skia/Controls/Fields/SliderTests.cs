@@ -5,11 +5,11 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using SkiaSharp;
@@ -25,9 +25,9 @@ public sealed class SliderTests(RasterFixture ui) {
     private static Bound<T> Measured<T>(T value, Scale scale) where T : notnull
         => new(new Key.Named("bar"), "Bar", Some(value), static _ => unitIO) { Domain = new Domain<T>.Measured(scale), Settable = true };
 
-    private static Part.Drag<T> Dragged<T>(Slider<T> bar, Context context) where T : notnull => Flattened(bar, context).Choose(static view => view.Behavior.Part).OfType<Part.Drag<T>>().First();
+    private static Interaction.Drag<T> Dragged<T>(Slider<T> bar, Context context) where T : notnull => Flattened(bar, context).Choose(static view => view.Behavior.Interaction).OfType<Interaction.Drag<T>>().First();
 
-    private static T Moved<T>(Part.Drag<T> drag, T value, uint thumb, float share) where T : notnull
+    private static T Moved<T>(Interaction.Drag<T> drag, T value, uint thumb, float share) where T : notnull
         => drag.Grips.Moved(value, [new Grip(new Key.Ordinal(thumb), new Vector2(share, 0.5f))], KeyModifiers.None).Value;
 
     private Seq<View> Shown(View view) => ui.Open(view, new SKSize(240f, 160f)).Laid.Trees[Pane].Layout.Preorder.Map(static node => node.View).Strict();
@@ -81,7 +81,7 @@ public sealed class SliderTests(RasterFixture ui) {
     public void AValueOutsideTheUsualRangeDoesNotStretchTheTrack() {
         Context context = ui.Context;
         Scale scale = Scale.Free.Within(-10d, 10d) with { Usual = Some((-4d, 4d)) };
-        Part.Drag<double> bar = Dragged(new Slider<double>(Measured(9d, scale)), context);
+        Interaction.Drag<double> bar = Dragged(new Slider<double>(Measured(9d, scale)), context);
 
         Gen.Int[0, 64].Sample(sample => Assert.Equal(sample / 8d - 4d, Moved(bar, 9d, 0u, sample / 64f), 1e-5d), threads: 1);
     }
@@ -91,7 +91,7 @@ public sealed class SliderTests(RasterFixture ui) {
         Context context = ui.Context;
         Gen.Int[-40, 40].Select(Gen.Int[0, 1]).Sample((power, side) => {
             double value = double.ScaleB(side is 0 ? -1d : 1d, power);
-            Part.Drag<double> bar = Dragged(new Slider<double>(Measured(value, Scale.Free)), context);
+            Interaction.Drag<double> bar = Dragged(new Slider<double>(Measured(value, Scale.Free)), context);
 
             double lower = Moved(bar, value, 0u, 0.25f);
             double upper = Moved(bar, value, 0u, 0.75f);
@@ -106,7 +106,7 @@ public sealed class SliderTests(RasterFixture ui) {
     [InlineData(new[] { 80d, 60d, 60d, 20d }, 2u, 0.75f, new[] { 80d, 60d, 60d, 20d })]
     public void AnOrderedThumbStopsAtTheNeighbourItIsDraggedTowardsInSequenceOrder(double[] values, uint thumb, float share, double[] expected) {
         Seq<double> held = toSeq(values);
-        Part.Drag<Seq<double>> bar = Dragged(new Slider<Seq<double>>(Measured(held, Scale.Free.Within(0d, 100d))), ui.Context);
+        Interaction.Drag<Seq<double>> bar = Dragged(new Slider<Seq<double>>(Measured(held, Scale.Free.Within(0d, 100d))), ui.Context);
 
         Assert.Equal(toSeq(expected), Moved(bar, held, thumb, share));
     }

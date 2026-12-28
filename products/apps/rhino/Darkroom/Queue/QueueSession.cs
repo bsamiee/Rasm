@@ -18,9 +18,9 @@ using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rasm.Storage.Records;
 using Rhino;
@@ -59,7 +59,7 @@ internal static class QueueSession {
             Key = PanelInterface.KeyOf(entry.Id), Align = UnitPoint.Leading,
             BoxSizing = new BoxSizing(width, Sizing.Fill),
             Behavior = Behavior.None with {
-                Part = new Part.Press(_ => workspace.Run.InProgress ? ViewRows.Select(workspace, entry) : ViewRows.Stand(workspace, entry)),
+                Interaction = new Interaction.Press(_ => workspace.Run.InProgress ? ViewRows.Select(workspace, entry) : ViewRows.Stand(workspace, entry)),
                 Help = PanelLayout.Note($"{name} · {time}"),
             },
             Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = name, Help = time },

@@ -3,8 +3,8 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
 using Rasm.Skia.Hosting;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
 using Rasm.Typography;
 using SkiaSharp;
 

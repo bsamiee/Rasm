@@ -7,7 +7,7 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Navigation;
-using Rasm.Skia.Parts;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Collections;
@@ -90,7 +90,7 @@ public sealed partial class DisclosureState {
             Key = owner.Map(static key => new Key.Named(nameof(Disclosure)).Under(key)),
             Style = new(StyleRole.Chevron) { States = Marks(shown, toggle.IsSome) },
             Spoken = Accessible.Derived with { Role = AccessRole.Disclosure, Label = label, Expanded = shown },
-            Behavior = Behavior.None with { Part = toggle.Map(static run => (Part)new Part.Press(_ => run)) },
+            Behavior = Behavior.None with { Interaction = toggle.Map(static run => (Interaction)new Interaction.Press(_ => run)) },
         }).IfNone(Spacer);
 }
 

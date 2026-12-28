@@ -3,7 +3,7 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Parts;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using SkiaSharp;
@@ -23,7 +23,7 @@ public sealed class TokenFieldTests(RasterFixture ui) {
         TokenField<string> tokens = new(new Bound<Seq<string>>(Pane, "Trees", Some(names), Observe(edits)) { Settable = true });
         View dismiss = Flattened(tokens, ui.Context).Filter(static view => view.Style.Role == Some(StyleRole.Dismiss))[2];
 
-        _ = Assert.IsType<Part.Press>(Assert.Single(dismiss.Behavior.Part.ToSeq())).Run(SKRect.Empty).Run();
+        _ = Assert.IsType<Interaction.Press>(Assert.Single(dismiss.Behavior.Interaction.ToSeq())).Run(SKRect.Empty).Run();
 
         Assert.Equal(["oak", "ash", "elm"], Assert.Single(edits.Value).Change(names.Add("elm")).ThrowIfFail(), StringComparer.Ordinal);
     }
@@ -35,7 +35,7 @@ public sealed class TokenFieldTests(RasterFixture ui) {
         Atom<Seq<Edit<Seq<StepSize>>>> edits = Atom(Seq<Edit<Seq<StepSize>>>());
         Seq<StepSize> held = [StepSize.Normal];
         TokenField<StepSize> tokens = new(new Bound<Seq<StepSize>>(Pane, "Steps", Some(held), Observe(edits)) { Settable = true });
-        Part.Enter entry = Assert.Single(Flattened(tokens, ui.Context).Choose(static view => view.Behavior.Part).OfType<Part.Enter>());
+        Interaction.Enter entry = Assert.Single(Flattened(tokens, ui.Context).Choose(static view => view.Behavior.Interaction).OfType<Interaction.Enter>());
 
         _ = entry.Text.Write(EditPhase.Preview, typed).Run();
         Assert.Empty(edits.Value);

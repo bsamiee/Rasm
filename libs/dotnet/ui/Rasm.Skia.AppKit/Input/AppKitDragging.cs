@@ -3,7 +3,7 @@ using CoreGraphics;
 using Foundation;
 using ObjCRuntime;
 using Rasm.Skia.Hosting;
-using Rasm.Skia.Parts;
+using Rasm.Skia.Interactions;
 using SkiaSharp;
 
 namespace Rasm.Skia.AppKit.Input;

@@ -12,7 +12,7 @@ using Rasm.Skia;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Parts;
+using Rasm.Skia.Interactions;
 using Rasm.Traversals;
 
 namespace Darkroom.Output.Delivery;

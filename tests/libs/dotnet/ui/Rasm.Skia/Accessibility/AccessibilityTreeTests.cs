@@ -7,10 +7,10 @@ using Rasm.Editing.Quantities;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Mounting;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using Rasm.Skia.Text;
@@ -61,12 +61,12 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
         View row = new View.Layers(new View.Text("Edit") {
             Key = button,
             Spoken = Accessible.Derived with { Role = AccessRole.Button },
-            Behavior = Behavior.None with { Part = new Part.Press(static _ => unitIO) },
+            Behavior = Behavior.None with { Interaction = new Interaction.Press(static _ => unitIO) },
         }) { Key = group };
         Mount focused = raster.Open(new View.Layers(row), new SKSize(300f, 100f)).Focus(Some(button), NodaTime.Duration.Zero).Next;
         Assert.Equal(new Key.Path([RasterFixture.Pane, group, button]), Assert.Single(focused.Focused.ToSeq()));
 
-        View replaced = new View.Layers(new View.Text(new Span("Read only") { Part = new Part.Press(static _ => unitIO) }) { Key = group });
+        View replaced = new View.Layers(new View.Text(new Span("Read only") { Interaction = new Interaction.Press(static _ => unitIO) }) { Key = group });
         Mount next = RasterFixture.Show(focused, replaced, NodaTime.Duration.FromSeconds(1));
 
         Assert.Empty(next.Focused.ToSeq());
@@ -77,7 +77,7 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
         Atom<int> activated = Atom(0);
         Span link = new("guide") {
             Role = StyleRole.Link,
-            Part = new Part.Press(_ => activated.SwapIO(static count => count + 1).Map(static _ => unit)),
+            Interaction = new Interaction.Press(_ => activated.SwapIO(static count => count + 1).Map(static _ => unit)),
         };
         Mount mount = raster.Open(new View.Layers(new View.Text("Read ", link, " now")), new SKSize(300f, 100f));
         AccessibilityNode spoken = Assert.Single(mount.Spoken[RasterFixture.Pane].Flattened, static node => node.Role == AccessRole.Link);
@@ -129,7 +129,7 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
 
     [Fact]
     public void APressableMaskedSpanOffersItsActionWithoutReadingTheCharacters() {
-        View text = new View.Text(new Span("swordfish") { Part = new Part.Press(static _ => unitIO) }) {
+        View text = new View.Text(new Span("swordfish") { Interaction = new Interaction.Press(static _ => unitIO) }) {
             Style = new(StyleRole.Field) { Rules = new([(StyleRole.Field, new ViewStyle { Face = new() { Replacement = '•' } })]) },
         };
         AccessibilityTree tree = raster.Open(text, new SKSize(240f, 80f)).Spoken[RasterFixture.Pane];

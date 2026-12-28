@@ -9,8 +9,8 @@ using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.LinearReferencing;
 using Rasm.Editing;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Plotting;
 using SkiaSharp;
 
 namespace Rasm.Skia.NodeGraphs;

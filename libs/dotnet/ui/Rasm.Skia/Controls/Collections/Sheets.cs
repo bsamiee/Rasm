@@ -3,11 +3,11 @@ using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
@@ -48,7 +48,7 @@ internal sealed record Sheets<T>(CollectionView<T> Collection, CollectionRows<T>
             }.Grown())) { BoxSizing = marker };
         ElementStyle stack = ElementStyle.Styled(StyleRole.Sheets, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new StyleLength(0f))] });
         Option<Selection> selection = Collection.Chosen.Bind(static bound => bound.Value);
-        Part.Choose choose = Collection.Chooser(Rows) with { Toggles = Collection.ToggleOnPress || selection.Exists(static held => held is Selection.Many) };
+        Interaction.Choose choose = Collection.Chooser(Rows) with { Toggles = Collection.ToggleOnPress || selection.Exists(static held => held is Selection.Many) };
         return new View.Scroll(PhysicalAxis.Vertical, choose.Drawn(member => Rows.Windowed(Collection.Addition(culture),
             (row, last) => member(Sheet(row, last), row.Key), (row, last) => Extent(row, last) + (IsOpen(row.Key) ? row.Item.Face.Body.Count * theme.Control * 2f : 0f), pitch) with {
             Anchor = selection.Bind(static held => held.Lead),

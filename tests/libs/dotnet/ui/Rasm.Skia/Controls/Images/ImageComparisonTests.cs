@@ -4,8 +4,8 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using Rasm.Testing;
@@ -103,7 +103,7 @@ public sealed class ImageComparisonTests(RasterFixture raster) {
     public void ADividerBetweenThreePicturesStopsAtItsNeighbour() {
         using ImageSource.Still picture = Pictured(SKColors.Red, SKColors.Lime);
         ImageComparison wiped = new(picture, picture, picture) { Shown = new ComparisonMode.Wipe(Edge("first", 0.25f), Edge("second", 0.5f)) };
-        Seq<Part.Drag<Fraction>> dividers = toSeq(Flattened(wiped, raster.Context).Choose(static view => view.Behavior.Part).OfType<Part.Drag<Fraction>>()).Strict();
+        Seq<Interaction.Drag<Fraction>> dividers = toSeq(Flattened(wiped, raster.Context).Choose(static view => view.Behavior.Interaction).OfType<Interaction.Drag<Fraction>>()).Strict();
 
         Fraction Dragged(int divider, float to) => dividers[divider].Grips.Moved(Fraction.MinValue, [new Grip(new Key.Ordinal(0u), new Vector2(to, 0f))], KeyModifiers.None).Value;
         Assert.Equal(Fraction.Create(0.5f), Dragged(0, 0.9f));

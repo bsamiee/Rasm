@@ -12,7 +12,7 @@ using Rasm.Skia.AppKit.Accessibility;
 using Rasm.Skia.AppKit.Input;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
-using Rasm.Skia.Parts;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;

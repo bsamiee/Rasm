@@ -1,7 +1,7 @@
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.Skia.Plotting;
+using Rasm.Skia.Figures;
 using Wacton.Unicolour;
 
 namespace Darkroom.Pictures;

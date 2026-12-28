@@ -1,13 +1,13 @@
+using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
-using Rasm.Editing;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using SkiaSharp;
@@ -72,7 +72,7 @@ public sealed class GalleryTests(RasterFixture ui) {
         };
         Mount shown = ui.Open(board, new SKSize(330f, 480f));
         Seq<SKRect> tiles = keys.Map(key => Framed(shown, key)).Strict();
-        Part.Choose choose = Assert.Single(Flattened(board, ui.Context).Choose(static view => view.Behavior.Part).OfType<Part.Choose>());
+        Interaction.Choose choose = Assert.Single(Flattened(board, ui.Context).Choose(static view => view.Behavior.Interaction).OfType<Interaction.Choose>());
 
         Assert.True(tiles[1].Left >= tiles[0].Right && tiles[2].Left >= tiles[0].Right);
         Assert.True(tiles[2].Top >= tiles[1].Bottom);

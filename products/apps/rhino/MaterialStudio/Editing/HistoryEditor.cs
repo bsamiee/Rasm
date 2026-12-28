@@ -6,8 +6,8 @@ using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Timelines;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Plotting;
 
 namespace MaterialStudio.Editing;
 

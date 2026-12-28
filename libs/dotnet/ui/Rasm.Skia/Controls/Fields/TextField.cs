@@ -5,9 +5,9 @@ using Rasm.Editing.Properties;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using Rasm.Typography;
@@ -71,15 +71,15 @@ public sealed record TextField(Bound<string> Value) : View.Component {
         bool search = kind == ControlKind.Search;
         bool multiLine = kind == ControlKind.Paragraph || kind == ControlKind.Code;
         TextRules rules = stated with { Secret = secret, Lines = multiLine ? int.Max(2, stated.Lines) : 1, Placeholder = Placeholder || stated.Placeholder };
-        Part.Enter editor = new(Value, rules) { Selection = Selection, Submitted = Submitted, Confirm = Confirm, PreserveOnBlur = PreserveOnBlur || search, Closed = Closed };
-        Option<Part> part = Value.Settable || !secret ? Some<Part>(editor) : None;
+        Interaction.Enter editor = new(Value, rules) { Selection = Selection, Submitted = Submitted, Confirm = Confirm, PreserveOnBlur = PreserveOnBlur || search, Closed = Closed };
+        Option<Interaction> part = Value.Settable || !secret ? Some<Interaction>(editor) : None;
         View text = new Text(Value.Value.Map(static shown => new Span(shown)).ToSeq()) {
             Key = Value.Key,
             Role = kind == ControlKind.Code ? TypeRole.Code : TypeRole.Body,
             MaxLines = rules.Lines,
             Placeholder = Value.Mixed ? rules.Placeholder | Some("—") : rules.Placeholder,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Behavior = Behavior.None with { Part = part },
+            Behavior = Behavior.None with { Interaction = part },
             Spoken = (Accessible.Derived with {
                 Role = AccessRole.TextBox,
                 Help = Value.Help || rules.Placeholder,
@@ -110,7 +110,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
 
     internal static View Inline(View caption, Bound<string> text)
         => caption with {
-            Behavior = caption.Behavior with { Part = new Part.Enter(text, new TextRules()) },
+            Behavior = caption.Behavior with { Interaction = new Interaction.Enter(text, new TextRules()) },
             Spoken = Accessible.Derived with { Role = AccessRole.TextBox, Label = text.Name, Value = text.Value.Map<AccessValue>(static held => new AccessValue.Text(held)) },
         };
 

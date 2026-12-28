@@ -8,10 +8,10 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Controls.Timelines;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 using SuperLinq;
@@ -44,7 +44,7 @@ public closed record ViewerTool {
     public sealed record Mark(ImageMark Of) : ViewerTool;
 }
 
-public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Series, Func<T, Key> Identity) : View.Component where T : notnull {
+public sealed record SeriesViewer<T>(Interaction.Navigate Navigation, Seq<Series<T>> Series, Func<T, Key> Identity) : View.Component where T : notnull {
     private readonly record struct Descriptor(T Entity, Option<Vector2> At, Option<SKRect> Bounds);
 
     private readonly record struct Projected(SequenceEntry<Descriptor> Entry, Option<double> Value, HashSet<StyleState> States);
@@ -91,7 +91,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
 
     private View Viewed(Context context, PlotPlane view) {
         PlotPlane rest = Navigation.Plane.Default.IfNone(view);
-        Part.Navigate navigation = Navigation with { Plane = Navigation.Plane with { Value = Some(view), Default = Some(rest) } };
+        Interaction.Navigate navigation = Navigation with { Plane = Navigation.Plane with { Value = Some(view), Default = Some(rest) } };
         Option<ColorAxis> filter = Color.Map(axis => axis with { Filter = Window || axis.Filter });
         Option<(Axis Axis, AxisRange Range)> colorWindow = filter.Bind(static color => color.Window.Map(range => (color.Axis, range)));
         Option<ColorAxis> mapped = filter.Map(axis => axis.Filter.Bind(static bound => bound.Value).Bind(axis.Axis.WithDomain)
@@ -190,14 +190,14 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
                 Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = layer.Source.Name },
             }.Grown()))).Grown();
         return Tool is ViewerTool.Select && Chosen.IsSome
-            ? new Part.Choose(layers.Bind(static layer => layer.Members).Map(static member => member.Key).Distinct().Strict(), Chosen).Drawn(Stacked)
+            ? new Interaction.Choose(layers.Bind(static layer => layer.Members).Map(static member => member.Key).Distinct().Strict(), Chosen).Drawn(Stacked)
             : Stacked(static (face, _) => face);
     }
 
     private Option<Pinned> Overlay(Context context, PlotPlane view, Option<PlotPlane.Track> ruler)
         => Tool switch {
             ViewerTool.Select or ViewerTool.Pan or ViewerTool.Region => None,
-            ViewerTool.Measure measure => new Pinned(view.Center, new Part.Drag<Seq<Vector2>>(measure.Points, Grips.Indexed(Lens.identity<Seq<Vector2>>())) { Fine = Fine }
+            ViewerTool.Measure measure => new Pinned(view.Center, new Interaction.Drag<Seq<Vector2>>(measure.Points, Grips.Indexed(Lens.identity<Seq<Vector2>>())) { Fine = Fine }
                 .Drawn(view, measure.Points.Value.Map(points => {
                     bool closed = measure.Closed && points.Count > 2;
                     Seq<Vector2> vertices = closed && points.Head != points.Last ? points + points.Head.ToSeq() : points;

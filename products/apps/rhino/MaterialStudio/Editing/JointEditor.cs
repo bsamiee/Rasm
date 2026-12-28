@@ -6,10 +6,10 @@ using Rasm.Materials;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 
 namespace MaterialStudio.Editing;
@@ -63,7 +63,7 @@ internal static class JointEditor {
         float joint = width / 2f;
         float shown = 1.5f * joint;
         PlotPlane.Cartesian plane = new(new Axis.Linear(AxisRange.Validated(-Behind, Proud).ThrowIfFail()), new Axis.Linear(AxisRange.Validated(-shown, shown).ThrowIfFail()));
-        return new Part.Drag<material_joint>(value, Points(width)).Drawn(plane, [
+        return new Interaction.Drag<material_joint>(value, Points(width)).Drawn(plane, [
             Unit(-shown, -joint), Unit(joint, shown),
             .. value.Value.Map<View>(held => Closed(s_mortar, [
                 .. toSeq(Range(0, Steps + 1)).Map(step => 2f * step / Steps - 1f).Map(at => new Vector2(-held.Depth(at), at * joint)),

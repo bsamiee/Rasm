@@ -5,9 +5,9 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Fields;
@@ -39,13 +39,13 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
         }).Showing(Value);
 
         View Draw<TValue>(Bound<TValue> bound, Grips<TValue> grips, Seq<Vector2> detents) where TValue : notnull
-            => new Part.Drag<TValue>(bound, FieldGrips.Latticed(grips)) { Fine = Fine, Snaps = Snaps, Detents = detents }.Drawn(PlotPlane.Cartesian.Unit, ground) with {
+            => new Interaction.Drag<TValue>(bound, FieldGrips.Latticed(grips)) { Fine = Fine, Snaps = Snaps, Detents = detents }.Drawn(PlotPlane.Cartesian.Unit, ground) with {
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Unit },
             };
 
         View Numeric(Measurement<T> measured) {
             Option<AccessValue> spoken = measured.Text.Map<AccessValue>(static text => new AccessValue.Text(text));
-            View face = Kind == ControlKind.Sphere ? new Part.Drag<T>(Value, FieldGrips.Latticed(Directed(measured.Numbers), new Vector2(24f, 10f))) {
+            View face = Kind == ControlKind.Sphere ? new Interaction.Drag<T>(Value, FieldGrips.Latticed(Directed(measured.Numbers), new Vector2(24f, 10f))) {
                 Fine = Fine,
                 Snaps = Snaps,
                 Detents = Vector2.Zero.Cons(Fraction.Partition(5).Init.Map(static turn => new Vector2(turn, 1f))),
@@ -68,7 +68,7 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
                 Seq<double> numbers = measured.Numbers.Read(value).Strict();
                 return Grips.Numbered(toSeq(Range(0, numbers.Count / 2)).Map(pair => new Vector2(scale.Share(numbers[2 * pair]), scale.Share(numbers[2 * pair + 1]))));
             }, Place);
-        return new Part.Drag<T>(Value, grips) {
+        return new Interaction.Drag<T>(Value, grips) {
             Fine = Fine,
             Snaps = Snaps,
             Detents = (from x in marked from y in marked select new Vector2(x.Share, y.Share)).Distinct().Strict(),

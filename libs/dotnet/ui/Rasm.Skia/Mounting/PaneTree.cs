@@ -3,11 +3,11 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using Rasm.Editing;
 using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Hosting;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using SkiaSharp;
@@ -202,7 +202,7 @@ internal sealed record PaneTree {
         Seq<TouchShape> Within(LayoutNode layout)
             => layout.View.Behavior switch {
                 _ when !layout.Visible => [],
-                var behavior when layout.HasBackground || behavior.Part.IsSome || behavior.Drop.IsSome || !behavior.Menu.IsEmpty || layout.View is View.Opening
+                var behavior when layout.HasBackground || behavior.Interaction.IsSome || behavior.Drop.IsSome || !behavior.Menu.IsEmpty || layout.View is View.Opening
                     => Frame(layout, TouchKinds(layout)),
                 _ => (layout.View.Hovers ? Frame(layout, Touches.None) : []) + layout.Children.Bind(Within),
             };
@@ -213,8 +213,8 @@ internal sealed record PaneTree {
         static Touches TouchKinds(LayoutNode layout)
             => layout.Preorder.Fold(Touches.Press, static (flags, node) =>
                 flags | (!node.View.Behavior.Menu.IsEmpty || node.View is View.Opening { Trigger: Trigger.Secondary or Trigger.Held }
-                    || node.View.Behavior.Part.Exists(static part => part is Part.Press { Secondary.IsSome: true }) ? Touches.Menu : Touches.None)
-                    | (node.View.Behavior.Part.Exists(static part => part is Part.Navigate) ? Touches.Scroll | Touches.Magnify
+                    || node.View.Behavior.Interaction.Exists(static part => part is Interaction.Press { Secondary.IsSome: true }) ? Touches.Menu : Touches.None)
+                    | (node.View.Behavior.Interaction.Exists(static part => part is Interaction.Navigate) ? Touches.Scroll | Touches.Magnify
                         : node.View is View.Scroll ? Touches.Scroll : Touches.None));
     }
 
@@ -239,19 +239,19 @@ internal sealed record PaneTree {
 
     internal bool Owned(Seq<Key> path) => Owner(path).IsSome;
 
-    internal Option<Seq<Key>> Owner(Seq<Key> path) => path.Inits.Rev().Find(prefix => Index.Find(prefix).Exists(static layout => layout.View.Behavior.Part.IsSome));
+    internal Option<Seq<Key>> Owner(Seq<Key> path) => path.Inits.Rev().Find(prefix => Index.Find(prefix).Exists(static layout => layout.View.Behavior.Interaction.IsSome));
 
-    internal Option<PartOwner> PartAt(Seq<Key> path)
-        => from owned in (from layout in Index.Find(path) from part in layout.View.Behavior.Part select (Layout: layout, Part: part))
+    internal Option<InteractionOwner> InteractionAt(Seq<Key> path)
+        => from owned in (from layout in Index.Find(path) from part in layout.View.Behavior.Interaction select (Layout: layout, Interaction: part))
                          | (from key in path.Last
                             from layout in Index.Find(path.Init)
                             from place in key.Place
                             from text in layout.TextNode
                             from spanned in text.Written.Spans.At(place)
-                            from part in spanned.Part
-                            select (Layout: layout, Part: part))
+                            from part in spanned.Interaction
+                            select (Layout: layout, Interaction: part))
            from bounds in Frame(path)
-           select new PartOwner(path, owned.Layout, owned.Part, bounds);
+           select new InteractionOwner(path, owned.Layout, owned.Interaction, bounds);
 
     internal Option<PlacedNode> At(Seq<Key> path)
         => Places.At(path)

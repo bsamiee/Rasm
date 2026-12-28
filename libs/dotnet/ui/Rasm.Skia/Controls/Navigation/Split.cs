@@ -1,9 +1,9 @@
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Navigation;
@@ -20,7 +20,7 @@ public sealed record Split(PhysicalAxis Along, Seq<View> Panes, Bound<Seq<Factor
         return Panes.Count switch {
             0 => new Layers(),
             1 => panes,
-            _ => new Part.Drag<Seq<Factor>>(Weights with { Value = weights }, Grips.Divisions(Along, float.Clamp(MinShare, 0f, 1f / Panes.Count))) {
+            _ => new Interaction.Drag<Seq<Factor>>(Weights with { Value = weights }, Grips.Divisions(Along, float.Clamp(MinShare, 0f, 1f / Panes.Count))) {
                 Arranges = true,
                 Face = (_, _) => new Layers {
                     Style = StyleRole.Grip,

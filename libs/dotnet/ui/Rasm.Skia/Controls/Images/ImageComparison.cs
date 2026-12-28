@@ -4,11 +4,11 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
@@ -106,7 +106,7 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
     public Option<Key> Hover { get; init; }
     public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Arrivals { get; init; } = static _ => None;
     internal Option<TrackPartition> Partition { get; init; }
-    internal Option<Part.Choose> Choice { get; init; }
+    internal Option<Interaction.Choose> Choice { get; init; }
     internal Option<Func<Key, View, View>> Face { get; init; }
 
     internal StyleLength Gutter => Spacing.IfNone(() => Shown is ComparisonMode.Slices ? new StyleLength(1f) : Gap.Cell);
@@ -201,7 +201,7 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
         }), partition).Grown();
 
     private View Arranged(Seq<(Key Key, View View)> pieces, TrackPartition partition) {
-        Option<Part.Choose> choice = Choice || Chosen.Map(chosen => new Part.Choose(pieces.Map(static piece => piece.Key).Strict(), chosen));
+        Option<Interaction.Choose> choice = Choice || Chosen.Map(chosen => new Interaction.Choose(pieces.Map(static piece => piece.Key).Strict(), chosen));
         HashSet<Key> offered = choice.Map(static choose => toHashSet(choose.Keys)).IfNone([]);
         return choice.Match(Some: choose => choose.Drawn(Row), None: () => Row(static (view, _) => view));
 
@@ -231,7 +231,7 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
         bool follows = wipe.FollowsPress && wipe.Edges.Count is 1;
         return partition.Edges.Tail.Init.Map((at, index) => {
             View line = new Mark(new Figure.Path([along.With(Vector2.Zero, at), along.With(Vector2.One, at)])) { Style = StyleRole.Needle };
-            return wipe.Edges.At(index).Map(edge => new Part.Drag<Fraction>(edge with { Value = Fraction.Clamped(at) }, Divider(partition.Edges[index], partition.Edges[index + 2])) {
+            return wipe.Edges.At(index).Map(edge => new Interaction.Drag<Fraction>(edge with { Value = Fraction.Clamped(at) }, Divider(partition.Edges[index], partition.Edges[index + 2])) {
                 Ground = Some(CursorShape.Resizing(along)).Filter(_ => follows),
                 Span = _ => Some(along.Cross.With(Vector2.Zero, 1f)),
                 Face = static (_, _) => new Layers(Empty, new Layers { Style = StyleRole.Handle }) { Align = UnitPoint.Center, Style = s_divider },

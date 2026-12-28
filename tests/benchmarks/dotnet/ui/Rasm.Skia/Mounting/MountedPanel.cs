@@ -7,10 +7,10 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Hosting;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rasm.Typography;
 using SkiaSharp;
@@ -98,7 +98,7 @@ internal sealed class MountedPanel : IDisposable {
     internal static Seq<PaneContent> Queue(ImmutableArray<View> rows) {
         Seq<Key> keys = toSeq(Enumerable.Range(0, rows.Length)).Map(static Key (index) => new Key.Ordinal((uint)index)).Strict();
         Bound<Selection> selection = new(new Key.Named(nameof(Selection)), nameof(Selection), Some<Selection>(new Selection.One(keys.Head)), static _ => unitIO);
-        View list = new Part.Choose(keys, Some(selection)).Drawn(member =>
+        View list = new Interaction.Choose(keys, Some(selection)).Drawn(member =>
             new View.Flex(PhysicalAxis.Vertical, toSeq(rows).Zip(keys).Map(pair => member(pair.First, pair.Second)).Strict()));
         return [new PaneContent(Pane, new Place.Panel(), Tier.Panel, new View.Scroll(PhysicalAxis.Vertical, list)) { Width = Sizing.Fill }];
     }

@@ -6,8 +6,8 @@ using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Media;
-using Rasm.Skia.Plotting;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Display.Analysis;

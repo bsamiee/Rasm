@@ -7,10 +7,10 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
@@ -340,7 +340,7 @@ internal static class SequenceProjection {
             Assigned = Some<Func<float, Key, double, Option<float>>>((_, _, value) => double.IsFinite(value) ? Some(Place(value)) : None),
         };
         return head.Settable
-            ? new Part.Drag<float>(head with { Value = head.Value || head.Default || Some(Place(display.From)) }, grips) {
+            ? new Interaction.Drag<float>(head with { Value = head.Value || head.Default || Some(Place(display.From)) }, grips) {
                 Fine = fine, Detents = detents,
             }.Drawn(track, needle).Grown()
             : new View.Layers(needle).Grown();

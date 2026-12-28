@@ -6,11 +6,11 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
@@ -54,7 +54,7 @@ internal static class ToolSheet {
             Key = new Key.Named(nameof(PanelState.Docked)),
             Style = StyleRole.Button,
             Behavior = Behavior.None with {
-                Part = new Part.Press(_ => StudioPanel.Dock(state.Document, !docked)),
+                Interaction = new Interaction.Press(_ => StudioPanel.Dock(state.Document, !docked)),
                 Help = Some<View>(new View.Text(label) { Role = TypeRole.Note }),
             },
             Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = label },

@@ -5,8 +5,8 @@ using ObjCRuntime;
 using Rasm.Editing;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 

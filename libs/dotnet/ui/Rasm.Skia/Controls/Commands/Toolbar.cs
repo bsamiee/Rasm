@@ -6,8 +6,8 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Navigation;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Commands;
@@ -86,7 +86,7 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
         UnitPoint align = stated.Align.IfNone(UnitPoint.Start);
         bool even = stated.UniformWidth.IfNone(noneValue: false);
         Seq<Slot> slots = Expanded(CommandEntry<TState>.Shown(Rows, State), grouping).Map(entry => Prepared(entry.Entry, entry.Separated, grouping)).Strict();
-        Part.Choose hover = CommandAppearance.Hover(State, slots.Map(static slot => (slot.Entry.Key, slot.Preview)), LivePreview);
+        Interaction.Choose hover = CommandAppearance.Hover(State, slots.Map(static slot => (slot.Entry.Key, slot.Preview)), LivePreview);
         ElementStyle style = ElementStyle.Styled(StyleRole.Strip, new ViewStyle { Lengths = [(LengthProperty.Gap, gap)] });
         return (shown == LabelPresentation.Synchronized, Axis == PhysicalAxis.Horizontal) switch {
             (true, true) => Arranged(LabelPresentation.IconOnly, Seq(Inline(LabelPresentation.Labeled, wraps: false))),
@@ -103,7 +103,7 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
 
         View Toolbar(View layout) => layout with {
             Style = style,
-            Behavior = layout.Behavior with { Part = hover.Hovered.IsSome ? Some<Part>(hover) : None },
+            Behavior = layout.Behavior with { Interaction = hover.Hovered.IsSome ? Some<Interaction>(hover) : None },
             Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = Axis },
         };
 

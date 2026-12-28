@@ -9,8 +9,8 @@ using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Panels;
@@ -50,7 +50,7 @@ public sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifeti
                 States = failed ? [StyleState.Refused] : [],
             },
             Behavior = Behavior.None with {
-                Part = new Part.Drag<bool>(Bound.OnCommit(key, toast.Text, value: true, shown => shown ? unitIO : dismiss), s_swiped) { Arranges = true },
+                Interaction = new Interaction.Drag<bool>(Bound.OnCommit(key, toast.Text, value: true, shown => shown ? unitIO : dismiss), s_swiped) { Arranges = true },
                 Expires = toast.Progress.ForAll(static progress => progress is Progress.Done) ? Expiry.Validated(lifetime, dismiss).ToOption() : None,
             },
             Spoken = Accessible.Derived with {

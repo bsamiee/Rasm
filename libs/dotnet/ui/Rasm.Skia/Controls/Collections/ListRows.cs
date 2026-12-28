@@ -6,11 +6,11 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Navigation;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using SuperLinq;
 
@@ -21,7 +21,7 @@ namespace Rasm.Skia.Controls.Collections;
 internal sealed record ListRows<T>(CollectionView<T> Collection, CollectionRows<T> Rows, Arrangement.List List) where T : notnull {
     internal View Drawn(Context context) {
         CultureInfo culture = context.Format.Culture;
-        Part.Choose choose = Collection.Chooser(Rows) with {
+        Interaction.Choose choose = Collection.Chooser(Rows) with {
             Reveal = List.ScrollChosenIntoView,
             Toggles = List.ExpandSelection || Collection.ToggleOnPress,
             Highlighted = toHashSet(Collection.Hover.ToSeq()),

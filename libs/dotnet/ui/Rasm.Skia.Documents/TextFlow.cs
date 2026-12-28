@@ -2,7 +2,7 @@ using System.Globalization;
 using BitFaster.Caching.Lru;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
-using Rasm.Skia.Parts;
+using Rasm.Skia.Interactions;
 using Rasm.Traversals;
 using Rasm.Typography;
 
@@ -49,7 +49,7 @@ public sealed class TextFlow {
     internal View.Text Selectable(View.Text text, int part, Bound<TextSelection> selection)
         => string.Equals(text.Content, Parts[part], StringComparison.Ordinal) ? text with {
             Behavior = text.Behavior with {
-                Part = new Part.Select(selection with {
+                Interaction = new Interaction.Select(selection with {
                     Value = selection.Value.Filter(held => string.Equals(held.Text, Content, StringComparison.Ordinal)) || Some(new TextSelection(Content, 0, 0)),
                 }) { Start = _starts[part] },
             },

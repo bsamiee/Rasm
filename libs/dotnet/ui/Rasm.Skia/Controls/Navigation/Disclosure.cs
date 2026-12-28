@@ -5,8 +5,8 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Navigation;
@@ -64,7 +64,7 @@ public sealed record Disclosure(Heading Header, Func<View> Content) : View.Compo
                 Align = UnitPoint.Center,
                 Style = HeaderStyle.Role.IsSome ? HeaderStyle with { States = marks.Union(bound.States) } : HeaderStyle,
                 Behavior = Behavior.None with {
-                    Part = bound.Settable ? Some<Part>(new Part.Press(_ => bound.Write(EditPhase.Commit, !open))) : None,
+                    Interaction = bound.Settable ? Some<Interaction>(new Interaction.Press(_ => bound.Write(EditPhase.Commit, !open))) : None,
                     Help = CommandAppearance.HelpTip(spoken.Help),
                 },
                 Spoken = spoken,

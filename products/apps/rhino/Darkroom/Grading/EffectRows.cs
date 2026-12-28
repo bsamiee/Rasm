@@ -19,10 +19,10 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Panels;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rhino;
 using SkiaSharp;
@@ -151,7 +151,7 @@ internal static class EffectRows {
                     Align = UnitPoint.Leading,
                     Gap = Gap.Inner,
                     Style = new(None) { Opacity = ink },
-                    Behavior = Behavior.None with { Part = new Part.Press(_ => ToggleSettings(effect)), Help = new View.Text(disclosure) },
+                    Behavior = Behavior.None with { Interaction = new Interaction.Press(_ => ToggleSettings(effect)), Help = new View.Text(disclosure) },
                     Spoken = Accessible.Derived with { Role = AccessRole.Disclosure, Expanded = open, Label = effect.Kind.Name },
                 };
                 return new Item<Effect>(effect.Kind.Name) {

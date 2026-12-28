@@ -5,10 +5,10 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
@@ -136,7 +136,7 @@ public sealed record Slider<T>(Bound<T> Value) : Slider where T : notnull {
                 + measured.Marked.Map(mark => (View)new Mark(track.Across((float)mark.Share, band)) { Style = mark.Role })
                 + (track is ValueTrack.Arc ? shares.Map(static View (share) => new Mark(track.Across(share, AxisRange.Unit)) { Style = StyleRole.Needle }) : [])
                 + center.ToSeq();
-            Part.Drag<T> drag = measured.Drag(
+            Interaction.Drag<T> drag = measured.Drag(
                 number => track.At((float)scale.Share(number), track is ValueTrack.Arc ? 1f : (float)Fraction.Half),
                 (at, size) => measured.At(track.Share(at), size), held);
             View drawn = (drag with {
@@ -173,7 +173,7 @@ public sealed record Slider<T>(Bound<T> Value) : Slider where T : notnull {
             from start in measured.Values.Bind(numbers => numbers.At(index))
             select new Func<Vector2, Vector2>(delta => scale.Scrubbed(start, delta.X, -delta.Y, steps.Pitch, steps.Spacing, steps.Steps)
                 .Map(step => PhysicalAxis.Horizontal.With(Vector2.Zero, (float)scale.Share(step.Value.At) - (float)scale.Share(start))).IfFail(Vector2.Zero));
-        Part.Drag<T> drag = measured.Drag(number => track.At((float)scale.Share(number), (float)Fraction.Half),
+        Interaction.Drag<T> drag = measured.Drag(number => track.At((float)scale.Share(number), (float)Fraction.Half),
             (at, size) => travel.IsSome && size != StepSize.Coarse ? scale.AtShare(track.Share(at)) : measured.At(track.Share(at), size), index);
         return FieldGrips.Scrubbed(
             drag with { Grips = drag.Grips.Grasped(), Snaps = Snaps, Travel = travel },
@@ -202,7 +202,7 @@ public sealed record Slider<T>(Bound<T> Value) : Slider where T : notnull {
                         : sign < 0 ? Some(SKMatrix.CreateScale(-1f, 1f)) : None,
                 },
                 Behavior = Behavior.None with {
-                    Part = Value.Settable ? Some<Part>(new Part.Press(_ => Stepped(EditPhase.Commit, sign)) {
+                    Interaction = Value.Settable ? Some<Interaction>(new Interaction.Press(_ => Stepped(EditPhase.Commit, sign)) {
                         Repeats = context.Theme.Host.Repeat,
                         RepeatAction = Some<Func<SKRect, IO<Unit>>>(_ => Stepped(EditPhase.Step, sign)),
                         Cancelled = Value.Edited(new Edit<T>(EditPhase.Cancel, static value => value)),

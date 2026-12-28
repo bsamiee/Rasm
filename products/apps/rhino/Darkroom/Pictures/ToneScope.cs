@@ -16,11 +16,11 @@ using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 using Wacton.Unicolour;
@@ -214,9 +214,9 @@ internal static class ToneScope {
                 .Map(at => int.Clamp(int.CreateSaturating((at.X - stops.Low) * ScopeKind.BinsPerStop), 0, bins - 1))
                 .Map(bin => Readout(frame, new Vector2(centers.Low + (float)bin / ScopeKind.BinsPerStop, 0f), Reading(bin), horizontal: false))
                 .IfNone(static () => new View.Layers())),
-            Interaction = (exposure with { Domain = new Domain<float>.Measured(light) }).Measured().Map<Part>(held => {
+            Interaction = (exposure with { Domain = new Domain<float>.Measured(light) }).Measured().Map<Interaction>(held => {
                 double start = held.Values.Bind(static numbers => numbers.Head).IfNone(light.Origin);
-                Part.Drag<float> drag = held.Drag(stop => new Vector2((float)(stop - start), heights.Mid), (at, _) => start + at.X);
+                Interaction.Drag<float> drag = held.Drag(stop => new Vector2((float)(stop - start), heights.Mid), (at, _) => start + at.X);
                 return drag with {
                     Grips = drag.Grips.Grasped(),
                     Activated = activated.Map<Func<SKRect, IO<Unit>>>(run => _ => run),

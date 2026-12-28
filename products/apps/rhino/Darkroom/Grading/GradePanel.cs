@@ -20,11 +20,11 @@ using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rhino;
 using UnitsNet.Units;
@@ -112,7 +112,7 @@ internal static class GradePanel {
                     Spoken = Accessible.Derived with { Role = AccessRole.Disclosure, Expanded = advanced, Label = toneSettings },
                     Behavior = Behavior.None with {
                         Help = new View.Text(toneSettings),
-                        Part = unfolded.Map<Part>(held => new Part.Press(_ => held.Write(EditPhase.Commit, !advanced))),
+                        Interaction = unfolded.Map<Interaction>(held => new Interaction.Press(_ => held.Write(EditPhase.Commit, !advanced))),
                     },
                 },
                 space,
@@ -177,7 +177,7 @@ internal static class GradePanel {
                 ]) {
                     Key = EffectRows.ProofKey(effect),
                     Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = test },
-                    Behavior = Behavior.None with { Part = new Part.Press(_ => run) },
+                    Behavior = Behavior.None with { Interaction = new Interaction.Press(_ => run) },
                     Align = UnitPoint.Center, Gap = Gap.Inset, Style = StyleRole.Button,
                     BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
                 };
@@ -299,7 +299,7 @@ internal static class GradePanel {
             new KeyPlan(workspace) {
                 Hover = hover,
                 Behavior = Behavior.None with {
-                    Part = new Part.Press(_ => Workspace.Write(workspace.Document, static view => view with { Wall = new WallState.Every(view.Wall.Seen) })),
+                    Interaction = new Interaction.Press(_ => Workspace.Write(workspace.Document, static view => view with { Wall = new WallState.Every(view.Wall.Seen) })),
                     Help = new View.Text(cameras),
                 },
                 Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = cameras },

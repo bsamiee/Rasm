@@ -44,7 +44,7 @@ public sealed record Dispatch(Seq<HostRequest> Requests, Seq<IO<Unit>> Effects, 
              from bounds in tree.Bounds(path)
              select held.Damaging(tree.Pane, new Damage([bounds]))).IfNone(held));
         return (from capture in after.Pointers.Capture
-                where !after.Pointers.Part.Exists(static part => part.Press.Bypasses)
+                where !after.Pointers.Interaction.Exists(static part => part.Press.Bypasses)
                 from stop in after.Pointers.ActiveTrack.Bind(static track => track.Detent)
                 where after.Pointers.Pressed != before.Pointers.Pressed || before.Pointers.ActiveTrack.Bind(static track => track.Detent) != Some(stop)
                 let limit = map.Node(capture.Owner).Bind(static layout => layout.View.Case<View.Plotted>()).Exists(plot =>

@@ -6,9 +6,9 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Wacton.Unicolour;
 
@@ -38,7 +38,7 @@ public sealed record GradientEditor(Bound<ColorRamp> Value) : View.Component {
         QuantityFormat format = Value.Formatted(context.Format);
         ValueTrack track = ValueTrack.Bar;
         Measurement<ColorRamp> measured = new(Value with { Domain = new Domain<ColorRamp>.Measured(Scale.Percent) }, s_places, format) { Fine = Fine };
-        Part.Drag<ColorRamp> placed = measured.Drag(at => track.At(at, (float)Fraction.Half), (at, size) => measured.At(track.Share(at), size));
+        Interaction.Drag<ColorRamp> placed = measured.Drag(at => track.At(at, (float)Fraction.Half), (at, size) => measured.At(track.Share(at), size));
         View bar = Value.Value.Map(ramp => (placed with {
             Grips = FieldGrips.Latticed(Grips.Ramp) with { Incremented = placed.Grips.Incremented, Endpoint = placed.Grips.Endpoint, Assigned = placed.Grips.Assigned },
             Chosen = Chosen,

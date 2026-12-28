@@ -2,8 +2,8 @@ using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Navigation;
@@ -18,7 +18,7 @@ public sealed record Breadcrumbs(Seq<Destination> Path, Func<Key, IO<Unit>> Pres
         Seq<Destination> path = Path.Map(crumb => crumb with { Face = crumb.Face.In(culture) }).Strict();
         return path.IsEmpty ? new Layers() : new Overflowing(PhysicalAxis.Horizontal, path.Map<View>((crumb, index) => Segment(crumb, index, path.Count)), hidden =>
             new Flex(PhysicalAxis.Horizontal,
-                Tabs.Overflow(hidden, new Part.Choose(hidden) { Activated = Some(Pressed) }, key => Pressing(path.Find(crumb => crumb.Key == key)
+                Tabs.Overflow(hidden, new Interaction.Choose(hidden) { Activated = Some(Pressed) }, key => Pressing(path.Find(crumb => crumb.Key == key)
                     .IfNone(() => new Destination(key, new Item<Key>(key.Identifier)))) with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } }, culture),
                 s_separator)) {
             From = CollapseEnd.Start,
@@ -30,7 +30,7 @@ public sealed record Breadcrumbs(Seq<Destination> Path, Func<Key, IO<Unit>> Pres
 
     private Flex Pressing(Destination crumb)
         => Tabs.Faced(crumb.Face) with {
-            Behavior = Behavior.None with { Part = crumb.Enabled ? Some<Part>(new Part.Press(_ => Pressed(crumb.Key))) : None },
+            Behavior = Behavior.None with { Interaction = crumb.Enabled ? Some<Interaction>(new Interaction.Press(_ => Pressed(crumb.Key))) : None },
         };
 
     private Flex Segment(Destination crumb, int index, int count) {

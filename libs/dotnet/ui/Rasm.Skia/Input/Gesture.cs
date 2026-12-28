@@ -2,10 +2,10 @@ using System.Numerics;
 using MathNet.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using SkiaSharp;
 
 namespace Rasm.Skia.Input;
@@ -117,11 +117,11 @@ internal sealed record Track(Func<Gesture, Reply> Moved, Func<Gesture, Seq<IO<Un
     internal Option<TextSession> Entering { get; init; }
 }
 
-internal sealed record HitTarget(PaneTree Tree, PartOwner Owner, Seq<Key> Hit) {
+internal sealed record HitTarget(PaneTree Tree, InteractionOwner Owner, Seq<Key> Hit) {
     internal Option<PlotFrame> Frame
         => from placed in Tree.At(Owner.Path)
            from frame in placed.Layout.Plotted(placed.Frame.Location)
-               || (Owner.Part is Part.Drag ? Some(PlotPlane.Cartesian.Unit.In(placed.Frame)) : None)
+               || (Owner.Interaction is Interaction.Drag ? Some(PlotPlane.Cartesian.Unit.In(placed.Frame)) : None)
            select placed.Place.Transform.IsIdentity ? frame : frame with { Matrix = frame.Matrix.PostConcat(placed.Place.Transform) };
 
     internal bool Hits(SKPoint at)
@@ -130,32 +130,32 @@ internal sealed record HitTarget(PaneTree Tree, PartOwner Owner, Seq<Key> Hit) {
             && Tree.At(Owner.Path).Exists(placed => placed.Place.Local(at).Filter(InputCoordinates.IsFinite)
                 .Exists(local => HitMap.HitAt(Tree, placed.Layout, placed.Place, local).Exists(path => path.StartsWith(Owner.Path))));
 
-    internal Option<CursorShape> Cursor(SKPoint at) => InputCoordinates.IsFinite(at) ? Owner.Part.Cursor(this, at) : None;
+    internal Option<CursorShape> Cursor(SKPoint at) => InputCoordinates.IsFinite(at) ? Owner.Interaction.Cursor(this, at) : None;
 
     internal Option<Reply> Began(Gesture gesture)
-        => (Owner.Part, gesture) switch {
-            (Part.Press press, Gesture.Press) => press.Holding(Owner.Bounds, Hits),
-            (Part.Choose choose, Gesture.Press press) => choose.Grasped(press, this),
-            (Part.Trace trace, Gesture.Press press) => trace.Traced(press, this),
-            (Part.Select select, Gesture.Press press) => select.Spanned(press, this),
-            (Part.Enter enter, Gesture.Press press) => enter.Pressed(press, this),
-            (Part.Chord or Part.Browse, Gesture.Press) => new Reply([], None),
-            (Part.Drag drag, _) => drag.Grasped(gesture, this),
-            (Part.Navigate navigate, _) => navigate.Grasped(gesture, this),
-            (Part.Press or Part.Choose or Part.Trace or Part.Select or Part.Enter or Part.Chord or Part.Browse, _) => None,
+        => (Owner.Interaction, gesture) switch {
+            (Interaction.Press press, Gesture.Press) => press.Holding(Owner.Bounds, Hits),
+            (Interaction.Choose choose, Gesture.Press press) => choose.Grasped(press, this),
+            (Interaction.Trace trace, Gesture.Press press) => trace.Traced(press, this),
+            (Interaction.Select select, Gesture.Press press) => select.Spanned(press, this),
+            (Interaction.Enter enter, Gesture.Press press) => enter.Pressed(press, this),
+            (Interaction.Chord or Interaction.Browse, Gesture.Press) => new Reply([], None),
+            (Interaction.Drag drag, _) => drag.Grasped(gesture, this),
+            (Interaction.Navigate navigate, _) => navigate.Grasped(gesture, this),
+            (Interaction.Press or Interaction.Choose or Interaction.Trace or Interaction.Select or Interaction.Enter or Interaction.Chord or Interaction.Browse, _) => None,
         };
 
-    internal Option<Reply> Performed(Part part, Gesture gesture)
+    internal Option<Reply> Performed(Interaction part, Gesture gesture)
         => (part, gesture) switch {
-            (Part.Press press, Gesture.Perform perform) => press.Acted(perform.Action, Owner.Bounds).Map(static effect => new Reply([effect], None)),
-            (Part.Choose choose, Gesture.Perform perform) => choose.Acted(perform, this),
-            (Part.Select select, Gesture.Perform or Gesture.EditText) => select.Acted(gesture, this),
-            (Part.Chord chord, Gesture.Perform { Action: var act }) when act == InputAction.Cancel => new Reply(chord.Dropped, None),
-            (Part.Browse, Gesture.Perform { Action.Activates: true }) => new Reply([], None),
-            (Part.Drag drag, _) => drag.Acted(gesture, this),
-            (Part.Navigate navigate, _) => navigate.Acted(gesture, this),
-            (Part.Enter enter, _) => enter.Edited(gesture, this),
-            (Part.Press or Part.Choose or Part.Select or Part.Chord or Part.Browse or Part.Trace, _) => None,
+            (Interaction.Press press, Gesture.Perform perform) => press.Acted(perform.Action, Owner.Bounds).Map(static effect => new Reply([effect], None)),
+            (Interaction.Choose choose, Gesture.Perform perform) => choose.Acted(perform, this),
+            (Interaction.Select select, Gesture.Perform or Gesture.EditText) => select.Acted(gesture, this),
+            (Interaction.Chord chord, Gesture.Perform { Action: var act }) when act == InputAction.Cancel => new Reply(chord.Dropped, None),
+            (Interaction.Browse, Gesture.Perform { Action.Activates: true }) => new Reply([], None),
+            (Interaction.Drag drag, _) => drag.Acted(gesture, this),
+            (Interaction.Navigate navigate, _) => navigate.Acted(gesture, this),
+            (Interaction.Enter enter, _) => enter.Edited(gesture, this),
+            (Interaction.Press or Interaction.Choose or Interaction.Select or Interaction.Chord or Interaction.Browse or Interaction.Trace, _) => None,
         };
 }
 

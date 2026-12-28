@@ -1,5 +1,5 @@
 using Rasm.Editing.Values;
-using Rasm.Skia.Plotting;
+using Rasm.Skia.Figures;
 using Rasm.Traversals;
 using SkiaSharp;
 using SuperLinq;

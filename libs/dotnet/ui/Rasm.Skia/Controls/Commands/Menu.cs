@@ -6,8 +6,8 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using SuperLinq;
 
@@ -42,7 +42,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
             return (Entry: entry, Item: view.Stretched(PhysicalAxis.Horizontal) with { Key = entry.Key }, Run: run, Preview: preview);
         }).Strict();
 
-        Part.Choose choose = CommandAppearance.Hover(State, items.Map(static item => (item.Entry.Key, item.Preview)), LivePreview);
+        Interaction.Choose choose = CommandAppearance.Hover(State, items.Map(static item => (item.Entry.Key, item.Preview)), LivePreview);
         Seq<View> rows = toSeq(items.GroupAdjacent(static item => item.Entry.Section)).Map((section, index) => {
             Key first = section.First().Entry.Key;
             return (index is 0 ? Seq<View>() : Seq(Divider(PhysicalAxis.Vertical) with { Key = new Key.Named(nameof(StyleRole.Divider)).Under(first) }))
@@ -55,7 +55,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
         View list = EmptyContent.Filter(_ => items.IsEmpty).IfNone(() =>
             new Scroll(PhysicalAxis.Vertical, new Flex(PhysicalAxis.Vertical, rows) {
                 Gap = Gap.Row,
-                Behavior = Behavior.None with { Part = choose },
+                Behavior = Behavior.None with { Interaction = choose },
             }).Grown());
         View body = ReferenceEquals(Preview, s_noPreview) ? list : Inspected();
         return new Flex(PhysicalAxis.Vertical, Query.Map<View>(query => new TextField(query) {
@@ -93,7 +93,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
             View face = resolved switch {
                 CommandState<TState>.Offered { Choices: var rows } => Submenu(command, rows, badge),
                 CommandState<TState>.Executable or CommandState<TState>.Refused => Action(command, AccessRole.MenuItem,
-                    CommandAppearance.Emphasized(command), resolved.Refusal, resolved.Action.Map<Part>(static run => new Part.Press(_ => run)), badge, [Label(command)], context),
+                    CommandAppearance.Emphasized(command), resolved.Refusal, resolved.Action.Map<Interaction>(static run => new Interaction.Press(_ => run)), badge, [Label(command)], context),
             };
             return (face, resolved.Action, resolved.PreviewAction);
         }
@@ -166,11 +166,11 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
             ? Some(bound.Write(EditPhase.Commit, !bound.Value.IfNone(noneValue: false)))
             : None;
 
-    private View Action(Row<TState> row, AccessRole role, HashSet<StyleState> states, Option<Error> refusal, Option<Part> part, Option<string> badge, Seq<View> content, Context context) {
+    private View Action(Row<TState> row, AccessRole role, HashSet<StyleState> states, Option<Error> refusal, Option<Interaction> part, Option<string> badge, Seq<View> content, Context context) {
         Accessible spoken = CommandAppearance.Spoken(row, role, badge, refusal);
         return Face(row, content, badge, None, context) with {
             Style = new(StyleRole.ListRow) { States = part.IsSome ? states : states.TryAdd(StyleState.Disabled) },
-            Behavior = Behavior.None with { Part = part, Help = CommandAppearance.HelpTip(spoken.Help) },
+            Behavior = Behavior.None with { Interaction = part, Help = CommandAppearance.HelpTip(spoken.Help) },
             Spoken = spoken,
         };
     }

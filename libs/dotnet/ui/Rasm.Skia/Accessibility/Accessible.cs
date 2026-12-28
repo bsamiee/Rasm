@@ -3,9 +3,9 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rasm.Typography;
 

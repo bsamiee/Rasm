@@ -1,9 +1,9 @@
 using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using SkiaSharp;
@@ -13,10 +13,10 @@ namespace Rasm.Skia.Mounting;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record PartOwner(Seq<Key> Path, LayoutNode Layout, Part Part, SKRect Bounds) {
+internal sealed record InteractionOwner(Seq<Key> Path, LayoutNode Layout, Interaction Interaction, SKRect Bounds) {
     internal bool Enabled => Layout.Enabled;
 
-    internal bool Edits => Part is Part.Drag { Arranges: false } or Part.Press { Repeats.IsSome: true };
+    internal bool Edits => Interaction is Interaction.Drag { Arranges: false } or Interaction.Press { Repeats.IsSome: true };
 }
 
 internal sealed record HitMap {
@@ -156,15 +156,15 @@ internal sealed record HitMap {
 
     // --- [TARGETS]
 
-    internal Option<PartOwner> PartAt(Seq<Key> path) => path.Head.Bind(Presented).Bind(tree => tree.PartAt(path));
+    internal Option<InteractionOwner> InteractionAt(Seq<Key> path) => path.Head.Bind(Presented).Bind(tree => tree.InteractionAt(path));
 
-    internal Option<PartOwner> EnabledPartAt(Seq<Key> path) => PartAt(path).Filter(static owner => owner.Enabled);
+    internal Option<InteractionOwner> EnabledInteractionAt(Seq<Key> path) => InteractionAt(path).Filter(static owner => owner.Enabled);
 
-    internal Seq<PartOwner> Owners(Seq<Key> path) => path.Inits.Rev().Choose(EnabledPartAt);
+    internal Seq<InteractionOwner> Owners(Seq<Key> path) => path.Inits.Rev().Choose(EnabledInteractionAt);
 
-    internal Option<PartOwner> Owner(Seq<Key> path) => Owners(path).Head;
+    internal Option<InteractionOwner> Owner(Seq<Key> path) => Owners(path).Head;
 
-    internal Seq<(PartOwner Owner, Seq<Key> Hit)> Chain(Seq<Seq<Key>> hits) => toSeq(hits.Choose(hit => Owner(hit).Map(owner => (Owner: owner, Hit: hit))).DistinctBy(static held => held.Owner.Path));
+    internal Seq<(InteractionOwner Owner, Seq<Key> Hit)> Chain(Seq<Seq<Key>> hits) => toSeq(hits.Choose(hit => Owner(hit).Map(owner => (Owner: owner, Hit: hit))).DistinctBy(static held => held.Owner.Path));
 
     internal Seq<Scroller> Scrollers(Key pane, SKPoint at)
         => Presented(pane).Filter(_ => !Inert(pane))

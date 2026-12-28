@@ -10,8 +10,8 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using SuperLinq;
@@ -60,7 +60,7 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
         Lift text = Lift.Text(key => rows.ByKey.Find(key).Map(held => string.Join(' ',
             Stamped(stamp, held.Entry).ToSeq() + held.Entry.Source.ToSeq() + Seq(held.Entry.Message)
             + held.Entry.Fields.ToSeq().Map(static field => $"{field.Key}={field.Value}"))));
-        Part.Choose choose = new(rows.Keys, Chosen) { Lifted = text.Payload };
+        Interaction.Choose choose = new(rows.Keys, Chosen) { Lifted = text.Payload };
         List listed = choose.Listed(PhysicalAxis.Vertical, key =>
             rows.ByKey.Find(key).Map(run => (View)Line(culture, asked, stamp, run)).IfNone(static () => new Layers())) with {
             VariableExtent = Wrap,

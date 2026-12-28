@@ -5,10 +5,10 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Wacton.Unicolour;
 
@@ -84,7 +84,7 @@ public sealed record ResponseTrack<T>(Bound<Response<T>> Value, Scale Along) : V
     public override View Drawn(Context context) {
         QuantityFormat format = Value.Formatted(context.Format);
         Scale along = Along.Over(Value.Value.Map(static held => held.Knots.Map(static knot => knot.At)).IfNone([]));
-        View track = Value.Value.Map(held => new Part.Drag<Response<T>>(Value, Grips.Knots<T>(PhysicalAxis.Horizontal, along)) {
+        View track = Value.Value.Map(held => new Interaction.Drag<Response<T>>(Value, Grips.Knots<T>(PhysicalAxis.Horizontal, along)) {
             Chosen = Chosen,
             Face = (key, _) => Stopped(held, key, along, format),
         }.Drawn(PlotPlane.Track.Unit(PhysicalAxis.Horizontal), Painted(held, along))).IfNone(Bound.Blank).Grown();

@@ -55,7 +55,7 @@ internal static class Typesetting {
 
     private static Seq<(Span Span, int Head, Option<ImeClauseRole> Clause)> Headed(Seq<Span> spans, Seq<ImeClause> clauses) {
         Seq<(Span Span, int Head)> grouped = toSeq(spans.AsEnumerable().Index()
-            .GroupAdjacent(static entry => (entry.Item.Part, entry.Item.Part.IsSome ? -1 : entry.Index),
+            .GroupAdjacent(static entry => (entry.Item.Interaction, entry.Item.Interaction.IsSome ? -1 : entry.Index),
                 static (_, group) => group.Select(entry => (entry.Item, group[0].Index)))
             .SelectMany(identity));
         return clauses.IsEmpty
@@ -70,7 +70,7 @@ internal static class Typesetting {
 
     private static (TextRun Run, GlyphInk Ink) Spanned((Span Span, int Head, Option<ImeClauseRole> Clause) held,
         (TextRun Run, GlyphInk Ink) resolved, SKColorF inputColor, SKColorF convertedColor, SKColorF targetColor)
-        => (resolved.Run with { Text = held.Span.Text, Language = held.Span.Language, Group = held.Span.Part.Map(_ => held.Head) },
+        => (resolved.Run with { Text = held.Span.Text, Language = held.Span.Language, Group = held.Span.Interaction.Map(_ => held.Head) },
             held.Clause.Match(
                 Some: role => role switch {
                     ImeClauseRole.Input => resolved.Ink with { Underline = UnderlineStyle.ImeInput, UnderlineColor = Some(inputColor) },

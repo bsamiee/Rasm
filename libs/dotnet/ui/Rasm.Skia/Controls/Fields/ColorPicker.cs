@@ -9,10 +9,10 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Wacton.Unicolour;
 
@@ -128,7 +128,7 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
                 return at == shown ? held
                     : model.Make(at.Y == shown.Y ? across : ColorChannels.With(across, axes.Y, y.AtShare(axes.FlipY ? 1d - at.Y : at.Y)), held.Alpha.A);
             }), new Vector2(plane is PlotPlane.Polar ? 24f : 20f, 20f));
-        return new Part.Drag<Unicolour>(Value, grips) {
+        return new Interaction.Drag<Unicolour>(Value, grips) {
             Fine = Fine,
             Snaps = Snaps,
             Detents = plane is PlotPlane.Polar ? [Vector2.Zero] : [],
@@ -167,7 +167,7 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
             new Layers { Style = new(StyleRole.Status) { States = [StyleState.Warning] } },
             new Text(ColorText.Written(color, ColourSpace.Oklch)) { Role = TypeRole.Note, MaxLines = 1, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } },
             Buttons.Pressable([new Text(label) { Role = TypeRole.Code, VerticalAlignment = Fraction.Half }], Value.Settable
-                ? Some<Part>(new Part.Press(_ => Value.Edited(new Edit<Unicolour>(EditPhase.Commit, held => In(held, color.Configuration).MapToRgbGamut(GamutMapping)))))
+                ? Some<Interaction>(new Interaction.Press(_ => Value.Edited(new Edit<Unicolour>(EditPhase.Commit, held => In(held, color.Configuration).MapToRgbGamut(GamutMapping)))))
                 : None, Accessible.Derived with { Label = Readout.Words.Write(culture, "Color.MapGamut", ("color", label)) }) with {
                 Key = new Key.Named(nameof(GamutMapping)).Under(Value.Key),
             }) { Align = UnitPoint.Center, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };

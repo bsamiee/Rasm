@@ -14,8 +14,8 @@ using QuikGraph;
 using QuikGraph.Algorithms;
 using Rasm.Editing;
 using Rasm.Editing.Values;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Plotting;
 using Rasm.Traversals;
 using SkiaSharp;
 

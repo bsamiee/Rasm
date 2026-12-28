@@ -3,7 +3,7 @@ using NodaTime;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Parts;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Tests.Rendering;
 using Xunit;
 using static Rasm.Testing.DrawnViews;
@@ -29,7 +29,7 @@ public sealed class DateFieldTests(RasterFixture ui) {
         Atom<Seq<Edit<LocalDate>>> edits = Atom(Seq<Edit<LocalDate>>());
         LocalDate held = new(2024, 3, 15);
         DateField<LocalDate> field = new(new Bound<LocalDate>(new Key.Named("date"), "Date", Some(held), Observe(edits)) { Settable = true });
-        Part.Enter entry = Assert.Single(Flattened(field, ui.Context).Choose(static view => view.Behavior.Part).OfType<Part.Enter>());
+        Interaction.Enter entry = Assert.Single(Flattened(field, ui.Context).Choose(static view => view.Behavior.Interaction).OfType<Interaction.Enter>());
 
         _ = entry.Text.Write(EditPhase.Preview, "2024-04-").Run();
         Assert.Empty(edits.Value);

@@ -13,12 +13,12 @@ using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Controls.Sequences;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using Rasm.Skia.Text;
@@ -75,7 +75,7 @@ public sealed class ControlsTests(RasterFixture ui) {
 
         View button = Assert.Single(Assert.IsType<View.Overflowing>(strip.Drawn(ui.Context)).Views);
         Assert.Equal(Some(s_refusal.Message), button.Spoken.Help);
-        Assert.Empty(button.Behavior.Part.ToSeq());
+        Assert.Empty(button.Behavior.Interaction.ToSeq());
     }
 
     [Fact]
@@ -90,7 +90,7 @@ public sealed class ControlsTests(RasterFixture ui) {
 
         Assert.Equal<int>([3, 5], prepared.Value);
         Assert.Empty(ran.Value);
-        _ = Assert.IsType<Part.Press>(Assert.Single(button.Behavior.Part.ToSeq())).Run(SKRect.Empty).Run();
+        _ = Assert.IsType<Interaction.Press>(Assert.Single(button.Behavior.Interaction.ToSeq())).Run(SKRect.Empty).Run();
         Assert.Equal<int>([3, 5], ran.Value);
     }
 
@@ -251,7 +251,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     [InlineData(3, 3)]
     public void AClosedMeasurementLabelsEachDistinctEdgeOnce(int vertices, int edges) {
         Seq<Vector2> points = Seq(Vector2.Zero, Vector2.UnitX, Vector2.UnitY).Take(vertices);
-        Part.Navigate navigation = new(new Bound<PlotPlane>(RasterFixture.Pane, "View", Some<PlotPlane>(PlotPlane.Cartesian.Unit), static _ => unitIO));
+        Interaction.Navigate navigation = new(new Bound<PlotPlane>(RasterFixture.Pane, "View", Some<PlotPlane>(PlotPlane.Cartesian.Unit), static _ => unitIO));
         SeriesViewer<Key> viewer = new(navigation, [], identity) {
             Tool = new ViewerTool.Measure(new Bound<Seq<Vector2>>(RasterFixture.Pane, "Measure", Some(points), static _ => unitIO)) { Closed = true },
         };
@@ -292,9 +292,9 @@ public sealed class ControlsTests(RasterFixture ui) {
         };
 
         Seq<View> drawn = Flattened(tabs, ui.Context);
-        Part.Choose choose = Assert.Single(drawn.Choose(static view => view.Behavior.Part).OfType<Part.Choose>());
+        Interaction.Choose choose = Assert.Single(drawn.Choose(static view => view.Behavior.Interaction).OfType<Interaction.Choose>());
         drawn.Filter(static view => view.Style.Role == Some(StyleRole.Dismiss))
-            .Iter(view => Assert.IsType<Part.Press>(Assert.Single(view.Behavior.Part.ToSeq())).Run(SKRect.Empty).Run());
+            .Iter(view => Assert.IsType<Interaction.Press>(Assert.Single(view.Behavior.Interaction.ToSeq())).Run(SKRect.Empty).Run());
         Key later = new Key.Named("c");
         Assert.Equal<Seq<Key>>(removable ? [[keys[0], later]] : [], edits.Value.Map(edit => edit.Change(keys.Add(later)).ThrowIfFail()));
         Assert.Equal((ordered, removable), (choose.Ordered, choose.Removable));

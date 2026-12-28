@@ -6,9 +6,9 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Panels;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using Rasm.Typography;
@@ -249,14 +249,14 @@ public sealed record Mount {
         Mount ticked = (Arranging(Laid.Ticked(now)) with { Timers = Timers.Elapsed(now), Keys = Keys with { Pending = Keys.Pending.Filter(pending => pending.Due > now) } })
             .WithEffects(expired.Keys.ToSeq().Choose(path => map.Node(path).Bind(static layout => layout.View.Behavior.Expires)).Map(static expiry => expiry.Elapsed));
         Mount helped = rested.Bind(node => Pointers.Helped(Laid, node).Map(view => ticked with { Pointers = ticked.Pointers with { Help = Some((node, view)) } })).IfNone(ticked);
-        Mount pressed = repeated.Bind(node => map.EnabledPartAt(node).Bind(owner =>
-            owner.Part is Part.Press { RepeatAction: { IsSome: true } repeat }
+        Mount pressed = repeated.Bind(node => map.EnabledInteractionAt(node).Bind(owner =>
+            owner.Interaction is Interaction.Press { RepeatAction: { IsSome: true } repeat }
                 ? repeat.Map(action => helped.WithEffects([action(owner.Bounds)]).Handled)
                 : helped.Performed(map, owner, node, new Gesture.Perform(InputAction.Press)))).IfNone(helped);
         Mount shown = pressing.Bind(anchor => map.Triggers.Find(view => view.Anchor == anchor)).Map(view => pressed.Toggled(map, view, None)).Map(static held => held with {
-            Pointers = held.Pointers with { Capture = held.Pointers.Part.Map(static part => (PointerCapture)(part with { Opened = true })) | held.Pointers.Capture },
+            Pointers = held.Pointers with { Capture = held.Pointers.Interaction.Map(static part => (PointerCapture)(part with { Opened = true })) | held.Pointers.Capture },
         }).IfNone(pressed);
-        Mount held = holding.Bind(_ => shown.Pointers.Part).Map(part => shown with {
+        Mount held = holding.Bind(_ => shown.Pointers.Interaction).Map(part => shown with {
             Pointers = shown.Pointers with { Capture = part with { Rested = true } },
         }).IfNone(shown);
         return (held with { Laid = held.Laid with { Openings = held.Laid.Openings.OpenedByHover(opened) } }).Coasted(now);
@@ -319,7 +319,7 @@ public sealed record Mount {
                 + laid.Panes.Bind(static pane => pane.Tree.Highlighted)).Map(static path => new LiveState(path, StyleState.Hovered))
             + Pointers.Pressed.Map(static path => new LiveState(path, StyleState.Pressed)).ToSeq()
             + toSeq(Busy).Map(static path => new LiveState(path, StyleState.Busy))
-            + Pointers.Part.Filter(static part => part.Press.Dragged.IsSome).Map(static part => new LiveState(part.Owner, StyleState.Dragged)).ToSeq()
+            + Pointers.Interaction.Filter(static part => part.Press.Dragged.IsSome).Map(static part => new LiveState(part.Owner, StyleState.Dragged)).ToSeq()
             + Keys.Focus.Filter(focus => focus.Traversed && laid.Stage.Activity == Activity.Active).Map(static focus => new LiveState(focus.Node, StyleState.Focused)).ToSeq()
             + (laid.Stage.Activity == Activity.Inactive) switch {
                 true => laid.Panes.Map(static pane => new LiveState(Seq(pane.Pane), StyleState.Inactive)),

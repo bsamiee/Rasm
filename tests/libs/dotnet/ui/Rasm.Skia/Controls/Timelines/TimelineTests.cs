@@ -3,10 +3,10 @@ using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Skia.Controls.Timelines;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using Xunit;
@@ -25,8 +25,8 @@ public sealed class TimelineTests(RasterFixture raster) {
         => new(s_plane, new Bound<Seq<Lane<ClipItem>>>(new Key.Named("lanes"), "Lanes", Some(lanes), static _ => unitIO) { Settable = true },
             static item => new Key.Named(item.Id), Lens<ClipItem, Cue>.New(static item => item.Cue, static value => item => item with { Cue = value }));
 
-    private Seq<Part.Drag<Seq<ClipItem>>> Lanes(Timeline<ClipItem> timeline)
-        => toSeq(Flattened(timeline, raster.Context).Choose(static view => view.Behavior.Part).OfType<Part.Drag<Seq<ClipItem>>>()).Strict();
+    private Seq<Interaction.Drag<Seq<ClipItem>>> Lanes(Timeline<ClipItem> timeline)
+        => toSeq(Flattened(timeline, raster.Context).Choose(static view => view.Behavior.Interaction).OfType<Interaction.Drag<Seq<ClipItem>>>()).Strict();
 
     // --- [MOVING]
 
@@ -41,7 +41,7 @@ public sealed class TimelineTests(RasterFixture raster) {
         Timeline<ClipItem> timeline = new(plane, new Bound<Seq<Lane<ClipItem>>>(new Key.Named("lanes"), "Lanes", Some(Seq(lane)), static _ => unitIO) { Settable = true },
             static item => new Key.Named(item.Id), timed);
 
-        Part.Drag<Seq<ClipItem>> handles = Flattened(timeline.Drawn(context), context).Choose(static view => view.Behavior.Part).OfType<Part.Drag<Seq<ClipItem>>>().First();
+        Interaction.Drag<Seq<ClipItem>> handles = Flattened(timeline.Drawn(context), context).Choose(static view => view.Behavior.Interaction).OfType<Interaction.Drag<Seq<ClipItem>>>().First();
 
         (Seq<ClipItem> simultaneousRight, _) = handles.Grips.Moved(
             [clip, mark],
@@ -87,7 +87,7 @@ public sealed class TimelineTests(RasterFixture raster) {
             SnapToCues = true,
             Playhead = new Bound<float>(new Key.Named("playhead"), "Playhead", Some(45f), static _ => unitIO) { Settable = true },
         };
-        Seq<Part.Drag<Seq<ClipItem>>> lanes = Lanes(timeline);
+        Seq<Interaction.Drag<Seq<ClipItem>>> lanes = Lanes(timeline);
 
         Assert.Equal<float>([60f, 45f], lanes[0].Detents.Map(static at => at.X));
         Assert.Equal<float>([20f, 45f], lanes[1].Detents.Map(static at => at.X));

@@ -3,7 +3,7 @@ using AppKit;
 using Foundation;
 using ObjCRuntime;
 using Rasm.Skia.Hosting;
-using Rasm.Skia.Parts;
+using Rasm.Skia.Interactions;
 using Wacton.Unicolour;
 
 namespace Rasm.Skia.AppKit.Input;

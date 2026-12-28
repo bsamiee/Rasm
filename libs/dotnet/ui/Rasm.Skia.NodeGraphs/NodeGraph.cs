@@ -7,9 +7,9 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using Rasm.Typography;
@@ -43,7 +43,7 @@ public closed record GraphFocus {
     public sealed record Group(Key FrameKey) : GraphFocus;
 }
 
-public sealed record NodeGraph(Bound<Graph> Graph, Vector2 Cell, Part.Navigate Navigation) : View.Component {
+public sealed record NodeGraph(Bound<Graph> Graph, Vector2 Cell, Interaction.Navigate Navigation) : View.Component {
     private static readonly Graph s_empty = new([], []);
     private static readonly Key s_positions = new Key.Named(nameof(Positions));
     private static readonly Key s_previewWire = new Key.Named("PreviewWire");
@@ -114,7 +114,7 @@ public sealed record NodeGraph(Bound<Graph> Graph, Vector2 Cell, Part.Navigate N
         SolvedGraphLayout solved = Solve();
         CultureInfo culture = context.Format.Culture;
         Option<PlotPlane> overview = Plane.Proportion.Bind(ratio => solved.Bounds.Bind(rect => Plane.WithBounds(SKRect.Inflate(rect, Cell.Y, Cell.Y), ratio)));
-        Part.Navigate navigation = Navigation with { Plane = Navigation.Plane with { Default = overview || Navigation.Plane.Default } };
+        Interaction.Navigate navigation = Navigation with { Plane = Navigation.Plane with { Default = overview || Navigation.Plane.Default } };
 
         Option<SKRect> viewport = from across in Plane.Dimension(PhysicalAxis.Horizontal)
                                   from down in Plane.Dimension(PhysicalAxis.Vertical)
@@ -142,7 +142,7 @@ public sealed record NodeGraph(Bound<Graph> Graph, Vector2 Cell, Part.Navigate N
         return new Layers(
             new Plotted(Plane, new Pinned(Plane.Center, Dragged(solved, faces, visibleWires, culture, visibleNodeKeys, lod))) {
                 Style = StyleRole.Well,
-                Behavior = Behavior.None with { Part = navigation },
+                Behavior = Behavior.None with { Interaction = navigation },
                 Spoken = Accessible.Derived with {
                     Role = AccessRole.Group,
                     Label = culture.TextInfo.Listed(Seq(s_messages.Write(culture, "Graph"), Counted(culture, "Graph.Nodes", Shown.Nodes.Count), Counted(culture, "Graph.Connections", Shown.Wires.Count))),
@@ -202,7 +202,7 @@ public sealed record NodeGraph(Bound<Graph> Graph, Vector2 Cell, Part.Navigate N
             Option<PortType> type = (solved.Ports.Find(wire.From) || solved.Ports.Find(wire.To)).Map(static port => port.Port.Type);
             HashSet<StyleState> marks = cycles.Find(wire.From.Node).Exists(cycle => cycles.Find(wire.To.Node) == Some(cycle)) ? wire.States.TryAdd(StyleState.Warning) : wire.States;
             return WireView(solved.Snapshot, culture, routed, type, wire, highlighted ? marks.TryAdd(StyleState.Highlighted) : marks, pressed: Focus.Filter(static focus => focus.Settable)
-                .Map<Part>(focus => new Part.Press(_ => focus.Write(EditPhase.Commit, Some<GraphFocus>(new GraphFocus.Wire(routed.WireId)))) {
+                .Map<Interaction>(focus => new Interaction.Press(_ => focus.Write(EditPhase.Commit, Some<GraphFocus>(new GraphFocus.Wire(routed.WireId)))) {
                     Delete = Graph.Settable ? Some(Committed(graph => graph.Disconnected(routed.WireId))) : None,
                 }));
         })).Strict();
@@ -210,7 +210,7 @@ public sealed record NodeGraph(Bound<Graph> Graph, Vector2 Cell, Part.Navigate N
         Bound<HashMap<Key, Vector2>> bound = Positions.IfNone(() => new Bound<HashMap<Key, Vector2>>(s_positions, nameof(Positions), None, static _ => unitIO)) with {
             Value = solved.Positions,
         };
-        View layer = new Part.Drag<HashMap<Key, Vector2>>(bound, new Grips<HashMap<Key, Vector2>>(
+        View layer = new Interaction.Drag<HashMap<Key, Vector2>>(bound, new Grips<HashMap<Key, Vector2>>(
             held => solved.Shown.Choose(node => held.Find(node.Node.Key).Map(at => new Grip(node.Node.Key, at))),
             (held, targets, _) => (bound.Settable ? held.AddOrUpdateRange(targets.Map(static target => (target.Key, target.At))) : held, []))) {
             Chosen = Chosen,
@@ -282,7 +282,7 @@ public sealed record NodeGraph(Bound<Graph> Graph, Vector2 Cell, Part.Navigate N
                 Key = new Key.Named(nameof(Collapsible)).Under(owner),
                 Style = new(StyleRole.Chevron) { States = collapsed ? [] : [StyleState.Chosen] },
                 Behavior = Behavior.None with {
-                    Part = new Part.Press(_ => Committed(graph => change(graph, owner, !collapsed))),
+                    Interaction = new Interaction.Press(_ => Committed(graph => change(graph, owner, !collapsed))),
                 },
                 Spoken = Accessible.Derived with { Role = AccessRole.Disclosure, Label = title, Expanded = !collapsed },
             })
@@ -304,7 +304,7 @@ public sealed record NodeGraph(Bound<Graph> Graph, Vector2 Cell, Part.Navigate N
                 Key = handleKey,
                 Style = new(StyleRole.Port) { Series = solved.Snapshot.Series(slot.Port.Type), States = isHighlighted ? [StyleState.Highlighted] : [] },
                 Behavior = Behavior.None with {
-                    Part = new Part.Choose([handleKey], Pressing(handleKey, slot.Socket, active.IsSome)) {
+                    Interaction = new Interaction.Choose([handleKey], Pressing(handleKey, slot.Socket, active.IsSome)) {
                         Hovered = Hovered.Map<Func<Option<Key>, IO<Unit>>>(hovered => over => hovered.Write(EditPhase.Preview, over.Map(_ => slot.Socket))),
                     },
                     Lift = Graph.Settable ? Some(Lift.Of(_ => new Transfer.Keys([
@@ -349,7 +349,7 @@ public sealed record NodeGraph(Bound<Graph> Graph, Vector2 Cell, Part.Navigate N
             snapped.IsSome && planned.IsNone ? [StyleState.Refused] : [StyleState.Highlighted]);
     }
 
-    private View WireView(Graph graph, CultureInfo culture, RoutedWire routed, Option<PortType> type, Option<Wire> wire, HashSet<StyleState> marks, Option<Part> pressed = default) {
+    private View WireView(Graph graph, CultureInfo culture, RoutedWire routed, Option<PortType> type, Option<Wire> wire, HashSet<StyleState> marks, Option<Interaction> pressed = default) {
         Option<string> label = wire.Bind(static held => held.Label);
         (Figure.Path figure, Option<Vector2> position, Option<string> description, HashSet<StyleState> states) = routed switch {
             RoutedWire.Routed path => (path.ToFigure(), path.LabelAt, wire.Bind(static held => held.Description), marks),
@@ -358,7 +358,7 @@ public sealed record NodeGraph(Bound<Graph> Graph, Vector2 Cell, Part.Navigate N
         Mark line = new(figure) {
             Key = routed.WireId,
             Style = new(StyleRole.Wire) { Series = type.Map(graph.Series), States = states },
-            Behavior = Behavior.None with { Part = pressed },
+            Behavior = Behavior.None with { Interaction = pressed },
             Spoken = Accessible.Derived with {
                 Role = AccessRole.Link,
                 Label = label.IfNone(() => Joined(graph, routed.From, routed.To, culture)),

@@ -9,8 +9,8 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Styling;
 using Rasm.Storage.Files;
 using SkiaSharp;
@@ -62,7 +62,7 @@ internal sealed record PhotoRegion(FilePath File) {
     internal static View Drawn(Photo photo, Bound<PhotoRegion> bound, Func<UnitsNet.Length, string> written)
         => new ImageView(photo.Picture) {
             Caption = Path.GetFileName(photo.File.To()),
-            Overlays = bound.Value.Map<ImageOverlay>(region => new Part.Drag<PhotoRegion>(bound, region.Known.IsSome ? s_measured : s_marked)
+            Overlays = bound.Value.Map<ImageOverlay>(region => new Interaction.Drag<PhotoRegion>(bound, region.Known.IsSome ? s_measured : s_marked)
                 .Drawn(ImageView.Plane, [Outlined(region), .. region.Known.Map(known => Ruled(known, written)).ToSeq()])).ToSeq(),
         };
 

@@ -10,10 +10,10 @@ using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Navigation;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using SuperLinq;
@@ -169,7 +169,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
         Seq<Key> visibleColumns = shown.Map(static held => held.Column.Key).Strict();
         HashSet<Key> sortable = toHashSet(shown.Filter(static held => held.Column.Sortable).Map(static held => held.Column.Key));
         View header = Sort.IsSome || Layout.IsSome
-            ? new Opening(new Part.Choose(visibleColumns, Sorting(context, shown, sortable)) {
+            ? new Opening(new Interaction.Choose(visibleColumns, Sorting(context, shown, sortable)) {
                 Order = Layout.Map(layout => (layout with { Value = layout.Value.IfNone([]) }).Focused<Seq<Key>>(
                     _ => visibleColumns,
                     (placed, order) => Keyed.Reordered(Layouted(placed), static held => held.Column, toHashSet(visibleColumns), order))),
@@ -226,7 +226,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
                 }
             }
 
-            Part.Choose choose = new(rows.Selectable, Chosen) {
+            Interaction.Choose choose = new(rows.Selectable, Chosen) {
                 Hovered = Hovered,
                 Activated = Activated,
                 Lifted = Moved.Map<Func<Seq<Key>, IO<Transfer>>>(_ => moving => IO.pure<Transfer>(new Transfer.Keys(moving.Choose(key =>
@@ -314,7 +314,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
                 Content = [column.Header],
             }).IfNone(column.Header).Cons(
                 Sort.Filter(_ => column.Sortable).Map<View>(sort => Buttons.Pressable([], sort.Settable
-                    ? Some<Part>(new Part.Press(_ => sort.Edited(new Edit<Seq<(Key Column, ListSortDirection Direction)>>(
+                    ? Some<Interaction>(new Interaction.Press(_ => sort.Edited(new Edit<Seq<(Key Column, ListSortDirection Direction)>>(
                         EditPhase.Commit, current => Cycled(current, column.Key)) { Value = Sorts })))
                     : None, Accessible.Derived with {
                         Label = Readout.Words.Write(culture, "Table.Sort", ("column", column.Name), ("direction", Rank(column.Key).Map(static rank => rank.Direction switch {

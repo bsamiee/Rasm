@@ -8,10 +8,10 @@ using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Panels;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
@@ -389,7 +389,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         Mount mount = held.Mount;
         return mount.Pointers.Hover.Head.Match(Some: path => {
             Seq<Key> segments = new Key.Path(path).Segments;
-            return mount.Laid.Map.Owners(path).Choose(owner => owner.Part is Part.Choose choose
+            return mount.Laid.Map.Owners(path).Choose(owner => owner.Interaction is Interaction.Choose choose
                 ? choose.Tiles(owner.Layout).Find(tile => path.StartsWith(tile.Layout.Path)).Map(static tile => tile.Key)
                 : None).Head
                 || mount.Laid.Map.Node(path).Bind(static layout => layout.View.Case<View.Mark>()).Bind(static mark => mark.Key)

@@ -5,17 +5,17 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Timelines;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record TimelineFrame(PlotPlane.Track Plane, Option<Part.Navigate> Navigate, SequenceDomain Domain, Option<AxisRange> Authored, AxisRange Total) {
+internal sealed record TimelineFrame(PlotPlane.Track Plane, Option<Interaction.Navigate> Navigate, SequenceDomain Domain, Option<AxisRange> Authored, AxisRange Total) {
     internal PhysicalAxis Along => Plane.Along;
     internal AxisRange Display => Plane.Axis.Domain;
     internal (float Low, float High) Window { get; init; }
@@ -47,13 +47,13 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
             : None) + Scrubber.Needle(Timeline.Playhead, Frame.Along);
         View content = (_lane.Locked || !Timeline.Lanes.Settable, Timeline.Chosen) switch {
             (false, _) => Editable(shown, ground),
-            (true, { IsSome: true }) => new Part.Choose(shown.Map(entry => Occurrence(_index, entry)), Timeline.Chosen).Drawn(member => Faces(shown, ground, member)),
+            (true, { IsSome: true }) => new Interaction.Choose(shown.Map(entry => Occurrence(_index, entry)), Timeline.Chosen).Drawn(member => Faces(shown, ground, member)),
             _ => Faces(shown, ground, static (face, key) => face with { Key = key }),
         };
         Sizing extent = Timeline.TrackHeight.Map<Sizing>(static height => new Sizing.Fixed(height)).IfNone(Sizing.Content);
         return Frame.Strip(content) with {
             BoxSizing = Frame.Along.Map(horizontal: new BoxSizing(Sizing.Fill, extent), vertical: new BoxSizing(extent, Sizing.Fill)),
-            Behavior = Behavior.None with { Part = Frame.Navigate.Map<Part>(static part => part) },
+            Behavior = Behavior.None with { Interaction = Frame.Navigate.Map<Interaction>(static part => part) },
             Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = _lane.Name.Length is 0 ? Timeline.Lanes.Name : _lane.Name },
         };
     }
@@ -86,7 +86,7 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
         CueGrips shown = Gripped(_index, visible);
         HashMap<Key, Option<Key>> owners = toHashMap(shown.Handles.Map(held => (held.Grip.Key, Some(_index.Entries[held.Order].Key))));
         Bound<Seq<T>> items = Timeline.Focused(Row, new Key.Path(Row.Path), _lane.Name, static held => held.Items, Reconciled);
-        return new Part.Drag<Seq<T>>(items, new Grips<Seq<T>>(
+        return new Interaction.Drag<Seq<T>>(items, new Grips<Seq<T>>(
             current => Read(current).Handles.Map(static held => held.Grip),
             (current, targets, modifiers) => (Moved(Read(current), current, targets.Map(target => (target.Key, (double)Frame.Along.Of(target.At))), Scrubber.Snaps(modifiers)), [])) {
             Placed = Timeline.Inserted.Map<Func<Seq<T>, Vector2, Option<Key>, KeyModifiers, Option<(Seq<T> Value, Key Key)>>>(insert => (current, at, _, modifiers) =>

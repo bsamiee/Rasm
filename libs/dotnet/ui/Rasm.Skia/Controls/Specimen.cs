@@ -16,14 +16,14 @@ using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Controls.Sequences;
 using Rasm.Skia.Controls.Timelines;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 using SuperLinq;
@@ -82,7 +82,7 @@ public sealed record Specimen(
         Content<Seq<string>>.Ready ready = new(items);
         Bound<Selection> chosen = Held(nameof(Selection), (Selection)new Selection.One(keys.Head));
         Bound<Key> opened = Bound.Reading(Scoped(nameof(Tabs)), nameof(Tabs), keys.Head);
-        Part.Navigate navigation = new(Held<PlotPlane>(nameof(Part.Navigate), PlotPlane.Cartesian.Unit));
+        Interaction.Navigate navigation = new(Held<PlotPlane>(nameof(Interaction.Navigate), PlotPlane.Cartesian.Unit));
         Seq<Unicolour> swatches = Fraction.Partition(5).Map(static at => Colourmaps.Viridis.Map(at)).Strict();
         HashMap<string, (float Position, Item<string> Face)> samples = toHashMap(items.Zip(TrackPartition.Equal(items.Count).Spans,
             static (name, span) => {

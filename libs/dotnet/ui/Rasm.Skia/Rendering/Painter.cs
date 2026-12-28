@@ -385,7 +385,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
             fills.Iter(fill => Fills.Draw(canvas, shape, frame, fill.Source, fill.Paint));
         });
         style.Strokes.Head.Bind(_ => pass.Outlined(layout, frame, style.StrokeOffset))
-            .Map(rim => (Rim: rim, Bounding: layout.View.Behavior.Part.IsSome
+            .Map(rim => (Rim: rim, Bounding: layout.View.Behavior.Interaction.IsSome
                 && style.Solid.Bind(value => context.Color(value,
                     layout)).ForAll(solid => solid.Contrast(layout.Cascade.Background) < layout.Cascade.Theme.Theme.ColorScheme.Contrast.Mark)))
             .Iter(held => style.Strokes.Iter(stroke => context.Color(held.Bounding ? s_mark : stroke.Color, layout)

@@ -4,10 +4,10 @@ using System.Runtime.CompilerServices;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
@@ -24,7 +24,7 @@ internal sealed partial class NodeTrait {
     public static readonly NodeTrait Timed = new(1u << 0, static layout => layout.Timed);
     public static readonly NodeTrait Expiring = new(1u << 1, static layout => layout.View.Behavior.Expires.IsSome);
     public static readonly NodeTrait Pointing = new(1u << 2, static layout => layout.View is View.Plotted { Pointed.IsSome: true } or View.Plotted { Crosshair.IsSome: true });
-    public static readonly NodeTrait Watching = new(1u << 3, static layout => layout.View is { Behavior.Part.IsSome: true }
+    public static readonly NodeTrait Watching = new(1u << 3, static layout => layout.View is { Behavior.Interaction.IsSome: true }
         or View.Plotted { Hovered.IsSome: true } or View.Plotted { Pointed.IsSome: true });
     public static readonly NodeTrait Highlighted = new(1u << 4, static layout => layout.View.Style.States.Contains(StyleState.Highlighted));
     public static readonly NodeTrait Scrolling = new(1u << 5, static layout => layout.View.Case<View.Scroll>().IsSome);
@@ -262,7 +262,7 @@ internal closed record LayoutNode {
 
     internal Option<Text> TextNode => this is Text text ? Some(text) : None;
 
-    internal Option<Seq<Key>> Lead => View.Behavior.Part.Bind(part => part.Revealed(this));
+    internal Option<Seq<Key>> Lead => View.Behavior.Interaction.Bind(part => part.Revealed(this));
 
     internal bool SameStructure(LayoutNode other) => ReferenceEquals(_structure, other._structure);
 

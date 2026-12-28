@@ -4,8 +4,8 @@ using DiffPlex;
 using DiffPlex.Chunkers;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using Rasm.Typography;
@@ -139,7 +139,7 @@ public sealed record Diff(CodeView Original, CodeView Modified, Seq<(System.Rang
                 VariableExtent = true,
                 Rows = StyleRole.Flex,
                 Anchor = target,
-                Behavior = Behavior.None with { Part = (Original.Anchor || Modified.Anchor).Bind(_ => target).Map<Part>(key => new Part.Choose(rows) { Anchor = key }) },
+                Behavior = Behavior.None with { Interaction = (Original.Anchor || Modified.Anchor).Bind(_ => target).Map<Interaction>(key => new Interaction.Choose(rows) { Anchor = key }) },
             }).Grown();
             return left.Wrap ? list : new Scroll(PhysicalAxis.Horizontal, list).Grown();
 

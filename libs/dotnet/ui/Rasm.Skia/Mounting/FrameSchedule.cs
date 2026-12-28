@@ -1,5 +1,5 @@
 using Rasm.Editing;
-using Rasm.Skia.Parts;
+using Rasm.Skia.Interactions;
 
 namespace Rasm.Skia.Mounting;
 
@@ -56,7 +56,7 @@ internal sealed record Timers {
     internal Timers Rearmed(Mount mount, NodaTime.Duration now) {
         HitMap map = mount.Laid.Map;
         Pointers pointers = mount.Pointers;
-        Option<PointerCapture.Part> pressed = pointers.Part.Filter(static part => part.Press.Dragged.IsNone);
+        Option<PointerCapture.Interaction> pressed = pointers.Interaction.Filter(static part => part.Press.Dragged.IsNone);
         return new Timers {
             Expiries = toHashMap(map.Panes.Bind(pane => pane.Tree.Expiring.Choose(layout => layout.View.Behavior.Expires.Map(expiry =>
                 (layout.Path, Expiries.Find(layout.Path).IfNone(() => new Countdown(expiry.Lifetime, Some(now))).Observed(pointers, pane.Tree, layout.Path, now)))))),
@@ -65,8 +65,8 @@ internal sealed record Timers {
                                where pointers.HelpDismissed != Some(path) && pointers.Help.ForAll(help => help.Node != path)
                                select (path, mount.Waits.Rest)),
             Repeats = Armed(Repeats, from part in pressed
-                                     from owner in map.EnabledPartAt(part.Owner)
-                                     from button in Optional(owner.Part as Part.Press)
+                                     from owner in map.EnabledInteractionAt(part.Owner)
+                                     from button in Optional(owner.Interaction as Interaction.Press)
                                      from every in button.Repeats
                                      select (part.Owner, every)),
             Held = Armed(Held, from part in pressed
@@ -75,7 +75,7 @@ internal sealed record Timers {
                                select (view.Anchor, mount.Waits.Held)),
             Holding = Armed(Holding, from part in pressed
                                      where !part.Rested && mount.Laid.FadesWhileHeld
-                                     from owner in map.EnabledPartAt(part.Owner)
+                                     from owner in map.EnabledInteractionAt(part.Owner)
                                      where owner.Edits
                                      select (part.Owner, mount.Waits.Held)),
         };

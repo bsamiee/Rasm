@@ -10,9 +10,9 @@ using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Controls.Navigation;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 using SuperLinq;
@@ -227,21 +227,21 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     // --- [CHOICE]
 
     internal Option<View> Addition(CultureInfo culture)
-        => Added.Map<View>(add => Form.Pressable([new Layers { Style = StyleRole.Add }], Some<Part>(new Part.Press(_ => add)),
+        => Added.Map<View>(add => Form.Pressable([new Layers { Style = StyleRole.Add }], Some<Interaction>(new Interaction.Press(_ => add)),
             Accessible.Derived with { Label = Readout.Words.Write(culture, "Add") }, role: StyleRole.ListRow) with { Key = s_added });
 
     internal Option<IO<Unit>> Removing(OutlineRow<CollectionItem<T>> row)
         => Removable && Items.Settable && (row.Depth is 0 || WithChildren.IsSome) && !row.Item.Index.Pinned
             ? Some(Items.Edited(new Edit<Seq<T>>(EditPhase.Commit, items => Rewritten(items, [row.Path], static _ => Option<T>.None)))) : None;
 
-    internal Behavior Transfers(Part.Choose choose, bool ownsChoice = false)
+    internal Behavior Transfers(Interaction.Choose choose, bool ownsChoice = false)
         => Behavior.None with {
-            Part = ownsChoice ? Some<Part>(choose) : None,
+            Interaction = ownsChoice ? Some<Interaction>(choose) : None,
             Lift = choose.Lifted.Map(static lift => new Lift(lift)),
             Drop = Dropped,
         };
 
-    internal Accessible CollectionSpeech(Part.Choose choose, AccessRole role, PhysicalAxis axis)
+    internal Accessible CollectionSpeech(Interaction.Choose choose, AccessRole role, PhysicalAxis axis)
         => Accessible.Derived with {
             Role = role,
             Label = Items.Name,
@@ -249,7 +249,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             Collection = new AccessSet { SetSize = choose.Keys.Count, MultiSelectable = Selection.Of(choose.Chosen) is Selection.Many && choose.Chosen.IsSome },
         };
 
-    internal Part.Choose Chooser(CollectionRows<T> rows) {
+    internal Interaction.Choose Chooser(CollectionRows<T> rows) {
         bool ordered = Ordered && !Hierarchical && !rows.Ranked;
         bool removable = Removable && (!Hierarchical || WithChildren.IsSome);
         bool rearranges = Items.Settable && !Hierarchical && (ordered || removable);

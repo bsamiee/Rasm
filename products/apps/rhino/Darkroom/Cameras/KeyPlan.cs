@@ -18,9 +18,9 @@ using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using Rhino;
@@ -220,7 +220,7 @@ internal sealed record KeyPlan(Workspace Room) : View.Component {
     }
 
     private View Drawn(ImageSource image, KeyPlanSnapshot snapshot, PlanProjection projection) {
-        bool interactive = Behavior.Part.IsNone;
+        bool interactive = Behavior.Interaction.IsNone;
         Seq<KeyPlanCamera> all = snapshot.Displayed(Room.View);
         Seq<KeyPlanCamera> cameras = interactive ? all : (all.Find(IsChosen) || all.Head).ToSeq();
         HashMap<Key, KeyPlanCamera> located = toHashMap(cameras.Map(static camera => (camera.Placed.Key, camera)));
@@ -253,7 +253,7 @@ internal sealed record KeyPlan(Workspace Room) : View.Component {
         Func<Guid, int, string> label = CameraMotion.CueLabels(Room, entry);
         string caption = label(cue.Cue.View, cue.Frame);
         return (Behavior.None with {
-            Part = Some<Part>(new Part.Press(_ => CameraGuides.Visit(Room, entry, cue, nearby, label))),
+            Interaction = Some<Interaction>(new Interaction.Press(_ => CameraGuides.Visit(Room, entry, cue, nearby, label))),
             Help = new Adaptive(_ => Note(caption)),
         }, Accessible.Derived with { Role = AccessRole.Button, Label = caption });
     }
@@ -283,7 +283,7 @@ internal sealed record KeyPlan(Workspace Room) : View.Component {
                 }, Visit)
             : Visit(queued);
         return (Behavior.None with {
-            Part = entry.Map<Part>(queued => new Part.Press(_ => Open(queued))),
+            Interaction = entry.Map<Interaction>(queued => new Interaction.Press(_ => Open(queued))),
             Menu = options,
             Help = new Adaptive(context => new Flex(PhysicalAxis.Vertical, [
                 new Text(label) { Role = TypeRole.Label }, .. Details(camera, units, context.Format).Map<View>(Note),

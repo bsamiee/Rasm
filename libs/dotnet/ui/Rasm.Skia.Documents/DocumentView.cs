@@ -25,9 +25,9 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using Rasm.Typography;
@@ -111,7 +111,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
 
     public Option<Key> KeyAt(int offset) {
         Parsed parsed = Prepared;
-        return parsed.Flow.PartAt(offset).Bind(part => parsed.Parts.At(part));
+        return parsed.Flow.InteractionAt(offset).Bind(part => parsed.Parts.At(part));
     }
 
     private Parsed Prepared => s_references.GetOrAdd(Markdown, static _ => []).GetOrAdd(Pipeline.IfNone(s_pipeline),
@@ -133,14 +133,14 @@ public sealed record DocumentView(string Markdown) : View.Component {
                 Face = new TextFace { Direction = Direction is TextDirection.Auto ? None : Some(Direction) },
                 Lengths = [(LengthProperty.Inset, Gap.Inset), (LengthProperty.Gap, Gap.Inner)],
             }),
-            Behavior = Behavior.None with { Part = section.Map<Part>(target => new Part.Choose(parsed.Keys) { Anchor = target }) },
+            Behavior = Behavior.None with { Interaction = section.Map<Interaction>(target => new Interaction.Choose(parsed.Keys) { Anchor = target }) },
         }).Grown();
 
         View Listed(Key key) {
             View row = parsed.Blocks.Find(key).Map(Render).IfNone(Empty);
             return Anchor.Filter(target => target != key && section == Some(key)).Match(Some: target => new Layers(row) {
                 Key = key,
-                Behavior = Behavior.None with { Part = new Part.Choose([target]) { Anchor = target } },
+                Behavior = Behavior.None with { Interaction = new Interaction.Choose([target]) { Anchor = target } },
             }.Stretched(PhysicalAxis.Horizontal), None: () => row with { Key = key });
         }
 
@@ -254,7 +254,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
 
             Text Styled(Leaf held) {
                 Seq<(Span Span, Format Format)> inline = held.Inline.Runs.Map(run => (new Span(run.Text) {
-                    Part = run.Address.Bind(address => Linked(parsed, address)),
+                    Interaction = run.Address.Bind(address => Linked(parsed, address)),
                     States = run.States,
                     Role = (run.Format | format) is not Format.Plain and var styled ? Some(StyledRole(styled)) : None,
                 }, run.Format | format)).Strict();
@@ -426,14 +426,14 @@ public sealed record DocumentView(string Markdown) : View.Component {
     private static Option<string> Addressed(LinkInline link)
         => Optional(link.GetDynamicUrl?.Invoke() ?? link.Url).Filter(static address => !string.IsNullOrWhiteSpace(address));
 
-    private Option<Part> Linked(Parsed parsed, string address)
+    private Option<Interaction> Linked(Parsed parsed, string address)
         => (from navigate in Navigated
             from fragment in address is ['#', _, ..] ? Some(Uri.UnescapeDataString(address[1..])) : None
             from target in parsed.Fragments.TryGetValue(fragment, out Key? key) ? Some(key) : None
-            select (Part)new Part.Press(_ => navigate(target)))
+            select (Interaction)new Interaction.Press(_ => navigate(target)))
             || (from follow in Followed
                 from uri in Uri.TryCreate(address, UriKind.RelativeOrAbsolute, out Uri? destination) ? Some(destination) : None
-                select (Part)new Part.Press(_ => follow(uri)));
+                select (Interaction)new Interaction.Press(_ => follow(uri)));
 
     private static InlineBuffer Markup(InlineBuffer seed, string raw, Format format, Option<string> address, bool block)
         => HtmlTokens.Read(raw).Fold(seed, (buffer, token) => token switch {

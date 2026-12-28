@@ -3,7 +3,7 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
-using Rasm.Skia.Parts;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Styling;
 using Rasm.Typography;
 
@@ -52,19 +52,19 @@ internal sealed record Keyboard {
             false => this with { Focus = next },
         };
 
-    internal Part Editing(PartOwner owner)
-        => owner.Part is Part.Enter entry
-            ? Entering.Filter(session => session.Field == new Key.Path(owner.Path)).Map<Part>(session => entry with {
+    internal Interaction Editing(InteractionOwner owner)
+        => owner.Interaction is Interaction.Enter entry
+            ? Entering.Filter(session => session.Field == new Key.Path(owner.Path)).Map<Interaction>(session => entry with {
                 Text = entry.Text with { Value = Some(session.Selection.Text) },
                 Selection = Some(new Bound<TextSelection>(entry.Text.Key, entry.Text.Name, Some(session.Selection),
                     edit => entry.Selection.Map(selection => selection.Edited(edit)).IfNone(unitIO))),
                 Editor = session.Editor,
-            }).IfNone(owner.Part)
-            : owner.Part;
+            }).IfNone(owner.Interaction)
+            : owner.Interaction;
 
     internal Option<TextSession> Typing(HitMap map, Openings openings)
         => Entering.Filter(session => !map.Inert(session.Pane) && Focused.Exists(focus => openings.Completing.Exists(completion => completion.Holds(focus))
-            || map.Owner(focus).Exists(owner => owner.Part is Part.Enter && session.Field == new Key.Path(owner.Path))));
+            || map.Owner(focus).Exists(owner => owner.Interaction is Interaction.Enter && session.Field == new Key.Path(owner.Path))));
 
     internal (Keyboard Next, Seq<IO<Unit>> Effects) Committed(HitMap map, Openings openings) {
         Keyboard settled = this with { Entering = Typing(map, openings) };
@@ -95,7 +95,7 @@ internal sealed record Keyboard {
     internal Option<(Keyboard Next, Seq<IO<Unit>> Effects)> Recorded(HitMap map, InputEvent.Pressed pressed, KeyEquivalent key)
         => from focus in Focused
            from owner in map.Owner(focus)
-           from chord in Optional(owner.Part as Part.Chord)
+           from chord in Optional(owner.Interaction as Interaction.Chord)
            let held = Recording.Filter(recording => recording.Field == owner.Path)
            from recorded in (key, pressed.Modifiers, held.IsSome) switch {
                (ConsoleKey.Escape, _, _) => Some((this with { Focus = None, Recording = None }, held.Map(static recording => recording.Track.Cancelled()).IfNone([]))),
@@ -107,7 +107,7 @@ internal sealed record Keyboard {
            }
            select recorded;
 
-    private (Keyboard Next, Seq<IO<Unit>> Effects) Struck(Seq<Key> owner, Part.Chord chord, Option<Shortcut.Pressed> held, InputEvent.Pressed pressed) {
+    private (Keyboard Next, Seq<IO<Unit>> Effects) Struck(Seq<Key> owner, Interaction.Chord chord, Option<Shortcut.Pressed> held, InputEvent.Pressed pressed) {
         (Shortcut.Pressed next, Reply reply) = chord.Struck(new Shortcut.Pressed(pressed.Key) { Modifiers = pressed.Modifiers }, held);
         return (this with { Recording = reply.Track.Map(track => (owner, next, track)) }, reply.Effects);
     }
@@ -194,12 +194,12 @@ internal static class KeyboardRouting {
                 }) || pending.Map(next => (resting with { Keys = resting.Keys with { Pending = Some(next) } }).Handled);
             }
 
-            Option<Mount> TextKeyed(Seq<Key> focus, PartOwner owner) {
-                bool editing = owner.Part is Part.Enter && resting.Keys.Entering.Exists(session => session.Field == new Key.Path(owner.Path));
-                bool multilineSubmit = editing && owner.Part is Part.Enter { Text.Settable: true, Rules.Lines: > 1 };
+            Option<Mount> TextKeyed(Seq<Key> focus, InteractionOwner owner) {
+                bool editing = owner.Interaction is Interaction.Enter && resting.Keys.Entering.Exists(session => session.Field == new Key.Path(owner.Path));
+                bool multilineSubmit = editing && owner.Interaction is Interaction.Enter { Text.Settable: true, Rules.Lines: > 1 };
                 return (key, modifiers, editing) switch {
-                    (ConsoleKey.DownArrow, KeyModifiers.None, _) when owner.Part is Part.Enter { Rules.Lines: <= 1 } && Listed() is { IsSome: true } listed => listed,
-                    (char or ConsoleKey, _, false) when owner.Part is not Part.Select => None,
+                    (ConsoleKey.DownArrow, KeyModifiers.None, _) when owner.Interaction is Interaction.Enter { Rules.Lines: <= 1 } && Listed() is { IsSome: true } listed => listed,
+                    (char or ConsoleKey, _, false) when owner.Interaction is not Interaction.Select => None,
                     (ConsoleKey.Backspace, _, true) => Edit(convention.DeleteFor(modifiers, forward: false)),
                     (ConsoleKey.Delete, _, true) => Edit(convention.DeleteFor(modifiers, forward: true)),
                     ('z', KeyModifiers.Primary, true) => Edit(new TextEditCommand.Undo()),
@@ -231,7 +231,7 @@ internal static class KeyboardRouting {
 
         internal Mount Remodified(KeyModifiers modifiers) {
             Mount held = modifiers == mount.Keys.Modifiers ? mount : (mount with { Keys = mount.Keys with { Modifiers = modifiers } }).Unheld(mount.Laid.Map);
-            return held.Pointers.Part.Filter(part => part.Press.Dragged.IsSome && part.Press.Modifiers != modifiers)
+            return held.Pointers.Interaction.Filter(part => part.Press.Dragged.IsSome && part.Press.Modifiers != modifiers)
                 .Map(part => (part with { Press = part.Press with { Modifiers = modifiers } }).Tracked(held))
                 .Map(moved => moved with { Dispatch = moved.Dispatch with { Taken = held.Dispatch.Taken } }).IfNone(held);
         }
@@ -253,8 +253,8 @@ internal static class KeyboardRouting {
                         from next in (mount.Laid.Openings.Open.ContainsKey(opening.Anchor) ? mount : mount.Toggled(map, opening, None)).Arranged(now).ToOption()
                         let opened = next.Laid.Map
                         from tree in next.Laid.Trees.Find(opening.Pane)
-                        from found in tree.Layout.Preorder.Choose(node => opened.EnabledPartAt(node.Path))
-                            .Choose(static owner => owner.Part is Part.Enter entry ? Some((Owner: owner, Entry: entry)) : None).Head
+                        from found in tree.Layout.Preorder.Choose(node => opened.EnabledInteractionAt(node.Path))
+                            .Choose(static owner => owner.Interaction is Interaction.Enter entry ? Some((Owner: owner, Entry: entry)) : None).Head
                         let range = (Start: 0, End: found.Entry.Text.Value.Map(static value => value.Length).IfNone(0))
                         from typed in next.Refocused(Some(found.Owner.Path))
                             .Performed(opened, found.Owner, found.Owner.Path, new Gesture.Text(input with { Replaced = Some(range) }))
@@ -263,7 +263,7 @@ internal static class KeyboardRouting {
         }
 
         internal Option<Mount> Edited(HitMap map, Seq<Key> focus, Gesture gesture)
-            => map.Owner(focus).Filter(static owner => owner.Part is Part.Select or Part.Enter).Bind(owner => mount.Performed(map, owner, focus, gesture));
+            => map.Owner(focus).Filter(static owner => owner.Interaction is Interaction.Select or Interaction.Enter).Bind(owner => mount.Performed(map, owner, focus, gesture));
 
         internal Mount Typed(InputEvent.TextInput input) {
             HitMap map = mount.Laid.Map;

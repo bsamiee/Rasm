@@ -4,11 +4,11 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
@@ -24,7 +24,7 @@ public sealed record ImageView(ItemPicture Picture) : View.Component {
     public static PlotPlane.Cartesian Plane { get; } = PlotPlane.Cartesian.Unit with { Y = new Axis.Linear(new AxisRange(1f, 0f)) };
 
     public Option<ImageComparison> Compared { get; init; }
-    public Option<Part.Navigate> Navigation { get; init; }
+    public Option<Interaction.Navigate> Navigation { get; init; }
     public Option<string> Caption { get; init; }
     public Seq<ImageOverlay> Overlays { get; init; }
     public Option<Loupe> Loupe { get; init; }
@@ -107,7 +107,7 @@ public sealed record ImageView(ItemPicture Picture) : View.Component {
                     + Overlays.Choose(overlay => overlay is Pinned pin ? Some(Scaled(pin)) : None)) {
                     Style = lens.IsSome ? ImageRegistration.Isolated : ImageRegistration.Clipped,
                     Behavior = Behavior.None with {
-                        Part = Navigation.Map<Part>(navigate => navigate with {
+                        Interaction = Navigation.Map<Interaction>(navigate => navigate with {
                             Plane = navigate.Plane with { Default = navigate.Plane.Default || Some(fit) },
                             Bounds = navigate.Bounds || Some(fit).Filter(_ => ClampView),
                             Natural = navigate.Natural || Some(new Vector2((float)rules.Density)),
@@ -161,8 +161,8 @@ public closed record ImageMark {
 
     public View Drawn(Vector2 extent)
         => this switch {
-            Point point => new Part.Drag<UnitPoint>(point.Value, Grips.Point) { Ground = CursorShape.Crosshair }.Drawn(ImageView.Plane),
-            Line line => new Part.Drag<UnitLine>(line.Value, Grips.Line).Drawn(ImageView.Plane,
+            Point point => new Interaction.Drag<UnitPoint>(point.Value, Grips.Point) { Ground = CursorShape.Crosshair }.Drawn(ImageView.Plane),
+            Line line => new Interaction.Drag<UnitLine>(line.Value, Grips.Line).Drawn(ImageView.Plane,
                 line.Value.Value.Map(held => {
                     Vector2 start = held.From.Vector;
                     Vector2 end = held.To.Vector;
@@ -171,7 +171,7 @@ public closed record ImageMark {
                         new Pinned(ImageView.Plane.Center, path),
                         new Pinned(Vector2.Lerp(start, end, Fraction.Half), measure((end - start) * extent)) { Align = UnitPoint.Center }).Grown()).IfNone(path);
                 }).ToSeq()),
-            Region region => new Part.Drag<UnitRect>(region.Value,
+            Region region => new Interaction.Drag<UnitRect>(region.Value,
                 region.Aspect.Bind(wide => Factor.Validated((float)((double)(float)wide * extent.Y / extent.X)).ToOption())
                     .Map(static aspect => Grips.Rect(aspect)).IfNone(s_freeRect)).Drawn(ImageView.Plane,
                 region.Value.Value.Bind(static held => Figure.Region.Spanning(new SKRect(held.Low.X, held.Low.Y, held.High.X, held.High.Y)))

@@ -1,7 +1,7 @@
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Values;
-using Rasm.Skia.Plotting;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using SkiaSharp;

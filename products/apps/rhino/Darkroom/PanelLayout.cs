@@ -9,10 +9,10 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Navigation;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Panels;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 
 namespace Darkroom;
@@ -93,7 +93,7 @@ internal static class PanelLayout {
         => new(new View.Text(name) { Role = TypeRole.Body, MaxLines = 1 }) {
             Align = UnitPoint.Center,
             Style = new(StyleRole.Button) { States = run.IsSome ? [] : [StyleState.Disabled] },
-            Behavior = Behavior.None with { Part = run.Map<Part>(work => new Part.Press(_ => work)), Help = help.Map<View>(Note) },
+            Behavior = Behavior.None with { Interaction = run.Map<Interaction>(work => new Interaction.Press(_ => work)), Help = help.Map<View>(Note) },
             Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = name },
         };
 

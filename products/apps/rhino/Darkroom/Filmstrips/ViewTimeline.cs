@@ -12,10 +12,10 @@ using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Timelines;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 
 namespace Darkroom.Filmstrips;

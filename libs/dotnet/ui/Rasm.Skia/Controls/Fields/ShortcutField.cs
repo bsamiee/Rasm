@@ -2,7 +2,7 @@ using System.Globalization;
 using Rasm.Editing.Properties;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Input;
-using Rasm.Skia.Parts;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Fields;
@@ -18,8 +18,8 @@ public sealed record ShortcutField(Bound<Shortcut> Value) : View.Component {
         return new FieldFrame(Value, label.Map<View>(static text => new Text(text) { Role = TypeRole.Code, Style = StyleRole.Keycap })
             .IfNone(() => Value.Mixed ? Bound.Blank : new Text { Role = TypeRole.Body, MaxLines = 1, Placeholder = Placeholder })) {
             Behavior = Behavior.None with {
-                Part = Value.Settable
-                    ? Some<Part>(new Part.Chord(Value with {
+                Interaction = Value.Settable
+                    ? Some<Interaction>(new Interaction.Chord(Value with {
                         Edited = edit => Value.Edited(edit with {
                             Change = held => edit.Change(held).Map(chord => (held, chord) switch {
                                 (Shortcut.Held, Shortcut.Pressed { Key: var key, Modifiers: var modifiers }) => new Shortcut.Held(key) { Modifiers = modifiers },

@@ -1,8 +1,8 @@
 using System.Numerics;
 using System.Reflection;
 using Rasm.Editing;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using Rasm.Typography;
@@ -105,10 +105,10 @@ internal static class Layouts {
             LayoutNode shell = node.Written.Match(
                 Some: text => {
                     (Passage passage, Inking inking) = Typesetting.Composed(pass.Fonts, inner, text,
-                        node.Behavior.Part.Bind(Option<TextSelection> (part) => part switch {
-                            Part.Select select => select.Share(text.Content),
-                            Part.Enter { Selection: var selection } => selection.Bind(static bound => bound.Value),
-                            Part.Press or Part.Choose or Part.Drag or Part.Navigate or Part.Trace or Part.Chord or Part.Browse => None,
+                        node.Behavior.Interaction.Bind(Option<TextSelection> (part) => part switch {
+                            Interaction.Select select => select.Share(text.Content),
+                            Interaction.Enter { Selection: var selection } => selection.Bind(static bound => bound.Value),
+                            Interaction.Press or Interaction.Choose or Interaction.Drag or Interaction.Navigate or Interaction.Trace or Interaction.Chord or Interaction.Browse => None,
                         }), pass.Format.Culture);
                     Paragraph paragraph = prior.Bind(static held => held.TextNode).Map(static held => held.Typeset.Paragraph)
                         .Filter(held => held.Passage == passage).IfNone(() => new Paragraph(passage));

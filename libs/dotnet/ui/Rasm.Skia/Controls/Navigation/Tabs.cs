@@ -8,9 +8,9 @@ using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Navigation;
@@ -33,7 +33,7 @@ public sealed record Tabs(Seq<Destination> Destinations, Bound<Key> Chosen) : Vi
         HashSet<Key> selectable = toHashSet(enabled);
         Option<Key> active = Chosen.Value.Filter(byKey.ContainsKey);
         Key panel = new Key.Named(nameof(StyleRole.Panel)).Under(Chosen.Key);
-        Part.Choose choice = new(enabled, Keyed.Chosen(Chosen, static key => Some(key), static (_, key) => Some(key))) {
+        Interaction.Choose choice = new(enabled, Keyed.Chosen(Chosen, static key => Some(key), static (_, key) => Some(key))) {
             Pinned = toHashSet(enabled.Filter(key => byKey[key].Face.Pinned)),
             Hovered = Hovered,
             Activated = Activated,
@@ -91,7 +91,7 @@ public sealed record Tabs(Seq<Destination> Destinations, Bound<Key> Chosen) : Vi
             + face.Progress.Map<View>(static progress => new ProgressIndicator(progress) { Track = ValueTrack.Ring }).ToSeq()
             + (compact ? [] : face.Note.Map<View>(static note => new Text(note) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq())) { Align = UnitPoint.Center };
 
-    internal static View Overflow(Seq<Key> hidden, Part.Choose choose, Func<Key, View> row, CultureInfo culture)
+    internal static View Overflow(Seq<Key> hidden, Interaction.Choose choose, Func<Key, View> row, CultureInfo culture)
         => Overflow(() => choose.Drawn(member =>
             new Flex(PhysicalAxis.Vertical, hidden.Map(key => {
                 View face = row(key);

@@ -1,4 +1,4 @@
-using Rasm.Skia.Plotting;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 

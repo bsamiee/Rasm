@@ -1,11 +1,11 @@
+using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
-using Rasm.Editing;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using SkiaSharp;
@@ -53,9 +53,9 @@ public sealed class CollectionViewTests(RasterFixture ui) {
         };
 
         Seq<View> drawn = Flattened(tabs, ui.Context);
-        Part.Choose choose = Assert.Single(drawn.Choose(static view => view.Behavior.Part).OfType<Part.Choose>());
+        Interaction.Choose choose = Assert.Single(drawn.Choose(static view => view.Behavior.Interaction).OfType<Interaction.Choose>());
         drawn.Filter(static view => view.Style.Role == Some(StyleRole.Dismiss))
-            .Iter(view => Assert.IsType<Part.Press>(Assert.Single(view.Behavior.Part.ToSeq())).Run(SKRect.Empty).Run());
+            .Iter(view => Assert.IsType<Interaction.Press>(Assert.Single(view.Behavior.Interaction.ToSeq())).Run(SKRect.Empty).Run());
         Key later = new Key.Named("c");
         Assert.Equal<Seq<Key>>(removable ? [[keys[0], later]] : [], edits.Value.Map(edit => edit.Change(keys.Add(later)).ThrowIfFail()));
         Assert.Equal((ordered, removable), (choose.Ordered, choose.Removable));
@@ -76,7 +76,7 @@ public sealed class CollectionViewTests(RasterFixture ui) {
         };
 
         Seq<View> drawn = Flattened(list, ui.Context);
-        Part.Choose choose = Assert.Single(drawn.Choose(static view => view.Behavior.Part).OfType<Part.Choose>());
+        Interaction.Choose choose = Assert.Single(drawn.Choose(static view => view.Behavior.Interaction).OfType<Interaction.Choose>());
 
         Assert.Equal<Key>([keys[3], keys[2], keys[1]], choose.Keys);
         Assert.False(choose.Ordered);

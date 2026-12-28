@@ -7,9 +7,9 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
@@ -30,7 +30,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
     private static readonly Key s_tracks = new Key.Named(nameof(Tracks));
     private readonly Option<Seq<Guide>> _guides;
 
-    public Option<Part.Navigate> Navigation { get; init; }
+    public Option<Interaction.Navigate> Navigation { get; init; }
     public Option<SequenceDomain> Domain { get; init; }
     public Option<Bound<float>> Playhead { get; init; }
     public Option<Bound<AxisRange>> Preview { get; init; }
@@ -91,7 +91,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
 
     private TimelineFrame Framed(Seq<OutlineRow<Lane<T>>> rows) {
         PhysicalAxis along = Plane.Along;
-        Option<Part.Navigate> navigate = Navigation.Filter(navigation => navigation.Plane.Value.ForAll(plane => plane.Dimension(along).IsSome)).Map(navigation => {
+        Option<Interaction.Navigate> navigate = Navigation.Filter(navigation => navigation.Plane.Value.ForAll(plane => plane.Dimension(along).IsSome)).Map(navigation => {
             Bound<PlotPlane> plane = navigation.Plane.Focused(
                 current => current.Dimension(along).Map<PlotPlane>(axis => new PlotPlane.Track(along, axis)),
                 (current, next) => current.Over((axis, original) => axis == along ? next.Dimension(along) : Some(original))
@@ -124,7 +124,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
                 Domain = Domain, Bounds = frame.Total, Navigation = frame.Navigate, Ground = marked, Fine = Fine,
                 Detents = frame.Detents.Map(static held => held.At).Distinct().Strict(), Guides = guides,
             },
-            None: () => frame.Strip(marked) with { Guides = guides, Behavior = Behavior.None with { Part = frame.Navigate.Map<Part>(static part => part) } });
+            None: () => frame.Strip(marked) with { Guides = guides, Behavior = Behavior.None with { Interaction = frame.Navigate.Map<Interaction>(static part => part) } });
         return new Flex(along.Cross,
             frame.Navigate.Map(part => part.Overview(marked + Scrubber.Needle(Playhead, along)) with { Style = StyleRole.Lane }).ToSeq()
             + (guides.IsEmpty && marked.IsEmpty && Playhead.IsNone && frame.Navigate.IsNone ? [] : Seq(strip.Stretched(along)))
