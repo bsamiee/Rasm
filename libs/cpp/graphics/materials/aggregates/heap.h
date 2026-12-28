@@ -65,7 +65,7 @@ typedef struct SUBJECT(pattern) material_heap {
     auto model(const struct Heap_reach reach) const -> Boolean_model;
 
     MEANING("Area pieces too small to tell apart would take side by side were they strewn evenly, to leave as much bare as crowded ones do") auto unseen(
-        const Surface_location& at, const struct Heap_reach reach) const -> float;
+        const Surface_location& at, const struct Heap_reach reach, float retained = 1.0F) const -> float;
 
     auto typical(const Surface_location& at, const struct Heap_reach reach, const uint kind) const -> struct Heaped;
 
@@ -220,7 +220,7 @@ inline auto material_heap::area(const Surface_location at) const -> float {
     return kept.value * kept.value + kept.variance;
 }
 
-inline auto material_heap::unseen(const Surface_location& at, const Heap_reach reach) const -> float {
+inline auto material_heap::unseen(const Surface_location& at, const Heap_reach reach, const float retained) const -> float {
     const Crowd around = clustering.crowd(at, branch(seed, 1U));
     const Boolean_model wanted = with<&Boolean_model::kept>(model(reach), around.content.value / clustering.ceiling());
     const Boolean_model drawn = wanted.within(material_heap_visits, at);
@@ -229,12 +229,12 @@ inline auto material_heap::unseen(const Surface_location& at, const Heap_reach r
         const float seen = reach.seen(at);
         const float kept = safe_div(drawn.share, wanted.share);
         const float left = 1.0F - seen * kept;
-        const float lying = share * area(at) * left;
+        const float lying = share * retained * area(at) * left;
         const float variance = one.y / wanted.share * safe_div(1.0F - seen * seen * kept, left * left);
         const Shot_noise number = shot_noise(at.point.xy, metal::float2x2(at.dx.xy, at.dy.xy), at.tile(), float2(wanted.size * one.x), variance, branch(seed, 2U));
         return around.missed(lying * number.share * (1.0F + 0.5F * lying * around.content.value * number.variance)).none;
     };
-    return share > 0.0F ? -metal::log(metal::max(bare(), FLT_MIN)) : 0.0F;
+    return share * retained > 0.0F ? -metal::log(metal::max(bare(), FLT_MIN)) : 0.0F;
 }
 
 inline auto material_heap::typical(const Surface_location& at, const Heap_reach reach, const uint kind) const -> Heaped {

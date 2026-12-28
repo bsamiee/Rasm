@@ -248,29 +248,31 @@ inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> alo
                              __attribute__((always_inline)) { return chosen(kind, [](const device auto& matter) __attribute__((always_inline)) { return material_heap(matter.heap); }); };
     const auto reach_of = [&](const uint kind) { return chosen(kind, [&](const device auto& matter) { return matter.reach(beyond); }); };
     const float lit = daylight * ground.surroundings.visibility.value * ground.local_visibility;
-    const auto kept = [&](const uint kind) {
-        const float needed = kind < species ? leaves.first[kind].light : 0.0F;
-        return kind < species ? (1.0F - blown) * metal::saturate(safe_div(lit, needed, 1.0F)) : 1.0F;
-    };
+    const auto grown = [&](const uint kind) { return kind < species ? metal::saturate(safe_div(lit, leaves.first[kind].light, 1.0F)) : 1.0F; };
     const auto section = [&](const Heaped& piece, const Dual<2> along, const Dual<2> across) {
-        const Heaped_section shape = chosen(piece.kind, [&](const device auto& matter) { return matter.section(piece, along, across, dryness); });
-        return with<&Heaped_section::lies>(shape, piece.drawn(3U).x >= 1.0F - kept(piece.kind));
+        const float2 chance = piece.drawn(3U).xy;
+        const auto present = [&] {
+            const Heaped_section shape = chosen(piece.kind, [&](const device auto& matter) { return matter.section(piece, along, across, dryness); });
+            return with<&Heaped_section::lies>(shape, piece.kind >= species || chance.x >= blown);
+        };
+        return chance.y < grown(piece.kind) ? present() : Heaped_section{.edge = INFINITY, .lies = false};
     };
-    const auto left = [&](const uint kind) { return heap_of(kind).unseen(ground.stock, reach_of(kind)) * kept(kind); };
+    const auto left = [&](const uint kind, const float lost) { return heap_of(kind).unseen(ground.stock, reach_of(kind), grown(kind) * (kind < species ? 1.0F - lost : 1.0F)); };
     const Heap heap = fold(kinds, Heap{}, [&](const uint kind, const Heap& held) __attribute__((always_inline)) { return heap_of(kind).laid(held, ground.stock, reach_of(kind), kind, section); });
     const uint count = heap.shown();
-    const float load = fold(kinds, 0.0F, [&](const uint kind, const float held) { return held + left(kind); });
+    const auto load_of = [&](const float lost) { return fold(kinds, 0.0F, [&](const uint kind, const float held) { return held + left(kind, lost); }); };
+    const float load = load_of(blown);
     const float hidden_area = -expm1(-load);
     const uint spreads = load > faintest && !heap.sealed(count) ? kinds.count : 0U;
     const float halo = leaching > 0.0F ? metal::exp(-metal::max(heap.edge, 0.0F) / leaching) : float(heap.edge < 0.0F);
-    const float soaked = metal::max(halo, hidden_area);
+    const float soaked = metal::max(halo, blown > 0.0F ? -expm1(-load_of(0.0F)) : hidden_area);
     const Band_spectrum leached = Pigment::from(float3(tannin)).absorption * (staining * soaked);
     const Surface_state damp = (staining * soaked > 0.0F ? redyed(ground, [&](const Band_spectrum own) { return own + leached; }) : ground)
                                    .with<&Surface_state::moisture>(max(ground.moisture.field(), Dual<2>(moisture * soaked)));
     const auto laying = [&](const uint index, const Laying held) __attribute__((always_inline)) {
         const bool spread = index < spreads;
         const Heaped piece = spread ? heap_of(index).typical(ground.stock, reach_of(index), index) : heap.pieces[count + spreads - 1U - index];
-        const float portion = spread ? hidden_area * left(index) / load : 0.0F;
+        const float portion = spread ? hidden_area * left(index, blown) / load : 0.0F;
         const Fallen fallen{moisture, age, reach_of(piece.kind).seen(ground.stock), portion / metal::max(1.0F - hidden_area + held.covered + portion, FLT_MIN)};
         const auto laid = [&]() __attribute__((always_inline)) {
             return chosen(piece.kind, [&](const device auto& matter) __attribute__((always_inline)) { return matter.over(held.state, piece, fallen); });
