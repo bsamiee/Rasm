@@ -115,8 +115,9 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             made = cls(context=context, library=library, settings=sampled, unwrapped=held, surfaces={**formed, **surfaces}, origins=origins, asked=asked)
             return Ok(made) if made.tiles else Error(Fault.of(Reason.ABSENT, item, member="material to bake"))
 
-        kept = earlier if earlier is not None and earlier.asked == asked else None
-        return (sampled.unwrapped(context, item, excluded=excluded, groups=groups) if kept is None else Ok(kept.unwrapped)).bind(dressed)
+        if earlier is not None and earlier.asked == asked:
+            return dressed(earlier.unwrapped)
+        return UnwrappedObject.read(context, item, uv_map=sampled.uv_map, space=sampled.space, reach=sampled.surroundings, excluded=excluded, groups=groups).bind(dressed)
 
     @property
     def draft(self) -> Self:

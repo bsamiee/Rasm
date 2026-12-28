@@ -1,6 +1,6 @@
 """Materials baked over an object in memory or in files, and baked maps shown on one."""
 
-from collections.abc import Callable, Collection, Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import ExitStack
 from fnmatch import fnmatchcase
 from functools import partial
@@ -21,7 +21,7 @@ from rasm.datablocks.ids.blocks import build_id, copy_id
 from rasm.datablocks.rna.values import length_scale
 from rasm.image_data.pixels import write_pixels
 from rasm.image_data.settings import ImageSettings
-from rasm.materials.baking.positions import rendered_materials, SurfaceDomain, unfold, UnwrappedObject, uv_density
+from rasm.materials.baking.positions import rendered_materials, SurfaceDomain, unfold, uv_density
 from rasm.materials.slots import assign_material, replace_material
 from rasm.materials.surfaces.fields import REFERENCE_WHITE, shared_summary, SurfaceFields
 from rasm.materials.surfaces.outputs import install_surface, subdivided
@@ -96,10 +96,6 @@ class BakeSettings(msgspec.Struct, frozen=True, kw_only=True):
         width = max(1, columns // 4)
         pitch = self.pitch * columns / width if self.pitch is not None else None
         return msgspec.structs.replace(self, texels=(max(1, round(rows * width / columns)), width), pitch=pitch, padding=math.ceil(self.padding / 4))
-
-    def unwrapped(self, context: bpy.types.Context, receiver: bpy.types.Object, /, *, excluded: Iterable[bpy.types.Object] = (), groups: Collection[str] | None = None) -> Outcome[UnwrappedObject]:
-        """Reads an object as it renders, to bake any of its tiles at any size until its mesh changes."""
-        return UnwrappedObject.read(context, receiver, uv_map=self.uv_map, space=self.space, reach=self.surroundings, excluded=excluded, groups=groups)
 
     def raster(self, domain: SurfaceDomain, formed: FormedSlots, /) -> Generator[float, None, Outcome[Raster]]:
         """Lays what each slot holds over the texels of one tile. Slots without a surface stay uncovered.

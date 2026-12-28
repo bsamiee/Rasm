@@ -34,7 +34,6 @@ from rasm.textures.materials.programs import Atlas, Raster, Supply
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _BAND: Final = 2**22
-_SURFACES: Final = frozenset(("CURVE", "FONT", "MESH", "META", "SURFACE"))
 _SIDES: Final[tuple[tuple[Component, float], ...]] = (("X", 1.0), ("Y", 0.99), ("Z", 0.98))
 """Axes a face can turn to, each ahead of the next, so faces that stand between two agree."""
 _UNFOLDED: Final = "Unfolded"
@@ -252,13 +251,11 @@ class UnwrappedObject:
         Returns:
             The object, or the fault of its mesh or its UV map.
         """
-        if (scene := context.scene) is None or (layer := context.view_layer) is None:
-            return Error(Fault.of(Reason.ABSENT, context, member="scene"))
-        unit, left = length_scale(scene), frozenset(excluded)
+        unit, left = length_scale(context.scene), frozenset(excluded)
 
         def measured() -> Outcome[Self]:
             with ExitStack() as scope:
-                beside = () if reach is None else _held_objects(layer.layer_collection, lambda held: held.collection.hide_render)
+                beside = () if reach is None else _held_objects(scene_of(context)[1].layer_collection, lambda held: held.collection.hide_render)
                 shown = frozenset(item for item in beside if not item.hide_render)
                 evaluate_as_rendered(scope, context, receiver, *shown)
                 chart = unfold(scope, context, receiver, receiver, uv_map)
@@ -420,7 +417,7 @@ def evaluate_as_rendered(scope: ExitStack, context: bpy.types.Context, receiver:
 
     What an open edit changed counts, and so do the object and `others` where a viewport hides them, by themselves or with their collection.
     """
-    scene, layer = unwrap(present(context, "scene", context.scene)), unwrap(present(context, "view layer", context.view_layer))
+    scene, layer = scene_of(context)
     if receiver.data is not None and receiver.update_from_editmode():
         receiver.data.update_tag()
     unwrap(write(scene.render, {"simplify_subdivision": scene.render.simplify_subdivision_render}, scope=scope))
@@ -438,6 +435,11 @@ def evaluate_as_rendered(scope: ExitStack, context: bpy.types.Context, receiver:
         if item.hide_get(view_layer=layer):
             item.hide_set(state=False, view_layer=layer)
             scope.callback(item.hide_set, state=True, view_layer=layer)
+
+
+def scene_of(context: bpy.types.Context, /) -> tuple[bpy.types.Scene, bpy.types.ViewLayer]:
+    """Scene and view layer of a context, which Blender leaves out of one without a window."""
+    return unwrap(combined(present(context, "scene", context.scene), present(context, "view layer", context.view_layer)).outcome)
 
 
 def _curvature(atlas: MeshAtlas, radii: tuple[float, ...], /) -> Generator[float, None, Outcome[tuple[Plane, ...]]]:
@@ -629,7 +631,7 @@ def _neighbors(
 
     def placed(instance: bpy.types.DepsgraphObjectInstance, /) -> tuple[MeshBody | None, NDArray[numpy.float64]] | None:
         held = instance.object
-        if held is None or held.data is None or held.type not in _SURFACES or not instance.show_self:
+        if held is None or not isinstance(held.data, bpy.types.Curve | bpy.types.Mesh | bpy.types.MetaBall) or not instance.show_self:
             return None
         own, parent = held.original, instance.parent if instance.is_instance else held
         holder = None if parent is None else parent.original

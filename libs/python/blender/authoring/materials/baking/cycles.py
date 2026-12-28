@@ -18,7 +18,7 @@ from rasm.datablocks.ids.blocks import build_id, copy_id
 from rasm.datablocks.operators import call_operator, OperatorValue
 from rasm.datablocks.rna.structs import path_from_id, struct_at
 from rasm.datablocks.rna.writes import write
-from rasm.materials.baking.positions import evaluate_as_rendered, slot_materials, unfold
+from rasm.materials.baking.positions import evaluate_as_rendered, scene_of, slot_materials, unfold
 from rasm.materials.slots import replace_material
 from rasm.nodes.expressions.values import Input, socket_type_of
 from rasm.nodes.groups.definitions import NodeGroup
@@ -143,7 +143,7 @@ def bake_maps(
         item: Bake,
         /,
     ) -> Outcome[bpy.types.Image]:
-        scene, layer = unwrap(present(context, "scene", context.scene)), unwrap(present(context, "view layer", context.view_layer))
+        scene, layer = scene_of(context)
         with ExitStack() as state:
             for original, copy in copies.items():
                 put_in_place(state, scene, original, copy)
