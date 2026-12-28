@@ -80,13 +80,15 @@
         "reference": "Wavy Sand_Textures",
         "width": 2,
         "formed": [
+            { "stage": "material_bed", "base": "rained_sand", "loose": 0.018, "stones": { "aggregate": { "packing": { "volume": 0 } } } },
+            { "stage": "material_crests", "base": "wind_ripples", "wavelength": 0.219, "steepness": 0.067, "run": 2.45, "spread": 0.49, "direction": 0.926, "sharpness": 0.29, "repose": 0.311, "flows": 0.004, "tongue": 0.055, "sorting": 0.022 },
             {
                 "stage": "material_bed",
                 "base": "rained_sand",
-                "fines": { "body": { "color": [0.188, 0.134, 0.091] }, "mottle": 0.011, "pitch": 0.0048, "speckle": 0.023, "relief": 0.00042, "spots": { "marks": { "base": "specks", "size": 0.013, "halvings": 2, "share": 0.0025, "depth": 0.056 }, "color": [0.043, 0.022, 0.01], "opacity": 0.8 } },
-                "swell": { "amplitude": 0.006, "wavelength": 0.395, "finest": 0.191, "stretch": 1.31, "skew": -1.19, "hurst": 0.86, "direction": 0.53, "ductility": 0.92 },
+                "fines": { "body": { "color": [0.188, 0.134, 0.091] }, "mottle": 0.011, "pitch": 0.0048, "speckle": 0.023, "relief": 0.000478, "spots": { "marks": { "base": "specks", "size": 0.013, "halvings": 2, "share": 0.0025, "depth": 0.056 }, "color": [0.043, 0.022, 0.01], "opacity": 0.8 } },
+                "swell": { "amplitude": 0.0025, "wavelength": 0.241, "stretch": 1.36, "finest": 0.105, "hurst": 0.87, "ductility": 0.92, "direction": 0.34, "skew": -1.36 },
                 "stones": { "aggregate": { "packing": { "volume": 0.055 }, "parts": { "quartz": { "kind": { "body": { "color": [0.288, 0.185, 0.108] } } } } } },
-                "loose": 0.018
+                "loose": 0.017
             }
         ]
     },

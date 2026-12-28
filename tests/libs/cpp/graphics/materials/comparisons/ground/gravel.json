@@ -75,20 +75,33 @@
             {
                 "stage": "material_bed",
                 "base": "crushed_stone",
-                "fines": { "body": { "color": [0.21, 0.139, 0.09] }, "speckle": 0.26, "pitch": 0.008, "relief": 0.00033, "mottle": 0.23 },
+                "fines": { "body": { "color": [0.197, 0.115, 0.058] }, "speckle": 0.26, "pitch": 0.008, "relief": 0.00033, "mottle": 0.23 },
                 "stones": {
                     "aggregate": {
                         "packing": {
                             "shape": { "base": "river", "roundness": 0.59, "raggedness": 0.082, "flatness": 0.79 },
-                            "volume": 0.74,
+                            "volume": 0.44,
                             "film": 0.00019,
                             "alignment": 0.67,
-                            "clustering": { "contrast": 1.09, "reach": [0.52, 0.45, 0.38] },
-                            "grading": { "sieves": [{ "opening": 0.097, "passing": 1 }, { "opening": 0.06, "passing": 0.51 }, { "opening": 0.034, "passing": 0.21 }, { "opening": 0.016, "passing": 0.039 }, { "opening": 0.005 }] }
+                            "clustering": { "contrast": 0.81, "reach": [0.18, 0.19, 0.16] },
+                            "grading": { "sieves": [{ "opening": 0.032, "passing": 1 }, { "opening": 0.018, "passing": 0.47 }, { "opening": 0.008, "passing": 0.16 }, { "opening": 0.004 }] }
                         },
                         "parts": [{ "name": "limestone", "share": 1, "kind": { "base": "limestone", "body": { "color": [0.414, 0.356, 0.317] }, "variety": 0.28, "clouding": 0.169 } }]
                     },
-                    "exposure": { "cut": 0.0037, "proud": 0.16, "fillet": 0.0021, "recess": 0.0036, "residue": 0.07 }
+                    "exposure": { "cut": 0.0017, "proud": 0.16, "recess": 0.0015, "fillet": 0.0014 }
+                }
+            },
+            {
+                "stage": "material_litter",
+                "base": "stray_gravel",
+                "debris": {
+                    "stone": {
+                        "base": "stray_stone",
+                        "piece": { "length": 0.067, "thickness": 0.0087, "fullness": 1.84, "raggedness": 0.053, "tilt": 0.031, "width": 0.82 },
+                        "heap": { "share": 0.87, "least": 0.39, "depth": 0.00017, "seed": 53, "draping": 0.32 },
+                        "matrix": { "body": { "color": [0.444, 0.377, 0.333] }, "pitch": 0.011, "mottle": 0.069, "relief": 0.00012, "speckle": 0.15 },
+                        "variety": 0.136
+                    }
                 }
             }
         ]

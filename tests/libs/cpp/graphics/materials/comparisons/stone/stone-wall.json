@@ -205,27 +205,27 @@
                 "stage": "material_units",
                 "base": "broken_courses",
                 "size": [0.245, 0.171],
-                "joint": [0.007, 0.009],
-                "edge": { "base": "hammer_dressed", "width": 0.029, "depth": 0.0043, "corner": 0.042, "chips": { "size": 0.063, "slope": 0.24, "share": 0.398, "jag": 0.34 } },
-                "crown": { "base": "split_sandstone", "rise": [0.0021, 0.0024] },
+                "joint": [0.016, 0.019],
+                "edge": { "base": "hammer_dressed", "width": 0.029, "depth": 0.0057, "corner": 0.042, "chips": { "size": 0.063, "slope": 0.24, "share": 0.398, "jag": 0.34 } },
+                "crown": { "base": "split_sandstone", "rise": [0.0026, 0.0023] },
                 "depth": 0.047,
-                "tolerance": { "thickness": 0.0017, "lippage": [0.0017, 0.0012], "bow": 0.0007 },
-                "bond": { "base": "broken_courses", "pinnings": 0.27, "tiling": { "coursing": 0.244, "scatter": [0.46, 0.48], "stray": 0.16 } }
+                "tolerance": { "thickness": 0.0017, "lippage": [0.0022, 0.0017], "bow": 0.0007, "drift": 0.004, "span": 0.94 },
+                "bond": { "base": "broken_courses", "pinnings": 0.27, "tiling": { "coursing": 0.41, "scatter": [0.46, 0.48], "stray": 0.27 } }
             },
-            { "stage": "material_matrix", "body": { "color": [0.142, 0.094, 0.069], "ior": 1.51, "roughness": 0.87 }, "relief": 0.00045, "mottle": 0.21, "patch": 0.3, "pitch": 0.009, "speckle": 0.42 },
             { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.0015, "wavelength": 0.19, "hurst": 0.74 }, "splitting": 0.064, "bruising": 0.077 },
-            { "stage": "material_shade_variation", "base": "iron_stained", "shades": { "pieces": { "spread": [0.242, 0.207, 0.192], "stain": [0.73, 0.71, 0.69] } }, "reach": 0.052 },
             {
                 "stage": "material_pointing",
                 "base": "rubble_lime",
-                "mortar": { "matrix": { "body": { "color": [0.079, 0.062, 0.048] }, "speckle": 0.45, "relief": 0.00039, "pitch": 0.005, "mottle": 0.26 }, "aggregate": { "packing": { "volume": 0.124 } } },
-                "joint": { "recess": 0.00084, "hollow": 0.0002 },
-                "smear": 0.71,
+                "mortar": { "matrix": { "body": { "color": [0.079, 0.062, 0.048] }, "speckle": 0.45, "relief": 0.00039, "pitch": 0.005, "mottle": 0.26 }, "aggregate": { "packing": { "volume": 0.12 } } },
+                "joint": { "recess": 0.00128, "feather": 0.19, "hollow": 0.00159 },
+                "smear": 0.19,
                 "missing": 0.027,
                 "crumble": 0.04,
                 "cavity": 0.009,
                 "reach": 0.042
-            }
+            },
+            { "stage": "material_matrix", "body": { "color": [0.133, 0.093, 0.067], "ior": 1.51, "roughness": 0.87 }, "relief": 0.00074, "mottle": 0.193, "patch": 0.11, "pitch": 0.008, "speckle": 0.334 },
+            { "stage": "material_shade_variation", "base": "iron_stained", "shades": { "pieces": { "spread": [0.174, 0.164, 0.137], "stain": [0.58, 0.58, 0.53] } }, "reach": 0.028 }
         ]
     }
 ]
