@@ -297,15 +297,15 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const float tone = variation(5U, metal::max(nap.clump, narrow), yarn.shade) + variation(4U, narrow, yarn.fiber.mottle);
         const float3 color = blended(cut, center, width) * metal::exp(tone);
         const float strand = trod.width(yarn.diameter);
-        const float slope = metal::length(growth.lean);
-        const float2 way = safe_normalize(growth.lean);
-        const float coherence = (1.0F - growth.looped) * slope * metal::rsqrt(slope * slope + 2.0F * trod.disorder * trod.disorder + growth.disorder * growth.disorder + FLT_MIN);
         const float rounding = yarn_rounding(with<&material_yarn::diameter>(yarn, strand), 1.0F - tufts.compression, 1.0F);
-        const material_fiber loose = with<&material_fiber::disorder>(yarn.fiber, metal::length(float2(yarn.fiber.disorder, 1.0F - coherence)));
         const auto raised = [&](const float part) __attribute__((always_inline)) -> Cloth_sample {
             const Dual<2> top = crown * part;
             const Tuft_canopy dense = trod.canopy(center, metal::float2x2(held.stock.dx.xy, held.stock.dy.xy), grid, growth, top, spun);
             const Tuft_canopy canopy = with<&Tuft_canopy::layers>(dense, dense.layers * safe_div(grown, reached));
+            const float slope = metal::length(canopy.lean);
+            const float2 way = safe_normalize(canopy.lean);
+            const float coherence = (1.0F - growth.looped) * slope * metal::rsqrt(slope * slope + 2.0F * trod.disorder * trod.disorder + growth.disorder * growth.disorder + FLT_MIN);
+            const material_fiber loose = with<&material_fiber::disorder>(yarn.fiber, metal::length(float2(yarn.fiber.disorder, 1.0F - coherence)));
             const Cloth_sample shown = canopy.descended(Cloth_sample{}, [&](const Cloth_sample sum, const float share, const float level) -> Cloth_sample {
                 const Cloth_sample plain = with<&Cloth_sample::color, &Cloth_sample::height>(Cloth_sample{}, color, level);
                 return sum + shaded(plain, metal::max(top.value - level * canopy.stand.value, 0.0F)) * Dual<2>(share);
