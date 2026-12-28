@@ -27,6 +27,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeSources)denoising/denoising.h" LibraryPath="$(InterfaceLibrary)" Using="Rasm.Imaging;Rasm.Metal.Commands" />
+        <BindingHeader Include="$(NativeSources)denoising/denoising.h" LibraryPath="$(InterfaceLibrary)" Using="Rasm.Imaging" />
     </ItemGroup>
 </Project>
