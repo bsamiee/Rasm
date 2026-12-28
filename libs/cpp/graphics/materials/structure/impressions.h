@@ -497,11 +497,12 @@ inline auto material_bearing::Section::over(const Impression& before, const Dual
     };
     const auto pushed = [&] { return before.rise + exp(max(edge, 0.0F) * (-spill) / rim) * heaved; };
     const auto unseen = [&] {
+        constexpr float crossing = 70.0F / 9.0F;
         const float span = metal::length(edge.slope);
         const float drop = metal::max(rim.value + depth.value - kept.value, 0.0F) * reached.value;
         const float taken = metal::min(safe_div(drop, wall.value * span), 1.0F);
         const float power = safe_div(drop * metal::min(wall.value, safe_div(1.0F, wall.value)), span) * (1.0F - taken);
-        return hidden(edge, 6.0F * inside.value * (1.0F - inside.value) * power);
+        return hidden(edge, crossing * inside.value * (1.0F - inside.value) * power);
     };
     const Dual<2> beside = inside.value < 1.0F && rim.value * spill > 0.0F ? pushed() : before.rise;
     const Dual<2> met = kept.value < depth.value ? inside * reached * shape_coverage(kept - depth) : Dual<2>();
