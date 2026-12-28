@@ -98,7 +98,7 @@ internal abstract class WidgetInstances(Component owner) {
 }
 
 internal sealed class WidgetInstances<TState>(
-    Component owner, Port port, int display, Atom<Option<PoseFrame>> frame, ViewportWidget<TState> widget)
+    Component owner, Port port, Atom<Option<PoseFrame>> frame, ViewportWidget<TState> widget)
     : WidgetInstances(owner) where TState : notnull {
     private sealed record Row(Instance<TState> Solve, WidgetPreview Preview, WidgetPresence Presence, WidgetMarks Default, HashMap<Key, WidgetMarks> Marks) {
         internal bool Interactive => Preview.Wires && Presence is { Visible: true, Enabled: true };
@@ -136,8 +136,7 @@ internal sealed class WidgetInstances<TState>(
     private readonly Ref<Option<Presentation>> _presented = Ref(Option<Presentation>.None);
     private readonly Ref<HashMap<Key, Owned<Mount>>> _shown = Ref(HashMap<Key, Owned<Mount>>());
     private readonly string _portKey = port.Key.ToString();
-    private readonly Seq<(WidgetLink<TState> Link, Port Port, int Position)> _links =
-        widget.Links.Map((link, index) => (Link: link, Port: link.Port(port), Position: index)).Strict();
+    private readonly Seq<(WidgetLink<TState> Link, Port Port)> _links = widget.Links.Map(link => (Link: link, Port: link.Port(port))).Strict();
 
     public StateSource<TState> State => Across(Owner, [this]);
 
@@ -259,15 +258,17 @@ internal sealed class WidgetInstances<TState>(
                 .Map(shown => shown && Active(held)))
                .IfNone(static () => IO.pure(value: false)));
 
-    private IO<bool> Outside(WidgetItem<TState> item, uint model, Guid viewport)
-        => (widget.View is not ViewScope.Every || widget.Viewport.IsSome) && RhinoDoc.FromRuntimeSerialNumber(model) is { IsClosing: false } document
-            ? Viewports.With(document, widget.View switch {
+    private IO<bool> Outside(WidgetItem<TState> item, uint model, Guid viewport) {
+        WidgetHost.Overlay host = widget.Host(item);
+        return (host.View is not ViewScope.Every || host.Viewports.IsSome || host.Viewport.IsSome) && RhinoDoc.FromRuntimeSerialNumber(model) is { IsClosing: false } document
+            ? Viewports.With(document, host.View switch {
                 ViewScope.Every => new ViewportTarget.Id(viewport),
                 ViewScope.Active => new ViewportTarget.Active(),
                 ViewScope.One { Target: var target } => target,
-            }, view => IO.pure(view.Id != viewport || !widget.Viewport.ForAll(shows => shows(item, view))))
-                | @catch(static error => error.Only(RhinoReason.Missing), _ => IO.pure(widget.View is not ViewScope.Every))
+            }, view => IO.pure(view.Id != viewport || !host.Viewports.ForAll(shows => shows(view.View)) || !host.Viewport.ForAll(shows => shows(view))))
+                | @catch(static error => error.Only(RhinoReason.Missing), _ => IO.pure(host.View is not ViewScope.Every))
             : IO.pure(value: false);
+    }
 
     private bool Active(Presentation view)
         => _presented.Value.Exists(current => ReferenceEquals(current, view)) && Live(view.Graph, view.State) && view.Playing == Playing;
@@ -329,11 +330,7 @@ internal sealed class WidgetInstances<TState>(
            let serial = model.RuntimeSerialNumber
            let source = Edits(Owner, [new EditScope(this, Some((solve, serial, ticket)))], HostEvent.Empty<Unit>().Feed)
            let mount = new WidgetSource<TState>.State(source,
-               new WidgetHost.Overlay {
-                   Document = Some(model), Owner = Some(Owner.InstanceId), View = widget.View,
-                   Viewport = widget.Viewport.Map<Func<ViewportRef, bool>>(filter => view => filter(solve.Item, view)),
-                   UseManaged = widget.UseManaged
-               }) {
+               widget.Host(solve.Item) with { Document = Some(model), Owner = Some(Owner.InstanceId) }) {
                Presence = IO.lift(() => At(solve).Map(row => row.Presence with {
                    Enabled = row.Preview.Wires ? Interactive(row.Solve, serial) : row.Presence.Enabled,
                    Project = drawing => row.Preview.Project(row.Presence.Project(drawing), row.Presence.StyleSheet, row.MarksFor),
@@ -356,15 +353,13 @@ internal sealed class WidgetInstances<TState>(
         MetaData metadata = row.Item.Metadata.IfNone(MetaData.Empty);
         WidgetMarks marks = preview.Marks(metadata, preview.Overrides.Find(row.Origin.InstanceId));
         WidgetPresence baseline = WidgetPresence.Shown with { Visible = preview.Visible && !marks.Hidden, Enabled = !marks.Hidden };
-        WidgetPresentation<TState> context = new(row.Item, row.State, baseline) {
+        WidgetPresentation<TState> shown = widget.Present(new(row.Item, row.State, baseline) {
             Selected = preview.Selected, DrawWires = preview.Wires, DrawMeshes = preview.Meshes, DisplayStyle = preview.Style,
-        };
-        WidgetPresence authored = widget.Present(context);
-        (bool wires, bool faces) = widget.Layers(context);
-        WidgetPreview layers = preview with { Wires = preview.Wires && wires, Meshes = preview.Meshes && faces };
-        return new(row, layers, authored with {
-            Visible = authored.Visible && baseline.Visible && (layers.Wires || layers.Meshes),
-            Enabled = authored.Enabled && baseline.Enabled,
+        });
+        WidgetPreview layers = preview with { Wires = preview.Wires && shown.DrawWires, Meshes = preview.Meshes && shown.DrawMeshes };
+        return new(row, layers, shown.Presence with {
+            Visible = shown.Presence.Visible && baseline.Visible && (layers.Wires || layers.Meshes),
+            Enabled = shown.Presence.Enabled && baseline.Enabled,
         }, marks, row.Bindings.Map(binding => preview.Marks(binding.Meta.IfNone(metadata), preview.Overrides.Find(binding.Parameter.InstanceId))));
     }
 
@@ -390,7 +385,7 @@ internal sealed class WidgetInstances<TState>(
             ObjectSolutionState state = Owner.State;
             return SolvedRows(state.Data).Filter(row => Current(row, state) && At(row)
                 .Map(static held => held.Presence.Enabled)
-                .IfNone(() => widget.Present(new WidgetPresentation<TState>(row.Item, row.State, WidgetPresence.Shown)).Enabled));
+                .IfNone(() => widget.Present(new WidgetPresentation<TState>(row.Item, row.State, WidgetPresence.Shown)).Presence.Enabled));
         }
     }
 
@@ -408,7 +403,7 @@ internal sealed class WidgetInstances<TState>(
            let values = link.Link.Split(state)
            let basis = Equals(state, row.Linked) ? values : link.Link.Split(row.Linked)
            from channel in toSeq(values.Index())
-           select new Knob(Keyed(row, link.Link, channel.Index), Indexed(row.Ordinal, link.Position, channel.Index), link.Link.Caption,
+           select new Knob(Keyed(row, link.Link, channel.Index), link.Link.Caption,
                channel.Item.Value, channel.Item.Scale) {
                Basis = basis.At(channel.Index).Map(static part => part.Value).IfNone(channel.Item.Value),
                Format = (format, value) => link.Link.Formatted(state, channel.Index, value, format),
@@ -416,15 +411,12 @@ internal sealed class WidgetInstances<TState>(
 
     private Fin<TState> Moved(Instance<TState> row, PoseFrame sample, double progress)
         => _links.Filter(link => row.Bindings.Find(link.Link.Key).Exists(static binding => binding.Local)).FoldM(row.Linked, (current, link) =>
-            link.Link.Posed(row.Linked, current, progress, component => sample.Values(Keyed(row, link.Link, component),
-                Indexed(row.Ordinal, link.Position, component)))).As();
+            link.Link.Posed(row.Linked, current, progress, component => sample.Values(Keyed(row, link.Link, component)))).As();
 
     private KnobAt Keyed(Instance<TState> row, WidgetLink<TState> link, int component)
         => row.Item.Identity.Match(
             Some: _ => new KnobAt(_portKey, link.Key.Identifier, row.Identity.Identifier, 0, component),
             None: () => new KnobAt(_portKey, link.Key.Identifier, row.Item.Address.Path.ToString(), row.Item.Address.Item, component));
-
-    private KnobOrdinal Indexed(Coverage at, int position, int component) => new(display, position, at.TwigIndex, at.ItemIndex, component);
 
     // --- [EDITS]
 

@@ -16,7 +16,6 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.DocObjects;
 using Xunit;
@@ -182,14 +181,14 @@ public sealed class WidgetTests(Fixtures fixtures) {
     // --- [POSES]
 
     [Fact]
-    public void AStoredPoseRestoresEachKnobBySiteWhateverItsOrdinal() {
+    public void AStoredPoseRestoresEachKnobByItsSite() {
         KnobAt at = new("Shape", "Value", "{8;3}", 1, 0);
-        WidgetPose pose = WidgetPose.Of([new Knob(at, new KnobOrdinal(0, 0, 0, 1, 0), "Value", 2.5d, None)], static knob => knob.Value);
+        WidgetPose pose = WidgetPose.Of([new Knob(at, "Value", 2.5d, None)], static knob => knob.Value);
         WidgetPose restored = Conversions.Required(((GrasshopperIO.IReader)GrasshopperIO.DataBase.Node.Create(nameof(WidgetPose), pose)).FindReader(nameof(WidgetPose)))
             .Map(static reader => new WidgetPose(reader)).ThrowIfFail();
         Assert.Equal(pose.Values, restored.Values);
         Assert.Equal(pose.Text, restored.Text);
-        Assert.Equal(Some(2.5d), restored.Find(at, new KnobOrdinal(4, 4, 4, 4, 4)));
+        Assert.Equal(Some(2.5d), restored.Values.Find(at));
     }
 
     [Fact]
