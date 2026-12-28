@@ -10,8 +10,6 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
-from rasm.image_data.color.views import viewed
-
 from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.bench.scenes import emission_plane
@@ -27,6 +25,7 @@ from rasm.datablocks.ids.references import IdReference
 from rasm.editors.drawing.overlays import RedrawSignal
 from rasm.editors.screens.areas import AreaQuery
 from rasm.editors.theme import Metrics
+from rasm.image_data.color.views import viewed
 from rasm.rasters.color.calibration import Calibration
 from rasm.rasters.color.charts import PublishedChart
 from rasm.rasters.color.colorimetry import Rgb
@@ -63,7 +62,10 @@ def test_looks_film_views_produce_monotonic_bounded_ocio_transforms_with_stock_c
 
     def film_samples(name: str) -> NDArray[numpy.float32]:
         view = config.getViewTransform(name)
-        transform = PyOpenColorIO.GroupTransform([to_scene, view.getTransform(PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE), from_display])
+        assert view is not None
+        stage = view.getTransform(PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE)
+        assert stage is not None
+        transform = PyOpenColorIO.GroupTransform([to_scene, stage, from_display])
         cpu = config.getProcessor(transform).getDefaultCPUProcessor()
         return numpy.asarray([cpu.applyRGB(rgb.tolist()) for rgb in ramp], dtype=numpy.float32)
 
