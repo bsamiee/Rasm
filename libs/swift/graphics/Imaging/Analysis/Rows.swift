@@ -21,7 +21,7 @@ extension imaging_course {
 
 extension [imaging_guide: any MTLTexture] {
     func roles<Role: RawRepresentable<UInt32> & Hashable>(from first: Role) -> [Role: any MTLTexture] {
-        Dictionary(uniqueKeysWithValues: compactMap { guide, picture in Role(rawValue: first.rawValue + guide.rawValue).map { role in (role, picture) } })
+        .init(uniqueKeysWithValues: compactMap { guide, picture in Role(rawValue: first.rawValue + guide.rawValue).map { role in (role, picture) } })
     }
 }
 
