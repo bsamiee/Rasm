@@ -5,8 +5,8 @@
         "reference": "Clay 001_ambientCG#procedural",
         "width": 0.5,
         "formed": [
-            { "stage": "material_mix", "base": "clay_terracotta", "matrix": { "body": { "color": [0.3, 0.097, 0.045], "roughness": 0.58 }, "relief": 0.00012, "mottle": 0.018, "patch": 0.16, "hurst": 0.65 } },
-            { "stage": "material_fired_clay", "formings": ["waterstruck"] }
+            { "stage": "material_mix", "base": "clay_terracotta", "matrix": { "body": { "color": [0.3, 0.097, 0.045], "roughness": 0.58 }, "relief": 0.000068, "mottle": 0.06, "patch": 0.12, "hurst": 0.65 } },
+            { "stage": "material_fired_clay", "formings": [{ "base": "rubbed", "swell": { "amplitude": 0.00037, "wavelength": 0.097, "hurst": 0.67, "stretch": 2.65, "direction": 1.53, "ductility": 0.83 } }] }
         ]
     },
     {

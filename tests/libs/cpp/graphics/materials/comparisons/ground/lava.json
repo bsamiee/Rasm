@@ -9,15 +9,16 @@
             {
                 "stage": "material_lava",
                 "base": "molten",
-                "swell": { "amplitude": 0.008, "wavelength": 0.81, "hurst": 0.87 },
+                "swell": { "amplitude": 0.0129, "wavelength": 1.26, "hurst": 0.94, "ductility": 0.88 },
                 "crust": { "body": { "roughness": 0.61 }, "relief": 0.00021, "spots": { "marks": { "share": 0.039 } } },
-                "folds": { "wavelength": 0.034, "run": 22, "spread": 0.14, "steepness": 0.054, "sharpness": -0.82 },
-                "refolding": 6.6,
-                "drag": 0.079,
-                "lobe": 1.64,
-                "cooling": 5.6,
-                "renewal": 1.96,
-                "core": 1451
+                "folds": { "wavelength": 0.011, "run": 16, "spread": 0.129, "steepness": 0.085, "sharpness": -0.32 },
+                "refolding": 8.63,
+                "drag": 0.236,
+                "lobe": 2.52,
+                "cooling": 5.18,
+                "renewal": 3.12,
+                "core": 1490,
+                "crossflow": 0.272
             }
         ]
     },
@@ -31,15 +32,16 @@
             {
                 "stage": "material_lava",
                 "base": "crusting",
-                "swell": { "amplitude": 0.007, "wavelength": 0.71, "hurst": 0.91 },
+                "swell": { "amplitude": 0.0138, "wavelength": 1.35, "hurst": 0.96, "ductility": 0.9 },
                 "crust": { "body": { "roughness": 0.55 }, "relief": 0.00019, "spots": { "marks": { "share": 0.071 } } },
-                "folds": { "wavelength": 0.029, "run": 19, "spread": 0.18, "steepness": 0.076, "sharpness": -0.63 },
-                "refolding": 5.2,
-                "drag": 0.086,
-                "lobe": 1.38,
-                "cooling": 19.3,
-                "renewal": 3.97,
-                "core": 1438
+                "folds": { "wavelength": 0.011, "run": 12, "spread": 0.142, "steepness": 0.089, "sharpness": -0.33 },
+                "refolding": 8.71,
+                "drag": 0.245,
+                "lobe": 2.51,
+                "cooling": 15.63,
+                "renewal": 4.39,
+                "core": 1506,
+                "crossflow": 0.31
             }
         ]
     }

@@ -44,11 +44,11 @@
         "reference": "Weathered Asphalt Shingle Roofing, Warm Grey_11967_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "grid", "turns": 1, "size": [0.5, 0.312], "joint": [0.004, 0], "depth": 0.005, "bond": "running", "lap": [0, 0.02], "tolerance": "machined", "edge": { "base": "chamfered", "corner": 0.039 } },
+            { "stage": "material_units", "base": "grid", "turns": 1, "size": [0.5, 0.312], "joint": [0.004, 0], "depth": 0.0022, "bond": "running", "lap": [0, 0.014], "tolerance": "machined", "edge": { "base": "chamfered", "corner": 0.029 } },
             {
                 "stage": "material_bed",
                 "base": "surface_dressing",
-                "fines": { "body": { "color": [0.2, 0.192, 0.173] }, "mottle": 0.057, "patch": 0.36, "speckle": 0.32, "pitch": 0.005, "skin": { "tint": [0.65, 0.68, 0.7], "burnish": 0.15 } },
+                "fines": { "body": { "color": [0.215, 0.193, 0.174] }, "mottle": 0.126, "patch": 0.38, "speckle": 0.23, "pitch": 0.005, "skin": { "tint": [0.87, 0.89, 0.89], "burnish": 0.15, "thickness": 0.000021 } },
                 "stones": {
                     "aggregate": {
                         "packing": {
@@ -60,19 +60,78 @@
                                 ]
                             },
                             "volume": 0.72
-                        }
+                        },
+                        "parts": { "granite": { "kind": { "body": { "color": [0.201, 0.186, 0.164] } }, "share": 0.59 }, "basalt": { "kind": { "body": { "color": [0.139, 0.12, 0.103] } }, "share": 0.376 }, "porphyry": { "share": 0.034 } }
                     },
-                    "exposure": { "recess": 0.0013 },
+                    "exposure": { "recess": 0.00056 },
                     "roughness": 0.82,
-                    "film": 0.000004
+                    "film": 0.000011,
+                    "adhesion": 0.38
                 }
             },
-            { "stage": "material_abrasion", "base": "weathered_binder", "years": 6 }
+            { "stage": "material_abrasion", "base": "weathered_binder", "years": 8, "load": { "field": { "stage": "material_patches", "share": 0.56, "size": 0.165, "stretch": 4, "direction": 1.571, "finest": 0.0132, "hurst": 0.62, "border": 0.0759 } } },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.051, 0.046, 0.04] } } }
         ]
     },
-    { "name": "slate", "seed": 207, "reference": "Slate Roofing 1_Textures", "width": 1.5, "formed": [{ "chain": "lichen_slates" }] },
+    {
+        "name": "slate",
+        "seed": 207,
+        "reference": "Slate Roofing 1_Textures",
+        "width": 1.5,
+        "formed": [
+            { "stage": "material_units", "base": "fish_scale_slates", "angle": 3.14159, "size": [0.158, 0.208], "depth": 0.0086, "lap": [0, 0.038], "joint": [0.0018, 0], "edge": { "width": 0.0023, "depth": 0.0018 } },
+            { "stage": "material_rock", "base": "slate", "minerals": { "mica": { "body": { "color": [0.142, 0.127, 0.115] } }, "graphite": { "body": { "color": [0.081, 0.071, 0.061] } } }, "splitting": { "walls": { "amplitude": 0.0013, "finest": 0.014 }, "riser": 0.74, "raggedness": 0.25 }, "veins": [] },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.28, 0.26, 0.24] } } },
+            {
+                "stage": "material_growth",
+                "base": "lichen",
+                "years": { "age": 23 },
+                "cover": {
+                    "thickness": 0.000075,
+                    "matter": { "fresh": { "color": [0.081, 0.068, 0.053] }, "aged": { "color": [0.049, 0.039, 0.028] } },
+                    "hem": 0,
+                    "fronts": { "drift": [0, 0.001], "sites": { "sizes": { "most": 0.049, "reach": 0.16, "contrast": 0.49, "bare": 0.07 }, "delay": 19, "speed": 0.00146 } },
+                    "lobes": { "width": 0 }
+                }
+            },
+            { "stage": "material_pointing", "base": "cladding_dirt" }
+        ]
+    },
     { "name": "thatch-reed", "seed": 208, "reference": "Norfolk Reed Thatched Roof_10910_Poliigon", "width": 2.5, "formed": [{ "chain": "reed_thatch" }] },
-    { "name": "wood-shakes-mossy", "seed": 209, "reference": "Mossy Shakes Wood Roofing_10415_Poliigon", "width": 2.5, "formed": [{ "chain": "weathered_shakes" }] },
+    {
+        "name": "wood-shakes-mossy",
+        "seed": 209,
+        "reference": "Mossy Shakes Wood Roofing_10415_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_units",
+                "base": "cladding",
+                "size": [0.077, 0.437],
+                "joint": [0.00075, 0],
+                "depth": 0.0039,
+                "bond": { "base": "stack", "divisions": { "courses": { "scatter": [0, 0.01, 0] }, "stretchers": { "scatter": [0.3, 0, 0] } } },
+                "lap": [0, 0.017],
+                "tolerance": { "shift": [0.001, 0.004], "end_rise": 0.0008, "bow": 0.00046, "thickness": 0.00063 }
+            },
+            { "stage": "material_sawing", "base": "rift" },
+            { "stage": "material_log", "base": "larch", "drying": 0.04, "riven": 0.19, "stem": { "branches": { "limbs": [] } } },
+            { "stage": "material_tooling", "base": "bandsawn", "proud": 0.00018 },
+            { "stage": "material_greying", "base": "silver", "years": 6, "mildew_share": 0.26, "color": [0.189, 0.161, 0.111], "checks": { "depth": 0.0018 } },
+            { "stage": "material_pointing", "base": "cladding_dirt" },
+            {
+                "stage": "material_growth",
+                "base": "moss",
+                "years": { "age": 19 },
+                "cover": {
+                    "fronts": { "preference": { "seam": 0.52, "reach": 0.01, "least": 0.24 }, "drift": [0, 0.0019], "sites": { "delay": 38, "speed": 0.00121, "sizes": { "most": 0.019, "reach": 0.067, "contrast": 0.82, "bare": 0.14, "least": 0.00071 } } },
+                    "matter": { "fresh": { "color": [0.138, 0.123, 0.02] }, "aged": { "color": [0.055, 0.048, 0.012] } },
+                    "thickness": 0.00081,
+                    "hem": 0.00041
+                }
+            }
+        ]
+    },
     {
         "name": "wood-shingle-riven",
         "seed": 210,

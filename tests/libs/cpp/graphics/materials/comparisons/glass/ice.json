@@ -6,13 +6,34 @@
         "width": 1,
         "source": "Blue lake ice with an opaque rim of trapped air along the boundaries of refrozen plates.",
         "formed": [
-            { "stage": "material_solid", "base": "black_ice", "zoning": { "share": 0.0004 }, "clefts": [], "inclusions": [] },
-            { "stage": "material_backing", "base": "lake_water", "color": [0.036, 0.058, 0.067] },
+            { "stage": "material_solid", "base": "black_ice", "zoning": { "share": 0.00037 }, "clefts": [], "inclusions": { "[0]": { "bodies": { "volume": 0.000049, "clustering": { "contrast": 3.4, "reach": [0.065, 0.082, 0.129] } } } }, "faces": { "[0]": { "swell": { "amplitude": 0.000089 } } } },
+            { "stage": "material_backing", "base": "lake_water", "color": [0.041, 0.062, 0.062] },
             {
                 "stage": "material_fractures",
                 "base": "stained_crazing",
-                "network": { "spacing": 0.262, "length": 0.276, "aperture": 0.00185, "aperture_spread": 0.88, "finest": 0.099, "division": 0.69, "walls": { "amplitude": 0.002, "wavelength": 0.158, "hurst": 0.84 }, "bend": 0.72 },
-                "filling": { "body": { "color": [0.65, 0.83, 0.88], "roughness": 0.38, "ior": 1.31 }, "opacity": 0.62, "alteration": [3.3, 3.1, 3.1], "alteration_strength": 0.81, "alteration_reach": 0.014, "alteration_spread": 1.2, "rise": -0.00046 }
+                "network": {
+                    "spacing": 0.179,
+                    "length": 0.218,
+                    "aperture": 0.00149,
+                    "aperture_spread": 0.81,
+                    "finest": 0.083,
+                    "division": 0.72,
+                    "walls": { "amplitude": 0.0053, "wavelength": 0.36108, "hurst": 0.73, "finest": 0.034, "ductility": 0.54 },
+                    "bend": 0.109,
+                    "maturity": 0.95,
+                    "spread": 0.94,
+                    "turn": 0.99,
+                    "rounding": 0.063,
+                    "sheets": 0,
+                    "scaling": 0.73,
+                    "coarsening": 0.7,
+                    "shortest": 0.17,
+                    "curving": 0.29,
+                    "share": 1,
+                    "attitude": { "strike": 0.48 },
+                    "closing": 0.5
+                },
+                "filling": { "body": { "color": [0.32, 0.42, 0.429], "roughness": 0.38, "ior": 1.31 }, "opacity": 0.56, "alteration": [3.3, 3.1, 3.1], "alteration_strength": 0.92, "alteration_reach": 0.023, "alteration_spread": 1.18, "rise": -0.00036 }
             }
         ]
     }

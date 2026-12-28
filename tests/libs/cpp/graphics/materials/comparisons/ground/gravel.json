@@ -116,19 +116,20 @@
                 "stage": "material_bed",
                 "base": "river_pebbles",
                 "stones": {
-                    "exposure": { "cut": 0.008, "recess": 0.049, "proud": 0.49, "fillet": 0.007 },
+                    "exposure": { "cut": 0.006, "recess": 0.039, "proud": 0.28, "fillet": 0.011 },
                     "aggregate": {
                         "parts": { "verona": { "share": 0.004 }, "limestone": { "share": 0.25 }, "basalt": { "share": 0.155 }, "granite": { "share": 0.051 } },
                         "packing": {
-                            "volume": 0.84,
-                            "grading": { "sieves": [{ "opening": 0.523, "passing": 1 }, { "opening": 0.301, "passing": 0.51 }, { "opening": 0.187, "passing": 0.21 }, { "opening": 0.091, "passing": 0.09 }, { "opening": 0.049 }] },
-                            "shape": { "base": "river", "raggedness": 0.029, "fraying": 0.27 }
+                            "volume": 0.83,
+                            "grading": { "sieves": [{ "opening": 0.79, "passing": 1 }, { "opening": 0.412, "passing": 0.3 }, { "opening": 0.21, "passing": 0.135 }, { "opening": 0.116, "passing": 0.042 }, { "opening": 0.061 }] },
+                            "shape": { "base": "river", "raggedness": 0.034, "fraying": 0.38, "roundness": 0.93 },
+                            "clustering": { "reach": [0.39, 0.46, 0.17], "contrast": 0.21 }
                         }
                     },
                     "face": { "amplitude": 0.00016, "wavelength": 0.084, "hurst": 0.81 },
                     "roughness": 0.79
                 },
-                "fines": { "body": { "color": [0.162, 0.137, 0.115] }, "pitch": 0.005, "relief": 0.00022 }
+                "fines": { "body": { "color": [0.135, 0.103, 0.073] }, "pitch": 0.006, "relief": 0.00039, "mottle": 0.34, "patch": 0.126, "speckle": 0.49 }
             }
         ]
     }

@@ -10,21 +10,54 @@
                 "base": "slate",
                 "minerals": { "mica": { "body": { "color": [0.032, 0.035, 0.041] } }, "graphite": { "body": { "color": [0.014, 0.019, 0.027] } }, "iron": { "body": { "color": [0.17, 0.09, 0.035] } }, "quartz": { "body": { "color": [0.056, 0.059, 0.067] } } },
                 "layering": { "laminae": { "thickness": 0.004 } },
-                "splitting": { "walls": { "amplitude": 0, "wavelength": 0.74, "hurst": 1 }, "riser": 0.1, "raggedness": 0.33 },
+                "splitting": { "walls": { "amplitude": 0.0028, "wavelength": 0.56, "hurst": 1, "finest": 0.095, "stretch": 1.9, "ductility": 0.84 }, "riser": 0.56, "raggedness": 0.036 },
                 "veins": { "healed": { "spacing": 0.61, "width": 0.0028, "fractures": { "filling": { "body": { "base": "clouded_calcite", "color": [0.158, 0.102, 0.055] } } } } },
                 "veils": { "size": 0.016, "stretch": 2, "contrast": 0.87, "hurst": 0.52 },
                 "strata": { "slate": { "content": [0.07, 0.096, 0.21] } }
             },
-            { "stage": "material_fractures", "base": "joints", "network": { "spacing": 0.43, "length": 0.63, "depth": 0.018, "aperture": 0.008, "finest": 0.14, "division": 0.36, "attitude": { "strike": 1.62 }, "maturity": 0.48, "seed": 83 }, "motion": { "rise": 0.004, "tilt": 0.013 }, "chips": { "share": 0 } },
+            {
+                "stage": "material_fractures",
+                "base": "joints",
+                "network": {
+                    "spacing": 0.374,
+                    "length": 0.534,
+                    "depth": 0.005,
+                    "aperture": 0.0044,
+                    "finest": 0.12,
+                    "division": 0.7,
+                    "attitude": { "strike": 1.62 },
+                    "maturity": 0.73,
+                    "spread": 0.94,
+                    "bend": 0.13,
+                    "turn": 1.05,
+                    "rounding": 0.024,
+                    "sheets": 0,
+                    "scaling": 0.73,
+                    "coarsening": 0.7,
+                    "shortest": 0.22,
+                    "curving": 0.29,
+                    "aperture_spread": 0.41,
+                    "share": 1,
+                    "walls": { "amplitude": 0.008, "wavelength": 0.7198, "finest": 0.056, "hurst": 0.73, "ductility": 0.54 }
+                },
+                "motion": { "rise": 0.0022, "tilt": 0.023 },
+                "chips": { "share": 0.14, "size": 0.01 }
+            },
             {
                 "stage": "material_growth",
                 "base": "lichen",
-                "cover": { "matter": { "fresh": { "color": [0.149, 0.148, 0.139] }, "aged": { "color": [0.062, 0.058, 0.052] } }, "fronts": { "sites": { "sizes": { "least": 0.001313, "most": 0.168, "exponent": 1.36, "reach": 0.504, "contrast": 0.72, "bare": 0.2 } } }, "thickness": 0.00037 }
+                "cover": { "matter": { "fresh": { "color": [0.149, 0.148, 0.139] }, "aged": { "color": [0.062, 0.058, 0.052] } }, "fronts": { "sites": { "sizes": { "least": 0.011, "most": 0.159, "exponent": 1.16, "reach": 0.504, "contrast": 0.72, "bare": 0.2 }, "speed": 0.0017, "delay": 85 } }, "thickness": 0.00026 },
+                "years": { "age": 31 }
             },
             {
                 "stage": "material_growth",
                 "base": "map_lichen",
-                "cover": { "matter": { "fresh": { "color": [0.197, 0.097, 0.043] }, "aged": { "color": [0.072, 0.045, 0.02] } }, "fronts": { "sites": { "sizes": { "least": 0.001375, "most": 0.176, "exponent": 1.36, "reach": 0.528, "contrast": 0.72, "bare": 0.2 } }, "seed": 31 }, "thickness": 0.00043 }
+                "cover": {
+                    "matter": { "fresh": { "color": [0.197, 0.097, 0.043] }, "aged": { "color": [0.072, 0.045, 0.02] } },
+                    "fronts": { "sites": { "sizes": { "least": 0.006, "most": 0.087, "exponent": 1.23, "reach": 0.528, "contrast": 0.72, "bare": 0.2 }, "delay": 86, "speed": 0.00123 }, "seed": 31 },
+                    "thickness": 0.00043
+                },
+                "years": { "age": 30 }
             }
         ]
     },
