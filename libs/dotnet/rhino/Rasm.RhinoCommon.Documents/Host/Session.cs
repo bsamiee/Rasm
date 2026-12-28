@@ -69,12 +69,16 @@ public sealed class HostSession {
         => Host.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(PlugIn)))
             .Bind(static host => host.Match<Fin<PlugIn>>(Left: static skin => Fault.Of(RhinoReason.Mismatched, skin.GetType()), Right: static plugIn => plugIn));
 
+    public bool IsLive => Registration.IsLive;
+
     public IO<Unit> Close => Session.Release(this);
 
     public Fin<Unit> Shutdown() => Session.Joined(Close);
 
     public Fin<T> Shutdown<T>(IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "")
         => (Run(work, operation), Shutdown()).Apply(static (result, _) => result).As();
+
+    public IO<T> Attached<T>(IO<T> body) => body.Scoped(Some(Scope));
 
     public Fin<T> Run<T>(IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "", Option<TraceLink> link = default)
         => Session.RunIn(this, work, operation, link);
@@ -283,11 +287,12 @@ public static class Session {
     public static Fin<T> Run<T>(IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "", Option<TraceLink> link = default)
         => RunIn(None, work, operation, link);
 
-    internal static Fin<T> RunIn<T>(Option<HostSession> requested, IO<T> work, string operation, Option<TraceLink> link = default) {
-        return Joined(IO.lift(() => Reserve(operation, requested)).Bind(held => held.Map(Tracked).IfNone(work)));
+    public static Fin<T> RunIn<T>(
+        Option<HostSession> owner, IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "", Option<TraceLink> link = default) {
+        return Joined(IO.lift(() => Reserve(operation, owner)).Bind(held => held.Map(Tracked).IfNone(work)));
 
-        IO<T> Tracked(HostSession owner)
-            => IO.liftAsync(environment => EnqueueAsync(owner, () => RanAsync(Owned(owner, work, operation, link), environment), defer: false)
+        IO<T> Tracked(HostSession bound)
+            => IO.liftAsync(environment => EnqueueAsync(bound, () => RanAsync(Owned(bound, work, operation, link), environment), defer: false)
                     .JoinAsync(CancellationToken.None))
                 .Bind(static outcome => IO.lift(outcome));
     }
@@ -305,8 +310,9 @@ public static class Session {
     public static Task<Fin<T>> StartAsync<T>(IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "", Option<TraceLink> link = default)
         => StartInAsync(None, work, operation, link);
 
-    internal static Task<Fin<T>> StartInAsync<T>(Option<HostSession> requested, IO<T> work, string operation, Option<TraceLink> link = default)
-        => Reserve(operation, requested).Match(
+    public static Task<Fin<T>> StartInAsync<T>(
+        Option<HostSession> owner, IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "", Option<TraceLink> link = default)
+        => Reserve(operation, owner).Match(
             Succ: held => held.Match(
                 Some: bound => StartedAsync(bound, work, operation, link).Task,
                 None: () => Task.Run(() => RanAsync(work, CancellationToken.None))),
@@ -382,7 +388,7 @@ public static class Session {
         }
     }
 
-    internal static IO<Unit> StartJoined(IO<Unit> work, IO<Unit> previous, [CallerArgumentExpression(nameof(work))] string operation = "") {
+    public static IO<Unit> StartJoined(IO<Unit> work, IO<Unit> previous, [CallerArgumentExpression(nameof(work))] string operation = "") {
         IO<Unit> scheduled = previous >> work;
         return Reserve(operation).Match(
             Succ: held => held.Match(
