@@ -173,10 +173,10 @@ typedef struct material_shot {
     material_sampling sampling;
     uint32_t centered MEANING("1 to send every ray through the shifted middle of its pixel, as an outside temporal scaler asks. 0 spreads them over the pixel");
     uint32_t restarts MEANING("1 to forget what the texture holds, as for one whose pixels came from elsewhere");
-} material_shot;
     Lens_focus focus MEANING("Lens the light comes through, with a round opening as wide as its focal length over its f-number, in meters of the scene. An f-number of 0 is a pinhole, which draws "
                              "everything sharp. "
                              "The width of the picture stays that of the camera, and the planes beside the light stay those of the ray through the middle of the lens");
+} material_shot;
 
 typedef struct material_picture {
     void* radiance MEANING("Linear light with coverage in alpha, in any storage. Traced light gathers in 32-bit float and any other in 16 or 32-bit float, both read and written by shaders. A "
