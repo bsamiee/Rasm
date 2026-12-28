@@ -198,9 +198,15 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
         return Ok(msgspec.structs.replace(reading, shifts=(yield from portion(reading.leveled(toned), start=0.4, share=0.6)) if toned else {}))
 
     def leveled(self, names: list[str], /) -> Generator[float, None, dict[str, Plane]]:
-        """Finds the shift of every part of a patch in each tone and height, yielding the share done.
+        """Finds the shift of every part of a patch in each tone and height.
 
         A color that steps by more than 0.5 in its logarithm meets another substance there, not light falling off, and shifts nothing.
+
+        Returns:
+            Shifts of each part by the name of what they shift.
+
+        Yields:
+            Share done.
         """
         yield 0.0
         cells, lanes, channels, reach = self.cells, self.lanes, self.scans[0].channels, self.plan.reach / self.plan.pitch
