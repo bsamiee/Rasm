@@ -326,26 +326,23 @@ public enum ImageSource: Hashable, Sendable {
         let isCopy = indices.count == count && CGImageSourceGetType(source) as String? == type.identifier
         let isSequence = indices.count > 1 && [UTType.heif, .heic, .heics].contains(type)
         let options: CFDictionary? = isSequence ? [kCGImagePropertyPrimaryImage: CGImageSourceGetPrimaryImageIndex(source)] as CFDictionary : nil
-        switch isCopy {
-        case true: try await writeFile(at: url) { file throws(RenderingError) in try copy(to: file) }
-        case false:
-            try await withImageDestination(to: url, as: type, count: indices.count, options: options) { destination, _ throws(RenderingError) in
-                switch (frames, CGImageSourceCopyProperties(source, nil)) {
-                case (.all, let properties?): CGImageDestinationSetProperties(destination, properties)
-                default: ()
-                }
-                _ = try indices.map { index throws(RenderingError) in
-                    try RenderingError.checkCancellation()
-                    let frame = try frame(index, of: source)
-                    let companions = type.holdsAuxiliaryImages ? frame.auxiliaryKinds.subtracting(AuxiliaryImageKind.gainMaps) : []
-                    CGImageDestinationAddImageFromSource(destination, source, index, [kCGImageDestinationPreserveGainMap: true] as CFDictionary)
-                    companions.compactMap { kind in frame.auxiliaryImage(kind).map { image in (kind, image) } }.forEach { kind, image in
-                        CGImageDestinationAddAuxiliaryDataInfo(destination, kind.identifier, image.info)
-                    }
-                }
-                try destination.finish()
+        func encode(into destination: CGImageDestination, at _: URL) throws(RenderingError) {
+            switch (frames, CGImageSourceCopyProperties(source, nil)) {
+            case (.all, let properties?): CGImageDestinationSetProperties(destination, properties)
+            default: ()
             }
+            _ = try indices.map { index throws(RenderingError) in
+                try RenderingError.checkCancellation()
+                let frame = try frame(index, of: source)
+                let companions = type.holdsAuxiliaryImages ? frame.auxiliaryKinds.subtracting(AuxiliaryImageKind.gainMaps) : []
+                CGImageDestinationAddImageFromSource(destination, source, index, [kCGImageDestinationPreserveGainMap: true] as CFDictionary)
+                companions.compactMap { kind in frame.auxiliaryImage(kind).map { image in (kind, image) } }.forEach { kind, image in
+                    CGImageDestinationAddAuxiliaryDataInfo(destination, kind.identifier, image.info)
+                }
+            }
+            try destination.finish()
         }
+        return try await isCopy ? writeFile(at: url, copy) : withImageDestination(to: url, as: type, count: indices.count, options: options, encode)
     }
 
     @concurrent public func rewrite(to url: URL, _ edit: MetadataEdit? = nil, removingLocation: Bool = false) async throws(RenderingError) {
