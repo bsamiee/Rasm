@@ -7,6 +7,7 @@
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/layers.h"
 #include "view.h"
@@ -297,7 +298,7 @@ struct Ridges {
                     const float below = metal::max(uv.y - ridge, 0.0F);
                     const float shadow = metal::saturate(below * record.sun);
                     const float crest = record.crest_gain / rate * metal::exp(-below / metal::max(record.crest_width / rate, 2.0F * band));
-                    const float haze = 1.0F - metal::exp(-depth * record.haze);
+                    const float haze = -expm1(-depth * record.haze);
                     const float4 lit_rock = ground * float4(float3(1.0F - record.shade * shadow), 1.0F) + float4(sky.rgb * crest, 0.0F);
                     return perceptual_mix(lit_rock, sky, haze);
                 };

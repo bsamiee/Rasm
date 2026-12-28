@@ -1,10 +1,9 @@
 #include <metal_stdlib>
 
 #include "graphics/imaging/camera/aperture.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/random/hash.h"
-#include "graphics/shading/instantiation.h"
-#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/textures.h"
 #include "relief.h"
 

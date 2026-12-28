@@ -47,7 +47,7 @@ static inline auto patches(const Dual<2> field, const Dual<2> share, const float
 
 static inline auto change_across(const float distance, const float wavelength, const float hurst) -> float {
     const float reach = safe_div(2.0F * metal::max(distance, 0.0F), wavelength);
-    return reach > 0.0F ? metal::sqrt(2.0F * (1.0F - metal::exp(-metal::powr(reach, 2.0F * hurst)))) : 0.0F;
+    return reach > 0.0F ? metal::sqrt(2.0F * -expm1(-metal::powr(reach, 2.0F * hurst))) : 0.0F;
 }
 
 // --- [DISTRIBUTIONS]

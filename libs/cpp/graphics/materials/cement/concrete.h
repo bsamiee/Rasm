@@ -231,8 +231,7 @@ inline auto material_lifts::operator()(const Surface_state held) const -> Surfac
         const Dual<2> gap = min(lift.below, lift.above);
         const Dual<2> seen = lift.visibility(held.site);
         const float fines =
-            bleed
-            * metal::mix(safe_div(depth, height) * (1.0F - metal::exp(-safe_div(height, depth, INFINITY))), metal::exp(-safe_div(metal::max(lift.below.value, 0.0F), depth, INFINITY)), seen.value);
+            bleed * metal::mix(safe_div(depth, height) * -expm1(-safe_div(height, depth, INFINITY)), metal::exp(-safe_div(metal::max(lift.below.value, 0.0F), depth, INFINITY)), seen.value);
         const Dual<2> width = max(2.0F * seam, length(gradient(gap.without_unresolved_variance())));
         const Dual<2> groove = seam > 0.0F ? exp(-max(gap, 0.0F) / width) * -seam : Dual<2>();
         return held.with<&Surface_state::surface>(recolored(held.surface, held.surface.base.rgb * (lognormal(tone * seen.value, lift.standard) * (1.0F + fines)))).raised(groove * seen);

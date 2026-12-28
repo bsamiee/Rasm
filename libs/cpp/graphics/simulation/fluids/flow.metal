@@ -144,7 +144,7 @@ auto outflow(const Quantity_face face, const float direction) -> float { return 
     const float3 across = grid.coordinate(place);
     const float3 current = held.flow(place);
     const auto averaged = [&](const Grid_field field) { return block_mean<fluid_most_refinement>(Blocks::between(field, velocity), index, [&](const uint3 cell) { return field.read(cell); }); };
-    const auto toward = [&](const float rate, const float3 wanted) { return shading::removed_share(rate * step.interval) / step.interval * (wanted - current); };
+    const auto toward = [&](const float rate, const float3 wanted) { return -expm1(-rate * step.interval) / step.interval * (wanted - current); };
     const float3 lifted = metal::dot(averaged(quantity), float4(fluid.lift)) * float3(fluid.up);
     const float3 pushed = metal::is_null_texture(force) ? float3(0.0F) : force.sample(grid_linear, across).xyz / fluid.density;
     const float3 confined = fluid.confinement > 0.0F ? held.confined(vorticity, place, vorticity.sample(grid_linear, across)) : float3(0.0F);
@@ -158,7 +158,7 @@ auto outflow(const Quantity_face face, const float direction) -> float { return 
                                const fluid_source source = sources[at];
                                const float active = active_time(source, step.time, step.interval);
                                const float share = supplied(source, point, grid.narrowest(), step.time, active) / step.interval;
-                               return summed + share * float4(shading::removed_share(source.push * active) * (float3(source.velocity) - current), active * source.expansion);
+                               return summed + share * float4(-expm1(-source.push * active) * (float3(source.velocity) - current), active * source.expansion);
                            }),
         index);
 }
@@ -299,7 +299,7 @@ auto outflow(const Quantity_face face, const float direction) -> float { return 
     const float4 filled = fold(Steps<fluid_most_sources>(step.sources), faded, [&](const uint at, const float4 held) {
         const fluid_source source = sources[at];
         const float active = active_time(source, step.time, step.interval);
-        return metal::mix(held, float4(source.quantity) * tinted(source.shape, point), supplied(source, point, fine.narrowest(), step.time, active) * shading::removed_share(source.rate * active));
+        return metal::mix(held, float4(source.quantity) * tinted(source.shape, point), supplied(source, point, fine.narrowest(), step.time, active) * -expm1(-source.rate * active));
     });
     output.write(transport.opened(cell) ? dithered(filled, uint4(index, as_type<uint>(step.time))) : float4(0.0F), index);
 }

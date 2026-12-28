@@ -170,7 +170,7 @@ struct Grain_light {
     const float3 lit = metal::is_null_texture(radiance) ? float3(0.0F) : radiance.read(at).rgb;
     const float4 marks = layers.grains != 0U ? grains[at.y * target.get_width() + at.x] : float4(0.0F);
     const float cleared = metal::exp(-marks.a);
-    const float3 grained = marks.rgb * shading::survival_integral(marks.a, cleared);
+    const float3 grained = marks.rgb * exprel(-marks.a, cleared);
     const float veiled = shading::channel_mean(passed) * cleared;
     target.write(float4((behind.rgb * passed) * cleared + lit + grained, metal::mix(1.0F, behind.a, veiled)), at);
 }

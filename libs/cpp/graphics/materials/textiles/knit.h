@@ -232,7 +232,7 @@ inline auto material_knit::operator()(const Surface_state held) const -> Surface
                 const float span = loop.height * (1.0F + 2.0F * loop.unevenness) + (radius + pixel) / gauge.y;
                 return metal::abs(place.at[1].value - course - 0.5F) <= span ? found() : Yarn_section{};
             };
-            const auto sections = collected(traced, metal::make_integer_sequence<uint, neighbors>{});
+            const auto sections = collected<neighbors>(traced);
             return composite_yarn_sections(
                 sections,
                 [&](const uint index) {

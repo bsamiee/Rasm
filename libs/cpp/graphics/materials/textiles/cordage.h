@@ -284,7 +284,7 @@ inline auto material_cord::sampled(const Cord_form form, const Cord_path path, c
             const bool seen = (index < beside || both) && metal::abs(course(path.along.value, number, side).y.value - path.across.value) < 1.25F * reach * form.slant;
             return seen ? followed() : Yarn_section{};
         };
-        const auto sections = collected(traced, metal::make_integer_sequence<uint, 2U * beside>{});
+        const auto sections = collected<2U * beside>(traced);
         const float crown = path.lift.value + form.rise;
         const Cloth_sample outer = composite_yarn_sections(
             sections,

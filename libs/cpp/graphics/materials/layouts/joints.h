@@ -110,7 +110,7 @@ typedef struct ROLE(finish, 0.5F) material_pointing {
         const Surface_state filling = mortar.formed(recessed, {.openness = 1.0F - pressure, .standing = 1.0F - pressure}).surface().raised(drag);
         const auto smeared = [&] {
             const Dual<2> thickness = max(ruggedness(held.site, 2.0F * reach, raggedness, seed) - bare + min(held.edge, 0.0F) * (1.0F / reach), 0.0F);
-            const Dual<2> share = 1.0F - exp(thickness * -farthest_deviation);
+            const Dual<2> share = -expm1(thickness * -farthest_deviation);
             const Surface_state residue =
                 filling.with<&Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::gap_depth>(held.height, held.coat, held.edge, held.gap_depth).raised(mortar.sand.size);
             return share.value > 0.0F ? blended(held, residue, share) : held;

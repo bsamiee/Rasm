@@ -158,7 +158,7 @@ static inline auto sample_fiber_course(
     constexpr float growth = 4.0F;
     const Dual<2> span = max(squeezed / tuft, strand_width(fibers.along, footprint) / (fiber.run * fiber.diameter));
     const Dual<2> seen = frequency_clamp(span / 1.5F);
-    const Dual<2> gathered = fiber.clumping > 0.0F ? 1.0F - exp(metal::log(1.0F - fiber.clumping) * tuft) : Dual<2>();
+    const Dual<2> gathered = fiber.clumping > 0.0F ? -expm1(metal::log(1.0F - fiber.clumping) * tuft) : Dual<2>();
     const Dual<2> distinct = gathered * seen;
     const Fiber_course courses = distinct.value > 0.0F ? sample_fiber_bundles(fiber, fibers, tuft, footprint, end_face) : Fiber_course{};
     const Dual<2> octaves = min(log(max(breadth / fiber.diameter, 1.0F)) / metal::log(growth), float(most));

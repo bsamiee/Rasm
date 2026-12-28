@@ -1,7 +1,7 @@
 #include "graphics/materials/program.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/texel.h"
-#include "graphics/shading/instantiation.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
@@ -98,6 +98,6 @@ template <typename Channel>
     output.write(encode_channels(value, region, metal::vec<Channel, 4>(0)), texel.pixel);
 }
 
-INSTANTIATE_KERNEL("material_export", material_export, float);
-INSTANTIATE_KERNEL("material_export_integer", material_export, int);
-INSTANTIATE_KERNEL("material_export_counts", material_export, uint);
+INSTANTIATE("material_export", kernel, material_export, float);
+INSTANTIATE("material_export_integer", kernel, material_export, int);
+INSTANTIATE("material_export_counts", kernel, material_export, uint);

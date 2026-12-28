@@ -4,6 +4,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #include "paint.h"
@@ -320,7 +321,7 @@ inline auto in_series(const float first, const float middle, const float last) -
     const float water = metal::max(moved - leaving, 0.0F);
     const Paints paints{table, paint_planes(painting)};
     const float fallen = safe_div(pass.seconds * (water_viscosity / liquid.viscosity) * bed.w, moved);
-    const Paint_film settling = paints.sinking().mapped([&](const uint, const float4 sinking) { return water > 0.0F ? 1.0F - metal::exp(-fallen * sinking) : float4(1.0F); });
+    const Paint_film settling = paints.sinking().mapped([&](const uint, const float4 sinking) { return water > 0.0F ? -expm1(-fallen * sinking) : float4(1.0F); });
     const Paint_film floating = (held.floating + exchanged.floating).mapped([](const uint, const float4 pigment) { return metal::max(pigment, 0.0F); });
     const Paint_film staying = settling.mapped([](const uint, const float4 share) { return 1.0F - share; });
     const Paint_film lifted = held.settled * paints.loose() * staying * metal::saturate(exchanged.running);

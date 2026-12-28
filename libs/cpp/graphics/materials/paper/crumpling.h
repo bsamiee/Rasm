@@ -52,7 +52,7 @@ static inline auto shade_crease(const metal_surface_properties sheet, const floa
     return with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::roughness, &metal_surface_properties::opacity>(sheet,
         float4(scattered(sheet.base.rgb), sheet.base.a),
         float4(scattered(sheet.subsurface.rgb), metal::mix(sheet.subsurface.a, 1.0F, split * sheet.thin_wall)),
-        metal::mix(sheet.roughness, 1.0F, 1.0F - metal::exp(-strain)),
+        metal::mix(sheet.roughness, 1.0F, -expm1(-strain)),
         sheet.opacity * (1.0F - split));
 }
 

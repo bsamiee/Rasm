@@ -9,6 +9,7 @@
 #include "graphics/materials/structure/relief.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/special_functions.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -85,7 +86,7 @@ inline auto material_foaming::operator()(const Surface_state held) const -> Surf
             return max(above, (1.0F - squared(squared_radius)) * (1.0F + behind * beyond) * (kept * depth * (1.0F - cut * cell.draw.y) * radius / aspect));
         };
         const auto joined = [&](const Dual<2> coarser, const Dual<2> drawn, const Boolean_level level) {
-            const float taken = shading::removed_share(level.share * slimness);
+            const float taken = -expm1(-level.share * slimness);
             const float radius = level.radius / swollen;
             const float closed = window * 2.0F * radius / size;
             const float level_sunk = taken * mean * radius * (1.0F - closed * (1.0F - film));

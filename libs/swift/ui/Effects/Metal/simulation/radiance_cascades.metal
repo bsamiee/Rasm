@@ -5,6 +5,7 @@
 #include "graphics/imaging/pixel_format.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -60,10 +61,10 @@ static inline auto trace_segment(const metal::texture2d<float, metal::access::re
         const float distance = end - t;
         const auto absorbed = [&] {
             const float extinction = alpha < 0x1p-10F ? alpha * (1.0F + alpha * (0.5F + alpha / 3.0F)) : -metal::log(1.0F - alpha);
-            const float opacity = alpha == 1.0F ? 1.0F : optical_coverage(extinction * distance);
+            const float opacity = alpha == 1.0F ? 1.0F : -expm1(-extinction * distance);
             const auto emitted = [&] {
                 const float total = extinction + falloff;
-                const float integral = alpha == 1.0F ? 1.0F : optical_coverage(total * distance) * (extinction / total);
+                const float integral = alpha == 1.0F ? 1.0F : -expm1(-total * distance) * (extinction / total);
                 return integral * metal::fast::exp(-falloff * (start + t));
             };
             return merge_segments(ray, float4(material.rgb * ((falloff > 0.0F ? emitted() : opacity) / alpha), 1.0F - opacity));

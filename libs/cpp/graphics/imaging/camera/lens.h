@@ -166,6 +166,7 @@ static inline float lens_reach(const Lens_pupil pupil) {
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/light/optics.h"
+#include "graphics/shading/numerics/special_functions.h"
 
 // --- [FOCUS]
 
@@ -250,7 +251,7 @@ static inline auto dust_cover(const Lens_glass glass, const float2 point, const 
 
 static inline auto glass_passed(const Lens_glass glass, const float2 point, const float rim, const float width) -> float {
     const float height = metal::length(point);
-    const float ringed = 1.0F + glass.ring_depth * wave_response(glass.rings * width) * metal::cospi(2.0F * glass.rings * height);
+    const float ringed = 1.0F + glass.ring_depth * sinc(glass.rings * width) * metal::cospi(2.0F * glass.rings * height);
     const float held = glass.closing < 1.0F ? metal::saturate((1.0F - rim) / (1.0F - glass.closing)) : 1.0F;
     return ringed * metal::exp10(-glass.density * height * height) * held * (glass.dust > 0.0F ? 1.0F - dust_cover(glass, point, width) : 1.0F);
 }

@@ -918,9 +918,7 @@ template <typename State, typename Step>
             };
             return opening.value > width ? broad() : span * (1.0F - frame.gap);
         };
-        const Dual<2> load = frame.likely * (frame.gap.value > 0.0F ? beaded() : span) / breadth;
-        const float passed = metal::exp(-load.value);
-        return load.mapped(shading::removed_share(load.value, passed), passed, -passed);
+        return -expm1(-frame.likely * (frame.gap.value > 0.0F ? beaded() : span) / breadth);
     };
     const bool loose = set.divides() && cracks.motion.rise + cracks.motion.tilt > 0.0F;
     return with<&Fractured::piece, &Fractured::unseen, &Fractured::center, &Fractured::settled>(

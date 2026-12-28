@@ -7,6 +7,7 @@
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "layers.h"
 #endif
 
@@ -65,7 +66,7 @@ struct Fiber_response {
         const float blur = 0.25F * radius * radius;
         const float4 variance = variances + blur;
         const float4 across = cosines * cosine / variance;
-        const float4 along = metal::exp(across - (sines * light.x + 1.0F) / variance) * scaled_bessel(across) / (variance * (1.0F - metal::exp(-2.0F / variance)));
+        const float4 along = metal::exp(across - (sines * light.x + 1.0F) / variance) * scaled_bessel(across) / (variance * -expm1(-2.0F / variance));
 
         const float width = 2.0F * metal::sqrt(scale * scale + 3.0F * M_1_PI_F * M_1_PI_F * blur);
         const float4 turns = (metal::precise::atan2(light.y, light.z) - headings) / math_tau;
