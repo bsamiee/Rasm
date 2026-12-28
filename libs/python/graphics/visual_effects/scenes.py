@@ -459,7 +459,7 @@ def _checked(scene: Scene, /) -> Outcome[object]:
     def blank(reference: Reference, /) -> object:
         match reference:
             case SolverField():
-                return _Blank(scene.catalog.records.types.structure("field_volume")())
+                return _Blank(scene.catalog.records.types.structure("field_picture")())
             case File():
                 return _Blank(0)
             case _:
