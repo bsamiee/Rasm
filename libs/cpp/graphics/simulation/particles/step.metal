@@ -1,7 +1,7 @@
 #include "graphics/effects/particles/flight.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/numerics/reservation.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/simulation/domain.h"
