@@ -38,7 +38,6 @@
 #include "rhino/identities.hpp"
 #include "rhino/pixels.h"
 #include "rhino/pixels.hpp"
-#include "rhino/registrations.hpp"
 #include "rhino/threads.hpp"
 
 using data::outcomes::all;
@@ -417,62 +416,6 @@ extern "C" rhino_status rhino_frame_draw_nested(CRhinoDisplayPipeline* pipeline,
 
 extern "C" rhino_status rhino_frame_draw_captured(CRhinoDisplayPipeline* pipeline, const ON_Viewport* destination, bool refresh) noexcept {
     return values::boundary(values::main_thread_only(std::bind_back(draw_captured, refresh)), borrowed(pipeline), borrowed(destination));
-}
-
-// --- [STARTS]
-
-namespace {
-
-class Frame_start final : public CRhinoDisplayConduit, public values::Live_registration {
-public:
-    explicit Frame_start(values::Registration<rhino_frame_start_callbacks> registration);
-
-    ~Frame_start() override;
-
-    auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool& terminate) -> bool override;
-
-    values::Registration<rhino_frame_start_callbacks> callbacks;
-};
-
-Frame_start::Frame_start(values::Registration<rhino_frame_start_callbacks> registration)
-    : CRhinoDisplayConduit{CSupportChannels::SC_INITFRAMEBUFFER}, callbacks{std::move(registration)} {}
-
-Frame_start::~Frame_start() {
-    values::contain([this] { Disable(); });
-}
-
-auto Frame_start::ExecConduit(CRhinoDisplayPipeline& pipeline, UINT, bool&) -> bool {
-    const values::Protected_region region;
-    values::contain([&] {
-        const auto channel = borrowed(m_pChannelAttrs);
-        const auto fill_of = [&](const CRhinoViewport& shown) {
-            rhino_frame_fill fill{};
-            const rhino_frame_start frame{
-                .viewport = std::bit_cast<rhino_uuid>(shown.ViewportId()),
-                .fill = &fill,
-                .document = shown.DocumentRuntimeSerialNumber(),
-                .page_space = shown.View().m_view_type == ON::page_view_type,
-                .reserved = {}
-            };
-            return callbacks.ask(frame) && fill.set && active() && m_pChannelAttrs == &*channel ? std::optional{fill} : std::nullopt;
-        };
-        const auto viewport = channel && active() ? active_viewport_of(pipeline) : std::nullopt;
-        std::ranges::for_each(viewport.and_then(fill_of), [&channel](const rhino_frame_fill& fill) {
-            channel->m_eFrameBufferFillMode = FBFM_GRADIENT_4_COLOR;
-            channel->m_GradTopLeft = values::color_of(fill.top_left);
-            channel->m_GradBotLeft = values::color_of(fill.bottom_left);
-            channel->m_GradTopRight = values::color_of(fill.top_right);
-            channel->m_GradBotRight = values::color_of(fill.bottom_right);
-        });
-    });
-    return true;
-}
-
-}
-
-auto add_frame_start(Displays& displays, rhino_frame_start_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
-    return values::require_callbacks(callbacks).and_then(
-        [&] { return displays.registrations.add([&] { return adopt_enabled(std::make_shared<Frame_start>(values::Registration{callbacks, displays.closing})); }); });
 }
 
 // --- [CLIPPING]

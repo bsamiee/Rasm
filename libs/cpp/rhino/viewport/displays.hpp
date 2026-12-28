@@ -205,18 +205,18 @@ struct Displays {
 
     const std::stop_token closing;
     values::Slot_map<std::shared_ptr<Drawing>> drawings;
-    values::Slot_map<std::shared_ptr<values::Live_registration>> registrations;
+    values::Slot_map<std::shared_ptr<values::Live_registration>> pipelines;
     values::Slot_map<std::shared_ptr<Settings>> settings;
     values::Slot_map<std::shared_ptr<View_render>> renders;
 
     explicit Displays(std::uint32_t first_pool, std::stop_token session = {})
-        : closing{std::move(session)}, drawings{first_pool}, registrations{first_pool + 1U}, settings{first_pool + 2U}, renders{first_pool + 3U} {}
+        : closing{std::move(session)}, drawings{first_pool}, pipelines{first_pool + 1U}, settings{first_pool + 2U}, renders{first_pool + 3U} {}
 
     auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
-        return handle.pool == drawings.serial()        ? drawings.remove(handle)
-               : handle.pool == registrations.serial() ? registrations.take(handle).transform(values::Live_registration::retire)
-               : handle.pool == renders.serial()       ? renders.remove(handle)
-                                                       : settings.take(handle).and_then(restore_settings);
+        return handle.pool == drawings.serial()    ? drawings.remove(handle)
+               : handle.pool == pipelines.serial() ? pipelines.take(handle).transform(values::Live_registration::retire)
+               : handle.pool == renders.serial()   ? renders.remove(handle)
+                                                   : settings.take(handle).and_then(restore_settings);
     }
 };
 
@@ -277,12 +277,6 @@ auto seen(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& place) -> bool;
 
 auto camera_distances(CRhinoDisplayPipeline& pipeline, ON_2iSize size) -> std::expected<std::vector<float>, values::Rhino_error>;
 
-template <std::derived_from<CRhinoDisplayConduit> Conduit, typename... Document>
-auto adopt_enabled(std::shared_ptr<Conduit> conduit, Document... document) -> std::expected<std::shared_ptr<Conduit>, values::Rhino_error> {
-    conduit->Enable(document...);
-    return data::outcomes::require(conduit->IsEnabled(), values::Rhino_error::declined).and_then([&conduit] { return values::Live_registration::adopt(std::move(conduit)); });
-}
-
 // --- [IMAGES]
 
 auto drawable(ON_2iSize size) -> bool;
@@ -328,8 +322,6 @@ auto draw_framed(Drawing& drawing, CRhinoDisplayPipeline& pipeline, const rhino_
 // --- [REGISTRATIONS]
 
 auto register_pipeline(Displays& displays, const rhino_pipeline& pipeline, rhino_pipeline_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
-
-auto add_frame_start(Displays& displays, rhino_frame_start_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
 
 auto reset_pipelines(std::optional<const CRhinoDoc&> spared = std::nullopt) -> void;
 
