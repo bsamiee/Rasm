@@ -35,8 +35,7 @@ auto total(const std::vector<std::array<float, 4>>& states, std::array<double, 4
     return std::ranges::fold_left(states | std::views::transform([&](const auto& state) { return std::inner_product(state.begin(), state.end(), weights.begin(), 0.0); }), 0.0, std::plus{});
 }
 
-auto weathered(
-    const Image& image, id<MTLTexture> initial, const Relief_domain& domain, const Relief_erosion& rates, float hardness, int count, MTLPixelFormat held_shares = MTLPixelFormatRGBA32Float)
+auto weathered(const Image& image, id<MTLTexture> initial, const Relief_domain& domain, const Relief_erosion& rates, float hardness, int count, MTLPixelFormat held_shares = MTLPixelFormatRGBA32Float)
     -> std::vector<std::array<float, 4>> {
     const Relief_passes passes{image};
     const std::array states{passes.target(), passes.target()};
