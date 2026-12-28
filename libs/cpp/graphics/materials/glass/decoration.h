@@ -71,7 +71,7 @@ typedef struct ROLE(finish, 0.5F) material_glass_coating {
 } material_glass_coating;
 
 typedef struct ROLE(finish, 0.1F) material_glass_edge {
-    material_bevel bevel MEANING("Arris or bevel cut on the edge, and the shells broken from it");
+    material_bevel bevel MEANING("Arris or bevel cut on a free edge, past which no glass stands, and the shells broken from it");
     float lean PARAMETER(parameter_unit_radian, -1.2F, 1.2F, "Angle the edge leans from square, above 0 where its foot stands out past the face");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness the wheel left on the edge and its bevel, 0 once polished to mirror the scene") USUAL(0.0F, 0.6F);
     STAGE
@@ -153,10 +153,12 @@ typedef struct ROLE(finish, 0.1F) material_glass_edge {
     const auto worked = [&] {
         const Surface_state cut = held >> bevel;
         const float width = bevel.section.width;
-        const float ground = width > 0.0F ? unit_coverage(cut.edge).value * unit_coverage(-(cut.edge + width)).value * (1.0F - cut.wear) : 0.0F;
+        const float inside = unit_coverage(cut.edge).value;
+        const float ground = width > 0.0F ? inside * unit_coverage(-(cut.edge + width)).value * (1.0F - cut.wear) : 0.0F;
+        const auto milled = phase_mixed(cut.surface, with<&metal_surface_properties::roughness>(cut.surface, roughness), ground);
         const Surface_wall wall = Surface_wall{max(-cut.edge, 0.0F), lean, roughness}.nearer(cut.pieces.through.wall);
-        return cut.with<&Surface_state::surface, &Surface_state::pieces>(phase_mixed(cut.surface, with<&metal_surface_properties::roughness>(cut.surface, roughness), ground),
-            with<&Surface_pieces::through>(cut.pieces, with<&Surface_piece::wall>(cut.pieces.through, wall)));
+        return cut.with<&Surface_state::surface, &Surface_state::pieces>(
+            with<&metal_surface_properties::opacity>(milled, milled.opacity * inside), with<&Surface_pieces::through>(cut.pieces, with<&Surface_piece::wall>(cut.pieces.through, wall)));
     };
     return bevel.section.width > 0.0F || bevel.section.chips.share > 0.0F || roughness > 0.0F || lean != 0.0F ? worked() : held;
 }

@@ -50,7 +50,6 @@
         "double_pane": [
             { "stage": "material_units", "base": "panes", "size": [1.2, 1.5], "joint": [0.02, 0.02] },
             { "stage": "material_glass", "base": "float", "sheet": { "thickness": 0.008 }, "plies": [{ "medium": "clear_glass", "thickness": 0.006 }], "pane": 1 },
-            { "stage": "material_glass_edge", "base": "polished" },
             { "stage": "material_temper", "base": "tempered" },
             { "stage": "material_spacer", "base": "aluminum", "depth": 0.571 },
             { "stage": "material_pointing", "base": "glazing_gasket" }
