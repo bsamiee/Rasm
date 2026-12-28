@@ -396,7 +396,7 @@ template <typename Rich>
 }
 
 [[gnu::always_inline]] static inline auto landed(const material_marks_rows causes, const Surface_location at, const float lay = 0.0F) -> Impression {
-    return fold(Steps<field_rows_limit>(causes.count), Impression{}, [&](const uint index, const thread Impression& before) {
+    return fold(Steps<field_rows_limit>(causes.count), Impression{}, [&](const uint index, const Impression& before) __attribute__((always_inline)) {
         const material_marks cause = causes.first[index];
         return before.joined(cause.landed(at, lay), cause.ridge);
     });

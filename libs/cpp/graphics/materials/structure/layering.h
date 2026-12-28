@@ -499,7 +499,7 @@ inline auto material_attitude::operator()() const -> metal::float3x3 {
 }
 
 [[gnu::always_inline]] static inline auto unfolded(const material_fold_rows folds, const Strata_point block, const uint seed) -> Strata_point {
-    return fold(Steps<field_rows_limit>(folds.count), block, [&](const uint generation, const Strata_point& held) {
+    return fold(Steps<field_rows_limit>(folds.count), block, [&](const uint generation, const Strata_point& held) __attribute__((always_inline)) {
         const material_fold wave = folds.first[generation];
         return wave.restored(held, branch(seed, generation));
     });

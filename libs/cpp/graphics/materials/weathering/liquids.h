@@ -269,7 +269,7 @@ struct material_run::Course {
             max(held.pores, porosity), max(held.moisture.field(), damp), damp.value > held.moisture.value ? body.index() : held.moisture_ior);
     };
     const Surface_state soaked = damp.value > 0.0F ? imbibed() : held;
-    const auto poured = [&] {
+    const auto poured = [&]() __attribute__((always_inline)) {
         const auto liquid = body.over(soaked.surface, depth.value, roughness);
         const Dual<2> still = water.value > 0.0F ? max(held.coat, level) + water : Dual<2>(level);
         const Dual<2> top = max(still + meniscus + swell, held.coat + film);
@@ -383,7 +383,7 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
             const Dual<2> across = aside * pitch - stray * (meander * bend);
             const Dual<2> beyond = down - metal::mix(trail + widest * tail, metal::max(span - widest, trail + widest * tail), draw.y);
             const Dual<2> behind = beyond * (beyond.value < 0.0F ? 1.0F / tail : 1.0F);
-            const auto ran = [&] {
+            const auto ran = [&]() __attribute__((always_inline)) {
                 const Dual<2> square = length_squared(Dual_vector<2, 2>{{{across, behind}}} * (1.0F / widest));
                 return over.beside(with<&Drops::clear, &Drops::way>(resting(square, widest), (sqrt(square) - 1.0F) * widest, max(abs(across) - widest, max(beyond, -beyond - trail))));
             };
@@ -392,7 +392,7 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
     };
     const Drops ran = metal::min3(runs, run_length, share) > 0.0F ? trailed() : Drops{};
 
-    const Drops wet = fold(Steps<material_condensation_grades>(coverage > 0.0F ? grades : 0U), ran, [&](const uint grade, const Drops& over) {
+    const Drops wet = fold(Steps<material_condensation_grades>(coverage > 0.0F ? grades : 0U), ran, [&](const uint grade, const Drops& over) __attribute__((always_inline)) {
         const float size = metal::ldexp(largest * margin, -int(grade));
         const Dual<2> room = size < regrowth * largest * margin ? over.clear : min(over.clear, over.way);
         const auto grown = [&](const Joined_drops drawn, const Boolean_element<2> place) __attribute__((always_inline)) {

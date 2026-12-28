@@ -555,7 +555,7 @@ inline auto material_preference::operator()(const Surface_state& held, const uin
 
 [[gnu::always_inline]] inline auto material_fronts::operator()(const Surface_state held, const Dual<2> dose, const float edge_delay, const Dual<2> vigor) const -> Front {
     const bool bordered = edge_delay > 0.0F && sites.speed > 0.0F && held.edge.value > -FLT_MAX;
-    const auto spread = [&] {
+    const auto spread = [&]() __attribute__((always_inline)) {
         const Front_ground ground = drawn(held, vigor);
         const auto entered = [&](const bool open, const Dual<2> path, const Dual<2> opened) {
             return open ? Front_entry{path * safe_div(1.0F, sites.speed) + opened, path, opened.value, held.element, true} : Front_entry{};
