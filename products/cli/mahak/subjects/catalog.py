@@ -12,8 +12,7 @@ from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 
-from rasm.mahak.rendering.prints import Edition, Print
-from rasm.mahak.rendering.shaders import Shaders
+from rasm.mahak.rendering.prints import Edition, PressSource, PrintDesign
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Capture, CAPTURE_MANIFEST, Entry, load_captures, media_files, recognize_media
 from rasm.mahak.subjects.designs import DESIGN_STAGES, MaterialDesign
@@ -37,7 +36,7 @@ class Catalog(Lookup, frozen=True, kw_only=True):
     """Resolves user specifiers into subjects using registered recognizers and native design loaders."""
 
     materials: Callable[[], Outcome[MaterialLibrary]]
-    press: Callable[[], Outcome[Shaders]]
+    press: Callable[[], Outcome[PressSource]]
 
     def resolve_all(self, word: str, /) -> tuple[Outcome[Subject], ...]:
         """Resolves a specifier (path, title, JSON, list, or preset chain) into one outcome per subject."""
@@ -141,8 +140,8 @@ class Catalog(Lookup, frozen=True, kw_only=True):
         stages = (stage for key in DESIGN_STAGES if isinstance(rows := document.get(key), (list, tuple)) for stage in rows)
         if any(isinstance(stage, Mapping) and stage.get("stage") == "print" for stage in stages):
             edition = converted_value(Edition, place.word, document)
-            chosen = edition.bind(lambda held: held.sheet(place.said)) if place.said else edition
-            return chosen.map(lambda held: Subject(word=place.word, source=Print(document=held, lookup=self, press=self.press), medium=Medium.PRINT))
+            chosen = edition.bind(lambda held: held.select_variant(place.said)) if place.said else edition
+            return chosen.map(lambda held: Subject(word=place.word, source=PrintDesign(document=held, lookup=self, press=self.press), medium=Medium.PRINT))
         return self._load_material(document, place)
 
     def _load_material(self, document: Path | Mapping[str, object], place: Place, /) -> Outcome[Subject]:

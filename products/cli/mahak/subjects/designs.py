@@ -8,7 +8,7 @@ from typing import Final
 from expression import Ok
 import msgspec
 
-from rasm.mahak.rendering.drawings import Drawing, packed
+from rasm.mahak.rendering.drawings import Drawing, pack_library
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.sources import Lookup, Provenance, Route
 from rasm.records.faults import combined, keyed, Outcome
@@ -60,7 +60,7 @@ class MaterialDesign(msgspec.Struct, frozen=True):
 
             return combined(moved, keyed((name, file_hash(file)) for file, name in names.items())).map(build)
 
-        return combined(keyed((path, self.lookup.locate(path)) for path in places.values()), packed(design.library)).bind(assemble)
+        return combined(keyed((path, self.lookup.locate(path)) for path in places.values()), pack_library(design.library)).bind(assemble)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

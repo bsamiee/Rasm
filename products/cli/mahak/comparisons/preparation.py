@@ -15,9 +15,9 @@ from numpy.typing import NDArray
 from rasm.cli.tasks import gathered
 from rasm.lighting_design.rigs.skies import PhotographedSky
 from rasm.mahak.comparisons.comparison import Comparison, named
-from rasm.mahak.rendering.drawings import Drawing, Mapped
-from rasm.mahak.rendering.settings import Selection
-from rasm.mahak.rendering.workers import drawing_code, Renderer
+from rasm.mahak.options import Selection
+from rasm.mahak.rendering.drawings import Drawing, MapSetDrawing
+from rasm.mahak.rendering.workers import render_code_digest, Renderer
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import visit_frames
 from rasm.mahak.subjects.catalog import Catalog, scope_faults
@@ -46,7 +46,7 @@ class Prepared(msgspec.Struct, frozen=True, kw_only=True):
         """Has the windows left drawn by a machine opened for the first one, puts them in the place of planned pictures, exposes and measures both sides, and keeps the account."""
 
         async def shown(drawing: Drawing, windows: tuple[SurfaceRegion, ...], /) -> Outcome[Evidence]:
-            return await (await machine()).abind(lambda renderer: renderer.drawn(drawing, windows))
+            return await (await machine()).abind(lambda renderer: renderer.render(drawing, windows))
 
         def kept(drawn: tuple[Evidence, ...], /) -> Outcome[Comparison]:
             made = zip((side for side, _ in self.drawings), drawn, strict=True)
@@ -126,7 +126,7 @@ def prepared(catalog: Catalog, subject: Subject, selection: Selection, /, *, stu
 
         captured = {side: copy.replace(own, frames=tuple((behind(frame), path) for frame, path in own.frames)) for side, own in zip(subjects, sources, strict=True) if isinstance(own, Evidence)}
         surfaces = {side: own for side, own in zip(subjects, sources, strict=True) if not isinstance(own, Evidence)}
-        absent = frozenset(channel for held in surfaces.values() for drawing in held.values() if isinstance(drawing, Mapped) for channel in drawing.absent)
+        absent = frozenset(channel for held in surfaces.values() for drawing in held.values() if isinstance(drawing, MapSetDrawing) for channel in drawing.missing_channels)
         views, opposite = tuple(view for view in medium.views if view in (selection.view or View)), tuple(frame for evidence in captured.values() for frame, _ in evidence.frames)
 
         def windows(side: Side, name: str, drawing: Drawing, piece: tuple[int, int], /) -> Iterator[SurfaceRegion]:
@@ -135,7 +135,7 @@ def prepared(catalog: Catalog, subject: Subject, selection: Selection, /, *, stu
             bounds, texel = (min(spans[0]), min(spans[1])) if spans else None, max(own.texel for own in shown) if len(shown) > 1 else 0.0
             asked = plan_regions(side, views, selection.seed, lights=lights, bounds=bounds, texel=texel, thickness=crossed, pixels=selection.pixels, opposite=opposite, piece=piece)
             for window in asked:
-                follows = named(drawing.name, drawing_code(), window)
+                follows = named(drawing.name, render_code_digest(), window)
                 frames = tuple(
                     copy.replace(frame, source=f"{follows}-{frame.match_label}", specimen=frame.specimen if frame.crop else name or frame.specimen, estimated=drawing.estimated)
                     for frame in window.frames
@@ -192,7 +192,7 @@ def prepared(catalog: Catalog, subject: Subject, selection: Selection, /, *, stu
             case (medium,):
                 own = Ok(subject) if subject.medium is medium else copy.replace(catalog, medium=medium).resolve(subject.word)
                 sides = own.map(lambda held: {Side.CANDIDATE: held, **beside})
-                return sides.bind(lambda held: combined(selection.lights(catalog.cache), completed(item.source.load(item.name) for item in held.values())).bind(partial(read, medium, held)))
+                return sides.bind(lambda held: combined(selection.resolve_lights(catalog.cache), completed(item.source.load(item.name) for item in held.values())).bind(partial(read, medium, held)))
             case ():
                 asked = "; ".join(f"`{medium}` for {medium.lead.removeprefix('Judge ').partition(',')[0].rstrip('.')}" for medium in Medium)
                 return Error(Fault.of(Reason.UNMET, subject.name, f"Name what both are graded as: {asked}", member="--medium"))

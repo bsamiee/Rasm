@@ -1,4 +1,4 @@
-"""Pictures of a subject at any width, in any light and as a study views it, for whoever is making it."""
+"""CLI `draw` command: renders subjects at stated widths, lights, or standard study views."""
 
 from collections.abc import AsyncGenerator, Mapping
 import copy
@@ -16,9 +16,9 @@ import msgspec
 
 from rasm.cli.folders import Folders
 from rasm.cli.tasks import gathered
-from rasm.mahak.rendering import workers
+from rasm.mahak.options import Machines, Selection, Sources
 from rasm.mahak.rendering.drawings import Drawing
-from rasm.mahak.rendering.settings import Machines, Selection, Sources
+from rasm.mahak.rendering.workers import Renderer, run_worker
 from rasm.mahak.subjects.sources import Evidence, Subject
 from rasm.mahak.views.frames import Conditions, Frame, Side, STANDARD_LIGHTS, standard_frames
 from rasm.mahak.views.lights import Light
@@ -32,14 +32,7 @@ from rasm.records.iterables import grouped
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Picture(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
-    """One picture: what it shows, the file that holds it and what makes its surface void.
-
-    `view` is the one of a study it is taken by, none for one taken square on at a stated width. `width` is the meters
-    it spans, `thickness` those light from behind crosses in the surface and `backdrop` those from there to a ruled
-    grid. `revision` is the one of the shader source, or what a map set states of its own.
-    """
-
+class _RenderedImage(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     subject: str
     view: View | None = None
     width: float
@@ -55,40 +48,36 @@ class Picture(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
         return " ".join((str(self.file), *(f"({fault})" for fault in self.faults)))
 
 
-class Piece(msgspec.Struct, frozen=True, kw_only=True):
-    """A subject ready to draw, or one sheet of a print."""
-
+class _DrawTarget(msgspec.Struct, frozen=True, kw_only=True):
     subject: str
     drawing: Drawing
 
-    def file(self, frame: Frame, drawn: Path, /) -> str:
-        """Names a picture by its subject, view or width, light, place and revision, and by a few digits of all its pixels follow from, by which it was `drawn` into a cache."""
-        content, place = content_hash(Picture, drawn.parents[1].name, drawn.stem).hex()[:6], f"place{frame.place}" if frame.place else ""
+    def output_name(self, frame: Frame, drawn: Path, /) -> str:
+        content, place = content_hash(_RenderedImage, drawn.parents[1].name, drawn.stem).hex()[:6], f"place{frame.place}" if frame.place else ""
         words = (self.subject.strip("-")[:120], frame.view, frame.setting, frame.light, place, self.drawing.provenance.revision, content)
         return f"{re.sub(r'[^\w+.]+', '-', '-'.join(filter(None, words)))}.png"
 
-    async def drawn(self, renderer: workers.Renderer, frames: tuple[Frame, ...], folder: Path, seed: int, /) -> tuple[Outcome[Picture], ...]:
-        """Draws frames into a folder, windows of each view and width, and answers for all of them. A view too wide for the surface is drawn narrower, and a stated width is refused."""
-        asked = tuple(map(self._fitting, frames))
+    async def render(self, renderer: Renderer, frames: tuple[Frame, ...], folder: Path, seed: int, /) -> tuple[Outcome[_RenderedImage], ...]:
+        asked = tuple(map(self._validate_bounds, frames))
         alike = grouped(((frame.view, frame.width), frame) for fitting in asked for frame in fitting.map(lambda frame: (frame,)).default_value(()))
-        windows = tuple(window for group in alike.values() for window in place_regions(group, seed, bounds=self.drawing.bounds))
+        regions = tuple(region for group in alike.values() for region in place_regions(group, seed, bounds=self.drawing.bounds))
 
-        def kept(held: Evidence, /) -> Outcome[tuple[Outcome[Picture], ...]]:
-            files = {frame.match_label: (frame, path, folder / self.file(frame, path)) for frame, path in held.frames}
+        def copy_outputs(held: Evidence, /) -> Outcome[tuple[Outcome[_RenderedImage], ...]]:
+            files = {frame.match_label: (frame, path, folder / self.output_name(frame, path)) for frame, path in held.frames}
 
-            def picture(sought: Frame, /) -> Outcome[Picture]:
+            def to_image(sought: Frame, /) -> Outcome[_RenderedImage]:
                 if sought.match_label not in files:
                     return Error(Fault.of(Reason.ABSENT, self.subject, "; ".join(held.omitted) or None, member=f"picture {sought.match_label}"))
                 frame, _, file = files[sought.match_label]
-                stated = partial(Picture, subject=self.subject, revision=self.drawing.provenance.revision, file=file, faults=held.faults)
+                stated = partial(_RenderedImage, subject=self.subject, revision=self.drawing.provenance.revision, file=file, faults=held.faults)
                 return Ok(stated(view=frame.view, width=frame.width, light=frame.light, thickness=frame.thickness, backdrop=frame.backdrop))
 
-            return copy_files((path, file) for _, path, file in files.values()).map(lambda _: tuple(fitting.bind(picture) for fitting in asked))
+            return copy_files((path, file) for _, path, file in files.values()).map(lambda _: tuple(fitting.bind(to_image) for fitting in asked))
 
-        evidence = await renderer.drawn(self.drawing, windows)
-        return (await evidence.abind(lambda held: to_thread.run_sync(kept, held))).default_with(lambda faults: (Error(faults),))
+        evidence = await renderer.render(self.drawing, regions)
+        return (await evidence.abind(lambda held: to_thread.run_sync(copy_outputs, held))).default_with(lambda faults: (Error(faults),))
 
-    def _fitting(self, frame: Frame, /) -> Outcome[Frame]:
+    def _validate_bounds(self, frame: Frame, /) -> Outcome[Frame]:
         match self.drawing.bounds:
             case None if frame.shot.sheet_repeats:
                 return Error(Fault.of(Reason.OUTSIDE, self.subject, frame.view, member="views of a stated width, as it has no end"))
@@ -110,7 +99,7 @@ async def draw(
     sources: Sources | None = None,
     machines: Machines | None = None,
     folders: Folders,
-) -> AsyncGenerator[Outcome[Picture]]:
+) -> AsyncGenerator[Outcome[_RenderedImage]]:
     """Draw subjects square on at any width, or as a study views them. A picture is drawn once for all its pixels follow from.
 
     Without subjects it draws the request the current folder holds and prints the path of each finished window, which is
@@ -131,56 +120,56 @@ async def draw(
     """
     chosen, looked, drawing = selection or Selection(), sources or Sources(), machines or Machines()
     if not subjects:
-        if isinstance(answered := await to_thread.run_sync(workers.draw, Path(), drawing.blender), Error):
+        if isinstance(answered := await to_thread.run_sync(run_worker, Path(), drawing.blender), Error):
             yield answered
         return
     if not (width or chosen.view):
         yield Error(Fault.of(Reason.UNMET, "draw", member="--width or --view"))
         return
 
-    def asked(lights: tuple[Conditions, ...], /) -> tuple[Frame, ...]:
+    def requested_frames(lights: tuple[Conditions, ...], /) -> tuple[Frame, ...]:
         above = lights if chosen.light else STANDARD_LIGHTS[:1]
         stills = (frame for frame in standard_frames(Side.CANDIDATE, dict.fromkeys(chosen.view), lights, thickness=chosen.thickness) if frame.light and not frame.is_clip)
         return (
-            *(framed(across, stated, pixels=chosen.pixels or STILL_SIZE, thickness=chosen.thickness, backdrop=backdrop) for across, stated in product(dict.fromkeys(width), above)),
+            *(
+                _square_frame(across, stated, pixels=chosen.pixels or STILL_SIZE, thickness=chosen.thickness, backdrop=backdrop)
+                for across, stated in product(dict.fromkeys(width), above)
+            ),
             *(copy.replace(frame, columns=chosen.pixels or frame.columns, rows=chosen.pixels or frame.rows) for frame in stills),
         )
 
-    def ready() -> tuple[Outcome[tuple[Piece, ...]], ...]:
-        with looked.catalog(folders.cache) as catalog:
-            return tuple(named.bind(prepared) for named in chain.from_iterable(map(catalog.resolve_all, subjects)))
+    def load_targets() -> tuple[Outcome[tuple[_DrawTarget, ...]], ...]:
+        with looked.open_catalog(folders.cache) as catalog:
+            return tuple(named.bind(_resolve_targets) for named in chain.from_iterable(map(catalog.resolve_all, subjects)))
 
-    lights = await to_thread.run_sync(chosen.lights, folders.cache)
-    match combined(lights.map(asked), await drawing.opened(folders.cache)).outcome:
+    lights = await to_thread.run_sync(chosen.resolve_lights, folders.cache)
+    match combined(lights.map(requested_frames), await drawing.open_renderer(folders.cache)).outcome:
         case Error(faults):
             yield Error(faults)
             return
         case Ok((frames, renderer)):
-            read = await to_thread.run_sync(ready)
+            read = await to_thread.run_sync(load_targets)
     for refused in (outcome for outcome in read if isinstance(outcome, Error)):
         yield refused
-    pieces = chain.from_iterable(outcome.default_value(()) for outcome in read)
-    for group in batched(pieces, drawing.workers, strict=False):
-        for outcome in chain.from_iterable(await gathered(*(piece.drawn(renderer, frames, output, chosen.seed) for piece in group))):
+    targets = chain.from_iterable(outcome.default_value(()) for outcome in read)
+    for group in batched(targets, drawing.workers, strict=False):
+        for outcome in chain.from_iterable(await gathered(*(target.render(renderer, frames, output, chosen.seed) for target in group))):
             yield outcome
 
 
-def framed(across: float, stated: Conditions, /, *, pixels: int, thickness: float | None, backdrop: float | None) -> Frame:
-    """States one square picture taken straight above a panel in a light, its setting named by the lengths that decide it."""
+def _square_frame(across: float, stated: Conditions, /, *, pixels: int, thickness: float | None, backdrop: float | None) -> Frame:
     slab, grid = (thickness, backdrop) if stated.light == Light.TRANSMITTED else (None, None)
     lengths = ((across, ""), (slab, "-thick"), (grid, "-to-grid"))
     setting = "-".join(f"{f'{meters:g}m' if meters >= 1.0 else f'{1000.0 * meters:g}mm'}{use}" for meters, use in lengths if meters is not None)
     return Frame.from_conditions(Side.CANDIDATE, copy.replace(stated, setting=setting, width=across, thickness=slab, backdrop=grid), (pixels, pixels))
 
 
-def prepared(subject: Subject, /) -> Outcome[tuple[Piece, ...]]:
-    """Forms the surfaces of a subject, one for each variant its row states, or refuses pictures, which need no drawing."""
-
-    def pieces(held: Evidence | Mapping[str, Drawing], /) -> Outcome[tuple[Piece, ...]]:
+def _resolve_targets(subject: Subject, /) -> Outcome[tuple[_DrawTarget, ...]]:
+    def to_targets(held: Evidence | Mapping[str, Drawing], /) -> Outcome[tuple[_DrawTarget, ...]]:
         match held:
             case Evidence():
                 return Error(Fault.of(Reason.OUTSIDE, "draw", subject.word, member="a design or a map set"))
             case drawings:
-                return Ok(tuple(Piece(subject="-".join(filter(None, (subject.name, name))), drawing=drawing) for name, drawing in drawings.items()))
+                return Ok(tuple(_DrawTarget(subject="-".join(filter(None, (subject.name, name))), drawing=drawing) for name, drawing in drawings.items()))
 
-    return subject.source.load(subject.name).bind(pieces)
+    return subject.source.load(subject.name).bind(to_targets)

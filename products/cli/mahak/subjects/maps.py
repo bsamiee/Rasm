@@ -8,7 +8,7 @@ from typing import Final
 from expression import Ok
 import msgspec
 
-from rasm.mahak.rendering.drawings import Drawing, Mapped
+from rasm.mahak.rendering.drawings import Drawing, MapSetDrawing
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Capture, media_files, parse_specifiers, STILL_SUFFIXES
 from rasm.mahak.subjects.sources import Lookup, Place, Provenance, Route, Subject
@@ -62,7 +62,7 @@ def recognize_maps(lookup: Lookup, place: Place, /) -> tuple[Outcome[Subject], .
         def finish(found: HeightRange, hashes: tuple[bytes, ...], /) -> Subject:
             depth = found.depth if supplied.height_scale_m is None else supplied.height_scale_m * across / wide
             relief = 0.0 if found.agreement is not None and found.agreement < 0.5 else depth
-            drawing = Mapped(
+            drawing = MapSetDrawing(
                 name=content_hash(Drawing, sized.size, relief, sorted((digest, file.channels, file.color) for file, digest in zip(sized.files.values(), hashes, strict=True))).hex(),
                 provenance=copy.replace(origin, route=Route.MAPS if origin.route.recorded else origin.route, settings=settings),
                 bounds=sized.size,

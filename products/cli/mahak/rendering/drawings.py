@@ -1,4 +1,4 @@
-"""Surfaces ready to draw: what forms one or the maps that hold it, what a worker draws of it and what the renderer found."""
+"""Worker job contracts, render reports, drawable surfaces, and library packaging."""
 
 from collections.abc import Iterable, Mapping
 import copy
@@ -14,8 +14,8 @@ import msgspec
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.sources import Provenance
 from rasm.mahak.views.frames import Factor, Frame
-from rasm.mahak.views.shots import Channel
 from rasm.mahak.views.regions import SurfaceRegion
+from rasm.mahak.views.shots import Channel
 from rasm.records.faults import completed, keyed, Outcome
 from rasm.records.hashes import content_hash, file_hash
 from rasm.records.iterables import grouped
@@ -30,40 +30,33 @@ if sys.platform != "win32":
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-LIBRARY: Final = "materials"
+LIBRARY_STEM: Final = "materials"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Files = Mapping[str, bytes | Path]
+type FileBundle = Mapping[str, bytes | Path]
 
 # --- [WORK]
 
 
 class Job(msgspec.Struct, frozen=True, kw_only=True):
-    """One window a worker draws, each picture into the file its frame names as its `source`, of the surface its request forms, or of `maps` by the meters they span across, down and from their lowest height to their highest."""
+    """Single surface region dispatched to a worker, with optional map bounds `(width, height, relief)`."""
 
-    window: SurfaceRegion
+    region: SurfaceRegion
     maps: tuple[float, float, float] | None = None
 
-    def files(self, maps: Iterable[Path] = (), /) -> Files:
-        """The files a worker reads it from."""
+    def files(self, maps: Iterable[Path] = (), /) -> FileBundle:
+        """Job manifest and optional map files to stage for a worker."""
         return {"job.json": msgspec.json.encode(self), **{f"maps/{file.name}": file for file in maps}}
 
     @classmethod
     def read(cls, folder: Path, /) -> tuple[Self, tuple[Path, ...]]:
-        """Reads it back, with its maps."""
+        """Loads `job.json` and any staged map files from `folder`."""
         return msgspec.json.decode((folder / "job.json").read_bytes(), type=cls), tuple(folder.glob("maps/*"))
 
 
 class Report(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
-    """What a renderer found while it drew a window.
-
-    - `pictures`, `samples`: Columns and rows of each picture by its name, and the mean of samples a pixel of it took
-    - `refused`, `faults`: Why nothing was drawn, and why what was drawn is void
-    - `motion`: What moves as the camera does, in shares of the mean color and in Oklab lightness
-    - `seconds`: Time that forming the surface, building the scene and drawing took
-    - `memory`: Most gigabytes held by the end of each of them, nothing on Windows
-    """
+    """Render output metadata, sample counts, timings, peak memory (GB), and validation faults."""
 
     pictures: Mapping[str, tuple[int, int]] = {}
     samples: Mapping[str, float] = {}
@@ -81,73 +74,66 @@ class Report(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 
 
 class Drawing(msgspec.Struct, frozen=True, kw_only=True):
-    """A surface a worker forms from `files` at any place and pitch, a `build.sh` among them run first.
-
-    - `name`: Identifies all its pixels follow from
-    - `bounds`: Meters it spans, none for a surface without an end
-    - `texel`: Meters between the texels of its least detailed map, zero for one formed at any scale
-    - `estimated`: What is only guessed of it
-    """
+    """Drawable procedural, print, or mapped surface packaged for a worker."""
 
     name: str
     provenance: Provenance
-    files: Files = {}
+    files: FileBundle = {}
     bounds: tuple[float, float] | None = None
     texel: float = 0.0
     estimated: frozenset[Factor] = frozenset()
 
-    def framed(self, _window: SurfaceRegion, frame: Frame, size: tuple[int, int], /) -> Frame:
-        """States a drawn picture by the columns and rows it has."""
+    def describe_frame(self, _region: SurfaceRegion, frame: Frame, size: tuple[int, int], /) -> Frame:
+        """Records rendered pixel dimensions and uncertainty flags on `frame`."""
         return copy.replace(frame, columns=size[0], rows=size[1], estimated=self.estimated)
 
 
-class Mapped(Drawing, frozen=True, kw_only=True):
-    """A surface that maps hold, `relief` the meters the full range of their heights stands for."""
+class MapSetDrawing(Drawing, frozen=True, kw_only=True):
+    """Drawable surface backed by a `TextureSet` and physical height range in meters."""
 
     plots: ClassVar[tuple[tuple[Channel, str], ...]] = (Channel.COLOR, "base_color"), (Channel.ROUGHNESS, "specular_roughness"), (Channel.HEIGHT, "height")
     textures: TextureSet
     relief: float = 0.0
 
     def describe(self, _medium: Medium, /) -> str:
-        """The maps, the meters they span and the files left over."""
+        """Summary of map channels, physical span, and unused files."""
         named = ", ".join(file.suffix.replace("_", " ") for file in self.textures.files.values())
         unread = ", ".join(file.name for file in self.textures.unmatched)
         return ", ".join(filter(None, (f"maps of {named}", self.provenance.settings["width"], unread and f"unused files: {unread}")))
 
     def load(self, _subject: str, /) -> Outcome[Mapping[str, Drawing]]:
-        """Shows the set as one surface."""
+        """Returns this map set as a single drawable surface."""
         return Ok({"": self})
 
     @property
-    def absent(self) -> frozenset[Channel]:
-        """Maps the set cannot show on their own, including heights without a scale."""
+    def missing_channels(self) -> frozenset[Channel]:
+        """Map channels unavailable for standalone display (including unscaled height)."""
         return frozenset(channel for channel, name in self.plots if (channel is Channel.HEIGHT and self.relief == 0.0) or not any(file.holds(name) for file in self.textures.files.values()))
 
-    def cut(self, windows: Mapping[Path, SurfaceRegion], scratch: Path, /) -> Outcome[Mapping[Path, Files]]:
-        """Cuts the area of each window out of every map, as fine as the window shows them and none enlarged."""
+    def cut_jobs(self, regions: Mapping[Path, SurfaceRegion], scratch: Path, /) -> Outcome[Mapping[Path, FileBundle]]:
+        """Crops map files to each region's footprint at native or coarser texel density."""
 
-        def texels(window: SurfaceRegion, /) -> int:
-            """Counts those of the window along the longer side of the maps, which a repeating set covers a part of."""
-            return max(1, round(max(self.textures.covered(_area(window)) or window.size) / window.pitch))
+        def texel_count(region: SurfaceRegion, /) -> int:
+            return max(1, round(max(self.textures.covered(_region_area(region)) or region.size) / region.pitch))
 
-        def parted(count: int, held: tuple[Path, ...], /) -> Outcome[tuple[tuple[Path, Files], ...]]:
-            sets = self.textures.cut({scratch / folder.name: _area(windows[folder]) for folder in held}, texels=count)
+        def cut_group(count: int, folders: tuple[Path, ...], /) -> Outcome[tuple[tuple[Path, FileBundle], ...]]:
+            sets = self.textures.cut({scratch / folder.name: _region_area(regions[folder]) for folder in folders}, texels=count)
 
-            def beside(folder: Path, part: TextureSet, /) -> tuple[Path, Files]:
-                return folder, Job(window=windows[folder], maps=(*(part.size or windows[folder].size), self.relief)).files(part.files)
+            def bundle(folder: Path, part: TextureSet, /) -> tuple[Path, FileBundle]:
+                return folder, Job(region=regions[folder], maps=(*(part.size or regions[folder].size), self.relief)).files(part.files)
 
-            return sets.map(lambda parts: tuple(map(beside, held, parts)))
+            return sets.map(lambda parts: tuple(map(bundle, folders, parts)))
 
-        sized = grouped((texels(window), folder) for folder, window in windows.items())
-        return completed(starmap(parted, sized.items())).map(lambda groups: dict(chain.from_iterable(groups)))
+        sized = grouped((texel_count(region), folder) for folder, region in regions.items())
+        return completed(starmap(cut_group, sized.items())).map(lambda groups: dict(chain.from_iterable(groups)))
 
     @override
-    def framed(self, window: SurfaceRegion, frame: Frame, size: tuple[int, int], /) -> Frame:
-        """States too where on the maps the picture lies and how many of their texels it holds."""
-        drawn, held, (wide, high) = super().framed(window, frame, size), self.textures.window(_area(window)), self.textures.native
-        across, down = self.textures.size or window.size
-        sampled = round(min(size) * min(1.0, window.pitch / (self.texel or window.pitch)))
-        width = frame.width * held.width * across / wide / min(window.size[0], across)
+    def describe_frame(self, region: SurfaceRegion, frame: Frame, size: tuple[int, int], /) -> Frame:
+        """Records rendered dimensions, effective texel sampling, and map-space origin on `frame`."""
+        drawn, held, (wide, high) = super().describe_frame(region, frame, size), self.textures.window(_region_area(region)), self.textures.native
+        across, down = self.textures.size or region.size
+        sampled = round(min(size) * min(1.0, region.pitch / (self.texel or region.pitch)))
+        width = frame.width * held.width * across / wide / min(region.size[0], across)
         placed = {} if frame.origin is None else {"origin": (held.left * across / wide, held.top * down / high), "width": width}
         return msgspec.structs.replace(drawn, sampled=sampled, **placed)
 
@@ -155,8 +141,8 @@ class Mapped(Drawing, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def most_held(*, children: bool = False) -> float:
-    """Most gigabytes this process has held, or the largest of those it started. Windows tells neither."""
+def peak_memory_gb(*, children: bool = False) -> float:
+    """Peak resident set size in gigabytes for this process or its children (0 on Windows)."""
     if sys.platform == "win32":
         return 0.0
     used = resource.getrusage(resource.RUSAGE_CHILDREN if children else resource.RUSAGE_SELF)
@@ -164,39 +150,33 @@ def most_held(*, children: bool = False) -> float:
 
 
 @cache
-def packed(library: MaterialLibrary, /) -> Outcome[tuple[str, Mapping[str, Path]]]:
-    """Finds the files another machine opens a library by, each under the name `LIBRARY` gives it there.
-
-    The library of meshes, which measures an object, lies beside it or, where both were built, in a folder of its own name.
-
-    Returns:
-        What their content names all of them, and the files, or the fault of one that is missing.
-    """
+def pack_library(library: MaterialLibrary, /) -> Outcome[tuple[str, Mapping[str, Path]]]:
+    """Collects native material and mesh library files under canonical worker names with their content digest."""
     binary, *shaders = library.native.files
     base, meshes = binary.stem.removeprefix("lib"), "rasm-meshes"
     measuring = next((folder for folder in (binary.parent, binary.parent.with_name(meshes)) if (folder / f"{meshes}.json").is_file()), binary.parent)
     files = {
-        **{file.name.replace(base, LIBRARY): file for file in (binary, *shaders, binary.with_name(f"{base}.json"))},
+        **{file.name.replace(base, LIBRARY_STEM): file for file in (binary, *shaders, binary.with_name(f"{base}.json"))},
         **{name: measuring / name for name in (binary.name.replace(base, meshes), f"{meshes}.json")},
     }
     return keyed((name, file_hash(file)) for name, file in files.items()).map(lambda held: (content_hash(MaterialLibrary, held).hex(), files))
 
 
-def opened(folder: Path, /) -> Outcome[Program | SurfaceLibrary]:
-    """Opens the design with the library that read it, or the surface a press built."""
+def open_surface(folder: Path, /) -> Outcome[Program | SurfaceLibrary]:
+    """Opens a compiled print `SurfaceLibrary` or procedural material `Program` in `folder`."""
     if (folder / "surface.so").is_file():
         return SurfaceLibrary.open(folder)
-    return MaterialLibrary.open(path=folder / LIBRARY).bind(lambda library: Design.read(library, folder / "design.json")).bind(Design.program)
+    return MaterialLibrary.open(path=folder / LIBRARY_STEM).bind(lambda library: Design.read(library, folder / "design.json")).bind(Design.program)
 
 
-def jobs(drawing: Drawing, windows: Mapping[Path, SurfaceRegion], scratch: Path, /) -> Outcome[Mapping[Path, Files]]:
-    """States the files a worker draws each window from, by the folder the window is for."""
+def build_jobs(drawing: Drawing, regions: Mapping[Path, SurfaceRegion], scratch: Path, /) -> Outcome[Mapping[Path, FileBundle]]:
+    """Builds staged worker file bundles for every surface region in `regions`."""
     match drawing:
-        case Mapped():
-            return drawing.cut(windows, scratch)
+        case MapSetDrawing():
+            return drawing.cut_jobs(regions, scratch)
         case _:
-            return Ok({folder: Job(window=window).files() for folder, window in windows.items()})
+            return Ok({folder: Job(region=region).files() for folder, region in regions.items()})
 
 
-def _area(window: SurfaceRegion, /) -> Area:
-    return Area(*window.origin, *window.size)
+def _region_area(region: SurfaceRegion, /) -> Area:
+    return Area(*region.origin, *region.size)

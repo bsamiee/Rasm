@@ -26,7 +26,7 @@ from rasm.mahak.comparisons.preparation import Prepared, prepared
 from rasm.mahak.grades import Calibration, Decision, Grade, recorded, scales, standing
 from rasm.mahak.judging.judges import Client, consulted, Judge, Judgment, panel, Usage
 from rasm.mahak.judging.questions import questions, Session, stated
-from rasm.mahak.rendering.settings import Configured, Machines, Selection, Sources
+from rasm.mahak.options import ConfiguredPath, Machines, Selection, Sources
 from rasm.mahak.rendering.workers import Renderer
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
@@ -97,7 +97,7 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
             plain = type(typed)()
             return replace(own, **{option.name: value for option in fields(typed) if (value := getattr(typed, option.name)) != getattr(plain, option.name)})
 
-        named = self.sources.source is not None and not isinstance(self.sources.source, Configured)
+        named = self.sources.source is not None and not isinstance(self.sources.source, ConfiguredPath)
         typed = self.sources if named or held.sources.source is None else replace(self.sources, source=held.sources.source)
         earlier = replace(held.sources, revision="") if named else held.sources
         settings, sources = (self.settings, typed) if self.candidates else (laid(self.settings, held.settings), laid(typed, earlier))
@@ -163,7 +163,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
         def remember(revision: str, /) -> Outcome[object]:
             return Ok(None) if plan else Study.file(self.home).write(copy.replace(self.study, materials=revision))
 
-        with self.study.sources.catalog(self.cache, medium=settings.medium, width=settings.width, rate=settings.rate, materials=self.study.materials, remember=remember) as catalog:
+        with self.study.sources.open_catalog(self.cache, medium=settings.medium, width=settings.width, rate=settings.rate, materials=self.study.materials, remember=remember) as catalog:
             read = await gathered(*(to_thread.run_sync(catalog.resolve_all, word) for word in words))
 
             def foreseen(subject: Subject, /) -> Outcome[Step]:
@@ -303,7 +303,7 @@ async def compare(
 
     @functools.cache
     async def machine() -> Outcome[Renderer]:
-        return await (machines or Machines()).opened(folders.cache)
+        return await (machines or Machines()).open_renderer(folders.cache)
 
     def seated(history: tuple[Grade, ...], opened: Study, /) -> Outcome[Round]:
         """Seats the judges. A run without one records nothing, and holds nothing earlier judges gave against a comparison."""
