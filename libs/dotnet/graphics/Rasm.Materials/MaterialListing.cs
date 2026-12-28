@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
 using System.Numerics.Tensors;
@@ -117,7 +118,7 @@ public sealed record MaterialPreset {
     internal Fin<string> Fits(string record, string place)
         => Fault.Unless(string.Equals(Record, record, StringComparison.Ordinal), MaterialReason.Unfit, new MaterialRefusal(place)).Map(_ => place);
 
-    public bool Equals(MaterialPreset? other)
+    public bool Equals([NotNullWhen(true)] MaterialPreset? other)
         => ReferenceEquals(this, other)
             || (Origin.IsSome && other is { Origin.IsSome: true } && string.Equals(Record, other.Record, StringComparison.Ordinal) && string.Equals(Name, other.Name, StringComparison.Ordinal));
 
@@ -474,7 +475,7 @@ public sealed record MaterialListing {
             Deviations = Deviations.SetItems(later.Deviations),
         };
 
-    public bool Equals(MaterialListing? other) => ReferenceEquals(this, other);
+    public bool Equals([NotNullWhen(true)] MaterialListing? other) => ReferenceEquals(this, other);
 
     public override int GetHashCode() => RuntimeHelpers.GetHashCode(this);
 
