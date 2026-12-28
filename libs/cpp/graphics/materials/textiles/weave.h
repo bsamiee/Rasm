@@ -634,9 +634,19 @@ template <bool Embedded>
                 const uint drafted = drawn ? yarn_repeat(ground.repeat()[side], pattern.repeat()[side]) : ground.repeat()[side];
                 return float(orders[side].yarns <= fewest ? yarn_repeat(drafted, uint(orders[side].yarns)) : drafted) * pitch[side];
             };
-            return sample_repeating_cloth<24U>(strained(held.stock.point.xy), float2(repeated(0U), repeated(1U)), pixel, [&](const float2 step) __attribute__((always_inline)) {
+            const auto cloth = sample_repeating_cloth<24U>(strained(held.stock.point.xy), float2(repeated(0U), repeated(1U)), pixel, [&](const float2 step) __attribute__((always_inline)) {
                 return tapped(held.stock.point.xy + step, pixel * 0.25F, true);
             });
+            const auto crossings = held.stock.mapped([&](const float3 step) { return float3((taken * step.xy) / pitch, step.z); }, metal::determinant(taken));
+            const float share = 1.0F / grain_population(crossings, 1.0F);
+            const Dual<2> draw = plane_field(held.stock, grain_deviation(crossings, 1.0F, 0.0F, 0.0F, seed));
+            const auto averaged = [&](const Cloth_sample yarn) {
+                const float variance = metal::fdim(yarn.cover * yarn.relief, yarn.height * yarn.height);
+                const Dual<2> delta = draw * metal::sqrt(variance);
+                const float remaining = yarn.relief + safe_div(delta.value * (2.0F * yarn.height + delta.value) - share * variance, yarn.cover);
+                return with<&Cloth_sample::height, &Cloth_sample::grade, &Cloth_sample::relief>(yarn, yarn.height + delta.value, yarn.grade + delta.slope, remaining);
+            };
+            return Crossed_sample{averaged(cloth.first), averaged(cloth.second)};
         };
 
         // --- [FACE]
