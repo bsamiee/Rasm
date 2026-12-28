@@ -67,7 +67,7 @@ auto scale_of(const simulation_reaction_parameters& asked) -> Scale {
 auto longest_step(const simulation_reaction_step& frame, double unit) -> double {
     const auto& asked = frame.parameters;
     const auto weight = [&](double size, std::uint32_t cells) { return std::pow(unit * cells / size, 2.0); };
-    const auto steepness = weight(frame.domain.size.x, frame.cells[0]) + weight(frame.domain.size.y, frame.cells[1]);
+    const auto steepness = weight(double{frame.domain.size.x}, frame.cells[0]) + weight(double{frame.domain.size.y}, frame.cells[1]);
     const auto activator = (replicates(asked) ? double{asked.ratio} : 1.0) * 2.0 * double{asked.stretch};
     const auto other = (replicates(asked) ? 1.0 : double{asked.ratio}) * 2.0;
     return std::min(replicates(asked) ? 1.0 : 0.5, 0.95 / (std::max(activator, other) * steepness));
