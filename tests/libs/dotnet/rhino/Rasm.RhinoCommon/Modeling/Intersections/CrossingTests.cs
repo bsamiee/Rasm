@@ -83,10 +83,14 @@ public sealed class CrossingTests {
     [InlineData(false)]
     [InlineData(true)]
     public async Task BetweenMeshPairsPreserveTheTwoSetsIndexSpaces(bool overlaps) {
-        using Mesh first = Assert.IsType<Mesh>(Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 10, 10, 10), 1, 1, 1));
-        using Mesh crossing = Assert.IsType<Mesh>(Mesh.CreateFromBox(new BoundingBox(5, 4, 3, 15, 14, 13), 1, 1, 1));
-        using Mesh apart = Assert.IsType<Mesh>(Mesh.CreateFromBox(new BoundingBox(30, 30, 30, 40, 40, 40), 1, 1, 1));
-        using Mesh contained = Assert.IsType<Mesh>(Mesh.CreateFromBox(new BoundingBox(1, 1, 1, 2, 2, 2), 1, 1, 1));
+        using Mesh first = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 10, 10, 10), 1, 1, 1);
+        Assert.NotNull(first);
+        using Mesh crossing = Mesh.CreateFromBox(new BoundingBox(5, 4, 3, 15, 14, 13), 1, 1, 1);
+        Assert.NotNull(crossing);
+        using Mesh apart = Mesh.CreateFromBox(new BoundingBox(30, 30, 30, 40, 40, 40), 1, 1, 1);
+        Assert.NotNull(apart);
+        using Mesh contained = Mesh.CreateFromBox(new BoundingBox(1, 1, 1, 2, 2, 2), 1, 1, 1);
+        Assert.NotNull(contained);
         Contact pair = Assert.Single(await RhinoHost.RunAsync(new Crossing(Seq(crossing, contained)) { Overlaps = overlaps }.Pairs(ModelGrid.Model, Seq(apart, first))));
         Assert.Equal((1, 0), (pair.Subject, pair.Other));
     }
@@ -107,8 +111,10 @@ public sealed class CrossingTests {
 
     [Fact]
     public async Task ARepeatedMeshCannotClashWithItselfOrDuplicateAnotherContact() {
-        using Mesh first = Assert.IsType<Mesh>(Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 10, 10, 10), 1, 1, 1));
-        using Mesh crossing = Assert.IsType<Mesh>(Mesh.CreateFromBox(new BoundingBox(5, 4, 3, 15, 14, 13), 1, 1, 1));
+        using Mesh first = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 10, 10, 10), 1, 1, 1);
+        Assert.NotNull(first);
+        using Mesh crossing = Mesh.CreateFromBox(new BoundingBox(5, 4, 3, 15, 14, 13), 1, 1, 1);
+        Assert.NotNull(crossing);
         Contact clash = Assert.Single(await RhinoHost.RunAsync(new Crossing().Pairs(ModelGrid.Model, Seq(first, crossing, first), clearance: 0.1d, most: 8)));
         Assert.Equal([0, 1], new[] { clash.Subject, clash.Other }.Order());
     }

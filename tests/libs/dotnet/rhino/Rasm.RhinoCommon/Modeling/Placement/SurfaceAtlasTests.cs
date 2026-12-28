@@ -10,7 +10,8 @@ public sealed class SurfaceAtlasTests {
 
     [Fact]
     public async Task AChartStandsAsItsWallOrItsHalfDomeDoes() {
-        using Mesh wall = Assert.IsType<Mesh>(Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 1, 10, 4), 1, 5, 2));
+        using Mesh wall = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 1, 10, 4), 1, 5, 2);
+        Assert.NotNull(wall);
         using Mesh sphere = Mesh.CreateFromSphere(new Sphere(new Plane(Point3d.Origin, Vector3d.ZAxis, Vector3d.YAxis), 3d), 48, 24);
         using Mesh niche = Assert.IsType<Mesh[]>(sphere.Split(Plane.WorldYZ))[0];
         using AtlasMesh plumb = await RhinoHost.RunAsync(s_atlas.Run(ModelGrid.Model, wall));

@@ -12,7 +12,8 @@ public sealed class InteriorTests {
     public void DistanceIsZeroOnTheBoundaryAloneWhateverBoundsTheInterior()
         => ModelGrid.Frame.Select(Gen.OneOf(0d, 0.1, 0.5, 1d, 2d, 1000d), Gen.Bool).Sample(static (placement, multiple, inside) => {
             using Brep solid = Assert.IsType<Brep>(new Box(placement, new Interval(-8, 8), new Interval(-6, 6), new Interval(-4, 4)).ToBrep());
-            using Mesh mesh = Assert.IsType<Mesh>(Mesh.CreateFromBox(new BoundingBox(-8, -6, -4, 8, 6, 4), 1, 1, 1));
+            using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(-8, -6, -4, 8, 6, 4), 1, 1, 1);
+            Assert.NotNull(mesh);
             using Curve outline = new Rectangle3d(placement, new Interval(-8, 8), new Interval(-6, 6)).ToNurbsCurve();
             double x = 8d + (inside ? -multiple : multiple) * ModelGrid.Model.Absolute;
             Point3d world = placement.PointAt(x, 1d);
@@ -27,7 +28,8 @@ public sealed class InteriorTests {
     public void AValidatedInteriorFollowsItsGeometryThroughATranslation() {
         BoundingBox bounds = new(0, 0, 0, 2, 4, 6);
         using Brep solid = Assert.IsType<Brep>(bounds.ToBrep());
-        using Mesh mesh = Assert.IsType<Mesh>(Mesh.CreateFromBox(bounds, 1, 1, 1));
+        using Mesh mesh = Mesh.CreateFromBox(bounds, 1, 1, 1);
+        Assert.NotNull(mesh);
         Interior[] interiors = [Interior.Solid.Validated(solid).ThrowIfFail(), Interior.Closed.Validated(mesh).ThrowIfFail()];
         Vector3d move = new(10, 0, 0);
         Assert.True(solid.Translate(move));

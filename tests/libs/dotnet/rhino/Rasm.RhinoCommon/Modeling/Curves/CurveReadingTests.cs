@@ -41,8 +41,9 @@ public sealed class CurveReadingTests {
 
     [Fact]
     public void CubicMomentCurveJetReportsItsNonzeroCurvatureAndTorsion() {
-        using NurbsCurve cubic = Assert.IsType<NurbsCurve>(NurbsCurve.Create(
-            periodic: false, 3, [Point3d.Origin, new Point3d(1d / 3d, 0d, 0d), new Point3d(2d / 3d, 1d / 3d, 0d), new Point3d(1d, 1d, 1d)]));
+        using NurbsCurve cubic = NurbsCurve.Create(
+            periodic: false, 3, [Point3d.Origin, new Point3d(1d / 3d, 0d, 0d), new Point3d(2d / 3d, 1d / 3d, 0d), new Point3d(1d, 1d, 1d)]);
+        Assert.NotNull(cubic);
         cubic.Domain = new Interval(0d, 1d);
         CurveEvaluation station = cubic.At(0.5, 3).ThrowIfFail();
         RhinoHost.PointsClose(new Point3d(0.5, 0.25, 0.125), station.Point, RhinoMath.SqrtEpsilon);

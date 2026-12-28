@@ -18,7 +18,7 @@ public sealed class ShapesTests {
 
     [Fact]
     public async Task TheOnlyPieceOfAPartialResultIsNotHandedOverAsIfNothingWereMissing() {
-        LineCurve made = new(Point3d.Origin, new Point3d(3, 4, 0));
+        using LineCurve made = new(Point3d.Origin, new Point3d(3, 4, 0));
         using Shapes<Curve> tried = new(made) { Refused = [(Seq(3), Fault.Of(RhinoReason.Declined, nameof(made)))] };
         Assert.Equal(Some(3), (await Expect.FailReasonAsync(tried.Only, RhinoReason.Declined)).Index);
         Assert.True(made.Disposed);

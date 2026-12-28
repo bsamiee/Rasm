@@ -60,14 +60,16 @@ public sealed class CurveEditTests {
 
     [Fact]
     public async Task InvoluteRejectsEvenASingleKinkAtAClosedSeam() {
-        using NurbsCurve loop = Assert.IsType<NurbsCurve>(NurbsCurve.Create(periodic: false, 3, [Point3d.Origin, new Point3d(3d, 0d, 0d), new Point3d(0d, 3d, 0d), Point3d.Origin]));
+        using NurbsCurve loop = NurbsCurve.Create(periodic: false, 3, [Point3d.Origin, new Point3d(3d, 0d, 0d), new Point3d(0d, 3d, 0d), Point3d.Origin]);
+        Assert.NotNull(loop);
         _ = await Expect.FailReasonAsync(new CurveEdit.Involute(loop.Domain.Mid).Run(ModelGrid.Model, loop), RhinoReason.Invalid);
     }
 
     [Fact]
     public async Task EvoluteRejectsACubicWithAnInteriorInflection() {
-        using NurbsCurve cubic = Assert.IsType<NurbsCurve>(NurbsCurve.Create(
-            periodic: false, 3, [new Point3d(-3d, 0d, 0d), new Point3d(-1d, 1d, 0d), new Point3d(1d, 0d, 0d), new Point3d(3d, 3d, 0d)]));
+        using NurbsCurve cubic = NurbsCurve.Create(
+            periodic: false, 3, [new Point3d(-3d, 0d, 0d), new Point3d(-1d, 1d, 0d), new Point3d(1d, 0d, 0d), new Point3d(3d, 3d, 0d)]);
+        Assert.NotNull(cubic);
         _ = await Expect.FailReasonAsync(CurveEdit.Evolute.Run(ModelGrid.Model, cubic), RhinoReason.Invalid);
     }
 

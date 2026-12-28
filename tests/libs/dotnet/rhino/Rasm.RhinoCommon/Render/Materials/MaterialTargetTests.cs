@@ -14,8 +14,9 @@ namespace Rasm.RhinoCommon.Render.Tests.Materials;
 
 internal sealed record CornerBuilding(Guid Sill, Guid Screen, Guid Window, Guid Masonry, Guid Old) {
     internal static CornerBuilding Of(RhinoDoc doc) {
-        Guid old = Made("Old stock", Color.Firebrick).Id;
-        RenderMaterial stone = Made("Stone", Color.Beige);
+        using RenderMaterial stock = Made("Old stock", Color.Firebrick);
+        Guid old = stock.Id;
+        using RenderMaterial stone = Made("Stone", Color.Beige);
         int masonry = doc.Layers.Add(new Layer { Name = "Masonry" });
         doc.Layers[masonry].RenderMaterial = doc.RenderMaterials.Find(old);
 
@@ -37,7 +38,8 @@ internal sealed record CornerBuilding(Guid Sill, Guid Screen, Guid Window, Guid 
         Guid sill = doc.Objects.AddBrep(part);
         using ObjRef painted = new(doc, sill, new ComponentIndex(ComponentIndexType.BrepFace, 0));
         Assert.True(stone.AssignTo([painted], RenderMaterial.AssignToSubFaceChoices.Keep, RenderMaterial.AssignToBlockChoices.Never, bInteractive: false));
-        using Mesh screen = Assert.IsType<Mesh>(Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 1, 1, 1), 1, 1, 1));
+        using Mesh screen = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 1, 1, 1), 1, 1, 1);
+        Assert.NotNull(screen);
         return new(sill, doc.Objects.AddMesh(screen), doc.Objects.AddInstanceObject(window, Transform.Translation(20, 0, 0)), doc.Layers[masonry].Id, old);
 
         RenderMaterial Made(string name, Color color) {

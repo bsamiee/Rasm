@@ -59,7 +59,8 @@ public sealed class GeometryBooleanTests {
             Point3d first = origin + new Vector3d(size / 2d, size / 4d, size);
             Point3d last = first + size / 2d * Vector3d.YAxis;
             Vector3d rise = size / 2d * Vector3d.ZAxis;
-            using Brep sheet = Assert.IsType<Brep>(Brep.CreateFromCornerPoints(first - rise, last - rise, last + rise, first + rise, ModelGrid.Model.Absolute));
+            using Brep sheet = Brep.CreateFromCornerPoints(first - rise, last - rise, last + rise, first + rise, ModelGrid.Model.Absolute);
+            Assert.NotNull(sheet);
             Fault<RhinoReason> refusal = await Expect.FailReasonAsync(
                 new GeometryBoolean(SetOperation.Union).Run<Brep>(ModelGrid.Model, new Operands([block, sheet])), RhinoReason.Declined);
             Finding.Located location = Assert.IsType<Finding.Located>(Assert.Single(refusal.Findings));
@@ -101,8 +102,9 @@ public sealed class GeometryBooleanTests {
     public async Task ACutThatOnlyClosesAtALooserToleranceIsRefusedUnlessThatToleranceWasGiven(bool allowed) {
         double looser = 4d * ModelGrid.Model.Absolute;
         using Brep block = Assert.IsType<Brep>(new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep());
-        using Brep sheet = Assert.IsType<Brep>(Brep.CreateFromCornerPoints(
-            new Point3d(3, looser / 2d, -1), new Point3d(3, 7, -1), new Point3d(3, 7, 5), new Point3d(3, looser / 2d, 5), ModelGrid.Model.Absolute));
+        using Brep sheet = Brep.CreateFromCornerPoints(
+            new Point3d(3, looser / 2d, -1), new Point3d(3, 7, -1), new Point3d(3, 7, 5), new Point3d(3, looser / 2d, 5), ModelGrid.Model.Absolute);
+        Assert.NotNull(sheet);
         GeometryBoolean difference = new(SetOperation.Difference) { LooserTolerance = Conversions.Present(allowed, looser) };
         using BooleanShapes<Brep> cut = await RhinoHost.RunAsync(difference.Attempt<Brep>(ModelGrid.Model, new Operands([block], [sheet])));
         Assert.Equal(allowed ? Seq<int>() : Seq(0), cut.Refused.Bind(static row => row.At));
@@ -156,8 +158,10 @@ public sealed class GeometryBooleanTests {
     [InlineData(HostSetting.Disabled, HostSetting.Kept, true)]
     [InlineData(HostSetting.Kept, HostSetting.Enabled, true)]
     public async Task BooleansRefuseOverridesThatRequireTheSplitKernel(HostSetting coplanar, HostSetting ngons, bool split) {
-        using Mesh solid = Assert.IsType<Mesh>(Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 1, 1, 1));
-        using Mesh cutter = Assert.IsType<Mesh>(Mesh.CreateFromBox(new BoundingBox(1, -1, -1, 3, 4, 3), 1, 1, 1));
+        using Mesh solid = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 1, 1, 1);
+        Assert.NotNull(solid);
+        using Mesh cutter = Mesh.CreateFromBox(new BoundingBox(1, -1, -1, 3, 4, 3), 1, 1, 1);
+        Assert.NotNull(cutter);
         GeometryBoolean operation = new(split ? SetOperation.Split : SetOperation.Union) {
             Cutting = new MeshCutting { SplitAtCoplanar = coplanar, CreateNgons = ngons },
             ResolveSelfIntersections = split,
@@ -167,7 +171,8 @@ public sealed class GeometryBooleanTests {
 
     [Fact]
     public async Task AWallWithNothingToCutComesBackAsACopy() {
-        using Mesh wall = Assert.IsType<Mesh>(Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 1, 1, 1));
+        using Mesh wall = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 1, 1, 1);
+        Assert.NotNull(wall);
         using Shapes<Mesh> made = await RhinoHost.RunAsync(new GeometryBoolean(SetOperation.Difference).Run<Mesh>(ModelGrid.Model, new Operands([wall], [])));
         Mesh copy = Assert.Single(made.Values);
         Assert.NotSame(wall, copy);

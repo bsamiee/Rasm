@@ -17,7 +17,8 @@ public sealed class EdgeCurvesTests {
     [Fact]
     public async Task AClosedSubDHasNoNakedEdgesAndLeavesItsColdSurfaceMeshCacheUntouched() {
         using Mesh cage = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 2, 2, 1);
-        using SubD source = Assert.IsType<SubD>(SubD.CreateFromMesh(cage));
+        using SubD source = SubD.CreateFromMesh(cage);
+        Assert.NotNull(source);
         source.ClearEvaluationCache();
         using Shapes<Curve> curves = await RhinoHost.RunAsync(new EdgeCurves { Valence = Some(EdgeAdjacency.Naked) }.Run(ModelGrid.Model, source));
         Assert.Empty(curves.Values);
@@ -27,7 +28,8 @@ public sealed class EdgeCurvesTests {
     [Fact]
     public async Task SubDEdgesFollowTheLimitSurfaceUnderTheirOriginalIdsBeforeRedraw() {
         using Mesh cage = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 2, 2, 1);
-        using SubD source = Assert.IsType<SubD>(SubD.CreateFromMesh(cage));
+        using SubD source = SubD.CreateFromMesh(cage);
+        Assert.NotNull(source);
         source.ClearEvaluationCache();
         using Shapes<Curve> curves = await RhinoHost.RunAsync(new EdgeCurves().Run(ModelGrid.Model, source));
         _ = source.UpdateSurfaceMeshCache(lazyUpdate: false);
