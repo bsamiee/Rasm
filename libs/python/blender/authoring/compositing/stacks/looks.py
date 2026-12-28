@@ -65,6 +65,20 @@ class LastLook(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     brought: tuple[Name, ...] = ()
     aside: Mapping[Name, frozenset[Enabled]] = {}
 
+    def arranged(self, effects: SceneEffects, scope: ExitStack, /) -> Outcome[bool]:
+        """Puts each effect right ahead of the first one it stands in for, so that whatever reads the first of its kind reads the one that runs."""
+        scene, catalog, placed = effects.scene, effects.catalog, {held.owner.name: held for held in effects.entries()}
+
+        def moved(name: Name) -> Outcome[bool]:
+            order, owner, rank = scene.compositor_effects, placed[name].owner, catalog.rank(placed[name].effect)
+            index, target = order.find(name), min((order.find(other) for other in self.aside if other in placed and catalog.rank(placed[other].effect) == rank), default=len(order))
+            if index <= target:
+                return Ok(False)
+            scope.callback(move_effect, scene, owner, index)
+            return move_effect(scene, owner, target)
+
+        return completed(moved(name) for name in self.brought if name in placed).map(any)
+
 
 @final
 class SceneLook[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
@@ -128,13 +142,13 @@ class SceneLook[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=T
             with ExitStack() as rollback:
                 again = (Enabled.write(owners[name], flags, scope=rollback) for name, flags in back.items() if name in owners and not Enabled.read(owners[name]))
                 flagged = accumulated((*(Enabled.write(owners[name], frozenset(), scope=rollback) for name in look.last.aside), *again))
-                laid = flagged.bind(lambda ran: look._laid(effects, files=True, scope=rollback).bind(lambda wrote: look._ahead(effects, rollback).map(lambda moved: wrote or moved or any(ran))))
+                laid = flagged.bind(lambda ran: look._laid(effects, files=True, scope=rollback).bind(lambda wrote: look.last.arranged(effects, rollback).map(lambda moved: wrote or moved or any(ran))))
                 done = commit(laid, rollback, scope)
             return done.bind(lambda wrote: look._alone(effects, last.brought).map(lambda gone: wrote or gone))
 
         return self.joining(effects).bind(lambda pair: taken(*pair))
 
-    def joining(self, effects: SceneEffects, /) -> Outcome[tuple[LastLook, Self]]:
+    def joining(self, effects: SceneEffects, /, *, reserved: Collection[Name] = ()) -> Outcome[tuple[LastLook, Self]]:
         """Returns what the last look did to a scene, and this look as the scene takes it next.
 
         Each effect goes by a name that none of the artist's effects has. It stands in for one of theirs that holds the same controls, or that runs where one effect runs at a time.
@@ -160,7 +174,7 @@ class SceneLook[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=T
                 return Enabled.read(owner) or last.aside.get(owner.name, frozenset())
 
             def seated(found: tuple[bool, ...]) -> tuple[LastLook, Self]:
-                names = self.seats(effects, last)
+                names = self.seats(effects, last, reserved=reserved)
                 trace = LastLook(brought=names, aside={held.owner.name: ran(held.owner) for held, aside in zip(own, found, strict=True) if aside})
                 return last, msgspec.structs.replace(self, effects=dict(zip(names, self.effects.values(), strict=True)), last=trace)
 
@@ -168,10 +182,10 @@ class SceneLook[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=T
 
         return combined(last_look(effects), accumulated(catalog.find(type(entry.record)) for entry in self.effects.values())).bind(joined)
 
-    def seats(self, effects: SceneEffects, last: LastLook, /) -> tuple[Name, ...]:
+    def seats(self, effects: SceneEffects, last: LastLook, /, *, reserved: Collection[Name] = ()) -> tuple[Name, ...]:
         """Returns the name each effect of the look has in a scene after its last look: its own, or with a number where an effect of the artist holds that."""
         owners = {held.owner.name: held.effect.record for held in effects.entries() if held.owner.name in last.brought}
-        taken = frozenset(effects.scene.compositor_effects.keys()).difference(owners)
+        taken = frozenset(effects.scene.compositor_effects.keys()).difference(owners).union(reserved)
         limit = Descriptor.of(bpy.types.SceneCompositorEffect, "name", bpy.types.StringProperty).prop.length_max
 
         def seated(names: tuple[Name, ...], name: Name) -> tuple[Name, ...]:
@@ -191,20 +205,6 @@ class SceneLook[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=T
         layered = partial(stacks.write, stack, enables=self.enables, files=files, scope=scope) if stack.layers or stacks.entries() else lambda: Ok(False)
         placed = effects.write(self.effects, scope=scope).bind(lambda wrote: layered().map(lambda changed: wrote or changed))
         return placed.bind(lambda wrote: keep_look(effects, self.last, scope=scope).map(lambda _: wrote))
-
-    def _ahead(self, effects: SceneEffects, scope: ExitStack, /) -> Outcome[bool]:
-        """Puts each effect right ahead of the first one it stands in for, so that whatever reads the first of its kind reads the one that runs."""
-        scene, catalog, placed = effects.scene, effects.catalog, {held.owner.name: held for held in effects.entries()}
-
-        def moved(name: Name) -> Outcome[bool]:
-            order, owner, rank = scene.compositor_effects, placed[name].owner, catalog.rank(placed[name].effect)
-            index, target = order.find(name), min((order.find(other) for other in self.last.aside if catalog.rank(placed[other].effect) == rank), default=len(order))
-            if index <= target:
-                return Ok(False)
-            scope.callback(move_effect, scene, owner, index)
-            return move_effect(scene, owner, target)
-
-        return completed(map(moved, self.effects)).map(any)
 
     def _alone(self, effects: SceneEffects, leaving: Collection[Name], /) -> Outcome[bool]:
         """Removes those of the named effects the look lacks."""

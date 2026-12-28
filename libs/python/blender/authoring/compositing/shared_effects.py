@@ -17,7 +17,7 @@ from rasm.compositing.effects.declaration import CompositorEffect, Entry
 from rasm.compositing.effects.locks import ENTRY_LOCKS
 from rasm.compositing.panels.layer_stack import LayerStackEditor
 from rasm.compositing.stacks.layers import filled, LayerStack, structure, TITLE, values
-from rasm.compositing.stacks.looks import keep_look, Look, SceneLook
+from rasm.compositing.stacks.looks import keep_look, LastLook, Look, SceneLook
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.nodes.settings.contents import EditorSettings
@@ -100,13 +100,33 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def onto(held: Held, target: bpy.types.Scene) -> Outcome[EffectCopy]:
             def joined(current: Held, stored: Option[Held]) -> Outcome[EffectCopy]:
-                taken = stored.default_with(lambda: (matching(held[0], current[0]), current[1])) if keep_changes else current
-                (before, _), (theirs, _), (own, _) = taken, held, current
+                source, own = held[0], current[0]
+                if not keep_changes:
+                    return written(current, held, current)
+                taken = stored.default_with(lambda: (matching(source, own), current[1]))
+                if taken[1] != current[1]:
+                    protected = {*source.last.brought, *own.last.brought, *own.last.aside}
+                    plain = {name: entry for name, entry in source.effects.items() if name not in protected}
+                    local = msgspec.structs.replace(source, effects=plain)
+                    return written(taken, (local, held[1]), current)
+
+                def seated(pair: tuple[LastLook, SceneLook]) -> Outcome[EffectCopy]:
+                    _, look = pair
+                    names = dict(zip(brought, look.last.brought, strict=True))
+                    entries = {names.get(name, name): entry for name, entry in source.effects.items()}
+                    trace = LastLook(brought=look.last.brought, aside={**source.last.aside, **look.last.aside})
+                    return written(taken, (msgspec.structs.replace(source, effects=entries, last=trace), held[1]), current)
+
+                brought = {name: entry for name, entry in source.effects.items() if name in source.last.brought}
+                reserved = source.effects.keys() - brought.keys()
+                return SceneLook(effects=brought).joining(self.editor.commands.on(addon, target), reserved=reserved).bind(seated)
+
+            def written(taken: Held, supplied: Held, current: Held) -> Outcome[EffectCopy]:
+                before, theirs, own = taken[0], supplied[0], current[0]
+                layers = joined_stack(catalog, before.stack, theirs.stack, own.stack) if taken[1] == current[1] else Ok(own.stack)
                 shared = ((name, before.effects.get(name, own.effects[name]), entry, own.effects[name]) for name, entry in theirs.effects.items() if name in own.effects)
                 entries = accumulated(joined_entry(catalog, prior, entry, mine).map(lambda found, name=name: (name, found)) for name, prior, entry, mine in shared)
-                return combined(entries.map(dict[Name, Entry]), joined_stack(catalog, before.stack, theirs.stack, own.stack)).bind(
-                    lambda effects, stack: self._written(addon, target, taken, held, current, SceneLook(effects=effects, stack=stack))
-                )
+                return combined(entries.map(dict[Name, Entry]), layers).bind(lambda effects, stack: self._written(addon, target, taken, supplied, current, SceneLook(effects=effects, stack=stack)))
 
             return combined(self.read(addon, target), self.taken(addon, target)).bind(joined)
 
@@ -119,27 +139,37 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         following = {name: shared.effects.get(name, entry) for name, entry in theirs.effects.items() if name in own or name not in before.effects}
         arranged = tuple(filter(following.__contains__, own)) == tuple(filter(following.__contains__, before.effects))
         recipe = following if arranged else {name: following[name] for name in dict.fromkeys((*own, *following)) if name in following}
-        dropped = tuple(name for name, value in own.items() if name not in theirs.effects and value == before.effects.get(name))
-        enables = joined_flags(before.enables, theirs.enables, mine.enables)
+        enables = joined_flags(before.enables, theirs.enables, mine.enables) if shown == picked else mine.enables
         look, came = (wanted, theirs.last) if shown == picked else (shown, mine.last)
+        protected = {*came.brought, *came.aside}
+        leaving = tuple(
+            name
+            for name, value in own.items()
+            if name not in theirs.effects and name not in protected and value == before.effects.get(name) and (name not in before.last.brought or name in mine.last.brought)
+        )
+        back = {name: flags for name, flags in mine.last.aside.items() if name in own and name not in recipe and name not in leaving and not own[name].enables}
+        flags = {**back, **{name: frozenset[Enabled]() for name in came.aside if name in own and name not in recipe}}
+        switches = {name: msgspec.structs.replace(entry, enables=flags[name]) for name, entry in own.items() if name in flags and shown == picked and flags[name] != entry.enables}
         rewritten = any(value != own.get(name) for name, value in recipe.items()) or tuple(filter(own.__contains__, recipe)) != tuple(filter(recipe.__contains__, own))
         restacked = stack is not None and (stack != mine.stack or enables != mine.enables)
+        locks = ENTRY_LOCKS.read(addon, scene)
+        dropped = locks.map(lambda held: tuple(name for name in leaving if not held.of(name)))
         with ExitStack() as rollback:
             wrote = (
-                ENTRY_LOCKS
-                .read(addon, scene)
-                .bind(lambda locks: effects.write(recipe, locks=locks.held, scope=rollback) if rewritten else Ok(False))
+                locks
+                .bind(lambda held: effects.write(recipe, locks=held.held, scope=rollback) if rewritten else Ok(False))
                 .bind(lambda _: stacks.write(stack, enables=enables, scope=rollback) if stack is not None and restacked else Ok(False))
                 .bind(lambda _: keep_look(effects, came, scope=rollback))
+                .bind(lambda _: locks.bind(lambda held: effects.write(switches, locks=held.held, scope=rollback) if switches else Ok(False)))
+                .bind(lambda switched: came.arranged(effects, rollback).map(lambda moved: switched or moved))
             )
             placed = commit(wrote, rollback)
         kept = (*(name for name, value in recipe.items() if value != theirs.effects[name]), *((TITLE,) if stack is not None and theirs.stack is not None and stack != theirs.stack else ()))
         return (
             placed
-            .bind(lambda _: effects.clear(dropped))
-            .bind(lambda _: Ok(False) if look == shown else self.editor.pick(addon, scene, *look))
-            .bind(lambda _: self.remember(addon, scene, held))
-            .map(lambda _: EffectCopy(changed=rewritten or bool(dropped) or restacked or look != shown, kept=kept))
+            .bind(lambda moved: dropped.bind(effects.clear).map(lambda gone: moved or gone))
+            .bind(lambda changed: Ok(changed) if look == shown else self.editor.pick(addon, scene, *look).map(lambda picked: picked or changed))
+            .bind(lambda changed: self.remember(addon, scene, held).map(lambda _: EffectCopy(changed=rewritten or changed or restacked, kept=kept)))
         )
 
 
@@ -186,8 +216,12 @@ def joined_stack(catalog: EffectCatalog, taken: LayerStack | None, source: Layer
 
 
 def matching(source: SceneLook, own: SceneLook, /) -> SceneLook:
-    """Returns what a scene that never took any effect shares with a source by name, so that a first copy brings every effect and removes none."""
-    return msgspec.structs.replace(own, effects={name: value for name, value in own.effects.items() if name in source.effects}, stack=None if source.stack is None else own.stack)
+    """Names shared by ordinary effects on the first copy, and the old look the incoming one replaces."""
+    return msgspec.structs.replace(
+        own,
+        effects={name: value for name, value in own.effects.items() if name in own.last.brought or (name in source.effects and name not in source.last.brought)},
+        stack=None if source.stack is None else own.stack,
+    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
