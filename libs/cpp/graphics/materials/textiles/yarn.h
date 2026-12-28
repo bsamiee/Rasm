@@ -865,7 +865,7 @@ static inline auto average_yarn_appearance(const material_yarn& yarn, const floa
 
 // --- [SHADING]
 
-static inline auto shade_yarn_section(const material_yarn& yarn, const Yarn_section& section, const float3 dyed, const metal::float2x2 footprint) -> Cloth_sample {
+static inline auto shade_yarn_section(const material_yarn& yarn, const Yarn_section& section, const float3 dyed, const metal::float2x2 footprint, const float shadow = 0.0F) -> Cloth_sample {
     const material_fiber fiber = with<&material_fiber::run>(yarn.fiber, section.projected_run);
     const Dual<2> smooth = section.height - Dual<2>(section.worn, section.wear);
     const auto fibered = [&] {
@@ -911,7 +911,8 @@ static inline auto shade_yarn_section(const material_yarn& yarn, const Yarn_sect
                               : fiber.diameter > 0.0F ? fibered()
                                                       : Cloth_sample::lying(fiber, 0.0F, float3(section.heading, 0.0F), slope_normal(smooth.slope), smooth, 0.0F, section.key);
     const float level = seen.height - section.flank.sunk;
-    return with<&Cloth_sample::height, &Cloth_sample::relief, &Cloth_sample::hung>(seen, level, seen.relief + level * level - seen.height * seen.height, section.flank.aside);
+    return with<&Cloth_sample::height, &Cloth_sample::relief, &Cloth_sample::hung, &Cloth_sample::open>(
+        seen, level, seen.relief + level * level - seen.height * seen.height, section.flank.aside, 1.0F - shadow);
 }
 
 // --- [DYES]

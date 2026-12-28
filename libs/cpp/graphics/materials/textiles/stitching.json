@@ -153,6 +153,7 @@
     },
     "material_laid_work": {
         "manila_rope": { "lines": { "pitch": [0.018, 0.0] }, "cords": [{ "name": "rope", "base": "hawser" }], "layers": 2, "seed": 1 },
+        "wound_manila": { "base": "manila_rope", "source": "Estimated for one continuous cord laid in touching turns", "cords": { "rope": { "strand": { "plies": 18, "ply_press": 0.72, "fiber": { "disorder": 0.09 } }, "strands": 1, "turn": 0, "compression": 0.34 } }, "layers": 1 },
         "wire_rope": { "source": "Wound on a drum over an alloy, which the wires are drawn from", "lines": { "pitch": [0.0122, 0.0] }, "cords": [{ "name": "rope", "base": "wire_rope" }], "layers": 2, "seed": 5 },
         "broken_wire_rope": { "source": "One strand parted in the turn 6 mm down, its wires sprung out of the lay", "base": "wire_rope", "stretches": [{ "at": [0.02, 0.0061], "length": 0.004, "strands": 1 }] },
         "paracord": { "lines": { "pitch": [0.0041, 0.0] }, "cords": [{ "name": "cord", "base": "paracord" }], "layers": 2, "sinking": 0.1, "seed": 6 },

@@ -618,8 +618,7 @@ template <bool Embedded>
                         const Dual<2> along = point[1 - int(side)];
                         const float3 colored = dyed_at(side, strand, along.value, metal::length(along.slope * footprint), traced[1].value);
                         const float gap = pressed[1U - side] * (1.0F - own.crest) + 0.5F * pressed[side] * (1.0F - own.facing);
-                        const Cloth_sample lit =
-                            with<&Cloth_sample::open>(shade_yarn_section(rubbed(strand.yarns->yarn, straight), own, colored, footprint), 1.0F - fiber_horizon(gap, pitch[1U - side]));
+                        const Cloth_sample lit = shade_yarn_section(rubbed(strand.yarns->yarn, straight), own, colored, footprint, fiber_horizon(gap, pitch[1U - side]));
                         return side == 0U ? Crossed_sample{lit, {}} : Crossed_sample{{}, lit};
                     },
                     footprint);

@@ -618,7 +618,9 @@ inline auto material_cord::sampled(const Cordage& work, const Cord_path& path, c
         };
         const Strand_place place{path.key, number, path.along, path.across.value * pressed / radius, 2.0F * radius * pressed, concerned(number), crown};
         const Yarn_section section = work.state(strand.breaking, cut, place, path.heading, point, pixel).section(yarn, own, place.thickness, footprint);
-        return section.cover > 0.0F ? shade_yarn_section(yarn, section, dyed_at(yarn, float3(yarn.color), path.heading), footprint) * section.area() : Cloth_sample{};
+        const float depth = metal::max(path.lift.value + form.rise - section.height.value + section.flank.sunk, 0.0F);
+        const float shadow = path.pitch > 0.0F ? fiber_horizon(depth, metal::fdim(path.pitch, metal::abs(path.across.value))) : 0.0F;
+        return section.cover > 0.0F ? shade_yarn_section(yarn, section, dyed_at(yarn, float3(yarn.color), path.heading), footprint, shadow) * section.area() : Cloth_sample{};
     };
 
     const auto crossed = [&] {
@@ -719,8 +721,7 @@ inline auto material_cord::sampled(const Cordage& work, const Cord_path& path, c
                 const float place = strand_of(number_of(index), side_of(index));
                 const auto& own = sections[index];
                 const float3 color = dyed_at(strand, dyed(float2(place, place + 1.0F)), own.heading);
-                const Cloth_sample seen = shade_yarn_section(strand, own, color, footprint);
-                return with<&Cloth_sample::open>(seen, 1.0F - fiber_horizon(metal::max(crest - own.height.value, 0.0F), 2.0F * half_width));
+                return shade_yarn_section(strand, own, color, footprint, fiber_horizon(metal::fdim(crest, own.height.value), 2.0F * half_width));
             },
             footprint);
         const auto filled = [&] { return outer + alone(inner(), 1.0F, -1.0F, {}) * (1.0F - outer.area()); };
@@ -747,10 +748,12 @@ inline auto material_cord::averaged(const Cordage& work, const Cord_path& path, 
     const float2 aside(-path.heading.y, path.heading.x);
     const float rounded = laid_round ? metal::atanh(flank) / flank - 1.0F : 0.0F;
     const float lost = metal::min((2.0F / 3.0F) * worn.abrasion, 0.25F * strand.diameter);
-    const float grooved = laid() ? 0.5F * fiber_horizon(0.5F * strand.diameter, strand.diameter) : 0.0F;
+    const float hollow = (1.0F - M_PI_4_F) * form.rise;
+    const float between = path.pitch > 0.0F ? fiber_horizon(hollow, metal::max(path.pitch - 0.5F * form.breadth, form.breadth)) : 0.0F;
+    const float grooved = laid() ? 0.5F * fiber_horizon(0.5F * strand.diameter, strand.diameter) : between;
     const float left = 1.0F - work.missing(strand.breaking, 2.0F * form.rise, spacing);
     return with<&Cloth_sample::power, &Cloth_sample::height, &Cloth_sample::open>(
-               mean, mean.power + rounded * float3(aside * aside, aside.x * aside.y), path.lift.value + 0.25F * M_PI_F * form.rise - lost, mean.open * (1.0F - grooved))
+               mean, mean.power + rounded * float3(aside * aside, aside.x * aside.y), path.lift.value + form.rise - hollow - lost, mean.open * (1.0F - grooved))
            * left;
 }
 

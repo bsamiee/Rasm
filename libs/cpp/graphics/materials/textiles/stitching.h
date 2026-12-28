@@ -651,7 +651,9 @@ template <typename State, typename Step>
                 const auto averaged = [&](const Cloth_sample sum, const Stitch_line& line) {
                     const uint named = work.named(line.number);
                     const Dual<2> cover = rows.covered(line, work.width(named), width, lines_seen) * metal::saturate(1.0F - sum.cover);
-                    const Cord_path path{.along = line.along, .across = line.across, .heading = line.heading, .lift = loft - sunk, .number = line.number, .key = line.draw.y, .round = line.round};
+                    const Cord_path path{
+                        .along = line.along, .across = line.across, .heading = line.heading, .lift = loft - sunk, .number = line.number, .key = line.draw.y, .pitch = pitch, .round = line.round
+                    };
                     return cover.value > 0.0F ? sum + work.averaged(named, path, length, width) * cover : sum;
                 };
                 const Cloth_sample seen = rows.visited(held.stock.point.xy, reach, Cloth_sample{}, averaged, ways_of(layer), offset(layer), layer);

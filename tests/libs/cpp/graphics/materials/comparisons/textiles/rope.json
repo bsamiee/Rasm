@@ -8,29 +8,9 @@
         "formed": [
             {
                 "stage": "material_laid_work",
-                "base": "manila_rope",
-                "cords": {
-                    "rope": {
-                        "strand": {
-                            "color": [0.23, 0.17, 0.093],
-                            "melange": { "blend": { "color": [0.29, 0.22, 0.13] } },
-                            "diameter": 0.01753,
-                            "plies": 24,
-                            "ply_twist": -1.67,
-                            "twist": 16,
-                            "looseness": 0.05,
-                            "shade": 0.068,
-                            "fiber": { "diameter": 0.000135, "relief": 0.136, "disorder": 0.09 },
-                            "unevenness": 0.018,
-                            "ply_press": 0.94
-                        },
-                        "strands": 1,
-                        "compression": 0.561,
-                        "turn": 0
-                    }
-                },
-                "lines": { "pitch": [0.021, 0], "direction": [0.506, 0] },
-                "layers": 1
+                "base": "wound_manila",
+                "cords": { "rope": { "strand": { "color": [0.23, 0.17, 0.093], "melange": { "blend": { "color": [0.29, 0.22, 0.13] } }, "diameter": 0.01696, "ply_twist": -2.8, "twist": 11, "looseness": 0.05, "shade": 0.068, "fiber": { "diameter": 0.000135, "relief": 0.136 }, "unevenness": 0.014 } } },
+                "lines": { "pitch": [0.021, 0], "direction": [0.506, 0] }
             }
         ]
     },
@@ -42,29 +22,13 @@
         "formed": [
             {
                 "stage": "material_laid_work",
-                "base": "manila_rope",
+                "base": "wound_manila",
                 "cords": {
                     "rope": {
-                        "strand": {
-                            "color": [0.335, 0.32, 0.289],
-                            "melange": { "blend": { "color": [0.36, 0.34, 0.3] } },
-                            "diameter": 0.0313,
-                            "ply_twist": -2.31,
-                            "twist": 19,
-                            "plies": 24,
-                            "looseness": 0.069,
-                            "shade": 0.088,
-                            "fiber": { "diameter": 0.000292, "relief": 0.192, "disorder": 0.09 },
-                            "unevenness": 0.037,
-                            "ply_press": 0.94
-                        },
-                        "turn": 0,
-                        "strands": 1,
-                        "compression": 0.505
+                        "strand": { "color": [0.335, 0.32, 0.289], "melange": { "blend": { "color": [0.36, 0.34, 0.3] } }, "diameter": 0.0317, "ply_twist": -2.31, "twist": 19, "plies": 24, "looseness": 0.069, "shade": 0.088, "fiber": { "diameter": 0.000292, "relief": 0.192 }, "unevenness": 0.037, "ply_press": 0.86 }
                     }
                 },
-                "lines": { "pitch": [0.039, 0], "direction": [-0.711, 0] },
-                "layers": 1
+                "lines": { "pitch": [0.039, 0], "direction": [-0.711, 0] }
             },
             { "stage": "material_hairs", "base": "manila", "strands": { "density": 0.003 } }
         ],
