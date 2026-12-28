@@ -81,7 +81,11 @@ extension ChartFrame {
     @concurrent public func hit(
         at place: CGPoint, of layers: [any ChartLayer], size: CGSize, scale: CGFloat = 1, reach: CGFloat = 4, on renderer: Renderer? = nil
     ) async throws(RenderingError) -> ChartHit? {
-        let renderer = try renderer ?? Renderer.shared
+        let renderer =
+            switch renderer {
+            case let renderer?: renderer
+            case nil: try Renderer.shared
+            }
         let session = ComputeEffectSession(device: renderer.device)
         let side = 2 * Int((max(0, reach) * scale).rounded(.up)) + 1
         func square(_ format: MTLPixelFormat, _ storage: MTLStorageMode) throws(RenderingError) -> any MTLTexture {

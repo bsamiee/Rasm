@@ -91,12 +91,13 @@ extension ColorScale {
 
 extension ColorScale: Ranged {
     public func refusals(in _: Void) -> [RenderingError.Refusal] {
-        unsafe scale.refusals + (lines?.refusals ?? []) + missing.hatch.refusals + chart_scaled.refusals(of: smoothing, at: \.smoothing)
+        let parts: [[RenderingError.Refusal]] = unsafe [scale.refusals, lines.refusals, missing.hatch.refusals, chart_scaled.refusals(of: smoothing, at: \.smoothing)]
+        return Array(parts.joined())
     }
 }
 
 extension SIMD4<Float> { func faded(by share: Float) -> Self { Self(x, y, z, w * min(max(share, 0), 1)) } }
 
 extension field_response {
-    init(of knots: [field_knot], blend: field_blend) { self = unsafe Self(knots: field_knot_rows(first: nil, count: UInt32(knots.count), offset: 0), blend: blend, measure: .value) }
+    init(of knots: [field_knot], blend: field_blend) { unsafe self.init(knots: field_knot_rows(first: nil, count: UInt32(knots.count), offset: 0), blend: blend, measure: .value) }
 }
