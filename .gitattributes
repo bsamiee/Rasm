@@ -40,6 +40,7 @@
 *.xctestplan linguist-language=JSON
 *.xcworkspacedata linguist-language=XML
 AnalyzerReleases.*.md linguist-generated=true
+docs/**/*.html linguist-generated=true -diff
 
 # --- [LOCK] -----------------------------------------------------------------------------
 
