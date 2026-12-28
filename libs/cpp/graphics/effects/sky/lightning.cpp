@@ -11,7 +11,6 @@
 #include <iterator>
 #include <limits>
 #include <numbers>
-#include <numeric>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -42,7 +41,7 @@ constexpr auto unbounded = std::numeric_limits<double>::max();
 constexpr auto channel_forks = 7U;
 constexpr auto faintest = 0x1p-10;
 
-enum class Use : std::uint32_t { width, chance, place, turn, side, length };
+enum class Use : std::uint32_t { width, chance, place, side, length, pause, current };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -88,6 +87,11 @@ struct Growth {
     auto forked(std::uint32_t number) && -> Growth;
 };
 
+struct Stroke {
+    double start;
+    double light;
+};
+
 struct Shine {
     float flash;
     float afterglow;
@@ -115,7 +119,7 @@ struct Piece {
 
 auto placed(packed_float3 position) -> simd_float3 { return simd_make_float3(position.x, position.y, position.z); }
 
-auto packed(simd_float3 position) -> packed_float3 { return {position.x, position.y, position.z}; }
+auto packed(simd_float3 position) -> packed_float3 { return {.x = position.x, .y = position.y, .z = position.z}; }
 
 auto directed(simd_float3 way) -> simd_float3 {
     const auto length = simd_length(way);
@@ -125,7 +129,7 @@ auto directed(simd_float3 way) -> simd_float3 {
 auto beside(simd_float3 way) -> simd_float3 { return directed(simd_cross(std::abs(way.x) < 0.6F ? simd_make_float3(1.0F, 0.0F, 0.0F) : simd_make_float3(0.0F, 1.0F, 0.0F), way)); }
 
 auto mixed(const packed_float3& first, float one, const packed_float3& second, float other) -> packed_float3 {
-    return {(first.x * one) + (second.x * other), (first.y * one) + (second.y * other), (first.z * one) + (second.z * other)};
+    return {.x = (first.x * one) + (second.x * other), .y = (first.y * one) + (second.y * other), .z = (first.z * one) + (second.z * other)};
 }
 
 auto greatest(const packed_float3& color) -> float { return std::max({color.x, color.y, color.z}); }
@@ -155,9 +159,10 @@ auto Growth::forked(std::uint32_t number) && -> Growth {
         const auto across = beside(heading);
         const auto free = (std::cos(around) * across) + (std::sin(around) * simd_cross(heading, across));
         const auto side = simd_length_squared(facing) > 0.0F ? (number % 2U == 0U ? 1.0F : -1.0F) * directed(simd_cross(facing, heading)) : free;
-        const auto turn = channel.spread * (1.0F + (0.5F * draws.varied(number, Use::turn)));
+        const auto longer = 0.5F * draws.varied(number, Use::length);
+        const auto turn = channel.spread * (1.0F - longer);
         const auto path = along(parent);
-        const auto length = channel.fork_length * (path.back().distance - path.front().distance) * (1.0F + (0.5F * draws.varied(number, Use::length)));
+        const auto length = channel.fork_length * (path.back().distance - path.front().distance) * (1.0F + longer);
         const auto end = start + (length * ((std::cos(turn) * heading) + (std::sin(turn) * side)));
         const std::array guide{
             field_branch_station{.position = anchor.position, .distance = anchor.distance, .order = anchor.order + 1U},
@@ -213,22 +218,35 @@ auto grown(const effect_lightning_channel& channel, std::span<const field_branch
 
 // --- [LIGHT]
 
-auto moment_of(const effect_lightning_flash& flash, double struck, double seconds, double shutter) -> Moment {
-    const auto kept = [&](double start, double fall) {
-        const auto time = std::max(fall, 1e-9);
-        const auto sent = [&](double until) { return -time * std::expm1(-std::max(until - start, 0.0) / time); };
-        return shutter > 0.0 ? (sent(seconds + shutter) - sent(seconds)) / shutter : seconds >= start ? std::exp((start - seconds) / time) : 0.0;
+auto strokes_of(const effect_lightning& lightning, double struck) -> std::vector<Stroke> {
+    const auto& flash = lightning.flash;
+    const Draws draws{lightning.channel.bends};
+    const auto drawn = [&](std::uint32_t stroke, Use use) { return std::exp(double{flash.variety} * ((2.0 * double{draws.steady(stroke, use)}) - 1.0)); };
+    std::vector<Stroke> strokes(flash.strokes, Stroke{.start = struck, .light = 1.0});
+    std::ranges::for_each(std::views::indices(flash.strokes) | std::views::drop(1), [&](std::uint32_t stroke) {
+        strokes[stroke] = {.start = strokes[stroke - 1U].start + (double{flash.pause} * drawn(stroke, Use::pause)), .light = std::pow(double{flash.repeat}, stroke) * drawn(stroke, Use::current)};
+    });
+    return strokes;
+}
+
+auto moment_of(const effect_lightning& lightning, double struck) -> Moment {
+    const auto& flash = lightning.flash;
+    const auto seconds = double{lightning.seconds};
+    const auto shutter = double{lightning.shutter};
+    const auto strokes = strokes_of(lightning, struck);
+    const auto kept = [&](const Stroke& stroke, float fall) {
+        const auto time = std::max(double{fall}, 1e-9);
+        const auto sent = [&](double until) { return -time * std::expm1(-std::max(until - stroke.start, 0.0) / time); };
+        return stroke.light * (shutter > 0.0 ? (sent(seconds + shutter) - sent(seconds)) / shutter : seconds >= stroke.start ? std::exp((stroke.start - seconds) / time) : 0.0);
     };
-    const auto strokes = std::views::indices(flash.strokes);
-    const auto summed = [&](double fall) {
-        return std::ranges::fold_left(
-            strokes, 0.0, [&](double held, std::uint32_t stroke) { return held + (std::pow(double{flash.repeat}, stroke) * kept(struck + (stroke * double{flash.pause}), fall)); });
-    };
+    const auto summed = [&](float fall) { return std::ranges::fold_left(strokes, 0.0, [&](double held, const Stroke& stroke) { return held + kept(stroke, fall); }); };
     const auto shown = std::min(seconds + shutter, struck) - std::max(seconds, 0.0);
-    const auto leading = flash.leader * (shutter > 0.0 ? std::max(shown, 0.0) / shutter : seconds >= 0.0 && seconds < struck ? 1.0 : 0.0);
+    const auto leading = double{flash.leader} * (shutter > 0.0 ? std::max(shown, 0.0) / shutter : seconds >= 0.0 && seconds < struck ? 1.0 : 0.0);
+    const auto first = [&](float fall) { return double{flash.forks} * kept(strokes.front(), fall); };
+    const auto afterglow = double{flash.afterglow};
     return {
-        .channel = {.flash = static_cast<float>(summed(flash.decay) + leading), .afterglow = static_cast<float>(flash.afterglow * summed(flash.cooling))},
-        .forks = {.flash = static_cast<float>((flash.forks * kept(struck, flash.decay)) + leading), .afterglow = static_cast<float>(flash.forks * flash.afterglow * kept(struck, flash.cooling))},
+        .channel = {.flash = static_cast<float>(summed(flash.decay) + leading), .afterglow = static_cast<float>(afterglow * summed(flash.cooling))},
+        .forks = {.flash = static_cast<float>(first(flash.decay) + leading), .afterglow = static_cast<float>(afterglow * first(flash.cooling))},
         .front = static_cast<float>(std::min(seconds + shutter, struck))
     };
 }
@@ -236,9 +254,11 @@ auto moment_of(const effect_lightning_flash& flash, double struck, double second
 auto bolt_of(const effect_lightning& lightning) -> Bolt {
     auto rows = grown(lightning.channel, scheduling::listed(lightning.way, lightning.way_count));
     const auto on_way = rows | std::views::take_while([](const field_branch_station& station) static { return station.order == 0U; }) | std::views::transform(&field_branch_station::arrival);
-    const auto struck = std::ranges::fold_left(on_way, 0.0F, [](float held, float next) static { return std::max(held, next); });
-    return {.rows = std::move(rows), .moment = moment_of(lightning.flash, struck, lightning.seconds, lightning.shutter)};
+    const auto moment = moment_of(lightning, double{std::ranges::fold_left(on_way, 0.0F, [](float held, float next) static { return std::max(held, next); })});
+    return {.rows = std::move(rows), .moment = moment};
 }
+
+auto widest_of(std::span<const field_branch_station> rows) -> float { return std::ranges::max(rows | std::views::transform(&field_branch_station::radius)); }
 
 auto light_of(const effect_lightning& lightning, const packed_float3& hot, const Shine& shine) -> packed_float3 {
     return mixed(hot, lightning.light * shine.flash, lightning.gas.cooling, lightning.light * shine.afterglow);
@@ -255,18 +275,19 @@ auto drawing_of(const effect_lightning& lightning, const Bolt& bolt, std::size_t
     const auto& moment = bolt.moment;
     const std::array halos{light_of(lightning, lightning.gas.halo, moment.channel), light_of(lightning, lightning.gas.halo, moment.forks)};
     const std::array cores{light_of(lightning, lightning.gas.core, moment.channel), light_of(lightning, lightning.gas.core, moment.forks)};
-    const auto widest = std::ranges::max(bolt.rows | std::views::transform(&field_branch_station::radius));
+    const auto widest = widest_of(bolt.rows);
     const auto glow = lightning.air > 0.0F ? lightning.glow : 0.0F;
-    const auto source = double{widest} * glow * std::max(greatest(halos[0]), greatest(halos[1]));
+    const auto source = widest * glow * std::max(greatest(halos[0]), greatest(halos[1]));
     return {
         .view = lightning.view,
         .core = {cores[0], cores[1]},
         .halo = {halos[0], halos[1]},
         .glow = glow,
         .extinction = glow > 0.0F ? 1.0F / lightning.air : 0.0F,
-        .support = source > 0.0 ? static_cast<float>(support_of(source, lightning.air)) : std::numeric_limits<float>::epsilon(),
+        .support = source > 0.0F ? static_cast<float>(support_of(double{source}, double{lightning.air})) : std::numeric_limits<float>::epsilon(),
         .front = moment.front,
         .brightening = std::exp2(lightning.brightening * moment.channel.flash),
+        .widest = widest,
         .tree_bytes = static_cast<std::uint32_t>(tree_bytes),
         .source = lightning.source,
         .destination = lightning.destination
@@ -294,15 +315,17 @@ auto block_of(const effect_lightning& lightning) -> std::vector<std::byte> {
 // --- [LAMPS]
 
 auto pieces_of(std::span<const field_branch_station> rows, std::size_t first, std::size_t last, std::size_t count) -> std::vector<Piece> {
+    const auto widest = std::max(widest_of(rows), std::numeric_limits<float>::min());
     const auto whole = last - first;
     const auto piece = [&](std::size_t place) {
         const auto start = first + (whole * place / count);
         const auto end = first + (whole * (place + 1U) / count);
-        return std::ranges::fold_left(rows.subspan(start, end - start), Piece{.first = start, .last = end - 1U}, [&](Piece held, const field_branch_station& to) {
+        return std::ranges::fold_left(rows.subspan(start, end - start), Piece{.first = start, .last = end - 1U, .length = 0.0F, .area = 0.0F}, [&](Piece held, const field_branch_station& to) {
             const auto& from = rows[to.parent - 1U];
             const auto length = simd_distance(placed(to.position), placed(from.position));
+            const auto radius = 0.5F * (from.radius + to.radius);
             held.length += length;
-            held.area += 0.5F * (from.radius + to.radius) * length;
+            held.area += radius * length * (to.order > 0U ? std::sqrt(std::min(radius / widest, 1.0F)) : 1.0F);
             return held;
         });
     };
@@ -357,16 +380,16 @@ auto lamps_of(const effect_lightning& lightning, std::size_t capacity) -> std::v
 
 auto drawable(const effect_lightning& lightning) -> std::expected<void, scheduling_refusal> {
     const auto count = scheduling::listed(lightning.way, lightning.way_count).size();
-    const auto pieces = std::bit_width(field_tree_leaf_limit / (4U * std::max(count, 1UZ)));
-    return within("way_count", static_cast<double>(count), 2.0, field_tree_leaf_limit / 4U)
-        .and_then([&] { return within("channel.width", lightning.channel.width, 0.0, unbounded); })
+    const auto pieces = std::bit_width(std::size_t{field_tree_leaf_limit} / (4U * std::max(count, 1UZ)));
+    return within("way_count", static_cast<double>(count), 2.0, static_cast<double>(field_tree_leaf_limit) / 4.0)
+        .and_then([&] { return within("channel.width", double{lightning.channel.width}, 0.0, unbounded); })
         .and_then([&] { return within("channel.forks", lightning.channel.forks, 0.0, effect_lightning_fork_limit); })
         .and_then([&] { return within("channel.bends.depth", lightning.channel.bends.depth, 0.0, std::min(static_cast<double>(pieces - 1), 12.0)); })
         .and_then([&] { return within("flash.strokes", lightning.flash.strokes, 1.0, effect_lightning_stroke_limit); })
-        .and_then([&] { return within("light", lightning.light, 0.0, unbounded); })
-        .and_then([&] { return within("glow", lightning.glow, 0.0, unbounded); })
-        .and_then([&] { return within("air", lightning.air, 0.0, std::numeric_limits<double>::infinity()); })
-        .and_then([&] { return within("shutter", lightning.shutter, 0.0, unbounded); });
+        .and_then([&] { return within("light", double{lightning.light}, 0.0, unbounded); })
+        .and_then([&] { return within("glow", double{lightning.glow}, 0.0, unbounded); })
+        .and_then([&] { return within("air", double{lightning.air}, 0.0, std::numeric_limits<double>::infinity()); })
+        .and_then([&] { return within("shutter", double{lightning.shutter}, 0.0, unbounded); });
 }
 
 auto planned(const effect_lightning& lightning, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

@@ -31,7 +31,8 @@ typedef struct effect_lightning_channel {
     uint32_t forks PARAMETER(parameter_unit_one, 0, effect_lightning_fork_limit, "Most forks. The first seven leave the channel, the others leave those") USUAL(0, 31);
     float chance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those forks that grow");
     float fork_length PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Length of a fork over that of the channel it leaves") USUAL(0.1F, 0.8F);
-    float spread PARAMETER(parameter_unit_radian, 0.0F, 3.14159265F, "Angle by which a fork turns off its channel") USUAL(0.2F, 1.0F);
+    float spread PARAMETER(parameter_unit_radian, 0.0F, 3.14159265F, "Mean angle by which a fork turns off its channel. A short one turns up to half as far again, a long one half as far")
+        USUAL(0.2F, 1.0F);
     float speed PARAMETER(parameter_unit_meter_per_second, 0.0F, INFINITY, "Speed at which the leader feels its way. 0 keeps the arrivals the way states") USUAL(0.0F, 1.0e+6F);
     field_branch_bends bends MEANING("Bends of the way. A fork takes two halvings less");
 } effect_lightning_channel;
@@ -39,12 +40,14 @@ typedef struct effect_lightning_channel {
 typedef struct effect_lightning_flash {
     uint32_t strokes PARAMETER(parameter_unit_one, 1, effect_lightning_stroke_limit, "Times it strikes down the same channel") USUAL(1, 6);
     float pause PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time from one stroke to the next") USUAL(0.02F, 0.4F);
+    float variety PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Spread of those times and of the light of each stroke, as an exponent. 0 repeats them alike") USUAL(0.0F, 1.0F);
     float decay PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time in which the light of a stroke falls to 1/e") USUAL(0.001F, 0.2F);
     float repeat PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of each stroke over that of the one before it") USUAL(0.4F, 1.0F);
     float afterglow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light the channel keeps after a stroke, over that of the stroke") USUAL(0.0F, 0.3F);
     float cooling PARAMETER(parameter_unit_second, 0.0F, 60.0F, "Time in which that light falls to 1/e") USUAL(0.02F, 1.0F);
     float leader PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of the leader on its way over that of the first stroke") USUAL(0.0F, 0.1F);
-    float forks PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of the forks over that of the channel. They shine in the first stroke alone") USUAL(0.2F, 1.0F);
+    float forks PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of a fork where it leaves over that of the channel. It fades toward the tip, and forks shine in the first stroke alone")
+        USUAL(0.2F, 1.0F);
 } effect_lightning_flash;
 
 typedef struct effect_lightning_gas {
@@ -62,14 +65,15 @@ typedef struct effect_lightning_drawing {
     float support MEANING("Distance from the core at which its light ends");
     float front MEANING("Seconds of growth shown. Places that arrive later are dark");
     float brightening MEANING("Factor on the light of the picture");
+    float widest MEANING("Radius at which a fork shines in full. A thinner place gives less");
     uint32_t tree_bytes MEANING("Bytes of the field_tree behind this record. A field_branch_station for each of its waypoints comes after");
-    metal_display_encoding source;
-    metal_display_encoding destination;
+    shading_color_encoding source;
+    shading_color_encoding destination;
 } effect_lightning_drawing;
 
 static_assert(sizeof(effect_lightning_channel) == 72U && alignof(effect_lightning_channel) == 4U && __builtin_offsetof(effect_lightning_channel, bends) == 32U);
-static_assert(sizeof(effect_lightning_flash) == 32U && sizeof(effect_lightning_gas) == 36U);
-static_assert(sizeof(effect_lightning_drawing) == 256U && alignof(effect_lightning_drawing) == 4U && __builtin_offsetof(effect_lightning_drawing, glow) == 224U);
+static_assert(sizeof(effect_lightning_flash) == 36U && sizeof(effect_lightning_gas) == 36U);
+static_assert(sizeof(effect_lightning_drawing) == 260U && alignof(effect_lightning_drawing) == 4U && __builtin_offsetof(effect_lightning_drawing, glow) == 224U);
 
 #ifndef __METAL_VERSION__
 
@@ -87,8 +91,8 @@ typedef struct effect_lightning {
     float seconds MEANING("Time since the leader set out");
     float shutter PARAMETER(parameter_unit_second, 0.0F, 60.0F, "Time the picture is exposed for from then on, over which strokes are averaged. 0 for an instant") USUAL(0.0F, 0.05F);
     metal_depth_view view MEANING("Camera that sees it, and how the depth of the scene is stored");
-    metal_display_encoding source MEANING("How the picture is stored");
-    metal_display_encoding destination MEANING("How the result is stored");
+    shading_color_encoding source MEANING("How the picture is stored");
+    shading_color_encoding destination MEANING("How the result is stored");
 } effect_lightning;
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_lightning_role : uint32_t {
@@ -108,16 +112,18 @@ PRESET effect_lightning_channel effect_lightning_channel_cloud_to_ground = {
     .forks = 16U,
     .chance = 0.68F,
     .fork_length = 0.46F,
-    .spread = 0.5F,
+    .spread = 0.7F,
     .speed = 2.0e+5F,
-    .bends = {.displacement = 0.18F, .roughness = 0.58F, .depth = 6U}
+    .bends = {.displacement = 0.09F, .roughness = 0.5F, .depth = 6U}
 };
 
 PRESET effect_lightning_channel effect_lightning_channel_arc = {
     .width = 0.004F, .unevenness = 0.1F, .taper = 0.4F, .forks = 3U, .chance = 0.5F, .fork_length = 0.15F, .spread = 0.7F, .bends = {.displacement = 0.12F, .roughness = 0.5F, .depth = 5U}
 };
 
-PRESET effect_lightning_flash effect_lightning_flash_storm = {.strokes = 3U, .pause = 0.06F, .decay = 0.02F, .repeat = 0.7F, .afterglow = 0.12F, .cooling = 0.15F, .leader = 0.02F, .forks = 0.6F};
+PRESET effect_lightning_flash effect_lightning_flash_storm = {
+    .strokes = 4U, .pause = 0.057F, .variety = 0.5F, .decay = 0.02F, .repeat = 0.7F, .afterglow = 0.12F, .cooling = 0.15F, .leader = 0.02F, .forks = 0.6F
+};
 
 PRESET effect_lightning_gas effect_lightning_gas_air = {.core = {0.61F, 0.695F, 1.0F}, .halo = {0.1F, 0.24F, 1.0F}, .cooling = {1.0F, 0.659F, 0.379F}};
 
@@ -230,7 +236,8 @@ struct Lightning {
             const float2 spread = core + metal::sign(sides) * near.radius * metal::log(metal::max(metal::abs(sides) / near.radius, 1.0F));
             const float past = metal::max(near.away - near.radius, 0.0F);
             const float reached = drawing().glow * metal::exp(-past * extinction) * (1.0F - metal::smoothstep(0.75F * support, support, past));
-            return (float3(drawing().core[kind]) * (core.y - core.x) + float3(drawing().halo[kind]) * reached * (spread.y - spread.x)) / pixel;
+            const float shone = kind > 0U ? metal::sqrt(metal::saturate(near.radius / drawing().widest)) : 1.0F;
+            return shone * (float3(drawing().core[kind]) * (core.y - core.x) + float3(drawing().halo[kind]) * reached * (spread.y - spread.x)) / pixel;
         };
         return fold(Steps<2U>(), float3(0.0F), [&](const uint kind, const float3 held) { return found.nearest[kind].radius > 0.0F ? held + shining(kind) : held; });
     }

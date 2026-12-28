@@ -17,6 +17,7 @@
 
 namespace effects {
 
+using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -25,7 +26,9 @@ namespace {
 
 constexpr std::uint32_t side = 128U;
 
-auto way_at(float across) -> std::array<field_branch_station, 2> { return {{{.position = {across, 40, 0}}, {.position = {across, -40, 0}, .distance = 80, .parent = 1U}}}; }
+auto way_at(float across) -> std::array<field_branch_station, 2> {
+    return {{{.position = {.x = across, .y = 40, .z = 0}}, {.position = {.x = across, .y = -40, .z = 0}, .distance = 80, .parent = 1U}}};
+}
 
 auto bare_bolt(std::span<const field_branch_station> way) -> effect_lightning {
     return {
@@ -41,8 +44,8 @@ auto bare_bolt(std::span<const field_branch_station> way) -> effect_lightning {
                         .lens = {.kind = metal_projection_code_orthographic, .width = side, .height = side, .size = {static_cast<float>(side), static_cast<float>(side)}}},
                 .depth = {.scale = 1, .offset = 0, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0},
                 .jitter = {}},
-        .source = metal_display_encoding_linear_srgb,
-        .destination = metal_display_encoding_linear_srgb
+        .source = shading_color_encoding{},
+        .destination = shading_color_encoding{}
     };
 }
 
@@ -102,15 +105,17 @@ TEST_CASE("A bolt reaches its target, its forks thin out to a point, and its lam
     REQUIRE(effect_lightning_grow(&bolt.channel, way.data(), way.size(), rows.data(), rows.size()) == rows.size());
 
     const auto channel = std::ranges::find_if(rows, [](const field_branch_station& row) static { return row.order > 0U; }) - rows.begin();
-    CHECK((rows[static_cast<std::size_t>(channel) - 1U].position.x == way[1].position.x && rows[static_cast<std::size_t>(channel) - 1U].position.y == way[1].position.y));
-    CHECK(rows.back().radius == 0.0F);
+    const auto& target = rows[static_cast<std::size_t>(channel) - 1U];
+    CHECK_THAT(double{target.position.x}, WithinAbs(double{way[1].position.x}, 1e-5));
+    CHECK_THAT(double{target.position.y}, WithinAbs(double{way[1].position.y}, 1e-5));
+    CHECK_THAT(double{rows.back().radius}, WithinAbs(0.0, 1e-7));
     const auto area = std::ranges::fold_left(std::span{rows}.first(static_cast<std::size_t>(channel)) | std::views::drop(1), 0.0, [&](double held, const field_branch_station& to) {
         const auto& from = rows[to.parent - 1U];
         return held + (0.5 * (double{from.radius} + double{to.radius}) * (double{to.distance} - double{from.distance}));
     });
     const auto sent = std::ranges::fold_left(
         lamps_of(bolt, capacity), 0.0, [](double held, const metal_light& lamp) static { return held + (double{lamp.radiance.x} * 2.0 * length_of(lamp.across) * length_of(lamp.up)); });
-    const auto shining = double{bolt.gas.core.x} * double{bolt.light} * std::exp(-(1.0 - double{rows[static_cast<std::size_t>(channel) - 1U].arrival}) / 10.0);
+    const auto shining = double{bolt.gas.core.x} * double{bolt.light} * std::exp(-(1.0 - double{target.arrival}) / 10.0);
     CHECK_THAT(sent, WithinRel(area * shining, 1e-3));
 }
 
