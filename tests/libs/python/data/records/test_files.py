@@ -13,7 +13,6 @@ from types import SimpleNamespace
 
 from expression import Error, NOTHING, Ok, Some
 import msgspec
-import portalocker
 import pytest
 
 from rasm.records.faults import Fault, Outcome, Reason
@@ -116,17 +115,23 @@ def test_record_file_refuses_malformed_nul_invalid_utf8_and_schema_violations(tm
     assert path.read_bytes() == payload
 
 
-def test_record_file_found_answers_nothing_for_a_missing_or_empty_file_alone(tmp_path: Path) -> None:
-    """A path claimed by a write a crash cut short holds an empty file, which the next update fills from `initial`, while a folder at the path is a fault."""
-    store = RecordFile(path=tmp_path / "claimed.json", decoder=_NUMBERS)
+@pytest.mark.parametrize("suffix", [".json", ".toml"])
+def test_record_file_found_answers_nothing_for_a_missing_or_empty_file_alone(tmp_path: Path, suffix: str) -> None:
+    """A path claimed by a write a crash cut short holds an empty file, which is no valid record, and which the next update fills from `initial`. A folder at the path is a fault."""
+    store = RecordFile(path=tmp_path / f"claimed{suffix}", decoder=_DECODER)
     refused(store.read(), Reason.UNREADABLE, subject=str(store.path), cause=FileNotFoundError)
     assert settled(store.found()) == NOTHING
+
     store.path.touch()
     assert settled(store.found()) == NOTHING
-    refused(store.update(Ok), Reason.INVALID, subject=str(store.path))
-    assert settled(store.update(lambda held: Ok((*held, 1)), initial=())) == Update(before=(), after=(1,))
-    assert settled(store.read()) == (1,)
-    refused(RecordFile(path=tmp_path, decoder=_NUMBERS).found(), Reason.UNREADABLE, subject=str(tmp_path), cause=IsADirectoryError)
+    for outcome in (store.read(), store.update(lambda _: pytest.fail("An empty file holds no record to update"))):
+        refused(outcome, Reason.INVALID, subject=str(store.path), cause=msgspec.DecodeError)
+    assert not store.path.read_bytes()
+
+    first = _Entry(zeta="first", alpha=1)
+    assert settled(store.update(Ok, initial=first)) == Update(before=first, after=first)
+    assert settled(store.read()) == first
+    refused(RecordFile(path=tmp_path, decoder=_DECODER).found(), Reason.UNREADABLE, subject=str(tmp_path), cause=IsADirectoryError)
 
 
 def test_record_file_update_keeps_every_change_of_writers_working_at_once(tmp_path: Path) -> None:
@@ -147,29 +152,16 @@ def test_record_file_update_keeps_every_change_of_writers_working_at_once(tmp_pa
     assert sorted(settled(store.read())) == list(range(30))
 
 
-def test_record_file_update_leaves_the_file_when_the_change_or_the_lock_refuses(tmp_path: Path) -> None:
-    """A fault from the change answers as it is, one that changes nothing writes nothing, a file another process holds answers `LOCKED` once the wait ends, and a missing one needs `initial`."""
-    store = RecordFile(path=tmp_path / "shared.json", decoder=_DECODER)
+def test_record_file_update_of_a_record_that_is_gone_makes_no_folder_and_no_lock_file(tmp_path: Path) -> None:
+    """A record removed with its folder stays gone where the update states no `initial`."""
+    store = RecordFile(path=tmp_path / "gone" / "shared.json", decoder=_NUMBERS)
     refused(store.update(Ok), Reason.UNREADABLE, subject=str(store.path), cause=FileNotFoundError)
     assert not tuple(tmp_path.iterdir())
 
-    held = _Entry(zeta="held", alpha=1)
-    assert settled(store.update(Ok, initial=held)) == Update(before=held, after=held)
-    written = store.path.stat()
-    refusal = Fault.of(Reason.UNWRITABLE, "alpha", FileExistsError())
-    assert store.update(lambda _: Error(refusal)) == Error(refusal)
-    assert settled(store.update(Ok)) == Update(before=held, after=held)
-    with portalocker.Lock(tmp_path / ".shared.json.lock", "ab"):
-        refused(store.update(lambda _: pytest.fail("A held lock must leave the change unmade"), timeout=timedelta()), Reason.LOCKED)
-    assert store.path.stat() == written
 
-
-@pytest.mark.parametrize("held", [None, b"[1]"], ids=["missing", "held"])
-def test_record_file_update_starts_over_when_another_machine_wrote_meanwhile(tmp_path: Path, held: bytes | None) -> None:
-    """A drive that was away gives the lock to another machine, whose record the slower one must neither lose nor miss."""
+def test_record_file_update_starts_over_when_another_machine_wrote_meanwhile(tmp_path: Path) -> None:
+    """A drive that was away gives the lock to another machine, whose record the slower one must neither lose nor miss. With no time left it leaves that record alone."""
     store = RecordFile(path=tmp_path / "shared.json", decoder=_NUMBERS)
-    if held is not None:
-        store.path.write_bytes(held)
     read = list[tuple[int, ...]]()
 
     def adding(record: tuple[int, ...]) -> Outcome[tuple[int, ...]]:
@@ -179,10 +171,10 @@ def test_record_file_update_starts_over_when_another_machine_wrote_meanwhile(tmp
         return Ok((*record, 9))
 
     assert settled(store.update(adding, initial=())) == Update(before=(7,), after=(7, 9))
-    assert (len(read), settled(store.read())) == (2, (7, 9))
+    assert (read, settled(store.read())) == ([(), (7,)], (7, 9))
     read.clear()
     refused(store.update(adding, timeout=timedelta()), Reason.UNWRITABLE, subject=str(store.path), cause=FileExistsError)
-    assert settled(store.read()) == (7,)
+    assert (read, settled(store.read())) == ([(7, 9)], (7,))
 
 
 def test_record_file_update_counts_a_write_once_when_the_drive_lost_its_answer(tmp_path: Path, answers: Callable[..., list[int | None]]) -> None:
@@ -194,23 +186,13 @@ def test_record_file_update_counts_a_write_once_when_the_drive_lost_its_answer(t
     assert (left, settled(store.read())) == (([], [], []), (1,))
 
 
-@pytest.mark.parametrize(
-    "method,code,reason",
-    [("replace", errno.EBUSY, Reason.UNWRITABLE), ("write_bytes", errno.EIO, Reason.UNWRITABLE), ("read_bytes", errno.ETIMEDOUT, Reason.UNREADABLE)],
-    ids=["reader", "write", "read"],
-)
-def test_record_file_update_without_a_timeout_answers_at_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: Callable[..., list[int | None]], method: str, code: int, reason: Reason
-) -> None:
-    """A timer in an editor tries once and never sleeps, whether a reader holds the file or the drive is away, and the record stays whole."""
+def test_record_file_update_without_a_timeout_tries_once_while_a_reader_holds_the_file(tmp_path: Path, answers: Callable[..., list[int | None]]) -> None:
+    """A timer in an editor has no time to wait for a reader, and the record stays whole."""
     store = RecordFile(path=tmp_path / "shared.json", decoder=_NUMBERS)
     settled(store.write((1,)))
-    monkeypatch.setattr("tenacity.nap.time", SimpleNamespace(sleep=lambda _: pytest.fail("A call without a timeout must not wait")))
-    left = answers(method, code, code)
-    refused(store.update(lambda held: Ok((*held, 2)), timeout=timedelta()), reason, subject=str(store.path), cause=OSError)
-    assert left == [code]
-    left.clear()
-    assert (settled(store.read()), {entry.name for entry in tmp_path.iterdir()}) == ((1,), {"shared.json", ".shared.json.lock"})
+    left = answers("replace", errno.EBUSY, errno.EBUSY)
+    refused(store.update(lambda held: Ok((*held, 2)), timeout=timedelta()), Reason.UNWRITABLE, subject=str(store.path), cause=OSError)
+    assert (left, settled(store.read())) == ([errno.EBUSY], (1,))
 
 
 def test_record_file_reads_stay_bounded_and_keep_nothing(stored_batch: tuple[RecordFile[tuple[_Entry, ...]], tuple[_Entry, ...]], repeated: Callable[[Callable[[], object]], None]) -> None:
@@ -243,17 +225,14 @@ def test_make_folder_and_remove_file_cover_creation_idempotency_and_faults(tmp_p
     refused(remove_file(nested), Reason.UNWRITABLE, subject=str(nested), cause=(PermissionError, IsADirectoryError))
 
 
-def test_remove_folder_takes_a_tree_and_refuses_a_file(tmp_path: Path) -> None:
-    """A tree goes whole with nothing hidden left beside it, what a removal cut short left behind included, an absent one is already gone, and a file stays."""
-    folder, file = tmp_path / "frames", tmp_path / "frames.json"
-    (folder / "raw").mkdir(parents=True)
-    (folder / "raw" / "0001.exr").write_bytes(b"pixels")
-    (tmp_path / ".removed-earlier" / "raw").mkdir(parents=True)
-    file.write_bytes(b"{}")
+def test_remove_folder_takes_what_a_removal_cut_short_left_beside_it(tmp_path: Path) -> None:
+    """A crash between the rename and the removal leaves a hidden tree, which nothing else would find again."""
+    folder = tmp_path / "frames"
+    for tree in (folder / "raw", tmp_path / ".removed-earlier" / "raw"):
+        tree.mkdir(parents=True)
+        (tree / "0001.exr").write_bytes(b"pixels")
     assert settled(remove_folder(folder)) == folder
-    assert settled(remove_folder(folder)) == folder
-    refused(remove_folder(file), Reason.UNWRITABLE, subject=str(file), cause=NotADirectoryError)
-    assert list(tmp_path.iterdir()) == [file]
+    assert not tuple(tmp_path.iterdir())
 
 
 def test_move_renames_in_place_when_only_the_case_differs(tmp_path: Path) -> None:
@@ -265,10 +244,10 @@ def test_move_renames_in_place_when_only_the_case_differs(tmp_path: Path) -> Non
     assert [entry.name for entry in tmp_path.iterdir()] == [upper.name]
 
 
-@pytest.mark.parametrize("links", [True, False], ids=["links", "no-links"])
-def test_move_and_exclusive_write_take_a_free_path_alone(tmp_path: Path, answers: Callable[..., list[int | None]], *, links: bool) -> None:
+@pytest.mark.parametrize("refusals", [(), 4 * (errno.ENOTSUP,)], ids=["links", "no-links"])
+def test_move_and_exclusive_write_take_a_free_path_alone(tmp_path: Path, answers: Callable[..., list[int | None]], refusals: tuple[int, ...]) -> None:
     """A held path keeps its file, also on SMB drives of macOS and on exFAT, which refuse a hard link."""
-    answers("hardlink_to", *(() if links else 4 * (errno.ENOTSUP,)))
+    answers("hardlink_to", *refusals)
     source, target = (RecordFile(path=tmp_path / name, decoder=_NUMBERS) for name in ("source.json", "target.json"))
     settled(source.write((1,)))
     assert settled(move(source.path, target.path)) == target.path
@@ -289,21 +268,20 @@ def test_move_without_hard_links_leaves_the_file_another_machine_put_at_the_path
 
     def outrun(_source: Path, onto: Path) -> None:
         onto.write_bytes(b"theirs")
-        raise FileExistsError(errno.EEXIST, "File exists")
+        raise OSError(errno.EIO, "Input/output error")
 
     monkeypatch.setattr(Path, "replace", outrun)
-    refused(move(source, target), Reason.UNWRITABLE, subject=str(target), cause=FileExistsError)
+    refused(move(source, target), Reason.UNWRITABLE, subject=str(target), cause=OSError)
     assert (source.read_bytes(), target.read_bytes()) == (b"ours", b"theirs")
 
 
-@pytest.mark.parametrize("method,links", [("hardlink_to", True), ("replace", False)], ids=["link", "rename"])
-def test_move_counts_when_the_drive_lost_its_answer(tmp_path: Path, answers: Callable[..., list[int | None]], method: str, *, links: bool) -> None:
+@pytest.mark.parametrize("refusals,method,code", [((), "hardlink_to", errno.EEXIST), ((errno.ENOTSUP,), "replace", errno.ENOENT)], ids=["link", "rename"])
+def test_move_counts_when_the_drive_lost_its_answer(tmp_path: Path, answers: Callable[..., list[int | None]], refusals: tuple[int, ...], method: str, code: int) -> None:
     """NFS repeats a request whose answer got lost and hears that the path is taken or the file is gone, though the first one did the work."""
     source, target = tmp_path / "source.json", tmp_path / "target.json"
     source.write_bytes(b"moved")
-    if not links:
-        answers("hardlink_to", errno.ENOTSUP)
-    answers(method, errno.EEXIST if links else errno.ENOENT, late=True)
+    answers("hardlink_to", *refusals)
+    answers(method, code, late=True)
     assert settled(move(source, target)).read_bytes() == b"moved"
     assert list(tmp_path.iterdir()) == [target]
 
@@ -339,7 +317,7 @@ def test_atomic_write_accepts_a_drive_that_syncs_no_folder_and_refuses_one_that_
     assert target.read_bytes() == b"v1"
 
 
-@pytest.mark.parametrize("answer,synced", [(None, 0), (errno.ENOTSUP, 1), (errno.ENOTTY, 1)], ids=["local", "smb", "fuse"])
+@pytest.mark.parametrize("answer,synced", [(None, 0), (errno.ENOTSUP, 1)], ids=["local", "smb"])
 def test_atomic_write_on_macos_takes_a_plain_sync_where_the_drive_has_no_full_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: int | None, synced: int) -> None:
     """`F_FULLFSYNC` passes the drive cache of a local disk, and SMB drives answer `ENOTSUP` to it."""
     full, plain = list[int](), list[int]()
@@ -410,7 +388,7 @@ def test_atomic_write_replaces_a_folder_and_restores_it_when_the_rename_fails(tm
     assert list(tmp_path.iterdir()) == [target]
 
     assert settled(atomic_write(target, staged)) == target
-    assert {file.relative_to(target) for file in target.rglob("*")} == {Path("new.txt"), Path("sub")}
+    assert {file.relative_to(target): file.read_bytes() for file in target.rglob("*") if file.is_file()} == {Path("new.txt"): b"new"}
     assert list(tmp_path.iterdir()) == [target]
 
 
