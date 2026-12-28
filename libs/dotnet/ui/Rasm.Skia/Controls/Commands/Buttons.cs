@@ -36,9 +36,9 @@ internal sealed record CommandButton<TState>(Row<TState> Row, Snapshot<TState> S
             Field<TState> or Display<TState> => (None, []),
         };
 
-        (Option<(Command<TState>, CommandState<TState>)>, Seq<Row<TState>>) Grouped(Group<TState> group, Seq<Row<TState>> members)
+        (Option<(Command<TState>, CommandState<TState>)>, Seq<Row<TState>>) Grouped(Group<TState> owner, Seq<Row<TState>> members)
             => (from command in toSeq(members.OfType<Command<TState>>()).Head
-                where grouping.Map(held => held.Map(inline: group.Name.IsNone, separated: false, dropdown: false, split: true)).IfNone(!group.Folded)
+                where grouping.Map(held => held.Map(inline: owner.Name.IsNone, separated: false, dropdown: false, split: true)).IfNone(!owner.Folded)
                 let resolved = CommandState.Resolve(command, state)
                 where resolved is CommandState<TState>.Executable
                 select (command, resolved), members);
