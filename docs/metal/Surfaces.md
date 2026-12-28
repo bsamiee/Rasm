@@ -139,3 +139,26 @@ Roughness that includes hidden relief ([resolved roughness](../../libs/cpp/graph
 - Define presets beside their record in JSON. Use `base` for inherited values and reference measured constants unchanged
 - Name a material for its substance and a preset for its variety, such as Calacatta or Nero Marquina for `marble`
 - Keep defaults where a caller constructs the record, never inside the evaluation
+
+## [08]-[ORNAMENT]
+
+The [field designs](../../libs/cpp/graphics/materials/fields/chains.json) keep each fill separate from the drawing.
+
+- In `star_compartments`, set the ornament reading to `address`. Lane x gives a stable 24-bit draw for the cell, y its index in the repeat, z its kind and w the filtered area of the straps. Feed x to `element` for variation, y to a picture layer or z to a row of color knots. Use any of these fields for the share of a material layer. Apply w last to keep a strap continuous across the fills
+- For a fitted [scroll](../../libs/cpp/graphics/vector/scrolls.h), give `field_stroke.waypoints` a `region` of SVG path data, a `scroll` record, an optional `leaf` outline and the meters per drawing `unit`. With `crossing` set to 1 the stem runs through the widest opening at `bearing` radians, stopping at the outline in each direction. `clearance` sets the space for curls and leaves. A guide supplied to `vector_paths_scroll` takes precedence
+- In `nested_paisley`, each oval has half width `a`, half height `b`, taper `second.x` and bend `second.y`. Keep `a × bend / b³` fixed to share the curved spine across rows. Bind each covered area to its own ink, picture or substance. In `paired_leaves`, the second lattice step shifts the next row by half the first step
+- Set [cartouches](../../libs/python/blender/imaging/rasters/lettering.py) on an RGBA picture or a set of ink plates. Give the font file or Fontconfig pattern, text in reading order and its language. HarfBuzz shapes each line before fitting the outlines. The frames follow the four edges clockwise. Measure margin, frame height, length and gap against the shorter side of the page
+
+## [09]-[LIFTED_SURFACES]
+
+Build the support first, including the walls and contents of a recess. A positive `clearance` on [material_layer](../../libs/cpp/graphics/materials/composition.h) holds its `with` material above the support. `share` cuts openings, `thickness` sets the section and `backing` tints the reverse and cut edges. At zero leveling the sheet follows the support. At full leveling its underside stands at the stated clearance above the reference plane. The [cast drain](../../libs/cpp/graphics/materials/metals/chains.json) uses this to bridge a channel.
+
+One additional sheet can hang above the continuous relief at a texel. The bake keeps `coat_height` on the support. It stores `sheet_height`, `reverse_height` and `sheet_coverage` separately, with color, roughness and metalness for each side. A [rolled coat](../../libs/cpp/graphics/materials/coatings/paint.h) presents the back of the lowest coat that came away. Use `loose_scale`, `hanging_paper` or `lifted_leaf` with a field for clearance to lift a broken edge.
+
+The viewport traces both faces and the edge at half coverage. In Blender, [sheet_mesh](../../libs/python/blender/authoring/materials/surfaces/outputs.py) takes the original grid, normals, quads and UV chart. Place the returned mesh beside the displaced support. Each quad with mean coverage of at least half contributes two faces. Exposed edges join them, so the grid must resolve the smallest opening.
+
+## [10]-[STOCK_AND_AGE]
+
+- For [round stalks](../../libs/cpp/graphics/materials/wood/sawing.h) give the saw and culm the same radius and wall. `sheared` cuts at the foot for positive bevel and at the head for negative bevel. The stem width in the layout scales the cut and the bore together
+- [Pear veneer](../../libs/cpp/graphics/materials/wood/chains.json) takes its pore and ray populations from the `pear` wood record. Change the saw cut, tooling and stain independently of the anatomy
+- [Linoleum](../../libs/cpp/graphics/materials/polymers/chains.json) binds wood and cork in an oxidized drying oil and resin matrix pressed onto jute. In `drying_oil`, `yellowing` follows accumulated exposure. `amber` sets the reversible absorption limit, `darkening` its time in years and `clearing` the daylight years that remove the same fraction. Use `hidden` to trace furniture and rugs across the wear and light fields
