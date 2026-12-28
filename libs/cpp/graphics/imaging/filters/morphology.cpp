@@ -10,6 +10,7 @@
 #include <ranges>
 #include <vector>
 
+#include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "morphology.hxx"
@@ -103,9 +104,15 @@ auto planned(const imaging_extremum& extremum, const scheduling_request& request
             const auto under_table = [&] {
                 const auto table = plan.required(imaging_extremum_role_table, standing_whole(plane(scheduling_format_any, extremum.columns, extremum.rows)));
                 const Reach reach{.across = static_cast<std::uint16_t>(extremum.columns / 2U), .down = static_cast<std::uint16_t>(extremum.rows / 2U)};
-                return plan.run({.function = "imaging_extremum_table", .weight = static_cast<float>(extremum.columns) * static_cast<float>(extremum.rows)},
-                    finished,
-                    {.resources = {picture, table}, .records = {Record{extremum.radius}}, .reach = {reach, Reach{}}});
+                const auto taps = extremum.columns * extremum.rows;
+                const auto pass = taps < scheduling_group_threads ? scheduling_pass{.function = "imaging_extremum_table", .weight = static_cast<float>(taps)}
+                                                                  : scheduling_pass{
+                                                                        .function = "imaging_extremum_group",
+                                                                        .unit = scheduling_unit_groups,
+                                                                        .group = {scheduling_group_threads, 1U, 1U},
+                                                                        .weight = static_cast<float>(taps) / static_cast<float>(scheduling_group_threads)
+                                                                    };
+                return plan.run(pass, finished, {.resources = {picture, table}, .records = {Record{extremum.radius}}, .reach = {reach, Reach{}}});
             };
             plan.deliver(imaging_extremum_role_extreme, tabled ? under_table() : in_lines());
             return plan;

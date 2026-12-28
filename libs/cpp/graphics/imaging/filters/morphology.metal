@@ -1,6 +1,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "morphology.h"
@@ -29,6 +30,15 @@ struct Swept_line {
 
     auto value(const metal::texture2d<float, metal::access::read> source, const int2 at) const -> float4 { return clamped(source, at - centered(texture_extent(source))); }
 };
+
+static inline auto table_peak(
+    const metal::texture2d<float, metal::access::read> source, const metal::texture2d<float, metal::access::read> table, const uint2 position, const float sign, const Worker worker) -> float4 {
+    const uint2 extent = texture_extent(table);
+    return fold_share<uint(imaging_extremum_longest_side) * uint(imaging_extremum_longest_side)>(extent.x * extent.y, worker, float4(-INFINITY), [&](const uint index, const float4 held) {
+        const uint2 place(index % extent.x, index / extent.x);
+        return metal::max(held, sign * clamped(source, int2(position), int2(place) - int2(extent / 2U)) - table.read(place).r);
+    });
+}
 
 }
 
@@ -88,11 +98,31 @@ struct Swept_line {
     metal::texture2d<float, metal::access::read> table [[texture(2)]],
     constant float& radius [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const uint2 extent = texture_extent(table);
     const float sign = metal::sign(radius);
-    const float4 peak = fold(Steps<uint(imaging_extremum_longest_side) * uint(imaging_extremum_longest_side)>(extent.x * extent.y), float4(-INFINITY), [&](const uint index, const float4 held) {
-        const uint2 place(index % extent.x, index / extent.x);
-        return metal::max(held, sign * clamped(source, int2(position), int2(place) - int2(extent / 2U)) - table.read(place).r);
-    });
-    output.write(sign * peak, position);
+    output.write(sign * table_peak(source, table, position, sign, {0U, 1U}), position);
+}
+
+[[kernel]] void imaging_extremum_group(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> source [[texture(1)]],
+    metal::texture2d<float, metal::access::read> table [[texture(2)]],
+    constant float& radius [[buffer(0)]],
+    const uint2 group [[threadgroup_position_in_grid]],
+    const uint index [[thread_index_in_threadgroup]],
+    const uint2 size [[threads_per_threadgroup]],
+    const uint wave [[simdgroup_index_in_threadgroup]],
+    const uint waves [[simdgroups_per_threadgroup]]) {
+    threadgroup float4 extrema[group_waves];
+    threadgroup float4 merged;
+    const uint2 position = grid_group(group, size);
+    const float sign = metal::sign(radius);
+    const float4 own = table_peak(source, table, position, sign, {index, size.x * size.y});
+    const float4 peak = group_reduced(
+        own,
+        float4(-INFINITY),
+        extrema,
+        merged,
+        {wave, waves},
+        [](const float4 value) { return metal::simd_max(value); },
+        [](const float4 left, const float4 right) { return metal::max(left, right); });
+    index == 0U ? output.write(sign * peak, position) : void();
 }
