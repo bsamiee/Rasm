@@ -30,7 +30,7 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
              let triangles = held[0].Faces.SelectMany((face, index) => Split(points, face).Select(corners => (Source: index, Corners: corners))).ToArray()
              let wanted = chosen.Map(static faces => faces.ToFrozenSet())
              let laid = Enumerable.Range(0, triangles.Length).Where(index => wanted.ForAll(faces => faces.Contains(triangles[index].Source))).ToArray()
-             from part in Scopes.Acquired(Calls.Of(() => Part(points, laid.Select(index => triangles[index].Corners))))
+             from part in Scopes.Acquired(Calls.Of(() => Meshed(laid.SelectMany(index => triangles[index].Corners), vertex => points[vertex]).Mesh))
              from sheet in Scopes.Acquired(new Unfolding { Up = Up, Crease = Crease, RoundCorners = false }.Run(conditions, part))
              from corners in Flattened(conditions.Tolerances, part, sheet)
              let packed = Packed(sheet.Pieces, corners)
@@ -47,15 +47,15 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
             (false, false) => [[face.A, face.B, face.D], [face.B, face.C, face.D]],
         };
 
-    private static Mesh Part(Point3d[] points, IEnumerable<int[]> triangles) {
-        int[][] stated = [.. triangles];
-        int[] used = [.. stated.SelectMany(static corners => corners).Distinct()];
-        FrozenDictionary<int, int> numbers = used.Index().ToFrozenDictionary(static row => row.Item, static row => row.Index);
-        Mesh part = new();
-        part.Vertices.UseDoublePrecisionVertices = true;
-        part.Vertices.AddVertices(used.Select(vertex => points[vertex]));
-        _ = part.Faces.AddFaces(stated.Select(corners => new MeshFace(numbers[corners[0]], numbers[corners[1]], numbers[corners[2]])));
-        return part;
+    private static (Mesh Mesh, T[] Vertices) Meshed<T>(IEnumerable<T> corners, Func<T, Point3d> place) where T : notnull {
+        T[] stated = [.. corners];
+        T[] vertices = [.. stated.Distinct()];
+        FrozenDictionary<T, int> numbers = vertices.Index().ToFrozenDictionary(static row => row.Item, static row => row.Index);
+        Mesh mesh = new();
+        mesh.Vertices.UseDoublePrecisionVertices = true;
+        mesh.Vertices.AddVertices(vertices.Select(place));
+        _ = mesh.Faces.AddFaces(stated.Chunk(3).Select(face => new MeshFace(numbers[face[0]], numbers[face[1]], numbers[face[2]])));
+        return (mesh, vertices);
     }
 
     // --- [CHARTS]
@@ -94,7 +94,7 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
     }
 
     private static IO<Option<Point2d[]>> Unwrapped(Mesh part, int[] faces)
-        => (from piece in Scopes.Acquired(Calls.Of(() => Part(part.Vertices.ToPoint3dArray(), faces.Select(face => part.Faces[face]).Select(face => new[] { face.A, face.B, face.C }))))
+        => (from piece in Scopes.Acquired(Calls.Of(() => Meshed(faces.Select(face => part.Faces[face]).SelectMany(static face => Seq(face.A, face.B, face.C)), part.Vertices.Point3dAt).Mesh))
             from accepted in use(() => new MeshUnwrapper([piece])).Bind(unwrapper => IO.lift(() => unwrapper.Unwrap(MeshUnwrapMethod.ARAP)))
             select Conversions.Present(accepted && piece.Faces.Count == faces.Length && piece.TextureCoordinates.Count == piece.Vertices.Count, piece).Bind(static made => {
                 Point3d[] points = made.Vertices.ToPoint3dArray();
@@ -132,13 +132,8 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
     }
 
     private static Mesh Laid(Mesh source, Point3d[] points, (int Width, int Height) texels, IEnumerable<(int Vertex, Point2d At)> corners) {
-        (int Vertex, long X, long Y)[] keys = [.. corners.Select(corner => (corner.Vertex, (long)double.Round(256d * corner.At.X * texels.Width), (long)double.Round(256d * corner.At.Y * texels.Height)))];
-        (int Vertex, long X, long Y)[] vertices = [.. keys.Distinct()];
-        FrozenDictionary<(int Vertex, long X, long Y), int> numbers = vertices.Index().ToFrozenDictionary(static row => row.Item, static row => row.Index);
-        Mesh atlas = new();
-        atlas.Vertices.UseDoublePrecisionVertices = true;
-        atlas.Vertices.AddVertices(vertices.Select(key => points[key.Vertex]));
-        _ = atlas.Faces.AddFaces(keys.Chunk(3).Select(face => new MeshFace(numbers[face[0]], numbers[face[1]], numbers[face[2]])));
+        (Mesh atlas, (int Vertex, long X, long Y)[] vertices) = Meshed(corners.Select(corner =>
+            (corner.Vertex, X: (long)double.Round(256d * corner.At.X * texels.Width), Y: (long)double.Round(256d * corner.At.Y * texels.Height))), key => points[key.Vertex]);
         _ = atlas.TextureCoordinates.SetTextureCoordinates([.. vertices.Select(key => new Point2f(key.X / (256d * texels.Width), key.Y / (256d * texels.Height)))]);
         _ = source.Normals.Count == source.Vertices.Count
             ? atlas.Normals.SetNormals([.. vertices.Select(key => source.Normals[key.Vertex])])
