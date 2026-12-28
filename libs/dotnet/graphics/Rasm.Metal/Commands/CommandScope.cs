@@ -280,15 +280,13 @@ internal sealed class CommandScope {
 
     internal Fin<Unit> Finished(Option<IMTLTexture> root) {
         CommandStream stream = Stream.Settled();
-        return stream.Output(_publishing.Map(work => work.Map(_ => ReleaseImages())), root, _order, (timing, outcome) => {
+        return stream.Output(_publishing.Map(work => work.Map(_ => ReleaseImages())), root, _order, outcome => {
             _ = Interlocked.Or(ref _abandoned, outcome.IsSucc ? 0 : 1);
             ignore(Ended(outcome.IsSucc));
             ignore(outcome.IsFail ? _order.Iter(static held => held.Raised()) : unit);
             using IMTLSharedEvent? signal = Interlocked.Exchange(ref _signal, value: null);
             using Activity? active = Interlocked.Exchange(ref _span, value: null);
-            (double gpuStart, double scheduleStart) = stream.FirstTimes.IfNone((timing.GpuStart, timing.ScheduleStart));
-            double gpu = double.Max(timing.GpuEnd - gpuStart, 0d);
-            double schedule = double.Max(timing.ScheduleEnd - scheduleStart, 0d);
+            (double gpu, double schedule) = stream.Took;
             ignore(stream.Purpose is CommandPurpose.Own ? fun(() => MetalRenderer.RecordMetrics(gpu, schedule, outcome.IsSucc, _operation))() : unit);
             _ = active?.SetTag("metal.device", Renderer.Device.Name).SetTag("metal.stages", _stages).SetTag("metal.gpu.duration_s", gpu)
                 .SetTag("metal.schedule.duration_s", schedule);

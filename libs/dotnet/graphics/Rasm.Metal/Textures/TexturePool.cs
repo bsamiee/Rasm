@@ -75,13 +75,7 @@ public sealed class TexturePool : IDisposable {
     }
 
     [Description("Room as a native function and the context to call it with, for a library that allocates on this device. Good for as long as the renderer that lent the pool")]
-    public (nint Function, nint Context) NativeRoom {
-        get {
-            unsafe {
-                return ((nint)(delegate* unmanaged[Cdecl]<void*, ulong, ulong>)&Asked, GCHandle<TexturePool>.ToIntPtr(_native));
-            }
-        }
-    }
+    public unsafe (nint Function, nint Context) NativeRoom => ((nint)(delegate* unmanaged[Cdecl]<void*, ulong, ulong>)&Asked, GCHandle<TexturePool>.ToIntPtr(_native));
 
     internal TextureCache Contents { get; }
 

@@ -86,8 +86,7 @@ public sealed class Submission : IDisposable {
 
     [Description("Time from the first command starting on the GPU to the last one ending")]
     public IO<NodaTime.Duration> Took
-        => Completed.Map(_ => NodaTime.Duration.FromSeconds(double.Max(_command.GpuEndTime
-            - Optional(_command as CommandStream).Bind(static stream => stream.FirstTimes).Map(static first => first.GpuStart).IfNone(_command.GpuStartTime), 0d)));
+        => Completed.Map(_ => NodaTime.Duration.FromSeconds(_command is CommandStream stream ? stream.Took.Gpu : double.Max(_command.GpuEndTime - _command.GpuStartTime, 0d)));
 
     public void Dispose() => _command.Dispose();
 }
