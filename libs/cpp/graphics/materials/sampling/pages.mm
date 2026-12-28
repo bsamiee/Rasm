@@ -5,10 +5,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
+#include <numeric>
 #include <ranges>
 #include <utility>
 
 #include "data/outcomes/lookup.hxx"
+#include "data/outcomes/traversal.hxx"
 #include "graphics/imaging/relief/heights.h"
 #include "graphics/imaging/relief/sky_view.h"
 #include "graphics/materials/library.hxx"
@@ -66,14 +69,14 @@ auto run_over(std::uint32_t page, float texel, float size, float wanted, std::ui
     return {.first = within(start), .last = within(std::max(start, stop))};
 }
 
-auto covering(const Page_levels& levels, const Page& page, std::uint32_t level) -> std::vector<Page> {
+auto covering(const Page_levels& levels, const Page& page, std::uint32_t level) {
     const auto& own = levels.at(page.level);
     const auto& wanted = levels.at(level);
     const auto across = run_over(page.x, own.texel.x, levels.table.size.x, wanted.texel.x, wanted.pages.x);
     const auto down = run_over(page.y, own.texel.y, levels.table.size.y, wanted.texel.y, wanted.pages.y);
-    return std::views::indices(across.count() * down.count()) | std::views::transform([&](std::uint32_t index) {
-        return Page{.object = page.object, .level = level, .x = across.first + index % across.count(), .y = down.first + index / across.count()};
-    }) | std::ranges::to<std::vector>();
+    return std::views::indices(across.count() * down.count()) | std::views::transform([object = page.object, level, across, down](std::uint32_t index) {
+        return Page{.object = object, .level = level, .x = across.first + index % across.count(), .y = down.first + index / across.count()};
+    });
 }
 
 auto planned(const Surveys& measured, const Relief_survey& survey, float texel) -> Survey_pages {
@@ -104,13 +107,13 @@ auto planned(const Surveys& measured, const Relief_survey& survey, float texel) 
 Page_levels::Page_levels(const material_domain& domain) {
     const auto& [origin, texel, turn] = domain.placement;
     const auto length = std::sqrt(turn.x * turn.x + turn.y * turn.y + turn.z * turn.z + turn.w * turn.w);
+    const auto through = [](const material_level& level) static { return std::saturating_add(level.before, std::saturating_mul(level.pages.x, level.pages.y)); };
     const auto levels = std::ranges::fold_left(std::views::indices(std::uint32_t{material_page_levels}), std::vector<material_level>{}, [&](std::vector<material_level> held, std::uint32_t level) {
-        const auto before = held.empty() ? 0U : held.back().before + held.back().pages.x * held.back().pages.y;
+        const auto before = held.empty() ? 0U : through(held.back());
         const bool whole = !held.empty() && held.back().pages.x == 1U && held.back().pages.y == 1U;
         held.insert(held.end(), whole ? 0U : 1U, texel > 0.0F ? level_of(domain, level, before) : material_level{.pages = {.x = 1U, .y = 1U}});
         return held;
     });
-    const auto& last = levels.back();
     table = {
         .turn = length > 0.0F ? packed_quaternion{turn.x / length, turn.y / length, turn.z / length, turn.w / length} : packed_quaternion{0.0F, 0.0F, 0.0F, 1.0F},
         .origin = origin,
@@ -120,7 +123,7 @@ Page_levels::Page_levels(const material_domain& domain) {
         .down = domain.down,
         .levels = static_cast<std::uint32_t>(levels.size()),
         .columns = slot_columns,
-        .count = last.before + last.pages.x * last.pages.y,
+        .count = through(levels.back()),
         .bias = usual_bias,
         .closing = {0.0F, 0.0F},
         .level = {}
@@ -136,9 +139,10 @@ auto Page_levels::closes() const -> bool {
 auto Page_levels::page_of(std::uint32_t key) const -> Page {
     const auto number = key - 1U;
     const auto within = number % table.count;
-    const auto coarser = std::ranges::find_if(std::views::iota(1U, table.levels), [&](std::uint32_t level) { return at(level).before > within; });
-    const auto level = *coarser - 1U;
-    const auto& own = at(level);
+    const auto levels = std::span{table.level}.first(table.levels);
+    const auto selected = std::prev(std::ranges::upper_bound(levels, within, {}, &material_level::before));
+    const auto level = static_cast<std::uint32_t>(selected - levels.begin());
+    const auto& own = *selected;
     return {.object = number / table.count, .level = level, .x = (within - own.before) % own.pages.x, .y = (within - own.before) / own.pages.x};
 }
 
@@ -154,14 +158,15 @@ auto Page_levels::closing(const Page& page) const -> std::uint32_t {
 
 auto Page_levels::needed(std::span<const Page> seen, std::uint32_t bias) const -> std::set<Page> {
     const auto top = table.levels - 1U;
-    const auto coarser = [&](std::set<Page> held, const Page& page, std::uint32_t level) {
-        held.insert_range(level > page.level ? covering(*this, page, level) : std::vector{page});
+    auto shown = std::ranges::fold_left(seen, std::set<Page>{}, [&](std::set<Page> held, const Page& page) {
+        const auto level = std::min(std::saturating_add(page.level, bias), top);
+        level > page.level ? held.insert_range(covering(*this, page, level)) : void(held.insert(page));
         return held;
-    };
-    const auto shown = std::ranges::fold_left(seen, std::set<Page>{}, [&](std::set<Page> held, const Page& page) { return coarser(std::move(held), page, std::min(page.level + bias, top)); });
-    return std::ranges::fold_left(std::views::indices(top), shown, [&](std::set<Page> held, std::uint32_t level) {
-        const auto own = held | std::views::filter([=](const Page& page) { return page.level == level; }) | std::ranges::to<std::vector>();
-        return std::ranges::fold_left(own, std::move(held), [&](std::set<Page> joined, const Page& page) { return coarser(std::move(joined), page, level + 1U); });
+    });
+    return std::ranges::fold_left(std::views::indices(top), std::move(shown), [&](std::set<Page> held, std::uint32_t level) {
+        auto own = held | std::views::filter([level](const Page& page) { return page.level == level; });
+        std::ranges::for_each(own, [&](const Page& page) { held.insert_range(covering(*this, page, level + 1U)); });
+        return held;
     });
 }
 
@@ -204,17 +209,17 @@ auto Relief_pages::reserve(std::size_t count) -> void {
 }
 
 auto Relief_pages::choose(std::span<const Page> seen, std::span<const std::uint32_t> objects, std::uint64_t turn) -> void {
-    const auto biases = std::views::indices(levels.table.levels);
-    const auto fitting = std::ranges::find_if(biases, [&](std::uint32_t bias) { return levels.needed(seen, bias).size() <= count(); });
-    const auto bias = fitting != biases.end() ? *fitting : levels.table.levels - 1U;
-    needed = levels.needed(seen, bias);
-    levels.table.bias = Page_levels::usual_bias + static_cast<float>(bias);
-    const auto [missing, stays] = std::ranges::fold_left(needed, std::pair<std::vector<Page>, std::vector<std::uint32_t>>{}, [this](auto held, const Page& page) {
-        const auto place = places.find(page);
-        place == places.end() ? held.first.push_back(page) : held.second.push_back(place->second);
-        return held;
+    auto [bias, pages] = data::outcomes::iterate(std::pair{0U, levels.needed(seen, 0U)}, [&](const auto& choice) {
+        const auto next = choice.first + 1U;
+        return choice.second.size() > count() && next < levels.table.levels ? std::optional{std::pair{next, levels.needed(seen, next)}} : std::nullopt;
     });
-    std::ranges::for_each(stays, [&](std::uint32_t slot) { slots[slot].used = turn; });
+    needed = std::move(pages);
+    levels.table.bias = Page_levels::usual_bias + static_cast<float>(bias);
+    std::vector<Page> missing;
+    std::ranges::for_each(needed, [&](const Page& page) {
+        const auto place = places.find(page);
+        place == places.end() ? missing.push_back(page) : void(slots[place->second].used = turn);
+    });
     const auto used = [this](std::uint32_t slot) { return slots[slot].used; };
     auto free = std::views::indices(static_cast<std::uint32_t>(count())) | std::views::filter([&](std::uint32_t slot) { return used(slot) < turn; }) | std::ranges::to<std::vector>();
     std::ranges::sort(free, {}, used);
