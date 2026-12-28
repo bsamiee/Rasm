@@ -96,7 +96,7 @@
             "seed": 4
         }
     },
-    "material_seam": {
+    "material_raised_seam": {
         "molded_halves": { "source": "Flash of a rubber mold, assumed", "crown": { "corners": [{ "height": 0.625, "radius": 0.1 }, { "place": 0.5 }], "mirrored": 1 }, "width": 0.0004, "spacing": 0.12, "center": [0.0, 0.06], "torn": 0.5, "reach": 0.0016, "mismatch": 6e-5, "seed": 2 },
         "insert": { "source": "Edge of a slide in a tool, assumed", "crown": { "corners": [{ "height": 0.067, "radius": 0.1 }, { "place": 0.5 }], "mirrored": 1 }, "width": 0.00036, "center": [0.102, 0.13], "length": 0.18, "direction": 0.07, "torn": 0.6, "reach": 0.0014, "mismatch": 1.8e-5, "seed": 1 }
     },

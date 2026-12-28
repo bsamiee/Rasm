@@ -106,7 +106,8 @@ typedef enum rhino_preview_kind : uint32_t {
     rhino_preview_kind_curvature,
     rhino_preview_kind_draft_angle,
     rhino_preview_kind_silhouette,
-    rhino_preview_kind_technical_wires
+    rhino_preview_kind_technical_wires,
+    rhino_preview_kind_annotation
 } rhino_preview_kind;
 
 typedef struct rhino_zebra_preview {
@@ -145,12 +146,19 @@ typedef struct rhino_technical_preview {
     float crease;
 } rhino_technical_preview;
 
+typedef struct rhino_annotation_preview {
+    double height;
+    float thickness;
+    uint8_t reserved[4];
+} rhino_annotation_preview;
+
 typedef union rhino_preview_data {
     rhino_zebra_preview zebra;
     rhino_curvature_preview curvature;
     rhino_draft_angle_preview draft_angle;
     rhino_silhouette_preview silhouette;
     rhino_technical_preview technical_wires;
+    rhino_annotation_preview annotation;
 } rhino_preview_data;
 
 typedef struct rhino_preview {

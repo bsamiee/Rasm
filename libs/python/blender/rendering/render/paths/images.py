@@ -1,6 +1,5 @@
 """Native render and File Output path resolution."""
 
-from functools import partial
 import math
 import ntpath
 import os
@@ -10,10 +9,9 @@ from types import MappingProxyType
 from typing import Final
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
-from expression.extra.result import catch
+from expression import Error, Ok, option, Some
 
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.image_data.images import IMAGE_EXTENSIONS
 from rasm.records.faults import combined, Fault, Outcome, Reason
@@ -40,7 +38,7 @@ def frame_views(render: bpy.types.RenderSettings, *, individual: bool | None = N
 
 def frame_file(render: bpy.types.RenderSettings, frame: int, *, preview: bool = False, view: bpy.types.SceneRenderView | None = None) -> Outcome[Path]:
     """Returns the native animation file path via `RenderSettings.frame_path`, with templates, frame, preview, and camera-view suffix resolved."""
-    return catch(render.frame_path, exception=RuntimeError)(frame=frame, preview=preview, view="" if view is None else view.name).map(Path).map_error(partial(Fault.of, BlenderReason.REFUSED, render))
+    return bpy_call(render, render.frame_path, frame=frame, preview=preview, view="" if view is None else view.name).map(Path)
 
 
 def image_path(
@@ -130,17 +128,15 @@ def file_output_path(
 # --- [TEMPLATES]
 
 
-def project_path_variable(project: bpy.types.BlenderProject, name: str) -> Option[str]:
-    """Returns the native path spelling of a project directory variable."""
-    return Some(project.root_path) if name == PROJECT_ROOT else option.of_optional(project.variables.get(name)).bind(_project_path_value)
-
-
-def _project_path_value(variable: bpy.types.ProjectVariable) -> Option[str]:
-    match variable:
+def project_path_variable(project: bpy.types.BlenderProject, name: str) -> str | None:
+    """Returns the native path spelling of a project directory variable, `None` for one that holds no path."""
+    match project.variables.get(name):
+        case _ if name == PROJECT_ROOT:
+            return project.root_path
         case bpy.types.ProjectVariableFilepath(value=value) | bpy.types.ProjectVariableString(subtype="FILEPATH", value=value):
-            return Some(value)
+            return value
         case _:
-            return NOTHING
+            return None
 
 
 def _template_value(held: str | float, specifier: str | None, /) -> str:
@@ -178,7 +174,7 @@ def _template_variables(scene: bpy.types.Scene, node: bpy.types.CompositorNodeOu
         **({"node_name": _sanitize_filename(node.name)} if node is not None else {}),
         **{f"{key}{suffix}": value for suffix, file in (("", global_file), ("_lib", library_file)) for key, value in _file_variables(file).items()},
         **(
-            {variable.name: value for variable in reversed(tuple(project.variables)) for value in _template_variable_value(variable).to_list()}
+            {variable.name: value for variable in reversed(tuple(project.variables)) if (value := _template_variable_value(variable)) is not None}
             | {PROJECT_ROOT: _path_bytes(project.root_path), "project_name": _sanitize_filename(project.name)}
             if project is not None
             else {}
@@ -192,16 +188,16 @@ def _file_variables(file: str) -> dict[str, str]:
     return {NATIVE[TextKey.FILE]: _path_bytes(ntpath.splitext(ntpath.basename(file))[0]), "blend_dir": _path_bytes(f"{Path(file).parent}{os.sep}")}
 
 
-def _template_variable_value(variable: bpy.types.ProjectVariable) -> Option[str | int | float]:
-    match _project_path_value(variable), variable:
-        case Some(value), _:
-            return Some(_path_bytes(value))
-        case _, bpy.types.ProjectVariableString(value=value):
-            return Some(_sanitize_filename(value))
-        case _, bpy.types.ProjectVariableInteger(value=value) | bpy.types.ProjectVariableFloat(value=value):
-            return Some(value)
+def _template_variable_value(variable: bpy.types.ProjectVariable) -> str | int | float | None:
+    match variable:
+        case bpy.types.ProjectVariableFilepath(value=value) | bpy.types.ProjectVariableString(subtype="FILEPATH", value=value):
+            return _path_bytes(value)
+        case bpy.types.ProjectVariableString(value=value):
+            return _sanitize_filename(value)
+        case bpy.types.ProjectVariableInteger(value=value) | bpy.types.ProjectVariableFloat(value=value):
+            return value
         case _:
-            return NOTHING
+            return None
 
 
 # --- [SPELLING]

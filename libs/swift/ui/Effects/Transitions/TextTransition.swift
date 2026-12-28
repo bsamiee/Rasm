@@ -8,7 +8,7 @@ public import Vector
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct TextTransition: InlineSurfaceEffect, TextRenderer {
+public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
     public enum Unit: Sendable {
         case letter
         case run

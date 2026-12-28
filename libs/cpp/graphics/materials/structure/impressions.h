@@ -482,7 +482,7 @@ inline auto material_bearing::lying(const thread Surface_state& held, const Dual
         const float stands = metal::max(bound, metal::saturate(airy / bonded));
         return {
             .pressure = softest * metal::exp(hardness_growth * hardness + softened * held.moisture.value - collapsing * airy),
-            .stiffening = metal::mix(1.1F, 0.5F, bound),
+            .stiffening = metal::mix(1.1F, 0.5F, metal::saturate(cohesion)),
             .softening = softened,
             .packing = 2.5F * metal::saturate(airy / bonded),
             .repose = 0.6F,
@@ -585,7 +585,7 @@ template <typename Press>
                 broken.recess - min(moved, 0.0F),
                 with<&Surface_surroundings::loose>(broken.surroundings, lying));
     };
-    return moved.value != 0.0F || left.pressed.value > 0.0F || metal::isfinite(left.wall.value) ? pressed() : held;
+    return held.ice.value >= 0.0F && (moved.value != 0.0F || left.pressed.value > 0.0F || metal::isfinite(left.wall.value)) ? pressed() : held;
 }
 
 // --- [TRACKS]

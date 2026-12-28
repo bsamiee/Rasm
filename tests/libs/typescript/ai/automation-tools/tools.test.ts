@@ -62,7 +62,8 @@ it.effect('lets a request state a switch it does not read as off', () => applica
 
 it.effect.each([
     { input: { at: [10, 20], find: 'Brush', from: 20 }, refusal: 'requires a semantic read\n  at ["find"]\nrequires a collection reference or path\n  at ["from"]' },
-    { input: { space: 'screen' }, refusal: 'takes at or rangeForPosition\n  at ["space"]' },
+    { input: { diagnostics: {}, find: 'Snap' }, refusal: 'use diagnostics alone\n  at ["diagnostics"]' },
+    { input: { space: 'screen', parameterized: { _tag: 'screenPointForLayoutPoint', point: [7, 8] } }, refusal: 'takes a hit point or a screen point parameter\n  at ["space"]' },
     { input: { from: 20 }, refusal: 'requires a collection reference or path\n  at ["from"]' },
     { input: { wait: 0 }, refusal: 'Expected a value greater than 0\n  at ["wait"]' },
 ])('refuses an inspect of $input, naming the field', ({ input, refusal }) => inspect.failEffect(input, refusal));

@@ -48,7 +48,7 @@ private struct DetailContent: View {
                 inspection.details.attribute.map { read in
                     Group {
                         Text(read.name.rawValue).font(.headline).accessibilityAddTraits(.isHeader)
-                        read.writability.map { writable in result("Writability", writable) { value in LabeledContent("Writable", value: String(value)) } }
+                        read.graph.rootNode?.metadata.writability[read.name].map { writable in result("Writability", writable) { value in LabeledContent("Writable", value: String(value)) } }
                         sample(read.graph, attribute: read.name)
                     }
                 }
@@ -170,18 +170,17 @@ private struct DetailContent: View {
         Button(action, systemImage: "list.bullet", action: { inspection.read(.capabilities, for: selection) }).controlSize(.small).disabled(inspection.busy || !inspection.canRead)
         switch (inspection.canRead, inspection.details.capabilities) {
         case (true, let report?):
-            result("Attributes", report.names.attributeNames) { advertised in
-                let names = Set(advertised).sorted { left, right in left.rawValue < right.rawValue }
+            result("Attributes", report.attributeNames) { names in
                 Menu("Read Attribute (\(names.count))", systemImage: "text.magnifyingglass") {
                     ForEach(names, id: \.self) { name in Button(name.rawValue) { inspection.read(.attribute(name), for: selection) } }
                 }.disabled(names.isEmpty || inspection.busy)
             }
-            result("Actions", report.details.actions) { advertised in
+            result("Actions", report.actions) { advertised in
                 let names = Set(advertised).sorted { left, right in left.rawValue < right.rawValue }
                 DisclosureGroup("Advertised Actions (\(names.count))") {
                     ForEach(names, id: \.self) { name in
                         LabeledContent(name.rawValue) {
-                            switch report.details.descriptions?[name] {
+                            switch report.descriptions?[name] {
                             case .success(let description?)?: CapturedText(text: description)
                             case .success(nil)?: Text("No description returned")
                             case .failure(let failure)?: warning(String(describing: failure.cause))
@@ -192,10 +191,10 @@ private struct DetailContent: View {
                 }
             }
             let writable = "\(NSAccessibility.Attribute.value.rawValue) writable"
-            result(writable, report.details.settable) { value in LabeledContent(writable, value: String(value)) }
-            result("Parameterized attributes", report.names.parameterizedAttributeNames) { names in
+            result(writable, report.settable) { value in LabeledContent(writable, value: String(value)) }
+            result("Parameterized attributes", report.parameterizedAttributeNames) { names in
                 DisclosureGroup("Parameterized Attributes (\(names.count))") {
-                    ForEach(names.sorted { left, right in left.rawValue < right.rawValue }, id: \.self) { name in CapturedText(text: name.rawValue) }
+                    ForEach(names, id: \.self) { name in CapturedText(text: name.rawValue) }
                     parameterControls(names)
                 }
             }
@@ -203,7 +202,7 @@ private struct DetailContent: View {
         }
     }
 
-    @ViewBuilder private func parameterControls(_ names: Set<NSAccessibility.ParameterizedAttribute>) -> some View {
+    @ViewBuilder private func parameterControls(_ names: [NSAccessibility.ParameterizedAttribute]) -> some View {
         let available = ElementInspection.Parameter.choices.filter { names.contains($0.id) }
         switch available.first {
         case let fallback?:

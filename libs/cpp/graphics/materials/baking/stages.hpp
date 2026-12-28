@@ -1,6 +1,6 @@
 #pragma once
 
-#import <Metal/MTLBuffer.h>
+#include <Metal/Metal.h>
 #include <objc/objc.h>
 
 #include <array>
@@ -52,6 +52,8 @@ struct Stage_points {
 struct Stages {
     Stages(Recorder& into, const Environment& around, const Surveys& measured)
         : recorder{into}, environment{around}, surveys{measured} {}
+
+    Stages(const Stages&) = delete;
 
     Recorder& recorder;
     const Environment& environment;

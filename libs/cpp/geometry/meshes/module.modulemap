@@ -5,6 +5,5 @@ module Meshes {
     exclude header "atlas.hpp"
     exclude header "lines.hpp"
     exclude header "scene.hpp"
-    exclude header "topology.hpp"
     export *
 }

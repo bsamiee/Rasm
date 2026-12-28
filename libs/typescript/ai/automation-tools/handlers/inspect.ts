@@ -9,10 +9,11 @@ import { InterfaceQuery } from '@rasm/macos-automation/interface/query';
 import { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import type { Handle } from '@rasm/mcp/handle';
 import { ToolCall } from '@rasm/mcp/tool-call';
-import { Array, type Duration, Effect, Function, HashMap, Match, Option, Predicate, Queue, Record, Ref, Result, Schema, type Scope, Stream, Struct } from 'effect';
+import { Array, type Duration, Effect, Function, HashMap, Match, Option, Predicate, Queue, Record, Ref, Result, Schema, type Scope, Stream, Struct, UndefinedOr } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
 import type { ApplicationInterface } from '#/application-interface';
 import { AutomationToolsError } from '#/errors';
+import { diagnostics } from '#/handlers/diagnostics';
 import { Target } from '#/target';
 import { AutomationTools } from '#/tools';
 
@@ -61,7 +62,7 @@ const inspectNative = Effect.fnUntraced(function* (target: ApplicationInterface,
     const client = yield* AutomationClient;
     const { cases, guards } = InterfaceQuery.fields.root.schema;
     const selected = yield* at === undefined ? inspectionRoot(target, address) : Effect.succeed(cases.point.make({ at }));
-    const position = InterfaceQuery.Parameterized.guards.rangeForPosition(parameterized) ? parameterized : undefined;
+    const position = Option.fromUndefinedOr(parameterized).pipe(Option.filter((read) => 'at' in read));
     const locate = Effect.gen(function* () {
         const ref = selected._tag === 'element' ? selected.ref : undefined;
         const container = selected._tag === 'point' && !Predicate.isObjectKeyword(address) ? address : undefined;
@@ -69,19 +70,20 @@ const inspectNative = Effect.fnUntraced(function* (target: ApplicationInterface,
         const window = guards.window(address) ? address.id : owner?.containers.findLast((each) => each.window !== undefined)?.window;
         const transform = yield* target.screenPointOf({ state: target.watched.state, container, window, space });
         const screenPoint = (input: typeof InterfaceElement.Point.Type) => Effect.fromResult(transform(input));
-        const root = selected._tag === 'point'
-            ? yield* Effect.map(screenPoint(selected.at), (hit) => cases.point.make({ at: hit.point, ...hit.window.pipe(Option.bindTo('window'), Option.getOrUndefined) }))
-            : selected;
-        const attribute = position === undefined ? parameterized : { ...position, at: (yield* screenPoint(position.at)).point };
+        const root = selected._tag === 'point' ? yield* Effect.map(screenPoint(selected.at), (hit) => cases.point.make({ at: hit.point, ...hit.window.pipe(Option.bindTo('window'), Option.getOrUndefined) })) : selected;
+        const attribute = yield* Option.match(position, { onNone: () => Effect.succeed(parameterized), onSome: (read) => Effect.map(screenPoint(read.at), ({ point }) => ({ ...read, at: point })) });
         return { root, attribute };
     });
-    const { root, attribute } = selected._tag === 'point' || position !== undefined ? yield* locate : { root: selected, attribute: parameterized };
+    const { root, attribute } = yield* locate.pipe(
+        Effect.when(Effect.succeed(guards.point(selected) || Option.isSome(position))),
+        Effect.map(Option.getOrElse(() => ({ root: selected, attribute: parameterized }))),
+    );
     const projection = query ?? (attribute === undefined ? { inspection: inspection ?? {} } : { parameterized: attribute });
     const answer = yield* client.query({ instance: target.watched.instance, query: { root, ...projection } });
     const location = { ...Struct.pick(answer, ['visited', 'limits']), ...(root._tag === 'point' && Struct.omit(root, ['_tag'])) };
     return yield* Match.value(projection).pipe(
-        Match.when(Predicate.hasProperty('inspection'), () => answer.inspection === undefined ? AutomationError.of({ _tag: 'invalidReply' }, 'inspection') : Effect.map(showInspection(answer.inspection), (capture) => ({ inspection: { ...capture, ...location } }))),
-        Match.when(Predicate.hasProperty('parameterized'), () => answer.parameterized === undefined ? AutomationError.of({ _tag: 'invalidReply' }, 'parameterized') : Effect.succeed({ parameterized: { ...answer.parameterized, ...location } })),
+        Match.when(Predicate.hasProperty('inspection'), () => (answer.inspection === undefined ? AutomationError.of({ _tag: 'invalidReply' }, 'inspection') : Effect.map(showInspection(answer.inspection), (capture) => ({ inspection: { ...capture, ...location } })))),
+        Match.when(Predicate.hasProperty('parameterized'), () => (answer.parameterized === undefined ? AutomationError.of({ _tag: 'invalidReply' }, 'parameterized') : Effect.succeed({ parameterized: { ...answer.parameterized, ...location } }))),
         Match.orElse(() => Effect.succeed({ query: { matches: answer.matches, ...location } })),
     );
 });
@@ -105,29 +107,46 @@ const awaitChange = Effect.fnUntraced(function* (target: ApplicationInterface, b
         const empty = { event: Option.none<InstanceEvent>(), changed: false };
         const [wakes, pending] = yield* Effect.all([Queue.dropping<void>(1), Ref.make(empty)]);
         yield* Stream.merge(
-            client.events.pipe(Stream.filter((event) => event.instance === instance && event.change._tag !== 'started'), Stream.map(Option.some)),
-            client.follow(instance).pipe(Stream.map(Option.map(Struct.get('state'))), Stream.changesWith(sameState), Stream.drop(1), Stream.map(() => Option.none<InstanceEvent>())),
+            client.events.pipe(
+                Stream.filter((event) => event.instance === instance && event.change._tag !== 'started'),
+                Stream.map(Option.some),
+            ),
+            client.follow(instance).pipe(
+                Stream.map(Option.map(Struct.get('state'))),
+                Stream.changesWith(sameState),
+                Stream.drop(1),
+                Stream.map(() => Option.none<InstanceEvent>()),
+            ),
         ).pipe(
-            Stream.runForEach((wake) => Ref.update(pending, ({ event, changed }) => ({ event: Option.orElse(Option.filter(wake, (next) => !Option.exists(event, (previous) => previous.sequence > next.sequence)), () => event), changed: changed || Option.isNone(wake) })).pipe(Effect.andThen(Queue.offer(wakes, undefined)))),
+            Stream.runForEach((wake) =>
+                Ref.update(pending, ({ event, changed }) => ({
+                    event: Option.orElse(
+                        Option.filter(wake, (next) => !Option.exists(event, (previous) => previous.sequence > next.sequence)),
+                        () => event,
+                    ),
+                    changed: changed || Option.isNone(wake),
+                })).pipe(Effect.andThen(Queue.offer(wakes, undefined))),
+            ),
             Effect.forkScoped({ startImmediately: true }),
         );
         const changes = Stream.fromQueue(wakes).pipe(
             Stream.mapEffect(() => Effect.all([Ref.getAndSet(pending, empty), Ref.get(latest)])),
             Stream.filterMap(([{ event, changed }, last]) => {
                 const newer = Option.filter(event, ({ sequence }) => !Option.exists(last, (answer) => sequence <= answer.read.sequence));
-                return Result.fromOption(Option.liftPredicate(newer, (wake) => changed || Option.isSome(wake)), Function.constVoid);
+                return Result.fromOption(
+                    Option.liftPredicate(newer, (wake) => changed || Option.isSome(wake)),
+                    Function.constVoid,
+                );
             }),
         );
-        return yield* Stream.concat(Stream.succeed(Option.none()), changes).pipe(
-            Stream.mapEffect(attempt),
-            Stream.filterMap(Result.fromOption(Function.constVoid)),
-            Stream.filter(isChanged),
-            Stream.runHead,
-        );
+        return yield* Stream.concat(Stream.succeed(Option.none()), changes).pipe(Stream.mapEffect(attempt), Stream.filterMap(Result.fromOption(Function.constVoid)), Stream.filter(isChanged), Stream.runHead);
     }).pipe(Effect.scoped, Effect.timeoutOption(bound));
     const last = yield* Ref.get(latest);
     const error = yield* Ref.get(failure);
-    return yield* Effect.fromOption(Option.orElse(Option.flatten(change), () => last), () => Option.getOrElse(error, () => AutomationError.of({ _tag: 'deadlineExpired' }, target.application.name)));
+    return yield* Effect.fromOption(
+        Option.orElse(Option.flatten(change), () => last),
+        () => Option.getOrElse(error, () => AutomationError.of({ _tag: 'deadlineExpired' }, target.application.name)),
+    );
 });
 
 // --- [SCOPES]
@@ -250,12 +269,17 @@ const inspectTree = Effect.fnUntraced(function* (target: ApplicationInterface, p
     };
 });
 
-const inspect = Effect.fnUntraced(function* (parameters: InspectParameters): Effect.fn.Return<Tool.Success<(typeof AutomationTools)['tools']['inspect']>, Error, AutomationClient | InterfaceMaps | Handle | Target | Scope.Scope> {
+const inspectInterface = Effect.fnUntraced(function* (parameters: InspectParameters): Effect.fn.Return<Tool.Success<(typeof AutomationTools)['tools']['inspect']>, Error, AutomationClient | InterfaceMaps | Handle | Target | Scope.Scope> {
     const { current, hostState } = yield* Target;
     const target = yield* current;
     const result = yield* AutomationTools.isSemanticRead(parameters) ? inspectTree(target, parameters) : inspectNative(target, parameters);
     return { ...result, ...(yield* hostState([target.watched.instance])) };
 }, Effect.scoped);
+
+const inspect = (options: Parameters<typeof diagnostics>[0]) => {
+    const report = diagnostics(options);
+    return (parameters: InspectParameters) => UndefinedOr.match(parameters.diagnostics, { onUndefined: () => inspectInterface(parameters), onDefined: (request) => Effect.bindTo(report(request), 'diagnostics') });
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

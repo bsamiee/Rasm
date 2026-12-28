@@ -26,8 +26,9 @@ public struct ColorCube: Equatable, Sendable {
     public init(
         size: Int, samples: [SIMD3<Float>], minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: Lut_interpolation_code = .lut_interpolation_code_tetrahedral
     ) throws(RenderingError) {
-        try RenderingError.require(
-            size > 0 && samples.count / size / size == size && samples.count == size * size * size && (samples + [minimum, maximum]).allSatisfy(\.isFinite) && all(minimum .< maximum), .parameters)
+        let isCube = size > 0 && samples.count / size / size == size && samples.count.isMultiple(of: size * size)
+        let colors: [SIMD3<Float>] = samples + [minimum, maximum]
+        try RenderingError.require(isCube && colors.allSatisfy(\.isFinite) && all(minimum .< maximum), .parameters)
         (self.size, self.minimum, self.maximum, self.interpolation) = (size, minimum, maximum, interpolation)
         table = ColorTable(width: size * size, texels: samples.map { sample in SIMD4(sample, 1) })
     }
@@ -85,7 +86,8 @@ public struct ColorCube: Equatable, Sendable {
         let beneath = Gamut.sRGB.encode(columns.reduce(SIMD3<Double>.zero) { sum, column in sum + simd_min(column, .zero) }, mirrored: false)
         let least = simd_max(beneath, -most)
         let nodes = (0..<(size * size * size)).map { index -> SIMD4<Float> in
-            let place = SIMD3(Double(index % size), Double(index / size % size), Double(index / size / size)) / Double(size - 1)
+            let (across, down, deep) = (index % size, index / size % size, index / size / size)
+            let place = SIMD3<Double>(Double(across), Double(down), Double(deep)) / Double(size - 1)
             return SIMD4(SIMD3<Float>(Gamut.sRGB.decode(least + (most - least) * place, mirrored: false)), 1)
         }
         let lattice = try ImageGPU.table(nodes, on: device, rowWidth: size * size)

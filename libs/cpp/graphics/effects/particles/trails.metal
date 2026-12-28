@@ -3,6 +3,7 @@
 #include "graphics/effects/effect.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "trails.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -11,7 +12,7 @@ constexpr constant uint placement_attempts = 8U;
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void trail_agents_seed(device float4* const agents [[buffer(0)]],
+[[kernel]] void effect_trails_seed(device float4* const agents [[buffer(0)]],
     constant uint& seed [[buffer(1)]],
     constant metal_scatter_parameters& starts [[buffer(2)]],
     const device uchar* const fields [[buffer(3)]],
@@ -40,45 +41,48 @@ constexpr constant uint placement_attempts = 8U;
     agents[index] = starts.levels > 0U ? clustered() : float4(draws.xy * extent, draws.z * math_tau, 1.0F);
 }
 
-[[kernel]] void trail_agents(device float4* const agents [[buffer(0)]],
+[[kernel]] void effect_trails_walk(device float4* const agents [[buffer(0)]],
     device metal::atomic_uint* const deposits [[buffer(1)]],
-    constant float4& sensor [[buffer(2)]],
-    constant float4& movement [[buffer(3)]],
-    constant uint2& key [[buffer(4)]],
+    constant effect_trails_step& step [[buffer(2)]],
     metal::texture2d<float, metal::access::sample> trail [[texture(0)]],
     metal::texture2d<float, metal::access::sample> food [[texture(1)]],
-    const uint index [[thread_position_in_grid]]) {
+    const uint index [[thread_position_in_grid]],
+    const uint count [[threads_per_grid]]) {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
+    const effect_trails trails = step.trails;
     const uint2 size(trail.get_width(), trail.get_height());
     const float2 extent = float2(size);
+    const float most = float(metal::min(UINT_MAX / count, 1U << 24U));
+    const float turning = trails.turn * step.interval;
+    const float straying = metal::sqrt(6.0F * trails.straying * step.interval);
     const float4 agent = agents[index];
     const auto advance = [&] {
         const float2 heading = bearing(agent.z);
         const auto steered = [&] {
-            const auto spread = rotation(sensor.y);
+            const auto spread = rotation(trails.angle);
             const auto response = [&](const float2 toward) {
-                const float2 p = (agent.xy + toward * sensor.x) / extent;
+                const float2 p = (agent.xy + toward * trails.sense * step.scale) / extent;
                 const float level = trail.sample(linear, p).r;
-                return sensor.w > 0.0F ? metal::fma(food.sample(linear, p).r, sensor.w, level) : level;
+                return metal::is_null_texture(food) ? level : metal::fma(food.sample(linear, p).r, trails.hunger, level);
             };
             const float center = response(heading);
             const float left = response(heading * spread);
             const float right = response(spread * heading);
-            const auto choose = [&] { return left == right ? (unit_draws(index, key.x, key.y).x - 0.5F) * 2.0F : metal::sign(right - left); };
-            return center >= metal::max(left, right) ? agent.z : coordinate_remainder(metal::fma(sensor.z, choose(), agent.z), math_tau);
+            const auto choose = [&] { return left == right ? (unit_draws(index, step.seed, step.index).x - 0.5F) * 2.0F : metal::sign(right - left); };
+            return center >= metal::max(left, right) ? agent.z : coordinate_remainder(metal::fma(turning, choose(), agent.z), math_tau);
         };
-        const float directed = sensor.x > 0.0F && sensor.z > 0.0F ? steered() : agent.z;
+        const float directed = trails.sense > 0.0F && turning > 0.0F ? steered() : agent.z;
         const auto perturbed = [&] {
-            const float turn = 2.0F * unit_draws(index, key.x, key.y, 3U).x - 1.0F;
-            return coordinate_remainder(metal::fma(turn, movement.w, directed), math_tau);
+            const float turn = 2.0F * unit_draws(index, step.seed, step.index, 3U).x - 1.0F;
+            return coordinate_remainder(metal::fma(turn, straying, directed), math_tau);
         };
-        const float angle = movement.w > 0.0F ? perturbed() : directed;
+        const float angle = straying > 0.0F ? perturbed() : directed;
         const float2 direction = angle == agent.z ? heading : bearing(angle);
-        const float2 position = metal::fract((agent.xy + direction * movement.x) / extent) * extent;
+        const float2 position = metal::fract((agent.xy + direction * trails.speed * step.scale * step.interval) / extent) * extent;
         agents[index] = float4(position, angle, agent.w);
-        const float exact = metal::clamp(metal::min(deposit_units * movement.y, movement.z) * agent.w, 0.0F, movement.z);
+        const float exact = metal::clamp(metal::min(deposit_units * trails.deposits * step.interval, most) * agent.w, 0.0F, most);
         const float fraction = metal::fract(exact);
-        const uint amount = uint(exact) + uint(fraction > 0.0F && unit_draws(index, key.x, key.y, 2U).x < fraction);
+        const uint amount = uint(exact) + uint(fraction > 0.0F && unit_draws(index, step.seed, step.index, 2U).x < fraction);
         const auto publish = [&] {
             const uint2 at = metal::min(uint2(position), size - 1U);
             return metal::atomic_fetch_add_explicit(deposits + at.y * size.x + at.x, amount, metal::memory_order_relaxed);
@@ -88,37 +92,23 @@ constexpr constant uint placement_attempts = 8U;
     static_cast<void>(agent.w > 0.0F ? advance() : 0U);
 }
 
-[[kernel]] void trail_agents_diffuse(metal::texture2d<float, metal::access::write> diffused [[texture(0)]],
+[[kernel]] void effect_trails_spread(metal::texture2d<float, metal::access::write> diffused [[texture(0)]],
     metal::texture2d<float, metal::access::sample> trail [[texture(1)]],
     const device uint* const deposits [[buffer(0)]],
-    constant float3& decay_diffusion [[buffer(1)]],
+    constant effect_trails_step& step [[buffer(1)]],
     const uint2 gid [[thread_position_in_grid]]) {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
     const uint2 size(trail.get_width(), trail.get_height());
     const float2 center = float2(gid) + 0.5F;
-    const float radius = 0.5F * decay_diffusion.z;
+    const float radius = 0.5F * step.trails.width * step.scale;
+    const float share = -expm1(-step.trails.spreading * step.interval);
     const float current = trail.read(gid).r;
     const auto diffused_level = [&] {
         const auto corner = [&](const float2 offset) { return trail.sample(linear, (center + offset * radius) / float2(size)).r; };
         const float blur = 0.25F * (corner(float2(-1.0F)) + corner(float2(1.0F, -1.0F)) + corner(float2(-1.0F, 1.0F)) + corner(float2(1.0F)));
-        return metal::mix(current, blur, decay_diffusion.y);
+        return metal::mix(current, blur, share);
     };
-    const float diffuse = decay_diffusion.y > 0.0F && radius > 0.0F ? diffused_level() : current;
-    const float level = metal::fma(diffuse, decay_diffusion.x, float(deposits[gid.y * size.x + gid.x]) / deposit_units);
+    const float diffuse = share > 0.0F && radius > 0.0F ? diffused_level() : current;
+    const float level = metal::fma(diffuse, metal::exp(-step.trails.decay * step.interval), float(deposits[gid.y * size.x + gid.x]) / deposit_units);
     diffused.write(float4(level), gid);
-}
-
-[[kernel]] void trail_agents_ink(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float> before [[texture(1)]],
-    const metal::texture2d<float> after [[texture(2)]],
-    const metal::texture2d<float> scene [[texture(3)]],
-    constant float& share [[buffer(0)]],
-    constant float4& tint [[buffer(1)]],
-    const uint2 gid [[thread_position_in_grid]]) {
-    constexpr metal::sampler linear(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
-    const float2 place = (float2(gid) + 0.5F) / float2(output.get_width(), output.get_height());
-    const float level = metal::mix(before.sample(linear, place).r, after.sample(linear, place).r, share);
-    const float4 ink = premultiply(tint, -expm1(-level));
-    const float4 behind = metal::is_null_texture(scene) ? float4(0.0F) : scene.read(gid);
-    output.write(ink + behind * (1.0F - ink.a), gid);
 }

@@ -79,13 +79,14 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_pool {
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 
-struct Grain_face {
+struct Crystal_face {
     Dual<2> relief;
     Dual<2> groove MEANING("Meters the borders between crystals are sunk");
     float grooved MEANING("Share of the pixel under them");
     float2 ridges MEANING("Moment of the ridges too fine to see");
     float tone = 1.0F;
     float dull MEANING("Share of the pixel on flanks that set last");
+    Dual<2> edge MEANING("Meters to the border of the crystal in view, negative inside it, the lowest number for a crowd") = -FLT_MAX;
     uint key;
 };
 
@@ -142,57 +143,59 @@ static inline auto low_flank(const Crystallite crystal, const material_crystal_h
     return own == (lowest.x - lowest.y > widest) ? float(own) : bordered();
 }
 
-static inline auto grooved(const Crystallite crystal, const float size, const float depth, const float width, const Surface_location at) -> Grain_face {
+static inline auto grooved(const Crystallite crystal, const float size, const float depth, const float width, const Surface_location at) -> Crystal_face {
     const auto wall = crowned(1.0F);
     const float scale = 2.0F / width;
-    const auto single = [&]() -> Grain_face {
+    const auto single = [&]() -> Crystal_face {
         const Dual<2> edge = along(crystal.edge, at);
         return {.groove = wall(edge * scale) * -depth, .grooved = outline_coverage(edge, width).value};
     };
-    const auto many = [&]() -> Grain_face {
+    const auto many = [&]() -> Crystal_face {
         const float share = metal::min(2.0F * M_2_SQRTPI_F * width / size, 1.0F);
         const Response<float> mean = repeated(wall, 2.0F / share, -1.0F).whole();
         const float power = scale * scale * depth * depth * mean.slope_variance;
         return {.groove = with<&Dual<2>::variance>(at.hidden(power) - depth * mean.level, depth * depth * mean.variance), .grooved = share};
     };
-    return depth * width > 0.0F ? (crystal.reach > 0.0F ? single() : many()) : Grain_face{};
+    return depth * width > 0.0F ? (crystal.reach > 0.0F ? single() : many()) : Crystal_face{};
 }
 
 [[gnu::always_inline]] inline auto material_grain_structure::operator()(const Surface_state held) const -> Surface_state {
     const Surface_location at = held.stock;
-    const auto faced = [&](const Crystallite crystal) -> Grain_face {
+    const auto faced = [&](const Crystallite crystal) -> Crystal_face {
         const Dendrite_ridge ridge = ridged(dendrite, habit, crystal, at);
-        const Grain_face bare = with<&Grain_face::ridges, &Grain_face::tone>(
+        const Crystal_face bare = with<&Crystal_face::ridges, &Crystal_face::tone>(
             grooved(crystal, habit.size, groove, groove_width, at), ridge.grain, log_triangular(toning * metal::rsqrt(crystal.population), crystal.draw.z));
         const auto single = [&] {
             const float3 up = at.normal() * crystal.frame;
             const float3 fall = slope * (metal::abs(up.z) * up - float3(0.0F, 0.0F, metal::copysign(1.0F, up.z)));
             const Dual<2> facet = crystal.draw.y < twinning ? twinned(crystal, fall, up, twin * habit.size, at) : along(crystal.along_axis(fall), at);
-            return with<&Grain_face::relief, &Grain_face::dull, &Grain_face::key>(bare, ridge.relief + facet, dull_share > 0.0F ? low_flank(crystal, habit, up, dull_share, at) : 0.0F, crystal.key);
+            return with<&Crystal_face::relief, &Crystal_face::dull, &Crystal_face::edge, &Crystal_face::key>(
+                bare, ridge.relief + facet, dull_share > 0.0F ? low_flank(crystal, habit, up, dull_share, at) : 0.0F, along(crystal.edge, at), crystal.key);
         };
         const auto many = [&] {
             const float tilted = metal::cos(growth.attitude.lean);
             const float2 leaning = metal::mix(float2(2.0F / 3.0F, M_PI_4_F), float2(tilted * tilted, tilted), habit.alignment);
-            return with<&Grain_face::relief, &Grain_face::dull, &Grain_face::key>(bare, ridge.relief + at.hidden(leaning.x * slope * slope), dull_share * leaning.y, held.element);
+            return with<&Crystal_face::relief, &Crystal_face::dull, &Crystal_face::key>(bare, ridge.relief + at.hidden(leaning.x * slope * slope), dull_share * leaning.y, held.element);
         };
         return crystal.reach > 0.0F ? single() : many();
     };
-    const auto met = [&](const Grain_face before, const Crystallite crystal, const Dual<2> share) -> Grain_face {
-        const Grain_face next = faced(crystal);
+    const auto met = [&](const Crystal_face before, const Crystallite crystal, const Dual<2> share) -> Crystal_face {
+        const Crystal_face next = faced(crystal);
         const auto shared = [&](const auto part) { return metal::mix(before.*part, next.*part, share.value); };
         return {
             mix(before.relief, next.relief, with<&Dual<2>::variance>(share, share.value * (1.0F - share.value))),
             mix(before.groove, next.groove, share.without_unresolved_variance()),
-            shared(&Grain_face::grooved),
-            shared(&Grain_face::ridges),
-            shared(&Grain_face::tone),
-            shared(&Grain_face::dull),
+            shared(&Crystal_face::grooved),
+            shared(&Crystal_face::ridges),
+            shared(&Crystal_face::tone),
+            shared(&Crystal_face::dull),
+            share.value > 0.5F ? next.edge : before.edge,
             share.value > 0.5F ? next.key : before.key
         };
     };
     const auto formed = [&] {
         const material_crystal_phase phase{.habit = habit, .population = {.share = 1.0F, .affinity = 1.0F}};
-        const Grain_face face = grown<2, 1U>(growth, [&](const uint) { return phase; }, at, growth.setting(), Grain_face{.key = held.element}, met);
+        const Crystal_face face = grown<2, 1U>(growth, [&](const uint) { return phase; }, at, growth.setting(), Crystal_face{.key = held.element}, met);
         const float2 ridging = slope_moment(anisotropy, 0.0F).x * (1.0F - metal::length(held.surface.anisotropy)) * face.ridges;
         const auto bright = with<&metal_surface_properties::anisotropy>(toned(held.surface, face.tone), held.surface.anisotropy + ridging);
         const auto flat = phase_mixed(bright, toned(held.surface, float3(dull_tint), dull_roughness), face.dull);
@@ -201,7 +204,9 @@ static inline auto grooved(const Crystallite crystal, const float size, const fl
             const auto walls = widened(flat, metric_relief(at, face.groove).slope_covariance * (1.0F / face.grooved));
             return Worked_relief::sunk(held, sunk, groove, groove_width).with<&Surface_state::surface>(phase_mixed(flat, walls, face.grooved));
         };
-        return (face.grooved > 0.0F ? cut() : held.with<&Surface_state::surface>(flat)).with<&Surface_state::element>(face.key).raised(face.relief);
+        return (face.grooved > 0.0F ? cut() : held.with<&Surface_state::surface>(flat))
+            .with<&Surface_state::element, &Surface_state::constituent_edge, &Surface_state::constituent_breadth>(face.key, face.edge, habit.size)
+            .raised(face.relief);
     };
     return habit.size > 0.0F ? formed() : held;
 }

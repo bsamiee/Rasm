@@ -164,13 +164,9 @@ struct Poisson_points {
 
     static auto cell_of(const metal::vec<float, L> reach, const float least) -> metal::vec<float, L> { return metal::exp2(metal::ceil(metal::log2(metal::max(2.0F * reach, least)))); }
 
-    static auto around(const Lattice<L> lattice,
-        const metal::vec<float, L> side,
-        const metal::vec<float, L> margin,
-        const float most,
-        const uint crowd,
-        const uint field,
-        const metal::vec<float, L> aside = metal::vec<float, L>(0.0F)) -> Poisson_points {
+    static auto around(
+        const Lattice<L> lattice, const metal::vec<float, L> side, const metal::vec<float, L> margin, const float most, const uint crowd, const uint field, const metal::vec<float, L> aside = 0.0F)
+        -> Poisson_points {
         constexpr uint widest = 256U;
         const auto reach = margin / side;
         const auto window = Cell_window<L>::between(metal::vec<int, L>(metal::floor(lattice.local - reach - aside)), metal::vec<int, L>(metal::floor(lattice.local + reach)), widest);

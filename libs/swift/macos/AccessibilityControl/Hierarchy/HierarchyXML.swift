@@ -118,16 +118,16 @@ extension Hierarchy {
                         }
                         return Self.xml("relationship", attributes: ["name": edge.attribute.rawValue], count: edge.count, offset: edge.offset, children: links)
                     }
-                    let names = node.actionNames?[case: \.success] ?? []
+                    let names = node.metadata.actions?[case: \.success] ?? []
                     let details: (actions: [NSAccessibility.Action], parameters: [NSAccessibility.ParameterizedAttribute]) =
                         switch (projection.includesContent, projection.withheld) {
-                        case (true, _): (names, node.parameterizedAttributeNames?[case: \.success] ?? [])
+                        case (true, _): (names, node.metadata.parameterizedAttributeNames?[case: \.success] ?? [])
                         case (false, false): (names.filter(metadataActions.contains), [])
                         case (false, true): ([], [])
                         }
                     let actions = details.actions.sorted { left, right in left.rawValue < right.rawValue }.map { name in
                         let (attributes, description): ([String: String], String?) =
-                            switch (projection.includesContent, node.descriptionResults[name]) {
+                            switch (projection.includesContent, node.metadata.descriptions?[name]) {
                             case (true, .failure(let error)?): (["name": name.rawValue, "descriptionError": String(describing: error)], nil)
                             case (true, .success(nil)?): (["name": name.rawValue, "descriptionState": "absent"], nil)
                             case (true, .success(let value?)?): (["name": name.rawValue, "descriptionState": "value"], value)
@@ -137,7 +137,7 @@ extension Hierarchy {
                     }
                     let parameters = details.parameters.sorted { left, right in left.rawValue < right.rawValue }.map { name in Self.xml("parameterizedAttribute", attributes: ["name": name.rawValue]) }
                     let failures: [(String?, AccessibilityError?)] = [
-                        (nil, node.error), ("actions", node.actionNames?[case: \.failure]), ("parameterizedAttributes", node.parameterizedAttributeNames?[case: \.failure])
+                        (nil, node.error), ("actions", node.metadata.actions?[case: \.failure]), ("parameterizedAttributes", node.metadata.parameterizedAttributeNames?[case: \.failure])
                     ]
                     let reasons = failures.compactMap { operation, failure in
                         failure.map { error in
@@ -154,8 +154,8 @@ extension Hierarchy {
                     var identity = ["id": String(index), "depth": String(projection.depth), "source": node.source.rawValue]
                     switch projection.includesContent {
                     case true:
-                        identity["actionCount"] = (node.actionNames?[case: \.success]).map { String($0.count) }
-                        identity["parameterizedAttributeCount"] = (node.parameterizedAttributeNames?[case: \.success]).map { String($0.count) }
+                        identity["actionCount"] = (node.metadata.actions?[case: \.success]).map { String($0.count) }
+                        identity["parameterizedAttributeCount"] = (node.metadata.parameterizedAttributeNames?[case: \.success]).map { String($0.count) }
                     case false: break
                     }
                     let element = Self.xml("element", attributes: identity, children: parts.flatMap { $0 })

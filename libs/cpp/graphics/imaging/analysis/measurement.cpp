@@ -229,34 +229,24 @@ auto joinable(const imaging_measurement& measurement, const scheduling_request& 
         });
 }
 
+template <auto Part>
+auto part_within_limits(const imaging_measurement& measurement) -> std::expected<void, scheduling_refusal> {
+    return each(borrowed(measurement.*Part, 1UZ), [](const auto& part) static { return entry_within_limits<Part>(part, 0U); });
+}
+
 auto carried(const imaging_measurement& measurement, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr auto most_rows = 16384.0;
-    constexpr double longest = pixel_maximum_texture_side;
-    const auto asked = [](auto wanted, auto check) static { return each(borrowed(wanted, 1UZ), check); };
-    return every(sized(request, longest),
+    return every(sized(request, pixel_maximum_texture_side),
         within("row_count", measurement.row_count, 1.0, most_rows),
-        asked(measurement.ranks, [](const imaging_ranks& ranks) static { return within("ranks.count", ranks.count, 1.0, imaging_ranks_limit); }),
-        asked(measurement.palette, [](const imaging_palette& palette) static { return entry_within_limits<&imaging_measurement::palette>(palette, 0U, palette.count, palette.turns); }),
-        asked(measurement.scope,
-            [](const imaging_scope_view& view) static {
-                const auto& scope = view.drawing.scope;
-                return every(within("scope.mark_count", view.mark_count, 0.0, imaging_scope_most_marks),
-                    within("scope.planes", scope.planes, 1.0, imaging_scope_planes),
-                    within("scope.columns", scope.columns, 1.0, imaging_scope_most_bins),
-                    within("scope.rows", scope.rows, 1.0, imaging_scope_most_bins));
-            }),
-        asked(measurement.patches,
-            [](const imaging_patches& patches) static { return every(within("patches.columns", patches.columns, 1.0, longest), within("patches.rows", patches.rows, 1.0, longest)); }),
-        asked(measurement.tiles,
-            [](const imaging_tiles& tiles) static {
-                return every(within("tiles.columns", tiles.columns, 1.0, longest),
-                    within("tiles.rows", tiles.rows, 1.0, longest),
-                    within("tiles.high", tiles.high, tiles.low, 1.0),
-                    entry_within_limits<&imaging_measurement::tiles>(tiles, 0U, tiles.low));
-            }))
+        part_within_limits<&imaging_measurement::ranks>(measurement),
+        part_within_limits<&imaging_measurement::palette>(measurement),
+        part_within_limits<&imaging_measurement::scope>(measurement),
+        part_within_limits<&imaging_measurement::patches>(measurement),
+        part_within_limits<&imaging_measurement::tiles>(measurement))
         .and_then([&] {
-            return asked(measurement.tiles, [&](const imaging_tiles& tiles) {
-                return within("tiles.pixels", tile_pixels(region_of(measurement.rows->region, request.width, request.height), tiles), 1.0, imaging_tile_most_pixels);
+            return each(borrowed(measurement.tiles, 1UZ), [&](const imaging_tiles& tiles) {
+                return every(within("tiles.high", tiles.high, tiles.low, 1.0),
+                    within("tiles.pixels", tile_pixels(region_of(measurement.rows->region, request.width, request.height), tiles), 1.0, imaging_tile_most_pixels));
             });
         })
         .and_then([&] { return is_part(measurement.part) ? joinable(measurement, request) : std::expected<void, scheduling_refusal>{}; });

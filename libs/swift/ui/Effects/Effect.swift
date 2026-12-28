@@ -399,7 +399,7 @@ extension RenderingError {
 
 // --- [EFFECTS]
 
-public struct ShaderEffect: InlineSurfaceEffect {
+public struct ShaderEffect: InlineSurfaceEffect, UnkeptEffect {
     public enum Kind: Equatable, Sendable {
         case color
         case distortion(maxSampleOffset: CGSize)
@@ -455,7 +455,7 @@ public struct ShaderEffect: InlineSurfaceEffect {
     }
 }
 
-public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceEffect {
+public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceEffect, UnkeptEffect {
     public let input: Input
     public let start: Double
     public let plays: Double

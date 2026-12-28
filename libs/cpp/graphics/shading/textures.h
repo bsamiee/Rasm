@@ -242,8 +242,8 @@ static inline auto clamped(const metal::texture2d<T, metal::access::read> textur
     return texture.read(edge_texels, at, offset);
 }
 
-template <int Columns, int Rows, typename T>
-static inline auto clamped_pair(const metal::texture2d<T, metal::access::read> texture, const int2 at, const int2 offset = int2(0)) -> metal::block_color<metal::vec<T, 4>, Columns, Rows> {
+template <int Columns, int Rows, typename T, metal::access Access>
+static inline auto clamped_pair(const metal::texture2d<T, Access> texture, const int2 at, const int2 offset = int2(0)) -> metal::block_color<metal::vec<T, 4>, Columns, Rows> {
     return texture.template block_read<Columns, Rows>(edge_texels, at, offset);
 }
 
@@ -545,7 +545,8 @@ static inline auto area_sum(const float2 center, const float2 footprint, const V
     });
 }
 
-static inline auto area_average(const metal::texture2d<float, metal::access::read> image,
+template <metal::access Access>
+static inline auto area_average(const metal::texture2d<float, Access> image,
     const float2 center,
     const float2 footprint,
     const metal_wrap_mode_code across = metal_wrap_mode_code_clamp,

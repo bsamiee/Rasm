@@ -73,14 +73,15 @@ public enum ImagePyramid: Sendable {
         let holdsHalves = levels.contains { [.r16Float, .rg16Float, .rgba16Float].contains($0?.pixelFormat) }
         let record = Imaging_pyramid(
             reduction: reduction.code, reading: reading, restraint: restraint, ceiling: holdsHalves ? Float(Float16.greatestFiniteMagnitude) : 0, region: region)
-        let writing: [(imaging_pyramid_role, Pass.Plan.Resource)] = levels.enumerated().compactMap { level, texture in
-            imaging_pyramid_role(rawValue: imaging_pyramid_role.level.rawValue + UInt32(level)).flatMap { role in texture.map { (role, .texture($0)) } }
+        let written = levels.enumerated().compactMap { level, texture -> (imaging_pyramid_role, Pass.Plan.Resource)? in
+            let role = imaging_pyramid_role(rawValue: imaging_pyramid_role.level.rawValue + UInt32(level))
+            return role.flatMap { role in texture.map { texture in (role, Pass.Plan.Resource.texture(texture)) } }
         }
+        let writing = Dictionary(uniqueKeysWithValues: written)
         return [
             .plan(
                 Pass.Plan(
-                    unsafe imaging_pyramid_plan, record, size: SIMD2(source.width, source.height), reading: [.picture: .texture(source)], writing: .init(uniqueKeysWithValues: writing),
-                    library: .imaging))
+                    unsafe imaging_pyramid_plan, record, size: SIMD2(source.width, source.height), reading: [.picture: .texture(source)], writing: writing, library: .imaging))
         ]
     }
 

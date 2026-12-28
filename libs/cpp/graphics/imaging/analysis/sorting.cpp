@@ -23,7 +23,7 @@ using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::texture;
-using scheduling::within;
+using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -60,7 +60,7 @@ auto sorted_across_groups(Plan& plan, Resource table, Resource keys, const imagi
 // --- [PLANS]
 
 auto planned(const imaging_row_sort& sort, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return within("channel", sort.channel, -4.0, 4.0).transform([&] {
+    return within_limits(sort).transform([&] {
         Plan plan{request, imaging_row_sort_role_sorted};
         const auto content = plan.picture(scheduling_format_any);
         const auto table = plan.supplied(imaging_row_sort_role_table, content);

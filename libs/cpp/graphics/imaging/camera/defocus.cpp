@@ -27,6 +27,7 @@ using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::halved;
 using scheduling::includes;
+using scheduling::inside_whole;
 using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
@@ -38,6 +39,7 @@ using scheduling::standing_whole;
 using scheduling::stands_whole;
 using scheduling::supplies;
 using scheduling::texels;
+using scheduling::whole_of;
 using scheduling::within;
 using scheduling::within_limits;
 
@@ -86,10 +88,6 @@ struct Side {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [PLACES]
-
-auto whole_of(const imaging_defocus_shot& shot, const scheduling_request& request) -> metal_grid_origin {
-    return shot.whole.x > 0U && shot.whole.y > 0U ? shot.whole : metal_grid_origin{.x = request.width, .y = request.height};
-}
 
 auto focused(const imaging_defocus_shot& shot, const Plan& plan) -> Focused {
     const auto& defocus = shot.defocus;
@@ -246,7 +244,6 @@ auto accepted(const imaging_defocus_shot& shot, const scheduling_request& reques
     const auto& defocus = shot.defocus;
     const auto& focus = defocus.lens.focus;
     const Plan plan{request, imaging_defocus_role_picture};
-    const auto whole = whole_of(shot, request);
     const auto sides = focused(shot, plan);
     const bool measured = plan.holds(imaging_defocus_role_depth) && !plan.holds(imaging_defocus_role_radius);
     const bool held = names_far(request.held);
@@ -258,8 +255,7 @@ auto accepted(const imaging_defocus_shot& shot, const scheduling_request& reques
         supplies(request, imaging_defocus_role_front_radius, "front_radius", held && sides.in_front),
         supplies(request, imaging_defocus_role_back, "back", held && sides.behind),
         supplies(request, imaging_defocus_role_back_radius, "back_radius", held && sides.behind),
-        within("origin.x", shot.origin.x, 0.0, static_cast<double>(whole.x) - request.width),
-        within("origin.y", shot.origin.y, 0.0, static_cast<double>(whole.y) - request.height),
+        inside_whole(shot, request),
         within("fields", chain_of(shot.fields).pictures, 0.0, most_pictures),
         within_limits(shot, defocus.detail, defocus.highlight_detail, defocus.limit),
         within("defocus.lens.pupil", farthest(defocus), least_normal, greatest_finite))

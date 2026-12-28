@@ -630,8 +630,8 @@ public:
 
         [[gnu::always_inline]] auto place(const float2 own) const -> float2 { return stated * copy.placed(own) + slipped; }
 
-        [[gnu::always_inline]] auto corner(const uint at) const -> float3 {
-            const float3 own = copy.outlined(outline.count(), [&](const uint next) { return outline.corner(next); })(at);
+        [[gnu::always_inline]] auto corner(const uint index) const -> float3 {
+            const float3 own = copy.outlined(outline.count(), [&](const uint next) { return outline.corner(next); })(index);
             return float3(stated * own.xy + slipped, own.z);
         }
 
@@ -1011,10 +1011,10 @@ template <typename Distort>
         const bool deep = coursed() && angle == 0.0F && panel.index == 0U && belongings.high.z > belongings.low.z;
         const uint facing = deep ? side_in_view(metal::abs(solid.normal())) : 0U;
         const int2 lanes = facing == 0U ? int2(0, 1) : facing == 1U ? int2(2, 1) : int2(0, 2);
-        const auto seen_on = [&](const float3 held) { return float3(held[lanes.x], held[lanes.y], 0.0F); };
+        const auto seen_on = [&](const float3 point) { return float3(point[lanes.x], point[lanes.y], 0.0F); };
         const Surface_location at = facing == 0U ? solid : solid.mapped(seen_on, 1.0F);
-        const float margin = widest() + farthest_deviation * (metal::length(tolerance.shift) + metal::length(tolerance.size) + tolerance.wander)
-                             + metal::min(metal::max(at.span().x, at.span().y), coursed() ? metal::min(grid.pitch.x, grid.pitch.y) : metal::max(grid.pitch.x, grid.pitch.y));
+        const float reach = widest() + farthest_deviation * (metal::length(tolerance.shift) + metal::length(tolerance.size) + tolerance.wander)
+                            + metal::min(metal::max(at.span().x, at.span().y), coursed() ? metal::min(grid.pitch.x, grid.pitch.y) : metal::max(grid.pitch.x, grid.pitch.y));
         const uint whose = named(held.object.object, held.object.instance);
         const uint object = panel.index != 0U ? branch(whose, panel.index) : whose;
         const Unit_layout<Distort> layout{
@@ -1025,7 +1025,7 @@ template <typename Distort>
             turned_by(grid.tile.stated, still.shifted(float3(-panel.place, 0.0F))),
             lanes,
             at,
-            margin,
+            reach,
             distorted,
             Unit_layout<Distort>::outline_variation(tolerance, grid.tile.period, facing == 0U ? wall : at, branch(seed, 3U)),
             object,
@@ -1067,9 +1067,9 @@ template <typename Distort>
         const Dual<2> outside = facing == 0U && edges.count > 0U ? outlined() : Dual<2>(-INFINITY);
         const Dual<2> trim = max(max(arches.trim, outside), coursed() && angle == 0.0F ? Dual<2>(-INFINITY) : fenced());
         const auto searched = [&] { return coursed() ? layout.courses(set_out(bounded, grid.bond), trim) : layout.tiled(trim); };
-        const auto found = trim.value < margin ? searched() : typename Unit_layout<Distort>::Laid_units{};
+        const auto found = trim.value < reach ? searched() : typename Unit_layout<Distort>::Laid_units{};
         const auto pair = found.pair.met(arches.pair.first).met(arches.pair.second);
-        const Unit unit = pair.first.distance < FLT_MAX ? layout.finished(pair.first) : Unit{.laid = {.within = at}, .edge = margin, .stock = at * wall_axes, .open = 1.0F};
+        const Unit unit = pair.first.distance < FLT_MAX ? layout.finished(pair.first) : Unit{.laid = {.within = at}, .edge = reach, .stock = at * wall_axes, .open = 1.0F};
         const bool joined = pair.second.distance < FLT_MAX;
         const Unit neighbor = joined ? layout.finished(pair.second) : unit;
         const float3 footprints = unit.laid.within.span() * 0.5F / float3(unit.laid.half_extent);

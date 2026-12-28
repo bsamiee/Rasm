@@ -310,7 +310,7 @@ struct Sewn_pieces {
     }
 
     auto rise() const -> Dual<2> {
-        const auto stood = [](const thread Sewn_piece& piece) { return piece.cover.value > 0.0F ? piece.rise : Dual<2>(); };
+        const auto stood = [](const Sewn_piece& piece) { return piece.cover.value > 0.0F ? piece.rise : Dual<2>(); };
         return mix(lower.cover * stood(lower), stood(upper), upper.cover);
     }
 };

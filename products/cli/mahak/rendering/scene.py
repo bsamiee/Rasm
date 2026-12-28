@@ -21,7 +21,7 @@ from rasm.mahak.rendering.drawings import Job, Report
 from rasm.mahak.rendering.lighting import lit, located
 from rasm.mahak.rendering.plate import Evaluator
 from rasm.mahak.rendering.stages import NAMESPACE, square, staged, traced
-from rasm.mahak.rendering.surfaces import coded, formed, plotted, scanned, settled, steeped, Surface, surveyed
+from rasm.mahak.rendering.surfaces import coded, formed, Inside, plotted, scanned, settled, Surface, surveyed, thinned
 from rasm.mahak.views.shots import Form
 from rasm.mahak.views.windows import Window
 from rasm.materials.surfaces.fields import SurfaceFields
@@ -65,19 +65,22 @@ def ruled(scene: bpy.types.Scene, span: float, depth: float, /) -> None:
     square(scene, "backdrop", 4.0 * span, Expr.of(bpy.types.ShaderNodeBsdfTranslucent, paper)).location = (0.0, 0.0, -depth)
 
 
-def fringed(window: Window, maps: MaterialMaps, clean: MaterialMaps, /) -> bool:
+def fringed(window: Window, maps: MaterialMaps, inside: Inside, /) -> bool:
     """Tells whether the red and the blue of a ray part by a pixel on their way through a body to what stands behind it, or as far as the camera is, as in a bead, a wedge or cut glass.
 
     Every ray carries the color of one wavelength where matter disperses, so where none part it would add their grain
     and nothing else. Nine tenths of a face slant less than what counts as its slant, which leaves out its scratches.
+
+    Returns:
+        Whether they part in any picture of the window, always for an object.
     """
-    first, facing = window.frames[0], maps["geometry_coat_normal"][::4, ::4]
-    index, slant = float(clean["specular_ior"].max()), float(numpy.quantile(numpy.hypot(facing[..., 0], facing[..., 1]) / facing[..., 2], 0.9))
+    first, facing = window.frames[0], maps["geometry_coat_normal"]
+    index, slant = float(numpy.median(maps["specular_ior"])), float(numpy.quantile(numpy.hypot(facing[..., 0], facing[..., 1]) / facing[..., 2], 0.9))
 
     def shift(camera: Camera, /) -> float:
         lean = math.cos(camera.elevation) / math.sqrt(index**2 - math.cos(camera.elevation) ** 2)
-        crossed, beyond = (first.thickness or 0.0) * lean * (1.0 + lean**2) / index, (first.backdrop or camera.away) * slant
-        return float(clean["dispersion"].max()) * (index - 1.0) * (crossed + beyond) * camera.size[0] / camera.width
+        within, beyond = inside.depth * lean * (1.0 + lean**2) / index, (first.backdrop or camera.away) * slant
+        return inside.dispersion * (index - 1.0) * (within + beyond) * camera.size[0] / camera.width
 
     return first.form is Form.OBJECT or any(shift(Camera.of(frame, window)) > 1.0 for frame in window.frames)
 
@@ -95,22 +98,24 @@ def timed(spent: defaultdict[str, float], step: str, /) -> Generator[None]:
         spent[step] += perf_counter() - start
 
 
-def dressed(body: Body, layers: Mapping[str, SurfaceFields], /) -> None:
-    """Shades a body by one material, each layer over those before it where the body is marked by its name.
+def dressed(body: Body, inside: Inside, layers: Mapping[str, SurfaceFields], /) -> None:
+    """Shades a body by one material around what light crosses inside, each layer over those before it where the body is marked by its name.
 
     Light leaves a medium only through the material it came in by, so a face with another one would keep it inside.
     """
     (_, first), *over = layers.items()
-    terms = first.outputs(1.0, layers=((shader_attribute(name), fields) for name, fields in over))
+    rates = {"Absorption Coefficients": inside.absorbed, "Scatter Coefficients": inside.scattered, "Anisotropy": inside.anisotropy}
+    volume = Expr.of(bpy.types.ShaderNodeVolumeCoefficients, inputs=rates, socket_type=bpy.types.NodeSocketShader) if any((*inside.absorbed, *inside.scattered)) else None
+    terms = {**first.outputs(1.0, layers=((shader_attribute(name), fields) for name, fields in over)), "volume": volume}
     method = "BOTH" if any(fields.bumped for fields in layers.values()) else "DISPLACEMENT"
     body.mesh.materials.append(unwrap(install_surface(NAMESPACE, terms, NAMESPACE, method=method)))
 
 
-def layer(body: Body, name: str, maps: MaterialMaps, extent: Extent, clean: MaterialMaps, /) -> SurfaceFields:
-    """Lays maps over their extent in a chart of their own, what light crosses below them as the clean face of the matter has it."""
+def layer(body: Body, name: str, maps: MaterialMaps, extent: Extent, /) -> SurfaceFields:
+    """Lays maps over their extent in a chart of their own."""
     chart = f"{name} places"
     body.charted(chart, extent)
-    return SurfaceFields.from_maps(steeped(maps, clean), name=name, uv_map=chart)
+    return SurfaceFields.from_maps(maps, name=name, uv_map=chart)
 
 
 def divided(surface: Surface, body: Body, maps: MaterialMaps, heights: Plane, camera: Camera, /) -> Iterable[tuple[Box, Box]]:
@@ -129,17 +134,19 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
         The pictures it wrote, with what drawing them found and took.
     """
     spent, first, scene, every = defaultdict[str, float](float), window.frames[0], staged(NAMESPACE), ((0, CELLS), (0, CELLS))
+    body = laid(surface, window)
     with timed(spent, "forming"):
         maps, extent, *heights = surface.fine(every) if surface.tiled or math.prod(surface.shape) <= TEXELS else surface.rough()
-        matter = settled(maps)
-        clean = msgspec.structs.replace(matter, values={**matter.values, "dispersion": matter["dispersion"] * fringed(window, maps, matter)})
+        thin = thinned(maps)
+        matter = Inside.of(thin, body.depth)
+        inside = msgspec.structs.replace(matter, dispersion=matter.dispersion * fringed(window, thin, matter))
     with timed(spent, "building"):
-        body = laid(surface, window)
         unwrap(create_object(NAMESPACE, body.mesh, scene.collection))
         body.marked("back", numpy.zeros(1, numpy.bool), backs=True)
         if first.backdrop is not None:
             ruled(scene, max(window.across), first.backdrop + (first.thickness or 0.0))
-        ground = layer(body, "ground", maps, extent, clean)
+        ground = layer(body, "ground", inside.under(maps), extent)
+        clean = msgspec.structs.replace(inside, depth=0.0).under(settled(thin))
         back = msgspec.structs.replace(SurfaceFields.from_maps(clean, name="back"), mesh_height=0.0, bumped=False, coat_bumped=False)
     backs, surveys = {"back": back} if body.backs else {}, [surveyed(maps)]
 
@@ -150,7 +157,7 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
         surveys.append(surveyed(held))
         with timed(spent, "building"):
             body.marked("near", body.reading(cells))
-            return layer(body, "near", held, reach, clean)
+            return layer(body, "near", inside.under(held), reach)
 
     @lru_cache(maxsize=1)
     def shaded(cells: Box | None, /) -> None:
@@ -159,7 +166,7 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
         bpy.data.orphans_purge(do_recursive=True)
         over = {} if cells is None else {"near": near(cells)}
         with timed(spent, "building"):
-            dressed(body, {"ground": ground, **over, **backs})
+            dressed(body, inside, {"ground": ground, **over, **backs})
 
     taken, parts, samples = tuple(frame for frame in window.frames if frame.channel is None), list[int](), defaultdict[str, float](float)
     scene.render.use_persistent_data = len(taken) > 1

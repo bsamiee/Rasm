@@ -11,7 +11,7 @@ public import SimulationLayout
 @MemberwiseInit(.public) public struct GrainTransition: RenderedTransition, Equatable {
     public var sheet: PictureTransition<FlatGeometry>
     public var width: Float
-    public var forces: [ParticleRow<simulation_particle_force>]
+    public var forces: [SimulationRow<simulation_particle_force>]
     public var look: ParticleLook = .inBirthColor
     public var clearing: Float = 0
     public var seed: UInt32 = 0
@@ -28,9 +28,10 @@ public import SimulationLayout
         let moments = try graph.effectTexture(like: output, format: .rgba32Float, label: "Transition.Moments")
         let before = try shown(at: TransitionStage(progress: 0, frame: stage.frame), of: pair, stating: nil, into: &graph)
         let left = try shown(at: stage, of: pair, stating: moments, into: &graph)
-        let moment = ParticleSystem.laid(moments, over: bounds, scale: whole, lanes: 0..<1)
+        let moment = Field.laid(moments, over: bounds, from: -bounds / 2, scale: whole, lanes: 0..<1)
         let ending = Following(.particle(.draw, seed: 1), at: [.init(0, whole), .init(1, whole * (1 - clearing))], blend: .linear).answered
-        let grains = ParticleSource.grains(width, of: ParticleSystem.laid(before, over: bounds), leaving: Following(moment), lasting: Following(ending.combined(.difference, with: moment)), seed: seed)
+        let grains = SimulationRow<simulation_particle_origin>.grains(
+            width, of: .laid(before, over: bounds, from: -bounds / 2), leaving: Following(moment), lasting: Following(ending.combined(.difference, with: moment)), seed: seed)
         let system = ParticleSystem(sources: [grains], forces: forces, looks: [look], seed: seed)
         let picture = try system.drawn(after: Double(whole) * stage.progress, across: side, over: left, in: stage.frame.context, into: &graph)
         try graph.encode(ImagePresentation.copy(picture, into: output, color: .init(from: metal_pixel_encoding(), to: pair.pixels.output)))

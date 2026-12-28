@@ -288,7 +288,7 @@ def conductor_colors(ior: Input, extinction: Input, /) -> tuple[Input, Input]:
         facing = 1.0 - 4.0 * n / (n2 + 2.0 * n + 1.0 + k2)
         held = n2 - k2 - sine2
         span = (held * held + 4.0 * n2 * k2) ** 0.5
-        lean = 2.0 * cosine * (0.5 * abs(span + held)) ** 0.5
+        lean = 2.0 * cosine * (0.5 * (span + held) + 1e-9) ** 0.5
         across = (span + cosine**2 - lean) / (span + cosine**2 + lean)
         along = (cosine**2 * span + sine2**2 - lean * sine2) / (cosine**2 * span + sine2**2 + lean * sine2)
         return facing, 0.5 * across * (1.0 + along) / (facing + (1.0 - facing) * (1.0 - cosine) ** 5)

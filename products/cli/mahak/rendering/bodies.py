@@ -29,13 +29,14 @@ type Extent = tuple[tuple[float, float], tuple[float, float]]
 class Body(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """A grid of points a window is laid on, rows from the top, `CELLS` cells a side under the window itself.
 
-    `places` are the meters from the corner of the window at which its columns, and its rows, read the surface, and
-    `backs` the points around each flat back that closes it.
+    `places` are the meters from the corner of the window at which its columns, and its rows, read the surface, `backs`
+    the points around each flat back that closes it and `depth` the meters down to them.
     """
 
     points: NDArray[numpy.float64]
     places: tuple[NDArray[numpy.float64], NDArray[numpy.float64]]
     backs: tuple[NDArray[numpy.intp], ...] = ()
+    depth: float = 0.0
 
     @cached_property
     def quads(self) -> NDArray[numpy.intp]:
@@ -134,7 +135,7 @@ def slab(face: Body, depth: float, /) -> Body:
     points = numpy.pad(face.points, ((1, 1), (1, 1), (0, 0)), mode="edge")
     points[[0, -1], :, 2] = points[:, [0, -1], 2] = -depth
     columns, rows = (numpy.pad(places, 1, mode="edge") for places in face.places)
-    return Body(points=points, places=(columns, rows), backs=(rim(points),))
+    return Body(points=points, places=(columns, rows), backs=(rim(points),), depth=depth)
 
 
 def solid(across: float, depth: float, /) -> Body:
@@ -153,4 +154,4 @@ def solid(across: float, depth: float, /) -> Body:
     down = radius * (1.0 - numpy.cos(bend)) + numpy.maximum(past - radius * math.pi / 2.0, 0.0)
     flat = numpy.sign(plane) * (numpy.minimum(numpy.abs(plane), edge - radius) + radius * numpy.sin(bend))
     points = numpy.dstack((flat, -numpy.minimum(down.max(-1), depth)))
-    return Body(points=points, places=(steps, steps), backs=(rim(points),))
+    return Body(points=points, places=(steps, steps), backs=(rim(points),), depth=depth)

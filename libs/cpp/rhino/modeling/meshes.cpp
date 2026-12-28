@@ -301,10 +301,8 @@ auto create_boolean(const rhino_mesh_boolean& request,
     auto notes = log.receive != nullptr ? std::optional<ON_TextLog>{std::in_place, output.log} : std::nullopt;
     const auto publish = [&](bool accepted) {
         const auto outcome = !accepted ? rhino_mesh_boolean_outcome_declined : output.changed ? rhino_mesh_boolean_outcome_changed : rhino_mesh_boolean_outcome_unchanged;
-        values::Text_rows texts;
         return require(outcome != rhino_mesh_boolean_outcome_changed || output.sources.Count() == output.meshes.items.Count(), values::Rhino_error::failed)
-            .and_then([&] { return texts.try_view(output.log); })
-            .and_then([&log](const rhino_text& written) { return values::answer(log, written); })
+            .and_then([&] { return values::answer_texts(log, borrowed(&output.log)); })
             .and_then([&] { return values::answer(facts, facts_of(output, accepted)); })
             .and_then([&] { return values::answer(meshes, meshes_of(output, accepted)); })
             .transform([outcome] { return outcome; });

@@ -22,8 +22,8 @@ typedef struct SUBJECT(color) material_heat {
 typedef struct SUBJECT(age) material_film_growth {
     material_heat heat MEANING("Hottest each place stood");
     float hold PARAMETER(parameter_unit_second, 0.0F, 10000000.0F, "Time the metal stood at that heat, 0 for a film grown in air to the thickness stated") USUAL(10.0F, 7200.0F);
-    float period PARAMETER(parameter_unit_second, 1.0F, 10000000.0F, "Time in which it reaches that thickness");
-    float reference PARAMETER(parameter_unit_kelvin, 250.0F, 2000.0F, "Temperature at which it does");
+    float period PARAMETER(parameter_unit_second, 0.0F, 10000000.0F, "Time in which it reaches that thickness");
+    float reference PARAMETER(parameter_unit_kelvin, 0.0F, 2000.0F, "Temperature at which it does");
     float order PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Power of the time the thickness follows, a half where a film slows its own growth and less where it seals the metal") USUAL(0.1F, 0.5F);
     float activation PARAMETER(parameter_unit_kelvin, 0.0F, 40000.0F, "Fall of the logarithm of the thickness per rise of the inverse temperature") USUAL(2000.0F, 12000.0F);
 #ifdef __METAL_VERSION__

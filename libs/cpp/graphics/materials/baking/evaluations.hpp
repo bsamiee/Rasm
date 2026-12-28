@@ -1,7 +1,6 @@
 #pragma once
 
-#import <Metal/MTLBuffer.h>
-#import <Metal/MTLTexture.h>
+#include <Metal/Metal.h>
 #include <objc/objc.h>
 
 #include <cstddef>
@@ -31,10 +30,11 @@ namespace graphics::materials {
 
 struct Evaluations {
     explicit Evaluations(Recorder& into)
-        : recorder{into} {}
+        : recorder_{into} {}
 
-    Recorder& recorder;
-    Field_plan plan{};
+    Evaluations(const Evaluations&) = delete;
+
+    auto plan() const -> const Field_plan& { return plan_; }
 
     auto open(std::shared_ptr<const Program> stated) -> void;
 
@@ -51,7 +51,7 @@ struct Evaluations {
     auto supply(std::size_t evaluation, std::map<std::uint32_t, id<MTLTexture>> maps) -> void;
 
     auto texel_bytes(std::size_t evaluation) const -> std::size_t {
-        const auto& stated = plan.evaluations[evaluation];
+        const auto& stated = plan_.evaluations[evaluation];
         return stated.reach == field_reach_surface ? 0UZ : sample_size_ * stated.results.size();
     }
 
@@ -121,6 +121,8 @@ private:
 
     auto follow() -> void;
 
+    Recorder& recorder_;
+    Field_plan plan_{};
     std::shared_ptr<const Program> program_{};
     std::vector<field_node> nodes_{};
     std::vector<Evaluation> evaluations_{};

@@ -162,7 +162,8 @@ extension ImageWarp {
     private static func padded(_ data: Data) -> Data { data + Data(count: RecordArena.aligned(data.count) - data.count) }
 
     private static func stepped(_ body: Data) -> Data {
-        withUnsafeBytes(of: metal_step_header(stride: UInt32(MemoryLayout<metal_step_header>.stride + body.count), reserved: (0, 0, 0))) { header in unsafe Data(header) } + body
+        let header = metal_step_header(stride: UInt32(MemoryLayout<metal_step_header>.stride + body.count), reserved: (0, 0, 0))
+        return withUnsafeBytes(of: header) { header in unsafe Data(header) } + body
     }
 
     fileprivate static func followed<Record>(
@@ -178,7 +179,8 @@ extension ImageWarp {
         switch (lowered.chain.isEmpty, MemoryLayout<Record>.offset(of: member)) {
         case (false, let place?):
             withUnsafeBytes(of: UInt32(body.count)) { offset in unsafe body.replaceSubrange(place..<(place + offset.count), with: offset) }
-            body += padded(lowered.chain + pictures.map(\.gpuResourceID).withUnsafeBytes { handles in unsafe Data(handles) })
+            let handles = pictures.map(\.gpuResourceID).withUnsafeBytes { handles in unsafe Data(handles) }
+            body += padded(lowered.chain + handles)
         default: ()
         }
         return Step(bytes: body, reads: reads + pictures)
@@ -199,7 +201,10 @@ extension ImageWarp {
     }
 
     private var constants: [Int: FunctionConstantValue] {
-        let kinds = moments.joined().reduce(0 as UInt32) { kinds, map in kinds | 1 << map.kind.rawValue }
+        let kinds = moments.joined().reduce(UInt32.zero) { kinds, map in
+            let kind: UInt32 = 1 << map.kind.rawValue
+            return kinds | kind
+        }
         let isFollowing = !members.isEmpty || moments.joined().contains(where: \.isFollowing)
         return [Int(warp_constant_kinds): .uint32(kinds), Int(warp_constant_followed): .bool(isFollowing)]
     }
@@ -208,9 +213,10 @@ extension ImageWarp {
 
     public func passes(of planes: [Plane], into targets: [any MTLTexture]) throws(RenderingError) -> [Pass] {
         let most = Int(warp_most_planes)
-        try RenderingError.require(1...most ~= planes.count, .capacity(planes.count, limit: most))
+        try RenderingError.require((1...most).contains(planes.count), .capacity(planes.count, limit: most))
         let count = planes[0].frames.count
-        try RenderingError.require(planes.count == targets.count && 1...Int(warp_most_frames) ~= count && planes.allSatisfy { plane in plane.frames.count == count }, .requiredInput)
+        let isEven = planes.allSatisfy { plane in plane.frames.count == count }
+        try RenderingError.require(isEven && planes.count == targets.count && (1...Int(warp_most_frames)).contains(count), .requiredInput)
         let (source, target) = (planes[0].frames[0].picture, targets[0])
         let encoded = try encoded(over: SIMD2(Float(source.width), Float(source.height)), frames: count, on: target.device)
         let frames = planes.flatMap { plane in
@@ -220,14 +226,18 @@ extension ImageWarp {
         }
         let pictures = planes.flatMap { plane in plane.frames.flatMap { frame in [frame.picture, frame.motion].compactMap(\.self) } }
         _ = try targets.map { output throws(RenderingError) in try ImageGPU.match(Array(targets.prefix(1)).filter { $0 !== output }, output, sampling: encoded.reads + pictures) }
-        let contents = planes.enumerated().reduce(0 as UInt32) { held, plane in held | plane.element.content.rawValue << UInt32(4 * plane.offset) }
+        let contents = planes.enumerated().reduce(UInt32.zero) { held, plane in
+            let content: UInt32 = plane.element.content.rawValue << UInt32(4 * plane.offset)
+            return held | content
+        }
         var constants = constants
         constants[Int(warp_constant_contents)] = .uint32(contents)
+        let filled: [(any MTLTexture)?] = (0..<most).map { place in targets.indices.contains(place) ? targets[place] : nil }
         let bindings: [Pass.Binding: Pass.Argument] = [
-            .texture(0): .textures(targets + repeatElement(nil, count: most - targets.count)), .buffer(0): encoded.argument,
+            .texture(0): .textures(filled), .buffer(0): encoded.argument,
             .buffer(1): .array(frames, accesses: pictures.map { texture in PassResourceUsage(resource: texture, access: .read(stages: .dispatch)) })
         ]
-        let reads = Double(planes.count * max(1, Int(sampling.taps))) + 5 * Double(moments.joined().count)
+        let reads = Double(planes.count * max(1, Int(sampling.taps)) + 5 * moments.joined().count)
         let grid = Pass.Grid.threads(MTLSize(width: target.width, height: target.height, depth: 1))
         return [Pass("imaging_warp", bindings: bindings, library: .imaging, constants: constants, grid: grid, cut: .y, weight: reads)]
     }
@@ -237,7 +247,8 @@ extension ImageWarp {
     // --- [PLACES]
 
     public func places(in source: SIMD2<Int>, moment: Int = 0, parting: Float = 0, isExchanged: Bool = false, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try RenderingError.require(moments.indices.contains(moment) && source.min() > 0 && [.rgba16Float, .rgba32Float].contains(target.pixelFormat), .parameters)
+        let holdsPlaces = [MTLPixelFormat.rgba16Float, .rgba32Float].contains(target.pixelFormat)
+        try RenderingError.require(holdsPlaces && moments.indices.contains(moment) && source.min() > 0, .parameters)
         let encoded = try encoded(over: SIMD2<Float>(source), on: target.device)
         try RenderingError.requireDisjoint(encoded.reads, from: target)
         let placement = Warp_placement(width: UInt32(source.x), height: UInt32(source.y), moment: UInt32(moment), exchanged: isExchanged ? 1 : 0, parting: parting)
@@ -245,8 +256,9 @@ extension ImageWarp {
     }
 
     public func regions(of result: SIMD2<Int>, in source: SIMD2<Int>, tile: Int, cuts: Int = 8, into places: any MTLTexture, delays: (any MTLTexture)? = nil) throws(RenderingError) -> Pass {
-        try RenderingError.require(result.min() > 0 && source.min() > 0 && tile > 0 && 1...Int(warp_most_cuts) ~= cuts, .parameters)
-        try RenderingError.require(places.width == (result.x - 1) / tile + 1 && places.height == (result.y - 1) / tile + 1, .matchingExtent)
+        try RenderingError.require(result.min() > 0 && source.min() > 0 && tile > 0 && (1...Int(warp_most_cuts)).contains(cuts), .parameters)
+        let (columns, rows) = ((result.x - 1) / tile + 1, (result.y - 1) / tile + 1)
+        try RenderingError.require(places.width == columns && places.height == rows, .matchingExtent)
         let encoded = try encoded(over: SIMD2<Float>(source), on: places.device)
         try RenderingError.requireDisjoint(encoded.reads, from: places)
         let regions = Warp_regions(width: UInt32(result.x), height: UInt32(result.y), source_width: UInt32(source.x), source_height: UInt32(source.y), tile: UInt32(tile), cuts: UInt32(cuts))

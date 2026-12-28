@@ -18,7 +18,15 @@
             "floc": 0.02,
             "pressed": 0.65
         },
-        "washi": { "source": "Scattering fitted to 9 % opacity of kozo tengujo (AIC Book and Paper Annual 37, 2018) at an assumed 5 g/m2. The rest estimated", "weight": 0.03, "density": 300.0, "scattering": 15.5, "formation": 0.17, "floc": 0.015 }
+        "washi": {
+            "source": "Scattering fitted to 9 % opacity of kozo tengujo (AIC Book and Paper Annual 37, 2018) at an assumed 5 g/m2. Pressed as laid is, since splints show mostly against light. The rest estimated",
+            "weight": 0.03,
+            "density": 300.0,
+            "scattering": 15.5,
+            "formation": 0.17,
+            "floc": 0.015,
+            "pressed": 0.65
+        }
     },
     "paper_tooth": {
         "copy": {

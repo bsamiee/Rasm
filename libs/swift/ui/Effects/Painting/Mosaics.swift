@@ -15,7 +15,7 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Mosaic: RenderedEffect {
+@MemberwiseInit(.public) public struct Mosaic: RenderedEffect, Simulated {
     public var work: imaging_mosaic = .regulatum
     public var block: EffectLength? = nil
     public var joint: EffectLength? = nil
@@ -24,6 +24,7 @@ internal import Synchronization
     public var laid: [imaging_mosaic_role: any MTLTexture] = [:]
     public var guides: RowGuides = RowGuides()
 
+    public var clock: SimulationClock { guides.clock }
     public var drivers: EffectDriver { guides.drivers }
 
     private var joints: EffectColor { grout ?? .light(work.setting.grout, opacity: work.setting.covering) }
@@ -64,7 +65,7 @@ internal import Synchronization
     }
 }
 
-@MemberwiseInit(.public) public struct GlyphMosaic: RenderedEffect {
+@MemberwiseInit(.public) public struct GlyphMosaic: RenderedEffect, Simulated {
     public enum Glyphs: Hashable, Sendable {
         case text([String], font: String? = nil)
         case shapes([Path])
@@ -100,6 +101,7 @@ internal import Synchronization
     public var paper: EffectColor? = nil
     public var guides: RowGuides = RowGuides()
 
+    public var clock: SimulationClock { guides.clock }
     public var drivers: EffectDriver { guides.drivers }
 
     private var colors: [EffectColor] { [text ?? .light(page.text, opacity: page.inking), paper ?? .light(page.paper, opacity: page.covering)] }

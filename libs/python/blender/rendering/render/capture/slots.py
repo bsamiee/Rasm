@@ -2,15 +2,13 @@
 
 from collections.abc import Generator
 from contextlib import contextmanager, ExitStack
-from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option
-from expression.extra.result import catch
 
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.writes import write
 from rasm.rasters.files.multilayer import Multilayer
@@ -67,8 +65,7 @@ def added_slot(scope: ExitStack, scene: bpy.types.Scene, name: str = "", /) -> O
             slots.active = slot
             unwrap(call_operator(bpy.ops.image.remove_render_slot, {}, override=bpy.context.temp_override(area=None, edit_image=image)))
 
-        made = catch(slots.new, exception=RuntimeError)(name=name).map_error(partial(Fault.of, BlenderReason.REFUSED, slots, member=slots.new.__name__))
-        return remove_on_exit(scope, closed, made).map(lambda slot: setattr(slots, "active", slot))
+        return remove_on_exit(scope, closed, bpy_call(slots, slots.new, name=name)).map(lambda slot: setattr(slots, "active", slot))
 
     return present(scene, "render_image", scene.render_image).bind(opened)
 
@@ -91,11 +88,7 @@ def private_slot(scope: ExitStack, scene: bpy.types.Scene, /) -> Outcome[None]:
 
 def save_render(scene: bpy.types.Scene, path: Path, /) -> Outcome[Path]:
     """Writes the picture in the slot a scene shows, in the scene's output format."""
-    match scene.render_image:
-        case bpy.types.Image() as image:
-            return catch(image.save_render, exception=RuntimeError)(str(path), scene=scene).map_error(partial(Fault.of, BlenderReason.REFUSED, image)).map(lambda _: path)
-        case None:
-            return Error(Fault.of(Reason.ABSENT, scene, member="render_image"))
+    return present(scene, "render_image", scene.render_image).bind(lambda image: bpy_call(image, image.save_render, str(path), scene=scene)).map(lambda _: path)
 
 
 def save_lossless(scene: bpy.types.Scene, path: Path, /, *, layered: bool = True) -> Outcome[Path]:

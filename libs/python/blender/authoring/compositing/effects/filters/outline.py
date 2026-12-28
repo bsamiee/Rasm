@@ -211,7 +211,7 @@ class Outline(CompositorRecord, frozen=True, kw_only=True):
     @property
     @override
     def requested(self) -> PassRequest:
-        """Requests depth, normals and the identity passes at full precision."""
+        """Requests depth, normals and the identity passes."""
         identities = self.source.requested
         return msgspec.structs.replace(identities, passes=identities.passes | SURFACE)
 

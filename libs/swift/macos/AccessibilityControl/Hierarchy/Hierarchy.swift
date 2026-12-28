@@ -49,9 +49,8 @@ public struct Hierarchy<Reference: Hashable & Sendable>: Sendable {
         public var scalarRelationships: Set<NSAccessibility.Attribute> = Element.Names.scalarRelationships
         public var timeout: Duration? = nil
         public var excludingProtectedContent = false
-        public var includeActions = false
-        public var includeActionDescriptions = false
-        public var includeParameterizedAttributes = false
+        public var details: ElementSnapshotRequest.Details = []
+        public var checkingSettable: [NSAccessibility.Attribute] = []
         public var retryingOmissions = false
         public var omissionRetryLimit = 8
         public var mode: Mode = .perElement
@@ -78,17 +77,13 @@ public struct Hierarchy<Reference: Hashable & Sendable>: Sendable {
         public let source: Source
         public let fields: [ElementSnapshot<Reference>.Field]
         public let edges: [Edge]
-        public let actionNames: Result<[NSAccessibility.Action], AccessibilityError>?
-        public let parameterizedAttributeNames: Result<[NSAccessibility.ParameterizedAttribute], AccessibilityError>?
+        public let metadata: ElementMetadata
         public let error: AccessibilityError?
         public let limits: [TraversalLimit]
         public internal(set) var stringTruncationRequested: Set<NSAccessibility.Attribute> = []
-        public internal(set) var descriptionResults: [NSAccessibility.Action: Result<String?, AccessibilityError>] = [:]
         public internal(set) var referenceFailures: [Int: [AccessibilityError]] = [:]
 
-        public var snapshot: ElementSnapshot<Reference> {
-            .init(id: id, observations: fields, metadata: .init(actions: actionNames, descriptions: descriptionResults), referenceFailures: referenceFailures)
-        }
+        public var snapshot: ElementSnapshot<Reference> { .init(id: id, observations: fields, metadata: metadata, referenceFailures: referenceFailures) }
     }
 
     public let root: Reference
@@ -109,9 +104,7 @@ public struct Hierarchy<Reference: Hashable & Sendable>: Sendable {
 private struct HierarchyReader: Sendable {
     struct Sample: Sendable {
         let fields: [ElementSnapshot<AXElementHandle>.Field]
-        var actionNames: Result<[NSAccessibility.Action], AccessibilityError>?
-        var descriptionResults: [NSAccessibility.Action: Result<String?, AccessibilityError>] = [:]
-        var parameterizedAttributeNames: Result<[NSAccessibility.ParameterizedAttribute], AccessibilityError>?
+        var metadata: ElementMetadata = .init()
         var source: Hierarchy<Element>.Source = .element
         var error: AccessibilityError?
         var hasOmittedAttributes = false
@@ -235,14 +228,12 @@ private struct HierarchyReader: Sendable {
         let truncated = fields.contains { $0.exceeds(arrayLimit) }
         let limits: OrderedDictionary<TraversalLimit, Bool> = [.attributes: read.hasOmittedAttributes, .array: truncated || read.hasOmittedDetails, .deadline: deadline.map { $0 <= .now } == true]
         let node = Hierarchy<Element>.Node(
-            id: root, depth: visit.depth, source: read.source, fields: fields, edges: edges, actionNames: read.actionNames, parameterizedAttributeNames: read.parameterizedAttributeNames, error: error,
-            limits: limits.elements.filter(\.value).map(\.key), stringTruncationRequested: read.stringTruncationRequested.intersection(fields.map(\.name)), descriptionResults: read.descriptionResults,
-            referenceFailures: failures)
+            id: root, depth: visit.depth, source: read.source, fields: fields, edges: edges, metadata: read.metadata, error: error, limits: limits.elements.filter(\.value).map(\.key),
+            stringTruncationRequested: read.stringTruncationRequested.intersection(fields.map(\.name)), referenceFailures: failures)
         let successors = edges.flatMap(\.elements).filter { $0 != root }
         let expand = expanding?(node) != false
         let complete =
-            error == nil && accepted.count == references.count && read.actionNames?[case: \.failure] == nil && read.parameterizedAttributeNames?[case: \.failure] == nil
-            && !read.descriptionResults.values.contains { $0[case: \.failure] != nil }
+            error == nil && accepted.count == references.count && read.metadata.failures.isEmpty
             && fields.allSatisfy { field in field.isComplete(arrayLimit: arrayLimit, childLimit: childLimit, relationships: relationships) }
         let omitted = childLimit < arrayLimit && read.fields.contains { relationships.contains($0.name) && $0.exceeds(childLimit) }
         let cut = expand && (omitted || visit.depth == depth && !successors.isEmpty)
@@ -353,20 +344,18 @@ private struct HierarchyReader: Sendable {
                 }
             return element.observedField(name, offset: offsets[name, default: 0], limit: limit, until: deadline, decoding: decoding)
         }
-        let actions = detail(included && (request.includeActions || request.includeActionDescriptions)) { () throws(AccessibilityError) in try OrderedSet(element.actions(until: deadline)) }
-        let offered = actions?.map { Array($0.prefix(arrayLimit)) }
-        let descriptions =
-            switch request.includeActionDescriptions {
-            case true: element.actionDescriptions(for: offered?[case: \.success] ?? [], until: deadline)
-            case false: [NSAccessibility.Action: Result<String?, AccessibilityError>]()
+        let (metadata, overflow): (ElementMetadata, Bool) =
+            switch included && (!request.details.isEmpty || !request.checkingSettable.isEmpty) {
+            case false: (.init(), false)
+            case true:
+                element.snapshotMetadata(
+                    for: .init(attributes: [], details: request.details, checkingSettable: request.checkingSettable.filter { !request.excludingAttributes.contains($0) }), from: batch, until: deadline,
+                    limit: arrayLimit, advertised: request.attributes == nil ? discovered : nil, excluding: request.excludingAttributes)
             }
-        let parameters = detail(included && request.includeParameterizedAttributes) { () throws(AccessibilityError) in
-            try element.parameterizedAttributes(until: deadline).sorted { left, right in left.rawValue < right.rawValue }
-        }
         let final: AXUIElement.Attributes? =
-            switch (pages.isEmpty, batch.supplementedContent, actions, parameters) {
-            case (true, false, nil, nil): nil
-            default: try probe(element, decoding: decoding)
+            switch pages.isEmpty && !batch.supplementedContent && metadata == .init() {
+            case true: nil
+            case false: try probe(element, decoding: decoding)
             }
         switch try withheld(final) {
         case let evidence?: return evidence
@@ -388,7 +377,6 @@ private struct HierarchyReader: Sendable {
             case .bulk?: .recovered
             default: .element
             }
-        let overflow = max(parameters?[case: \.success]?.count ?? 0, actions?[case: \.success]?.count ?? 0) > arrayLimit
         let pageError: AccessibilityError? = pages.firstNonNil { page in [page.error, page.countError].compactMap(\.self).first { !$0.isAbsent || retained[page.name] != nil } }
         let retainedError: AccessibilityError? = projection.fields.firstNonNil { name in
             switch retained[name] {
@@ -398,16 +386,8 @@ private struct HierarchyReader: Sendable {
         }
         let error = answer[case: \.failure] ?? pageError ?? retainedError
         return Sample(
-            fields: fields, actionNames: offered, descriptionResults: descriptions, parameterizedAttributeNames: parameters?.map { Array($0.prefix(arrayLimit)) }, source: source, error: error,
-            hasOmittedAttributes: projection.truncated, hasOmittedDetails: overflow || decoding.truncated || previous?.hasOmittedDetails == true,
-            stringTruncationRequested: previous?.stringTruncationRequested.intersection(retained.keys) ?? [])
-    }
-
-    private func detail<Value>(_ requested: Bool, _ read: () throws(AccessibilityError) -> Value) -> Result<Value, AccessibilityError>? {
-        switch requested {
-        case false: nil
-        case true: Result { () throws(AccessibilityError) in try ProcessRequests.sample(until: deadline, read) }
-        }
+            fields: fields, metadata: metadata, source: source, error: error, hasOmittedAttributes: projection.truncated,
+            hasOmittedDetails: overflow || decoding.truncated || previous?.hasOmittedDetails == true, stringTruncationRequested: previous?.stringTruncationRequested.intersection(retained.keys) ?? [])
     }
 
     // --- [COLLECTIONS]
@@ -424,7 +404,7 @@ private struct HierarchyReader: Sendable {
     // --- [BULK_READS]
 
     func bulk(from root: Element?, scoped: Bool) async throws(AccessibilityError) -> [AXElementHandle: Sample]? {
-        let details = request.includeActions || request.includeActionDescriptions || request.includeParameterizedAttributes
+        let details = !request.details.isEmpty || !request.checkingSettable.isEmpty
         do throws(AccessibilityError) {
             switch (root, request.mode.options, request.attributes, maximumBulkNodes) {
             case (nil, _, _, _), (_, nil, _, _): return nil

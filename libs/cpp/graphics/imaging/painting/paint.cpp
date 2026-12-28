@@ -20,6 +20,7 @@
 #include "graphics/imaging/analysis/structure_tensor.hpp"
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/filters/distance_transform.hpp"
+#include "graphics/imaging/filters/downsampling.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 
@@ -185,7 +186,7 @@ auto placed(Plan& plan, const Studio& studio, const imaging_paint_brush& brush, 
         constexpr auto cells = 4.0F;
         const auto most = std::log2(std::min(studio.flat.extent[0], studio.flat.extent[1]));
         const auto halvings = static_cast<std::uint32_t>(std::clamp(std::log2(brush.width / (cells * sheet.pixel)), 0.0F, static_cast<float>(most)));
-        const auto content = plane(studio.flat.format, pyramid_level_side(studio.flat.extent[0], halvings), pyramid_level_side(studio.flat.extent[1], halvings));
+        const auto content = level_of(studio.flat, halvings);
         const imaging_structure structure{.deviation = std::ldexp(brush.width / sheet.pixel, -static_cast<int>(halvings)), .faint = imaging_structure_faint};
         return form(plan, {{.picture = reduced(plan, studio.picture, studio.flat, halvings, averages)}}, content, structure, studio.outlines);
     };

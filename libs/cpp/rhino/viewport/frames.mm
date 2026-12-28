@@ -471,13 +471,8 @@ auto Frame_start::ExecConduit(CRhinoDisplayPipeline& pipeline, UINT, bool&) -> b
 }
 
 auto add_frame_start(Displays& displays, rhino_frame_start_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
-    return values::require_callbacks(callbacks).and_then([&] {
-        return displays.registrations.add([&] {
-            auto conduit = std::make_shared<Frame_start>(values::Registration{callbacks, displays.closing});
-            conduit->Enable();
-            return require(conduit->IsEnabled(), values::Rhino_error::declined).and_then([&] { return values::Live_registration::adopt(std::move(conduit)); });
-        });
-    });
+    return values::require_callbacks(callbacks).and_then(
+        [&] { return displays.registrations.add([&] { return adopt_enabled(std::make_shared<Frame_start>(values::Registration{callbacks, displays.closing})); }); });
 }
 
 // --- [CLIPPING]

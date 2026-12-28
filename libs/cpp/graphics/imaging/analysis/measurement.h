@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/imaging/color/measures.h"
+#include "graphics/imaging/pixel_format.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
@@ -155,9 +156,9 @@ typedef struct imaging_scope_levels {
 
 typedef struct imaging_scope {
     imaging_scope_kind kind;
-    uint32_t columns MEANING("Bins across");
-    uint32_t rows MEANING("Bins up, 1 for a histogram");
-    uint32_t planes MEANING("Lanes counted, from the first on, at most 4. 1 for a map");
+    uint32_t columns PARAMETER(parameter_unit_one, 1, imaging_scope_most_bins, "Bins across") USUAL(256, 1024);
+    uint32_t rows PARAMETER(parameter_unit_one, 1, imaging_scope_most_bins, "Bins up, 1 for a histogram") USUAL(1, 1024);
+    uint32_t planes PARAMETER(parameter_unit_one, 1, imaging_scope_planes, "Lanes counted, from the first on. 1 for a map");
     imaging_scope_levels levels;
     metal_packed_float4x4 to_plane MEANING("Red, green, blue and 1 to a place on the plane, across and up from 0 to 1 after division by the last component");
     uint32_t seed SEED("Draw that rounds the weight of each pixel to whole counts, up or down by chance, so that the sum stays right");
@@ -188,8 +189,8 @@ typedef struct imaging_scope_drawing {
 // --- [CELLS]
 
 typedef struct imaging_tiles {
-    uint32_t columns MEANING("Tiles across the region of the first reading");
-    uint32_t rows;
+    uint32_t columns PARAMETER(parameter_unit_one, 1, pixel_maximum_texture_side, "Tiles across the region of the first reading") USUAL(4, 32);
+    uint32_t rows PARAMETER(parameter_unit_one, 1, pixel_maximum_texture_side, "Tiles down that region") USUAL(4, 32);
     float low PARAMETER(
         parameter_unit_one, 0.0F, 1.0F, "Share of the pixels of a tile below its low level. 0 with 1 for the high one gives the exact ends, anything between one of 64 even steps of display code");
     float high PARAMETER(parameter_unit_one, 0.0F, 1.0F, "The same for its high level");
@@ -197,8 +198,8 @@ typedef struct imaging_tiles {
 
 typedef struct imaging_patches {
     metal_packed_float4x4 homography MEANING("Place on the chart, from 0 to 1 across and down, to pixels");
-    uint32_t columns;
-    uint32_t rows;
+    uint32_t columns PARAMETER(parameter_unit_one, 1, pixel_maximum_texture_side, "Patches along a row of the chart") USUAL(6, 14);
+    uint32_t rows PARAMETER(parameter_unit_one, 1, pixel_maximum_texture_side, "Rows of patches") USUAL(4, 10);
     int32_t taps_across MEANING("Pixels read across the middle of a patch, at most 64");
     int32_t taps_down;
     packed_float2 sides MEANING("Pixels along the sides of the chart, right and down");
@@ -223,7 +224,7 @@ typedef struct imaging_part {
 #ifndef __METAL_VERSION__
 typedef struct imaging_ranks {
     const float* _Nonnull shares MEANING("Shares of the ranked pixels, from 0 for the least to 1 for the greatest. The ranks of a band name their places here");
-    size_t count;
+    size_t count PARAMETER(parameter_unit_one, 1, imaging_ranks_limit, "Shares in the list");
     imaging_ranks_order order;
     uint32_t lanes MEANING("1 for the first three lanes of the pixel at each share, 0 for the value it ranks by");
 } imaging_ranks;
@@ -231,7 +232,7 @@ typedef struct imaging_ranks {
 typedef struct imaging_scope_view {
     imaging_scope_drawing drawing MEANING("Its pixels and marks follow from the region of the scope and the list below");
     const imaging_scope_mark* _Nullable marks MEANING("Graticule, skin line and gamut edges, drawn in order");
-    size_t mark_count;
+    size_t mark_count PARAMETER(parameter_unit_one, 0, imaging_scope_most_marks, "Marks in the list");
     uint32_t width MEANING("Pixels of the drawing");
     uint32_t height;
 } imaging_scope_view;

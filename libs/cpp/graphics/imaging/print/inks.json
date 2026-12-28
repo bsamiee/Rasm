@@ -12,14 +12,7 @@
         "offset_cyan": { "base": "offset_black", "printed": "reflectance_offset_cyan", "refusal": 0.33 },
         "offset_magenta": { "base": "offset_black", "printed": "reflectance_offset_magenta", "refusal": 0.37 },
         "offset_yellow": { "base": "offset_black", "printed": "reflectance_offset_yellow", "refusal": 0.0 },
-        "newsprint_black": {
-            "source": "color.org/chardata/IFRA26S.txt: density moved to the solid measured on newsprint, refusal fitted to its two-ink and three-ink solids",
-            "printed": "reflectance_offset_black",
-            "sheet": "reflectance_coated_paper",
-            "density": [-0.77, -0.719, -0.742],
-            "scattering": 35000.0,
-            "refusal": 0.8
-        },
+        "newsprint_black": { "source": "color.org/chardata/IFRA26S.txt: density moved to the solid on newsprint, refusal fitted to its solids of two and three inks", "printed": "reflectance_offset_black", "sheet": "reflectance_coated_paper", "density": [-0.77, -0.719, -0.742], "scattering": 35000.0, "refusal": 0.8 },
         "newsprint_cyan": { "base": "newsprint_black", "printed": "reflectance_offset_cyan", "density": [-0.734, -0.117, 0.003], "refusal": 0.42 },
         "newsprint_magenta": { "base": "newsprint_black", "printed": "reflectance_offset_magenta", "density": [-0.013, -0.66, -0.242], "refusal": 0.61 },
         "newsprint_yellow": { "base": "newsprint_black", "printed": "reflectance_offset_yellow", "density": [0.025, 0.032, -0.547], "refusal": 0.0 },

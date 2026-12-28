@@ -42,7 +42,6 @@ using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto settling = 4.2F;
 constexpr auto any_picture = standing_whole(plane(scheduling_format_any, 0U, 0U));
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -53,7 +52,7 @@ struct Stage {
     float seconds;
     std::vector<Record> records;
     Video_drive drive{video_drive_none};
-    std::uint32_t lanes{video_lanes};
+    scheduling_unit unit{scheduling_unit_groups};
 };
 
 struct Route {
@@ -146,7 +145,7 @@ auto joined(std::vector<Stage> stages, std::vector<Stage> next) -> std::vector<S
 
 auto encoding(const Video_standard& standard, Video_wiring wiring) -> std::vector<Stage> {
     const Stage encode{.function = "imaging_video_encode", .wiring = wiring, .seconds = reach(standard.band, standard.band.chroma.y), .records = {Record{standard.band}}};
-    const Stage phase{.function = "imaging_video_phase", .wiring = wiring, .seconds = 0.0F, .records = {}, .lanes = video_phase_lanes};
+    const Stage phase{.function = "imaging_video_phase", .wiring = wiring, .seconds = 0.0F, .records = {}, .unit = scheduling_unit_simdgroups};
     return standard.carrier.system == video_color_system_secam && wiring != video_wiring_component ? std::vector{phase, encode} : std::vector{encode};
 }
 
@@ -165,7 +164,7 @@ auto rewiring(const Video_path& path, const Video_decoder& decoder, Video_wiring
 auto bending(const Video_link& link) -> std::vector<Stage> {
     const auto& patch = link.patch;
     const std::array bends{patch.gain, patch.bias, patch.fold, patch.smear, patch.oscillator, patch.mix, patch.product, patch.key_width, patch.pull};
-    const auto tail = std::abs(patch.smear) > 0.0F ? settling * patch.smear_time : 0.0F;
+    const auto tail = std::abs(patch.smear) > 0.0F ? video_settling * patch.smear_time : 0.0F;
     return any_set(bends) ? std::vector{Stage{.function = "imaging_video_patch", .wiring = link.channel.wiring, .seconds = tail, .records = {Record{patch}}, .drive = link.drive}}
                           : std::vector<Stage>{};
 }
@@ -180,7 +179,7 @@ auto copying(const Video_link& link) -> std::vector<Stage> {
     const auto& tape = link.tape;
     return {
         {.function = "imaging_tape_record", .wiring = video_wiring_component, .seconds = tape.emphasis_time, .records = {Record{tape}}, .drive = link.drive},
-        {.function = "imaging_tape_play", .wiring = video_wiring_component, .seconds = settling * tape.emphasis_time, .records = {Record{tape}}, .drive = link.drive}
+        {.function = "imaging_tape_play", .wiring = video_wiring_component, .seconds = video_settling * tape.emphasis_time, .records = {Record{tape}}, .drive = link.drive}
     };
 }
 
@@ -209,10 +208,10 @@ auto routed(const Video_path& path) -> Route {
 
 auto until_settled(const Video_receiver& receiver, const Video_raster& raster) -> double {
     constexpr auto settled = 8.0;
-    constexpr auto pull_in = 0.85;
     const double fields = imaging_raster_fields(raster.active);
     const auto lines = raster.lines / fields;
-    const auto eased = receiver.vertical_flywheel > 0.0F ? std::log(lines) / std::log1p(1.0 / double{receiver.vertical_flywheel}) : pull_in * lines / std::max(double{receiver.vertical_slip}, 0.0);
+    const auto eased =
+        receiver.vertical_flywheel > 0.0F ? std::log(lines) / std::log1p(1.0 / double{receiver.vertical_flywheel}) : double{video_pull_in} * lines / std::max(double{receiver.vertical_slip}, 0.0);
     return raster.field_sync > 0U ? std::max({1.0, settled * (1.0 + double{receiver.flywheel}) / raster.lines, eased / fields}) : std::numeric_limits<double>::infinity();
 }
 
@@ -247,17 +246,21 @@ auto over(const char* function, const scheduling_resource& image) -> scheduling_
     return {.function = function, .grid = {image.extent[0], image.extent[1], 1U}, .cut = scheduling_axis_flags_all};
 }
 
-auto along_lines(const Studio& studio, const char* function, std::uint32_t lanes, std::uint32_t groups, float weight) -> scheduling_pass {
-    return {.function = function, .grid = {groups, studio.signal.extent[1], 1U}, .unit = scheduling_unit_groups, .group = {lanes, 1U, 1U}, .cut = scheduling_axis_flags_y, .weight = weight};
+auto along_lines(const Studio& studio, const char* function, std::uint32_t groups, scheduling_unit unit = scheduling_unit_groups, float weight = 1.0F) -> scheduling_pass {
+    return {
+        .function = function,
+        .grid = {groups, studio.signal.extent[1], 1U},
+        .unit = unit,
+        .group = {unit == scheduling_unit_groups ? std::uint32_t{video_lanes} : 0U, 1U, 1U},
+        .cut = scheduling_axis_flags_y,
+        .weight = weight
+    };
 }
 
 auto lined(const Studio& studio, const Stage& stage) -> scheduling_pass {
     const auto taps = stage.seconds * static_cast<float>(studio.signal.extent[0]) / studio.path.standard.raster.line;
-    return along_lines(studio,
-        stage.function,
-        stage.lanes,
-        stage.lanes == video_phase_lanes ? 1U : (studio.signal.extent[0] + stage.lanes - 1U) / stage.lanes,
-        std::clamp(taps, 1.0F, static_cast<float>(video_tap_limit)));
+    const auto groups = stage.unit == scheduling_unit_groups ? (studio.signal.extent[0] + video_lanes - 1U) / video_lanes : 1U;
+    return along_lines(studio, stage.function, groups, stage.unit, std::clamp(taps, 1.0F, static_cast<float>(video_tap_limit)));
 }
 
 auto filmed(const Studio& studio, std::vector<Resource> pictures, const Video_camera& camera) -> Reads {
@@ -290,8 +293,7 @@ auto swept(Plan& plan, const Studio& studio, Resource received, Video_wiring wir
     const Record receiver{studio.path.receiver};
     const auto timing =
         plan.kept(imaging_video_pair_timing, forgetting(standing_whole(plane(scheduling_format_rgba32_float, 3U, lines)), until_settled(studio.path.receiver, studio.path.standard.raster)));
-    const auto pulses =
-        plan.run(along_lines(studio, "imaging_video_measure", video_lanes, 1U, 1.0F), standing_whole(plane(scheduling_format_rgba32_float, 2U, lines)), {.resources = {received}, .records = {signal}});
+    const auto pulses = plan.run(along_lines(studio, "imaging_video_measure", 1U), standing_whole(plane(scheduling_format_rgba32_float, 2U, lines)), {.resources = {received}, .records = {signal}});
     plan.update({.function = "imaging_video_lock", .grid = {1U, 1U, 1U}, .group = {1U, 1U, 1U}, .weight = static_cast<float>(lines)},
         timing.next,
         {.resources = {pulses, timing.previous}, .records = {signal, receiver}},
@@ -388,8 +390,8 @@ auto spread(Plan& plan, const Display_screen& screen, const scheduling_resource&
 
 auto supplied(Plan& plan, const imaging_display& display, const scheduling_resource& image, Resource light) -> Resource {
     const auto grouped = [&](const char* function, std::uint32_t columns, std::uint32_t rows, const scheduling_resource& made, std::vector<Record> records) {
-        const auto turns = static_cast<float>(image.extent[0] * image.extent[1]) / static_cast<float>(columns * rows * display_group_lanes);
-        return plan.run({.function = function, .grid = {columns, rows, 1U}, .unit = scheduling_unit_groups, .group = {display_group_lanes, 1U, 1U}, .weight = std::max(turns, 1.0F)},
+        const auto texels = static_cast<float>(image.extent[0] * image.extent[1]) / static_cast<float>(columns * rows);
+        return plan.run({.function = function, .grid = {columns, rows, 1U}, .unit = scheduling_unit_simdgroups, .weight = std::max(texels, 1.0F)},
             standing_whole(made),
             {.resources = {light}, .records = std::move(records)});
     };

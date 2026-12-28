@@ -228,6 +228,7 @@ static_assert(sizeof(material_survey) == sizeof(material_texel) + 16U && __built
 
 // --- [PROPERTIES]
 
+#ifdef __cplusplus
 static inline bool material_property_is_identity(const uint32_t property) { return property >= material_property_element && property <= material_property_part; }
 
 static inline bool material_property_is_measured(const uint32_t property) {
@@ -235,6 +236,7 @@ static inline bool material_property_is_measured(const uint32_t property) {
 }
 
 static inline bool material_property_is_split(const uint32_t property) { return property >= material_property_element && property < material_property_constituent; }
+#endif
 
 // --- [DERIVED]
 
@@ -374,7 +376,7 @@ template <typename Step>
 
 // --- [FACETS]
 
-static inline auto flakes_of(const thread material_texel& texel) -> shading::Flakes {
+static inline auto flakes_of(const material_texel& texel) -> shading::Flakes {
     return {float2(texel.glint_density, texel.coarse_glint_density), float2(texel.glint_roughness, texel.coarse_glint_roughness), texel.coarse_glint_share};
 }
 

@@ -1,7 +1,10 @@
 internal import AppKit
+internal import AsyncAlgorithms
+internal import Concurrency
 internal import CustomDump
 internal import Foundation
 internal import ImageIO
+internal import TestSupport
 internal import Testing
 internal import UniformTypeIdentifiers
 
@@ -18,13 +21,21 @@ private func withPasteboard<Value>(_ body: (NSPasteboard.Name) async throws -> V
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct PasteboardTests {
-    @Test(arguments: [Automation::Pasteboard.Content.text(value: "copied"), .styled(value: "copied", html: "<b>copied</b>"), .files(urls: [URL(filePath: "/bin/cat"), URL(filePath: "/bin/ls")])])
-    func whatIsCopiedIsReadBack(content: Automation::Pasteboard.Content) async throws {
-        let read = try await withPasteboard { name in
-            try await Automation::Pasteboard.write(content, to: name)
-            return try await Automation::Pasteboard(reading: true, from: name).content
+    @Test(.temporaryFolder) func whatIsCopiedIsReadBack() async throws {
+        let folder = try TemporaryFolder.current.url
+        let files = try ["first.txt", "second.txt"].map { name in
+            let url = folder.appending(component: name, directoryHint: .notDirectory)
+            try Data(name.utf8).write(to: url)
+            return url
         }
-        expectNoDifference(read, content)
+        let copies: [Automation::Pasteboard.Content] = [.text(value: "copied"), .styled(value: "copied", html: "<b>copied</b>"), .files(urls: files)]
+        try await withPasteboard { name in
+            try await copies.async.forEach { content in
+                try await Automation::Pasteboard.write(content, to: name)
+                let read = try await Automation::Pasteboard(reading: true, from: name)
+                expectNoDifference(read.content, content)
+            }
+        }
     }
 
     @Test func aPictureOfAnyFormatIsReadAsPNG() async throws {

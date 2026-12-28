@@ -22,6 +22,7 @@
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/lookup.hpp"
 #include "data/outcomes/requirements.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -37,6 +38,7 @@
 
 using data::outcomes::borrowed;
 using data::outcomes::build_from;
+using data::outcomes::find;
 using data::outcomes::present;
 using data::outcomes::require;
 
@@ -472,10 +474,7 @@ auto Realtime_modes::add(const rhino_realtime_mode& mode, rhino_realtime_callbac
 auto Realtime_modes::show(const rhino_realtime_state& stated, rhino_handle mode, std::uint32_t instance) const -> std::expected<void, values::Rhino_error> {
     return build_from(
         [&](ON_wString status, const std::shared_ptr<Realtime_mode>& held) {
-            const auto engine = held->gate.run([&] {
-                const auto found = held->engines.find(instance);
-                return found == held->engines.end() ? nullptr : found->second.lock();
-            });
+            const auto engine = held->gate.run([&] { return find(held->engines, instance).transform(&std::weak_ptr<Realtime_engine>::lock).value_or(nullptr); });
             return present(engine.get(), values::Rhino_error::missing).and_then([&](Realtime_engine& shown) { return shown.show(instance, stated, std::move(status)); });
         },
         values::terminated_text(stated.status),

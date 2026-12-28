@@ -11,6 +11,7 @@
 
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hpp"
+#include "graphics/imaging/filters/downsampling.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 
@@ -60,7 +61,7 @@ auto planned(const imaging_sky& sky, const scheduling_request& request) -> std::
             as_role(imaging_sky_role_profile, plane(scheduling_format_rgba32_float, profile_texels, 1U)),
             {.resources = {picture, matte}, .records = {Record{sky}}});
         const auto halvings = static_cast<std::uint32_t>(std::bit_width((std::max(std::min(request.width, request.height), 1U) - 1U) / analysis_side));
-        const auto small = plane(content.format, pyramid_level_side(request.width, halvings), pyramid_level_side(request.height, halvings));
+        const auto small = level_of(content, halvings);
         const auto cells = plane(content.format, (small.extent[0] + sky_coarse_stride - 1U) / sky_coarse_stride, (small.extent[1] + sky_coarse_stride - 1U) / sky_coarse_stride);
         const auto source = reduced(plan, picture, content, halvings, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture});
         const auto key = plan.run({.function = "imaging_sky_key"}, small, {.resources = {source, profile, matte}});

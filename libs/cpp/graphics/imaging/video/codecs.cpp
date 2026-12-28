@@ -142,24 +142,24 @@ auto planned(const imaging_codec& clip, const scheduling_request& request) -> Pl
 
 // --- [JPEG]
 
-auto coded(Plan& plan, const imaging_jpeg_save& save, Resource picture, const scheduling_resource& output) -> Resource {
+auto coded(Plan& plan, const imaging_jpeg_copy& copy, Resource picture, const scheduling_resource& output) -> Resource {
     constexpr std::uint32_t across = jpeg_limit_tile_width;
     constexpr std::uint32_t down = jpeg_limit_tile_height;
     const auto tiles = [](std::uint32_t pixels, std::uint32_t cut, std::uint32_t tile) { return (imaging_jpeg_lead(cut, tile) + pixels - 1U) / tile + 1U; };
     return plan.run({.function = "imaging_jpeg_generation",
-                        .grid = {tiles(output.extent[0], save.left, across), tiles(output.extent[1], save.top, down), 1U},
+                        .grid = {tiles(output.extent[0], copy.left, across), tiles(output.extent[1], copy.top, down), 1U},
                         .unit = scheduling_unit_groups,
                         .group = {across, down, 1U},
                         .cut = scheduling_axis_flags_all},
         output,
-        {.resources = {picture}, .records = {Record{save}}});
+        {.resources = {picture}, .records = {Record{copy}}});
 }
 
 auto accepted(const imaging_jpeg_history& history, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr double widest = std::numeric_limits<std::uint16_t>::max();
     return sized(request, widest).and_then([&] { return within("copy_count", static_cast<double>(borrowed(history.copies, history.copy_count).size()), 1.0, widest); }).and_then([&] {
         return each_row(borrowed(history.copies, history.copy_count), [&](const auto& copy, std::uint32_t row) {
-            return every(within("copies.save.coding.quality", copy.save.coding.quality, 1.0, 100.0, row), within("copies.width", copy.width, 0.0, widest, row)).and_then([&] {
+            return every(within("copies.coding.quality", copy.coding.quality, 1.0, 100.0, row), within("copies.width", copy.width, 0.0, widest, row)).and_then([&] {
                 return within("copies.height", copy.height, 0.0, widest, row);
             });
         });
@@ -178,7 +178,7 @@ auto planned(const imaging_jpeg_history& history, const scheduling_request& requ
         const auto height = copy.height > 0U ? copy.height : before.height;
         const auto image = plane(scheduling_format_rgba16_float, width, height);
         const bool ends = static_cast<std::size_t>(index) + 1U == copies.size() && width == request.width && height == request.height;
-        return Saved{.picture = coded(plan, copy.save, sized_as(before, image), ends ? finished : image), .width = width, .height = height};
+        return Saved{.picture = coded(plan, copy, sized_as(before, image), ends ? finished : image), .width = width, .height = height};
     });
     (last.width == request.width && last.height == request.height) ? last.picture : sized_as(last, finished);
     return plan;

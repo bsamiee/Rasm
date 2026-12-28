@@ -37,10 +37,12 @@ extension Frame_motion {
             let turn = current.camera.turn.inverse * previous.turn
             let span = imaging_shutter_span(exposure, SIMD2(0, 1))
             let shares = SIMD2(span.x, span.y) / -interval
-            let angle = 2 * acos(min(abs(turn.real), 1)) * abs(shares.y - shares.x)
-            let last = min(max((angle / Self.widestStep).rounded(.up), 1), Self.mostPoses - 1)
+            let whole: Float = 2 * acos(min(abs(turn.real), 1))
+            let turned: Float = whole * abs(shares.y - shares.x)
+            let steps: Float = (turned / Self.widestStep).rounded(.up)
+            let last: Float = min(max(steps, 1), Self.mostPoses - 1)
             let poses = (0...Int(last)).map { index in
-                let share = shares.x + (shares.y - shares.x) * Float(index) / last
+                let share: Float = shares.x + (shares.y - shares.x) * Float(index) / last
                 return imaging_camera_turned(lens, simd_slerp(simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), turn, share).vector)
             }
             var traveled = self

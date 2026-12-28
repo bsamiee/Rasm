@@ -99,7 +99,8 @@ static_assert(sizeof(Material_pages) == 552U && __builtin_offsetof(Material_page
 #include "graphics/shading/surfaces/location.h"
 
 constant bool material_points_stated [[function_constant(material_points_constant)]];
-constant bool material_has_points = metal::is_function_constant_defined(material_points_stated) && material_points_stated;
+
+static inline auto material_has_points() -> bool { return is_function_constant_defined(material_points_stated) && material_points_stated; }
 
 struct Page_place {
     float2 at;
@@ -127,8 +128,8 @@ struct Prepared_pages {
         const float2 texel(table.level[level].texel);
         const float2 point = at / texel;
         const float2 page = metal::floor(point / float(material_page_side));
-        const int2 within = int2(page) - int2(held.first.x, held.first.y);
-        const bool inside = metal::all(within >= 0) && metal::all(within < int2(held.pages.x, held.pages.y));
+        const int2 within = int2(page) - int2(int(held.first.x), int(held.first.y));
+        const bool inside = metal::all(within >= 0) && metal::all(within < int2(int(held.pages.x), int(held.pages.y)));
         const uint slot = inside ? slots[held.entry + uint(within.y) * held.pages.x + uint(within.x)] : 0U;
         const uint number = metal::max(slot, 1U) - 1U;
         const float2 corner = float2(number % table.columns, number / table.columns) * float(material_page_slot) + float(material_page_border);

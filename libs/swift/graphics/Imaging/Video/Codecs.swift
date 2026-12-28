@@ -16,8 +16,8 @@ extension Jpeg_color_code { public var minimumCodedUnit: SIMD2<Int> { SIMD2(8 <<
 extension imaging_jpeg_copy {
     public init(quality: Int32, color: Jpeg_color_code = .yCbCr420, size: SIMD2<UInt32> = .zero, cut: SIMD2<UInt32> = .zero) {
         self.init()
-        (save.coding.quality, save.coding.color) = (quality, color)
-        (save.left, save.top, width, height) = (cut.x, cut.y, size.x, size.y)
+        (coding.quality, coding.color) = (quality, color)
+        (left, top, width, height) = (cut.x, cut.y, size.x, size.y)
     }
 }
 

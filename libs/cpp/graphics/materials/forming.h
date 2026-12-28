@@ -54,7 +54,6 @@ static_assert(sizeof(material_followed) == 16U && sizeof(material_following) == 
 constant bool material_is_varied [[function_constant(0)]];
 constant bool material_is_carried [[function_constant(1)]];
 constant uint material_absent [[function_constant(2)]];
-constant uint material_absent_parts = is_function_constant_defined(material_absent) ? material_absent : 0U;
 
 template <typename Stage>
 struct Stage_controls {
@@ -72,8 +71,8 @@ struct Stage_controls {
     static auto change(const Dual<2> level) -> float { return metal::sqrt(metal::length_squared(level.slope) + level.slope_variance()); }
 
     static auto step(const Dual<2> level) -> float {
-        constexpr float least_share = 0x1p-10F;
-        return metal::max(change(level), least_share * metal::abs(level.value));
+        constexpr float least_change = 0x1p-10F;
+        return metal::max(change(level), least_change * metal::abs(level.value));
     }
 
     auto carried() const -> uint { return material_is_carried ? following.followed.count : 0U; }
@@ -193,7 +192,7 @@ struct Material_host {
             const auto held = image_duals(map, region.windowed != 0U ? region.measured : region.domain, seat.at + float2(region.windowed != 0U ? window_origin(region) : int2(0)));
             return collected<4>([&](const uint lane) { return seat.seen(held[lane]) * (opens && lane == 1U ? -1.0F : 1.0F); });
         };
-        const auto relief = metal::is_null_texture(map) ? held_lanes(opens ? float4(0.0F, 0.0F, 1.0F, 1.0F) : float4(0.0F)) : material_has_points ? pages().seen(map, within(site, region)) : over();
+        const auto relief = metal::is_null_texture(map) ? held_lanes(opens ? float4(0.0F, 0.0F, 1.0F, 1.0F) : float4(0.0F)) : material_has_points() ? pages().seen(map, within(site, region)) : over();
         const Supplies known{supplies, seat, region};
         const auto lanes = opens ? known.opened(relief, radius) : known.within(property, radius, relief);
         return {lanes[0], lanes[1], lanes[2], lanes[3]};
@@ -215,8 +214,8 @@ template <typename Pages>
 
 template <auto... Part, typename Stage>
 [[gnu::always_inline]] static inline auto stated(Stage own) -> Stage {
-    [[maybe_unused]] uint left = material_absent_parts;
-    (((left & 1U) != 0U ? void(own.*Part = {}) : void(), left >>= 1U), ...);
+    [[maybe_unused]] uint left = is_function_constant_defined(material_absent) ? material_absent : 0U;
+    ((void((left & 1U) != 0U ? void(own.*Part = {}) : void()), left >>= 1U), ...);
     return own;
 }
 
@@ -247,7 +246,11 @@ template <typename Stage, typename Form>
                 const float2 rate = float(same) * float2(found.height.value - height.value, found.coat.value - coat.value) / step;
                 return {held.height + level.mapped(0.0F, rate.x), held.coat + level.mapped(0.0F, rate.y)};
             };
-            return round > 0U ? settled() : (after = found, held);
+            const auto kept = [&]() -> Carried_relief {
+                after = found;
+                return held;
+            };
+            return round > 0U ? settled() : kept();
         };
         return round == 0U || controls.change(level) > 0.0F ? moved() : held;
     });
@@ -329,11 +332,11 @@ template <typename... Type>
     device Field_sample* after [[buffer(4)]],
     const device material_held_surface* surfaces [[buffer(5)]],
     constant Material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]],
-    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_has_points)]],
-    constant Material_pages& table [[buffer(material_pages_buffer), function_constant(material_has_points)]],
-    const device Material_listed* listed [[buffer(material_listed_buffer), function_constant(material_has_points)]],
-    const device uint* slots [[buffer(material_slots_buffer), function_constant(material_has_points)]],
-    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_has_supplies)]]) {
+    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]],
+    constant Material_pages& table [[buffer(material_pages_buffer), function_constant(material_points_stated)]],
+    const device Material_listed* listed [[buffer(material_listed_buffer), function_constant(material_points_stated)]],
+    const device uint* slots [[buffer(material_slots_buffer), function_constant(material_points_stated)]],
+    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
     const Bake_pixel texel{region};
     const auto pages = [&] { return Prepared_pages{table, listed, slots, points[texel.index].entry}; };
     const auto past = [&] { return Stage_history{history, texel.index}; };

@@ -42,7 +42,7 @@ from rasm.rasters.color.processors import REC709_SCENE, space_processor
 from rasm.rasters.files.buffers import applied
 from rasm.rasters.files.formats import Deflate, Storage
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import combined, completed, converted_value, Fault, Faults, Outcome, Reason
+from rasm.records.faults import combined, completed, converted_value, Fault, Outcome, Reason
 from rasm.records.files import atomic_write
 from rasm.records.progress import run_steps
 from rasm.records.transactions import commit
@@ -76,9 +76,10 @@ class ImportedMaterial(Struct, frozen=True):
 
 
 class _Pictures(Struct):
-    """Images a document names in a folder beside it, each with the function that writes its files."""
+    """Images a document names in a folder beside it, each with the function that writes its files, and why any are missing."""
 
     folder: str
+    losses: list[Fault] = msgspec.field(default_factory=list)
     files: dict[str, Callable[[Path], Outcome[object]]] = msgspec.field(default_factory=dict)
 
     def add(self, stem: str, suffix: str, writers: Mapping[str, Callable[[Path], Outcome[object]]], /) -> str:
@@ -87,13 +88,13 @@ class _Pictures(Struct):
         self.files.update({f"{chosen}{f'.{tile}' if tile else ''}{suffix}": write for tile, write in writers.items()})
         return f"{self.folder}/{chosen}{'.<UDIM>' if any(writers) else ''}{suffix}"
 
-    def hold(self, stem: str, lost: Callable[[Faults], None], image: Outcome[ImageFile], /) -> str | None:
+    def hold(self, stem: str, image: Outcome[ImageFile], /) -> str | None:
         """Takes pixels as an EXR file and answers its path, or reports why there are none."""
         match image:
             case Ok(held):
                 return self.add(bpy.path.clean_name(stem), ".exr", {"": lambda path: held.written(path, Storage(compression=Deflate()), {}, PyOpenColorIO.GetCurrentConfig())})
             case Error(faults):
-                lost(faults)
+                self.losses.extend(faults)
                 return None
 
     def save(self, stage: Path, /) -> Outcome[object]:
@@ -135,7 +136,6 @@ def write_materialx(
     Returns:
         The document and its images, with each choice MaterialX could not hold.
     """
-    losses: list[Fault] = []
     pictures = _Pictures(f"{path.stem}.textures")
     if (scene := context.scene) is None:
         return Error(Fault.of(Reason.ABSENT, context, member="scene"))
@@ -143,50 +143,53 @@ def write_materialx(
 
     def stated(tree: bpy.types.ShaderNodeTree, /) -> Outcome[Document]:
         worn = _worn(context, receiver)
-        frame = Frame(meters_per_unit=meters, white_luminance=white_luminance, receiver=worn, image=partial(_image, pictures, losses.extend))
-        if receiver is not None and (drawn := next((name for name, held in worn.charts.items() if not held), None)) is not None:
-            bake = partial(_baked, context, material, receiver, texels, drawn)
-            frame = msgspec.structs.replace(
-                frame, baked=lambda socket, kind: pictures.hold(f"{socket.node.label or socket.node.name}_{socket.name}" if socket.node is not None else socket.name, losses.extend, bake(socket, kind))
-            )
+        drawn = next((name for name, held in worn.charts.items() if not held), None)
+
+        def baked(socket: bpy.types.NodeSocket, kind: str, /) -> str | None:
+            if receiver is None or drawn is None:
+                return None
+            stem = f"{socket.node.label or socket.node.name}_{socket.name}" if socket.node is not None else socket.name
+            return pictures.hold(stem, _baked(context, material, receiver, texels, drawn, socket, kind))
+
+        frame = Frame(meters_per_unit=meters, white_luminance=white_luminance, receiver=worn, losses=pictures.losses, image=partial(_image, pictures), baked=baked)
         try:
-            return Ok(material_document(material.name, live_tree(tree, target), frame, losses.extend, method=material.displacement_method))
+            return Ok(material_document(material.name, live_tree(tree, target), frame, method=material.displacement_method))
         except MaterialXError as cause:
             return Error(Fault.of(Reason.OUTSIDE, material, cause, member="surfaces MaterialX states"))
 
     def written(document: Document, /) -> Outcome[Delivery]:
         if any(node.getCategory() == "position" for node in document.traverseTree() if isinstance(node, Node)):
-            losses.extend(
+            pictures.losses.extend(
                 Fault.of(TextureReason.APPROXIMATED, material.name, f"MaterialX counts positions in the unit of the scene that opens it, here {meters:g} m", member="the size of its patterns")
             )
         folder = path.with_name(pictures.folder)
         images = atomic_write(folder, pictures.save) if pictures.files else Ok(folder)
         return images.bind(lambda _: atomic_write(path, writeToXmlString(document).encode())).map(
-            lambda held: Delivery((held, *(folder / name for name in pictures.files)), tuple(dict.fromkeys(losses)))
+            lambda held: Delivery((held, *(folder / name for name in pictures.files)), tuple(dict.fromkeys(pictures.losses)))
         )
 
     return tree_of(material).bind(stated).bind(written)
 
 
-def material_document(name: str, live: LiveTree, frame: Frame, lost: Callable[[Faults], None], /, *, method: str) -> Document:
+def material_document(name: str, live: LiveTree, frame: Frame, /, *, method: str) -> Document:
     """Writes the outputs of a material as one document, its volume as a second material of it."""
     document = createDocument()
     document.setDataLibrary(data_library())
     document.setColorSpace("lin_rec709")
     worn = document.addMaterialNode(document.createValidChildName(name))
-    value, named = value_writer(document, live, frame, lost)
-    shader, terminals = shader_writer(document, live, frame, lost, value, named), live.terminals
+    value, kept = value_writer(document, live, frame)
+    shader, terminals = shader_writer(document, live, frame, value, kept), live.terminals
     if "Displacement" in terminals:
         worn.setAttribute("blender_displacement_method", method)
         if method == "BUMP":
-            lost(Fault.of(TextureReason.APPROXIMATED, name, "MaterialX moves the surface where Blender only shades it", member="its displacement"))
+            frame.told(name, "its displacement", "MaterialX moves the surface where Blender only shades it")
     for terminal in ("Surface", "Displacement", "Volume"):
         if not isinstance(held := terminals.get(terminal), Expr):
             continue
         try:
             made = shader(terminal, held)
         except InexpressibleError as cause:
-            lost(Fault.of(TextureReason.OMITTED, name, str(cause), member=f"its {terminal.lower()}"))
+            frame.told(name, f"its {terminal.lower()}", str(cause), reason=TextureReason.OMITTED)
         else:
             owner = document.addNode("volumematerial", f"{worn.getName()}_volume", "material") if terminal == "Volume" else worn
             owner.setConnectedNode(f"{terminal.lower()}shader", made)
@@ -220,7 +223,7 @@ def _worn(context: bpy.types.Context, wearer: bpy.types.Object | None, /) -> Rec
 # --- [IMAGES]
 
 
-def _image(pictures: _Pictures, lost: Callable[[Faults], None], picture: bpy.types.Image, /) -> str | None:
+def _image(pictures: _Pictures, picture: bpy.types.Image, /) -> str | None:
     """Keeps the files behind an image as they are, or its pixels where Blender holds something else."""
     source, tiled = Path(bpy.path.abspath(picture.filepath, library=picture.library)), picture.source == "TILED"
     stem = bpy.path.clean_name(Path(picture.name).stem) or "image"
@@ -230,7 +233,7 @@ def _image(pictures: _Pictures, lost: Callable[[Faults], None], picture: bpy.typ
     if not picture.is_dirty and all(isinstance(file, bytes) or file.is_file() for file in held.values()):
         return pictures.add(stem, source.suffix, {tile: partial(_filed, file) for tile, file in held.items()})
     config = PyOpenColorIO.GetCurrentConfig()
-    return pictures.hold(stem, lost, image_colorspace(picture, config).bind(lambda space: read_image(picture, config, working=space.getName())))
+    return pictures.hold(stem, image_colorspace(picture, config).bind(lambda space: read_image(picture, config, working=space.getName())))
 
 
 def _filed(source: bytes | Path, path: Path, /) -> Outcome[object]:
@@ -281,14 +284,7 @@ def import_materialx(
                 return Error(Fault.of(Reason.OUTSIDE, path, tuple(node.getNamePath() for node in found or materials), member=material_path or "one MaterialX material"))
 
     def planned(node: Node, /) -> Outcome[tuple[str, MaterialPlan]]:
-        scene = partial(
-            Scene,
-            meters_per_unit=meters,
-            charts=frozenset(worn.charts),
-            density=worn.densities.get("", 1.0),
-            white_luminance=white_luminance,
-            load=lambda file, settings: FileImage(path=file, settings=settings),
-        )
+        scene = Scene(meters_per_unit=meters, white_luminance=white_luminance, receiver=worn, load=lambda file, settings: FileImage(path=file, settings=settings))
         return material_plan(node.getDocument(), node, scene).map(lambda plan: (node.getName(), plan))
 
     def installed(named: tuple[str, MaterialPlan], /) -> Outcome[ImportedMaterial]:
@@ -305,15 +301,13 @@ def import_materialx(
     return bpy_call(path, read_document, path).bind(selected).bind(planned).bind(installed)
 
 
-def material_plan(document: Document, material: Node, scene: Callable[..., Scene], /) -> Outcome[MaterialPlan]:
-    """Reads what a material of a document shows, `scene` taking the function that collects its losses.
+def material_plan(document: Document, material: Node, scene: Scene, /) -> Outcome[MaterialPlan]:
+    """Reads what a material of a document shows.
 
     Returns:
         A plan over the outputs Blender can hold, or the faults of a material without any.
     """
-    losses: list[Fault] = []
-    receiving = scene(lost=losses.extend)
-    read = value_reader(document, receiving, read_closure)
+    losses, read = scene.losses, value_reader(document, scene, read_closure)
     filling = document.getNode(f"{material.getName()}_volume")
 
     def terminal(name: str, owner: Node, /) -> Input:
@@ -323,7 +317,7 @@ def material_plan(document: Document, material: Node, scene: Callable[..., Scene
         try:
             return read(port).term
         except MaterialXError as cause:
-            losses.extend(Fault.of(TextureReason.OMITTED, material.getNamePath(), str(cause), member=f"its {name.removesuffix('shader')}"))
+            scene.told(material.getNamePath(), f"its {name.removesuffix('shader')}", str(cause), reason=TextureReason.OMITTED)
             return None
 
     front, back, height = (terminal(f"{name}shader", material) for name in ("surface", "backsurface", "displacement"))
@@ -336,7 +330,7 @@ def material_plan(document: Document, material: Node, scene: Callable[..., Scene
     if not any(isinstance(term, Expr) for term in terms.values()):
         return Error((losses[0], *losses[1:]) if losses else Fault.of(Reason.ABSENT, material.getNamePath(), member="shader"))
     method = None if height is None else converted_value(Method, material.getNamePath(), material.getAttribute("blender_displacement_method")).default_value("DISPLACEMENT")
-    thickness = product(read(port).term, 1.0 / receiving.meters_per_unit) if (port := document.getOutput(THICKNESS)) is not None else None
+    thickness = product(read(port).term, 1.0 / scene.meters_per_unit) if (port := document.getOutput(THICKNESS)) is not None else None
     return Ok(MaterialPlan({**terms, "thickness": thickness}, method, tuple(dict.fromkeys(losses))))
 
 

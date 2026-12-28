@@ -159,7 +159,7 @@ def sources(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, 
         return (
             flags
             .lobed(family, outputs)
-            .bind(partial(present, live.outputs, family.total))
+            .bind(lambda found: present(live.outputs, family.total, found))
             .map(lambda summed: sourced(summed, key(type(family), family.name), family.total, bpy.types.NodeSocketColor, Output.BEAUTY))
         )
 

@@ -1,5 +1,6 @@
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 public import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
@@ -11,22 +12,20 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Reaction: SurfaceEffect, ComputeEffect, FieldSource {
-    public enum Reading: Hashable, Sendable {
-        case amount
-        case second
-        case height
-        case age
-        case distance
-    }
-
+@DefaultedCodable @MemberwiseInit(.public) public struct Reaction: SurfaceEffect, ComputeEffect, FieldSource, Simulated {
     private struct Grown {
         let grid: SimulationSpace.Grid
         let states: (before: any MTLTexture, after: any MTLTexture)
         let share: Double
         let time: Double
 
-        var reached: any MTLTexture { share < 1 ? states.before : states.after }
+        func lane(_ lane: Int, in unit: parameter_unit = parameter_unit_one, scale: Float = 1, offset: Float = 0) -> Field {
+            grid.field(of: states, share: share, lanes: lane..<(lane + 1), unit: unit, scale: scale, offset: offset)
+        }
+
+        func reached(_ lane: Int, in unit: parameter_unit, scale: Float = 1, offset: Float = 0) -> Field {
+            grid.field(share < 1 ? states.before : states.after, lanes: lane..<(lane + 1), unit: unit, scale: scale, offset: offset)
+        }
     }
 
     @Init(label: "_") public var parameters: simulation_reaction_parameters = .maze
@@ -45,7 +44,9 @@ internal import SwiftUI
     public var clock: SimulationClock = SimulationClock()
     public var id: Int = 0
 
-    public var drivers: EffectDriver { EffectDriver([raised, quieted, rates, pace, grain, walls].compactMap { field in field?.drivers }).union([.clock, spots.drivers]) }
+    private var followed: [Field] { [raised, quieted, rates, pace, grain, walls].compactMap(\.self) }
+
+    public var drivers: EffectDriver { EffectDriver(followed.map(\.drivers)).union([.clock, spots.drivers]) }
     public var authoredColors: [EffectColor] { [primaryColor, secondaryColor] }
 
     public func hash(into hasher: inout Hasher) {
@@ -57,19 +58,16 @@ internal import SwiftUI
 
     // --- [READING]
 
-    public func field(_ reading: Reading, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field {
-        field(reading, of: try grown(from: textures, in: frame, into: &graph))
-    }
-
-    private func field(_ reading: Reading, of grown: Grown) -> Field {
-        switch reading {
-        case .amount: return grown.grid.field(of: grown.states, share: grown.share, lanes: 0..<1, unit: parameter_unit_one)
-        case .second: return grown.grid.field(of: grown.states, share: grown.share, lanes: 1..<2, unit: parameter_unit_one)
-        case .height: return grown.grid.field(of: grown.states, share: grown.share, lanes: 0..<1, unit: parameter_unit_meter, scale: max(parameters.height, .leastNormalMagnitude))
-        case .age:
-            let came = grown.grid.field(grown.reached, lanes: 3..<4, unit: parameter_unit_one).combined(.above, with: .value(-0.5))
-            return grown.grid.field(grown.reached, lanes: 2..<3, unit: parameter_unit_second, scale: -1, offset: Float(grown.time)).combined(.product, with: came)
-        case .distance: return grown.grid.field(grown.reached, lanes: 3..<4, unit: parameter_unit_meter)
+    public func field(_ reading: simulation_reaction_quantity, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field {
+        let grown = try grown(from: textures, in: frame, into: &graph)
+        let came = grown.reached(3, in: parameter_unit_one).combined(.above, with: .value(-0.5))
+        return switch reading {
+        case .amount: grown.lane(0)
+        case .second: grown.lane(1)
+        case .height: grown.lane(0, in: parameter_unit_meter, scale: max(parameters.height, .leastNormalMagnitude))
+        case .arrival: Field.value(Float(grown.time)).combined(.over, with: grown.reached(2, in: parameter_unit_second), within: came)
+        case .age: grown.reached(2, in: parameter_unit_second, scale: -1, offset: Float(grown.time)).combined(.product, with: came)
+        case .distance: grown.reached(3, in: parameter_unit_meter)
         }
     }
 
@@ -79,17 +77,11 @@ internal import SwiftUI
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let space = frame.context.working(for: textures.destination)
-        let light = try textures.source.map { _ throws(RenderingError) in try textures.working(in: space.displayEncoding, of: frame, into: &graph).picture }
-        let inks = authoredColors.map { ink in
-            let light = frame.context.straight(ink, in: space)
-            return light * SIMD4(light.w, light.w, light.w, 1) * Float(opacity.unit)
+        try textures.lit(in: space.displayEncoding, of: frame, label: "Effects.Reaction", into: &graph) { light, picture, graph throws(RenderingError) in
+            let inks = authoredColors.map { ink in frame.context.light(ink.opacity(opacity), in: space) }
+            let ink = pigment(of: try grown(from: textures, in: frame, into: &graph), in: inks)
+            try graph.write([FieldTarget(ink.covering(light), into: picture)], over: FieldBox(SIMD2(1, 1)), of: textures, in: frame)
         }
-        let ink = pigment(of: try grown(from: textures, in: frame, into: &graph), in: inks)
-        let behind = light.map { light in Field.picture(.texture(light), sampling: .nearest).combined(.product, with: ink.inverted, lanes: (.each, .w)) }
-        let picture = try graph.effectTexture(like: textures.destination, format: .rgba16Float, label: "Effects.Reaction")
-        let shown = behind.map { behind in ink.combined(.sum, with: behind) } ?? ink
-        try graph.encode(Pass.fields([FieldTarget(shown, into: picture)], over: FieldBox(SIMD2(Float(picture.width), Float(picture.height)))).passes)
-        try textures.present(picture, as: metal_pixel_encoding(encoding: space.displayEncoding, alpha: .premultiplied), in: frame, into: &graph)
     }
 
     private func pigment(of grown: Grown, in inks: [SIMD4<Float>]) -> Field {
@@ -98,9 +90,8 @@ internal import SwiftUI
             case .gray_scott: (-2, 2)
             case .fitzhugh_nagumo: (4, 0)
             }
-        let ground = grown.grid.field(of: grown.states, share: grown.share, lanes: 1..<2, unit: parameter_unit_one, scale: scale, offset: offset).combined(.least, with: .value(1))
-        let dye = grown.grid.field(of: grown.states, share: grown.share, lanes: 0..<1, unit: parameter_unit_one, scale: 4).combined(.least, with: .value(1))
-        return ground.combined(.product, with: .value(inks[1])).combined(.over, with: .value(inks[0]), within: dye)
+        let ground = grown.lane(1, scale: scale, offset: offset).combined(.least, with: .value(1))
+        return ground.combined(.product, with: .value(inks[1])).combined(.over, with: .value(inks[0]), within: grown.lane(0, scale: 4).combined(.least, with: .value(1)))
     }
 
     // --- [STEPS]
@@ -108,29 +99,19 @@ internal import SwiftUI
     private func grown(from textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Grown {
         let grid = try grid(in: frame)
         let begun = raised ?? scattered(over: grid)
-        let content = try textures.content(for: [begun, quieted, rates, pace, grain, walls], in: frame, into: &graph)
-        let (stream, last, share) = try textures.session.shared.instance(id).evolve(
-            Self.self, for: (space.across, space.down, space.inward), over: grid.extent, clock: clock, to: frame.context.time, into: &graph,
-            make: { allocator throws(RenderingError) in
-                let stream = Pass.Plan.Stream()
-                try stream.allocate(plan(of: .first, on: stream, over: grid, reading: [:]), on: allocator.device, reusing: allocator.earlier)
-                allocator.track(stream.allocations)
-                return stream
-            },
-            step: { stream, step, graph throws(RenderingError) in
+        let content = try textures.content(for: [begun] + followed, in: frame, into: &graph)
+        let run = try textures.session.shared.instance(id).evolve(
+            Self.self, for: space.sides, over: grid.extent, clock: clock, to: frame.context.time, into: &graph, making: { _ in }, opening: { _, stream in plan(of: .first, on: stream, over: grid) },
+            plan: { step, _, stream, graph throws(RenderingError) in
                 let begins = begins(at: frame.context.looped(step), every: frame.context.loop ?? 0)
-                let followed: [(role: simulation_reaction_role, field: Field?, format: MTLPixelFormat)] = [
-                    (simulation_reaction_role_raised, begins ? begun.beside(quieted) : nil, .rg16Float), (simulation_reaction_role_rates, rates, .rg16Float),
-                    (simulation_reaction_role_pace, pace, .r8Unorm), (simulation_reaction_role_grain, grain, .rg16Float), (simulation_reaction_role_openness, walls?.inverted, .rgba8Unorm)
-                ]
-                let supplied = try grid.volumes(followed, at: step, showing: content, of: textures, in: frame, into: &graph)
-                try graph.encode(plan(of: step, on: stream, over: grid, reading: supplied, begins: begins))
+                let supplied = try grid.volumes(
+                    [
+                        (simulation_reaction_role_raised, begins ? begun.beside(quieted) : nil, .rg16Float), (simulation_reaction_role_rates, rates, .rg16Float),
+                        (simulation_reaction_role_pace, pace, .r8Unorm), (simulation_reaction_role_grain, grain, .rg16Float), (simulation_reaction_role_openness, walls?.inverted, .rgba8Unorm)
+                    ], at: step, showing: content, of: textures, in: frame, into: &graph)
+                return plan(of: step, on: stream, over: grid, reading: supplied, begins: begins)
             })
-        let states = stream.states(of: simulation_reaction_role_state, at: last.index)
-        switch (states.before?.texture, states.current?.texture) {
-        case (let before?, let after?): return Grown(grid: grid, states: (before, after), share: share, time: last.time - (1 - share) * last.seconds)
-        case (nil, _), (_, nil): throw .unmet(.requiredInput)
-        }
+        return Grown(grid: grid, states: try run.states(of: simulation_reaction_role_state), share: run.share, time: run.last.time - (1 - run.share) * run.last.seconds)
     }
 
     private func begins(at step: SimulationStep, every seconds: Double) -> Bool {
@@ -148,17 +129,16 @@ internal import SwiftUI
     }
 
     private func record(of step: SimulationStep, over grid: SimulationSpace.Grid, begins: Bool) -> simulation_reaction_step {
-        var record = simulation_reaction_step()
-        record.domain = grid.domain
-        record.cells = (UInt32(grid.cells.x), UInt32(grid.cells.y), UInt32(grid.cells.z))
-        (record.parameters, record.time, record.interval, record.begins) = (parameters, Float(step.time), Float(step.seconds), begins ? 1 : 0)
-        record.parameters.period = 0
-        return record
+        var parameters = parameters
+        parameters.period = 0
+        return simulation_reaction_step(domain: grid.domain, cells: grid.counts, parameters: parameters, time: Float(step.time), interval: Float(step.seconds), begins: begins ? 1 : 0)
     }
 
     private func plan(
-        of step: SimulationStep, on stream: Pass.Plan.Stream, over grid: SimulationSpace.Grid, reading supplied: [simulation_reaction_role: Pass.Plan.Resource?], begins: Bool = true
-    ) -> Pass.Plan { Pass.Plan(simulation_reaction_plan, record(of: step, over: grid, begins: begins), reading: supplied, stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle)) }
+        of step: SimulationStep, on stream: Pass.Plan.Stream, over grid: SimulationSpace.Grid, reading supplied: [simulation_reaction_role: Pass.Plan.Resource?] = [:], begins: Bool = true
+    ) -> Pass.Plan {
+        Pass.Plan(unsafe simulation_reaction_plan, record(of: step, over: grid, begins: begins), reading: supplied, stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle))
+    }
 
     private func grid(in frame: EffectFrame) throws(RenderingError) -> SimulationSpace.Grid {
         let grid = try space.grid(in: frame)
@@ -172,5 +152,3 @@ internal import SwiftUI
         return try fitted.grid(in: frame)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------

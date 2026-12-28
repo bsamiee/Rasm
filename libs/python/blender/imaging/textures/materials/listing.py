@@ -511,6 +511,11 @@ def packaged_listing() -> Outcome[Listing]:
     return Listing.read((path,)) if path.is_file() else Error(Fault.of(Reason.ABSENT, path.parent, remedy, member=path.name))
 
 
+def listed(listing: Listing | None, /) -> Outcome[Listing]:
+    """Returns the listing given, or the packaged one."""
+    return packaged_listing() if listing is None else Ok(listing)
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Channel", "Control", "Listing", "Part", "Plane", "Preset", "Role", "SlotKind", "Stage", "Transform", "Value", "nested", "packaged_listing", "stated"]
+__all__ = ["Channel", "Control", "Listing", "Part", "Plane", "Preset", "Role", "SlotKind", "Stage", "Transform", "Value", "listed", "nested", "packaged_listing", "stated"]

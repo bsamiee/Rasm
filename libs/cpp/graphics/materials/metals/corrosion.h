@@ -164,7 +164,7 @@ struct Corrosion_layers {
 
 // --- [KINETICS]
 
-static inline auto taken_up(const float settling, const float half) -> float { return half > 0.0F ? settling / (settling + half) : 1.0F; }
+static inline auto taken_up(const float settling, const float half_saturation) -> float { return half_saturation > 0.0F ? settling / (settling + half_saturation) : 1.0F; }
 
 static inline auto first_year_loss(const material_corrodibility metal, const shading_climate climate) -> float {
     constexpr float micrometer = 1.0e-6F;

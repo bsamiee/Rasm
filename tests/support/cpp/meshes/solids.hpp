@@ -101,7 +101,8 @@ inline auto box(packed_float3 low, packed_float3 high) -> Solid {
 
 inline auto sheet(std::uint32_t columns, std::uint32_t rows, const std::function<packed_float3(float, float)>& place) -> Solid {
     const auto at = [&](std::uint32_t index) {
-        return packed_float2{static_cast<float>(index % (columns + 1U)) / static_cast<float>(columns), static_cast<float>(index / (columns + 1U)) / static_cast<float>(rows)};
+        const auto row = index / (columns + 1U);
+        return packed_float2{static_cast<float>(index % (columns + 1U)) / static_cast<float>(columns), static_cast<float>(row) / static_cast<float>(rows)};
     };
     auto triangles = std::views::indices(columns * rows)
                      | std::views::transform([&](std::uint32_t cell) {
@@ -127,13 +128,13 @@ inline auto listed(const mesh_scene& scene, std::span<const mesh_site> sites) ->
     return {.scene = &scene, .sites = sites.data(), .count = sites.size(), .atlas = nullptr, .window = {}, .body = 0U, .detail = 0.0F};
 }
 
-inline auto charted(const mesh_atlas& atlas, const mesh_window& window, const mesh_scene* _Nullable scene = nullptr, float detail = 0.0F) -> mesh_places {
-    return {.scene = scene, .sites = nullptr, .count = 0UZ, .atlas = &atlas, .window = window, .body = 0U, .detail = detail};
+inline auto charted(const mesh_atlas& atlas, const mesh_window& window, std::optional<const mesh_scene&> scene = {}, float detail = 0.0F) -> mesh_places {
+    return {.scene = scene ? &*scene : nullptr, .sites = nullptr, .count = 0UZ, .atlas = &atlas, .window = window, .body = 0U, .detail = detail};
 }
 
 template <typename Held>
-auto owned(mesh_status status, Held* _Nullable made) -> std::expected<std::unique_ptr<Held, Release>, mesh_status> {
-    return status == mesh_status_done ? std::expected<std::unique_ptr<Held, Release>, mesh_status>{made} : std::unexpected{status};
+auto owned(mesh_status status, std::unique_ptr<Held, Release> made) -> std::expected<std::unique_ptr<Held, Release>, mesh_status> {
+    return status == mesh_status_done ? std::expected<std::unique_ptr<Held, Release>, mesh_status>{std::move(made)} : std::unexpected{status};
 }
 
 inline auto staged(std::span<const Solid> solids, const mesh_frame& placed = upright) -> std::expected<Stage, mesh_status> {
@@ -144,9 +145,9 @@ inline auto staged(std::span<const Solid> solids, const mesh_frame& placed = upr
     const auto place = [&] {
         const auto placements =
             shapes | std::views::transform([&](const auto& shape) { return mesh_placement{.shape = shape.get(), .frame = placed, .identity = 7U, .shelters = 0U}; }) | std::ranges::to<std::vector>();
-        mesh_scene* scene{};
-        const auto opened = mesh_scene_create(placements.data(), placements.size(), nullptr, nullptr, nullptr, &scene);
-        return owned(opened, scene).transform([&](std::unique_ptr<mesh_scene, Release> held) { return Stage{.shapes = std::move(shapes), .scene = std::move(held)}; });
+        std::unique_ptr<mesh_scene, Release> scene;
+        const auto opened = mesh_scene_create(placements.data(), placements.size(), nullptr, nullptr, nullptr, std::out_ptr(scene));
+        return owned(opened, std::move(scene)).transform([&](std::unique_ptr<mesh_scene, Release> held) { return Stage{.shapes = std::move(shapes), .scene = std::move(held)}; });
     };
     return status == mesh_status_done ? place() : std::unexpected{status};
 }
@@ -154,9 +155,9 @@ inline auto staged(std::span<const Solid> solids, const mesh_frame& placed = upr
 inline auto charted(const mesh_shape& shape, std::uint32_t width, std::uint32_t height, std::uint32_t reach = 0U) -> std::expected<Chart_sheet, mesh_status> {
     const mesh_raster raster{.slot = none, .corner = {}, .width = width, .height = height, .reach = reach};
     float pitch{};
-    mesh_atlas* made{};
-    const auto status = mesh_atlas_create(&shape, &raster, nullptr, nullptr, &pitch, &made);
-    return owned(status, made).transform([&](std::unique_ptr<mesh_atlas, Release> atlas) { return Chart_sheet{.atlas = std::move(atlas), .pitch = pitch}; });
+    std::unique_ptr<mesh_atlas, Release> made;
+    const auto status = mesh_atlas_create(&shape, &raster, nullptr, nullptr, &pitch, std::out_ptr(made));
+    return owned(status, std::move(made)).transform([&](std::unique_ptr<mesh_atlas, Release> atlas) { return Chart_sheet{.atlas = std::move(atlas), .pitch = pitch}; });
 }
 
 }

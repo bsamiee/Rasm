@@ -222,11 +222,11 @@ auto subjects_of(std::uint32_t document, std::span<const rhino_object_reference>
     });
 }
 
+auto space_in(const CRhinoViewport& viewport) -> ON::active_space { return viewport.IsPageViewMainViewport() ? ON::active_space::page_space : ON::active_space::model_space; }
+
 auto space_of(const CRhinoDoc& document, std::optional<const CRhinoViewport&> viewport, std::span<const CRhinoObjRef> subjects) -> std::expected<ON::active_space, values::Rhino_error> {
     const auto* const first = subjects.empty() ? nullptr : subjects.front().Object();
-    const auto space = viewport           ? (viewport->IsPageViewMainViewport() ? ON::active_space::page_space : ON::active_space::model_space)
-                       : first != nullptr ? first->Attributes().m_space
-                                          : document.ActiveSpace();
+    const auto space = viewport ? space_in(*viewport) : first != nullptr ? first->Attributes().m_space : document.ActiveSpace();
     return each(subjects, [space, viewport](const CRhinoObjRef& reference) {
         return present(reference.Object(), values::Rhino_error::missing).and_then([&](const CRhinoObject& object) {
             const auto& attributes = object.Attributes();
@@ -234,10 +234,6 @@ auto space_of(const CRhinoDoc& document, std::optional<const CRhinoViewport&> vi
                 values::Rhino_error::mismatched);
         });
     }).transform([space] { return space; });
-}
-
-auto tolerance_in(const CRhinoDoc& document, ON::active_space space) -> double {
-    return (space == ON::active_space::page_space ? document.Properties().PageUnitsAndTolerances() : document.Properties().ModelUnitsAndTolerances()).m_absolute_tolerance;
 }
 
 auto box_in(std::span<const CRhinoObjRef> subjects, const ON_Plane& plane) -> std::expected<ON_BoundingBox, values::Rhino_error> {
@@ -332,9 +328,9 @@ auto size_frame(CRhinoGumballFrame& frame, std::span<const CRhinoObjRef> subject
 
 auto measure_scale(CRhinoGumballFrame& frame, const CRhinoDoc& document, ON::active_space space, std::span<const CRhinoObjRef> subjects, std::uint32_t derive)
     -> std::expected<void, values::Rhino_error> {
-    return derive == 0U || subjects.empty()
-               ? all<values::Rhino_error>()
-               : box_in(subjects, frame.m_plane).and_then([&](const ON_BoundingBox& bounds) { return size_frame(frame, subjects, tolerance_in(document, space), bounds, derive); });
+    return derive == 0U || subjects.empty() ? all<values::Rhino_error>() : box_in(subjects, frame.m_plane).and_then([&](const ON_BoundingBox& bounds) {
+        return size_frame(frame, subjects, values::units_in(document, space).m_absolute_tolerance, bounds, derive);
+    });
 }
 
 auto subject_basis(const CRhinoObjRef& subject) -> ON_Plane {
@@ -422,7 +418,7 @@ extern "C" rhino_status rhino_gumball_frames_read(const rhino_gumball_placement*
         [](const rhino_gumball_placement& requested) static {
             const auto laid_out = [&](const CRhinoDoc& document, std::optional<const CRhinoViewport&> viewport, std::span<const CRhinoObjRef> subjects) {
                 return space_of(document, viewport, subjects).and_then([&](ON::active_space space) {
-                    const auto tolerance = tolerance_in(document, space);
+                    const auto tolerance = values::units_in(document, space).m_absolute_tolerance;
                     const auto reference = requested.reference_index != nullptr ? std::optional<const CRhinoObjRef&>{subjects[*requested.reference_index]} : std::nullopt;
                     const auto resolve = [&](std::span<const CRhinoObjRef> group) {
                         return frame_for(requested, viewport, group, reference ? reference : group.size() == 1U ? std::optional<const CRhinoObjRef&>{group.front()} : std::nullopt, tolerance);
@@ -737,7 +733,7 @@ auto parsed(const ON_wString& text, const Press& press, const CRhinoDoc& documen
         return valid(count);
     };
     const auto length = [&] {
-        const auto& units = viewport.IsPageViewMainViewport() ? document.Properties().PageUnitsAndTolerances() : document.Properties().ModelUnitsAndTolerances();
+        const auto& units = values::units_in(document, space_in(viewport));
         ON_ParseSettings settings = ON_ParseSettings::DefaultSettings;
         settings.SetContextAngleUnitSystem(RhinoParseDefaultAngleUnitSystem());
         ON::LengthUnitSystem input_units = ON::LengthUnitSystem::None;
@@ -1402,10 +1398,7 @@ auto Drag_options::run(CRhinoDoc& document, const CRhinoGumball& base, std::span
     };
     const auto outcome = steps ? stepped() : whole();
     return feedback.status().and_then([&outcome] { return outcome; }).and_then([&](const rhino_gumball_drag& ended) {
-        values::Text_rows units;
-        return decode_optional(command, [&units](const ON_wString& label) { return units.try_view(label); }).and_then([&](const auto& row) {
-            return values::answer(command_text, row).transform([&ended] { return ended; });
-        });
+        return values::answer_texts(command_text, command).transform([&ended] { return ended; });
     });
 }
 

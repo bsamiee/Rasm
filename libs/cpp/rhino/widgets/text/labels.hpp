@@ -46,6 +46,7 @@ struct Candidate {
     Anchor anchor{};
     std::vector<Option> options{};
     std::optional<ON_2dPoint> origin{};
+    ON_3dPoint root{ON_3dPoint::UnsetPoint};
     std::optional<std::uint32_t> chosen{};
     double most{std::numeric_limits<double>::infinity()};
     double depth{};
@@ -71,9 +72,13 @@ struct Panel_footprint {
     ON_BoundingBox box;
     std::array<double, 4> corners;
     rhino_handle list;
+    std::optional<ON_Plane> plane;
+    double farthest;
     std::uint32_t part;
 
     auto overlaps(ON_BoundingBox other) const -> bool;
+
+    auto hides(const ON_3dPoint& root, const View& view) const -> bool;
 };
 
 struct Caption_key {

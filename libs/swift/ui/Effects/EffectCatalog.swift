@@ -1,18 +1,19 @@
 internal import EffectsLayout
 internal import Imaging
 public import Rendering
+internal import SimulationLayout
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 extension DesignCatalog {
     public static let effects: Self = {
-        let families: [Self] = [layers, backgrounds, interface, filters, camera, color, warping, pictures, scenes, solvers, designs]
+        let families: [Self] = [layers, backgrounds, interface, filters, camera, color, warping, pictures, scenes, solvers, designs, rows]
         return families.reduce([:]) { held, family in held + family }
     }()
 
     private static let layers: Self = [
-        "layer_body": LayerBody.self, "region_sheet": RegionSheet.self, "indirect_light": IndirectLight.self, "specular_sweep": SpecularSweep.self, "neon_tube": NeonTube.self, "bled_ink": BledInk.self,
-        "alpha_outline": AlphaOutline.self
+        "layer_body": LayerBody.self, "region_sheet": RegionSheet.self, "indirect_light": IndirectLight.self, "specular_sweep": SpecularSweep.self, "neon_tube": NeonTube.self,
+        "bled_ink": BledInk.self, "alpha_outline": AlphaOutline.self
     ]
 
     private static let backgrounds: Self = [
@@ -45,21 +46,32 @@ extension DesignCatalog {
     ]
 
     private static let pictures: Self = [
-        "worn_film": WornFilm.self, "film_photograph": FilmPhotograph.self, "played_video": PlayedVideo.self, "display_face": DisplayFace.self, "datamosh": Datamosh.self, "block_glitch": BlockGlitch.self,
-        "saved_picture": SavedPicture.self, "printed_sheet": PrintedSheet.self, "halftone_print": HalftonePrint.self, "painting": Painting.self, "kuwahara": Kuwahara.self, "stipple": Stipple.self,
-        "mosaic": Mosaic.self, "glyph_mosaic": GlyphMosaic.self, "contours": Contours.self, "hatched_lines": HatchedLines.self
+        "worn_film": WornFilm.self, "film_photograph": FilmPhotograph.self, "played_video": PlayedVideo.self, "display_face": DisplayFace.self, "datamosh": Datamosh.self,
+        "block_glitch": BlockGlitch.self, "saved_picture": SavedPicture.self, "printed_sheet": PrintedSheet.self, "halftone_print": HalftonePrint.self, "painting": Painting.self,
+        "kuwahara": Kuwahara.self, "stipple": Stipple.self, "mosaic": Mosaic.self, "glyph_mosaic": GlyphMosaic.self, "contours": Contours.self, "hatched_lines": HatchedLines.self
     ]
 
     private static let scenes: Self = [
-        "sky": Sky.self, "starfield": Starfield.self, "aurora_curtains": AuroraCurtains.self, "lightning": Lightning.self, "ground_weather": GroundWeather.self,
-        "volumes": Volumes.self, "caustics": Caustics.self, "ocean_surface": OceanSurface.self, "pane_drops": PaneDrops.self, "precipitation": Precipitation.self,
-        "liquid_particles": LiquidParticles.self
+        "sky": Sky.self, "starfield": Starfield.self, "aurora_curtains": AuroraCurtains.self, "lightning": Lightning.self, "ground_weather": GroundWeather.self, "volumes": Volumes.self,
+        "caustics": Caustics.self, "ocean_surface": OceanSurface.self, "pane_drops": PaneDrops.self, "precipitation": Precipitation.self, "liquid_particles": LiquidParticles.self
     ]
 
     private static let solvers: Self = [
-        "particle_system": ParticleSystem.self, "ribbons": Ribbons.self, "trail_agents": TrailAgents.self, "scattered_shapes": ScatteredShapes.self, "bokeh_particles": BokehParticles.self,
-        "fluid_dust": FluidDust.self, "reaction": Reaction.self, "fluid": Fluid.self
+        "particle_system": ParticleSystem.self, "ribbons": Ribbons.self, "trail_agents": TrailAgents.self, "population": Population.self, "reaction": Reaction.self, "fluid": Fluid.self
     ]
 
-    private static let designs: Self = ["outline": PlacedOutline.self]
+    private static let designs: Self = [
+        "outline": PlacedOutline.self, "swirl": Swirl.self, "solved": FieldReading.self, "clip": ClipSource.self, "waves": Waves.self, "pointer_push": PointerPush.self
+    ]
+
+    private static let rows: Self = [
+        "simulation_particle_shape_source": simulation_particle_shape_source.self, "simulation_particle_grid_source": simulation_particle_grid_source.self,
+        "simulation_particle_child_source": simulation_particle_child_source.self, "simulation_particle_gravity": simulation_particle_gravity.self,
+        "simulation_particle_air": simulation_particle_air.self, "simulation_particle_turbulence": simulation_particle_turbulence.self,
+        "simulation_particle_attraction": simulation_particle_attraction.self, "simulation_particle_flock": simulation_particle_flock.self, "simulation_particle_limit": simulation_particle_limit.self,
+        "simulation_particle_burning": simulation_particle_burning.self, "simulation_particle_heat": simulation_particle_heat.self, "simulation_particle_move": simulation_particle_move.self,
+        "simulation_particle_collision": simulation_particle_collision.self, "simulation_particle_end": simulation_particle_end.self, "simulation_particle_look": simulation_particle_look.self,
+        "simulation_particle_reading": simulation_particle_reading.self, "simulation_fluid_source": simulation_fluid_source.self, "simulation_body": simulation_body.self,
+        "effect_volume": effect_volume.self
+    ]
 }

@@ -32,17 +32,16 @@ using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::constant;
 using scheduling::each_row;
+using scheduling::entry_within_limits;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::includes;
-using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::sized;
-using scheduling::unlimited;
 using scheduling::within;
 using scheduling::within_limits;
 
@@ -153,24 +152,15 @@ auto group_of(const imaging_correlation_filter& filter) -> std::array<std::uint3
 }
 
 auto carried(const imaging_correlation& correlation) -> std::expected<void, scheduling_refusal> {
-    constexpr double most_taps = convolution_tap_limit;
-    constexpr double farthest = std::numeric_limits<std::int16_t>::max();
     const auto filters = borrowed(correlation.filters, correlation.filter_count);
     const auto weights = borrowed(correlation.weights, correlation.weight_count);
     const auto stated = std::transform_reduce(filters.begin(), filters.end(), 0UZ, std::plus{}, taps_of);
-    return every(within("filter_count", correlation.filter_count, 1.0, most_taps), within("gain", correlation.gain, -greatest_finite, greatest_finite))
-        .and_then([&] {
-            return each_row(filters, [&](const imaging_correlation_filter& filter, std::uint32_t row) {
-                return every(within("filters.width", filter.width, 1.0, most_taps, row),
-                    within("filters.height", filter.height, 1.0, most_taps, row),
-                    within("filters.left", filter.left, -farthest, farthest, row),
-                    within("filters.top", filter.top, -farthest, farthest, row));
-            });
-        })
+    return within_limits(correlation)
+        .and_then([&] { return each_row(filters, [](const imaging_correlation_filter& filter, std::uint32_t row) static { return entry_within_limits<&imaging_correlation::filters>(filter, row); }); })
         .and_then([&] {
             const auto window = window_of(filters);
             return every(within("weight_count", correlation.weight_count, stated, stated),
-                within("filters", static_cast<double>(window.width) * window.height * static_cast<double>(filters.size()), 1.0, most_taps));
+                within("filters", static_cast<double>(window.width) * window.height * static_cast<double>(filters.size()), 1.0, convolution_tap_limit));
         })
         .and_then([&] { return each_row(weights, [](float weight, std::uint32_t row) static { return within("weights", weight, -greatest_finite, greatest_finite, row); }); });
 }
@@ -327,7 +317,7 @@ auto spread_in_tiles(Plan& plan, const Tiling& tiling, const scheduling_request&
 // --- [SPREADING]
 
 auto planned(const imaging_convolution& convolution, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(within("width", convolution.width, 1.0, grid_longest_side), within("height", convolution.height, 1.0, grid_longest_side)).transform([&] {
+    return within_limits(convolution, convolution.width, convolution.height).transform([&] {
         Plan plan{request, imaging_convolution_role_picture};
         const auto any = plan.picture(scheduling_format_any);
         const auto scene = plan.supplied(imaging_convolution_role_scene, any);
@@ -358,8 +348,7 @@ auto carried(const imaging_deconvolution& settings, const scheduling_request& re
     const bool given = includes(request.held, imaging_deconvolution_role_spread);
     return every(sized(request),
         given ? within_limits(settings, filter.width, filter.height) : within_limits(settings, settings.shake),
-        within_limits(settings, filter.noise, filter.smoothness, settings.overshoot, settings.rounds),
-        within("clipping", settings.clipping, least_normal, unlimited));
+        within_limits(settings, filter.noise, filter.smoothness, settings.overshoot, settings.rounds, settings.clipping));
 }
 
 auto laid(const imaging_deconvolution& settings, std::uint32_t width, std::uint32_t height) -> imaging_convolution {

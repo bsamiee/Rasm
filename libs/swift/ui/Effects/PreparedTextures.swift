@@ -10,8 +10,6 @@ internal final class PreparedTextures: Sendable {
 
     init(_ textures: [any MTLTexture]) { self.textures = textures }
 
-    func isAvailable(in graph: borrowing PassGraph) -> Bool { isReady.load(ordering: .acquiring) || graph.isPrepared(textures[0]) }
-
     func fill(in graph: inout PassGraph, label: String, _ passes: [Pass]) throws(RenderingError) {
         switch isReady.load(ordering: .acquiring) {
         case true: ()

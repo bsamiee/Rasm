@@ -7,12 +7,18 @@
         { "method": "watch", "params": { "instance": "42@1700000000", "mode": "active" } },
         { "method": "release", "params": { "instance": "42@1700000000" } },
         { "method": "interface", "params": { "instance": "42@1700000000", "scope": { "_tag": "rows", "ref": 3, "from": 0, "count": 25 }, "known": { "build": "2026.1", "containers": ["win:0/toolbar:0"], "labels": ["Save"] } } },
-        { "method": "query", "params": { "instance": "42@1700000000", "query": { "root": { "_tag": "window", "id": 317 }, "candidates": { "_tag": "root" }, "attributes": ["AXChildren"], "offset": 4, "limit": 6, "maxArrayCount": 2, "arrayOffsets": { "AXChildren": 8 } } } },
+        {
+            "method": "query",
+            "params": { "instance": "42@1700000000", "query": { "root": { "_tag": "window", "id": 317 }, "candidates": { "_tag": "root" }, "attributes": ["AXChildren"], "details": ["actions"], "checkingSettable": ["AXValue"], "offset": 4, "limit": 6, "maxArrayCount": 2, "arrayOffsets": { "AXChildren": 8 } } }
+        },
         {
             "method": "query",
             "params": {
                 "instance": "42@1700000001",
-                "query": { "root": { "_tag": "point", "at": [18, 42], "window": 101 }, "inspection": { "attributes": ["AXParent", "AXIndex", "AXValue"], "relationships": ["AXChildren"], "maxArrayCount": 3, "arrayOffsets": { "AXChildren": 2 }, "details": ["actionDescriptions", "parameterizedAttributes"], "xml": "unprotected" } }
+                "query": {
+                    "root": { "_tag": "point", "at": [18, 42], "window": 101 },
+                    "inspection": { "attributes": ["AXParent", "AXIndex", "AXValue"], "relationships": ["AXChildren"], "maxArrayCount": 3, "arrayOffsets": { "AXChildren": 2 }, "details": ["attributeNames", "actionDescriptions", "parameterizedAttributes"], "checkingSettable": ["AXValue"], "xml": "unprotected" }
+                }
             }
         },
         { "method": "intern", "params": { "instance": "42@1700000000", "locators": ["[{\"key\":{\"identifier\":{\"value\":\"toolbar\"}},\"role\":\"AXWindow\"}]", "[{\"key\":{\"label\":{\"value\":\"saveas\"}},\"role\":\"AXMenuItem\"}]"] } },
@@ -142,10 +148,7 @@
         },
         {
             "method": "installationsOpening",
-            "result": {
-                "installations": [{ "url": "file:///System/Applications/TextEdit.app", "identifier": "com.apple.TextEdit", "name": "TextEdit", "activationPolicy": "regular" }],
-                "unreadable": [{ "_tag": "ApplicationError", "reason": "absent", "values": [], "message": "absent" }]
-            }
+            "result": { "installations": [{ "url": "file:///System/Applications/TextEdit.app", "identifier": "com.apple.TextEdit", "name": "TextEdit", "activationPolicy": "regular" }], "unreadable": [{ "_tag": "ApplicationError", "reason": "absent", "values": [], "message": "absent" }] }
         },
         { "method": "pasteboard", "result": { "locator": "general", "types": ["public.utf8-plain-text"], "accessBehavior": "ask", "detectedPatterns": ["url"], "contentType": "public.utf8-plain-text", "content": { "_tag": "text", "value": "copied" } } },
         { "method": "pasteboard", "result": { "locator": "general", "types": ["public.html", "public.utf8-plain-text"], "accessBehavior": "ask", "content": { "_tag": "styled", "value": "copied", "html": "<b>copied</b>" } } },
@@ -312,16 +315,7 @@
                             [800, 600]
                         ],
                         "children": [
-                            {
-                                "_tag": "control",
-                                "ref": 2,
-                                "locator": "win:0/btn:ok",
-                                "kind": "action",
-                                "label": { "text": "Save", "source": "value" },
-                                "shortcut": { "key": "s", "modifiers": ["command"] },
-                                "enabled": true,
-                                "children": [{ "_tag": "option", "ref": 3, "label": "Fast", "help": "Fast save" }]
-                            },
+                            { "_tag": "control", "ref": 2, "locator": "win:0/btn:ok", "kind": "action", "label": { "text": "Save", "source": "value" }, "shortcut": { "key": "s", "modifiers": ["command"] }, "enabled": true, "children": [{ "_tag": "option", "ref": 3, "label": "Fast", "help": "Fast save" }] },
                             { "_tag": "control", "ref": 4, "locator": "win:0/slider:quality", "kind": "number", "value": { "_tag": "real", "value": 0.5 }, "valueDescription": "Medium", "orientation": "horizontal" },
                             { "_tag": "control", "ref": 5, "locator": "win:0/field:name", "kind": "text", "value": { "_tag": "text", "value": "かな" }, "composing": { "location": 0, "length": 2 } }
                         ]
@@ -363,22 +357,23 @@
                                 { "name": "AXValue", "observation": { "_tag": "value", "value": { "_tag": "attributedText", "value": { "text": "Visit", "runs": [{ "range": [0, 5], "attributes": { "AXAttachment": { "_tag": "unresolved" }, "AXDetails": { "_tag": "truncated" } } }] } } } }
                             ],
                             "edges": [
-                                { "name": "AXChildren", "count": 10, "offset": 2, "nextOffset": 5, "observation": { "_tag": "value", "value": { "_tag": "list", "values": [{ "_tag": "element", "id": { "session": "550E8400-E29B-41D4-A716-446655440000", "slot": 1 } }, { "_tag": "unresolved" }, { "_tag": "malformed" }] } } }
+                                {
+                                    "name": "AXChildren",
+                                    "count": 10,
+                                    "offset": 2,
+                                    "nextOffset": 5,
+                                    "observation": { "_tag": "value", "value": { "_tag": "list", "values": [{ "_tag": "element", "id": { "session": "550E8400-E29B-41D4-A716-446655440000", "slot": 1 } }, { "_tag": "unresolved" }, { "_tag": "malformed" }] } }
+                                }
                             ],
                             "actions": [
                                 { "identifier": "AXPress", "description": null },
                                 { "identifier": "AXShowMenu", "description": { "$error": { "_tag": "AutomationError", "reason": "unanswered", "values": [], "message": "unanswered" } } }
                             ],
+                            "attributeNames": ["AXChildren", "AXValue"],
+                            "writability": { "AXValue": false },
                             "parameterizedAttributes": { "$error": { "_tag": "AutomationError", "reason": "refused", "values": [], "message": "refused" } }
                         },
-                        {
-                            "reference": { "session": "550E8400-E29B-41D4-A716-446655440000", "slot": 1 },
-                            "depth": 1,
-                            "source": "recovered",
-                            "limits": [],
-                            "attributes": [{ "name": "AXValue", "observation": { "_tag": "malformed" } }],
-                            "edges": []
-                        }
+                        { "reference": { "session": "550E8400-E29B-41D4-A716-446655440000", "slot": 1 }, "depth": 1, "source": "recovered", "limits": [], "attributes": [{ "name": "AXValue", "observation": { "_tag": "malformed" } }], "edges": [] }
                     ]
                 }
             }
@@ -411,14 +406,7 @@
                         ]
                     },
                     { "$error": { "_tag": "AutomationError", "reason": "noChangeSeen", "values": [], "message": "no change seen", "recoverySuggestion": "No interface change was observed after posting the input. Press the element by reference or use the application’s scripting interface." } },
-                    {
-                        "proof": "delivered",
-                        "route": { "_tag": "window", "number": 101 },
-                        "inputDelivery": { "posted": 2, "processReceipt": true, "receivedEvent": 2, "uncertain": false },
-                        "tried": [],
-                        "popUps": [],
-                        "disturbed": []
-                    },
+                    { "proof": "delivered", "route": { "_tag": "window", "number": 101 }, "inputDelivery": { "posted": 2, "processReceipt": true, "receivedEvent": 2, "uncertain": false }, "tried": [], "popUps": [], "disturbed": [] },
                     { "$error": { "_tag": "AutomationError", "reason": "cancelled", "values": [], "message": "cancelled" } },
                     { "proof": "skipped", "blockedBy": 3, "tried": [], "popUps": [], "disturbed": [] },
                     { "proof": "skipped", "blockedBy": 3, "tried": [], "popUps": [], "disturbed": [] },

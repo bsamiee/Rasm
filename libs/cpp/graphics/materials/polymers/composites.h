@@ -4,7 +4,7 @@
 #include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
-#include "graphics/materials/structure/layup.h"
+#include "graphics/materials/structure/layering.h"
 #include "graphics/materials/structure/solids.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/materials/textiles/weave.h"
