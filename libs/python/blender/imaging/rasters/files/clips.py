@@ -27,10 +27,11 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
     """First video stream of a file, one entry per presented picture in `times`, `durations` and `hashes`.
 
     Pictures stand upright with square pixels, `size` in columns and rows, and an interlaced stream
-    presents one for each field. Times are seconds from the first picture, and `rate` is the average
-    the container states, in pictures. `cicp` holds the ITU-T H.273 primaries, transfer and matrix, 2 where
-    the file states none, and whether codes span the full range. `make` and `model` name the camera of
-    a recording that states them.
+    presents one for each field. Times are seconds from the first picture and ascend, also where a file
+    stamps its pictures in the order it stores them. `rate` is the average the container states, in
+    pictures. `cicp` holds the ITU-T H.273 primaries, transfer and matrix, 2 where the file states none,
+    and whether codes span the full range. `make` and `model` name the camera of a recording that
+    states them.
     """
 
     suffixes: ClassVar[frozenset[str]] = frozenset({".avi", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".mts", ".mxf", ".webm", ".wmv"})
@@ -68,8 +69,9 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
             match rows:
                 case ():
                     return Error(Fault.of(Reason.ABSENT, path, member="video pictures"))
-                case ((first, _, (height, width, _), cicp, _), *_):
-                    times = tuple(time - first for time, *_ in rows)
+                case ((_, _, (height, width, _), cicp, _), *_):
+                    stamps = sorted(time for time, *_ in rows)
+                    times = tuple(time - stamps[0] for time in stamps)
                     last = rows[-1][1] or (1.0 / rate if rate else 0.0)
             return Ok(
                 cls(
@@ -120,7 +122,8 @@ def write_clips(paths: Sequence[pathlib.Path], size: tuple[int, int], rate: floa
 
     Pictures are eight-bit RGB codes for an sRGB display, upright rows of columns and channels, and come in the order
     of the paths. Every code is kept as it is, by FFV1 in a Matroska file tagged as sRGB, so `Clip.frames` gives back
-    the same. `rate` is in pictures a second, and 29.97 and its kin are kept exactly, over 1001.
+    the same. `rate` is in pictures a second, kept as the nearest fraction over 1001 or less, as broadcast states
+    30000 / 1001.
 
     Returns:
         The paths, the first fault among the pictures, or an `UNWRITABLE` fault. Clips begun before a fault stay cut short.
@@ -132,9 +135,9 @@ def write_clips(paths: Sequence[pathlib.Path], size: tuple[int, int], rate: floa
     def opened(path: pathlib.Path, files: ExitStack, /) -> tuple[av.container.OutputContainer, av.VideoStream]:
         container = files.enter_context(av.open(path, "w", format="matroska"))
         stream = container.add_stream("ffv1", rate=exact, options={"level": "3", "coder": "range_tab", "context": "1", "slices": "24", "slicecrc": "1"})
-        stream.width, stream.height, stream.pix_fmt, stream.codec_context.gop_size = width, height, "bgr0", 1
-        codec = stream.codec_context
-        codec.thread_type, codec.color_primaries, codec.color_trc, codec.colorspace, codec.color_range = "AUTO", primaries, transfer, matrix, int(ColorRange.JPEG)
+        codec = stream.cctx
+        codec.width, codec.height, codec.pix_fmt, codec.gop_size, codec.thread_type = width, height, "bgr0", 1, "AUTO"
+        codec.color_primaries, codec.color_trc, codec.colorspace, codec.color_range = primaries, transfer, matrix, int(ColorRange.JPEG)
         return container, stream
 
     def appended(clip: tuple[av.container.OutputContainer, av.VideoStream], codes: NDArray[numpy.uint8], /) -> None:
@@ -164,7 +167,7 @@ def _decoded[T](path: pathlib.Path, use: Callable[[], Outcome[T]], /) -> Outcome
 def _presented(container: av.container.InputContainer, /) -> tuple[int, Iterator[av.VideoFrame]]:
     """Pictures a player shows for each stored one, and those pictures, a stream whose first is interlaced giving both fields."""
     stream = container.streams.video[0]
-    stream.thread_type = "AUTO"
+    stream.cctx.thread_type = "AUTO"
     stored = container.decode(stream)
     match next(stored, None):
         case None:

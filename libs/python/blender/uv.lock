@@ -2045,6 +2045,7 @@ name = "rasm-rasters-tests"
 version = "0.1.0"
 source = { virtual = "../../../tests/libs/python/blender/imaging/rasters" }
 dependencies = [
+    { name = "av" },
     { name = "colour-science" },
     { name = "expression" },
     { name = "flip-evaluator" },
@@ -2055,7 +2056,7 @@ dependencies = [
     { name = "openimageio" },
     { name = "psdtags" },
     { name = "pytest" },
-    { name = "rasm-rasters" },
+    { name = "rasm-rasters", extra = ["video"] },
     { name = "rasm-records" },
     { name = "rasm-testing", extra = ["arrays", "bench", "ocio"] },
     { name = "scipy" },
