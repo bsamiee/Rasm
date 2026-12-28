@@ -108,7 +108,8 @@ auto edged(const viewport_mesh& mesh, viewport_edge* edges, std::uint32_t* sides
     const auto positions = borrowed(mesh.positions, mesh.vertex_count);
     const auto vertices = borrowed(mesh.triangles, corners);
     const auto authored = borrowed(mesh.lines, 2UZ * mesh.line_count);
-    const auto normals = borrowed(mesh.normals, corners);
+    const bool shared = (mesh.by_vertex & viewport_vertex_flags_normals) != 0U;
+    const auto normals = borrowed(mesh.normals, shared ? mesh.vertex_count : corners);
     const auto slots = borrowed(mesh.slots, mesh.triangle_count);
     const auto parts = borrowed(mesh.parts, mesh.triangle_count);
     const auto written = borrowed(edges, places);
@@ -132,7 +133,7 @@ auto edged(const viewport_mesh& mesh, viewport_edge* edges, std::uint32_t* sides
         const auto vector = [](const packed_float3& held) static { return simd_make_float3(held.x, held.y, held.z); };
         const auto place = [&](std::uint32_t at) { return vector(positions[vertices[at]]); };
         const auto flat = [&] { return simd_cross(place(after(corner)) - place(corner), place(after(after(corner))) - place(corner)); };
-        const auto stored = normals.empty() ? simd_float3{} : vector(normals[corner]);
+        const auto stored = normals.empty() ? simd_float3{} : vector(normals[shared ? vertices[corner] : corner]);
         const auto leaning = simd_length_squared(stored) > 0.0F ? stored : flat();
         return leaning / simd_length(leaning);
     };

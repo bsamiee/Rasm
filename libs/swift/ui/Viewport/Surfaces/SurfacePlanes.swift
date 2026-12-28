@@ -35,16 +35,18 @@ final class SurfaceMemory: Sendable {
 }
 
 struct SurfacePlanes: Sendable {
-    let positions: any MTLTexture
     let normals: any MTLTexture
     let identities: any MTLTexture
     let depth: any MTLTexture
     let colors: (any MTLTexture)?
+    let positions: (any MTLTexture)?
 
-    init(_ planes: [any MTLTexture]) { (positions, normals, identities, depth, colors) = (planes[0], planes[1], planes[2], planes[3], planes.dropFirst(4).first) }
+    init(_ planes: [any MTLTexture], positions: (any MTLTexture)? = nil) {
+        (normals, identities, depth, colors, self.positions) = (planes[0], planes[1], planes[2], planes.dropFirst(3).first, positions)
+    }
 
     static func descriptors(width: Int, height: Int, isColored: Bool = false, storage: MTLStorageMode = .private) -> [MTLTextureDescriptor] {
-        let read = [MTLPixelFormat.rgba32Float, .rgba16Float, .rg32Uint].map { format in descriptor(format, width: width, height: height, storage: storage) }
+        let read = [MTLPixelFormat.rgba16Float, .rg32Uint].map { format in descriptor(format, width: width, height: height, storage: storage) }
         return read + ([.depth32Float] + (isColored ? [.rgba16Float] : [])).map { format in descriptor(format, width: width, height: height) }
     }
 

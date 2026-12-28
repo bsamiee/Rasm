@@ -144,13 +144,13 @@ typedef struct viewport_mesh {
     const packed_float3* positions;
     const uint32_t* _Nullable triangles MEANING("Three vertices for each triangle");
     const uint32_t* _Nullable lines MEANING("Two vertices for each line an author drew. One that runs along an edge of the surface marks it, and any other is an edge without a triangle");
-    const packed_float3* _Nullable normals MEANING("Outward normal at each triangle corner. Null for flat faces");
+    const packed_float3* _Nullable normals MEANING("Outward normal at each triangle corner, or at each vertex. Null for flat faces");
     const uint32_t* _Nullable slots MEANING("Material slot of each triangle, null for one");
     const uint32_t* _Nullable parts MEANING("Part each triangle belongs to, null for one");
     uint32_t vertex_count;
     uint32_t triangle_count;
     uint32_t line_count;
-    uint32_t reserved;
+    viewport_vertex_flags by_vertex MEANING("Whether its normals go by vertex, in place of by triangle corner");
 } viewport_mesh;
 
 typedef struct viewport_edge_counts {

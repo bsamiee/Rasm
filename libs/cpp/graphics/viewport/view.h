@@ -194,7 +194,10 @@ struct Surfaces {
 
     auto extent() const thread -> uint2 { return texture_extent(metal::is_null_texture(positions) ? depths : positions); }
 
-    auto holds(const int2 at) const thread -> bool { return metal::all(at >= 0) && metal::all(uint2(at) < extent()); }
+    auto holds(const int2 at) const thread -> bool {
+        const bool bare = metal::is_null_texture(positions) && metal::is_null_texture(depths);
+        return !bare && metal::all(at >= 0) && metal::all(uint2(at) < extent());
+    }
 
     auto named(const uint2 at) const thread -> uint2 { return read_or(identities, at, uint4(0U)).xy; }
 

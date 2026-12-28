@@ -536,7 +536,6 @@ static inline auto station_values(const float distance, const viewport_line_samp
         const uint row = row_holding(starts, rows, index);
         const device viewport_segment& segment = segments[row];
         const viewport::View view = viewport::View::from(lines.section.camera);
-        const bool bare = metal::is_null_texture(positions) && metal::is_null_texture(depths);
         const Drawn_part part = Drawn_part::of(view, segment, lines);
         const uint place = index - starts[row];
         const float share = part.share(place, 0.5F);
@@ -547,7 +546,7 @@ static inline auto station_values(const float distance, const viewport_line_samp
         const auto beside = [&](const float side) { return int2(metal::clamp(metal::floor(middle + side * across), float2(0.0F), view.extent - 1.0F)); };
         const viewport::Surfaces<viewport::View> surfaces{view, positions, {}, identities, depths};
         const auto named = [&](const float side) { return viewport_identity_unpacked(surfaces.named(uint2(beside(side)))); };
-        const float reached = bare ? INFINITY : metal::max(surfaces.distance(beside(-1.0F)), surfaces.distance(beside(1.0F)));
+        const float reached = metal::max(surfaces.distance(beside(-1.0F)), surfaces.distance(beside(1.0F)));
         const float behind = metal::min(reached - distance, farthest);
         const float4 kept(segment.kept);
         const bool left = part.seen() && ((share >= kept.x && share < kept.y) || (share >= kept.z && share < kept.w));
