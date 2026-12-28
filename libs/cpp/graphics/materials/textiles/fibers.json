@@ -4,8 +4,8 @@
         "flax": { "diameter": 1.8e-5, "roughness": 0.54, "ior": 1.551, "passing": 0.1, "disorder": 0.08, "mottle": 0.07, "relief": 0.08, "clumping": 0.6, "tuft": 4.0, "run": 140.0, "roundness": 0.4 },
         "jute": { "diameter": 4.5e-5, "roughness": 0.6, "ior": 1.55, "passing": 0.06, "disorder": 0.22, "mottle": 0.085, "relief": 0.06, "clumping": 0.58, "tuft": 6.0, "run": 42.0, "roundness": 0.42 },
         "wool": { "diameter": 2.5e-5, "roughness": 0.38, "ior": 1.55, "passing": 0.08, "disorder": 0.32, "mottle": 0.14, "relief": 0.12, "clumping": 0.5, "tuft": 4.0, "run": 40.0, "roundness": 0.5 },
-        "silk": { "diameter": 1.21e-5, "roughness": 0.11, "ior": 1.556, "passing": 0.15, "disorder": 0.015, "mottle": 0.03, "relief": 0.05, "clumping": 0.4, "tuft": 4.0, "run": 400.0, "roundness": 0.35, "flash": 0.3 },
-        "polyester": { "diameter": 1.25e-5, "roughness": 0.22, "ior": 1.593, "passing": 0.2, "disorder": 0.03, "mottle": 0.03, "relief": 0.06, "clumping": 0.4, "tuft": 4.0, "run": 300.0, "roundness": 0.6, "flash": 0.2 },
+        "silk": { "diameter": 1.21e-5, "roughness": 0.11, "ior": 1.556, "passing": 0.15, "disorder": 0.015, "mottle": 0.03, "relief": 0.05, "clumping": 0.4, "tuft": 4.0, "run": 400.0, "roundness": 0.35, "flash": 0.3, "source": "How much it flashes is an estimate" },
+        "polyester": { "diameter": 1.25e-5, "roughness": 0.22, "ior": 1.593, "passing": 0.2, "disorder": 0.03, "mottle": 0.03, "relief": 0.06, "clumping": 0.4, "tuft": 4.0, "run": 300.0, "roundness": 0.6, "flash": 0.2, "source": "How much it flashes is an estimate" },
         "pile": { "diameter": 1.85e-5, "roughness": 0.14, "ior": 1.593, "disorder": 0.12, "mottle": 0.08, "relief": 0.12, "clumping": 0.6, "tuft": 4.0, "run": 80.0, "roundness": 0.8 },
         "carbon": { "diameter": 7e-6, "roughness": 0.2, "ior": 2.3, "disorder": 0.012, "mottle": 0.03, "relief": 0.05, "clumping": 0.4, "tuft": 4.0, "run": 800.0, "roundness": 0.4 }
     }
