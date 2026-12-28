@@ -3,8 +3,11 @@
 #ifdef __APPLE__
 #include <os/clock.h>
 #include <os/os_sync_wait_on_address.h>
+#elif defined(_WIN32)
+#include <condition_variable>
 #else
-#include <thread>
+#include <pthread.h>
+#include <time.h>
 #endif
 
 #include <algorithm>
@@ -51,11 +54,9 @@ auto lasting(float seconds) -> std::int64_t { return static_cast<std::int64_t>(s
 
 auto read(std::int64_t& place) -> std::int64_t { return std::atomic_ref{place}.load(std::memory_order_acquire); }
 
-auto exchanged(std::int64_t& place, std::int64_t held, std::int64_t next) -> bool { return std::atomic_ref{place}.compare_exchange_strong(held, next, std::memory_order_acq_rel); }
+auto exchanged(std::int64_t& place, std::int64_t expected, std::int64_t desired) -> bool { return std::atomic_ref{place}.compare_exchange_strong(expected, desired, std::memory_order_acq_rel); }
 
-auto advance(std::int64_t& place, std::int64_t time) -> void {
-    data::outcomes::iterate(read(place), [&](std::int64_t held) { return held >= time || exchanged(place, held, time) ? std::nullopt : std::optional{read(place)}; });
-}
+auto advance(std::int64_t& place, std::int64_t time) -> void { __atomic_fetch_max(&place, time, __ATOMIC_ACQ_REL); }
 
 auto rests(scheduling_pace pace) -> bool { return pace.share < scheduling_pace_most.share; }
 
@@ -69,9 +70,38 @@ auto wait(std::int64_t& place, std::int64_t held, std::int64_t most) -> void {
 
 auto wake(std::int64_t& place) -> void { os_sync_wake_by_address_all(&place, sizeof place, OS_SYNC_WAKE_BY_ADDRESS_NONE); }
 #else
-auto wait(std::int64_t&, std::int64_t, std::int64_t most) -> void { std::this_thread::sleep_for(std::chrono::nanoseconds{most}); }
+struct Clock_changes {
+    mutable std::mutex lock{};
+#ifdef _WIN32
+    mutable std::condition_variable changed{};
+#else
+    mutable pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
+#endif
+};
 
-auto wake(std::int64_t&) -> void {}
+constinit const Clock_changes clocks{};
+
+auto wait(std::int64_t& place, std::int64_t held, std::int64_t most) -> void {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds{most};
+    std::unique_lock guard{clocks.lock};
+#ifdef _WIN32
+    clocks.changed.wait_until(guard, deadline, [&] { return read(place) != held; });
+#else
+    const auto end = read(place) == held ? deadline : std::chrono::steady_clock::time_point{};
+    const auto seconds = std::chrono::floor<std::chrono::seconds>(end);
+    const timespec until{.tv_sec = seconds.time_since_epoch().count(), .tv_nsec = std::chrono::duration_cast<std::chrono::nanoseconds>(end - seconds).count()};
+    pthread_cond_clockwait(&clocks.changed, clocks.lock.native_handle(), CLOCK_MONOTONIC, &until);
+#endif
+}
+
+auto wake(std::int64_t&) -> void {
+    const std::unique_lock guard{clocks.lock};
+#ifdef _WIN32
+    clocks.changed.notify_all();
+#else
+    pthread_cond_broadcast(&clocks.changed);
+#endif
+}
 #endif
 
 // --- [COSTS]
@@ -192,7 +222,8 @@ extern "C" auto scheduling_clock_land(scheduling_clock* clock, scheduling_pace p
     const auto counted = std::fmin(seconds, static_cast<double>(scheduling_pace_most.command));
     const auto rest = counted * (1.0 / static_cast<double>(scheduling_pace_resolve(pace).share) - 1.0);
     advance(clock->completed, ended);
-    static_cast<void>(claim != 0 && exchanged(clock->next, claim, ended + static_cast<std::int64_t>(rest * nanoseconds)));
+    const auto next = claim == 0 ? 0 : ended + static_cast<std::int64_t>(rest * nanoseconds);
+    std::atomic_ref{clock->next}.compare_exchange_strong(claim, next, std::memory_order_acq_rel);
     wake(clock->next);
 }
 
