@@ -24,6 +24,7 @@ from rasm.materials.surfaces.inputs import Color
 from rasm.materials.surfaces.outputs import subdivided
 from rasm.materials.weathering.storms import storm, Water
 from rasm.nodes.expressions.values import Expr, Input, mix
+from rasm.nodes.geometry.attributes import shader_attribute
 from rasm.nodes.geometry.evaluation import attach_modifier
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.groups.functions import GroupFunction, node_group
@@ -355,7 +356,7 @@ def object_value(*, number: Input[float] = 0.0, vector: Place = (0.0, 0.0, 0.0),
     Returns:
         The value as a number, a vector or a color, whichever the control it is linked to takes.
     """
-    own = Expr(kind=bpy.types.ShaderNodeAttribute, members={"attribute_type": "INSTANCER", "attribute_name": attribute}, socket="Fac", socket_type=bpy.types.NodeSocketFloat)
+    own = shader_attribute(attribute, source="INSTANCER")
     held = own.at("Alpha", bpy.types.NodeSocketFloat) > 0.0
     return {
         "number": mix(held, number, own),
@@ -453,11 +454,11 @@ def displace(receiver: bpy.types.Object, material: bpy.types.Material, spacing_m
 
 
 def rain_on(receiver: bpy.types.Object, /, *, attribute: str = "water", meters_per_unit: float = 1.0, scope: ExitStack | None = None) -> Outcome[bpy.types.NodesModifier]:
-    """Rains on an object as the animation plays, and wets its material with what runs, soaks in and dries.
+    """Rains on an object, and wets its material with what runs, soaks in and dries.
 
     The storm is a modifier and the wetting a Water process, both under one attribute, so each can be
-    changed alone and an object can hold several storms. Objects that share a material share its Water
-    process, which leaves those without a storm dry.
+    changed alone and an object can hold several storms, the rain and what falls from a gutter. Objects
+    that share a material share its Water process, which leaves those without a storm dry.
 
     Returns:
         The modifier, whose inputs are the weather.

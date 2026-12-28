@@ -180,7 +180,7 @@ def displace_formed_material(call: Call[ReliefChoice]) -> Outcome[OperatorResult
 
 @Operator.of(condition=ACTIVE_OBJECT, icon="MOD_FLUIDSIM")
 def rain_on_object(call: Call) -> Outcome[OperatorResult]:
-    """Rains on the active object as the animation plays, water and salt running over its mesh."""
+    """Rains on the active object, water and salt running over its mesh, at one moment or as the animation plays."""
     return _shown(call.context, "active_object", bpy.types.Object).bind(lambda receiver: rain_on(receiver, meters_per_unit=_scaled(call.context))).map(lambda _: Finished())
 
 

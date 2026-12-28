@@ -7,6 +7,7 @@ from typing import override
 import bpy
 from mathutils import Vector
 import numpy
+from numpy.typing import NDArray
 import pytest
 
 from rasm.addons.addon import Addon
@@ -17,13 +18,16 @@ from rasm.addons.operators.operator import Operator
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.scenes import use_cycles
+from rasm.datablocks.evaluation.geometry import evaluated_mesh, member_values
 from rasm.datablocks.rna.writes import write
 from rasm.materials.forming.menus import ProcessMenu
 from rasm.materials.forming.placement import control_socket, displace, place_processes, rain_on, SURFACE_CHAIN, update_processes, vary_by_object
 from rasm.materials.forming.processes import Layer, Length, Process, Stock, SurfaceState
 from rasm.materials.forming.recipes import RECIPES
 from rasm.materials.forming.shading import surface_properties
+from rasm.materials.weathering.storms import storm
 from rasm.nodes.expressions.values import Expr
+from rasm.nodes.geometry.evaluation import attach_modifier
 from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.links import socket_at
 from rasm.testing.outcomes import settled
@@ -221,6 +225,43 @@ def test_a_mesh_and_a_storm_belong_to_the_object_that_asked(neighbors: Callable[
         settled(rain_on(wall))
     assert titles(material).count("Water") == 1
     assert [item.type for item in second.modifiers] == ["NODES"]
+
+
+def test_a_gutter_wets_the_wall_below_it_with_all_it_lets_go(addon: Addon, linked: Callable[[bpy.types.Mesh], bpy.types.Object]) -> None:
+    """Show ten minutes of a leak at once, move a board under half of the gutter, and find every liter on the faces still open to it."""
+
+    def panel(label: str, corners: tuple[Vector, Vector, Vector], across: int = 1, up: int = 1) -> bpy.types.Object:
+        origin, along, away = corners
+        mesh = bpy.data.meshes.new(label)
+        rows = [origin + along * (column / across) + away * (row / up) for row in range(up + 1) for column in range(across + 1)]
+        faces = [(first, first + 1, first + across + 2, first + across + 1) for row in range(up) for first in range(row * (across + 1), row * (across + 1) + across)]
+        mesh.from_pydata(rows, [], faces)
+        return linked(mesh)
+
+    wall = panel("Wall", (Vector(), Vector((1.2, 0.0, 0.0)), Vector((0.0, 0.0, 0.6))), 12, 6)
+    gutter = panel("Gutter", (Vector((0.0, -0.1, 0.7)), Vector((0.6, 0.0, 0.0)), Vector((0.0, 0.1, 0.0))))
+    board = panel("Board", (Vector((0.0, -0.1, 0.65)), Vector((0.3, 0.0, 0.0)), Vector((0.0, 0.1, 0.0))))
+    board.location.x = -2.0
+    leak: dict[str, bpy.types.Object | float] = {"source_origin": gutter, "shelter": board, "rain": 0.0, "source_rate": 1.0e-6, "source_concentration": 2.0, "moment": 600.0}
+    settled(attach_modifier(storm.group, wall, addon.manifest.id, leak))
+
+    def received() -> tuple[NDArray[numpy.generic], float]:
+        with evaluated_mesh(wall, bpy.context.evaluated_depsgraph_get(), preserve_all_data_layers=True) as held:
+            attributes = settled(held).attributes
+            water, salt = (member_values(attributes[f"water_received_{name}"], "data").reshape(6, 12) for name in ("water", "salt"))
+            numpy.testing.assert_allclose(salt, water * 2.0, rtol=1e-4)
+            return water, float(water.sum() * 0.01)
+
+    water, liters = received()
+    assert liters == pytest.approx(6.0e-4, rel=1e-3)
+    assert (water[:, :6] > 0.0).all()
+    assert not water[:, 6:].any()
+    assert (water[-1, :6] > water[0, :6]).all()
+
+    board.location.x = 0.0
+    water, liters = received()
+    assert liters == pytest.approx(6.0e-4, rel=1e-3)
+    assert not water[:, :3].any()
 
 
 def test_a_studio_places_its_own_process_from_the_menu(addon: Addon, registered: Registered, lit_wall: bpy.types.Object) -> None:

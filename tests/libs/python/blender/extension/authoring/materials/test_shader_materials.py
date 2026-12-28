@@ -1,6 +1,6 @@
 """Material bindings, UV baking and surface transport on live receivers."""
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import ExitStack
 import math
 from pathlib import Path
@@ -16,7 +16,6 @@ import pytest
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.scenes import emission_plane
-from rasm.datablocks.evaluation.geometry import evaluated_mesh, member_values
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.image_data.pixels import read_pixels
 from rasm.materials.baking.cycles import Bake, bake_maps
@@ -27,9 +26,7 @@ from rasm.materials.surfaces.fields import SurfaceFields
 from rasm.materials.surfaces.normals import displacement, uv_frame
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.materials.texture_maps.sets import Textured
-from rasm.materials.weathering.runoff import deposition, runoff
 from rasm.nodes.expressions.values import Expr, Input
-from rasm.nodes.geometry.evaluation import attach_modifier, run_node_tool
 from rasm.nodes.groups.functions import node_group
 from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.keys import KeyedTree
@@ -485,83 +482,3 @@ def test_a_live_bake_shown_again_bakes_the_same(addon: Addon, live_receiver: Rec
     taken, given = (maps["haze"][..., :3] * maps["haze"][..., 3:] for maps in (second, first))
     numpy.testing.assert_allclose(taken, given, atol=5e-3)
     numpy.testing.assert_allclose(second["haze_roughness"], first["haze_roughness"], atol=5e-3)
-
-
-# --- [WEATHERING]
-
-
-def test_deposited_mask_stays_on_receiver(addon: Addon, linked: Callable[[bpy.types.Mesh | bpy.types.Curve], bpy.types.Object]) -> None:
-    """Keep the committed deposition mask attached to the receiver."""
-
-    def panel(label: str, left: float, right: float, height: float) -> bpy.types.Object:
-        mesh = bpy.data.meshes.new(label)
-        mesh.from_pydata([(left, -1, height), (right, -1, height), (right, 1, height), (left, 1, height)], [], [(0, 1, 2, 3)])
-        return linked(mesh)
-
-    wall = panel("Receiver", -1.0, 1.0, 0.0)
-    wall.scale.z = 2.0
-    source = panel("Source", -2.0, 2.0, 1.0)
-    shield = panel("Shield", -2.0, 0.0, 0.5)
-    setup: dict[str, bpy.types.Object | tuple[float, ...] | float | str] = {"source": source, "blocker": shield, "reach": (0.0, 0.0, -2.0), "falloff": 1.0}
-    modifier = settled(attach_modifier(deposition.group, wall, addon.manifest.id, setup | {"attribute": "exposure"}))
-    tree = modifier.node_group
-    assert isinstance(tree, bpy.types.GeometryNodeTree)
-
-    def samples() -> tuple[float, ...]:
-        with evaluated_mesh(wall, bpy.context.evaluated_depsgraph_get(), preserve_all_data_layers=True) as held:
-            return tuple(member_values(settled(held).attributes["exposure"], "data"))
-
-    assert samples() == pytest.approx((0.0, 0.5, 0.5, 0.0))
-    with bpy.context.temp_override(active_object=wall, object=wall, selected_objects=[wall], selected_editable_objects=[wall]):
-        settled(run_node_tool(tree, addon.manifest.id, setup | {"attribute": "deposit"}))
-    shield.location.z = 1.0
-    assert samples() == pytest.approx((0.5,) * 4)
-    wall.location.x = 8.0
-    assert samples() == pytest.approx((0.0,) * 4)
-    assert isinstance(wall.data, bpy.types.Mesh)
-    assert tuple(member_values(wall.data.attributes["deposit"], "data")) == pytest.approx((0.0, 0.5, 0.5, 0.0))
-
-
-def test_runoff_divides_between_intakes(addon: Addon, linked: Callable[[bpy.types.Mesh | bpy.types.Curve], bpy.types.Object]) -> None:
-    """Conserve the deposited film as an outlet moves between two guides."""
-    panel = bpy.data.meshes.new("Wall")
-    panel.from_pydata([(x, 0, z) for z in (0, 0.25, 0.5) for x in (-0.4, -0.2, 0.2, 0.4)], [], [(i, i + 1, i + 5, i + 4) for i in (0, 1, 2, 4, 5, 6)])
-    wall = linked(panel)
-    donor = bpy.data.meshes.new("Outlet")
-    donor.from_pydata([(0, -0.1, 0.45)], [], [])
-    source = linked(donor)
-    tracks = bpy.data.curves.new("Guides", "CURVE")
-    tracks.dimensions = "3D"
-    for x in (-0.2, 0.2):
-        track = tracks.splines.new("POLY")
-        track.points.add(1)
-        track.points.foreach_set("co", (x, 0.0, 0.45, 1.0, x, 0.0, 0.0, 1.0))
-    settled(
-        attach_modifier(
-            runoff.group,
-            wall,
-            addon.manifest.id,
-            {
-                "source": source,
-                "gravity": (0.0, 0.0, -1.0),
-                "attribute": "film",
-                "release_reach": (0.0, 0.2, 0.0),
-                "film_guides": linked(tracks),
-                "film_intake": 0.25,
-                "film_breakup": 0.0,
-                "film_uptake": 1.0,
-            },
-        )
-    )
-
-    def wet(x: float) -> tuple[float, float]:
-        source.location.x = x
-        with evaluated_mesh(wall, bpy.context.evaluated_depsgraph_get(), preserve_all_data_layers=True) as held:
-            values = member_values(settled(held).attributes["film"], "data")
-            return float(values[1]), float(values[2])
-
-    left, dry = wet(-0.2)
-    assert 0.0 < left < 1.0
-    assert dry == 0.0
-    assert wet(0.0) == pytest.approx((left / 2.0, left / 2.0))
-    assert wet(0.2) == pytest.approx((0.0, left))

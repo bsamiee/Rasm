@@ -40,9 +40,9 @@ from rasm.materials.surfaces.fields import REFERENCE_WHITE
 from rasm.materials.surfaces.inputs import arithmetic, product
 from rasm.materials.surfaces.normals import bump, shading_vector, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import ADDRESS_MODES, IMAGE_INTERPOLATION, image_texture, MATERIALX_ADDRESS
-from rasm.materials.weathering.events import geometry_attribute
 from rasm.nodes.expressions.simplification import simplified
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, socket_type_of, vector_math, vector_rotate
+from rasm.nodes.geometry.attributes import shader_attribute
 from rasm.nodes.settings.images import FileImage
 from rasm.rasters.color.processors import named_space, REC709_SCENE, space_processor
 from rasm.records.faults import Fault, Faults
@@ -666,7 +666,7 @@ def attribute(scene: Scene, _node: Node, kind: str, inputs: Inputs, /) -> PortVa
         return None
     if kind == "vector2" and name in scene.charts:
         return PortValue(uv_frame(name)[0])
-    held = geometry_attribute(name, bpy.types.NodeSocketColor if color else bpy.types.NodeSocketFloat if size == 1 else bpy.types.NodeSocketVector)
+    held = shader_attribute(name, bpy.types.NodeSocketColor if color else bpy.types.NodeSocketFloat if size == 1 else bpy.types.NodeSocketVector)
     components = (*map(PortValue(held).channel, range(3)), held.at("Alpha", bpy.types.NodeSocketFloat)) if size == 4 else ()
     return PortValue(held, components)
 
