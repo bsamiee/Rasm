@@ -36,6 +36,7 @@ from rasm.lighting_design.rigs.placement import Background, PlacedCard, PlacedLi
 from rasm.lighting_design.rigs.presets import Matched
 from rasm.lights.emitters import light_group, tinted, write_light, write_panel
 from rasm.lights.linking import link_light, LINK_SETS, Linked, RECEIVERS, unlink_light
+from rasm.nodes.expressions import values
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.trees.editing import emptied
 from rasm.nodes.trees.reconciliation import reconcile_tree
@@ -331,7 +332,7 @@ def rig_radius(bounds: NDArray[numpy.float64], center: Vector, /) -> Outcome[flo
 
 
 def place_sky(scene: bpy.types.Scene, sky: Background | None, center: bpy.types.Object, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[None]:
-    """Shows the even sky of a rig over the scene's world and the skies of other rigs, or takes that sky away again when there is none to show."""
+    """Shows the sky of a rig over the scene's world and the skies of other rigs, or takes that sky away again when there is none to show."""
     shown, held, key = scene.world, RIG_WORLD.find(namespace, source=center).to_optional(), property_identifier(namespace, "covered_world")
     name = f"{center.name} Sky"
 
@@ -353,7 +354,9 @@ def place_sky(scene: bpy.types.Scene, sky: Background | None, center: bpy.types.
         return Ok(None) if shown == world else uncover(world).bind(lambda _: cover(world, shown)).bind(lambda _: show(world))
 
     def fill(background: Background, world: bpy.types.World) -> Outcome[bpy.types.World]:
-        surface = Expr.of(bpy.types.ShaderNodeBackground, tinted((*background.color, 1.0), background.temperature), background.strength, socket_type=bpy.types.NodeSocketShader)
+        height = values.math("MAXIMUM", Expr.of(bpy.types.ShaderNodeTexCoord, socket="Generated", socket_type=bpy.types.NodeSocketVector)["Z"], 0.0)
+        strength = background.strength if background.horizon == 1.0 else background.strength * (background.horizon + (1.0 - background.horizon) * height)
+        surface = Expr.of(bpy.types.ShaderNodeBackground, tinted((*background.color, 1.0), background.temperature), strength, socket_type=bpy.types.NodeSocketShader)
         output = Expr(kind=bpy.types.ShaderNodeOutputWorld, inputs=(("Surface", surface),), members={"is_active_output": True})
         return reconcile_tree(output, world, namespace, scope=scope).map(lambda _: world)
 

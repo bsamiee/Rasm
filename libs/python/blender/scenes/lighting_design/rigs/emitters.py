@@ -152,11 +152,21 @@ class Light(Angle, frozen=True, kw_only=True):
 
 
 class AmbientLight(msgspec.Struct, frozen=True, kw_only=True):
-    """Even sky, `stops` the exposure it alone gives a card against the rig's."""
+    """Sky, `stops` the exposure it alone gives a level card against the rig's.
+
+    `horizon` is its light at the horizon over that overhead, rising with the sine of the height between them: 1 for an
+    even sky, a third for the standard overcast one of the CIE. Below the horizon it stays as it is there.
+    """
 
     color: Rgb = (1.0, 1.0, 1.0)
     temperature: Positive | None = None
     stops: Finite = 0.0
+    horizon: Positive = 1.0
+
+    @property
+    def mean(self) -> float:
+        """Light it gives a level card over that of an even sky as bright as its zenith."""
+        return (2.0 + self.horizon) / 3.0
 
 
 class Card(Angle, frozen=True, kw_only=True):

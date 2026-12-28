@@ -51,11 +51,12 @@ class PlacedCard(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Background(msgspec.Struct, frozen=True, kw_only=True):
-    """Uniform world radiance."""
+    """World radiance, `strength` that overhead and `horizon` that at the horizon over it."""
 
     color: Rgb
     temperature: Positive | None = None
     strength: NonNegative
+    horizon: Positive = 1.0
 
 
 class PlacedRig(msgspec.Struct, frozen=True, kw_only=True):
@@ -173,9 +174,11 @@ class Rig(Case, frozen=True, kw_only=True):
                 self.irradiance(light).map(lambda irradiance: PlacedLight(light=msgspec.structs.replace(light, color=tint), distance=distance, irradiance=irradiance))
                 for light, tint in zip(self.lights, tints)
             )
-            strength: Outcome[float] = Ok(0.0) if sky is None else _finite(sky, "world radiance", lambda: self.illuminance / LUMENS_PER_WATT / math.pi * math.exp2(sky.stops))
+            strength: Outcome[float] = Ok(0.0) if sky is None else _finite(sky, "world radiance", lambda: self.illuminance / LUMENS_PER_WATT / math.pi * math.exp2(sky.stops) / sky.mean)
             return combined(lights, strength).map(
-                lambda lamps, radiance: PlacedRig(lights=lamps, cards=cards, background=None if sky is None else Background(color=tints[-1], temperature=sky.temperature, strength=radiance))
+                lambda lamps, radiance: PlacedRig(
+                    lights=lamps, cards=cards, background=None if sky is None else Background(color=tints[-1], temperature=sky.temperature, strength=radiance, horizon=sky.horizon)
+                )
             )
 
         cards = accumulated(meters(card.distance).map(lambda distance: PlacedCard(card=card, distance=distance)) for card in self.cards)
