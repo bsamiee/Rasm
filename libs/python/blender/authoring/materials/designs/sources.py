@@ -16,7 +16,7 @@ import PyOpenColorIO
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
-from rasm.datablocks.evaluation.geometry import CurvesGeometry, Geometry
+from rasm.datablocks.evaluation.geometry import Geometry, GeometryComponent
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.ownership import Persistence
 from rasm.image_data.images import read_image
@@ -143,17 +143,22 @@ def read_strokes(source: bpy.types.Object, receiver: Receiver, namespace: str, /
         return (
             attach_modifier(group, holder, namespace, {"source": source}, scope=scratch)
             .bind(lambda _: evaluated_depsgraph(scene.view_layers[0]))
-            .bind(lambda graph: Geometry.of(holder, graph, attributes=("radius", "opacity", "cyclic"), components=(CurvesGeometry,)))
-            .bind(lambda held: option.of_optional(held.curves).to_result_with(lambda: Fault.of(Reason.ABSENT, source, member="drawn curves")))
+            .bind(lambda graph: Geometry.of(holder, graph, attributes=("position", "radius", "opacity", "cyclic"), components=("CURVE",)))
+            .bind(
+                lambda held: (
+                    option.of_optional(held.components.get("CURVE")).filter(lambda drawn: "position" in drawn.attributes).to_result_with(lambda: Fault.of(Reason.ABSENT, source, member="drawn curves"))
+                )
+            )
             .map(partial(_waypoints, source, receiver, relative=relative))
         )
 
 
-def _waypoints(source: bpy.types.Object, receiver: Receiver, curves: CurvesGeometry, /, *, relative: bool) -> tuple[Mapping[str, object], ...]:
+def _waypoints(source: bpy.types.Object, receiver: Receiver, curves: GeometryComponent, /, *, relative: bool) -> tuple[Mapping[str, object], ...]:
     world = numpy.array(source.matrix_world, numpy.float64)
     unit = float(numpy.cbrt(abs(numpy.linalg.det(receiver.frame[:3, :3]))))
     frame = numpy.diag((unit, unit, unit, 1.0)) @ numpy.linalg.inv(world) if relative else receiver.frame
-    points = numpy.c_[curves.positions, numpy.ones(len(curves.positions))]
+    drawn = numpy.asarray(curves.attributes["position"].values, numpy.float64)
+    points, offsets = numpy.c_[drawn, numpy.ones(len(drawn))], numpy.asarray(curves.offsets)
     places = (points @ frame.T)[:, :3]
     stretch = float(numpy.cbrt(abs(numpy.linalg.det((frame @ world)[:3, :3]))))
     depth = source.data.bevel_depth if isinstance(source.data, bpy.types.Curve) else 0.0
@@ -164,12 +169,12 @@ def _waypoints(source: bpy.types.Object, receiver: Receiver, curves: CurvesGeome
 
     width = column("radius", 1.0, len(places)) * (depth or 1.0) * stretch
     pressure = numpy.clip(column("opacity", 1.0, len(places)), 0.0, 1.0)
-    closed = column("cyclic", 0.0, len(curves.curve_offsets) - 1)
+    closed = column("cyclic", 0.0, len(offsets) - 1)
     facing = _facing(receiver, places)
     begins = numpy.iinfo(numpy.uint32).max
     order = [
         (index, position > first)
-        for (first, last), cyclic in zip(pairwise(curves.curve_offsets.tolist()), closed.tolist(), strict=True)
+        for (first, last), cyclic in zip(pairwise(offsets.tolist()), closed.tolist(), strict=True)
         for position, index in enumerate((*range(first, last), *((first,) if cyclic and last - first > 2 else ())), first)
     ]
     return tuple(

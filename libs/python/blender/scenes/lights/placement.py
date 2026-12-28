@@ -19,14 +19,13 @@ import PyOpenColorIO
 
 from rasm.addons.screens.areas import AreaQuery, EditorArea
 from rasm.datablocks.errors import bpy_call
-from rasm.datablocks.evaluation.arrays import frame_delta
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
+from rasm.datablocks.evaluation.geometry import bound_corners
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import Ownership, Persistence, property_identifier
 from rasm.datablocks.ids.scopes import descendants
 from rasm.datablocks.objects.collections import create_collection
 from rasm.datablocks.objects.creation import acquire_object, create_object
-from rasm.datablocks.objects.geometry import bound_corners
 from rasm.datablocks.objects.state import ObjectState, StackEntry
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.rna.values import Value
@@ -309,7 +308,7 @@ def rig_frame(
                 shown = AreaQuery(space=bpy.types.SpaceView3D)
                 return Ok(view.to_matrix()) if view is not None else shown.largest(where=lambda at: at.window.view_layer == depsgraph.view_layer).bind(facing)
             case RigAxes.TARGET | RigAxes.WORLD:
-                return frame_delta(axis_conversion(to_forward="-Z", to_up="Y"), world.to_quaternion().to_matrix() if axes is RigAxes.TARGET else Matrix.Identity(3))
+                return Ok((world.to_quaternion().to_matrix() if axes is RigAxes.TARGET else Matrix.Identity(3)) @ axis_conversion(to_forward="-Z", to_up="Y").transposed())
 
     def frame(bounds: NDArray[numpy.float64]) -> Outcome[tuple[Matrix, float]]:
         return combined(middle(bounds), orientation()).bind(lambda center, turned: rig_radius(bounds, center).map(lambda radius: (Matrix.LocRotScale(center[:], turned, None).freeze(), radius)))

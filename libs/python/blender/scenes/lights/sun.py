@@ -19,7 +19,7 @@ from rasm.datablocks.animation.curves import Animation, Keyframes
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.objects.creation import acquire_object
-from rasm.datablocks.objects.geometry import write_mesh
+from rasm.datablocks.objects.meshes import write_mesh
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import path_from_id
 from rasm.datablocks.rna.values import storable_floats, Value

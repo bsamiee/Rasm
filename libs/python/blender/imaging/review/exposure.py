@@ -32,7 +32,6 @@ from rasm.compositing.effects.catalog import EffectCatalog
 from rasm.compositing.effects.declaration import CompositorEffect
 from rasm.compositing.effects.entries import placed_effects, PlacedEffect
 from rasm.compositing.panels.viewers import READ
-from rasm.datablocks.evaluation.arrays import matrix_rows
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Equals
@@ -161,8 +160,8 @@ class Viewport(msgspec.Struct, frozen=True, kw_only=True):
             shading.type,
             shading.use_compositor,
             projection.view_perspective,
-            matrix_rows(projection.view_matrix),
-            matrix_rows(projection.window_matrix),
+            projection.view_matrix.copy().freeze(),
+            projection.window_matrix.copy().freeze(),
             self.region.width,
             self.region.height,
             metering.meter,

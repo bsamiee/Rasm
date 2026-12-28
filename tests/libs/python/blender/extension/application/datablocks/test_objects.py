@@ -6,13 +6,13 @@ import bpy
 from mathutils import Matrix
 import numpy
 import pytest
-from rasm.datablocks.objects.geometry import write_mesh
 
 from rasm.datablocks.animation.curves import animate, Animation, Keyframes
 from rasm.datablocks.evaluation.depsgraph import dynamic_overrides
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.objects.collections import change_members, collection_entries, create_collection, duplicate_collection, order_members, remove_collection
 from rasm.datablocks.objects.creation import acquire_object
+from rasm.datablocks.objects.meshes import write_mesh
 from rasm.datablocks.objects.state import ObjectState, StackEntry
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled

@@ -20,7 +20,6 @@ from rasm.addons.drawing.offscreen import Offscreen, OffscreenPool, render_viewp
 from rasm.addons.rectangles import Rect
 from rasm.addons.screens.areas import EditorArea
 from rasm.datablocks.errors import BlenderReason
-from rasm.datablocks.evaluation.arrays import matrix_rows
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import combined, Fault, Outcome, Reason
@@ -38,7 +37,7 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def from_matrices(cls, world_from_camera: Matrix, clip_from_camera: Matrix, /, *, perspective: bool) -> Self:
         """Copies camera or viewport matrices into a linear projection."""
-        return cls(world_from_camera=matrix_rows(world_from_camera), clip_from_camera=matrix_rows(clip_from_camera), kind="PERSP" if perspective else "ORTHO")
+        return cls(world_from_camera=_rows(world_from_camera), clip_from_camera=_rows(clip_from_camera), kind="PERSP" if perspective else "ORTHO")
 
     @classmethod
     def of(
@@ -118,7 +117,7 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
         left, bottom, right, top = bounds.left, bounds.bottom, bounds.right, bounds.top
         sx, sy = 1.0 / max(right - left, 1e-4), 1.0 / max(top - bottom, 1e-4)
         viewport = Matrix(((sx, 0.0, 0.0, sx * (1.0 - left - right)), (0.0, sy, 0.0, sy * (1.0 - bottom - top)), (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0)))
-        return msgspec.structs.replace(self, clip_from_camera=matrix_rows(viewport @ self.matrix))
+        return msgspec.structs.replace(self, clip_from_camera=_rows(viewport @ self.matrix))
 
     def project(self, position: Vector, /) -> Outcome[Vector]:
         """Returns normalized raster X and Y and signed axial depth for a world position."""
@@ -167,6 +166,10 @@ class ViewportOptions(TypedDict, total=False):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _rows(matrix: Matrix, /) -> tuple[tuple[float, ...], ...]:
+    return tuple(row.to_tuple() for row in matrix[:])
 
 
 def camera_frame(

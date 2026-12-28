@@ -13,7 +13,7 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.datablocks.errors import BlenderReason, bpy_call
-from rasm.datablocks.evaluation.arrays import member_values
+from rasm.datablocks.evaluation.geometry import member_values
 from rasm.datablocks.ids.blocks import build_id, copy_id
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.structs import BpyStruct

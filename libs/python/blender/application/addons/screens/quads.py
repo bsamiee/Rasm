@@ -8,6 +8,7 @@ from typing import Annotated, Final, Literal, TYPE_CHECKING
 
 import bpy
 from expression import Error, Ok, Option, Some
+from expression.extra.result import catch
 from mathutils import Matrix, Vector
 import msgspec
 import numpy
@@ -24,7 +25,7 @@ from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.image_editor import image_editors, image_rect, image_shown
 from rasm.addons.theme import display_color, Metrics
-from rasm.datablocks.evaluation.arrays import frame_delta
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member, rna_definition
@@ -110,8 +111,9 @@ class QuadHandles(msgspec.Struct, frozen=True, kw_only=True):
             return edit.write(edit.corners)
         moved_whole = all(target[row][:2] == original[row][:2] for row in range(2))
         return (
-            frame_delta(original, target)
-            .map(lambda delta: numpy.asarray(delta, dtype=numpy.float64))
+            catch(original.inverted, exception=ValueError)()
+            .map_error(partial(Fault.of, BlenderReason.REFUSED, "the corners of the quad"))
+            .map(lambda inverse: numpy.asarray(target @ inverse, dtype=numpy.float64))
             .bind(lambda change: edit.write(self._bounded((pixels @ change[:2, :2].T + change[:2, 3]) / (frame.width, frame.height), moved_whole=moved_whole)))
         )
 

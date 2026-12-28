@@ -14,8 +14,7 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.datablocks.errors import bpy_call
-from rasm.datablocks.evaluation.arrays import member_values
-from rasm.datablocks.evaluation.geometry import attribute_values, evaluated_mesh
+from rasm.datablocks.evaluation.geometry import evaluated_mesh, member_values
 from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import combined, Fault, Outcome, Reason
@@ -127,7 +126,7 @@ class _Paint(msgspec.Struct, frozen=True, eq=False):
         linear = numpy.array([Color(axis).from_scene_linear_to_rec709_linear()[:] for axis in numpy.eye(3).tolist()], numpy.float32)
 
         def lanes(attribute: bpy.types.Attribute, /) -> NDArray[numpy.float32]:
-            values = attribute_values(attribute)
+            values = member_values(attribute, "data")
             held = values.reshape(len(values), -1).astype(numpy.float32)
             if isinstance(attribute, bpy.types.FloatColorAttribute | bpy.types.ByteColorAttribute):
                 held[:, :3] = held[:, :3] @ linear

@@ -18,8 +18,8 @@ from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
+from rasm.datablocks.evaluation.geometry import bound_corners
 from rasm.datablocks.ids.ownership import OwnedIds, Ownership, Persistence
-from rasm.datablocks.objects.geometry import bound_corners
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import struct_at
 from rasm.datablocks.rna.values import Value

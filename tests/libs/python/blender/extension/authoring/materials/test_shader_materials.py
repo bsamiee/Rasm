@@ -14,7 +14,7 @@ import pytest
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.scenes import emission_plane
-from rasm.datablocks.evaluation.geometry import attribute_values, evaluated_mesh
+from rasm.datablocks.evaluation.geometry import evaluated_mesh, member_values
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.image_data.pixels import read_pixels
 from rasm.materials.baking.cycles import Bake, bake_maps
@@ -513,7 +513,7 @@ def test_deposited_mask_stays_on_receiver(addon: Addon, linked: Callable[[bpy.ty
 
     def samples() -> tuple[float, ...]:
         with evaluated_mesh(wall, bpy.context.evaluated_depsgraph_get(), preserve_all_data_layers=True) as held:
-            return tuple(attribute_values(settled(held).attributes["exposure"]))
+            return tuple(member_values(settled(held).attributes["exposure"], "data"))
 
     assert samples() == pytest.approx((0.0, 0.5, 0.5, 0.0))
     with bpy.context.temp_override(active_object=wall, object=wall, selected_objects=[wall], selected_editable_objects=[wall]):
@@ -523,7 +523,7 @@ def test_deposited_mask_stays_on_receiver(addon: Addon, linked: Callable[[bpy.ty
     wall.location.x = 8.0
     assert samples() == pytest.approx((0.0,) * 4)
     assert isinstance(wall.data, bpy.types.Mesh)
-    assert tuple(attribute_values(wall.data.attributes["deposit"])) == pytest.approx((0.0, 0.5, 0.5, 0.0))
+    assert tuple(member_values(wall.data.attributes["deposit"], "data")) == pytest.approx((0.0, 0.5, 0.5, 0.0))
 
 
 def test_runoff_divides_between_intakes(addon: Addon, linked: Callable[[bpy.types.Mesh | bpy.types.Curve], bpy.types.Object]) -> None:
@@ -561,7 +561,7 @@ def test_runoff_divides_between_intakes(addon: Addon, linked: Callable[[bpy.type
     def wet(x: float) -> tuple[float, float]:
         source.location.x = x
         with evaluated_mesh(wall, bpy.context.evaluated_depsgraph_get(), preserve_all_data_layers=True) as held:
-            values = attribute_values(settled(held).attributes["film"])
+            values = member_values(settled(held).attributes["film"], "data")
             return float(values[1]), float(values[2])
 
     left, dry = wet(-0.2)
