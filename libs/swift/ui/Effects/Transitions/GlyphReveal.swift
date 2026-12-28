@@ -25,22 +25,21 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
         }
     }
 
-    public enum Profile: Equatable, Sendable {
-        case fade
-        case rise(distance: Float)
-        case blur(radius: Float)
-        case ink(grain: Float, softness: Float = 0.16)
-        case combined(rise: Float = 0, blur: Float = 0, grain: Float = 0, softness: Float = 0.16)
+    @MemberwiseInit(.public) public struct Profile: Equatable, Sendable {
+        public static let fade = Self()
+
+        public var rise: Float = 0
+        public var blur: Float = 0
+        public var grain: Float = 0
+        public var softness: Float = 0.16
+
+        public static func rise(distance: Float) -> Self { Self(rise: distance) }
+
+        public static func blur(radius: Float) -> Self { Self(blur: radius) }
+
+        public static func ink(grain: Float, softness: Float = 0.16) -> Self { Self(grain: max(grain, .leastNormalMagnitude), softness: softness) }
 
         internal func controls(pixel: Float = 1) -> (rise: Float, blur: Float, grain: Float, softness: Float) {
-            let (rise, blur, grain, softness): (Float, Float, Float, Float) =
-                switch self {
-                case .fade: (0, 0, 0, 0)
-                case .rise(let distance): (distance, 0, 0, 0)
-                case .blur(let radius): (0, radius, 0, 0)
-                case .ink(let grain, let softness): (0, 0, max(grain, Float.leastNormalMagnitude), softness)
-                case .combined(let rise, let blur, let grain, let softness): (rise, blur, grain, softness)
-                }
             let size = grain.isFinite && grain > 0 ? max(grain, pixel) : 0
             return (rise.isFinite ? rise : 0, blur.isFinite ? max(blur, 0) : 0, size, softness.isFinite ? min(max(softness, 0), 1) : 0)
         }
@@ -128,17 +127,17 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
     internal static func groupShader(phase: Float, radius: Float, grain: Float, vertical: Bool, softness: Float = 0.16) -> Shader {
         Shader(
             function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "glyph_reveal_group"),
-            arguments: [.data(Data(elements: [shader_group_reveal(phase: phase, blur: radius, grain: grain, softness: softness, vertical: vertical ? 1 : 0)]))])
+            arguments: [.data(Data(elements: [effect_group_reveal(phase: phase, blur: radius, grain: grain, softness: softness, vertical: vertical ? 1 : 0)]))])
     }
 
     public func inlinePass(in frame: EffectFrame) -> InlinePass {
         let (distance, radius, grain, softness) = (frame.budget.prefersTransitionCrossfade ? Profile.fade : profile).controls(pixel: Float(frame.context.pixelLength))
         let reach = CGFloat(abs(distance) + radius)
         let offsets = lines.lazy.reductions(0) { first, line in first + line.glyphs.count }
-        let rows = zip(lines, offsets.adjacentPairs()).map { line, offset in shader_reveal_line(start: line.span.lowerBound, end: line.span.upperBound, first: UInt32(offset.0), last: UInt32(offset.1))
+        let rows = zip(lines, offsets.adjacentPairs()).map { line, offset in effect_reveal_line(start: line.span.lowerBound, end: line.span.upperBound, first: UInt32(offset.0), last: UInt32(offset.1))
         }
-        let slots: [shader_reveal_slot] = lines.lazy.flatMap(\.glyphs).map { glyph in shader_reveal_slot(start: glyph.span.lowerBound, end: glyph.span.upperBound, rank: Float(glyph.index)) }
-        let record = shader_glyph_reveal(
+        let slots: [effect_reveal_slot] = lines.lazy.flatMap(\.glyphs).map { glyph in effect_reveal_slot(start: glyph.span.lowerBound, end: glyph.span.upperBound, rank: Float(glyph.index)) }
+        let record = effect_glyph_reveal(
             elapsed: elapsed, stagger: stagger, duration: duration, grain: grain, rise: distance, blur: radius, softness: softness, vertical: axis == .vertical ? 1 : 0, lines: UInt32(rows.count))
         let shader = Shader(
             function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "glyph_reveal"),
