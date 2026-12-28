@@ -54,10 +54,10 @@ def exported(scene: bpy.types.Scene, file: Written, addon: Addon) -> Outcome[Non
 
             def plane(held: Pass) -> Outcome[NDArray[numpy.float32]]:
                 canvas = numpy.zeros((spec.height, spec.width, len(held.channels)), numpy.float32)
-                seq.iter(lambda found: paint(canvas, found, colors.get(held.layer, WHITE)))(option.of_optional(shown.get(held.layer)).to_list())
+                paint(canvas, shown[held.layer], colors.get(held.layer, WHITE))
                 return Ok(canvas)
 
-            layers = tuple((Pass(layer=name, channels=("R", "G", "B", "A"), role=PassRole.COLOR),) for name in matte.ids if name in colors or name in shown)
+            layers = tuple((Pass(layer=name, channels=("R", "G", "B", "A"), role=PassRole.COLOR, empty=name not in shown),) for name in matte.ids if name in colors or name in shown)
             storage = Storage(depth=Depth.HALF, compression=Some(Deflate()))
             return Multilayer.written(target, layers, storage, (spec.width, spec.height), addon.manifest.stamp, plane) if layers else Ok(target)
 
