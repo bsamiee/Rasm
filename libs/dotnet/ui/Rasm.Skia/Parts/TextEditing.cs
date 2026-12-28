@@ -53,13 +53,13 @@ public closed partial record Part {
                         .Bind(written => TextGeometry.Of(tree, written, written.Typeset)).ToSeq();
             });
 
-        internal bool CanPerform(Act act) => act == Act.SelectAll || (act == Act.Copy && !Secret);
+        internal bool CanPerform(InputAction act) => act == InputAction.SelectAll || (act == InputAction.Copy && !Secret);
 
         internal Option<Reply> Acted(Gesture gesture, HitTarget aim)
             => aim.Owner.Layout.TextNode.Bind(text => {
                 (TextSelection flow, int at, Seq<TextGeometry> leaves) = Flowing(text, aim.Tree);
                 return gesture switch {
-                    Gesture.Perform perform => perform.Act.SwitchPartially(
+                    Gesture.Perform perform => perform.Action.SwitchPartially(
                         (Select: this, Flow: flow, Leaves: leaves, Aim: aim, Gesture: perform),
                         @default: static (held, act) => held.Gesture.Convention.TextMoveFor(act, held.Gesture.Modifiers)
                             .Bind(move => held.Select.Moved(held.Aim, held.Flow, held.Leaves, move.Direction, move.Extend)),
@@ -164,11 +164,11 @@ public closed partial record Part {
 
         // --- [GESTURES]
 
-        internal bool CanPerform(Act act)
-            => act == Act.Copy ? !Rules.Secret
-                : act == Act.Cut ? Text.Settable && !Rules.Secret
-                : act == Act.SelectAll ? Text.Settable || !Rules.Secret
-                : Text.Settable && (act.Activates || act == Act.Cancel || act == Act.Delete || act == Act.Paste);
+        internal bool CanPerform(InputAction act)
+            => act == InputAction.Copy ? !Rules.Secret
+                : act == InputAction.Cut ? Text.Settable && !Rules.Secret
+                : act == InputAction.SelectAll ? Text.Settable || !Rules.Secret
+                : Text.Settable && (act.Activates || act == InputAction.Cancel || act == InputAction.Delete || act == InputAction.Paste);
 
         internal Option<Reply> Pressed(Gesture.Press press, HitTarget aim) {
             TextEditorState current = CurrentState;
@@ -197,7 +197,7 @@ public closed partial record Part {
                             state.Compose(composed.Marked, composed.Replaced, composed.Clauses, composed.Affinity, None).State, []),
                     },
                 Gesture.EditText edit => Commanded(aim, state, edit.Command),
-                Gesture.Perform perform => perform.Act.SwitchPartially(
+                Gesture.Perform perform => perform.Action.SwitchPartially(
                     (Enter: this, Aim: aim, State: state, Gesture: perform),
                     @default: static (held, act) => held.Gesture.Convention.TextMoveFor(act, held.Gesture.Modifiers)
                         .Bind(move => held.Enter.Commanded(held.Aim, held.State, new TextEditCommand.Move(move.Direction, move.Extend))),

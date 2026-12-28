@@ -46,9 +46,9 @@ internal sealed class AppKitPaneView : NSView {
 
     private const int MaxDamageRects = 16;
 
-    private static readonly HashMap<nint, Act> s_commands = HashMap(
-        (Selector.GetHandle("copy:"), Act.Copy), (Selector.GetHandle("cut:"), Act.Cut), (Selector.GetHandle("paste:"), Act.Paste),
-        (Selector.GetHandle("delete:"), Act.Delete), (Selector.GetHandle("selectAll:"), Act.SelectAll));
+    private static readonly HashMap<nint, InputAction> s_commands = HashMap(
+        (Selector.GetHandle("copy:"), InputAction.Copy), (Selector.GetHandle("cut:"), InputAction.Cut), (Selector.GetHandle("paste:"), InputAction.Paste),
+        (Selector.GetHandle("delete:"), InputAction.Delete), (Selector.GetHandle("selectAll:"), InputAction.SelectAll));
 
     private static readonly HashMap<nint, Func<TextSession, bool>> s_revisions = HashMap<nint, Func<TextSession, bool>>(
         (Selector.GetHandle("undo:"), static session => session.CanUndo), (Selector.GetHandle("redo:"), static session => session.CanRedo));
@@ -666,19 +666,19 @@ internal sealed class AppKitPaneView : NSView {
             || held.Tree.Flattened.Find(static node => node.Phase.Has(StyleState.Focused)));
 
     [Export("copy:")]
-    public void Copy(NSObject? _) => Performed(Act.Copy);
+    public void Copy(NSObject? _) => Performed(InputAction.Copy);
 
     [Export("cut:")]
-    public void Cut(NSObject? _) => Performed(Act.Cut);
+    public void Cut(NSObject? _) => Performed(InputAction.Cut);
 
     [Export("paste:")]
-    public void Paste(NSObject? _) => Performed(Act.Paste);
+    public void Paste(NSObject? _) => Performed(InputAction.Paste);
 
     [Export("delete:")]
-    public void Delete(NSObject? _) => Performed(Act.Delete);
+    public void Delete(NSObject? _) => Performed(InputAction.Delete);
 
     [Export("selectAll:")]
-    public void SelectAll(NSObject? _) => Performed(Act.SelectAll);
+    public void SelectAll(NSObject? _) => Performed(InputAction.SelectAll);
 
     [Export("undo:")]
     public void Undo(NSObject? _) => Revised(KeyModifiers.Primary);
@@ -686,7 +686,7 @@ internal sealed class AppKitPaneView : NSView {
     [Export("redo:")]
     public void Redo(NSObject? _) => Revised(KeyModifiers.Primary | KeyModifiers.Shift);
 
-    private void Performed(Act act) => ignore(Sent(new InputEvent.Perform(act, new Target.Focused())));
+    private void Performed(InputAction act) => ignore(Sent(new InputEvent.Perform(act, new EventTarget.Focused())));
 
     private void Revised(KeyModifiers modifiers) => ignore(Sent(new InputEvent.Pressed('z') { Modifiers = modifiers }));
 
@@ -771,7 +771,7 @@ internal sealed class AppKitPaneView : NSView {
         Routed(
             crossed switch {
                 true => ignore(Sent(new InputEvent.Pointer(EditPhase.Cancel, at, PointerButton.Primary, 0) { Modifiers = modifiers }))
-                    .Return(Sent(new InputEvent.Perform(Act.ShowMenu, new Target.At(at)) { Modifiers = modifiers })),
+                    .Return(Sent(new InputEvent.Perform(InputAction.ShowMenu, new EventTarget.At(at)) { Modifiers = modifiers })),
                 false => Stroked(at, modifiers, pressureChangeEvent.Pressure, Vector2.Zero),
             },
             pressureChangeEvent,

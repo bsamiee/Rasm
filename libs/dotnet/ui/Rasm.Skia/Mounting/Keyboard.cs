@@ -30,7 +30,7 @@ internal sealed record Keyboard {
 
     internal KeyModifiers Modifiers { get; init; }
     internal Option<Focus> Focus { get; init; }
-    internal HashMap<KeyName, Seq<Key>> Held { get; init; }
+    internal HashMap<KeyEquivalent, Seq<Key>> Held { get; init; }
     internal Option<PendingChord<Seq<Key>>> Pending { get; init; }
     internal Option<(Seq<Key> Field, Shortcut.Pressed Chord, Track Track)> Recording { get; init; }
     internal Option<TextSession> Entering { get; init; }
@@ -70,7 +70,7 @@ internal sealed record Keyboard {
         Keyboard settled = this with { Entering = Typing(map, openings) };
         Keyboard next = settled with { Pastes = Pastes.Filter(held => held.Revision.IsNone || settled.Revision(map, held.Path).IsSome).Strict() };
         return Recording.Filter(recording => !Focused.Exists(focus => focus.StartsWith(recording.Field)))
-            .Map(recording => (Next: next with { Recording = None }, Effects: recording.Track.Released(new Gesture.Perform(Act.Confirm))))
+            .Map(recording => (Next: next with { Recording = None }, Effects: recording.Track.Released(new Gesture.Perform(InputAction.Confirm))))
             .IfNone((Next: next, Effects: Seq<IO<Unit>>()));
     }
 
@@ -92,14 +92,14 @@ internal sealed record Keyboard {
 
     // --- [SHORTCUTS]
 
-    internal Option<(Keyboard Next, Seq<IO<Unit>> Effects)> Recorded(HitMap map, InputEvent.Pressed pressed, KeyName key)
+    internal Option<(Keyboard Next, Seq<IO<Unit>> Effects)> Recorded(HitMap map, InputEvent.Pressed pressed, KeyEquivalent key)
         => from focus in Focused
            from owner in map.Owner(focus)
            from chord in Optional(owner.Part as Part.Chord)
            let held = Recording.Filter(recording => recording.Field == owner.Path)
            from recorded in (key, pressed.Modifiers, held.IsSome) switch {
                (ConsoleKey.Escape, _, _) => Some((this with { Focus = None, Recording = None }, held.Map(static recording => recording.Track.Cancelled()).IfNone([]))),
-               (ConsoleKey.Enter, KeyModifiers.None, true) => held.Map(recording => (this with { Recording = None }, recording.Track.Released(new Gesture.Perform(Act.Confirm)))),
+               (ConsoleKey.Enter, KeyModifiers.None, true) => held.Map(recording => (this with { Recording = None }, recording.Track.Released(new Gesture.Perform(InputAction.Confirm)))),
                (ConsoleKey.Enter, KeyModifiers.None, false) => None,
                (char or ConsoleKey, _, _) when pressed.Repeated => Some((this, Seq<IO<Unit>>())),
                (char or ConsoleKey, _, _) => Some(Struck(owner.Path, chord, held.Map(static recording => recording.Chord), pressed)),
@@ -167,10 +167,10 @@ internal static class KeyboardRouting {
             HitMap map = mount.Laid.Map;
             ModifierConvention convention = mount.Theme.Host.Modifiers;
             KeyModifiers modifiers = pressed.Modifiers;
-            KeyName key = pressed.CanonicalKey;
+            KeyEquivalent key = pressed.CanonicalKey;
             Mount held = mount.Remodified(modifiers);
             Mount resting = held with { Keys = held.Keys with { Pending = None } };
-            Option<Act> action = Act.Of(pressed, Some(convention));
+            Option<InputAction> action = InputAction.Of(pressed, Some(convention));
             return (resting.Keys.Recorded(map, pressed, key).Map(recorded => (resting with { Keys = recorded.Next }).WithEffects(recorded.Effects).Handled)
                 || resting.Keys.Focused.Bind(focus => map.Owner(focus).Bind(owner => TextKeyed(focus, owner)))
                 || (key is ConsoleKey.Escape
@@ -179,7 +179,7 @@ internal static class KeyboardRouting {
                 || key.NumericText(mount.Theme.Host.Format.Culture.NumberFormat)
                     .Bind(text => resting.Numbered(new InputEvent.Inserted(text) { Modifiers = modifiers }, now))).IfNone(resting);
 
-            Option<Mount> Acted() => action.Bind(act => resting.Targeted(pane, new InputEvent.Perform(act, new Target.Focused()) { Modifiers = modifiers }));
+            Option<Mount> Acted() => action.Bind(act => resting.Targeted(pane, new InputEvent.Perform(act, new EventTarget.Focused()) { Modifiers = modifiers }));
 
             bool Struck(Shortcut keys) => keys.Struck(key, modifiers, convention);
 
@@ -187,10 +187,10 @@ internal static class KeyboardRouting {
                 (Option<(Seq<Key> Target, Shortcut Keys)> fired, Option<PendingChord<Seq<Key>>> pending) = PendingChord<Seq<Key>>.Struck(
                     held.Keys.Pending, resting.Keys.Chorded(map, pane).Filter(row => Struck(row.Keys)), Struck, now, mount.Waits.Chord);
                 return fired.Bind(row => row.Keys switch {
-                    Shortcut.Pressed => resting.Addressed(map, new Gesture.Perform(Act.Press), row.Target),
+                    Shortcut.Pressed => resting.Addressed(map, new Gesture.Perform(InputAction.Press), row.Target),
                     Shortcut.Held when resting.Keys.Held.ContainsKey(key) || pressed.Repeated => Some(resting.Handled),
                     Shortcut.Held => (resting with { Keys = resting.Keys with { Held = resting.Keys.Held.AddOrUpdate(key, row.Target) } })
-                        .Addressed(map, new Gesture.Perform(Act.Press), row.Target),
+                        .Addressed(map, new Gesture.Perform(InputAction.Press), row.Target),
                 }) || pending.Map(next => (resting with { Keys = resting.Keys with { Pending = Some(next) } }).Handled);
             }
 
@@ -205,7 +205,7 @@ internal static class KeyboardRouting {
                     ('z', KeyModifiers.Primary, true) => Edit(new TextEditCommand.Undo()),
                     ('z', KeyModifiers.Primary | KeyModifiers.Shift, true) or ('y', KeyModifiers.Primary, true) => Edit(new TextEditCommand.Redo()),
                     ('v', KeyModifiers.Primary, true) or (ConsoleKey.Enter, KeyModifiers.None or KeyModifiers.Shift, true) or (ConsoleKey.Escape, _, true) => Acted(),
-                    (ConsoleKey.Enter, KeyModifiers.Primary, true) when multilineSubmit => pressed.Repeated ? Some(resting.Handled) : Perform(Act.Confirm),
+                    (ConsoleKey.Enter, KeyModifiers.Primary, true) when multilineSubmit => pressed.Repeated ? Some(resting.Handled) : Perform(InputAction.Confirm),
                     ('a' or 'c' or 'x', KeyModifiers.Primary, true) or ('a' or 'c', KeyModifiers.Primary, false) => action.Bind(Perform),
                     (char or ConsoleKey, _, true) when key.IsTextKey(modifiers, convention)
                         => resting.NumericEntry(map).IsSome ? None : Some(resting),
@@ -217,16 +217,16 @@ internal static class KeyboardRouting {
                     => map.Triggers.Find(view => view.Opening.Trigger is Trigger.Press && focus.StartsWith(view.Anchor))
                         .Map(view => resting.Laid.Openings.Open.ContainsKey(view.Anchor) ? resting.Entered(view) : resting.Toggled(map, view, None));
                 Option<Mount> Edit(TextEditCommand command) => resting.Performed(map, owner, focus, new Gesture.EditText(command) { Modifiers = modifiers });
-                Option<Mount> Perform(Act act) => resting.Performed(map, owner, focus, new Gesture.Perform(act) { Modifiers = modifiers });
+                Option<Mount> Perform(InputAction act) => resting.Performed(map, owner, focus, new Gesture.Perform(act) { Modifiers = modifiers });
             }
         }
 
         internal Mount Unpressed(InputEvent.Released released) {
             Mount held = mount.Remodified(released.Modifiers);
-            KeyName key = released.CanonicalKey;
+            KeyEquivalent key = released.CanonicalKey;
             return (from node in held.Keys.Held.Find(key)
                     let up = held with { Keys = held.Keys with { Held = held.Keys.Held.Remove(key) } }
-                    select up.Addressed(up.Laid.Map, new Gesture.Perform(Act.Press), node).IfNone(up)).IfNone(held);
+                    select up.Addressed(up.Laid.Map, new Gesture.Perform(InputAction.Press), node).IfNone(up)).IfNone(held);
         }
 
         internal Mount Remodified(KeyModifiers modifiers) {
@@ -238,7 +238,7 @@ internal static class KeyboardRouting {
 
         internal Mount Unheld(HitMap map)
             => mount.Keys.Held.IsEmpty ? mount : toSeq(mount.Keys.Held.Values).Fold(mount with { Keys = mount.Keys with { Held = [] } },
-                (held, node) => held.Addressed(map, new Gesture.Perform(Act.Press), node).IfNone(held));
+                (held, node) => held.Addressed(map, new Gesture.Perform(InputAction.Press), node).IfNone(held));
 
         private Option<TextSession> NumericEntry(HitMap map)
             => mount.Keys.Entering.Filter(session => !session.IsComposing && mount.Laid.Openings.Layers(map).Exists(view =>
@@ -246,7 +246,7 @@ internal static class KeyboardRouting {
 
         internal Option<Mount> Numbered(InputEvent.Inserted input, NodaTime.Duration now) {
             HitMap map = mount.Laid.Map;
-            return (input.Modifiers is KeyModifiers.None or KeyModifiers.Shift && KeyInput.StartsNumber(input.Text, mount.Theme.Host.Format.Culture.NumberFormat)) switch {
+            return (input.Modifiers is KeyModifiers.None or KeyModifiers.Shift && KeyEquivalent.StartsNumber(input.Text, mount.Theme.Host.Format.Culture.NumberFormat)) switch {
                 false => None,
                 true when mount.Keys.Entering.IsSome => mount.NumericEntry(map).Map(_ => mount.Typed(input)),
                 true => from opening in Openings.Numbered(map, mount.Keys.Focused, mount.Pointers.Hover.Head)

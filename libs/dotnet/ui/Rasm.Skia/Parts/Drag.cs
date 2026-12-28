@@ -30,7 +30,7 @@ public closed partial record Part {
 
         internal abstract Option<Reply> Acted(Gesture gesture, HitTarget aim);
 
-        internal abstract bool Performs(Act act, HitTarget aim);
+        internal abstract bool Performs(InputAction act, HitTarget aim);
 
         internal abstract bool CanAssign(HitTarget aim);
 
@@ -129,11 +129,11 @@ public closed partial record Part {
                         ? Some(CursorShape.Crosshair)
                         : Ground | (Grips.Placed.IsSome && frame.At(at).IsSome ? Some(DragCursor(frame)) : Option<CursorShape>.None));
 
-        internal override bool Performs(Act act, HitTarget aim)
-            => Value.Settable && aim.Frame.IsSome && Value.Value.Exists(current => act == Act.Reset ? Value.Default.Exists(rest => !EqDefault<T>.Equals(rest, current))
-                : act == Act.Delete ? Grips.Removed.IsSome && !Removable(current, aim).IsEmpty
-                : act == Act.SelectAll ? Chosen.Exists(static chosen => chosen.Settable)
-                : (act.Toward.IsSome || act == Act.Increment || act == Act.Decrement) && Aimed(current, aim).IsSome);
+        internal override bool Performs(InputAction act, HitTarget aim)
+            => Value.Settable && aim.Frame.IsSome && Value.Value.Exists(current => act == InputAction.Reset ? Value.Default.Exists(rest => !EqDefault<T>.Equals(rest, current))
+                : act == InputAction.Delete ? Grips.Removed.IsSome && !Removable(current, aim).IsEmpty
+                : act == InputAction.SelectAll ? Chosen.Exists(static chosen => chosen.Settable)
+                : (act.Toward.IsSome || act == InputAction.Increment || act == InputAction.Decrement) && Aimed(current, aim).IsSome);
 
         internal override bool CanAssign(HitTarget aim)
             => Value.Settable && Grips.Assigned.IsSome && Value.Value.Exists(current => Aimed(current, aim).IsSome);
@@ -153,7 +153,7 @@ public closed partial record Part {
         internal override Option<Seq<Key>> Led(LayoutNode layout) => Selected.Lead.Map(lead => layout.Path.Add(Slots.Grips).Add(lead));
 
         private Option<Reply> Commanded(T current, Gesture.Perform perform, HitTarget aim, PlotFrame frame)
-            => perform.Act.SwitchPartially(
+            => perform.Action.SwitchPartially(
                 (Drag: this, Current: current, Aim: aim, Frame: frame, Modifiers: perform.Convention.Normalize(perform.Modifiers)),
                 @default: static (held, act) => act.Toward.Bind(toward => held.Drag.Directed(toward, held.Current, held.Aim, held.Frame, held.Modifiers)),
                 increment: static held => held.Drag.Incrementing(held.Current, held.Aim, held.Frame, held.Modifiers, 1),

@@ -128,15 +128,15 @@ public sealed class PartTests(RasterFixture ui) {
         Expect.Close([50f, 75f, Original], edits.Value.Map(static edit => edit.Change(Original).ThrowIfFail()).ToArray(), 1e-3f);
     }
 
-    public static TheoryData<Act, float> Ends
+    public static TheoryData<InputAction, float> Ends
         => new() {
-            { Act.Top, 100f },
-            { Act.Bottom, 0f },
+            { InputAction.Top, 100f },
+            { InputAction.Bottom, 0f },
         };
 
     [Theory]
     [MemberData(nameof(Ends), DisableDiscoveryEnumeration = true)]
-    public void TopAndBottomMoveAnUprightSliderToTheEndDrawnOnThatSide(Act act, float expected) {
+    public void TopAndBottomMoveAnUprightSliderToTheEndDrawnOnThatSide(InputAction act, float expected) {
         const float Initial = 30f;
         Key slider = new Key.Named(nameof(slider));
         Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
@@ -150,7 +150,7 @@ public sealed class PartTests(RasterFixture ui) {
         Mount start = ui.Open(new View.Flex(PhysicalAxis.Horizontal, face), new SKSize(400f, 300f));
         AccessibilityNode grip = Assert.Single(start.Spoken[RasterFixture.Pane].Flattened, static node => node.Role == AccessRole.Slider);
 
-        _ = Dispatch(start, (new InputEvent.Perform(act, new Target.Element(grip.Key)), 1, None));
+        _ = Dispatch(start, (new InputEvent.Perform(act, new EventTarget.Element(grip.Key)), 1, None));
 
         Assert.Equal(expected, Latest(edits, Initial), 1e-3f);
     }
@@ -366,17 +366,17 @@ public sealed class PartTests(RasterFixture ui) {
         AccessibilityNode left = Assert.Single(start.Spoken[RasterFixture.Pane].Flattened,
             static node => node.Spoken.Value.Exists(static value => value is AccessValue.Point { At.X: 0.25f }));
 
-        _ = Dispatch(start, (new InputEvent.Perform(Act.Home, new Target.Element(left.Key)), 1, None));
+        _ = Dispatch(start, (new InputEvent.Perform(InputAction.Home, new EventTarget.Element(left.Key)), 1, None));
 
         PlotPlane.Cartesian moved = Assert.IsType<PlotPlane.Cartesian>(Assert.Single(edits.Value).Change(view).ThrowIfFail());
         Assert.Equal((expected, 0.75f, view.Y), (moved.X.Domain.From, moved.X.Domain.To, moved.Y));
     }
 
-    public static TheoryData<Act, float, float> ReversedEnds => new() { { Act.Top, 20f, 0f }, { Act.Bottom, 100f, 80f } };
+    public static TheoryData<InputAction, float, float> ReversedEnds => new() { { InputAction.Top, 20f, 0f }, { InputAction.Bottom, 100f, 80f } };
 
     [Theory]
     [MemberData(nameof(ReversedEnds), DisableDiscoveryEnumeration = true)]
-    public void AReversedAxisPansToItsVisualEnd(Act act, float from, float to) {
+    public void AReversedAxisPansToItsVisualEnd(InputAction act, float from, float to) {
         Atom<Seq<Edit<PlotPlane>>> edits = Atom(Seq<Edit<PlotPlane>>());
         PlotPlane.Track view = new(PhysicalAxis.Vertical, new Axis.Linear(AxisRange.Validated(60f, 40f).ThrowIfFail()));
         Part.Navigate navigation = new(new Bound<PlotPlane>(RasterFixture.Pane, nameof(view), Some<PlotPlane>(view), Observe(edits)) { Settable = true }) {
@@ -390,7 +390,7 @@ public sealed class PartTests(RasterFixture ui) {
         Mount start = ui.Open(plot, new SKSize(400f, 300f));
         Key key = Assert.Single(start.Spoken[RasterFixture.Pane].Flattened).Key;
 
-        _ = Dispatch(start, (new InputEvent.Perform(act, new Target.Element(key)), 1, None));
+        _ = Dispatch(start, (new InputEvent.Perform(act, new EventTarget.Element(key)), 1, None));
 
         PlotPlane.Track moved = Assert.IsType<PlotPlane.Track>(Assert.Single(edits.Value).Change(view).ThrowIfFail());
         Assert.Equal((from, to), (moved.Axis.Domain.From, moved.Axis.Domain.To));

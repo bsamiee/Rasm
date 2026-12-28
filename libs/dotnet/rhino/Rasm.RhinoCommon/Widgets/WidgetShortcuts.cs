@@ -18,7 +18,7 @@ namespace Rasm.RhinoCommon.Widgets;
 
 internal sealed record WidgetShortcuts(uint Document, Func<Guid, Option<Key>> Focused, Func<Guid, bool> Hovered,
     Func<Guid, IO<bool>> Admitted, Func<WidgetShortcuts.Stroke, IO<Option<WidgetShortcuts.Match>>> Offer) {
-    internal readonly record struct Stroke(Guid Viewport, KeyName Key, KeyModifiers Modifiers) {
+    internal readonly record struct Stroke(Guid Viewport, KeyEquivalent Key, KeyModifiers Modifiers) {
         internal bool PlainText => Modifiers is KeyModifiers.None or KeyModifiers.Shift && Key.IsTextKey(Modifiers, ModifierConvention.Current);
 
         internal bool Available(rhino_input_state_flags state)
@@ -138,7 +138,7 @@ internal sealed record WidgetShortcuts(uint Document, Func<Guid, Option<Key>> Fo
         };
 
     [SupportedOSPlatform("macos")]
-    private static Option<KeyName> Struck(NSEvent current)
+    private static Option<KeyEquivalent> Struck(NSEvent current)
         => MacKeys.Of((current.ModifierFlags.HasFlag(NSEventModifierMask.CommandKeyMask)
             ? current.GetCharacters(NSEventModifierFlags.Command | (NSEventModifierFlags)(current.ModifierFlags & NSEventModifierMask.ShiftKeyMask))
             : current.CharactersIgnoringModifiers) ?? "", current.KeyCode);

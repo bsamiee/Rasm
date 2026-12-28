@@ -79,7 +79,7 @@ public sealed class RasterPaneHost : IPaneHost {
     private Option<Window> _window;
     private Option<PendingDrag> _pendingDrag;
     private Option<(Option<Key> Window, PaneTicket Ticket, SKPoint At, Transfer Transfer)> _drop;
-    private HashMap<Keys, (PaneTicket Ticket, KeyName Name)> _down;
+    private HashMap<Keys, (PaneTicket Ticket, KeyEquivalent Name)> _down;
     private Option<Key> _hovered;
     private Option<Key> _pressed;
     private Option<(Option<Key> Window, PointF At)> _pointed;
@@ -721,45 +721,45 @@ public sealed class RasterPaneHost : IPaneHost {
             .Fold(KeyModifiers.None, static (held, row) => held | row.Flag);
     }
 
-    public static Option<(KeyName Key, KeyModifiers Modifiers)> Keyed(KeyEventArgs args)
+    public static Option<(KeyEquivalent Key, KeyModifiers Modifiers)> Keyed(KeyEventArgs args)
         => (args.Key switch {
-            >= Keys.A and <= Keys.Z => Some<KeyName>((char)('a' + (args.Key - Keys.A))),
-            >= Keys.D0 and <= Keys.D9 => Some<KeyName>((char)('0' + (args.Key - Keys.D0))),
-            >= Keys.Keypad0 and <= Keys.Keypad9 => Some<KeyName>(ConsoleKey.NumPad0 + (args.Key - Keys.Keypad0)),
-            >= Keys.F1 and <= Keys.F12 => Some<KeyName>(ConsoleKey.F1 + (args.Key - Keys.F1)),
-            >= Keys.F13 and <= Keys.F24 => Some<KeyName>(ConsoleKey.F13 + (args.Key - Keys.F13)),
-            Keys.ContextMenu => Some<KeyName>(ConsoleKey.Applications),
-            Keys.Tab => Some<KeyName>(ConsoleKey.Tab),
-            Keys.Enter => Some<KeyName>(ConsoleKey.Enter),
-            Keys.Escape => Some<KeyName>(ConsoleKey.Escape),
-            Keys.Space => Some<KeyName>(ConsoleKey.Spacebar),
-            Keys.Backspace => Some<KeyName>(ConsoleKey.Backspace),
-            Keys.Delete => Some<KeyName>(ConsoleKey.Delete),
-            Keys.Insert => Some<KeyName>(ConsoleKey.Insert),
-            Keys.Home => Some<KeyName>(ConsoleKey.Home),
-            Keys.End => Some<KeyName>(ConsoleKey.End),
-            Keys.PageUp => Some<KeyName>(ConsoleKey.PageUp),
-            Keys.PageDown => Some<KeyName>(ConsoleKey.PageDown),
-            Keys.Left => Some<KeyName>(ConsoleKey.LeftArrow),
-            Keys.Right => Some<KeyName>(ConsoleKey.RightArrow),
-            Keys.Up => Some<KeyName>(ConsoleKey.UpArrow),
-            Keys.Down => Some<KeyName>(ConsoleKey.DownArrow),
-            Keys.Minus => Some<KeyName>('-'),
-            Keys.Subtract => Some<KeyName>(ConsoleKey.Subtract),
-            Keys.Add => Some<KeyName>(ConsoleKey.Add),
-            Keys.Multiply => Some<KeyName>(ConsoleKey.Multiply),
-            Keys.Equal => Some<KeyName>('='),
-            Keys.Comma => Some<KeyName>(','),
-            Keys.Period => Some<KeyName>('.'),
-            Keys.Decimal => Some<KeyName>(ConsoleKey.Decimal),
-            Keys.Semicolon => Some<KeyName>(';'),
-            Keys.Slash => Some<KeyName>('/'),
-            Keys.Divide => Some<KeyName>(ConsoleKey.Divide),
-            Keys.Grave => Some<KeyName>('`'),
-            Keys.LeftBracket => Some<KeyName>('['),
-            Keys.Backslash => Some<KeyName>('\\'),
-            Keys.RightBracket => Some<KeyName>(']'),
-            Keys.Quote => Some<KeyName>('\''),
+            >= Keys.A and <= Keys.Z => Some<KeyEquivalent>((char)('a' + (args.Key - Keys.A))),
+            >= Keys.D0 and <= Keys.D9 => Some<KeyEquivalent>((char)('0' + (args.Key - Keys.D0))),
+            >= Keys.Keypad0 and <= Keys.Keypad9 => Some<KeyEquivalent>(ConsoleKey.NumPad0 + (args.Key - Keys.Keypad0)),
+            >= Keys.F1 and <= Keys.F12 => Some<KeyEquivalent>(ConsoleKey.F1 + (args.Key - Keys.F1)),
+            >= Keys.F13 and <= Keys.F24 => Some<KeyEquivalent>(ConsoleKey.F13 + (args.Key - Keys.F13)),
+            Keys.ContextMenu => Some<KeyEquivalent>(ConsoleKey.Applications),
+            Keys.Tab => Some<KeyEquivalent>(ConsoleKey.Tab),
+            Keys.Enter => Some<KeyEquivalent>(ConsoleKey.Enter),
+            Keys.Escape => Some<KeyEquivalent>(ConsoleKey.Escape),
+            Keys.Space => Some<KeyEquivalent>(ConsoleKey.Spacebar),
+            Keys.Backspace => Some<KeyEquivalent>(ConsoleKey.Backspace),
+            Keys.Delete => Some<KeyEquivalent>(ConsoleKey.Delete),
+            Keys.Insert => Some<KeyEquivalent>(ConsoleKey.Insert),
+            Keys.Home => Some<KeyEquivalent>(ConsoleKey.Home),
+            Keys.End => Some<KeyEquivalent>(ConsoleKey.End),
+            Keys.PageUp => Some<KeyEquivalent>(ConsoleKey.PageUp),
+            Keys.PageDown => Some<KeyEquivalent>(ConsoleKey.PageDown),
+            Keys.Left => Some<KeyEquivalent>(ConsoleKey.LeftArrow),
+            Keys.Right => Some<KeyEquivalent>(ConsoleKey.RightArrow),
+            Keys.Up => Some<KeyEquivalent>(ConsoleKey.UpArrow),
+            Keys.Down => Some<KeyEquivalent>(ConsoleKey.DownArrow),
+            Keys.Minus => Some<KeyEquivalent>('-'),
+            Keys.Subtract => Some<KeyEquivalent>(ConsoleKey.Subtract),
+            Keys.Add => Some<KeyEquivalent>(ConsoleKey.Add),
+            Keys.Multiply => Some<KeyEquivalent>(ConsoleKey.Multiply),
+            Keys.Equal => Some<KeyEquivalent>('='),
+            Keys.Comma => Some<KeyEquivalent>(','),
+            Keys.Period => Some<KeyEquivalent>('.'),
+            Keys.Decimal => Some<KeyEquivalent>(ConsoleKey.Decimal),
+            Keys.Semicolon => Some<KeyEquivalent>(';'),
+            Keys.Slash => Some<KeyEquivalent>('/'),
+            Keys.Divide => Some<KeyEquivalent>(ConsoleKey.Divide),
+            Keys.Grave => Some<KeyEquivalent>('`'),
+            Keys.LeftBracket => Some<KeyEquivalent>('['),
+            Keys.Backslash => Some<KeyEquivalent>('\\'),
+            Keys.RightBracket => Some<KeyEquivalent>(']'),
+            Keys.Quote => Some<KeyEquivalent>('\''),
             _ => None,
         }).Map(key => (key, Modifiers(args.Modifiers)));
 
@@ -779,7 +779,7 @@ public sealed class RasterPaneHost : IPaneHost {
     private Option<Key> KeyboardPane(Option<Key> window) => window || _changes.Ledger.KeyboardOwner || _hovered;
 
     private bool Keyed(Option<Key> window, KeyEventArgs args) {
-        Option<(PaneTicket Ticket, KeyName Name)> prior = _down.Find(args.Key);
+        Option<(PaneTicket Ticket, KeyEquivalent Name)> prior = _down.Find(args.Key);
         Option<PaneTicket> owner = prior.Map(static held => held.Ticket)
             || KeyboardPane(window).Bind(_changes.Ledger.Panes.Find).Map(static held => held.Ticket);
         return (from ticket in owner.Filter(_changes.Ledger.Owns)
@@ -792,7 +792,7 @@ public sealed class RasterPaneHost : IPaneHost {
     }
 
     private bool Released(KeyEventArgs args) {
-        Option<(PaneTicket Ticket, KeyName Name)> chord = _down.Find(args.Key);
+        Option<(PaneTicket Ticket, KeyEquivalent Name)> chord = _down.Find(args.Key);
         _down = _down.Remove(args.Key);
         return chord.Filter(held => _changes.Ledger.Owns(held.Ticket)).Exists(held =>
             Sent(new HostSignal.Received(held.Ticket.Pane, new InputEvent.Released(held.Name) { Modifiers = Modifiers(args.Modifiers) })));
@@ -904,7 +904,7 @@ public sealed class RasterPaneHost : IPaneHost {
                 None: () => Some(_dockedTextInput));
             input.Iter(static held => held.Cancelled());
 
-            HashMap<Keys, (PaneTicket Ticket, KeyName Name)> down = _down.Filter((_, held) => _panes.Find(held.Ticket.Pane)
+            HashMap<Keys, (PaneTicket Ticket, KeyEquivalent Name)> down = _down.Filter((_, held) => _panes.Find(held.Ticket.Pane)
                 .Exists(pane => pane.Seat.Ticket == held.Ticket && ReferenceEquals(Seated(pane).Surface, surface)));
             Option<PaneTicket> focused = KeyboardPane(window).Bind(_changes.Ledger.Panes.Find).Map(static seat => seat.Ticket);
             _down = _down.RemoveRange(down.Keys);

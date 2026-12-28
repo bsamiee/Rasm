@@ -25,7 +25,7 @@ public closed partial record Part {
                 gesture => gesture is Gesture.Press press && (hit ?? bounds.Contains)(press.Pointer) ? [Run(bounds)] : Cancelled.ToSeq(),
                 Cancelled.ToSeq)));
 
-        internal bool CanPerform(Act act)
+        internal bool CanPerform(InputAction act)
             => act.SwitchPartially(
                 this,
                 @default: static (_, action) => action.Activates,
@@ -33,7 +33,7 @@ public closed partial record Part {
                 reset: static held => held.Reset.IsSome,
                 delete: static held => held.Delete.IsSome);
 
-        internal Option<IO<Unit>> Acted(Act act, SKRect bounds)
+        internal Option<IO<Unit>> Acted(InputAction act, SKRect bounds)
             => act.SwitchPartially(
                 (Press: this, Bounds: bounds),
                 @default: static (held, action) => action.Activates
@@ -76,14 +76,14 @@ public closed partial record Part {
             Chord or Browse => Some(CursorShape.Default),
         };
 
-    internal bool CanPerform(Act act, HitTarget aim)
+    internal bool CanPerform(InputAction act, HitTarget aim)
         => this switch {
             Drag drag => drag.Performs(act, aim),
             Enter enter => enter.CanPerform(act),
             Select select => select.CanPerform(act),
             Press press => press.CanPerform(act),
             Browse => act.Activates,
-            Chord => act == Act.Cancel,
+            Chord => act == InputAction.Cancel,
             Choose or Navigate or Trace => aim.Performed(this, new Gesture.Perform(act)).IsSome,
         };
 

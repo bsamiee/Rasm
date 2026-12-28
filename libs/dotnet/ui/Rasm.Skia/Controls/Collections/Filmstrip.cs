@@ -41,7 +41,7 @@ public closed record FrameComposition {
 }
 
 public sealed partial record CollectionView<T> where T : notnull {
-    private static readonly Key s_cancel = new Key.Named(nameof(Act.Cancel));
+    private static readonly Key s_cancel = new Key.Named(nameof(InputAction.Cancel));
 
     private View Frames(Projection projection, Context context, Arrangement.Frames frames) {
         SolvedTheme theme = context.Theme;
@@ -301,7 +301,7 @@ public sealed partial record CollectionView<T> where T : notnull {
             Behavior = transfers,
         };
         return Cancelled.Map<View>(cancel => {
-            View dismiss = Form.Dismiss(s_cancel, Readout.Words.Write(context.Format.Culture, nameof(Act.Cancel)), cancel);
+            View dismiss = Form.Dismiss(s_cancel, Readout.Words.Write(context.Format.Culture, nameof(InputAction.Cancel)), cancel);
             return new Flex(PhysicalAxis.Horizontal, scrolled, dismiss with {
                 Spoken = dismiss.Spoken with { Shortcut = new Shortcut.Pressed(ConsoleKey.Escape) { Modifiers = KeyModifiers.None } },
             }) {

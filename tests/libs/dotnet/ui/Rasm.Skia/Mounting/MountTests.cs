@@ -167,7 +167,7 @@ public sealed class MountTests(RasterFixture raster) {
             .ThrowIfFail().Next;
         Mount atOwner = mounted.Focus(Some(owner.Under(pane)), NodaTime.Duration.FromMilliseconds(10)).Next;
         Assert.Equal(Some(owner.Under(pane)), atOwner.Focused);
-        Mount opened = atOwner.Receive(pane, new InputEvent.Perform(Act.Press, new Target.Focused()), NodaTime.Duration.FromMilliseconds(20)).Next;
+        Mount opened = atOwner.Receive(pane, new InputEvent.Perform(InputAction.Press, new EventTarget.Focused()), NodaTime.Duration.FromMilliseconds(20)).Next;
         Assert.Equal(Some(inside.Under(owner.Under(pane))), opened.Focused);
 
         (Mount traversed, _) = opened.Receive(pane, new InputEvent.Pressed(ConsoleKey.Tab), NodaTime.Duration.FromMilliseconds(30));

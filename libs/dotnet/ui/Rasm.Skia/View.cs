@@ -340,10 +340,10 @@ public closed record Trigger {
 
     public sealed record Held : Trigger;
 
-    internal Seq<Act> Acts
+    internal Seq<InputAction> Acts
         => this switch {
-            Press or Typed => [Act.Press, Act.Confirm],
-            Secondary or Held => [Act.ShowMenu],
+            Press or Typed => [InputAction.Press, InputAction.Confirm],
+            Secondary or Held => [InputAction.ShowMenu],
             Hover => [],
         };
 

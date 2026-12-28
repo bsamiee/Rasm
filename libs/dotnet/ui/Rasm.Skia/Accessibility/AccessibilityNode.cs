@@ -10,7 +10,7 @@ namespace Rasm.Skia.Accessibility;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record AccessibilityNode(Key Key, AccessRole Role, Accessible Spoken, Seq<Act> Actions, Phase Phase, SKRect Frame, Seq<AccessibilityNode> Children) {
+public sealed record AccessibilityNode(Key Key, AccessRole Role, Accessible Spoken, Seq<InputAction> Actions, Phase Phase, SKRect Frame, Seq<AccessibilityNode> Children) {
     internal Seq<Key> Path {
         get;
         init {
@@ -36,11 +36,11 @@ public sealed record AccessibilityNode(Key Key, AccessRole Role, Accessible Spok
 
     public bool Enabled => !Phase.Has(StyleState.Disabled);
 
-    public bool Focusable => Enabled && Actions.Exists(static act => act != Act.ScrollToVisible);
+    public bool Focusable => Enabled && Actions.Exists(static act => act != InputAction.ScrollToVisible);
 
-    public bool Offers(Act act) => Enabled && Actions.Exists(act.Equals);
+    public bool Offers(InputAction act) => Enabled && Actions.Exists(act.Equals);
 
-    public Option<InputEvent> Perform(Act act) => Offers(act) ? Some<InputEvent>(new InputEvent.Perform(act, new Target.Element(FullPath))) : None;
+    public Option<InputEvent> Perform(InputAction act) => Offers(act) ? Some<InputEvent>(new InputEvent.Perform(act, new EventTarget.Element(FullPath))) : None;
 
     // --- [VALUES]
 

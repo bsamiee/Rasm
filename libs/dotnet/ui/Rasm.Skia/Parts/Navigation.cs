@@ -86,7 +86,7 @@ public closed partial record Part {
             => CanMove ? aim.Frame.Bind(frame => Tracking(frame, Extent(aim), discrete: true).Stepped(gesture)) : None;
 
         private Option<PlotPlane> Commanded(PlotFrame frame, PlotPlane start, Gesture.Perform perform, SKPoint center, float extent)
-            => perform.Act.SwitchPartially(
+            => perform.Action.SwitchPartially(
                 (Navigate: this, Frame: frame, Start: start, Center: center, Extent: extent, Fine: perform.Convention.Bypasses(perform.Modifiers) ? (float)Gear.Fine.Factor : 1f),
                 @default: static (held, act) => act.Toward.Filter(toward => held.Navigate.Free.Contains(toward.Along) && held.Start.Dimension(toward.Along).IsSome).Bind(toward =>
                     toward.Granularity.Distance(held.Extent * held.Fine, held.Frame.Pixels(toward.Along)).Match(

@@ -81,9 +81,9 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
         Mount mount = raster.Open(new View.Layers(new View.Text("Read ", link, " now")), new SKSize(300f, 100f));
         AccessibilityNode spoken = Assert.Single(mount.Spoken[RasterFixture.Pane].Flattened, static node => node.Role == AccessRole.Link);
         Assert.Equal(Some("guide"), spoken.Spoken.Label);
-        Assert.Contains(Act.Press, spoken.Actions);
+        Assert.Contains(InputAction.Press, spoken.Actions);
 
-        (_, Dispatch action) = mount.Receive(RasterFixture.Pane, new InputEvent.Perform(Act.Press, new Target.Element(spoken.Key)), NodaTime.Duration.Zero);
+        (_, Dispatch action) = mount.Receive(RasterFixture.Pane, new InputEvent.Perform(InputAction.Press, new EventTarget.Element(spoken.Key)), NodaTime.Duration.Zero);
         await action.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(1, activated.Value);
@@ -110,7 +110,7 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
         AccessibilityTree tree = raster.Open(text, new SKSize(240f, 80f)).Spoken[RasterFixture.Pane];
         AccessibilityNode button = Assert.Single(tree.Flattened, static node => node.Role == AccessRole.Button);
 
-        Assert.Contains(Act.Press, button.Actions);
+        Assert.Contains(InputAction.Press, button.Actions);
         Assert.True(button.Spoken.Label.IsNone);
     }
 

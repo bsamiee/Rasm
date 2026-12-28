@@ -17,10 +17,10 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
     private sealed record References(HashMap<Key, Seq<(LayoutNode Layout, bool Secret)>> Nodes, HashMap<Seq<Key>, bool> Targets);
 
     private sealed record Scope(Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> Owner, Seq<HashSet<Seq<Key>>> SelectionTargets,
-        bool Absorbed, bool Secret, Accessible Inherited, Seq<Act> InheritedActs, HashSet<string> Superseded, HashMap<Seq<Key>, AccessGrid> Cells);
+        bool Absorbed, bool Secret, Accessible Inherited, Seq<InputAction> InheritedActs, HashSet<string> Superseded, HashMap<Seq<Key>, AccessGrid> Cells);
 
-    private static readonly Seq<Act> s_offered = toSeq(Act.Items).Filter(static act => act.Offered || act == Act.SelectAll).Strict();
-    private static readonly Seq<Act> s_directions = toSeq(Act.Items).Filter(static act => act.Toward.IsSome).Strict();
+    private static readonly Seq<InputAction> s_offered = toSeq(InputAction.Items).Filter(static act => act.Offered || act == InputAction.SelectAll).Strict();
+    private static readonly Seq<InputAction> s_directions = toSeq(InputAction.Items).Filter(static act => act.Toward.IsSome).Strict();
 
     private References Refs => field ??= ReferencesIn(tree.Layout);
 
@@ -100,7 +100,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
         bool labelled = referenced.IfNone(noneValue: false);
         bool protectedContent = scope.Secret || DeclaredSecret(layout) || collapsedFace.Exists(DeclaredSecret);
         bool secret = protectedContent || Masked(layout) || collapsedFace.Exists(static face => Masked(face));
-        (Accessible rawAccessible, Seq<Act> acts) = Labeled(layout, scope.Absorbed && referenced.IsNone, protectedContent);
+        (Accessible rawAccessible, Seq<InputAction> acts) = Labeled(layout, scope.Absorbed && referenced.IsNone, protectedContent);
         Accessible accessible = collapsedFace.Map(child => rawAccessible.Combine(child.View.Spoken) with {
             Role = child.View.Spoken.Role == Some(AccessRole.MenuButton) ? child.View.Spoken.Role : rawAccessible.Role,
         }).IfNone(rawAccessible);
@@ -124,9 +124,9 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
             .Map(scope.Superseded.TryAdd).IfNone(scope.Superseded);
         bool covered = here.IsSome || semanticRole.Map(static held => held.NamedByContents).IfNone(scope.Absorbed);
         bool canAct = native.IsNone && !phase.Has(StyleState.Disabled);
-        Seq<Act> ownActions = canAct ? control.Map(part => Offered(part, layout.Path, secret)).IfNone([]) + acts : [];
-        Seq<Act> childActs = !canAct || (shown.IsSome && !ownActions.IsEmpty) ? [] : shown.IsSome ? scope.InheritedActs
-            : scope.InheritedActs + (layout.Children.Count is 1 ? acts : acts.Filter(static act => act == Act.ShowMenu));
+        Seq<InputAction> ownActions = canAct ? control.Map(part => Offered(part, layout.Path, secret)).IfNone([]) + acts : [];
+        Seq<InputAction> childActs = !canAct || (shown.IsSome && !ownActions.IsEmpty) ? [] : shown.IsSome ? scope.InheritedActs
+            : scope.InheritedActs + (layout.Children.Count is 1 ? acts : acts.Filter(static act => act == InputAction.ShowMenu));
         Accessible passed = shown.IsSome ? Accessible.Derived
             : layout.Children.Count is 1 ? merged
             : new Accessible { Label = merged.Label, Help = merged.Help, Shortcut = merged.Shortcut, LabelledBy = merged.LabelledBy, Live = merged.Live };
@@ -171,7 +171,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
                        Collection = items.Collection,
                        Grid = grid,
                    };
-                   Seq<Act> actions = ownActions.IsEmpty ? [] : (ownActions + scope.InheritedActs).Distinct().Strict();
+                   Seq<InputAction> actions = ownActions.IsEmpty ? [] : (ownActions + scope.InheritedActs).Distinct().Strict();
                    return Seq(new AccessibilityNode(native.IfNone(() => new Key.Path(layout.Path)), item.Role, spoken, actions, phase, item.Frame, children) {
                        Path = layout.Path,
                        Clip = Some(tree.Visible(layout.Path).IfNone(SKRect.Empty)),
@@ -198,17 +198,17 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
                 IsSecret = masked,
             }).Strict()).IfNone([]);
 
-    private Seq<Act> Offered(PartOwner owner, Seq<Key> path, bool secret) {
+    private Seq<InputAction> Offered(PartOwner owner, Seq<Key> path, bool secret) {
         HitTarget target = new(tree, owner, path);
-        return owner.Enabled ? s_offered.Filter(act => (!secret || (act != Act.Copy && act != Act.Cut && act != Act.SelectAll))
-            && (act != Act.ShowMenu || owner.Part is not Part.Choose)
-            && (owner.Part.CanPerform(act, target) || (act == Act.Press && owner.Part is Part.Choose choice
+        return owner.Enabled ? s_offered.Filter(act => (!secret || (act != InputAction.Copy && act != InputAction.Cut && act != InputAction.SelectAll))
+            && (act != InputAction.ShowMenu || owner.Part is not Part.Choose)
+            && (owner.Part.CanPerform(act, target) || (act == InputAction.Press && owner.Part is Part.Choose choice
                 && choice.Acted(new Gesture.Perform(act) { Modifiers = KeyModifiers.Primary }, target).IsSome))).Strict() : [];
     }
 
     // --- [DESCRIPTIONS]
 
-    private (Accessible Spoken, Seq<Act> Acts) Labeled(LayoutNode layout, bool absorbed, bool secret) {
+    private (Accessible Spoken, Seq<InputAction> Acts) Labeled(LayoutNode layout, bool absorbed, bool secret) {
         View view = layout.View;
         bool expanded = open.Contains(layout.Path);
         Option<AccessRole> interaction = view.Behavior.Link.Map(static _ => AccessRole.Link) || view.Behavior.Part.Bind(static part => part switch {
@@ -217,9 +217,9 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
             Part.Press or Part.Browse => Some(AccessRole.Button),
             Part.Choose or Part.Drag or Part.Navigate or Part.Trace => None,
         });
-        (Accessible description, Seq<Act> acts) = view switch {
+        (Accessible description, Seq<InputAction> acts) = view switch {
             View.Opening opening when new OpenedView(layout, opening).IsSubmenu => (new Accessible { Expanded = expanded }, opening.Trigger.Acts
-                + (expanded ? Seq(Act.Left, Act.Right) : Seq(tree.Layout.Cascade.Theme.Host.Format.Culture.TextInfo.IsRightToLeft ? Act.Left : Act.Right))),
+                + (expanded ? Seq(InputAction.Left, InputAction.Right) : Seq(tree.Layout.Cascade.Theme.Host.Format.Culture.TextInfo.IsRightToLeft ? InputAction.Left : InputAction.Right))),
             View.Opening { Trigger: var trigger }
                 => (trigger.AnchorRole.Map(role => new Accessible { Role = role, Expanded = expanded }).IfNone(Accessible.Derived), trigger.Acts),
             View.Native => (new Accessible { Role = AccessRole.Group }, []),
@@ -239,7 +239,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
             }).IfNone((Accessible.Derived, [])),
             View.Text when !absorbed && !secret => (new Accessible { Role = interaction || Some(AccessRole.Text) }, []),
             View.Plotted { Crosshair.IsSome: true } when !absorbed => layout.Preorder.Choose(static mark => mark.View.Key.IsSome ? mark.View.Inspectable : None).Strict() switch {
-                [] => (Accessible.Derived, Seq<Act>()),
+                [] => (Accessible.Derived, Seq<InputAction>()),
                 var inspectable => (new Accessible { Role = AccessRole.Image },
                     s_directions.Filter(act => act.Toward.Exists(bearing => inspectable.Exists(figure => figure.Walks(bearing.Along))))),
             },
@@ -269,7 +269,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
                              };
                          }),
                      },
-                 }).IfNone(described), view.Behavior.Menu.IsEmpty ? acts : acts.Add(Act.ShowMenu));
+                 }).IfNone(described), view.Behavior.Menu.IsEmpty ? acts : acts.Add(InputAction.ShowMenu));
     }
 
     private static Accessible Text(LayoutNode layout, Phase phase, Option<PartOwner> control, Accessible spoken, bool secret) {

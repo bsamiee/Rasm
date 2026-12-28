@@ -101,7 +101,7 @@ internal closed record PointerCapture {
         SKPoint at = pointer.At;
         Mount dismissed = mount.Routed((mount.Pointers.Dismissed with { Coasts = [] }).Uncaptured);
         Seq<OpenedView> outside = mount.Laid.Openings.Layers(map).Filter(static held => held.Dismisses).Rev().TakeWhile(held => !(held.Pane == pane
-            || ((held.Acts.IsEmpty || held.Acts.Exists(static act => act == Act.Press)) && map.Tree(held.Anchor)
+            || ((held.Acts.IsEmpty || held.Acts.Exists(static act => act == InputAction.Press)) && map.Tree(held.Anchor)
                 .Exists(tree => tree.Pane == pane && tree.Frame(held.Anchor).Exists(frame => frame.Contains(at)))))).Strict();
         Mount ready = outside.IsEmpty ? dismissed : dismissed.Closed(outside).Handled;
         return outside.Exists(static held => held.Opening.Tier == Tier.Modal) ? ready : Engaged(ready, pane, pointer, now);
@@ -116,7 +116,7 @@ internal closed record PointerCapture {
             || (from top in hits.Head
                 from scroller in Pointers.Thumb(map, top)
                 select (mount with { Pointers = mount.Pointers with { Capture = new Handle(top, at, scroller.Value) } }).Handled)
-            || mount.Chained(map, map.Chain(hits), hits.Head, Act.Press, Pointers.Staged(map, pane, at), (owner, over) => Pressed(mount, owner, over, pointer, now))
+            || mount.Chained(map, map.Chain(hits), hits.Head, InputAction.Press, Pointers.Staged(map, pane, at), (owner, over) => Pressed(mount, owner, over, pointer, now))
             || (from over in hits.Head
                 from field in map.Node(over).Filter(static layout => layout.View.Style.Role.Exists(static role => role.Is(StyleRole.Field)))
                 from entry in field.Preorder.Choose(layout => map.EnabledPartAt(layout.Path)).Find(static owner => owner.Part is Parts.Part.Enter or Parts.Part.Select)

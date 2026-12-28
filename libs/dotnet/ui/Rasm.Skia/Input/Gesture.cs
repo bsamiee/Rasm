@@ -80,7 +80,7 @@ internal closed record Gesture(KeyModifiers Modifiers = KeyModifiers.None) {
         public float Rotation { get; init => field = InputCoordinates.Finite(value); } = InputCoordinates.Finite(Rotation);
     }
 
-    internal sealed record Perform(Act Act) : Gesture;
+    internal sealed record Perform(InputAction Action) : Gesture;
 
     internal sealed record Text(InputEvent.TextInput Input) : Gesture(Input.Modifiers);
 
@@ -147,11 +147,11 @@ internal sealed record HitTarget(PaneTree Tree, PartOwner Owner, Seq<Key> Hit) {
 
     internal Option<Reply> Performed(Part part, Gesture gesture)
         => (part, gesture) switch {
-            (Part.Press press, Gesture.Perform perform) => press.Acted(perform.Act, Owner.Bounds).Map(static effect => new Reply([effect], None)),
+            (Part.Press press, Gesture.Perform perform) => press.Acted(perform.Action, Owner.Bounds).Map(static effect => new Reply([effect], None)),
             (Part.Choose choose, Gesture.Perform perform) => choose.Acted(perform, this),
             (Part.Select select, Gesture.Perform or Gesture.EditText) => select.Acted(gesture, this),
-            (Part.Chord chord, Gesture.Perform { Act: var act }) when act == Act.Cancel => new Reply(chord.Dropped, None),
-            (Part.Browse, Gesture.Perform { Act.Activates: true }) => new Reply([], None),
+            (Part.Chord chord, Gesture.Perform { Action: var act }) when act == InputAction.Cancel => new Reply(chord.Dropped, None),
+            (Part.Browse, Gesture.Perform { Action.Activates: true }) => new Reply([], None),
             (Part.Drag drag, _) => drag.Acted(gesture, this),
             (Part.Navigate navigate, _) => navigate.Acted(gesture, this),
             (Part.Enter enter, _) => enter.Edited(gesture, this),

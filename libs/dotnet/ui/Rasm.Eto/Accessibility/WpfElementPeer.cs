@@ -198,7 +198,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
     public override object? GetPattern(PatternInterface patternInterface)
         => (patternInterface switch {
             PatternInterface.Invoke => !Node.Role.Toggleable && Activation.IsSome,
-            PatternInterface.Toggle => Node.Role.Toggleable && Node.Offers(Act.Press),
+            PatternInterface.Toggle => Node.Role.Toggleable && Node.Offers(InputAction.Press),
             PatternInterface.RangeValue => Node.Role != AccessRole.ScrollArea && Range.IsSome,
             PatternInterface.Scroll => Node.Role == AccessRole.ScrollArea && Node.Spoken.Orientation.IsSome && Range.IsSome,
             PatternInterface.ScrollItem => CanScrollIntoView,
@@ -215,7 +215,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
             _ => false,
         }) ? this : null;
 
-    private Option<Act> Activation => (Node.CanSelect && SelectionItem ? Seq(Act.Confirm) : Seq(Act.Press, Act.Confirm)).Find(Node.Offers);
+    private Option<InputAction> Activation => (Node.CanSelect && SelectionItem ? Seq(InputAction.Confirm) : Seq(InputAction.Press, InputAction.Confirm)).Find(Node.Offers);
 
     private Option<AccessRange> Range => Node.Range(_surface.Entering);
 
@@ -227,7 +227,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
 
     ToggleState IToggleProvider.ToggleState => Toggled(Node);
 
-    void IToggleProvider.Toggle() => Acted(Act.Press);
+    void IToggleProvider.Toggle() => Acted(InputAction.Press);
 
     double IRangeValueProvider.Value => Range.Map(static range => range.Value).IfNone(double.NaN);
 
@@ -277,10 +277,10 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
             .Iter(_ => Acted(ExpandAction(wanted).IfNone(static () => throw new InvalidOperationException(nameof(IExpandCollapseProvider)))));
     }
 
-    private Option<Act> ExpandAction(bool wanted)
+    private Option<InputAction> ExpandAction(bool wanted)
         => Node.Role == AccessRole.MenuItem
-            ? Some(_surface.Tree.Format.Culture.TextInfo.IsRightToLeft == wanted ? Act.Left : Act.Right).Filter(Node.Offers)
-            : Node.Role == AccessRole.TreeItem ? None : Activation || Seq(Act.ShowMenu).Find(Node.Offers);
+            ? Some(_surface.Tree.Format.Culture.TextInfo.IsRightToLeft == wanted ? InputAction.Left : InputAction.Right).Filter(Node.Offers)
+            : Node.Role == AccessRole.TreeItem ? None : Activation || Seq(InputAction.ShowMenu).Find(Node.Offers);
 
     private static ToggleState Toggled(AccessibilityNode held)
         => (held.Selected, held.Phase.Has(StyleState.Mixed)) switch {
@@ -349,12 +349,12 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
             return;
         }
 
-        Option<Act> action = amount switch {
-            ScrollAmount.SmallIncrement => Some(axis.Map(horizontal: Act.Right, vertical: Act.Down)),
-            ScrollAmount.LargeIncrement => Some(Act.PageDown),
-            ScrollAmount.SmallDecrement => Some(axis.Map(horizontal: Act.Left, vertical: Act.Up)),
-            ScrollAmount.LargeDecrement => Some(Act.PageUp),
-            ScrollAmount.NoAmount => Option<Act>.None,
+        Option<InputAction> action = amount switch {
+            ScrollAmount.SmallIncrement => Some(axis.Map(horizontal: InputAction.Right, vertical: InputAction.Down)),
+            ScrollAmount.LargeIncrement => Some(InputAction.PageDown),
+            ScrollAmount.SmallDecrement => Some(axis.Map(horizontal: InputAction.Left, vertical: InputAction.Up)),
+            ScrollAmount.LargeDecrement => Some(InputAction.PageUp),
+            ScrollAmount.NoAmount => Option<InputAction>.None,
         };
         ignore(action.Bind(Node.Perform).Exists(Send));
     }
@@ -377,7 +377,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
 
     void IScrollItemProvider.ScrollIntoView() => ShowText();
 
-    private bool CanScrollIntoView => Node.Enabled && (Node.Offers(Act.ScrollToVisible) || ScrollAncestor.IsSome);
+    private bool CanScrollIntoView => Node.Enabled && (Node.Offers(InputAction.ScrollToVisible) || ScrollAncestor.IsSome);
 
     private Option<(AccessibilityNode Node, PhysicalAxis Axis, AccessRange Range)> ScrollAncestor
         => (from ancestor in _surface.Tree.Ancestors(path)
@@ -497,7 +497,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
         ignore(Send(text.Select(span, affinity).Filter(_ => current).IfNone(static () => throw new InvalidOperationException(nameof(ITextRangeProvider.Select)))));
     }
 
-    internal void ShowText() => ignore(CanScrollIntoView && Send(new InputEvent.Perform(Act.ScrollToVisible, new Target.Element(path))));
+    internal void ShowText() => ignore(CanScrollIntoView && Send(new InputEvent.Perform(InputAction.ScrollToVisible, new EventTarget.Element(path))));
 
     internal void ShowText((int Start, int End) span, Option<CaretAffinity> affinity, bool alignToTop) {
         Seq<SKRect> rects = Text.Rectangles(span, affinity);
@@ -535,11 +535,11 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
 
     void IVirtualizedItemProvider.Realize()
         => ignore(Node.Spoken.Collection.Bind(static collection => collection.VirtualKey)
-            .Exists(target => _surface.Send(new InputEvent.Perform(Act.ScrollToVisible, new Target.Element(target)))));
+            .Exists(target => _surface.Send(new InputEvent.Perform(InputAction.ScrollToVisible, new EventTarget.Element(target)))));
 
     // --- [ACTIONS]
 
-    private void Acted(Act act) {
+    private void Acted(InputAction act) {
         RequireEnabled();
         ignore(Send(Node.Perform(act).IfNone(() => throw new InvalidOperationException(act.Name))));
     }

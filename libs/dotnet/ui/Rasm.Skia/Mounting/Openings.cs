@@ -14,7 +14,7 @@ namespace Rasm.Skia.Mounting;
 internal sealed record OpenedView(LayoutNode Owner, View.Opening Opening) {
     internal Key Pane => new Key.Path(Owner.Path);
     internal Seq<Key> Anchor => Owner.Path;
-    internal Seq<Act> Acts => Opening.Trigger.Acts;
+    internal Seq<InputAction> Acts => Opening.Trigger.Acts;
     internal Option<NodaTime.Duration> Delay => Opening.Trigger.Hovered;
     internal bool Dismisses => Opening.Dismissed.IsSome || !Acts.IsEmpty;
     internal bool IsSubmenu => Opening.Tier == Tier.Menu && Owner.View.Spoken.Role == Some(AccessRole.MenuItem);

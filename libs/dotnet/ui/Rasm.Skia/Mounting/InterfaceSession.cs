@@ -29,7 +29,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         internal Option<(string Query, Seq<Row<TState>> Rows)> Search { get; init; }
         internal Option<UnitPoint> DockEdge { get; init; }
         internal Option<Key> SceneHover { get; init; }
-        internal HashMap<KeyName, (KeyModifiers Modifiers, IO<Unit> Released)> Holding { get; init; }
+        internal HashMap<KeyEquivalent, (KeyModifiers Modifiers, IO<Unit> Released)> Holding { get; init; }
         internal Option<PendingChord<Binding>> Pending { get; init; }
         internal LivePictures.State Pictures { get; init; } = new();
         internal FrameSchedule Schedule { get; init; } = new FrameSchedule.Event();
@@ -291,7 +291,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
            select (answered.Next, settled.Dispatch.Combine(released.Dispatch).Combine(answered.Dispatch));
 
     private Option<Fin<(Held Next, Dispatch Dispatch)>> Chorded(Held held, InputEvent.Pressed pressed, KeyModifiers modifiers) {
-        KeyName key = pressed.CanonicalKey;
+        KeyEquivalent key = pressed.CanonicalKey;
         return (key is ConsoleKey.Escape ? Cancelled(held with { Pending = None }) : Matched())
             .Map(static struck => struck.Map(static done => (done.Next, done.Dispatch with { Taken = true })));
 
@@ -369,7 +369,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         };
 
     private static (Held Next, Dispatch Dispatch) Unheld(Held held, Func<KeyModifiers, bool> ends) {
-        HashMap<KeyName, (KeyModifiers Modifiers, IO<Unit> Released)> released = held.Holding.Filter(holding => ends(holding.Modifiers));
+        HashMap<KeyEquivalent, (KeyModifiers Modifiers, IO<Unit> Released)> released = held.Holding.Filter(holding => ends(holding.Modifiers));
         return (held with { Holding = held.Holding.RemoveRange(released.Keys) }, Dispatch.Empty with { Effects = toSeq(released.Values).Map(static holding => holding.Released) });
     }
 

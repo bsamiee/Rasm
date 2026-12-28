@@ -95,7 +95,7 @@ internal sealed class EtoTextInput : IDisposable {
         _ending = None;
         _current().Filter(session => session.Pane == ended.Pane && session.Field == ended.Field
             && session.Revision == ended.Revision && session.IsComposing)
-            .Iter(session => ignore(_send(session.Pane, new InputEvent.Perform(Act.Cancel, new Target.Focused()))));
+            .Iter(session => ignore(_send(session.Pane, new InputEvent.Perform(InputAction.Cancel, new EventTarget.Focused()))));
     }
 
     private void Bounded(object? sender, TextInsertionBoundsEventArgs args)

@@ -227,7 +227,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         AccessibilityNode done = Assert.Single(shown.Spoken[RasterFixture.Pane].Flattened,
             static node => node.Role == AccessRole.Button && node.Phase.Has(StyleState.Primary));
 
-        _ = Dispatch(shown, (new InputEvent.Perform(Act.Confirm, new Target.Element(done.Key)), 1, None));
+        _ = Dispatch(shown, (new InputEvent.Perform(InputAction.Confirm, new EventTarget.Element(done.Key)), 1, None));
 
         Assert.True(done.Phase.Has(StyleState.Disabled));
         Assert.Empty(finished.Value);
@@ -471,13 +471,13 @@ public sealed class ControlsTests(RasterFixture ui) {
             Settable = true,
         };
         Mount shown = ui.Open(new Slider<double>(gain), new SKSize(400f, 300f));
-        InputEvent.Perform confirm = new(Act.Confirm, new Target.Focused());
+        InputEvent.Perform confirm = new(InputAction.Confirm, new EventTarget.Focused());
         Mount refused = Dispatch(shown,
-            (new InputEvent.Perform(Act.Next, new Target.Focused()), 1, None),
+            (new InputEvent.Perform(InputAction.Next, new EventTarget.Focused()), 1, None),
             (new InputEvent.Pressed('9'), 2, None),
             (confirm, 3, None));
         Assert.DoesNotContain(changes.Value, static edit => edit.Phase == EditPhase.Commit);
-        Mount next = cancel ? Dispatch(refused, (new InputEvent.Perform(Act.Cancel, new Target.Focused()), 4, None)) : refused;
+        Mount next = cancel ? Dispatch(refused, (new InputEvent.Perform(InputAction.Cancel, new EventTarget.Focused()), 4, None)) : refused;
         _ = Dispatch(next, (confirm, 5, None));
 
         Seq<double> committed = changes.Value.Filter(static edit => edit.Phase == EditPhase.Commit).Map(static edit => edit.Change(1d).ThrowIfFail());
@@ -845,13 +845,13 @@ public sealed class ControlsTests(RasterFixture ui) {
         SKRect frame = Assert.Single(start.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, new Key.Named(rows[1].Code))).Frame;
         SKPoint at = new(frame.MidX, frame.MidY);
         Mount cancelled = Dispatch(start, (Pointer(EditPhase.Begin, at), 1, None), (Pointer(EditPhase.Cancel, at), 2, None));
-        Mount opened = Dispatch(cancelled, (new InputEvent.Perform(Act.ShowMenu, new Target.At(at)), 3, None));
+        Mount opened = Dispatch(cancelled, (new InputEvent.Perform(InputAction.ShowMenu, new EventTarget.At(at)), 3, None));
         Assert.Empty(activated.Value);
         MountedPane menu = Assert.Single(opened.Panes, static pane => !pane.Pane.Equals(RasterFixture.Pane));
         Seq<AccessibilityNode> commands = opened.Spoken[menu.Pane].Flattened;
         Assert.DoesNotContain(commands, node => node.Spoken.Label == Some(rows[0].Code));
         AccessibilityNode command = Assert.Single(commands, node => node.Spoken.Label == Some(rows[1].Code));
-        Dispatch invoked = opened.Receive(menu.Pane, new InputEvent.Perform(Act.Press, new Target.Element(command.Key)), NodaTime.Duration.FromMilliseconds(4)).Dispatch;
+        Dispatch invoked = opened.Receive(menu.Pane, new InputEvent.Perform(InputAction.Press, new EventTarget.Element(command.Key)), NodaTime.Duration.FromMilliseconds(4)).Dispatch;
         invoked.Effects.Iter(static effect => effect.Run());
         Assert.Equal(rows[1], Assert.Single(activated.Value));
     }

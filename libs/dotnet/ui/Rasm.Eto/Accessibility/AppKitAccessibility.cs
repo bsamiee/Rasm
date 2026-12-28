@@ -17,11 +17,11 @@ namespace Rasm.Eto.Accessibility;
 
 [SupportedOSPlatform("macos")]
 internal sealed class AppKitAccessibility : NSAccessibilityElement {
-    private static readonly HashMap<string, Act> s_actions = HashMap(
-        ("accessibilityPerformPress", Act.Press), ("accessibilityPerformIncrement", Act.Increment),
-        ("accessibilityPerformDecrement", Act.Decrement), ("accessibilityPerformShowMenu", Act.ShowMenu),
-        ("accessibilityPerformCancel", Act.Cancel), ("accessibilityPerformConfirm", Act.Confirm),
-        ("accessibilityPerformDelete", Act.Delete));
+    private static readonly HashMap<string, InputAction> s_actions = HashMap(
+        ("accessibilityPerformPress", InputAction.Press), ("accessibilityPerformIncrement", InputAction.Increment),
+        ("accessibilityPerformDecrement", InputAction.Decrement), ("accessibilityPerformShowMenu", InputAction.ShowMenu),
+        ("accessibilityPerformCancel", InputAction.Cancel), ("accessibilityPerformConfirm", InputAction.Confirm),
+        ("accessibilityPerformDelete", InputAction.Delete));
 
     private readonly AppKitAccessibilityTree? _tree;
     private readonly Option<Key> _target;
@@ -355,7 +355,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
 
     public override bool IsAccessibilitySelectorAllowed(Selector selector)
         => selector.Name switch {
-            "accessibilityPerformPick" => Current.Exists(static held => held.Node.Role.Selectable && held.Node.Offers(Act.Press)),
+            "accessibilityPerformPick" => Current.Exists(static held => held.Node.Role.Selectable && held.Node.Offers(InputAction.Press)),
             "setAccessibilityValue:" => Current.Exists(static held => held.Node.WritableRange(held.Tree.Entering).IsSome
                 || held.Node.Text(held.Tree.Entering).Writable),
             "setAccessibilityFocused:" => Current.Exists(static held => held.Node.Focusable),
@@ -378,22 +378,22 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
                 .IfNone(() => base.IsAccessibilitySelectorAllowed(selector)),
         };
 
-    private bool Sent(Act act, bool pick = false)
+    private bool Sent(InputAction act, bool pick = false)
         => Current.Exists(held => (!pick || held.Node.Role.Selectable) && held.Node.Perform(act).Exists(held.Tree.Send));
 
-    public override bool AccessibilityPerformPress() => Sent(Act.Press);
+    public override bool AccessibilityPerformPress() => Sent(InputAction.Press);
 
-    public override bool AccessibilityPerformIncrement() => Sent(Act.Increment);
+    public override bool AccessibilityPerformIncrement() => Sent(InputAction.Increment);
 
-    public override bool AccessibilityPerformDecrement() => Sent(Act.Decrement);
+    public override bool AccessibilityPerformDecrement() => Sent(InputAction.Decrement);
 
-    public override bool AccessibilityPerformShowMenu() => Sent(Act.ShowMenu);
+    public override bool AccessibilityPerformShowMenu() => Sent(InputAction.ShowMenu);
 
-    public override bool AccessibilityPerformCancel() => Sent(Act.Cancel);
+    public override bool AccessibilityPerformCancel() => Sent(InputAction.Cancel);
 
-    public override bool AccessibilityPerformConfirm() => Sent(Act.Confirm);
+    public override bool AccessibilityPerformConfirm() => Sent(InputAction.Confirm);
 
-    public override bool AccessibilityPerformPick() => Sent(Act.Press, pick: true);
+    public override bool AccessibilityPerformPick() => Sent(InputAction.Press, pick: true);
 
-    public override bool AccessibilityPerformDelete() => Sent(Act.Delete);
+    public override bool AccessibilityPerformDelete() => Sent(InputAction.Delete);
 }

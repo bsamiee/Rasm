@@ -130,7 +130,7 @@ public sealed class AppKitPaneHostTests {
             Key pane = new Key.Ordinal(1u);
             Key button = new Key.Ordinal(2u);
             host.Cover(Some<NSWindow>(window), HashMap<Key, NSView>((new Key.Ordinal(3u), Assert.IsType<NSView>(window.ContentView, exactMatch: false)))).Run();
-            AccessibilityNode first = new(button, AccessRole.Button, Accessible.Derived with { Label = "Start" }, [Act.Press], Skia.Styling.Phase.Of([]),
+            AccessibilityNode first = new(button, AccessRole.Button, Accessible.Derived with { Label = "Start" }, [InputAction.Press], Skia.Styling.Phase.Of([]),
                 SKRect.Create(12f, 18f, 64f, 24f), []);
             host.Apply([
                 new PaneChange.Opened(pane, PanePlane.Above),
@@ -157,7 +157,7 @@ public sealed class AppKitPaneHostTests {
             Assert.False(current.IsAccessibilitySelectorAllowed(new Selector("accessibilityPerformIncrement")));
             Assert.False(current.AccessibilityPerformIncrement());
             Assert.True(current.AccessibilityPerformPress());
-            Assert.Equal(new HostSignal.Received(pane, new InputEvent.Perform(Act.Press, new Target.Element(button))), Assert.Single(performed.Value));
+            Assert.Equal(new HostSignal.Received(pane, new InputEvent.Perform(InputAction.Press, new EventTarget.Element(button))), Assert.Single(performed.Value));
         });
 
     [Fact]

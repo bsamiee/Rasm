@@ -248,7 +248,7 @@ public closed partial record Part {
                 None: () => CanEnclose ? Enclosing(aim, Framed(aim)).Began(press) : None);
 
         internal Option<Reply> Acted(Gesture.Perform perform, HitTarget aim)
-            => perform.Act.SwitchPartially(
+            => perform.Action.SwitchPartially(
                 (Choose: this, Aim: aim, Gesture: perform),
                 @default: static (held, act) => act.Toward.Bind(toward => held.Choose.Toward(held.Aim, toward, held.Gesture.Convention.ExtendsSelection(held.Gesture.Modifiers))),
                 press: static held => Picked(held.Choose, held.Aim, held.Gesture),

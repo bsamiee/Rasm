@@ -30,7 +30,7 @@ internal static class Routing {
                 InputEvent.Pointer pointer when pointer.Phase == EditPhase.Begin && pointer.Button == PointerButton.Secondary =>
                     pointer.Location.Match(
                         Some: at => mount.Cancel().Pointed(pane, Some(at), pointer.Modifiers).Performed(pane,
-                            new InputEvent.Perform(Act.ShowMenu, new Target.At(at)) { Modifiers = pointer.Modifiers }),
+                            new InputEvent.Perform(InputAction.ShowMenu, new EventTarget.At(at)) { Modifiers = pointer.Modifiers }),
                         None: () => mount.Remodified(pointer.Modifiers)),
                 InputEvent.Pointer pointer when mount.Pointers.Capture.Exists(capture => capture switch {
                     PointerCapture.Part part => part.Press.Button != pointer.Button,
@@ -85,7 +85,7 @@ internal static class Routing {
                 InputEvent.Drop drop => drop.Location.Match(
                     Some: at => mount.Pointed(pane, Some(at), drop.Modifiers).Dropped(pane, drop with { At = at }),
                     None: () => mount.Remodified(drop.Modifiers)),
-                InputEvent.Perform perform when perform.Act == Act.Cancel && mount.Pointers.Capture.IsSome && mount.Keys.Entering.IsNone => mount.Routed(mount.Pointers.Uncaptured),
+                InputEvent.Perform perform when perform.Action == InputAction.Cancel && mount.Pointers.Capture.IsSome && mount.Keys.Entering.IsNone => mount.Routed(mount.Pointers.Uncaptured),
                 InputEvent.Perform perform => mount.Performed(pane, perform),
                 InputEvent.Pasted pasted => mount.Pasted(pane, pasted),
                 InputEvent.Picked picked => (from path in mount.Laid.Resolved(picked.Field)
@@ -173,24 +173,24 @@ internal static class Routing {
 
         internal Option<Mount> Performed(HitMap map, PartOwner owner, Seq<Key> over, Gesture gesture)
             => (owner.Part, gesture) switch {
-                (Part.Browse browse, Gesture.Perform { Act.Activates: true }) => owner.Path.Head.Map(pane =>
+                (Part.Browse browse, Gesture.Perform { Action.Activates: true }) => owner.Path.Head.Map(pane =>
                     mount.Requested(new PaneChange.Browsing(pane, new Key.Path(owner.Path), browse.Rules, browse.Current, owner.Bounds)).Handled),
                 (Part, Gesture) => from tree in owner.Path.Head.Bind(map.Presented)
                                    from reply in new HitTarget(tree, owner, over).Performed(mount.Keys.Editing(owner), gesture with { Convention = mount.Theme.Host.Modifiers })
-                                   let activated = gesture is Gesture.Perform { Act.Activates: true } ? Some(owner.Path) : None
+                                   let activated = gesture is Gesture.Perform { Action.Activates: true } ? Some(owner.Path) : None
                                    let held = mount.Replied(reply, activated).Copied(gesture, reply)
                                    select activated.IsSome ? held.Picked(map, owner.Path) : held,
             };
 
         private Mount Copied(Gesture gesture, Reply reply)
             => gesture switch {
-                Gesture.Perform { Act: var act } when act == Act.Copy || act == Act.Cut => reply.Track.Bind(static track => track.Lifted)
+                Gesture.Perform { Action: var act } when act == InputAction.Copy || act == InputAction.Cut => reply.Track.Bind(static track => track.Lifted)
                     .Map(lifted => mount.Lifting(lifted.Map(static PaneChange (transfer) => new PaneChange.Copied(transfer)))).IfNone(mount),
                 Gesture.Press or Gesture.Scroll or Gesture.Magnify or Gesture.Rotate or Gesture.Perform or Gesture.Text or Gesture.EditText => mount,
             };
 
         internal Option<Mount> Chained(HitMap map, Seq<(PartOwner Owner, Seq<Key> Hit)> chain,
-            Option<Seq<Key>> over, Act act, Option<SKPoint> at, Func<PartOwner, Seq<Key>, Option<Mount>> ask) {
+            Option<Seq<Key>> over, InputAction act, Option<SKPoint> at, Func<PartOwner, Seq<Key>, Option<Mount>> ask) {
             Seq<OpenedView> triggered = map.Triggers;
             bool opens = act == mount.SubmenuAct(open: true);
             bool closes = act == mount.SubmenuAct(open: false);
@@ -232,26 +232,26 @@ internal static class Routing {
 
         internal Option<Mount> Targeted(Key pane, InputEvent.Perform perform) {
             HitMap map = mount.Laid.Map;
-            Gesture.Perform gesture = new(perform.Act) { Modifiers = perform.Modifiers };
+            Gesture.Perform gesture = new(perform.Action) { Modifiers = perform.Modifiers };
             return perform.Target switch {
-                Target.Focused or Target.At or Target.Element or Target.Surface when perform.Act == Act.Cancel && mount.Pointers.Help.IsSome =>
+                EventTarget.Focused or EventTarget.At or EventTarget.Element or EventTarget.Surface when perform.Action == InputAction.Cancel && mount.Pointers.Help.IsSome =>
                     mount.Pointers.Help.Map(help => (mount with { Pointers = mount.Pointers with { Help = None, HelpDismissed = help.Node } }).Handled),
-                Target.Focused when perform.Act == Act.Cancel && mount.Laid.Openings.Listing(map) is { IsSome: true } listed =>
+                EventTarget.Focused when perform.Action == InputAction.Cancel && mount.Laid.Openings.Listing(map) is { IsSome: true } listed =>
                     listed.Map(view => mount.Closed([view]).Handled),
-                Target.Focused when perform.Act == Act.Cancel && mount.Keys.Entering.IsSome =>
+                EventTarget.Focused when perform.Action == InputAction.Cancel && mount.Keys.Entering.IsSome =>
                     mount.Bubbled(map, gesture).Map(next => next.Keys.Entering.IsSome
                         ? next
                         : (next with { Keys = next.Keys with { Focus = None } })
                             .Closed(mount.Laid.Openings.Layers(map).Filter(view => view.Opening.Trigger is Trigger.Typed && mount.Keys.Focused.Exists(view.Holds)))),
-                Target.Focused => mount.Bubbled(map, gesture),
-                Target.At => perform.Target.Location.Bind(Pointed),
-                Target.Element element => (mount.Semantic(pane, element.Id)
+                EventTarget.Focused => mount.Bubbled(map, gesture),
+                EventTarget.At => perform.Target.Location.Bind(Pointed),
+                EventTarget.Element element => (mount.Semantic(pane, element.Id)
                     || mount.Laid.Spoken.Values.ToSeq().Choose(tree => tree.Find(element.Id)).Find(static node => !node.Phase.Has(StyleState.Disabled)))
                     .Bind(node => mount.Addressed(map, gesture, node.Path))
-                    || (perform.Act == Act.ScrollToVisible
+                    || (perform.Action == InputAction.ScrollToVisible
                         ? mount.VirtualTarget(pane, element.Id).Bind(target => map.Tree(target.Item).Map(tree => mount.Changed(tree.Reveal(target.Item)).Handled))
                         : None),
-                Target.Surface => perform.Act.SwitchPartially(
+                EventTarget.Surface => perform.Action.SwitchPartially(
                     mount,
                     @default: static (_, _) => Option<Mount>.None,
                     next: static held => held.Traversing(None, 1),
@@ -260,30 +260,30 @@ internal static class Routing {
 
             Option<Mount> Pointed(SKPoint point) {
                 Seq<Seq<Key>> hits = map.Hit(pane, point);
-                return mount.Chained(map, map.Chain(hits), hits.Head, perform.Act, Pointers.Staged(map, pane, point), (owner, over) => mount.Performed(map, owner, over, gesture));
+                return mount.Chained(map, map.Chain(hits), hits.Head, perform.Action, Pointers.Staged(map, pane, point), (owner, over) => mount.Performed(map, owner, over, gesture));
             }
         }
 
         internal Option<Mount> Addressed(HitMap map, Gesture.Perform gesture, Seq<Key> target)
-            => gesture.Act.SwitchPartially(
+            => gesture.Action.SwitchPartially(
                     (Mount: mount, Map: map, Target: target),
                     @default: static (held, act) => act.Toward.Bind(toward => held.Mount.Offset(held.Map, held.Target, scroller => scroller.Navigated(toward))),
                     scrollToVisible: static held => held.Map.Tree(held.Target).Map(tree => held.Mount.Changed(tree.Reveal(held.Target))),
                     increment: static held => held.Mount.Offset(held.Map, held.Target, static scroller => Some(scroller.Value + scroller.Step)),
                     decrement: static held => held.Mount.Offset(held.Map, held.Target, static scroller => Some(scroller.Value - scroller.Step)),
                     paste: static held => held.Mount.Refocused(Some(held.Target)).Pasting(held.Target))
-                || mount.Walked(map, target, gesture.Act)
+                || mount.Walked(map, target, gesture.Action)
                 || mount.Directed(map, gesture, target, map.Owners(target).Take(1));
 
         private Option<Mount> Bubbled(HitMap map, Gesture.Perform gesture)
-            => mount.Keys.Focused.Bind(focus => mount.Walked(map, focus, gesture.Act)
+            => mount.Keys.Focused.Bind(focus => mount.Walked(map, focus, gesture.Action)
                 || mount.Directed(map, gesture, focus, map.Owners(focus)))
-                || mount.Defaulted(map, gesture.Act);
+                || mount.Defaulted(map, gesture.Action);
 
         private Option<Mount> Directed(HitMap map, Gesture.Perform gesture, Seq<Key> target, Seq<PartOwner> owners)
-            => mount.Chained(map, owners.Map(owner => (owner, target)), Some(target), gesture.Act, None, (owner, over) => mount.Performed(map, owner, over, gesture));
+            => mount.Chained(map, owners.Map(owner => (owner, target)), Some(target), gesture.Action, None, (owner, over) => mount.Performed(map, owner, over, gesture));
 
-        private Option<Mount> Defaulted(HitMap map, Act act)
+        private Option<Mount> Defaulted(HitMap map, InputAction act)
             => act.SwitchPartially(
                 (Mount: mount, Map: map),
                 @default: static (held, act) => (act == held.Mount.SubmenuAct(open: false)
@@ -299,8 +299,8 @@ internal static class Routing {
                 next: static held => held.Mount.Traversing(held.Mount.Keys.Focused, 1),
                 previous: static held => held.Mount.Traversing(held.Mount.Keys.Focused, -1));
 
-        private Act SubmenuAct(bool open)
-            => mount.Theme.Host.Format.Culture.TextInfo.IsRightToLeft == open ? Act.Left : Act.Right;
+        private InputAction SubmenuAct(bool open)
+            => mount.Theme.Host.Format.Culture.TextInfo.IsRightToLeft == open ? InputAction.Left : InputAction.Right;
 
         private Option<Mount> Confirmed(HitMap map) {
             Seq<OpenedView> layers = mount.Laid.Openings.Layers(map);
@@ -308,7 +308,7 @@ internal static class Routing {
                        .Map(static view => view.Pane) | mount.Keys.Focused.Bind(static focus => focus.Head)
                    from tree in map.Tree(Seq(pane))
                    from target in tree.Layout.Preorder.Find(layout => layout.Style.Phase.Has(StyleState.Primary) && map.EnabledPartAt(layout.Path).IsSome)
-                   from pressed in mount.Addressed(map, new Gesture.Perform(Act.Press), target.Path)
+                   from pressed in mount.Addressed(map, new Gesture.Perform(InputAction.Press), target.Path)
                    select pressed;
         }
 
@@ -327,7 +327,7 @@ internal static class Routing {
 
         private Mount Traversed(Seq<Key> node) => mount.Refocused(Some(node)).Handled;
 
-        private Option<Mount> Walked(HitMap map, Seq<Key> focus, Act act)
+        private Option<Mount> Walked(HitMap map, Seq<Key> focus, InputAction act)
             => from toward in act.Toward
                from tree in focus.Head.Bind(map.Presented)
                from layout in tree.Index.Find(focus)

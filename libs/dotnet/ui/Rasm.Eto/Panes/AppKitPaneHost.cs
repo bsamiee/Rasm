@@ -37,26 +37,26 @@ public sealed record KeyGuardContext(NSEvent Event, Option<NSResponder> FirstRes
         ((char)NSFunctionKey.LeftArrow, ConsoleKey.LeftArrow), ((char)NSFunctionKey.RightArrow, ConsoleKey.RightArrow), ((char)NSFunctionKey.UpArrow, ConsoleKey.UpArrow),
         ((char)NSFunctionKey.DownArrow, ConsoleKey.DownArrow));
 
-    public static Option<(KeyName Key, KeyModifiers Modifiers)> Keyed(NSEvent theEvent)
+    public static Option<(KeyEquivalent Key, KeyModifiers Modifiers)> Keyed(NSEvent theEvent)
         => (Keypad(theEvent) || ((theEvent.ModifierFlags.HasFlag(NSEventModifierMask.CommandKeyMask)
             ? theEvent.GetCharacters(NSEventModifierFlags.Command | (NSEventModifierFlags)(theEvent.ModifierFlags & NSEventModifierMask.ShiftKeyMask))
             : theEvent.CharactersIgnoringModifiers) switch {
                 [var written, ..] => Some((NSFunctionKey)written switch {
                     >= NSFunctionKey.F1 and <= NSFunctionKey.F24 => ConsoleKey.F1 + (written - (char)NSFunctionKey.F1),
-                    _ => s_named.Find(written).Match(Some: static KeyName (named) => named, None: () => written),
+                    _ => s_named.Find(written).Match(Some: static KeyEquivalent (named) => named, None: () => written),
                 }),
-                _ => Option<KeyName>.None,
+                _ => Option<KeyEquivalent>.None,
             })).Map(key => (key, AppKitPaneView.Modifiers(theEvent.ModifierFlags)));
 
-    internal static Option<KeyName> Keypad(NSEvent theEvent)
+    internal static Option<KeyEquivalent> Keypad(NSEvent theEvent)
         => theEvent.KeyCode switch {
-            0x41 => Some<KeyName>(ConsoleKey.Decimal),
-            0x43 => Some<KeyName>(ConsoleKey.Multiply),
-            0x45 => Some<KeyName>(ConsoleKey.Add),
-            0x4B => Some<KeyName>(ConsoleKey.Divide),
-            0x4E => Some<KeyName>(ConsoleKey.Subtract),
+            0x41 => Some<KeyEquivalent>(ConsoleKey.Decimal),
+            0x43 => Some<KeyEquivalent>(ConsoleKey.Multiply),
+            0x45 => Some<KeyEquivalent>(ConsoleKey.Add),
+            0x4B => Some<KeyEquivalent>(ConsoleKey.Divide),
+            0x4E => Some<KeyEquivalent>(ConsoleKey.Subtract),
             _ when theEvent.ModifierFlags.HasFlag(NSEventModifierMask.NumericPadKeyMask)
-                && theEvent.CharactersIgnoringModifiers is [>= '0' and <= '9' and var digit, ..] => Some<KeyName>(ConsoleKey.NumPad0 + (digit - '0')),
+                && theEvent.CharactersIgnoringModifiers is [>= '0' and <= '9' and var digit, ..] => Some<KeyEquivalent>(ConsoleKey.NumPad0 + (digit - '0')),
             _ => None,
         };
 
@@ -90,7 +90,7 @@ public sealed class AppKitPaneHost : IPaneHost {
     private Seq<Overlay> _overlays;
     private Option<NSWindow> _origin;
     private HashMap<NSWindow, Option<NSResponder>> _rested;
-    private HashMap<ushort, (PaneTicket Ticket, KeyName Key)> _chorded;
+    private HashMap<ushort, (PaneTicket Ticket, KeyEquivalent Key)> _chorded;
     private Option<NSEvent> _passed;
     private Option<AppKitPaneView> _scrolling;
     private Option<AppKitHostView> _pacing;
@@ -507,7 +507,7 @@ public sealed class AppKitPaneHost : IPaneHost {
                 || toSeq(_panes.AsIterable().Where(pane => windowed.Equals(pane.Value.View.Window))
                     .OrderByDescending(static pane => pane.Value.View.CanDisplay)
                     .ThenByDescending(static pane => pane.Value.Seat.StackOrder)).Head.Map(static pane => pane.Key));
-        Option<(PaneTicket Ticket, KeyName Key)> taken =
+        Option<(PaneTicket Ticket, KeyEquivalent Key)> taken =
             from pane in keyboard
             from found in _panes.Find(pane)
             let owner = Seated(found.Seat)
@@ -563,7 +563,7 @@ public sealed class AppKitPaneHost : IPaneHost {
     }
 
     internal bool Released(KeyModifiers modifiers, Option<ushort> code = default) {
-        HashMap<ushort, (PaneTicket Ticket, KeyName Key)> released = _chorded.Filter((key, _) => code.ForAll(held => held == key));
+        HashMap<ushort, (PaneTicket Ticket, KeyEquivalent Key)> released = _chorded.Filter((key, _) => code.ForAll(held => held == key));
         _chorded = _chorded.RemoveRange(released.Keys);
         toSeq(released.Values).Filter(held => _changes.Ledger.Owns(held.Ticket)).Iter(held =>
             ignore(Sent(new HostSignal.Received(held.Ticket.Pane, new InputEvent.Released(held.Key) { Modifiers = modifiers }))));

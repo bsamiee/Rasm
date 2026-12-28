@@ -217,7 +217,7 @@ public sealed record Mount {
             Keys = Keys.Refocused(entered | returned | Keys.Focus),
         }).Closed(left);
         return entered.Filter(_ => opening.Exists(static held => held.Opening.Trigger is Trigger.Typed))
-            .Bind(focus => layered.Edited(map, focus.Node, new Gesture.Perform(Act.SelectAll))).IfNone(layered);
+            .Bind(focus => layered.Edited(map, focus.Node, new Gesture.Perform(InputAction.SelectAll))).IfNone(layered);
     }
 
     private Mount Tweening(Mount prior, NodaTime.Duration now) {
@@ -253,7 +253,7 @@ public sealed record Mount {
         Mount pressed = repeated.Bind(node => map.EnabledPartAt(node).Bind(owner =>
             owner.Part is Part.Press { RepeatAction: { IsSome: true } repeat }
                 ? repeat.Map(action => helped.WithEffects([action(owner.Bounds)]).Handled)
-                : helped.Performed(map, owner, node, new Gesture.Perform(Act.Press)))).IfNone(helped);
+                : helped.Performed(map, owner, node, new Gesture.Perform(InputAction.Press)))).IfNone(helped);
         Mount shown = pressing.Bind(anchor => map.Triggers.Find(view => view.Anchor == anchor)).Map(view => pressed.Toggled(map, view, None)).Map(static held => held with {
             Pointers = held.Pointers with { Capture = held.Pointers.Part.Map(static part => (PointerCapture)(part with { Opened = true })) | held.Pointers.Capture },
         }).IfNone(pressed);
