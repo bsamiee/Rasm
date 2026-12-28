@@ -124,7 +124,8 @@ static_assert(__builtin_offsetof(effect_star_field, spread) == 544U && __builtin
 
 // --- [PRESETS]
 
-PRESET effect_sky_night effect_sky_night_clear = {
+PRESET effect_sky_night effect_sky_night_clear SOURCE(
+    "Stars that crowd the Milky Way, counted in Gaia DR3 to magnitude 11 (doi.org/10.1051/0004-6361/202243940). Airglow, zodiacal light, spread and twinkling are estimated") = {
     .turn = {.c0 = {1.0F, 0.0F, 0.0F}, .c1 = {0.0F, 1.0F, 0.0F}, .c2 = {0.0F, 0.0F, 1.0F}},
     .faintest = 6.5F,
     .gathered = 0.31F,
@@ -138,7 +139,8 @@ PRESET effect_sky_night effect_sky_night_clear = {
     .starlight = 2.5e-4F
 };
 
-PRESET effect_sky_star_counts effect_sky_counted_stars = {.first = 0.865F, .rise = 0.545F, .bend = 0.00533F};
+PRESET effect_sky_star_counts effect_sky_counted_stars SOURCE(
+    "Within 2% of Gaia DR3 to magnitude 10 and 7% above it at 11 (doi.org/10.1051/0004-6361/202243940)") = {.first = 0.865F, .rise = 0.545F, .bend = 0.00533F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -214,6 +216,8 @@ static inline auto star_light(const effect_sky_star star, const float color) -> 
 }
 
 // --- [PLACES]
+
+SOURCE("Shares of orange, white and blue stars by magnitude, fitted to counts in Gaia DR3 to 11 (doi.org/10.1051/0004-6361/202243940)")
 
 static inline auto star_temperature(const float draw, const float magnitude) -> float {
     const auto fallen = [magnitude](const float from, const float width) {

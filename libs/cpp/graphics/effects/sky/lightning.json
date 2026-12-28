@@ -1,9 +1,34 @@
 {
     "effect_lightning_channel": {
-        "cloud_to_ground": { "synonyms": ["thunderbolt"], "width": 0.065, "unevenness": 0.22, "taper": 0.48, "forks": 16, "chance": 0.68, "fork_length": 0.46, "spread": 0.7, "speed": 200000.0, "bends": { "displacement": 0.09, "roughness": 0.5, "depth": 6 } },
+        "cloud_to_ground": {
+            "synonyms": ["thunderbolt"],
+            "source": "Width of a channel without the glare of the lens, mean of 224 frames (Orville and others 1974). Forks, bends and the speed of the leader are estimated",
+            "width": 0.065,
+            "unevenness": 0.22,
+            "taper": 0.48,
+            "forks": 16,
+            "chance": 0.68,
+            "fork_length": 0.46,
+            "spread": 0.7,
+            "speed": 200000.0,
+            "bends": { "displacement": 0.09, "roughness": 0.5, "depth": 6 }
+        },
         "arc": { "synonyms": ["spark"], "width": 0.004, "unevenness": 0.1, "taper": 0.4, "forks": 3, "chance": 0.5, "fork_length": 0.15, "spread": 0.7, "bends": { "displacement": 0.12, "roughness": 0.5, "depth": 5 } }
     },
-    "effect_lightning_flash": { "storm": { "strokes": 4, "pause": 0.057, "variety": 0.5, "decay": 0.0002, "repeat": 0.33, "afterglow": 0.005, "cooling": 0.1, "leader": 0.02, "forks": 0.6 } },
+    "effect_lightning_flash": {
+        "storm": {
+            "source": "Later strokes at 0.33 of the energy of the first (Quick and Krider 2013), a pulse 158 µs wide (Guo and Krider 1982). The current that goes on, the pauses, the leader and the forks are estimated",
+            "strokes": 4,
+            "pause": 0.057,
+            "variety": 0.5,
+            "decay": 0.0002,
+            "repeat": 0.33,
+            "afterglow": 0.005,
+            "cooling": 0.1,
+            "leader": 0.02,
+            "forks": 0.6
+        }
+    },
     "effect_lightning_gas": {
         "air": { "synonyms": ["blue white"], "core": [0.61, 0.695, 1.0], "halo": [0.1, 0.24, 1.0], "cooling": [1.0, 0.659, 0.379] },
         "neon": { "core": [1.0, 0.42, 0.2], "halo": [1.0, 0.09, 0.015], "cooling": [0.6, 0.04, 0.005] },
