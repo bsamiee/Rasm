@@ -2,6 +2,7 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
+using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
@@ -52,6 +53,6 @@ public sealed record Steps(Seq<Destination> Destinations, Bound<Key> Current, IO
 
         Layers Button(string word, IO<Unit> run, HashSet<StyleState> states = default, Option<Error> refusal = default)
             => Form.Pressable([new Text(Readout.Words.Write(context.Format.Culture, word)) { VerticalAlignment = Fraction.Half }],
-                refusal.IsSome ? None : Some<Part>(new Part.Press(_ => run)), Readout.Refused(refusal), states) with { Key = new Key.Named(word).Under(Current.Key) };
+                refusal.IsSome ? None : Some<Part>(new Part.Press(_ => run)), Accessible.Refused(refusal), states) with { Key = new Key.Named(word).Under(Current.Key) };
     }
 }
