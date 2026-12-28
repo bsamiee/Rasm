@@ -91,7 +91,7 @@ template <typename State, typename Step>
     const float halo = paints[3].z;
     const float activity = zone.look.state.y;
     const bool opaque = zone.look.state.w > 0.5F;
-    const Lit_matter glass = overlay_glass(frame, zone.contour, zone.look.state.x, frame.pixel);
+    const Lit_layer glass = overlay_glass(frame, zone.contour, zone.look.state.x, frame.pixel);
     const float2 toward(frame.room.bearing);
     const float along = metal::dot((in.point - zone.look.box.xy) / metal::max(zone.look.box.zw, 1.0F), toward);
     const float diagonal = metal::saturate(0.5F + safe_div(0.5F * along, metal::abs(toward.x) + metal::abs(toward.y)));

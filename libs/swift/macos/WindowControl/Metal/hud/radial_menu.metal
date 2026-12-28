@@ -83,7 +83,7 @@ struct Radial_form {
     const float2 selection = (flags & overlay_flags_has_selection) != 0U ? selected() : float2(0.0F);
 
     const Illumination illumination{menu.frame.room, &menu.frame.key};
-    const Lit_matter glass = overlay_glass(menu.frame, ring, 0.5F * (menu.outer_radius - metal::select(0.0F, menu.inner_radius, form.open)), pixel);
+    const Lit_layer glass = overlay_glass(menu.frame, ring, 0.5F * (menu.outer_radius - metal::select(0.0F, menu.inner_radius, form.open)), pixel);
     const float toward = metal::saturate(0.5F + safe_div(0.5F * metal::dot(offset, float2(menu.frame.room.bearing)), menu.outer_radius));
     const float4 paint = metal::mix(menu.secondary_color, menu.primary_color, metal::mix(toward, 1.0F, selection.x));
     const float gain = 1.0F + menu.frame.headroom * selection.x;

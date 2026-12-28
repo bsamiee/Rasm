@@ -105,7 +105,7 @@ static inline auto tube_light(const float distance, const float width, const flo
     };
     const float rail = border.rail_span > 0.0F ? railed() : 0.0F;
     const float gain = 1.0F + uniforms.frame.headroom;
-    const Lit_matter glass = overlay_glass(uniforms.frame, outline, 0.5F * thickness, pixel);
+    const Lit_layer glass = overlay_glass(uniforms.frame, outline, 0.5F * thickness, pixel);
     const float4 ink(metal::mix(paint.rgb * emitted, border.secondary_color.rgb, rail) * gain, overlay_opacity(border.primary_color.a, opaque));
     const float glow = overlay_glow(uniforms.frame, outline.distance, border.glow_radius) * opacity;
     return overlay_surface(uniforms.frame,
