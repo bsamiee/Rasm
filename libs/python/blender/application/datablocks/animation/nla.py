@@ -1,4 +1,4 @@
-"""Nonlinear animation strips over synchronized Blender action slots."""
+"""Nonlinear animation strips that play the action slots of several data-blocks together."""
 
 from collections.abc import Mapping
 from contextlib import ExitStack
@@ -22,7 +22,13 @@ if TYPE_CHECKING:
 
 
 def place_nla_strips(bindings: Mapping[bpy.types.ID, bpy.types.ActionSlot], /, *, frame: float, action_range: tuple[float, float] | None = None) -> Outcome[tuple[bpy.types.NlaStrip, ...]]:
-    """Places synchronized NLA strips, specializing editable untyped slots on owned Actions."""
+    """Places a strip for each data-block on a track of its own, all from one frame and over one range of their actions.
+
+    A slot serves one type of data-block from its first use on. One that has served none yet plays from a copy of its action for each type here.
+
+    Returns:
+        The strips in the order of the data-blocks, over the whole of the actions when no range is given.
+    """
     if not bindings:
         return Ok(())
     try:
