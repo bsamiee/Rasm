@@ -107,7 +107,7 @@ class _StagedJob:
                 prepared = {held.entry: held for held in original}
 
                 def staged_entry(target: Preparation) -> Outcome[None]:
-                    return self.staging.prefix(target, path, camera).bind(lambda _: self.inputs.stage(target, path, rasters[1])).map(lambda held: prepared.update({held.entry: held}))
+                    return self.staging.prefix(target, path, camera).bind(partial(self.inputs.stage, target, path, rasters[1])).map(lambda held: prepared.update({held.entry: held}))
 
                 with replaying(f"{namespace}_prefix", self.staging.sources, lambda source, layer: self.held_passes(source, sample.frame).map(lambda found: found.get(layer))) as entered:
                     return entered.bind(lambda _: completed(map(staged_entry, targets))).map(lambda _: self.prepared.update({sample.frame: tuple(prepared.values())}))
@@ -254,20 +254,23 @@ class PreparedStages:
 
         return color_space(self.staging.config, PyOpenColorIO.ROLE_DATA).bind(lambda space: emitted(path, parts).bind(lambda held: loaded(held, space))).map(recorded)
 
-    def stage(self, target: Preparation, path: Path, camera: Raster) -> Outcome[Authored]:
+    def stage(self, target: Preparation, path: Path, camera: Raster, keys: tuple[Identifier, ...]) -> Outcome[Authored]:
         """Prepares every view of an effect from the captured pixels, its values at this frame, and its camera frame."""
         namespace, record = self.staging.namespace, target.record.record
         place = "/".join((target.entry.name, *(tag.key for node in target.nodes for tag in OwnershipTag.read(namespace, node).to_list())))
         prepared_path = path.with_stem(f"{path.stem}_{content_hash(Stage, place).hex()}_prepared")
 
-        def views(evaluated: bpy.types.Scene, owner: Owner, file: Multilayer, geometry: Multilayer) -> Outcome[Authored]:
-            by_view = {geometry.parts[layer.part].get_string_attribute("view"): layer for layer in geometry.layers if layer.name == "bounds"}
+        def planes(file: Multilayer, view: str, names: tuple[Identifier, ...]) -> Outcome[tuple[NDArray[numpy.float32], ...]]:
+            layers = {layer.name: layer for layer in file.layers if file.parts[layer.part].get_string_attribute("view") == view}
+            found = accumulated(present(file.path, f"{key} of view {view!r}", layers.get(key)) for key in names)
+            return found.bind(lambda selected: file.planes(layer.picked(("R", "G", "B", "A")) for layer in selected))
 
+        def views(evaluated: bpy.types.Scene, owner: Owner, file: Multilayer, geometry: Multilayer, pictures: Multilayer | None) -> Outcome[Authored]:
             def view(layer: Layer) -> Outcome[tuple[str, Option[Prepared], tuple[Raster, Raster]]]:
                 spec = file.parts[layer.part]
                 name = spec.get_string_attribute("view")
 
-                def prepared(image: OpenImageIO.ImageBuf, bounds: NDArray[numpy.float32]) -> Outcome[tuple[str, Option[Prepared], tuple[Raster, Raster]]]:
+                def prepared(image: OpenImageIO.ImageBuf, bounds: NDArray[numpy.float32], values: tuple[NDArray[numpy.float32], ...]) -> Outcome[tuple[str, Option[Prepared], tuple[Raster, Raster]]]:
                     left, bottom, right, top = bounds[0, 0]
                     region = Rectangle(left=float(left), bottom=float(bottom), right=float(right), top=float(top))
 
@@ -280,7 +283,16 @@ class PreparedStages:
                     covered = region if self.rasters is None else projected(self.rasters[0].bounds)
                     rasters = (Raster(bounds=covered, shape=(spec.height, spec.width)), camera)
                     stage = Stage(
-                        namespace=namespace, name=place, config=self.staging.config, image=image, rasters=rasters, scene=evaluated, precision=self.precision, state=self.states.get((place, name))
+                        namespace=namespace,
+                        name=place,
+                        config=self.staging.config,
+                        image=image,
+                        rasters=rasters,
+                        scene=evaluated,
+                        precision=self.precision,
+                        state=self.states.get((place, name)),
+                        layer=target.layer.name if target.layer is not None else None,
+                        pictures=dict(zip(keys, values, strict=True)),
                     )
 
                     held: Outcome[Option[Prepared]] = record.prepare(stage) if isinstance(record, StagedEffect) else Ok(NOTHING)
@@ -295,13 +307,15 @@ class PreparedStages:
 
                     return held.map(lambda found: (name, stateless(found), rasters))
 
-                bounds = present(geometry.path, f"bounds of view {name!r}", by_view.get(name)).bind(lambda metadata: geometry.plane(metadata, ("R", "G", "B", "A")))
-                return combined(checked(OpenImageIO.ImageBuf(str(path), layer.part, 0)), bounds).bind(prepared)
+                values = Ok(()) if pictures is None else planes(pictures, name, keys)
+                bounds = planes(geometry, name, ("bounds",)).map(lambda held: held[0])
+                return combined(checked(OpenImageIO.ImageBuf(str(path), layer.part, 0)), bounds, values).bind(prepared)
 
             return accumulated(map(view, file.layers)).bind(lambda found: self.published(prepared_path, target, owner, found))
 
         def ready(found: tuple[Owner, bpy.types.NodeTree]) -> Outcome[Authored]:
-            files = combined(Multilayer.read(path), Multilayer.read(path.with_stem(f"{path.stem}_geometry")))
+            pictures = Multilayer.read(path.with_stem(f"{path.stem}_pictures")) if keys else Ok(None)
+            files = combined(Multilayer.read(path), Multilayer.read(path.with_stem(f"{path.stem}_geometry")), pictures)
             return files.bind(partial(views, evaluated_scene(self.staging.scene), found[0]))
 
         return self.staging.resolved(target.entry, target.nodes, scope=self.staging.scope if target.nodes else None).bind(ready)
@@ -336,7 +350,7 @@ class PreparedStages:
         def grouped_tree(image: bpy.types.Image | None) -> Outcome[bpy.types.NodeTree]:
             def view(name: str, buffer: OpenImageIO.ImageBuf | None, rasters: tuple[Raster, Raster]) -> Outcome[NodeGroup]:
                 shown = None if buffer is None or image is None else IdName.of(image)
-                context = GroupContext(scene=self.staging.scene, namespace=namespace, config=self.staging.config, rasters=rasters, image=shown)
+                context = GroupContext(scene=self.staging.scene, namespace=namespace, config=self.staging.config, view_layer=target.view_layer, rasters=rasters, image=shown)
                 return effect_group(effect, structure, context).map(
                     lambda group: msgspec.structs.replace(group, key=f"{group.key}_{name}", name=f"{group.name} {name}", single=False, saved=Persistence.RUNTIME)
                 )

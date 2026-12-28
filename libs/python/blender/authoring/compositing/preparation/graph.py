@@ -6,7 +6,7 @@ from functools import partial, reduce
 import itertools
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Self, TYPE_CHECKING
+from typing import Self
 
 import bpy
 from expression import Error, NOTHING, Ok, try_downcast
@@ -17,9 +17,10 @@ import PyOpenColorIO
 
 from rasm.compositing.effects.declaration import CompositorEffect, Entry, needs_preparation, StagedEffect
 from rasm.compositing.effects.entries import PlacedEffect, staged
-from rasm.compositing.effects.graphs import CameraFrame
-from rasm.compositing.operations.coordinates import dimensions, FrameSpace
-from rasm.compositing.stacks.layers import StackLayer
+from rasm.compositing.effects.graphs import CameraFrame, GroupContext
+from rasm.compositing.operations.coordinates import dimensions, FrameSpace, PixelGrid, uv_mapped
+from rasm.compositing.stacks.layers import RenderPass, StackLayer
+from rasm.compositing.stacks.recombination import Recombined
 from rasm.compositing.stacks.store import PlacedStack
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.blocks import build_id, copy_id
@@ -41,17 +42,13 @@ from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason, typed
 from rasm.records.fields import Identifier
-from rasm.records.transactions import remove_on_exit, unwrap
+from rasm.records.transactions import unwrap
 from rasm.render.capture.color_origins import entering_space
 from rasm.render.capture.slots import private_slot
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT, render_effects, without_outputs
 from rasm.render.execution.render import private_render, rendered_scenes
 from rasm.render.files.nodes import FileItem, FileItems
 from rasm.render.formats import OutputFormat
-
-if TYPE_CHECKING:
-    from bpy.stub_internal import rna_enums
-
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -64,7 +61,13 @@ class Preparation(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     entry: bpy.types.SceneCompositorEffect
     effect: CompositorEffect
     record: Entry
+    layer: StackLayer | None = None
     nodes: tuple[bpy.types.CompositorNodeGroup, ...] = ()
+
+    @property
+    def view_layer(self) -> str | None:
+        """Layer whose passes the effect reads by default, as in the stack's graph."""
+        return self.layer.source.layer if self.layer is not None and isinstance(self.layer.source, RenderPass | Recombined) else None
 
 
 class Authored(msgspec.Struct, frozen=True, kw_only=True):
@@ -115,7 +118,7 @@ class StagedScene:
         return private_slot(scope, self.scene).bind(lambda _: accumulated(swaps)).map(lambda _: None)
 
     @staticmethod
-    def output(name: str, raster: Expr, directory: Path, frame: CameraFrame, linear: PyOpenColorIO.ColorSpace, data: PyOpenColorIO.ColorSpace) -> tuple[Expr, ...]:
+    def output(name: str, raster: Expr, directory: Path, frame: CameraFrame, pictures: Mapping[Identifier, Expr], linear: PyOpenColorIO.ColorSpace, data: PyOpenColorIO.ColorSpace) -> tuple[Expr, ...]:
         """Captures realized input pixels in the linear space and native coordinate bounds as data in the same multiview render."""
         realized = Expr(kind=bpy.types.CompositorNodeBlur, inputs=(("Image", raster),), socket="Image", socket_type=bpy.types.NodeSocketColor)
         location = dimensions(realized).at("Location", bpy.types.NodeSocketVector)
@@ -134,6 +137,19 @@ class StagedScene:
                 maximum[1] + (location["Y"] + 0.5) * pitch["Y"],
             ),
         }
+
+        def layers(suffix: str, fields: Mapping[Identifier, Expr]) -> Expr:
+            return Expr(
+                kind=bpy.types.CompositorNodeOutputFile,
+                inputs=tuple(fields.items()),
+                members=OutputFormat.lossless(data.getName(), layered=True).file_output(directory, f"{name}_{suffix}"),
+                content=FileItems(items={key: FileItem(name=key, socket_type="RGBA") for key in fields}),
+            ).keyed(f"capture_file_{suffix}")
+
+        def aligned() -> Expr:
+            grid = PixelGrid.of(neutral).base
+            return layers("pictures", {key: uv_mapped(value, grid, extension=("Extend", "Extend")) for key, value in pictures.items()})
+
         return (
             Expr(
                 kind=bpy.types.CompositorNodeOutputFile,
@@ -141,12 +157,8 @@ class StagedScene:
                 members=OutputFormat.lossless(linear.getName()).file_output(directory),
                 content=FileItems(items={"image": FileItem(name=name, socket_type="RGBA")}),
             ).keyed("capture_file"),
-            Expr(
-                kind=bpy.types.CompositorNodeOutputFile,
-                inputs=tuple(terms.items()),
-                members=OutputFormat.lossless(data.getName(), layered=True).file_output(directory, f"{name}_geometry"),
-                content=FileItems(items={key: FileItem(name=key, socket_type="RGBA") for key in terms}),
-            ).keyed("capture_file_geometry"),
+            layers("geometry", terms),
+            *((aligned(),) if pictures else ()),
         )
 
     def resolved(self, entry: bpy.types.SceneCompositorEffect, path: tuple[bpy.types.CompositorNodeGroup, ...], *, scope: ExitStack | None = None) -> Outcome[tuple[Owner, bpy.types.NodeTree]]:
@@ -171,27 +183,35 @@ class StagedScene:
                 unwrap(write(scene.render, {"use_lock_interface": True}, scope=scope))
             yield scope
 
-    def prefix(self, target: Preparation, path: Path, camera: CameraFrame, /) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
+    def prefix(self, target: Preparation, path: Path, camera: CameraFrame, /) -> Outcome[tuple[Identifier, ...]]:
         """Render the passes needed to prepare the next compositor stage."""
-        entry = target.entry
+        entry, record = target.entry, target.record.record
+        raster = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor)
         with bpy.context.temp_override(scene=self.scene), ExitStack() as scope:
             entries = tuple(self.scene.compositor_effects)
             for later in entries[entries.index(entry) + 1 :]:
                 unwrap(write(later, {"enable_for_render": False}, scope=scope))
-            return (
-                self
-                .isolated(scope)
-                .bind(lambda _: self.resolved(entry, target.nodes, scope=scope))
-                .bind(lambda found: self.capture_link(scope, found[1], path, camera))
-                .bind(lambda _: call_operator(bpy.ops.render.render, {}))
-            )
 
-    def capture_link(self, scope: ExitStack, tree: bpy.types.NodeTree, path: Path, camera: CameraFrame, /) -> Outcome[None]:
+            def captured(pictures: Mapping[Identifier, Expr]) -> Outcome[tuple[Identifier, ...]]:
+                return (
+                    self
+                    .isolated(scope)
+                    .bind(lambda _: self.resolved(entry, target.nodes, scope=scope))
+                    .bind(lambda found: self.capture_link(scope, found[1], path, camera, raster, pictures))
+                    .bind(lambda _: call_operator(bpy.ops.render.render, {}))
+                    .map(lambda _: tuple(pictures))
+                )
+
+            if isinstance(record, StagedEffect) and (capture := record.capture) is not None:
+                context = GroupContext(scene=self.scene, namespace=self.namespace, config=self.config, view_layer=target.view_layer)
+                return capture(context, raster).bind(captured)
+            return captured({})
+
+    def capture_link(self, scope: ExitStack, tree: bpy.types.NodeTree, path: Path, camera: CameraFrame, raster: Expr, pictures: Mapping[Identifier, Expr], /) -> Outcome[None]:
         """Inserts the capture into existing links while preserving native multi-input ordering."""
-        raster = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor)
         group = (
             combined(color_space(self.config, PyOpenColorIO.ROLE_SCENE_LINEAR), color_space(self.config, PyOpenColorIO.ROLE_DATA))
-            .map(partial(self.output, path.stem, raster, path.parent, camera))
+            .map(partial(self.output, path.stem, raster, path.parent, camera, pictures))
             .bind(lambda roots: NodeGroup.of("stage_capture", Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: raster.keeping(*roots)}, bpy.types.CompositorNodeTree))
         )
 
@@ -211,9 +231,7 @@ class StagedScene:
 
         return combined(
             KeyedTree.of(tree, self.namespace).socket(INPUTS, COLOR_INPUT.key, output=True),
-            remove_on_exit(
-                scope, bpy.data.node_groups.remove, group.map(lambda held: msgspec.structs.replace(held, single=False, saved=Persistence.RUNTIME)).bind(lambda held: held.install(self.namespace))
-            ),
+            group.map(lambda held: msgspec.structs.replace(held, single=False, saved=Persistence.RUNTIME)).bind(lambda held: held.install(self.namespace, scope=scope)),
         ).bind(connect)
 
 
@@ -258,7 +276,7 @@ def stack_stages[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeGr
             running = evaluated is None or (layer.use_effects and bool(held.enables) and needs_preparation(held.record))
             if not running or not isinstance(held.record, StagedEffect) or not isinstance(node, bpy.types.CompositorNodeGroup):
                 return Ok(())
-            return stack.catalog.find(type(held.record)).bind(lambda effect: led(node, (Preparation(entry=entry, effect=effect, record=held),)))
+            return stack.catalog.find(type(held.record)).bind(lambda effect: led(node, (Preparation(entry=entry, effect=effect, record=held, layer=layer),)))
 
         shown = (stack_stages(held, entry, evaluated).bind(partial(led, held.owner)) for held in nested if held.owner == nodes.get(layer.node))
         return accumulated((*shown, *map(own, layer.effects))).map(lambda found: tuple(itertools.chain.from_iterable(found))) if layer.visible else Ok(())

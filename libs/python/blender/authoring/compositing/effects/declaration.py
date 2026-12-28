@@ -10,6 +10,8 @@ from typing import Final, final, override, Self, TYPE_CHECKING, TypeGuard
 import bpy
 from expression import Error, Ok, Option
 import msgspec
+import numpy
+from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
@@ -41,12 +43,13 @@ from rasm.render.view_layers.passes import PassRequest
 
 if TYPE_CHECKING:
     from rasm.compositing.effects.entries import PlacedEffect
-    from rasm.compositing.effects.graphs import GraphInputs
+    from rasm.compositing.effects.graphs import GraphInputs, GroupContext
     from rasm.compositing.stacks.recombination import Recombined, TermFilter
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Prepared = OpenImageIO.ImageBuf | Estimate[OpenImageIO.ImageBuf] | Stateful | Mapping[Identifier, Value] | tuple[Raster, Raster]
+type Capture = Callable[[GroupContext, Expr], Outcome[Mapping[Identifier, Expr]]]
 
 
 class Mix(Enum):
@@ -85,6 +88,7 @@ class Stage(msgspec.Struct, frozen=True, kw_only=True):
     """Captured scene-linear picture and camera geometry of an effect in one view.
 
     `name` is the name of its scene effect, with the key of the effect after it in a layer stack, and `namespace` the owner of its groups.
+    `layer` names the stack layer if there is one. `pictures` holds the other inputs the effect requested, rows top first.
     `state` is what the effect returned beside its last picture of this view in the same render, `None` before it returned any.
     """
 
@@ -95,6 +99,8 @@ class Stage(msgspec.Struct, frozen=True, kw_only=True):
     rasters: tuple[Raster, Raster]
     scene: bpy.types.Scene
     precision: Precision
+    layer: str | None = None
+    pictures: Mapping[Identifier, NDArray[numpy.float32]] = msgspec.field(default_factory=dict)
     state: object | None = None
 
 
@@ -151,6 +157,11 @@ class StagedEffect(PassThrough, frozen=True, kw_only=True):
     def has_preparation(self) -> bool:
         """Whether these controls need the step outside the compositor, asked of the values a frame evaluates."""
         return True
+
+    @property
+    def capture(self) -> Capture | None:
+        """Builds extra pictures from the group context and entering picture, on its grid and at its frame and view."""
+        return None
 
     @abstractmethod
     def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
@@ -444,6 +455,7 @@ def needs_preparation(record: CompositorRecord, /) -> TypeGuard[StagedEffect]:
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
+    "Capture",
     "CompositorEffect",
     "CompositorRecord",
     "DerivedInputs",

@@ -9,7 +9,7 @@ from itertools import chain, count
 from math import inf, log2, radians
 import os
 from pathlib import Path, PurePosixPath
-from typing import Annotated, ClassVar, Final, override, Self
+from typing import Annotated, Final, override, Self
 
 import bpy
 from expression import Error, identity, NOTHING, Ok, Option, Some
@@ -68,7 +68,7 @@ _DISPLAY_DATA: Final = ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA, alpha_m
 
 
 class Drawing(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Operation that draws one frame, and what turns its first output into premultiplied display color."""
+    """Operation that draws one frame, and what turns its first output into premultiplied color."""
 
     operation: Operation
     finished: Callable[[NDArray[numpy.float32]], NDArray[numpy.float32]] = identity
@@ -188,7 +188,7 @@ class _Kept(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
-    """Effect on a finished picture that an operation of the native library draws.
+    """Effect on a picture that an operation of the native library draws.
 
     Each frame is stored in `folder` with what it was drawn from. A Mac draws a frame again once that changes. Any other
     machine shows the stored one while it still fits, and the compositor shows the stored frames as the artist works.
@@ -196,9 +196,12 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
     one after a stored state, and equal those of an unbroken render to the bit.
     """
 
-    keeps: ClassVar[bool] = False
-
     folder: Annotated[str, Fixed, msgspec.Meta(description="Folder of the drawn frames, one for each effect. Without one they are drawn at each render and the compositor shows none")] = ""
+
+    @property
+    def keeps(self) -> bool:
+        """Whether this effect carries state between frames."""
+        return False
 
     @override
     def duplicated(self) -> Self:
@@ -214,7 +217,7 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
 
         Args:
             stage: Frame to draw, with the grids of its picture and camera.
-            picture: Entering picture as premultiplied display color, rows top first.
+            picture: Entering picture as premultiplied color in this phase of the stack, rows top first.
             before: Picture that entered at the frame before, for an effect that goes on from it.
             queue: Uploads the pictures the operation reads.
         """
@@ -381,7 +384,9 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
         """Hashes what every machine reads alike of a frame by its number."""
         numbers = {key: 0.0 for key, part in controls(self.content) if isinstance(part.value, float | tuple)}
         plain = msgspec.structs.astuple(replace_controls(self.content, numbers))
-        return accumulated(map(_file_hash, self.files)).map(lambda files: content_hash(type(self), plain, number, tuple(raster.shape for raster in stage.rasters), rate(stage.scene), files))
+        return accumulated(map(_file_hash, self.files)).map(
+            lambda files: content_hash(type(self), plain, number, tuple(raster.shape for raster in stage.rasters), rate(stage.scene), files, arrays=tuple(stage.pictures.values()))
+        )
 
     def _numbers(self, stage: Stage, /) -> tuple[float, ...]:
         """Lists the controls and edges of the frame."""
@@ -478,8 +483,6 @@ class FilmBurn(DrawnEffect, frozen=True, kw_only=True):
 class Datamosh(DrawnEffect, frozen=True, kw_only=True):
     """Drags the picture along the motion of another clip, as video does whose whole pictures were lost."""
 
-    keeps = True
-
     clip: Annotated[FilePath | None, Fixed, msgspec.Meta(description="Clip whose motion drags the picture, starting over at its end. The picture's own motion without one")] = None
     start: Annotated[int, Fixed, msgspec.Meta(ge=0, description="Frame that shows whole. The picture comes apart after it")] = 1
     speed: Annotated[float, msgspec.Meta(description="Speed of the clip against the scene, backward below 0", extra={"usual": (-2.0, 2.0)})] = 1.0
@@ -498,6 +501,11 @@ class Datamosh(DrawnEffect, frozen=True, kw_only=True):
     @override
     def started(self, frame: Input[float], /) -> Input[float]:
         return frame - (self.start - 1)
+
+    @property
+    @override
+    def keeps(self) -> bool:
+        return True
 
     @property
     @override
@@ -528,13 +536,13 @@ class Datamosh(DrawnEffect, frozen=True, kw_only=True):
             number = max(bisect_right(clip.times, since / fps * self.speed % (clip.times[-1] + clip.durations[-1])) - 1, 1)
             pictures = clip.frames((number - 1, number), lambda _, codes: queue.upload(from_display(numpy.divide(codes, 255.0, dtype=numpy.float32))))
             passed = clip.times[number] - clip.times[number - 1]
-            return pictures.map(lambda pair: _motion(clip.size, passed, *pair, pace=self.speed, fit="covering"))
+            return pictures.map(lambda pair: backward_motion(clip.size, passed, *pair, fit="covering"))
 
         def coded(entering: Texture, own: tuple[Result, Mapping[str, object]] | None, dragged: tuple[Result, Mapping[str, object]] | None) -> Drawing:
             motions = {role: motion for role, motion in (("motion", own), ("drag", dragged)) if motion is not None}
             stream = {
                 "base": "datamosh",
-                **{role: record for role, (_, record) in motions.items()},
+                **{role: {"field": field, "pace": self.speed if role == "drag" else 1.0} for role, (_, field) in motions.items()},
                 "partition": {"largest": side, "smallest": side},
                 "damage": {
                     "corrections": (self.light_loss, self.color_loss),
@@ -550,7 +558,7 @@ class Datamosh(DrawnEffect, frozen=True, kw_only=True):
             return Drawing(operation=Operation(name="imaging_codec", record={"stream": stream}, size=(columns, rows), inputs=inputs, outputs=("shown",)), finished=to_display)
 
         entering = queue.upload(from_display(picture))
-        own = Ok(None) if before is None else combined(queue.upload(from_display(before)), entering).map(partial(_motion, (columns, rows), step / fps))
+        own = Ok(None) if before is None else combined(queue.upload(from_display(before)), entering).map(partial(backward_motion, (columns, rows), step / fps))
         dragged = Ok(None) if self.clip is None else _clip(self.clip).bind(followed)
         return combined(entering, own, dragged).map(coded)
 
@@ -637,14 +645,14 @@ def _extent(raster: Raster, /) -> tuple[float, float]:
     return raster.bounds.right - raster.bounds.left, raster.bounds.top - raster.bounds.bottom
 
 
-def _motion(size: tuple[int, int], seconds: float, first: Texture, second: Texture, /, *, pace: float = 1.0, fit: str = "stretched") -> tuple[Result, Mapping[str, object]]:
+def backward_motion(size: tuple[int, int], seconds: float, first: Texture, second: Texture, /, *, fit: str = "stretched") -> tuple[Result, Mapping[str, object]]:
     """Follows every point of the later picture back into the one `seconds` before it.
 
     Returns:
-        Vectors, and what they mean to a codec: how they lie on its picture, and the pace their clip runs at.
+        Vectors and the field that places them on the picture.
     """
     flow = Operation(name="imaging_flow", record={"base": "footage"}, size=size, inputs={"first": first, "second": second}, outputs=("backward",))
-    return flow.result("backward"), {"field": {"across": (1.0, 0.0), "down": (0.0, 1.0), "span": -seconds, "confident": 1, "fit": fit}, "pace": pace}
+    return flow.result("backward"), {"across": (1.0, 0.0), "down": (0.0, 1.0), "span": -seconds, "confident": 1, "fit": fit}
 
 
 def _is_animated(stage: Stage, /) -> bool:
@@ -767,6 +775,7 @@ __all__ = [
     "FilmBurnLook",
     "FormScreen",
     "HalftonePress",
+    "backward_motion",
     "contour_halftone",
     "datamosh",
     "film_burn",
