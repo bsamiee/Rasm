@@ -13,7 +13,6 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constant bool objects_stated [[function_constant(frame_motion_constant_objects)]];
-constant bool objects_move = is_function_constant_defined(objects_stated) && objects_stated;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -36,7 +35,7 @@ static inline auto plane_depth(const shading_camera_pose camera, const float2 pi
 
 [[kernel]] void frame_motion(metal::texture2d<float, metal::access::write> motion [[texture(0)]],
     metal::texture2d<float, metal::access::read> depth [[texture(1)]],
-    metal::texture2d<uint, metal::access::read> identifiers [[texture(2), function_constant(objects_move)]],
+    metal::texture2d<uint, metal::access::read> identifiers [[texture(2), function_constant(objects_stated)]],
     metal::texture2d<float, metal::access::write> reactive [[texture(3)]],
     metal::texture2d<float, metal::access::read> normal [[texture(4)]],
     metal::texture2d<float, metal::access::read> roughness [[texture(5)]],
@@ -45,7 +44,7 @@ static inline auto plane_depth(const shading_camera_pose camera, const float2 pi
     metal::texture2d<float, metal::access::read> diffuse [[texture(8)]],
     metal::texture2d<float, metal::access::read> specular [[texture(9)]],
     const constant Frame_motion& record [[buffer(0)]],
-    const device Object_motion* const objects [[buffer(1), function_constant(objects_move)]]) {
+    const device Object_motion* const objects [[buffer(1), function_constant(objects_stated)]]) {
     const uint2 id = grid_position();
     const shading_camera_pose camera = record.current.camera;
     const shading_camera_pose earlier = record.previous;
@@ -61,6 +60,7 @@ static inline auto plane_depth(const shading_camera_pose camera, const float2 pi
 
     // --- [OBJECT]
 
+    const bool objects_move = is_function_constant_defined(objects_stated) && objects_stated;
     const uint number = objects_move ? identifiers.read(id).r : 0U;
     const uint object = (objects_move ? partition_point(0U, record.objects, [&](const uint row) { return objects[row].first <= number; }) : 0U) - 1U;
     const bool moves = objects_move && object < record.objects && number - objects[object].first < objects[object].count;
