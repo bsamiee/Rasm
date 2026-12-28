@@ -100,7 +100,6 @@ target_metallib(
     OPTIONS -mllvm -inline-threshold=1000000
     EMBEDDED_IN viewport/passes.mm
 )
-set_property(SOURCE viewport/passes.mm APPEND PROPERTY COMPILE_OPTIONS "--embed-dir=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 
 # --- [SHARED_LIBRARY]
 
