@@ -358,9 +358,10 @@ struct Level {
     const Texture_level seen{heights, uint(metal::rint(span_level(scale.x)))};
     const float height = seen.read(pixel).r;
     const float2 slope = surface_slope(seen, continued(), pixel);
-    const uint halved = metal::min(seen.level, 1U);
-    const Texture_level finer{heights, seen.level - halved};
-    const float peak = fold(Steps<4U>(), height, [&](const uint index, const float found) { return metal::max(found, finer.read((pixel << halved) + halved * uint2(index & 1U, index >> 1U)).r); });
+    const Texture_level finer{heights, metal::subsat(seen.level, 1U)};
+    const float2 ratio = float2(texture_extent(finer)) / float2(extent);
+    const auto highest = [&](const uint2 at, const float, const float found) { return metal::max(found, finer.read(at).r); };
+    const float peak = seen.level > 0U ? fold_footprint(Footprint(shading::sample_position(pixel) * ratio, ratio), texture_extent(finer), height, highest) : height;
     const auto sampled = [&](const float2 offset, const float level) { return domain_sample(heights, continued(), (shading::sample_position(pixel) + offset) * scale, level + float(seen.level)).r; };
     const auto horizon = [&](const float2 heading, const float radius, const float from, const float least) {
         const imaging_relief_sky_view search{.radius = radius, .steps = 1U + uint(metal::ceil(metal::log2(float(metal::max(extent.x, extent.y)))))};
