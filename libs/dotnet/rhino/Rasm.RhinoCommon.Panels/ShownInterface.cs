@@ -53,6 +53,10 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
            from area in use(ViewportArea.Open(doc, control.Host, declared.Viewports, model.Targets,
                state.Read.Map(targets => targets.Bind(declared.Subjects).Filter(static box => box.IsValid).Strict()), model.Pictures))
            from host in use(ViewportPaneHost.Open(control.Host, doc, area, declared.PointerDepth))
+           from drops in when(declared.Placed.IsSome || declared.Interface.Dropped.IsSome,
+               host.Receive(doc, (transfer, target, point) => state.Read.Map(targets => targets.Head.Bind(current =>
+                   declared.Placed.Bind(place => place(current, transfer, target, point))
+                   || declared.Interface.Dropped.Bind(drop => drop(current, transfer).ToOption()))))).As()
            from dock in DockedPane.Joined(doc, panel, declared.Layout)
            from session in use(declared.Interface.Open(host, store, dock.Layout, declared.Clock))
            let refresh =
@@ -88,7 +92,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
     public IO<Unit> Arrange(Func<SessionLayout, SessionLayout> change) => (_area.Aimed >> Dock.Change(change)).OnMainThread;
 
     public IO<SKImage> Picture(ViewCaptureSettings settings)
-        => (from captured in use(IO.lift(() => Optional(ViewCapture.CaptureToBitmap(settings)).ToFin(Fault.Of(RhinoReason.Missing, settings))))
+        => (from captured in use(IO.lift(() => _area.Capture(settings).ToFin(Fault.Of(RhinoReason.Missing, settings))))
             from region in IO.lift(() => Optional(settings.GetViewport()).Bind(static viewport => Optional(viewport.ParentView)).Bind(_area.Region)
                 .Filter(static held => held.Frame.Width > 0f)
                 .ToFin(Fault.Of(RhinoReason.Missing, settings)))

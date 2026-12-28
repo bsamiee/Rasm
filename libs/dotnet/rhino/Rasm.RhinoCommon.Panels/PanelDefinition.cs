@@ -14,6 +14,7 @@ using Rasm.RhinoCommon.PlugIns.HostViews;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Interactions;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Panels;
 using Rasm.Skia.Sessions;
 using Rasm.Traversals;
@@ -38,6 +39,9 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
     public Func<RhinoDoc, StateReading<Option<SessionView>>, IO<Unit>> Observe { get; init; } = static (_, _) => unitIO;
     public Func<RhinoView, bool> Viewports { get; init; } = static _ => true;
     public Func<TState, Seq<BoundingBox>> Subjects { get; init; } = static _ => [];
+    [Description("Places a drop from a pane or another application at the pointer in a view or detail. Return None for a transfer the model does not take")]
+    public Option<Func<TState, DataTransfer, ViewportRef, Point2d, Option<IO<Unit>>>> Placed { get; init; }
+
     public bool PointerDepth { get; init; }
     public DockPlacement Placement { get; init; } = new DockPlacement.Last();
     public required TimeProvider Clock { get; init; }

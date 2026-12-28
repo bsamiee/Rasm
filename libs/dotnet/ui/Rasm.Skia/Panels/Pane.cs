@@ -24,6 +24,7 @@ public closed record Place {
         public Region Region { get; init; } = Region.Stage;
         public bool Overlaps { get; init; }
         public bool Movable { get; init; }
+        internal Option<(float X, float Y)> Window { get; init; }
     }
 
     public sealed record Pointer : Place {

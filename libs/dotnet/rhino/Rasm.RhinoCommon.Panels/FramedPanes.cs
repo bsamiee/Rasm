@@ -20,26 +20,28 @@ internal sealed record PaneRaster(DisplayBitmap Image, ResourceLease Lease) : ID
 
     internal static PaneRenderer OpenRenderer() => new(new PaintDevice.Raster(), s_format, s_properties);
 
-    internal static IO<PaneRaster> Of(PaneRenderer renderer, PresentedPane pane, float scale)
+    internal static IO<PaneRaster> Of(PaneRenderer renderer, PresentedPane pane, float scale, Option<(SKImage Image, SKRect Frame)> behind = default)
         => SKRectI.Ceiling(SKRect.Create(pane.Frame.Width * scale, pane.Frame.Height * scale), outwards: true).Size switch {
             { Width: > 0, Height: > 0 } pixels =>
                 (from bitmap in use(() => new System.Drawing.Bitmap(pixels.Width, pixels.Height, PixelFormat.Format32bppPArgb))
-                 from raster in Painted(bitmap, renderer, pane, scale).Transferring(
+                 from raster in Painted(bitmap, renderer, pane, scale, behind).Transferring(
                      lease => IO.lift(() => new PaneRaster(new DisplayBitmap(bitmap), lease)), static lease => IO.lift(lease.Dispose))
                  select raster).Bracket(),
             var pixels => IO.fail<PaneRaster>(Fault.Of(RhinoReason.OutOfRange, pixels)),
         };
 
-    private static IO<ResourceLease> Painted(System.Drawing.Bitmap bitmap, PaneRenderer renderer, PresentedPane pane, float scale)
+    private static IO<ResourceLease> Painted(System.Drawing.Bitmap bitmap, PaneRenderer renderer, PresentedPane pane, float scale, Option<(SKImage Image, SKRect Frame)> behind)
         => (from rows in use(IO.lift(() => bitmap.LockBits(new System.Drawing.Rectangle(System.Drawing.Point.Empty, bitmap.Size), ImageLockMode.WriteOnly, bitmap.PixelFormat)),
                 rows => IO.lift(() => bitmap.UnlockBits(rows)))
             let info = s_format.WithSize(bitmap.Width, bitmap.Height)
             from surface in use(IO.lift(() => Optional(SKSurface.Create(info, rows.Scan0, rows.Stride, s_properties)).ToFin(Fault.Of(RhinoReason.Missing, info))))
+            let frame = behind.Map(static row => row.Frame).IfNone(pane.Frame)
             from scaled in IO.lift(() => {
                 surface.Canvas.Clear(SKColors.Transparent);
                 surface.Canvas.Scale(scale);
+                surface.Canvas.Translate(frame.Location - pane.Frame.Location);
             })
-            from lease in renderer.Render(surface.Canvas, Seq(pane), pane.Frame)
+            from lease in renderer.Render(surface.Canvas, Seq(pane), frame, behind.Map(static row => row.Image))
             select lease).Bracket();
 
     public void Dispose() {

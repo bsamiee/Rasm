@@ -205,7 +205,10 @@ internal sealed class SessionPanes<TState>(
     private PaneContent Kept(PaneContent content, SessionLayout layout, Option<string> name, QuantityFormat format) {
         return content.Place switch {
             Place.Floating { Movable: true } floating => content with {
-                Place = layout.Moved.Find(content.Pane).Map(at => (Place)(floating with { At = [at] })).IfNone(floating),
+                Place = floating with {
+                    At = layout.Moved.Find(content.Pane).Map(static at => Seq(at)).IfNone(floating.At),
+                    Window = layout.Windows.Find(content.Pane),
+                },
                 Width = layout.Sized.Find(content.Pane).Bind(static width => StyleLength.Validated(width).ToOption())
                     .Map(static width => (Sizing)new Sizing.Fixed(width)).IfNone(content.Width),
                 Content = content.Content with {
@@ -225,7 +228,7 @@ internal sealed class SessionPanes<TState>(
                 let column = Named(across, "left", "right")
                 let place = messages.Write(format.Culture, "Pane.Place", ("across", column), ("down", row))
                 select (Command<Unit>)(Row.Run<Unit>(messages.Write(format.Culture, "Pane.Move", ("place", place)),
-                    _ => relaid(next => next with { Moved = next.Moved.AddOrUpdate(content.Pane, to) }) >> announce(content.Pane, format.Listed(name.ToSeq().Add(place)))) with {
+                    _ => relaid(next => next with { Moved = next.Moved.AddOrUpdate(content.Pane, to), Windows = next.Windows.Remove(content.Pane) }) >> announce(content.Pane, format.Listed(name.ToSeq().Add(place)))) with {
                     Key = new Key.Named($"{nameof(SessionLayout.Moved)}:{row}:{column}").Under(content.Pane),
                 })).Strict();
 

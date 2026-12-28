@@ -50,6 +50,7 @@ public sealed record SessionLayout(Key Tool) {
     public PanelState Panel { get; init; } = PanelState.Docked;
     public HashSet<Key> Unfolded { get; init; }
     public HashMap<Key, UnitPoint> Moved { get; init; }
+    public HashMap<Key, (float X, float Y)> Windows { get; init; }
     public HashMap<Key, float> Sized { get; init; }
     public HashMap<Key, Shortcut> Keys { get; init; }
     public HashSet<Key> Pinned { get; init; }

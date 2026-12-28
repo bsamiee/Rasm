@@ -48,6 +48,11 @@ internal closed record PointerCapture {
 
         internal UnitPoint At => new(Share(Frame.Left - Start.Room.Left, Start.Room.Width - Frame.Width), Share(Frame.Top - Start.Room.Top, Start.Room.Height - Frame.Height));
 
+        internal Option<(float X, float Y)> Window(Stage stage)
+            => (Edge.IsSome ? Start.Plane == PanePlane.Window
+                : !stage.Regions.IsEmpty && !stage.Regions.Exists(region => region.Frame.Contains(From + (Frame.Location - Start.Frame.Location))))
+                ? Some((Frame.Left - Start.Room.Left, Frame.Top - Start.Room.Top)) : None;
+
         internal Option<float> Width => Edge.Map(_ => Frame.Width);
 
         internal CursorShape Cursor => Edge.Match(Some: static _ => CursorShape.Resizing(PhysicalAxis.Horizontal), None: static () => CursorShape.Move);
@@ -192,14 +197,16 @@ internal closed record PointerCapture {
             true => (from key in moved.Owner.Head
                      from content in laid.Content(key)
                      from floating in Optional(content.Place as Place.Floating)
+                     let window = moved.Window(laid.Stage)
                      let kept = content with {
-                         Place = floating with { At = [moved.At] },
+                         Place = floating with { At = [moved.At], Window = window },
                          Width = moved.Width.Map(static width => (Sizing)new Sizing.Fixed(new StyleLength(width))).IfNone(content.Width),
                      }
                      let next = mount with { Laid = laid.Resized(kept) }
                      select next.Arranged(now).IfFail(next)
                          .WithEffects(content.Layout.Map(held => held.Edited(new Edit<SessionLayout>(EditPhase.Commit, layout => layout with {
                              Moved = layout.Moved.AddOrUpdate(key, moved.At),
+                             Windows = window.Map(offset => layout.Windows.AddOrUpdate(key, offset)).IfNone(() => layout.Windows.Remove(key)),
                              Sized = moved.Width.Fold(layout.Sized, (sized, width) => sized.AddOrUpdate(key, width)),
                          }))).ToSeq())).IfNone(mount).Handled,
         };

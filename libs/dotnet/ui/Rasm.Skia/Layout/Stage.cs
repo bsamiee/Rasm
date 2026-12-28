@@ -50,6 +50,7 @@ public sealed record Stage(SKRect Bounds, float Scale) {
 }
 
 public sealed record StageRegion(Key Key, SKRect Frame) {
+    public Option<SKRect> Available { get; init; }
     public Seq<SKRect> Occupied { get; init; }
     public Seq<SKRect> Subjects { get; init; }
     public Option<ToneField> Beneath { get; init; }

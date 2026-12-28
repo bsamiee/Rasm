@@ -6,6 +6,8 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Display.Capture;
+using Rasm.RhinoCommon.Documents.Views;
+using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Widgets;
@@ -13,6 +15,7 @@ using Rasm.RhinoCommon.Widgets.Styling;
 using Rasm.Skia.AppKit;
 using Rasm.Skia.Eto;
 using Rasm.Skia.Hosting;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
@@ -24,7 +27,9 @@ namespace Rasm.RhinoCommon.Panels;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ViewportPaneHost : IPaneHost {
+    private static readonly ConditionalWeakTable<Eto.Forms.Window, Atom<int>> s_receivers = [];
     private readonly ConditionalWeakTable<object, Task<Fin<Unit>>> _pending = [];
+    private Option<Func<DataTransfer, EditPhase, IO<bool>>> _drop;
     private readonly OverlayHost _docked;
     private readonly Option<RhinoDoc> _doc;
     private readonly Option<ViewportArea> _area;
@@ -122,9 +127,42 @@ internal sealed class ViewportPaneHost : IPaneHost {
         });
 
     public IO<Unit> Request(HostRequest request)
-        => IO.lift(() => request is HostRequest.Drag drag && _overlaid.Find(drag.Pane).IsNone
-            ? _shown.Find(drag.Pane).Map<HostRequest>(pane => drag with { At = pane.Staged(drag.At) }).IfNone(request)
-            : request).Bind(_docked.Request);
+        => IO.lift(() => request is HostRequest.Drag drag ? drag with {
+            At = _shown.Find(drag.Pane).Filter(_ => _overlaid.Find(drag.Pane).IsNone).Map(pane => pane.Staged(drag.At)).IfNone(drag.At),
+            Outside = drag.Outside || _drop.Map<Func<EditPhase, IO<bool>>>(receive => phase => receive(drag.Transfer, phase)),
+        } : request).Bind(_docked.Request);
+
+    internal IO<Unit> Receive(RhinoDoc doc, Func<DataTransfer, ViewportRef, Point2d, IO<Option<IO<Unit>>>> prepare) {
+        IO<bool> Drop(DataTransfer transfer, EditPhase phase)
+            => phase == EditPhase.Cancel ? IO.pure(false)
+                : Pointer.Over(doc).Bind(hit => hit.Filter(held => _area.Bind(area => area.Region(held.Row.View)).IsSome)
+                    .Traverse(held => prepare(transfer, held.Row, new Point2d(held.At.X, held.At.Y))).As())
+                    .Bind(accepted => accepted.Flatten().Match(Some: apply => when(phase == EditPhase.Commit, apply).As().Map(static _ => true),
+                        None: static () => IO.pure(false))).Bracket();
+
+        IO<Unit> Offered(Eto.Forms.DragEventArgs args, EditPhase phase)
+            => EtoTransfer.Read(args.Data).Match(
+                Some: transfer => Drop(transfer, phase).Bind(taken => when(taken, IO.lift(() => ignore(args.Effects = args.AllowedEffects.HasFlag(Eto.Forms.DragEffects.Copy)
+                    ? Eto.Forms.DragEffects.Copy : args.AllowedEffects))).As()),
+                None: static () => unitIO);
+
+        return from ready in IO.lift(() => ignore(_drop = Some<Func<DataTransfer, EditPhase, IO<bool>>>(Drop)))
+               from host in IO.lift(() => Optional(Rhino.UI.RhinoEtoApp.MainWindowForDocument(doc)))
+               from watched in host.Traverse(window => {
+                   Atom<int> receivers = s_receivers.GetValue(window, static owner => Atom(owner.AllowDrop ? 1 : 0));
+                   return from listening in Scopes.Acquired(receivers.SwapIO(static count => count + 1).Bind(count => when(count is 1,
+                                  IO.lift(() => ignore(window.AllowDrop = true))).As()),
+                              _ => receivers.SwapIO(static count => count - 1).Bind(count => when(count is 0, IO.lift(() => ignore(window.AllowDrop = false))).As()))
+                          from entered in HostEvent.Of<Eto.Forms.DragEventArgs>(handler => window.DragEnter += handler, handler => window.DragEnter -= handler)
+                              .Within(args => Offered(args, EditPhase.Step))
+                          from over in HostEvent.Of<Eto.Forms.DragEventArgs>(handler => window.DragOver += handler, handler => window.DragOver -= handler)
+                              .Within(args => Offered(args, EditPhase.Step))
+                          from dropped in HostEvent.Of<Eto.Forms.DragEventArgs>(handler => window.DragDrop += handler, handler => window.DragDrop -= handler)
+                              .Within(args => Offered(args, EditPhase.Commit))
+                          select unit;
+               }).As()
+               select unit;
+    }
 
     // --- [PRESENTING]
 

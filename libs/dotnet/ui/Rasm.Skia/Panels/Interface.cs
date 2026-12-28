@@ -25,7 +25,7 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     public SessionLayout InitialLayout => new(Start.IfNone(Slots.Tools));
     public PanelArrangement Docked { get; init; } = new(new Place.Panel());
     [Description("Panel floating over the view, in place of its dock")]
-    public PanelArrangement Undocked { get; init; } = new(new Place.Floating(UnitPoint.Center) { Movable = true });
+    public PanelArrangement Undocked { get; init; } = new(new Place.Floating(UnitPoint.Center) { Movable = true, Region = Region.Active });
     [Description("What stands in for the panel once it is collapsed. Without it the panel never collapses")]
     public Option<CollapsedPanel> Collapsed { get; init; } = new CollapsedPanel.Handle();
     [Description("Rows among the icons of a collapsed panel, given the tools as one group. Unstated, the commands follow the tools")]

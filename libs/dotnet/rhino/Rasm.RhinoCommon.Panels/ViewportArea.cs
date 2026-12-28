@@ -40,6 +40,7 @@ internal sealed class ViewportArea : IDisposable {
         internal HashMap<Key, ViewState> Views { get; init; }
         internal HashMap<Key, (LuminanceRange Shades, Option<CameraSample> Camera)> Underlays { get; init; }
         internal Seq<BoundingBox> Subjects { get; init; }
+        internal Seq<BoundingBox> MovingSelection { get; init; }
         internal bool Moving { get; init; }
         internal bool Holding { get; init; }
     }
@@ -59,6 +60,7 @@ internal sealed class ViewportArea : IDisposable {
     private readonly EnvIO _watched = EnvIO.New(token: CancellationToken.None);
     private readonly Atom<Held> _held = Atom(new Held());
     private readonly Atom<Placement> _placed = Atom(new Placement());
+    private bool _composing;
     private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
 
     private ViewportArea(RhinoDoc doc, OverlayHost host, Func<RhinoView, bool> viewports, IO<HashMap<Key, Point3d>> targets, IO<Seq<BoundingBox>> subjects,
@@ -82,14 +84,18 @@ internal sealed class ViewportArea : IDisposable {
         => from viewed in (Viewports.Topology.In(_doc).Signal() + DocumentEvents.ViewsReady.In(_doc).Signal()
                    + Viewports.Framed(_doc).Distinct(static view => view.RuntimeSerialNumber, static view => view.Floating).Signal())
                .PerTurn().Within(_ => Covered)
-           from faced in (Viewports.Activated.In(_doc).Signal() + DocumentEvents.Activated.In(_doc).Signal()
+           from selected in (DocumentEvents.SelectionChanged.In(_doc).Signal() + DocumentEvents.ObjectsTransformed.In(_doc).Signal()).PerTurn().Within(_ => Aimed)
+           from faced in (Viewports.Activated.In(_doc).Signal() + Viewports.DetailChanged.In(_doc).Signal() + DocumentEvents.Activated.In(_doc).Signal()
                    + Viewports.ProjectionChanged.In(_doc).Choose(args => Optional(args.Viewport?.ParentView).Filter(view => !view.InDynamicViewChange).Bind(Of)).Signal())
                .PerTurn().Within(_ => Restaged)
            from pictured in HostEvent.Of(_pictures).Signal().PerTurn().Within(_ => Underlaid)
            from shaded in (RhinoAppearance.Changed + Viewports.ModeSwitched.In(_doc).Signal() + DisplayModes.Changed.Signal()).PerTurn().Within(_ =>
                _held.SwapIO(static prior => prior with { Views = prior.Views.Map(static state => state with { Shades = Shaded(state.View) }) }).Bind(_ => Underlaid))
-           from moving in HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.DrawForeground += handler, static handler => DisplayPipeline.DrawForeground -= handler)
+           let drawing = HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.DrawForeground += handler, static handler => DisplayPipeline.DrawForeground -= handler)
                .Choose(args => Optional(args.Viewport?.ParentView).Bind(Of))
+           from dragged in drawing.Choose(_ => Some(Selected(moving: true)).Filter(boxes => boxes != _held.Value.MovingSelection))
+               .PerTurn().Within(boxes => _held.SwapIO(prior => prior with { MovingSelection = boxes }).Bind(_ => Restaged))
+           from moving in drawing
                .Choose(_ => Some(_held.Value.Views.Exists(static (_, state) => state.View.InDynamicViewChange)).Filter(moves => moves != _held.Value.Moving))
                .Within(moves => _held.SwapIO(prior => prior with { Moving = moves }).Bind(_ => Restaged))
            from holding in ShownWidget.Holding(_doc).Within(holds => _held.SwapIO(prior => prior with { Holding = holds }).Bind(_ => Restaged))
@@ -104,10 +110,16 @@ internal sealed class ViewportArea : IDisposable {
     private IO<Unit> Restaged => _host.Stage.Bind(Staged).Bind(stage => Sent(stage)).Map(static _ => unit);
 
     internal IO<Unit> Aimed
-        => from subjects in _subjects
+        => from stated in _subjects
+           let subjects = stated.IsEmpty ? Selected(moving: false) : stated
            from held in _held.ValueIO
            from staged in when(held.Subjects != subjects, _held.SwapIO(prior => prior with { Subjects = subjects }).Bind(_ => Restaged)).As()
            select unit;
+
+    private Seq<BoundingBox> Selected(bool moving)
+        => Conversions.Rows(_doc.Objects.GetSelectedObjects(false, false)).Choose(item =>
+            item.HasDynamicTransform && item.GetDynamicTransform(out Transform moved) ? Conversions.Present(item.Geometry.GetBoundingBox(moved))
+                : moving ? None : Conversions.Present(item.Geometry.GetBoundingBox(accurate: false))).Strict();
 
     // --- [COVERS]
 
@@ -173,7 +185,8 @@ internal sealed class ViewportArea : IDisposable {
            let axes = Appearance.WorldAxesIconSize.ToOption()
            let regions = measured.Regions.Map(region => held.Views.Find(region.Key).Map(state => region with {
                Occupied = region.Occupied + Occupied(state, region, axes),
-               Subjects = region.Subjects + Placed(held.Subjects, state.View, region),
+               Subjects = region.Subjects + Placed(held.MovingSelection.IsEmpty ? held.Subjects : held.MovingSelection, state.View, region),
+               Available = state.View is RhinoPageView { PageIsActive: false } page ? Some(Detail(page, region)) : region.Available,
            }).IfNone(region)).Strict()
            let indexed = toHashMap(regions.Map(static region => (region.Key, region)))
            let projected = (from key in active
@@ -182,6 +195,13 @@ internal sealed class ViewportArea : IDisposable {
                             select targets.Map(target => (World: target, Screen: At(state.View, region, state.View.ActiveViewport.WorldToClient(target))))).IfNone([])
            from placed in _placed.SwapIO(_ => new Placement { Regions = indexed, Targets = projected, Active = active })
            select measured with { Regions = regions, ActiveRegion = active, Moving = held.Moving, Holding = held.Holding, Targets = projected.Map(static target => target.Screen) };
+
+    private static SKRect Detail(RhinoPageView page, StageRegion region) {
+        System.Drawing.Rectangle bounds = page.ActiveViewport.Bounds;
+        SKPoint start = At(page, region, new Point2d(bounds.Left, bounds.Top));
+        SKPoint end = At(page, region, new Point2d(bounds.Right, bounds.Bottom));
+        return SKRect.Intersect(region.Frame, new SKRect(start.X, start.Y, end.X, end.Y));
+    }
 
     private static Seq<SKRect> Placed(Seq<BoundingBox> subjects, RhinoView view, StageRegion region)
         => subjects.Filter(box => view.ActiveViewport.IsVisible(box)).Map(box => SKRect.Intersect(region.Frame, Placed(view, region, box)))
@@ -236,6 +256,15 @@ internal sealed class ViewportArea : IDisposable {
 
     // --- [CAPTURES]
 
+    internal Option<System.Drawing.Bitmap> Capture(ViewCaptureSettings settings) {
+        _composing = true;
+        try {
+            return Optional(ViewCapture.CaptureToBitmap(settings));
+        } finally {
+            _composing = false;
+        }
+    }
+
     internal IO<Unit> Captured(IO<Presentation> presented)
         => new ViewConduit(_doc) {
             Graphics = Atom(Seq<Graphic>(new Graphic.Custom(static () => BoundingBox.Empty, display => ignore(Session.Run(Captured(presented, display)))) { Stage = GraphicStage.Foreground })),
@@ -243,7 +272,7 @@ internal sealed class ViewportArea : IDisposable {
         }.Enable(new Redraw.Silent());
 
     private IO<Unit> Captured(IO<Presentation> presented, DisplayPipeline display)
-        => display.IsInViewCapture || display.IsPrinting
+        => !_composing && (display.IsInViewCapture || display.IsPrinting)
             ? Optional(display.Viewport?.ParentView).Filter(_viewports).Bind(Region)
                 .Filter(static region => region.Frame.Width > 0f)
                 .Traverse(region => presented.Bind(shown =>
@@ -259,6 +288,8 @@ internal sealed class ViewportArea : IDisposable {
         bool framed = panes.Exists(static pane => pane.Plane == PanePlane.Framed);
         return panes.IsEmpty ? unitIO
             : (from printed in framed && OperatingSystem.IsMacOS() ? Printed(display) : IO.pure(framed && display.IsPrinting)
+               let frame = SKRect.Create(region.Frame.Left + corner.X / scale, region.Frame.Top + corner.Y / scale, window.Width / scale, window.Height / scale)
+               from behind in Optional(display.FrameBuffer).Traverse(bitmap => use(() => bitmap).Bind(held => use(BitmapImages.Of(held)))).As()
                from renderer in use(PaneRaster.OpenRenderer)
                from drawn in panes.Filter(pane => (pane.Plane == PanePlane.Above && Window(pane.Region) == region.Window) || (pane.Plane == PanePlane.Framed && printed))
                    .Map(pane => (Pane: pane, Frame: SKRect.Create(
@@ -266,12 +297,12 @@ internal sealed class ViewportArea : IDisposable {
                        (pane.Frame.Top - region.Frame.Top) * scale - corner.Y,
                        pane.Frame.Width * scale, pane.Frame.Height * scale)))
                    .Filter(placed => placed.Frame.IntersectsWith(window))
-                   .IterM(placed => Drawn(display, renderer, placed.Pane, SKRectI.Ceiling(placed.Frame, outwards: true), scale))
+                   .IterM(placed => Drawn(display, renderer, placed.Pane, SKRectI.Ceiling(placed.Frame, outwards: true), scale, behind.Map(image => (image, frame))))
                select drawn).Bracket();
     }
 
-    private static IO<Unit> Drawn(DisplayPipeline display, PaneRenderer renderer, PresentedPane pane, SKRectI pixels, float scale)
-        => use(PaneRaster.Of(renderer, pane, scale))
+    private static IO<Unit> Drawn(DisplayPipeline display, PaneRenderer renderer, PresentedPane pane, SKRectI pixels, float scale, Option<(SKImage Image, SKRect Frame)> behind)
+        => use(PaneRaster.Of(renderer, pane, scale, behind))
             .Bind(raster => IO.lift(() => display.DrawBitmap(raster.Image, pixels.Left, pixels.Top, pixels.Width, pixels.Height)))
             .Bracket();
 

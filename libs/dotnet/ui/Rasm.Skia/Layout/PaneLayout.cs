@@ -20,6 +20,7 @@ internal sealed record PaneAsk(PaneContent Content, Func<float, SKSize> Fitted) 
     internal bool Flips { get; init; } = true;
     internal StyleLength Gap { get; init; } = Styling.Gap.Row;
     internal Option<UnitPoint> Moved { get; init; }
+    internal Option<SKPoint> Dragged { get; init; }
     internal Seq<(Option<Key> Region, UnitPoint At)> Kept { get; init; }
 }
 
@@ -51,7 +52,7 @@ internal static class PaneLayout {
         SKRect room = SKRect.Create(inner.Left + strip * (1f - near), inner.Top, float.Max(0f, inner.Width - strip), inner.Height);
         Seq<StageRegion> attached = stage.Regions.Filter(static region => region.Window.IsNone).Strict();
         Seq<Area> whole = [new(None, room, attached.Bind(static region => region.Occupied).Strict(), attached.Bind(static region => region.Subjects).Strict())];
-        Seq<Area> each = stage.Regions.Map(region => new Area(region.Key, SKRect.Intersect(Inset(region.Frame, margin),
+        Seq<Area> each = stage.Regions.Map(region => new Area(region.Key, SKRect.Intersect(Inset(region.Available.IfNone(region.Frame), margin),
             region.Window.Map(window => Inset(window, margin)).IfNone(room)), region.Occupied, region.Subjects)).Strict();
         Option<Area> active = stage.Active.Bind(found => each.Find(target => target.Region == Some(found.Key)));
         HashMap<Key, Seq<PaneFrame>> floated = asks
@@ -70,13 +71,15 @@ internal static class PaneLayout {
                     from at in row.Ask.Moved.Filter(_ => row.Floating.Movable)
                         || row.Ask.Kept.Find(held => held.Region == row.Target.Region && row.Floating.At.Exists(held.At.Equals)).Map(static held => held.At)
                         || Chosen(row.Floating.At, row.Target.Room, size, occupied, row.Target.Subjects)
-                    from frame in Cleared(row.Target.Room, occupied, size, at, margin)
-                    let pane = new PaneFrame(row.Ask.Content.Pane, frame, PanePlane.Above) {
+                    let separate = row.Floating.Window
+                    from frame in separate.Map(offset => SKRect.Create(row.Ask.Dragged.IfNone(() => row.Target.Room.Location + new SKPoint(offset.X, offset.Y)), size))
+                        || Cleared(row.Target.Room, occupied, size, at, margin, row.Ask.Dragged.IsSome || row.Floating.Overlaps ? [] : row.Target.Subjects)
+                    let pane = new PaneFrame(row.Ask.Content.Pane, frame, separate.IsSome ? PanePlane.Window : PanePlane.Above) {
                         Region = row.Target.Region,
                         At = at,
                         Room = row.Target.Room,
                     }
-                    select (Taken: row.Floating.Overlaps ? state.Taken : state.Taken.AddOrUpdate(window, taken.Add(frame)),
+                    select (Taken: row.Floating.Overlaps || separate.IsSome ? state.Taken : state.Taken.AddOrUpdate(window, taken.Add(frame)),
                         Laid: state.Laid.AddOrUpdate(row.Ask.Content.Pane, frames => frames.Add(pane), Seq(pane))))
                     .IfNone(state)).Laid;
         Seq<(Key Pane, Seq<PaneFrame> Laid)> laid = asks.Map(ask => (ask.Content.Pane, ask.Content.Place switch {
@@ -114,7 +117,11 @@ internal static class PaneLayout {
         bool Clear(UnitPoint at, Seq<SKRect> boxes) => Rested(travel, size, at) is var frame && !boxes.Exists(box => frame.IntersectsWith(box.Standardized));
     }
 
-    private static Option<SKRect> Cleared(SKRect room, Seq<SKRect> occupied, SKSize size, UnitPoint at, float margin) {
+    private static Option<SKRect> Cleared(SKRect room, Seq<SKRect> occupied, SKSize size, UnitPoint at, float margin, Seq<SKRect> subjects)
+        => subjects.IsEmpty ? Free(room, occupied, size, at, margin)
+            : Free(room, occupied + subjects, size, at, margin) || Free(room, occupied, size, at, margin);
+
+    private static Option<SKRect> Free(SKRect room, Seq<SKRect> occupied, SKSize size, UnitPoint at, float margin) {
         SKRect travel = Travel(room, size);
         SKRect preferred = Rested(travel, size, at);
         SKPoint anchor = preferred.Location;

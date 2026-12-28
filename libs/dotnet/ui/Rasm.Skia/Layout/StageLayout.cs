@@ -120,7 +120,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCatalog F
     private SKRect VisibleBounds(PaneFrame frame)
         => frame.Plane == PanePlane.Docked
             ? Stage.Panel.Map(static panel => panel.Frame).IfNone(frame.Frame)
-            : Stage.Detached(frame.Region).IfNone(Stage.Bounds);
+            : frame.Plane == PanePlane.Window ? frame.Frame : Stage.Detached(frame.Region).IfNone(Stage.Bounds);
 
     private bool VisibleIn(PaneTree tree, PaneFrame frame, Seq<Key> path) {
         SKRect bounds = VisibleBounds(frame);
@@ -216,6 +216,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCatalog F
         return pointers.Grip.Filter(grip => grip.Owner.Head == Some(content.Pane)).Match(
             Some: grip => opened with {
                 Moved = grip.At,
+                Dragged = Some(grip.Frame.Location),
                 Content = content with { Width = grip.Width.Map(static width => (Sizing)new Sizing.Fixed(new StyleLength(width))).IfNone(content.Width) },
             },
             None: () => opened);
