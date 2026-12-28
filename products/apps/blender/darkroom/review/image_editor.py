@@ -48,7 +48,7 @@ def delivered(addon: Addon, scene: bpy.types.Scene) -> Outcome[Option[tuple[str,
 frames: Final = Frames()
 scopes: Final = Scopes(frames=frames)
 proof: Final = SoftProof(frames=frames, destination=delivered, follows=(delivery.record.attachment,))
-history: Final = HistoryBrowser(icon="SPLIT_VERTICAL", view=exposed)
+history: Final = HistoryBrowser(icon="SPLIT_VERTICAL", frames=frames, view=exposed)
 comparison: Final = EffectComparison(
     catalog=effect_chain.catalog,
     tiles=effect_chain.tiles,

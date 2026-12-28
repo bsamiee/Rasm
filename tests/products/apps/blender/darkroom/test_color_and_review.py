@@ -337,4 +337,9 @@ def test_frames_follow_render_slots_and_the_view_they_are_shown_through(
         assert isinstance(shown().picture, int)
         expect_slot(1.0, 100.0)
 
+        settled(history.browsed(addon, bpy.context)).baseline = "VIEW_LAYER"
+        before = settled(history.pictures.make(addon, (0, 0, 0), settled(history.earlier(addon, bpy.context, shown())))).rows
+        after = settled(settled(frames.decoded(addon, shown())).shown(settled(frames.view(bpy.context)))).pixels
+        assert_pixels_close(before[..., :3], after[..., :3], rtol=0.0, atol=2e-2, label="before effects, brightened by the exposure they add")
+
     assert settled(history.view(addon, camera_scene)).exposure == pytest.approx(base_view.exposure + 1.0, abs=1e-5)

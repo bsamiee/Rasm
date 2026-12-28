@@ -84,6 +84,10 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Returns the picture in display colors, as an editor shows it through a view."""
         return Ok(self.finished) if self.finished is not None else view.image(self.config, rgba(self.linear), self.working)
 
+    def without_effects(self, view: DisplayView, /) -> Outcome[ImageFile]:
+        """Returns the picture as a view shows it ahead of its effects."""
+        return view.image(self.config, rgba(self.linear if self.before is None else self.before), self.working)
+
     def clipping(self) -> Option[Clipping]:
         """Finds the pixels with a channel at the lowest or highest code of the file, Nothing for a file without integer codes."""
         return option.of_optional(self.codes).map(Clipping.of)
@@ -190,20 +194,30 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [WORK]
 
+    def source(self, addon: Addon, context: bpy.types.Context, /) -> Outcome[Option[tuple[Place, FrameSource]]]:
+        """Finds what to read for the picture the context's Image Editor shows, Nothing for one no render or file holds."""
+        config = PyOpenColorIO.GetCurrentConfig()
+
+        def found(working: str) -> Option[tuple[Place, FrameSource]]:
+            place, stored = self.place(addon, context).to_optional(), HISTORY[addon].shown(context).to_optional()
+            match context.space_data:
+                case bpy.types.SpaceImageEditor(image=bpy.types.Image() as image, image_user=user) if place is not None:
+                    picture = stored.key if stored is not None else place[2] if place[1] == 0 else _picture_file(image, user, config)
+                case _:
+                    return NOTHING
+            current = config.getCacheID(config.getCurrentContext())
+            return NOTHING if place is None or picture is None else Some((place, FrameSource(picture=picture, working=working, config=current)))
+
+        return working_space().space_name(config).map(found)
+
     def sources(self, addon: Addon, context: bpy.types.Context, /) -> Outcome[Mapping[Place, FrameSource]]:
         """Finds what to read for each picture on screen."""
-        config, history = PyOpenColorIO.GetCurrentConfig(), HISTORY[addon]
-        current = config.getCacheID(config.getCurrentContext())
 
-        def found(at: EditorArea, working: str) -> tuple[tuple[Place, FrameSource], ...]:
+        def found(at: EditorArea) -> Outcome[Option[tuple[Place, FrameSource]]]:
             with at.override:
-                space, place, stored = bpy.context.space_data, self.place(addon, bpy.context).to_optional(), history.shown(bpy.context).to_optional()
-                if place is None or not isinstance(space, bpy.types.SpaceImageEditor) or space.image is None:
-                    return ()
-                picture = stored.key if stored is not None else place[2] if place[1] == 0 else _picture_file(space.image, space.image_user, config)
-            return () if picture is None else ((place, FrameSource(picture=picture, working=working, config=current)),)
+                return self.source(addon, bpy.context)
 
-        return working_space().space_name(config).map(lambda working: dict(chain.from_iterable(found(at, working) for at in _editors(context))))
+        return accumulated(map(found, _editors(context))).map(lambda rows: dict(pair for row in rows for pair in row.to_list()))
 
     @staticmethod
     def decoded(addon: Addon, source: FrameSource, /) -> Outcome[Frame]:
