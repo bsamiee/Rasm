@@ -33,7 +33,20 @@
         "warm_edge": { "bar": { "color": [0.02, 0.02, 0.021], "roughness": 0.7, "ior": 1.5 }, "seal": { "color": [0.018, 0.018, 0.019], "roughness": 0.6, "ior": 1.5 }, "inset": 0.004, "width": 0.0072, "depth": 1.0 },
         "inner_face": { "base": "aluminum", "depth": 0.0, "rise": 0.008 }
     },
-    "material_framing": { "silver_frame": { "body": { "color": [0.72, 0.73, 0.74], "roughness": 0.42, "ior": 1.5, "metalness": 1.0 }, "width": 0.011, "rise": 0.0015 }, "black_frame": { "body": { "color": [0.012, 0.012, 0.013], "roughness": 0.4, "ior": 1.65 }, "width": 0.011, "rise": 0.0015 } },
+    "material_layer": {
+        "frame": {
+            "source": "Lip of a solar module, 11 mm over the edge of each piece and 1.5 mm proud of its glass",
+            "share": {
+                "field": { "stage": "material_edge" },
+                "knots": [
+                    [0.01095, 1.0],
+                    [0.01105, 0.0]
+                ],
+                "blend": "linear"
+            },
+            "thickness": 0.0015
+        }
+    },
     "material_temper": {
         "tempered": { "source": "Wave under the 0.13 mm limit quoted for tempered glass, retardation near the 50 nm limit of AGNORA. Pitches assumed", "wave": 8e-5, "wavelength": 0.27, "jets": [0.045, 0.0], "retardation": 0.07, "drift": 0.4, "polarized": 0.35 },
         "heat_strengthened": { "base": "tempered", "wave": 5e-5, "retardation": 0.03 },

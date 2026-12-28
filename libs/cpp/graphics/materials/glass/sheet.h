@@ -41,8 +41,7 @@ typedef enum material_glass_constituent : uint32_t {
     material_glass_constituent_came,
     material_glass_constituent_solder,
     material_glass_constituent_spacer,
-    material_glass_constituent_seal,
-    material_glass_constituent_frame
+    material_glass_constituent_seal
 } material_glass_constituent;
 
 // --- [MELT]

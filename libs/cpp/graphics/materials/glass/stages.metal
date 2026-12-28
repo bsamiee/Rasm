@@ -26,7 +26,6 @@ MATERIAL_STAGE(material_glass_coating);
 // --- [GLAZING]
 
 MATERIAL_STAGE(material_came);
-MATERIAL_STAGE(material_framing);
 MATERIAL_STAGE(material_spacer);
 
 // --- [BREAKAGE]

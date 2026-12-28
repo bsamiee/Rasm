@@ -107,13 +107,6 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
     STAGE
 } material_spacer;
 
-typedef struct ROLE(finish, 1.0F) SUBJECT(form) material_framing {
-    material_constituent body MEANING("Anodized or painted metal, or wood");
-    float width PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Breadth of its lip over the edge of each piece, 0 for none") USUAL(0.008F, 0.05F);
-    float rise PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height of the lip above the glass") USUAL(0.001F, 0.02F);
-    STAGE
-} material_framing;
-
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -245,15 +238,6 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(form) material_framing {
             .raised((under_bar + under_seal) * rise);
     };
     return width > 0.0F ? barred() : held;
-}
-
-[[gnu::always_inline]] inline auto material_framing::operator()(const Surface_state held) const -> Surface_state {
-    const auto framed = [&] {
-        const Dual<2> lip = unit_coverage(-held.edge - width);
-        const Dual<2> top = held.coat + rise;
-        return held.replaced(body.surface(), lip, material_glass_constituent_frame).with<&Surface_state::height, &Surface_state::coat>(mix(held.height, top, lip), mix(held.coat, top, lip));
-    };
-    return width > 0.0F && held.edge.value > -FLT_MAX ? framed() : held;
 }
 
 #endif
