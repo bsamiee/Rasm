@@ -28,9 +28,9 @@ namespace Rasm.Grasshopper.Widgets;
 internal sealed record Instance<TState>(WidgetItem<TState> Item, TState Linked, Document Graph, SolutionId Revision) where TState : notnull {
     internal Key Identity { get; } = Item.Target;
     internal Key Selection { get; } = Item.Target.Under(new Key.Named(Guid.NewGuid().ToString("D")));
-    internal Option<WidgetBinding> Origin { get; init; }
-    internal HashMap<Key, WidgetBinding> Bindings { get; init; }
-    internal Seq<WidgetBinding> Inputs => Origin.ToSeq() + toSeq(Bindings.Values);
+    internal Option<ParameterBinding> Origin { get; init; }
+    internal HashMap<Key, ParameterBinding> Bindings { get; init; }
+    internal Seq<ParameterBinding> Inputs => Origin.ToSeq() + toSeq(Bindings.Values);
     internal Option<TState> Pose { get; init; }
     internal Option<NodaTime.Duration> Playback { get; init; }
     internal TState State => Pose.IfNone(Linked);
@@ -153,10 +153,10 @@ internal sealed class WidgetInstances<TState>(
         => Conversions.Cast<TState>(value, seat.Id).Bind(state => Placed(solving, state, None)).Map(static object? (placed) => placed);
 
     private Fin<TState> Placed(Solving solving, TState state, Option<MetaData> metadata)
-        => from origin in seat.Origin.Traverse(port => WidgetBinding.Of(solving, port)).As().Map(static held => held.Flatten())
+        => from origin in seat.Origin.Traverse(port => ParameterBinding.Of(solving, port)).As().Map(static held => held.Flatten())
            let access = solving.Access
            let source = origin.Bind(static held => held.Site)
-           let solved = new WidgetItem<TState>(state, metadata, source, source.IfNone(WidgetBinding.FirstSite)) {
+           let solved = new WidgetItem<TState>(state, metadata, source, source.IfNone(ParameterBinding.FirstSite)) {
                Inputs = toSeq(Enumerable.Range(0, access.CountIn).Select(access.CoverageIn)).Strict(),
                Outputs = toSeq(Enumerable.Range(0, access.CountOut).Select(access.CoverageOut)).Strict(),
                Iteration = access.Index,
@@ -165,8 +165,8 @@ internal sealed class WidgetInstances<TState>(
            from address in Conversions.Required(widget.Address(placed), subject: seat.Id)
            let addressed = placed with { Address = address }
            let item = addressed with { Identity = widget.Identify(addressed) }
-           from linked in _links.FoldM((State: state, Bindings: HashMap<Key, WidgetBinding>()), (current, link) => (link.Owned
-                   ? WidgetBinding.Of(solving, link.Port).Map(held => (current.State, Binding: held))
+           from linked in _links.FoldM((State: state, Bindings: HashMap<Key, ParameterBinding>()), (current, link) => (link.Owned
+                   ? ParameterBinding.Of(solving, link.Port).Map(held => (current.State, Binding: held))
                    : link.Link.Read(solving, link.Port, item, current.State).Map(static read => (read.State, Binding: Some(read.Binding))))
                .Map(read => (read.State, Bindings: read.Binding.Map(held => current.Bindings.AddOrUpdate(link.Link.Key, held)).IfNone(current.Bindings)))).As()
            let row = new Instance<TState>(item, linked.State, access.Solution.Document, access.Solution.Id) {
@@ -359,7 +359,7 @@ internal sealed class WidgetInstances<TState>(
     }
 
     public override bool Animates => MotionRows.Exists(row => _links.Exists(link =>
-        row.Bindings.Find(link.Link.Key).Exists(Writable) && !link.Link.Split(row.State).IsEmpty));
+        row.Bindings.Find(link.Link.Key).Exists(Posable) && !link.Link.Split(row.State).IsEmpty));
 
     public override Fin<Seq<Knob>> Knobs(Option<PoseFrame> frame)
         => Ordered(MotionRows).TraverseM(row => frame.Map(sample => Moved(row, sample, widget.Eased(sample.Progress)))
@@ -368,7 +368,7 @@ internal sealed class WidgetInstances<TState>(
 
     private Seq<Knob> Channels(Instance<TState> row, TState state)
         => from link in _links
-           where row.Bindings.Find(link.Link.Key).Exists(Writable)
+           where row.Bindings.Find(link.Link.Key).Exists(Posable)
            let values = link.Link.Split(state)
            let basis = Equals(state, row.Linked) ? values : link.Link.Split(row.Linked)
            from channel in toSeq(values.Index())
@@ -453,7 +453,9 @@ internal sealed class WidgetInstances<TState>(
         => _shown.Value.Find(key).Exists(mount => ReferenceEquals(mount.Value.Ticket, ticket))
             && Receipts.Exists(current => current.ContainsKey(key));
 
-    private bool Writable(WidgetBinding binding) => binding.Writable(Owner);
+    private bool Writable(ParameterBinding binding) => binding.Writable(Owner);
+
+    private bool Posable(ParameterBinding binding) => binding.Local && Writable(binding);
 
     // --- [LIFECYCLE]
 
