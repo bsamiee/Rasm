@@ -992,8 +992,8 @@ inline auto material_netting::operator()(const Surface_state held) const -> Surf
             constexpr uint every = kinds * (1U + 2U * falls);
             const Cloth_sample bars = fold(Steps<every>(torn && torn_at(point) < 2.0F * bar ? every : kinds), Cloth_sample{}, stretched);
 
-            const auto tied_in = [&](const uint half, const Cloth_sample below) {
-                const Net_knot own = knotted(int2(metal::rint(place - (half > 0U ? middle : 0.0F))), half > 0U);
+            const auto tied_in = [&](const uint phase, const Cloth_sample below) {
+                const Net_knot own = knotted(int2(metal::rint(place - (phase > 0U ? middle : 0.0F))), phase > 0U);
                 const float2 local = (point - own.place) * turn;
                 const auto placed = [&](const float3 at) { return float3(own.place - point + turn * (at.xy * thickness), at.z * thickness); };
                 const auto followed = [&](const uint index, const Cloth_sample stack) {
