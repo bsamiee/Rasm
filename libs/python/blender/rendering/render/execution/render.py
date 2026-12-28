@@ -6,7 +6,7 @@ from contextvars import ContextVar
 from functools import partial
 from itertools import chain, pairwise
 import os
-from typing import Final, Protocol, TypeGuard
+from typing import Final, override, Protocol, TypeGuard
 
 import bpy
 from expression import Error, Ok
@@ -292,16 +292,17 @@ def _sized(scope: ExitStack, source: bpy.types.Scene, framing: Framing, /) -> Ou
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
-class NativeRenderer(msgspec.Struct, frozen=True):
+class NativeRenderer(Renderer):
     """Renders through Blender alone."""
 
-    render = staticmethod(render)
-
-    @staticmethod
-    def prepares(_scene: bpy.types.Scene, /, *, namespace: str) -> Outcome[bool]:
+    @override
+    def prepares(self, scene: bpy.types.Scene, /, *, namespace: str) -> Outcome[bool]:
         """Needs nothing beyond Blender."""
-        del namespace
         return Ok(False)
+
+    @override
+    def render(self, scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespace: str, finished: FrameFinished | None = None) -> Outcome[tuple[Written, ...]]:
+        return render(scene, call, namespace=namespace, finished=finished)
 
 
 NATIVE_RENDERER: Final = NativeRenderer()

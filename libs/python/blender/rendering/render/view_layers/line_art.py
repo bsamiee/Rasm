@@ -36,8 +36,13 @@ if TYPE_CHECKING:
 # --- [VALUES] ---------------------------------------------------------------------------
 
 KINDS: Final = ("use_contour", "use_crease", "use_intersection", "use_material", "use_edge_mark", "use_loose", "use_light_contour", "use_shadow")
-OWN: Final = frozenset({*KINDS, "radius", "level_start", "level_end", "use_multiple_levels", "target_layer", "target_material", "use_cache", "is_baked"})
-MEMBERS: Final = Descriptor.saved(bpy.types.GreasePencilLineartModifier, lambda prop: prop.identifier not in OWN and prop.identifier not in bpy.types.Modifier.bl_rna.properties)
+MEMBERS: Final = Descriptor.saved(
+    bpy.types.GreasePencilLineartModifier,
+    lambda prop: (
+        prop.identifier not in bpy.types.Modifier.bl_rna.properties
+        and prop.identifier not in {*KINDS, "radius", "level_start", "level_end", "use_multiple_levels", "target_layer", "target_material", "use_cache", "is_baked"}
+    ),
+)
 SCENE: Final[Mapping[str, Value]] = MappingProxyType({"source_type": "SCENE"})
 DRAWINGS: Final = Ownership(kind=bpy.types.Object, key="line_art", persistence=Persistence.USED)
 INKS: Final = Ownership(kind=bpy.types.Material, key="line_art_ink", persistence=Persistence.USED)
@@ -136,15 +141,6 @@ class Pen(msgspec.Struct, frozen=True, kw_only=True):
                 return Ok(held)
 
 
-DRAFTING: Final = (
-    Pen(name="Contours", kinds=frozenset({"use_contour", "use_loose"}), width=0.0005),
-    Pen(name="Intersections", kinds=frozenset({"use_intersection"}), width=0.00035),
-    Pen(name="Creases", kinds=frozenset({"use_crease", "use_edge_mark"}), width=0.00025),
-    Pen(name="Material Borders", kinds=frozenset({"use_material"}), width=0.00018),
-    Pen(name="Hidden Lines", kinds=frozenset({"use_contour", "use_intersection", "use_crease", "use_edge_mark"}), width=0.00018, hidden=(1, 128), dash=(0.002, 0.001)),
-)
-
-
 class LineArt(msgspec.Struct, frozen=True, kw_only=True):
     """Line drawing of a scene, one Grease Pencil object with the pens it is drawn with, the first on top.
 
@@ -153,7 +149,13 @@ class LineArt(msgspec.Struct, frozen=True, kw_only=True):
         in_front: Whether lines show through everything, as they are already cut where a surface hides them. Objects Line Art leaves out cover the lines only where this is off.
     """
 
-    pens: tuple[Pen, ...] = DRAFTING
+    pens: tuple[Pen, ...] = (
+        Pen(name="Contours", kinds=frozenset({"use_contour", "use_loose"}), width=0.0005),
+        Pen(name="Intersections", kinds=frozenset({"use_intersection"}), width=0.00035),
+        Pen(name="Creases", kinds=frozenset({"use_crease", "use_edge_mark"})),
+        Pen(name="Material Borders", kinds=frozenset({"use_material"}), width=0.00018),
+        Pen(name="Hidden Lines", kinds=frozenset({"use_contour", "use_intersection", "use_crease", "use_edge_mark"}), width=0.00018, hidden=(1, 128), dash=(0.002, 0.001)),
+    )
     in_front: bool = True
 
     @staticmethod

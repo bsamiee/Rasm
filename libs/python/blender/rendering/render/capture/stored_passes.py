@@ -42,7 +42,6 @@ from rasm.render_jobs.queues.jobs import tile_regions
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-DENOISER_REACH: Final = 202
 GUIDES: Final = ("Denoising Normal", "Denoising Albedo")
 NOISY_PASS: Final = EnginePass(name="Noisy Image", chanid="RGBA")
 
@@ -107,7 +106,8 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
         framing = Framing.of(scene.render)
         (_, tall), window = framing.bounds
         left, bottom, width, height = window.xbegin, tall - window.yend, window.width, window.height
-        reach = max(self.overlap, DENOISER_REACH if any(_denoises(scene, layer) and _cycles(layer, "use_pass_shadow_catcher") for layer in rendered_layers(scene)) else 0)
+        denoiser = 202
+        reach = max(self.overlap, denoiser if any(_denoises(scene, layer) and _cycles(layer, "use_pass_shadow_catcher") for layer in rendered_layers(scene)) else 0)
 
         def grown(x: int, y: int, across: int, up: int) -> tuple[int, int, int, int]:
             west, south = max(x - reach, 0), max(y - reach, 0)

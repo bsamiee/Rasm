@@ -152,12 +152,8 @@ def view_layer_solo(call: Call) -> Outcome[OperatorResult]:
 @Operator.of(Renaming)
 def view_layer_rename(call: Call[Renaming]) -> Outcome[OperatorResult]:
     """Name view layers by list position and base name."""
-    scenes: Outcome[tuple[bpy.types.Scene, ...]]
-    match RenameScope[call.properties.scope]:
-        case RenameScope.SCENE:
-            scenes = context_member(call.context, bpy.types.Scene).map(lambda scene: (scene,))
-        case RenameScope.FILE:
-            scenes = context_member(call.context, bpy.types.BlendData).map(lambda data: tuple(data.scenes))
+    whole = RenameScope[call.properties.scope] is RenameScope.FILE
+    scenes = Ok(tuple(bpy.data.scenes)) if whole else context_member(call.context, bpy.types.Scene).map(lambda scene: (scene,))
     with ExitStack() as rollback:
         renamed = commit(scenes.bind(lambda found: accumulated(rename_layers(scene, call.properties.template, scope=rollback) for scene in found)), rollback)
     return renamed.map(sum).map(lambda count: Finished(reports=(("INFO", f"Renamed {count} view layers"),)) if count else Cancelled(reason="View layers hold their composed names"))

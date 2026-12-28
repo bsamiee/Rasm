@@ -110,7 +110,7 @@ class OutputPath(msgspec.Struct, frozen=True, kw_only=True):
             found = Ok(Fields()) if name.keys.isdisjoint(stated.keys) else Error(Fault.of(BlenderReason.REQUIRED, SAVED_FILE.message)) if source is None else stated.parse(source.stem)
             texts = {
                 TextKey.SCENE: scene.name,
-                TextKey.DATE: (today() if day is None else day).isoformat(),
+                TextKey.DATE: (datetime.datetime.now(datetime.UTC).astimezone().date() if day is None else day).isoformat(),
                 TextKey.FILE: bpy.app.translations.pgettext_data("Unsaved") if source is None else source.stem,
                 **({} if scene.camera is None else {TextKey.CAMERA: scene.camera.name}),
             }
@@ -236,11 +236,6 @@ class OutputPath(msgspec.Struct, frozen=True, kw_only=True):
 DECODER: Final = msgspec.msgpack.Decoder(OutputPath, dec_hook=lambda kind, value: kind(value))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def today() -> datetime.date:
-    """Returns the local calendar date."""
-    return datetime.datetime.now(datetime.UTC).astimezone().date()
 
 
 def relative_text(path: str, folder: Path, /) -> str:
