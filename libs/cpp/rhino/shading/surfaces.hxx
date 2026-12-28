@@ -105,11 +105,15 @@ typedef struct rhino_shading_light {
     packed_float3 color MEANING("Light a white surface facing it sends back");
     float focus MEANING("Power of that cosine its light follows, 0 for an even beam");
     packed_float3 falloff MEANING("Divisor of the light: constant, per meter and per square meter");
-    float reserved;
+    float area MEANING("Square meters of the face or tube it shines from, 0 for a light without a size");
+    packed_float3 across MEANING("Half the width of that face, or half the length of the tube");
+    shading_light_shape shape;
+    packed_float3 up MEANING("Half the height of the face, or the radius of the tube");
+    uint32_t reserved;
 } rhino_shading_light;
 
 typedef struct rhino_shading_lighting {
-    shading_light distant MEANING("Distant light each light becomes at the place it lights");
+    shading_light distant MEANING("Distant light that one without a size becomes at the place it lights");
     shading_light_environment environment;
     packed_float3 ambient MEANING("Light from every direction");
     float white MEANING("Luminance drawn as white, in cd/m²");
@@ -134,7 +138,7 @@ static_assert(sizeof(rhino_shading_visible) == 12U && sizeof(rhino_shading_plane
 static_assert(sizeof(rhino_shading_projection) == 96U && alignof(rhino_shading_projection) == 16U && __builtin_offsetof(rhino_shading_projection, rest) == 80U);
 static_assert(sizeof(rhino_shading_camera) == 112U + rhino_shading_most_planes * sizeof(rhino_shading_plane) && __builtin_offsetof(rhino_shading_camera, planes) == 112U);
 static_assert(sizeof(rhino_shading_grid) == 16U && sizeof(rhino_shading_bound) == 20U);
-static_assert(sizeof(rhino_shading_light) == 64U && alignof(rhino_shading_light) == 4U);
+static_assert(sizeof(rhino_shading_light) == 96U && alignof(rhino_shading_light) == 4U && __builtin_offsetof(rhino_shading_light, across) == 64U);
 static_assert(sizeof(rhino_shading_lighting) == 184U + rhino_shading_most_lights * sizeof(rhino_shading_light) && __builtin_offsetof(rhino_shading_lighting, environment) == 112U
               && __builtin_offsetof(rhino_shading_lighting, lights) == 184U);
 static_assert(sizeof(rhino_shading_result) == sizeof(material_texel) + 20U && __builtin_offsetof(rhino_shading_result, grid) == sizeof(material_texel));

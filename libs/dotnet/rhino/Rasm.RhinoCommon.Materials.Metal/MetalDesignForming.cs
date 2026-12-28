@@ -137,12 +137,10 @@ internal sealed class MaterialPainter : ISurfacePainter {
                from stated in Stated(prior => Some(new Subject(design, finish.Tile(extent), new Laying(surfaces, mappings, finish.Projected(finish.Formed), finish.Formed) {
                    Translucent = prior.Exists(static held => held.Laid.Translucent),
                })))
-               select surfaces.Filter(static row => !IsDrawn(row)).Strict())
+               select Seq<ReachedSurface>())
             : Clear.Map(_ => surfaces);
 
     public IO<Unit> Clear => Stated(static _ => None);
-
-    private static bool IsDrawn(ReachedSurface row) => row.Faces.IsEmpty || row.Placed.Object.ObjectType is not ObjectType.Extrusion;
 
     private IO<Unit> Stated(Func<Option<Subject>, Option<Subject>> change)
         => (from prior in IO.lift(() => _wanted.Value.Subject)
@@ -156,10 +154,9 @@ internal sealed class MaterialPainter : ISurfacePainter {
         => from shift in IO.lift(() => laid.Projection.Local(_document))
            let width = laid.Width.Meters.ToDouble()
            let placed = Transform.Translation(0d, width, 0d) * Transform.Diagonal(width, -width, 1d) * shift
-           let rows = laid.Surfaces.Filter(IsDrawn).Strict()
-           from mappings in toSeq(rows.Map(static row => row.Placed.Object).DistinctBy(static owner => owner.Id)).Strict().MapM(owner => Mapped(laid, owner).Map(mapping => (owner.Id, Mapping: mapping)))
+           from mappings in toSeq(laid.Surfaces.Map(static row => row.Placed.Object).DistinctBy(static owner => owner.Id)).Strict().MapM(owner => Mapped(laid, owner).Map(mapping => (owner.Id, Mapping: mapping)))
            let mapped = mappings.ToFrozenDictionary(static row => row.Id, static row => row.Mapping)
-           select rows.Map(row => new ShadedSurface(row, mapped[row.Placed.Object.Id], placed, laid.Translucent)).Strict();
+           select laid.Surfaces.Map(row => new ShadedSurface(row, mapped[row.Placed.Object.Id], placed, laid.Translucent)).Strict();
 
     private static IO<TextureMapping> Mapped(Laying laid, RhinoObject owner)
         => laid.Mappings.Find(owner.Id).Map(static found => found.Mapping).Match(

@@ -2,17 +2,26 @@
 
 #import <Metal/Metal.h>
 #include <ankerl/unordered_dense.h>
+#include <dispatch/dispatch.h>
 
+#include <chrono>
+#include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
 #include <span>
+#include <type_traits>
+#include <utility>
 #include <variant>
 #include <vector>
 
+#include "graphics/scheduling/transients.hxx"
+#include "rhino/boundary.hxx"
 #include "rhino/errors.h"
 #include "rhino/errors.hxx"
 #include "rhino/identities.h"
@@ -53,14 +62,36 @@ struct Render_meshes {
     auto operator==(const Render_meshes&) const -> bool = default;
 };
 
+struct Custom_meshes {
+    struct Part {
+        std::shared_ptr<const ON_Mesh> mesh;
+        ON_Xform to_object;
+    };
+
+    std::vector<Part> parts;
+    std::size_t vertices;
+    ON__UINT32 hash;
+    bool incomplete;
+    bool turns;
+
+    auto operator==(const Custom_meshes& other) const -> bool { return hash == other.hash && vertices == other.vertices && incomplete == other.incomplete; }
+};
+
 struct Limit_mesh {
     ON_SubDMesh mesh;
 
     auto operator==(const Limit_mesh& other) const -> bool { return mesh.ContentSerialNumber() == other.mesh.ContentSerialNumber(); }
 };
 
-struct Mesh_source : std::variant<Render_meshes, Limit_mesh> {
+struct Mesh_source : std::variant<Render_meshes, Custom_meshes, Limit_mesh> {
     using variant::variant;
+
+    static auto of(const CRhinoObject& object, const CRhinoDisplayPipeline& pipeline) -> std::expected<Mesh_source, values::Rhino_error>;
+
+    auto turns() const -> bool {
+        const auto* const custom = std::get_if<Custom_meshes>(this);
+        return custom != nullptr && custom->turns;
+    }
 };
 
 struct Mesh {
@@ -72,35 +103,71 @@ struct Mesh {
     id<MTLBuffer> _Nonnull vertices;
     id<MTLBuffer> _Nonnull indices;
 
-    static auto of(id<MTLDevice> _Nonnull device, Mesh_source source) -> std::expected<Mesh, values::Rhino_error>;
+    static auto of(const graphics::scheduling::Memory& memory, Mesh_source source) -> std::expected<Mesh, values::Rhino_error>;
 
-    auto triangles(std::span<const ON_COMPONENT_INDEX> faces) const -> std::expected<std::vector<rhino_range>, values::Rhino_error>;
+    auto triangles(const CRhinoObject& object, std::span<const ON_COMPONENT_INDEX> faces) const -> std::expected<std::vector<rhino_range>, values::Rhino_error>;
 
-    auto coordinates(const ON_TextureMapping& mapping) const -> std::expected<id<MTLBuffer>, values::Rhino_error>;
+    auto coordinates(const graphics::scheduling::Memory& memory, const ON_TextureMapping& mapping) const -> std::expected<id<MTLBuffer>, values::Rhino_error>;
+};
+
+class Workers {
+public:
+    template <std::invocable Make>
+    auto start(Make make) const -> std::shared_future<std::invoke_result_t<Make&>> {
+        auto task = std::make_unique<std::packaged_task<std::invoke_result_t<Make&>()>>(std::move(make));
+        auto made = task->get_future().share();
+        dispatch_group_async_f(group_, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0U), task.release(), [](void* _Nullable context) static noexcept {
+            const std::unique_ptr<std::packaged_task<std::invoke_result_t<Make&>()>> held{static_cast<std::packaged_task<std::invoke_result_t<Make&>()>*>(context)};
+            std::invoke(*held);
+        });
+        return made;
+    }
+
+    auto wait(dispatch_time_t until) const -> bool { return dispatch_group_wait(group_, until) == 0; }
+
+    template <std::invocable Work>
+    auto afterwards(Work work) const -> void {
+        dispatch_group_notify_f(group_, dispatch_get_main_queue(), std::make_unique<Work>(std::move(work)).release(), [](void* _Nullable context) static noexcept {
+            values::contain([context] {
+                const std::unique_ptr<Work> held{static_cast<Work*>(context)};
+                std::invoke(*held);
+            });
+        });
+    }
+
+private:
+    dispatch_group_t _Nonnull group_{dispatch_group_create()};
+};
+
+template <typename Made>
+struct Formed {
+    std::shared_future<std::expected<Made, values::Rhino_error>> made;
+    std::uint64_t read{};
+
+    auto ready() const -> bool { return made.wait_for(std::chrono::seconds::zero()) == std::future_status::ready; }
 };
 
 class Mesh_cache {
 public:
     struct Entry {
-        struct Mapped {
-            id<MTLBuffer> _Nonnull coordinates;
-            std::uint64_t read{};
-        };
-
-        std::shared_ptr<const Mesh> mesh{};
-        std::map<ON__UINT32, Mapped> mapped{};
-        std::uint64_t read{};
-
-        auto coordinates(const Mapping& mapping) -> std::expected<id<MTLBuffer>, values::Rhino_error>;
+        Mesh_source source;
+        id<MTLDevice> _Nonnull device;
+        Formed<std::shared_ptr<const Mesh>> mesh;
+        std::map<ON__UINT32, Formed<id<MTLBuffer>>> mapped{};
     };
 
-    auto find(id<MTLDevice> _Nonnull device, const CRhinoObject& object) -> std::expected<std::reference_wrapper<Entry>, values::Rhino_error>;
+    auto find(const graphics::scheduling::Memory& memory, const CRhinoObject& object, const CRhinoDisplayPipeline& pipeline) -> std::expected<std::reference_wrapper<Entry>, values::Rhino_error>;
+
+    auto lay(const graphics::scheduling::Memory& memory, Entry& entry, const std::shared_ptr<const Mapping>& mapping) -> const Formed<id<MTLBuffer>>&;
 
     auto drop_unread() -> void;
 
+    auto workers() const [[clang::lifetimebound]] -> const Workers& { return workers_; }
+
 private:
     std::uint64_t reading_{1U};
-    ankerl::unordered_dense::map<unsigned int, Entry> entries_{};
+    std::map<unsigned int, Entry> entries_{};
+    Workers workers_{};
 };
 
 // --- [SCENES]
@@ -110,11 +177,17 @@ struct Slot {
     rhino_status status{rhino_status_done};
 };
 
-struct Scene {
+struct Ball {
+    ON_3dPoint middle;
+    double radius{};
+};
+
+struct Layout {
     struct Source {
         std::shared_ptr<const std::vector<Surface>> surfaces;
-        ankerl::unordered_dense::map<ON_UUID, ON_Xform, ON_UuidHasher> motions;
         std::uint64_t changes{};
+        std::uint64_t formed{};
+        ON_UUID mode;
         id<MTLDevice> _Nonnull device;
 
         auto operator==(const Source&) const -> bool = default;
@@ -127,27 +200,46 @@ struct Scene {
     };
 
     struct Instance {
-        ON_3dPoint middle;
-        double radius{};
+        ON_Xform to_document;
+        ON_3dVector reach;
         std::uint64_t identity{};
         std::uint32_t part{};
         std::uint32_t surface{};
     };
 
     Source source;
+    ON_Xform seen_through;
     double meters{};
+    bool turns{};
+    bool whole{true};
     std::map<std::uint32_t, Slot> slots{};
     std::vector<Part> parts{};
     std::vector<Instance> instances{};
     std::vector<std::vector<std::reference_wrapper<const CRhinoObject>>> paths{};
     ankerl::unordered_dense::map<std::uint64_t, std::uint32_t> numbers{};
     ankerl::unordered_dense::map<ON_UUID, std::uint32_t, ON_UuidHasher> objects{};
+    ankerl::unordered_dense::map<ON_UUID, std::vector<std::uint32_t>, ON_UuidHasher> placed{};
+    std::vector<Ball> balls{};
+    std::vector<rhino_shading_instance> rows{};
     id<MTLBuffer> _Nullable part_rows{};
     id<MTLBuffer> _Nullable instance_rows{};
 
-    static auto of(const CRhinoDoc& document, Source source, Mesh_cache& meshes) -> std::expected<std::shared_ptr<const Scene>, values::Rhino_error>;
+    static auto of(const CRhinoDoc& document, const CRhinoDisplayPipeline& pipeline, const graphics::scheduling::Memory& memory, Source source, Mesh_cache& meshes, dispatch_time_t until)
+        -> std::expected<std::shared_ptr<const Layout>, values::Rhino_error>;
 
-    auto part_of(std::uint32_t instance) const [[clang::lifetimebound]] -> const Part& { return parts[instances[instance].part]; }
+    auto serves(const Source& wanted, const CRhinoDisplayPipeline& pipeline) const -> bool;
+};
+
+struct Scene {
+    std::shared_ptr<const Layout> layout;
+    ankerl::unordered_dense::map<ON_UUID, ON_Xform, ON_UuidHasher> motions;
+    std::vector<Ball> balls{};
+    id<MTLBuffer> _Nullable instance_rows{};
+
+    static auto of(const graphics::scheduling::Memory& memory, std::shared_ptr<const Layout> layout, ankerl::unordered_dense::map<ON_UUID, ON_Xform, ON_UuidHasher> motions)
+        -> std::expected<std::shared_ptr<const Scene>, values::Rhino_error>;
+
+    auto part_of(std::uint32_t instance) const [[clang::lifetimebound]] -> const Layout::Part& { return layout->parts[layout->instances[instance].part]; }
 
     auto number_in(const Scene& then, std::uint32_t instance) const -> std::uint32_t;
 };
@@ -183,6 +275,6 @@ struct View {
 
 inline constexpr auto packed = [](const auto& at) static { return packed_float3{.x = static_cast<float>(at.x), .y = static_cast<float>(at.y), .z = static_cast<float>(at.z)}; };
 
-auto runs_of(const Scene& scene, std::span<const rhino_shading_visible> rows) -> std::vector<Run>;
+auto runs_of(const Layout& layout, std::span<const rhino_shading_visible> rows) -> std::vector<Run>;
 
 }

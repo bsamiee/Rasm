@@ -129,11 +129,18 @@ struct Viewport_lighting {
         const float spot = float(cosine >= at.edge) * metal::powr(metal::max(cosine, FLT_MIN), at.focus);
         const float fallen = safe_div(1.0F, metal::dot(float3(at.falloff), float3(1.0F, distance, distance * distance)), 1.0F);
         const float reached = spot * metal::mix(1.0F, fallen, at.placed);
-        return {with<&shading_light::center, &shading_light::radiance>(distant, packed_float3(toward), packed_float3(reached * float3(at.color) * float3(distant.radiance)))};
+        const auto faced = [&] {
+            const float shone = metal::max(M_PI_F * distance * distance / at.area, 1.0F);
+            return with<&shading_light::shape, &shading_light::center, &shading_light::across, &shading_light::up, &shading_light::radiance>(
+                distant, at.shape, at.position, at.across, at.up, packed_float3(reached * shone * float3(at.color)));
+        };
+        return {
+            at.area > 0.0F ? faced() : with<&shading_light::center, &shading_light::radiance>(distant, packed_float3(toward), packed_float3(reached * float3(at.color) * float3(distant.radiance)))
+        };
     }
 
     template <typename Response>
-    auto received(const float3 point, const Mirror_lobe lobe, const Response response, const shading_fluorescence body = {}) const -> Received {
+    auto received(const float3 point, const Mirror_lobe& lobe, const Response response, const shading_fluorescence body = {}) const -> Received {
         return fold(Steps<rhino_shading_most_lights>(held->light_count), Received{float3(0.0F), float3(0.0F)}, [&](const uint index, const Received sum) {
             const Light source = light(index, point);
             const Lit lit = source.received(point, lobe, response);

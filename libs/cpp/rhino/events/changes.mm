@@ -78,6 +78,8 @@ public:
 
     auto OnUndoRedo(const CRhRdkDocument&, bool) -> void override { advance(changes_.get().looks); }
 
+    auto OnCustomRenderMeshesChanged(const CRhRdkDocument&, const CRhinoObject*, eCRMChanged) -> void override { advance(changes_.get().shapes); }
+
     auto OnContentChanged(const CRhRdkContent&, const CRhRdkContent&, RhRdkChangeContext) -> void override { advance(changes_.get().looks); }
 
 private:
