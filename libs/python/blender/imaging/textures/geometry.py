@@ -185,17 +185,19 @@ class MeshPlaces(msgspec.Struct, frozen=True, eq=False):
 
     # --- [MEASURES]
 
-    def curvature(
-        self, radii: Sequence[float], /, *, error: float = 0.02, space: Space = Space.SCENE, progress: Progress | None = None
-    ) -> Outcome[tuple[NDArray[numpy.float32], NDArray[numpy.float32]]]:
-        """Measures the largest and smallest curvature in 1/m within each radius, positive on crests.
+    def curvature(self, radii: Sequence[float], /, *, error: float = 0.02, progress: Progress | None = None) -> Outcome[NDArray[numpy.float32]]:
+        """Measures the largest and smallest curvature in 1/m within each radius, one plane for each, positive on crests. It holds for every placement."""
+        found = numpy.empty((len(radii), *self.shape, 2), numpy.float32)
+        return self._bent(found, radii, progress, error=error, space=Space.SCENE, convexities=found, directions=None)
+
+    def curvature_directions(self, radii: Sequence[float], /, *, space: Space = Space.SCENE, progress: Progress | None = None) -> Outcome[tuple[NDArray[numpy.float32], NDArray[numpy.float32]]]:
+        """Measures the curvatures at every texel by itself, as directions cannot be joined between them.
 
         Returns:
             Both curvatures, and the unit direction of the largest, one plane for each radius.
         """
-        sizes = numpy.array(radii, numpy.float32)
-        found, ways = (numpy.empty((len(sizes), *self.shape, lanes), numpy.float32) for lanes in (2, 3))
-        return self._measured("mesh_curvature_measure", (found, ways), progress, radii=sizes, radius_count=len(sizes), error=error, space=space, convexities=found, directions=ways)
+        found, ways = (numpy.empty((len(radii), *self.shape, lanes), numpy.float32) for lanes in (2, 3))
+        return self._bent((found, ways), radii, progress, error=1.0, space=space, convexities=found, directions=ways)
 
     def openness(self, asked: Openness, /, *, progress: Progress | None = None) -> Outcome[tuple[NDArray[numpy.float32], NDArray[numpy.float32]]]:
         """Measures how far the directions asked for are open.
@@ -206,8 +208,13 @@ class MeshPlaces(msgspec.Struct, frozen=True, eq=False):
         directions, received = numpy.empty((*self.shape, 4), numpy.float32), numpy.empty(self.shape, numpy.float32)
         return self._measured("mesh_openness_measure", (directions, received), progress, openness=msgspec.structs.asdict(asked), open=directions, received=received)
 
-    def thickness(self, *, spread: float = 0.5, reach: float = 0.0, error: float = 0.05, progress: Progress | None = None) -> Outcome[tuple[NDArray[numpy.float32], NDArray[numpy.void]]]:
-        """Measures the meters of its own body behind each, 0 where it has no far side.
+    def thickness(self, *, spread: float = 0.5, reach: float = 0.0, error: float = 0.05, progress: Progress | None = None) -> Outcome[NDArray[numpy.float32]]:
+        """Measures the meters of its own body behind each, 0 where it has no far side. It holds for every placement."""
+        depths = numpy.empty(self.shape, numpy.float32)
+        return self._measured("mesh_thickness_measure", depths, progress, thickness={"spread": spread, "reach": reach, "error": error}, depths=depths, ends=None)
+
+    def thickness_sites(self, *, spread: float = 0.5, reach: float = 0.0, error: float = 0.05, progress: Progress | None = None) -> Outcome[tuple[NDArray[numpy.float32], NDArray[numpy.void]]]:
+        """Measures the thickness at every texel by itself, as sites cannot be joined between them.
 
         Returns:
             Meters, and the `SITE` the shortest way out ends at, body `EVERY` where none was found.
@@ -231,6 +238,9 @@ class MeshPlaces(msgspec.Struct, frozen=True, eq=False):
     def _read[T](self, made: T, progress: Progress | None, /, **stated: object) -> Outcome[T]:
         nothing = dict.fromkeys(("positions", "normals", "tangents", "facings", "parts"))
         return self._measured("mesh_sites_read", made, progress, **{"space": Space.SCENE, "up": (0.0, 0.0, 1.0), **nothing, **stated})
+
+    def _bent[T](self, made: T, radii: Sequence[float], progress: Progress | None, /, **stated: object) -> Outcome[T]:
+        return self._measured("mesh_curvature_measure", made, progress, radii=numpy.array(radii, numpy.float32), radius_count=len(radii), **stated)
 
     def _measured[T](self, function: str, made: T, progress: Progress | None, /, *held: Handle, **stated: object) -> Outcome[T]:
         return self.library.call(function, "places", *held, places=self.stated, **(progress or Progress()).members, **stated).map(lambda _: made)
@@ -334,14 +344,14 @@ class MeshShape(msgspec.Struct, frozen=True, eq=False):
 
         return _library(library or SHIPPED.with_name("meshes")).bind(prepared)
 
-    def edges(self) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32]]]:
+    def edges(self, *, progress: Progress | None = None) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32]]]:
         """Reads the edges between places as `EDGE` rows, and for each triangle the three from each corner to the next.
 
         Returns:
             Edges, whose ends are the first vertices of those that share a place and whose second face is `EVERY` on a free border, and three edges a triangle.
         """
         edges, sides, count = ctypes.POINTER(self.library.records.types.structure("mesh_edge"))(), ctypes.POINTER(ctypes.c_uint32)(), ctypes.c_size_t()
-        read = self.library.call("mesh_shape_edges_read", "edges", self.native, edges=edges, count=count, sides=sides)
+        read = self.library.call("mesh_shape_edges_read", "edges", self.native, **(progress or Progress()).members, edges=edges, count=count, sides=sides)
         return read.map(lambda _: (_copied(edges, count.value, EDGE), _copied(sides, 3 * self.triangles, numpy.dtype(numpy.uint32)).reshape(-1, 3)))
 
     def tiles(self, *, slot: int = EVERY) -> Outcome[tuple[tuple[float, float], ...]]:

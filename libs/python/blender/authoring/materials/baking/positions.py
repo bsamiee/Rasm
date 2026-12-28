@@ -357,7 +357,7 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def formed(asked: Openness, /) -> Outcome[Plane]:
             texels = atlas.texels(part, scene=self._scene)
-            return combined(texels.curvature((finest * atlas.pitch,)), texels.openness(asked)).map(lambda curved, sky: numpy.concatenate((curved[0][0], sky[0][..., 3:]), axis=-1))
+            return combined(texels.curvature((finest * atlas.pitch,)), texels.openness(asked)).map(lambda curved, sky: numpy.concatenate((curved[0], sky[0][..., 3:]), axis=-1))
 
         def placed(sites: NDArray[numpy.void], charts: NDArray[numpy.uint32], /) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32], Plane, Plane | None]]:
             points = self._scene.at(sites[sites["coverage"] != 0.0]).positions(space=self._space)
