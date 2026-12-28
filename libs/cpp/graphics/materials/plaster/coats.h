@@ -8,6 +8,7 @@
 #include "graphics/materials/ground/bed.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/roughness.h"
+#include "graphics/materials/texel.h"
 #include "graphics/materials/tooling/application.h"
 #include "graphics/materials/tooling/tool_marks.h"
 #include "graphics/shading/fields/field.h"
@@ -22,9 +23,11 @@
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -46,8 +49,10 @@ typedef struct SUBJECT(relief) material_plaster_coat {
     float mended PARAMETER(parameter_unit_year, 0.0F, 10000.0F, "Years since it mended the coats before it, filling their loss flush with the face, 0 for one over all the wall") USUAL(0.0F, 200.0F);
     float lap PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance such a mend runs out over the plaster that still held around it, thinning to nothing") USUAL(0.0F, 0.08F);
 #ifdef __METAL_VERSION__
-    auto worked(const Surface_state ground, const Surface_location stock, const Dual<2> filled) const -> struct Plaster_face;
     auto laid(const Surface_state ground, const Layer_loss torn, const uint kind) const -> struct Plaster_sample;
+
+private:
+    auto worked(const Surface_state ground, const Surface_location stock, const Dual<2> filled) const -> struct Plaster_face;
 #endif
 } material_plaster_coat;
 
@@ -79,13 +84,13 @@ struct Plaster_sample {
     return by_reference([&]() __attribute__((always_inline)) -> Plaster_face {
         enum Stream : uint { catching = 3U, waving = 5U, batches = 6U };
 
-        const Surface_state thrown = mix.formed(unformed(stock).with<&Surface_state::coat>(filled), {.lost = max(ground.surroundings.worn, 0.0F)}).raised(mix.exposure.recess);
+        const Surface_state thrown = mix.formed(unformed(stock, ground.surroundings, ground.period).with<&Surface_state::coat>(filled)).raised(mix.exposure.recess);
         const float peak = mix.crest() + mix.exposure.recess;
+        const float grain = metal::max(mix.matrix.pitch, mix.aggregate.packing.grading.coarsest());
         const auto dragged = [&]() __attribute__((always_inline)) {
-            const float grain = metal::max(mix.matrix.pitch, mix.aggregate.packing.grading.coarsest());
             return rough(lay_axes(tool.direction, tool.pass[0] / grain) * stock, float3(grain), mix.matrix.hurst, branch(mix.matrix.seed, catching)) * saturate(thrown.height / peak) * tear;
         };
-        const Application_sample hand = tool.laid(stock, 0.0F, tear * peak > 0.0F ? dragged() : Dual<2>(), ground.period, Application_ground::under(ground));
+        const Application_sample hand = tool.laid(stock, 0.0F, tear * peak * grain > 0.0F ? dragged() : Dual<2>(), ground.period, Application_ground::under(ground));
         const Dual<2> ridden = hand.rise + waves(stock, branch(mix.matrix.seed, waving));
         const float level = peak * (1.0F - struck);
         const Dual<2> plane = ridden + level;
@@ -122,16 +127,12 @@ struct Plaster_sample {
             const Dual<2> standing = face.state.height + fill;
             const Dual<2> whole = standing * (1.0F - dry.shrunk * cracks.loss);
 
-            // --- [LOSS]
-
             const auto failing =
                 with<&material_detachment::age, &material_detachment::scatter>(loss, mending ? metal::min(loss.age, mended) : loss.age, metal::length(float2(loss.scatter, fibers.grip())));
             const float crumbled = material_texel_unformed().hardness / metal::max(ground.hardness.value, softest);
             const Layer_hold hold{.thickness = standing / thickness, .rate = metal::exp(-fibers.tie) * crumbled * thickness / (hollow + thickness)};
             const Layer_remains remains = dry.left(failing, blisters, ground, whole, hold, beneath, INFINITY, branch(mix.matrix.seed, drumming));
-            const thread Layer_loss& gone = remains.gone;
-
-            // --- [SECTION]
+            const Layer_loss& gone = remains.gone;
 
             const Strand_guide lie = straight_guide(dry.crack.stock, tool.direction, ground.period);
             const Surface_state set = face.state.with<&Surface_state::height, &Surface_state::coat, &Surface_state::constituent>(remains.height, remains.height, kind);
@@ -146,8 +147,6 @@ struct Plaster_sample {
             const Layer_loss own = placed.value > 0.0F ? gone : Layer_loss{};
             const Dual<2> height = shown.height + dry.lifted(remains);
             const Layer_section section = Layer_section::remaining(lap > 0.0F ? height * kept : height);
-
-            // --- [LAYER]
 
             const float3 path(mix.matrix.body.solved().free_path);
             const auto covering = [&](const Dual<2> area, const Dual<2> depth) __attribute__((always_inline)) {
@@ -172,7 +171,7 @@ struct Plaster_sample {
             const Dual<2> area = section.area * face.cover * (lap > 0.0F ? Dual<2>(1.0F) : kept);
             const Surface_state sealed = area.value > 0.0F ? covering(area, section.thickness) : ground;
             const Dual<2> opened = loss.bared(own, whole);
-            const auto fallen = [&] {
+            const auto fallen = [&]() __attribute__((always_inline)) {
                 const Layer_section keys = Layer_section::remaining(hollow * loss.clinging);
                 const Dual<2> stayed = keys.area * face.cover * placed;
                 const Surface_state bared = stayed.value > 0.0F ? covering(stayed, keys.thickness) : ground;
