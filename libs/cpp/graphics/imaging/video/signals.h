@@ -142,13 +142,19 @@ typedef struct Video_decoder {
 typedef struct Video_transport {
     float head_step PARAMETER(parameter_unit_second, -3e-5F, 3e-5F, "Time a line jumps by where one head takes over from the other, which stretched tape gives back over the field");
     float head_lines PARAMETER(parameter_unit_one, 0.0F, 2048.0F, "Lines before the end of a field where one head takes over from the other, at any height of the picture") USUAL(0.0F, 20.0F);
+    float head_bow PARAMETER(parameter_unit_second, -3e-5F, 3e-5F, "Time lines lean the other way in the middle of a pass, as where the guide that presses tape to the heads stands wrong")
+        USUAL(-1e-5F, 1e-5F);
+    float switch_sway PARAMETER(parameter_unit_one, 0.0F, 2048.0F, "Deviation in lines of the place where the heads change, as with a servo that hunts") USUAL(0.0F, 40.0F);
+    float switch_rate PARAMETER(parameter_unit_hertz, 0.0F, 60.0F, "Swings of that place a second") USUAL(1.0F, 8.0F);
+    uint32_t passes PARAMETER(parameter_unit_one, 0U, 64U, "Passes of a head that write one field, 0 or 1 for a slanted track and more for quadruplex tape, whose heads cross it") USUAL(1.0F, 20.0F);
+    uint32_t heads PARAMETER(parameter_unit_one, 0U, 8U, "Heads that take turns, 0 for 2") USUAL(2.0F, 4.0F);
     float jitter PARAMETER(parameter_unit_second, 0.0F, 1e-5F, "Deviation of line timing");
     float wow PARAMETER(parameter_unit_second, 0.0F, 3e-5F, "Slow swing of line timing from stretched tape");
     float wow_lines PARAMETER(parameter_unit_one, 1.0F, 1000.0F, "Lines one swing spans");
     float tracking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Signal lost where the head leaves its track");
     float tracking_position PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Height of that band down the field");
     float tracking_height PARAMETER(parameter_unit_one, 1e-4F, 1.0F, "Extent of that band as a share of the field");
-    float clog PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Signal lost by one of the two heads, which leaves every other pass from switch to switch in noise");
+    float clog PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Signal lost by one of the heads, which leaves each of its passes in noise");
     float correction PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the timing error a time base corrector takes out");
     float driven_time PARAMETER(parameter_unit_second, -1e-4F, 1e-4F, "Time a line is moved by where the driving picture is white along it") USUAL(-1e-5F, 1e-5F);
     float driven_tracking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Signal lost where the driving picture is white");
@@ -225,10 +231,10 @@ static_assert(sizeof(Video_patch) == 56U && alignof(Video_patch) == 4U);
 static_assert(sizeof(Video_channel) == 48U && alignof(Video_channel) == 4U);
 static_assert(sizeof(Video_decoder) == 44U && alignof(Video_decoder) == 4U);
 static_assert(sizeof(Video_receiver) == 92U && alignof(Video_receiver) == 4U);
-static_assert(sizeof(Video_transport) == 48U && alignof(Video_transport) == 4U);
-static_assert(sizeof(Video_tape) == 164U && alignof(Video_tape) == 4U);
-static_assert(sizeof(Video_link) == 276U && alignof(Video_link) == 4U);
-static_assert(sizeof(Video_path) == 2424U && alignof(Video_path) == 4U);
+static_assert(sizeof(Video_transport) == 68U && alignof(Video_transport) == 4U);
+static_assert(sizeof(Video_tape) == 184U && alignof(Video_tape) == 4U);
+static_assert(sizeof(Video_link) == 296U && alignof(Video_link) == 4U);
+static_assert(sizeof(Video_path) == 2584U && alignof(Video_path) == 4U);
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -469,7 +475,7 @@ constexpr constant float uniform_width = 3.46410162F;
 constexpr constant float settling = 4.15888308F;
 constexpr constant uint ticks_per_line = 1U << 16U;
 
-enum class Disturbance : uint { camera, receiver, cable, jitter, wow, carrier, dropout, hue, count };
+enum class Disturbance : uint { camera, receiver, cable, jitter, wow, head_switch, carrier, dropout, hue, count };
 
 static inline auto phasor(const float turns) -> float2 {
     float cosine;
@@ -862,20 +868,27 @@ struct Head_pass {
     uint head;
     float share;
 
-    [[gnu::always_inline]] static auto of(const Raster_clock clock, const float head_lines, const uint line) -> Head_pass {
+    [[gnu::always_inline]] static auto of(const Raster_clock clock, const Video_transport transport, const uint line) -> Head_pass {
+        constexpr float slowest = 0.2F;
         const uint field = clock.field(line);
-        const float passes = (float(clock.within(line)) + 0.5F + head_lines) / float(clock.field_lines(field));
+        const uint count = metal::max(transport.passes, 1U);
+        const float swing = 0.5F / (metal::max(transport.switch_rate, slowest) * clock.signal.standard.raster.line);
+        const float place = transport.head_lines + clock.wander(Disturbance::head_switch, transport.switch_sway, swing, clock.field_start(field));
+        const float passes = (float(clock.within(line)) + 0.5F + place) * float(count) / float(clock.field_lines(field));
         const float ended = metal::floor(passes);
-        return {clock.signal.frame * clock.fields() + field + uint(ended), passes - ended};
+        return {(clock.signal.frame * clock.fields() + field) * count + uint(int(ended)), passes - ended};
     }
+
+    auto clogged(const Video_transport transport) const -> bool { return head % metal::max(transport.heads, 2U) == 1U; }
+
+    auto error(const Video_transport transport) const -> float { return (1.0F - share) * (transport.head_step - 4.0F * share * transport.head_bow); }
 };
 
 [[gnu::always_inline]] static inline auto tracked(const Raster_clock clock, const Video_transport transport, const uint line, const float driving) -> float {
     const float away = (float(clock.within(line)) + 0.5F) / float(clock.field_lines(clock.field(line))) - transport.tracking_position;
     const float reach = 2.0F * metal::abs(away - metal::rint(away)) / metal::max(transport.tracking_height, FLT_EPSILON);
-    const bool clogged = (Head_pass::of(clock, transport.head_lines, line).head & 1U) != 0U;
     const float strength = (1.0F - transport.tracking * (1.0F - metal::smoothstep(0.0F, 1.0F, reach))) * (1.0F - transport.driven_tracking * metal::saturate(driving));
-    return clogged ? strength * (1.0F - transport.clog) : strength;
+    return Head_pass::of(clock, transport, line).clogged(transport) ? strength * (1.0F - transport.clog) : strength;
 }
 
 [[gnu::always_inline]] static inline auto dropout(const Raster_clock clock, const Video_tape tape, const float rate, const int column, const uint line) -> uint {
@@ -940,7 +953,7 @@ struct Head_pass {
     };
     const Filter filter{-pass.reach(), metal::max(pass.reach(), tape.emphasis > 0.0F ? int(metal::min(settling * lag, float(2 * video_reach_limit))) : 0), response};
     const float envelope = metal::max(tracked(clock, transport, at.line, driving), FLT_EPSILON);
-    const float error = transport.head_step * (1.0F - Head_pass::of(clock, transport.head_lines, at.line).share) + clock.wander(Disturbance::wow, transport.wow, transport.wow_lines, at.line)
+    const float error = Head_pass::of(clock, transport, at.line).error(transport) + clock.wander(Disturbance::wow, transport.wow, transport.wow_lines, at.line)
                         + clock.wander(Disturbance::jitter, transport.jitter / (envelope * envelope), 1.0F, at.line) + transport.driven_time * driving;
     const float period = clock.signal.standard.raster.line;
     const float late = metal::clamp((1.0F - transport.correction) * error, -period, period);
