@@ -29,6 +29,7 @@
         <_BindingTool Include="ClangSharpPInvokeGenerator;ClangSharpPInvokeGenerator.exe;clang++;clang++.exe" />
         <_BindingOption Include="--language=$(_BindingLanguage);--std=$(_BindingStandard);--additional=-Werror;--additional=-ffreestanding;--additional=--target=arm64-apple-macos" />
         <_BindingOption Include="--config=types=unix;--generate=generated-code=type;--generate=enum-member-type-name=false;--generate=funcs-with-body=false;--generate=file-scoped-namespaces;--with-constant-folded-value=%2a;--log=exclusions" />
+        <_BindingOption Include="--additional=-Denum_extensibility(...)=;--additional=-Dswift_attr(...)=;--additional=-Dswift_name(...)=" />
     </ItemGroup>
 
     <ItemGroup Label="Remappings" Condition="'@(BindingHeader)' != ''">
@@ -79,6 +80,7 @@
         <_BindingFunction Include="MaxNumber" Declaration="fmaxf" />
         <_BindingFunction Include="MinNumber" Declaration="fminf" />
         <_BindingFunction Include="Pow" Declaration="powf" />
+        <_BindingFunction Include="Round" Declaration="rintf" />
         <_BindingFunction Include="Round" Declaration="roundevenf" />
         <_BindingFunction Include="ScaleB" Declaration="ldexpf" />
         <_BindingFunction Include="Sin" Declaration="sinf" />
@@ -203,6 +205,8 @@
         <PropertyGroup>
             <_BindingClass>%(BindingHeader.MethodClassName)</_BindingClass>
             <_BindingNamespace>@(_BindingSet->WithMetadataValue('MethodClassName', '$(_BindingClass)')->'%(Namespace)')</_BindingNamespace>
+            <_BindingDescription>NativeAnnotation</_BindingDescription>
+            <_BindingDescription Condition="'@(_BindingSet->WithMetadataValue('MethodClassName', '$(_BindingClass)')->'%(Access)')' == 'Public'">System.ComponentModel.Description</_BindingDescription>
             <_BindingFile>$(_BindingOutputDir)$(_BindingClass)</_BindingFile>
             <_BindingScratchDir>$(_BindingFile)/</_BindingScratchDir>
         </PropertyGroup>
@@ -211,7 +215,7 @@
             <Output TaskParameter="Lines" PropertyName="_BindingResources" />
         </ReadLinesFromFile>
         <Exec Command="ClangSharpPInvokeGenerator @$(_BindingClass).inputs --resource-directory=&quot;$(_BindingResources)&quot;" WorkingDirectory="$(_BindingOutputDir)" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*(Error|Warning)\b|: (fatal )?error: |^\s*Info: Excluded .* by (config option|conflicting definition)$|^\s+at ClangSharp\." />
-        <Exec Command="sed -E -f &quot;$(MSBuildThisFileDirectory)ClangSharp.Rewrites.sed&quot; source &gt; rows &amp;&amp; mv rows source" WorkingDirectory="$(_BindingScratchDir)" />
+        <Exec Command="sed -E -e &quot;s/NativeAnnotation\(/$(_BindingDescription)(/g&quot; -f &quot;$(MSBuildThisFileDirectory)ClangSharp.Rewrites.sed&quot; source &gt; rows &amp;&amp; mv rows source" WorkingDirectory="$(_BindingScratchDir)" />
         <ReadLinesFromFile File="$(_BindingScratchDir)headers">
             <Output TaskParameter="Lines" ItemName="_BindingDeclarationFile" />
         </ReadLinesFromFile>

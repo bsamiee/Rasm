@@ -1,4 +1,6 @@
 /^ *\[DllImport\(/,/;$/s/^( *)public static extern /\1internal static extern /
+s/^( *(public|internal) static )(partial class )/\1unsafe \3/
+s/^( *(public|internal) const )uint ([A-Za-z0-9_]+ = [0-9]{1,9};)$/\1int \3/
 /partial struct _[A-Za-z0-9_]+_e__FixedBuffer$/ {
 N
 N
@@ -8,7 +10,10 @@ s/struct ([A-Za-z0-9_]+)\n *\{\n *public ([A-Za-z0-9_.]+) e0;/&\
         public readonly override bool Equals(object other) => other is \1 held \&\& System.MemoryExtensions.SequenceEqual(Bytes, held.Bytes);\
         public readonly override int GetHashCode() { System.HashCode hash = default; hash.AddBytes(Bytes); return hash.ToHashCode(); }/
 }
-s/^\[AttributeUsage\(AttributeTargets\.Struct \|/& AttributeTargets.Method |/
+/^\/\/\/ <summary>Defines the annotation found/,/^}/d
+s/\[(NativeAnnotation\("([^"\\]|\\.)*"|System\.ComponentModel\.Description\("[a-z_]*")\)\] ?//g
+/^ +$/d
+s/^( +)(as|base|checked|decimal|event|explicit|fixed|implicit|in|internal|is|lock|object|operator|out|override|params|readonly|ref|string) = /\1@\2 = /
 /new [A-Za-z0-9_.]*Vector([234]|64<[a-z]+>|128<[a-z]+>)$/ {
 :row
 N
@@ -19,4 +24,11 @@ s/\n *[xyzwXYZW] = ([^,]*),/ \1,/g
 s/,\n *\}/)/
 s/(Vector128\.Create\([^,]*,[^,]*,[^,)]*)\)/\1, 0F)/
 }
-s/^( *[A-Za-z0-9_.]+ [a-z0-9_]+ = )&([a-z0-9_]+->[a-z0-9_]+\[)/\1\2/
+s/^( +)([A-Za-z0-9_.]+)\[\] (@?[A-Za-z0-9_]+ = )new (\2\[[0-9]+\])$/\1\2* \3stackalloc \4/
+s/\) \? 1 : 0 \? /) ? /g
+/^ *[A-Za-z0-9_.]+\*+ @?[A-Za-z0-9_]+ = &/!s/&(([A-Za-z0-9_@]+(->|\.))+[A-Za-z0-9_@]+\[)/\1/g
+s/((->|\.)[A-Za-z0-9_@]+\[)([^][]*[A-Za-z_][^][]*)\]/\1(int)(\3)]/g
+:hexadecimal
+s/(0x[0-9A-Fa-f]+)\.([0-9A-Fa-f])([0-9A-Fa-f]*p[-+0-9 ]+)F/\1\2.\3 - 4F/
+t hexadecimal
+s/(0x[0-9A-Fa-f]+)\.?p([-+0-9 ]+)F/float.ScaleB(\1, \2)/g
