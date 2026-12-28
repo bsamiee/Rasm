@@ -13,6 +13,7 @@
 #include <memory>
 #include <ranges>
 #include <span>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -52,9 +53,9 @@ struct Operation_stage {
         REQUIRE(graphics_session_open(queue, nullptr, std::out_ptr(session), nullptr) == scheduling_status_done);
     }
 
-    Operation_stage(std::uint32_t width, std::uint32_t height, const char* _Nonnull library)
+    Operation_stage(std::uint32_t width, std::uint32_t height, const std::string& library)
         : Operation_stage{width, height} {
-        const scheduling_shaders source{.path = library, .bytes = nullptr, .size = 0U};
+        const scheduling_shaders source{.path = library.c_str(), .bytes = nullptr, .size = 0U};
         REQUIRE(graphics_shaders_create(session.get(), &source, std::out_ptr(shaders), nullptr) == scheduling_status_done);
     }
 
