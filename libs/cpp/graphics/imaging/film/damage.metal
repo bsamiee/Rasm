@@ -3,6 +3,7 @@
 #include "damage.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/textures.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -36,9 +37,7 @@ template <typename Source, typename Marks>
 
 template <typename Source, typename Marks>
 [[gnu::always_inline]] static inline auto drawn_film(const Film_gate gate, const float2 at, const Source picture, const thread Marks& marks) -> float4 {
-    constexpr metal::sampler linear(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
-    const auto light = [&](const float2 place) { return picture.sample(linear, place); };
-    return projected(light, at, gate, marks, 1.0F, [](const float4 passed, const float2, const float) { return passed; });
+    return projected([&](const float2 place) { return picture.sample(edge_linear, place); }, at, gate, marks, 1.0F, [](const float4 passed, const float2, const float) { return passed; });
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

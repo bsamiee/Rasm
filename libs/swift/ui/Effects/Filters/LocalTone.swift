@@ -1,26 +1,25 @@
 internal import Color
+internal import Encoding
 internal import Imaging
 internal import ImagingLayout
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct LocalTone: RenderedEffect {
-    @MemberwiseInit(.public) public struct Detail: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct LocalTone: RenderedEffect {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Detail: Equatable, Sendable {
         public var width: EffectLength
         public var gain: Float
     }
 
-    @MemberwiseInit(.public) public struct Haze: Equatable, Sendable {
-        @MemberwiseInit(.public) public struct Depth: Equatable, Sendable {
-            public var distances: any MTLTexture
+    @DefaultedCodable @MemberwiseInit(.public) public struct Haze: Equatable, Sendable {
+        @DefaultedCodable @MemberwiseInit(.public) public struct Depth: Equatable, Sendable {
+            public var distances: FieldPicture
             public var density: Float
             public var refinement: GuidedFilter? = nil
-
-            public static func == (lhs: Self, rhs: Self) -> Bool { lhs.distances === rhs.distances && (lhs.density, lhs.refinement) == (rhs.density, rhs.refinement) }
         }
 
         public var strength: Float
@@ -64,8 +63,9 @@ internal import SwiftUI
         let tone = tone(luminance: frame.context.luminance(of: source)).held
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, graph throws(RenderingError) in
-            let veil = try haze?.depth.flatMap { depth throws(RenderingError) in try depth.veil(over: input, in: frame, into: &graph) }
-            let measures = [local_tone_role.depth: veil == nil ? haze?.depth?.distances : nil, .veil: veil?.texture].compactMapValues(\.self)
+            let distances = try graph.texture(laying: haze?.depth?.distances.holding(.data), over: textures, in: frame)
+            let veil = try distances.flatMap { distances throws(RenderingError) in try haze?.depth?.veil(from: distances, over: input, of: textures, in: frame, into: &graph) }
+            let measures = [local_tone_role.depth: veil == nil ? distances : nil, .veil: veil?.texture].compactMapValues(\.self)
             return (veil?.passes ?? []) + [
                 .plan(tone.plan(of: input, gains: gains, area: min(max(share(area), 0), 1), density: haze?.depth?.density ?? 0, measuresAir: haze?.air == nil, reading: measures, into: output))
             ]
@@ -80,12 +80,15 @@ extension SurfaceEffect where Self == LocalTone {
 }
 
 extension LocalTone.Haze.Depth {
-    fileprivate func veil(over scene: any MTLTexture, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture)? {
+    fileprivate func veil(
+        from distances: any MTLTexture, over scene: any MTLTexture, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
+    ) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture)? {
         try refinement.map { refinement throws(RenderingError) in
             let stated = try graph.effectTexture(like: distances, format: .r16Float, label: "Effects.Veil")
             let refined = try graph.effectTexture(like: distances, format: .r16Float, label: "Effects.Veil.Refined")
             let smoothing = refinement.filter(in: frame, averagesRedAlone: true, luminance: frame.context.luminance(of: scene)).held
-            return ([.plan(Depth_veil(density: density).held.plan(of: distances, into: stated)), .plan(smoothing.plan(of: stated, guide: refinement.guide ?? scene, into: refined))], refined)
+            let guide = try graph.texture(laying: refinement.guide, atAnySize: true, over: textures, in: frame) ?? scene
+            return ([.plan(Depth_veil(density: density).held.plan(of: distances, into: stated)), .plan(smoothing.plan(of: stated, guide: guide, into: refined))], refined)
         }
     }
 }

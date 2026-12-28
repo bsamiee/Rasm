@@ -98,8 +98,9 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
     internal Fin<(Picture Input, EffectContext Context)> Standing(int frame) => frame == Context.Number ? (Root, Found) : At(frame, None);
 
     private Func<int, UInt128> Named(Effect reader) {
-        Lazy<UInt128> settled = new(() => (Applied + Seq(reader with { Mix = 1f, Exposure = 0f, Blend = BlendingMode.Normal, Where = Coverage.Whole }))
-            .Fold(Start.Settled(new XxHash128()).Optional(Start.Shot, static (digest, shot) => digest.Integer(BitConverter.DoubleToUInt64Bits(shot.Rate))), static (digest, effect) => digest.Integer(EffectChainJson.Digest(effect))).GetCurrentHashAsUInt128());
+        Lazy<UInt128> settled = new(() => Applied
+            .Fold(Start.Settled(new XxHash128()).Optional(Start.Shot, static (digest, shot) => digest.Integer(BitConverter.DoubleToUInt64Bits(shot.Rate))), static (digest, effect) => digest.Integer(EffectChainJson.Digest(effect)))
+            .Integer(reader.Named).GetCurrentHashAsUInt128());
         return frame => new XxHash128().Integer(settled.Value).Integer(frame).Integer(Start.Shot.Map(shot => shot.Key(frame)).IfNone(UInt128.Zero)).GetCurrentHashAsUInt128();
     }
 

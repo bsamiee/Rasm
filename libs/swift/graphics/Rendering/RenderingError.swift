@@ -179,6 +179,13 @@ extension RenderingError {
         }
     }
 
+    package static func require(_ holds: Bool, _ reason: Refusal.Reason, at place: String? = nil, stating description: @autoclosure () -> String) throws(Self) {
+        switch holds {
+        case true: ()
+        case false: throw .refused(Refusal(reason, at: place, stating: description()))
+        }
+    }
+
     package static func require(none refusals: some Collection<Refusal>) throws(Self) {
         switch refusals.first {
         case let refusal?: throw .refused(refusal)

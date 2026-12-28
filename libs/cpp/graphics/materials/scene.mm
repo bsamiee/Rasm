@@ -129,6 +129,7 @@ constexpr auto usual_settled = 256U;
 constexpr auto depth_span = 100.0F;
 constexpr auto least_radius = 1.0e-6F;
 constexpr auto least_distance = 1.01F;
+constexpr auto guide_count = 8UZ;
 constexpr material_bounds nowhere{
     .least = {std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity()},
     .most = {-std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()}
@@ -157,11 +158,6 @@ struct Surrounding_maps {
     std::optional<Panorama_sun> sun{};
 };
 
-struct Leveled_texture {
-    id<MTLTexture> given;
-    id<MTLTexture> ready;
-};
-
 struct Lighting {
     std::uint64_t key;
     material_light_rig rig;
@@ -172,7 +168,7 @@ struct Lighting {
     std::vector<id<MTLAllocation>> reached;
     Surrounding_maps maps;
     metal_environment environment;
-    std::vector<Leveled_texture> textures{};
+    std::map<id<MTLTexture>, id<MTLTexture>> leveled{};
 };
 
 struct Surface_key {
@@ -394,6 +390,11 @@ struct material_scene {
 
 namespace {
 
+struct Frame_plane {
+    history_role role;
+    MTLPixelFormat format;
+};
+
 struct Lamps {
     std::vector<std::byte> records;
     std::uint32_t count;
@@ -426,6 +427,20 @@ struct Moving_frame {
 struct Drawn_part {
     material_scene::Drawn_shot shown;
     bool whole;
+};
+
+constexpr std::array frame_planes{
+    Frame_plane{.role = history_role_light, .format = MTLPixelFormatRGBA32Float},
+    Frame_plane{.role = history_role_normal, .format = MTLPixelFormatRGBA16Float},
+    Frame_plane{.role = history_role_diffuse_albedo, .format = MTLPixelFormatRGBA16Float},
+    Frame_plane{.role = history_role_specular_albedo, .format = MTLPixelFormatRGBA16Float},
+    Frame_plane{.role = history_role_depth, .format = MTLPixelFormatR32Float},
+    Frame_plane{.role = history_role_motion, .format = MTLPixelFormatRGBA16Float},
+    Frame_plane{.role = history_role_roughness, .format = MTLPixelFormatR16Float},
+    Frame_plane{.role = history_role_reflections, .format = MTLPixelFormatR16Float},
+    Frame_plane{.role = history_role_changes, .format = MTLPixelFormatR16Float},
+    Frame_plane{.role = history_role_reflected, .format = MTLPixelFormatRGBA16Float},
+    Frame_plane{.role = history_role_picture, .format = MTLPixelFormatRGBA16Float}
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -709,14 +724,13 @@ auto around(packed_float3 point, float radius) -> material_bounds {
     return simd_all(simd_abs(at) < std::numeric_limits<float>::infinity()) ? material_bounds{.least = stored(at - radius), .most = stored(at + radius)} : nowhere;
 }
 
+auto corner_of(const material_bounds& held, std::uint32_t at) -> simd_float3 {
+    return {(at & 1U) != 0U ? held.most.x : held.least.x, (at & 2U) != 0U ? held.most.y : held.least.y, (at & 4U) != 0U ? held.most.z : held.least.z};
+}
+
 auto placed_bounds(const material_bounds& held, const material_frame& frame) -> material_bounds {
     const auto axes = simd_matrix(loaded(frame.axes.c0), loaded(frame.axes.c1), loaded(frame.axes.c2));
-    const auto low = loaded(held.least);
-    const auto high = loaded(held.most);
-    const auto corner = [&](std::uint32_t at) {
-        const simd_float3 local{(at & 1U) != 0U ? high.x : low.x, (at & 2U) != 0U ? high.y : low.y, (at & 4U) != 0U ? high.z : low.z};
-        return around(stored(simd_mul(axes, local) + loaded(frame.origin)), 0.0F);
-    };
+    const auto corner = [&](std::uint32_t at) { return around(stored(simd_mul(axes, corner_of(held, at)) + loaded(frame.origin)), 0.0F); };
     return std::ranges::fold_left(std::views::indices(8U) | std::views::transform(corner), nowhere, joined);
 }
 
@@ -1450,16 +1464,16 @@ auto make_lighting(const Library& library, const material_light_rig& wanted, con
         lighting->rig.lights.first = lighting->lights.data();
         lighting->rig.masks.first = lighting->masks.data();
         lighting->rig.emitters.first = lighting->emitters.data();
-        const auto known = former != nullptr ? std::span<const Leveled_texture>{former->textures} : std::span<const Leveled_texture>{};
+        const auto known = former != nullptr ? former->leveled : decltype(Lighting::leveled){};
         std::set<id<MTLTexture> _Nullable> given{};
         std::ranges::for_each(lighting->lights, [&](const metal_light& light) { given.insert_range(std::array{supplied(light.picture), supplied(light.profile)}); });
         std::ranges::for_each(lighting->masks, [&](const light_mask& mask) { given.insert(supplied(mask.picture)); });
         given.erase(nil);
         const auto encoded = [&](Schedule& schedule) {
             return each(given, [&](id<MTLTexture> image) {
-                const auto held = std::ranges::find(known, image, &Leveled_texture::given);
-                return (held != known.end() ? std::expected<id<MTLTexture>, Failure>{held->ready} : leveled(library, schedule, image)).transform([&](id<MTLTexture> ready) {
-                    lighting->textures.push_back({.given = image, .ready = ready});
+                const auto held = known.find(image);
+                return (held != known.end() ? std::expected<id<MTLTexture>, Failure>{held->second} : leveled(library, schedule, image)).transform([&](id<MTLTexture> ready) {
+                    lighting->leveled.emplace(image, ready);
                     lighting->reached.push_back(ready);
                 });
             });
@@ -1505,7 +1519,7 @@ auto framed(const material_bounds& bounds, const material_view& view, float aspe
     auto camera = shading_camera_look_at(stored(eye), stored(middle), given(view.up), {.kind = parallel ? shading_camera_projection_orthographic : shading_camera_projection_rectilinear});
     const auto axis = [&](std::size_t at) { return simd_float3{camera.view_to_world.rows[at].x, camera.view_to_world.rows[at].y, camera.view_to_world.rows[at].z}; };
     const auto reach = [&](std::uint32_t at) {
-        const auto offset = simd_float3{(at & 1U) != 0U ? high.x : low.x, (at & 2U) != 0U ? high.y : low.y, (at & 4U) != 0U ? high.z : low.z} - eye;
+        const auto offset = corner_of(bounds, at) - eye;
         return std::max(std::abs(simd_dot(offset, axis(0U))) / aspect, std::abs(simd_dot(offset, axis(1U)))) / (parallel ? 1.0F : -simd_dot(offset, toward));
     };
     const auto height = 2.0F * (view.share > 0.0F ? view.share : 1.0F) * std::ranges::max(std::views::indices(8U) | std::views::transform(reach));
@@ -1522,8 +1536,8 @@ auto lamps_of(const Lighting& lighting, const material_bounds& bounds, const gra
     const auto size = stands ? lighting.rig.size : std::max(simd_reduce_max(high - low), least_radius);
     const auto middle = stands ? simd_float3(0.0F) : simd_mix(low, high, simd_float3(0.5F));
     const auto readied = [&](metal_filtered_texture map) {
-        const auto known = std::ranges::find(lighting.textures, supplied(map), &Leveled_texture::given);
-        return metal_filtered_texture{.handle = known != lighting.textures.end() ? handle(known->ready) : 0U};
+        const auto known = lighting.leveled.find(supplied(map));
+        return metal_filtered_texture{.handle = known != lighting.leveled.end() ? handle(known->second) : 0U};
     };
     const auto placed = [&](auto held) {
         held.picture = readied(held.picture);
@@ -1764,23 +1778,13 @@ auto filters(id<MTLDevice> device, const shading_camera_view& view) -> bool {
 auto resized(const Library& library, material_scene::Denoiser held, MTLSize traced, MTLSize shown, bool filters) -> std::expected<material_scene::Denoiser, Failure> {
     const auto device = library.device();
     const bool scales = reconstruction_support_read(device).temporal_enlargement.metal4 != 0U;
-    std::vector<std::pair<history_role, MTLPixelFormat>> stated{
-        {history_role_light, MTLPixelFormatRGBA32Float},
-        {history_role_normal, MTLPixelFormatRGBA16Float},
-        {history_role_diffuse_albedo, MTLPixelFormatRGBA16Float},
-        {history_role_specular_albedo, MTLPixelFormatRGBA16Float},
-        {history_role_depth, MTLPixelFormatR32Float},
-        {history_role_motion, filters ? MTLPixelFormatRGBA16Float : MTLPixelFormatRG16Float},
-        {history_role_roughness, MTLPixelFormatR16Float},
-        {history_role_reflections, MTLPixelFormatR16Float},
-        {history_role_changes, MTLPixelFormatR16Float}
-    };
-    const std::array filtered{std::pair{history_role_reflected, MTLPixelFormatRGBA16Float}, std::pair{history_role_picture, MTLPixelFormatRGBA16Float}};
-    stated.append_range(filtered | std::views::take(filters ? filtered.size() : 0UZ));
+    const auto stated = std::span{frame_planes}.first(filters ? frame_planes.size() : 1U + guide_count);
     const auto plane = [](MTLPixelFormat format, MTLSize extent) static {
         return Transient{.content = Shape{.format = format, .extent = extent, .usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget}};
     };
-    auto requests = stated | std::views::transform([&](const auto& row) { return plane(row.second, traced); }) | std::ranges::to<std::vector>();
+    auto requests = stated
+                    | std::views::transform([&](const Frame_plane& row) { return plane(row.role == history_role_motion && !filters ? MTLPixelFormatRG16Float : row.format, traced); })
+                    | std::ranges::to<std::vector>();
     requests.append_range(std::views::repeat(plane(MTLPixelFormatRGBA16Float, shown), scales ? 1 : 0));
     const auto opened = [&] {
         reconstruction_scaler* made = nullptr;
@@ -1789,7 +1793,7 @@ auto resized(const Library& library, material_scene::Denoiser held, MTLSize trac
         return settled(status, (__bridge_transfer NSError*)error).transform([&] { held.scaler = {made, reconstruction_scaler_destroy}; });
     };
     const auto placed = [&](const Transients& made) {
-        std::ranges::for_each(std::views::indices(stated.size()), [&](std::size_t index) { held.planes[stated[index].first] = made.texture(index); });
+        std::ranges::for_each(std::views::indices(stated.size()), [&](std::size_t index) { held.planes[stated[index].role] = made.texture(index); });
         held.moving = made.texture(requests.size() - 1U);
         return std::move(held);
     };
@@ -1819,18 +1823,8 @@ auto denoise(Drawing& drawing, Schedule& schedule, const Moving_frame& frame, ma
     // --- [LIGHT]
 
     const auto lit = [&] {
-        constexpr std::array guides{
-            history_role_normal,
-            history_role_diffuse_albedo,
-            history_role_specular_albedo,
-            history_role_depth,
-            history_role_motion,
-            history_role_roughness,
-            history_role_reflections,
-            history_role_changes
-        };
         std::vector<id<MTLTexture> _Nullable> chosen(first_guide);
-        chosen.append_range(guides | std::views::transform([&](history_role role) { return planes[role]; }));
+        chosen.append_range(std::span{frame_planes}.subspan(1U, guide_count) | std::views::transform([&](const Frame_plane& row) { return planes[row.role]; }));
         return shade(drawing, schedule, inside, drawing.shaded_openings, chosen).and_then([&] {
             return trace(drawing, schedule, inside, frame.samples, {planes[history_role_light], planes[history_role_reflected]});
         });
@@ -1923,7 +1917,6 @@ auto accepted(const Library& library, std::span<const material_shot> shots, std:
         const auto& sampling = shot.sampling;
         const auto place = std::format("shots[{}]", index);
         const auto ruled = [&](bool holds, std::string_view reason) { return Rule{.holds = holds, .reason = reason, .control = place}; };
-        const bool coded = shot.view.depth.scale != 0.0F && std::isfinite(shot.view.depth.scale) && std::isfinite(shot.view.depth.offset);
         const bool walks = sampling.bounces <= material_most_bounces && sampling.scatterings != 0U && sampling.scatterings <= material_most_scatterings;
         return valid(
             {ruled(sampling.method <= material_method_surfaces, "names no method"),
@@ -1931,7 +1924,7 @@ auto accepted(const Library& library, std::span<const material_shot> shots, std:
                 ruled(sampling.samples != 0U && sampling.samples <= most_samples, "takes 1 to 65,536 samples"),
                 ruled(walks, "takes up to 64 bounces and 1 to 256 scattering events"),
                 ruled(sampling.scale >= 0.0F && std::isfinite(sampling.scale), "has a negative or endless scale"),
-                ruled(coded || (planes[depth_plane] == nil && sampling.method != material_method_denoised), "codes no depth, which its picture needs"),
+                ruled(codes_depth(shot.view) || (planes[depth_plane] == nil && sampling.method != material_method_denoised), "codes no depth, which its picture needs"),
                 ruled(sampling.settled < most_samples, "takes up to 65,535 samples to finish a picture at rest")});
     };
     return valid({{.holds = !shots.empty() && radiance != nil && radiance.width >= shots.size() && radiance.width % shots.size() == 0U,

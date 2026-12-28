@@ -8,13 +8,11 @@
 #include "graphics/shading/textures.h"
 #include "kuwahara.h"
 
+namespace {
+
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr constant float resolve_tone = 0.05F;
-constexpr constant float resolve_contrast = 4.0F;
-constexpr constant float least_agreement = 1e-4F;
-
-namespace {
+constexpr constant uint kuwahara_reach = 64U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -73,11 +71,12 @@ inline auto widened(const metal::texture2d<float, metal::access::read> paint, co
     const float3 straight = unpremultiply(pixel).rgb;
     const float2 corner = metal::floor(at);
     const float2 blend = at - corner;
-    const float tone = resolve_tone + metal::max(metal::dot(straight, float3(1.0F / 3.0F)), 0.0F);
+    const float tone = 0.05F + metal::max(metal::dot(straight, float3(1.0F / 3.0F)), 0.0F);
     const auto agreed = [&](const float4 stored, const float share) __attribute__((always_inline)) {
+        constexpr float contrast = 4.0F;
+        constexpr float least = 1.0e-4F;
         const float4 color = unpremultiply(stored);
-        const float agreement = metal::exp(-resolve_contrast * metal::length_squared((color.rgb - straight) / tone)) + least_agreement;
-        return float4(color.rgb, 1.0F) * (share * color.a * agreement);
+        return float4(color.rgb, 1.0F) * (share * color.a * (metal::exp(-contrast * metal::length_squared((color.rgb - straight) / tone)) + least));
     };
     const auto row = [&](const int down, const float share) {
         const auto [left, right] = clamped_pair<2, 1>(paint, int2(corner), int2(0, down));
@@ -98,7 +97,6 @@ inline auto widened(const metal::texture2d<float, metal::access::read> paint, co
     metal::texture2d<uint, metal::access::read> labels [[texture(4)]],
     metal::texture2d<float, metal::access::read> numbers [[texture(5)]],
     const constant imaging_kuwahara& stated [[buffer(0)]]) {
-    constexpr metal::sampler smooth(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
     const uint2 at = grid_position();
     const float2 extent = float2(texture_extent(output));
     const float2 place = shading::sample_position(at) / extent;
@@ -111,7 +109,7 @@ inline auto widened(const metal::texture2d<float, metal::access::read> paint, co
         const uint2 held = uint2(metal::clamp(beside, int2(0), int2(extent) - 1));
         return labeled(held) && numbered(held);
     };
-    const Orientation flow = metal::is_null_texture(form) ? Orientation{float2(1.0F, 0.0F), 0.0F} : Orientation::of(form.sample(smooth, place).xyz);
+    const Orientation flow = Orientation::of(sampled_or(form, place, float4(0.0F)).xyz);
     output.write(flattened(picture, same_region, at, flow, brush.reach(flow), brush.sharpness), at);
 }
 

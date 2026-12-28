@@ -70,9 +70,9 @@ internal static class ObjectState {
         public Fin<Option<object>> Read<T>() where T : notnull => shape.Built<T>(member => values.Find(member.Key).Flatten()).Map(static value => Some<object>(value));
     }
 
-    private sealed record Bound(Component Owner, Field Field, Port Port, Seq<Target> Targets) {
+    private sealed record Bound(Component Owner, Field Field, Port Port, Seq<ParameterBinding> Targets) {
         internal bool Locked => Port.Placement is Placement.Pinned || (Port.Placement is not Placement.Panel
-            && (!Port.Wire.CanInitialize || Targets.Exists(static target => target.Locked)));
+            && (!Port.Wire.CanInitialize || Targets.Exists(static target => target.Locked || target.Missing)));
 
         internal Fin<Option<object>> Value
             => (Port.Placement switch {
@@ -99,31 +99,9 @@ internal static class ObjectState {
                    ? Targets.Filter(static target => target.Data is not null).Strict() : Targets
                from matched in Fault.Unless(Port.Placement is not Placement.Repeated || targets.Count == data.LeafCount,
                    RhinoReason.Mismatched, (Port.Key, targets.Count, data.LeafCount))
-               select targets.Map((target, index) => target.Assign(data, index, held is not (IPear or ITwig or ITree), Field.Compact)).Strict();
-    }
-
-    private sealed record Target(IParameter Parameter, ITree Tree, Access Mode, Site Site) {
-        internal static Target Of(IParameter parameter, Grasshopper2.Components.Side side, Access mode, Option<Site> focus) {
-            ITree tree = (side is Grasshopper2.Components.Side.Output || parameter.IsDriven() ? parameter.State?.Data?.Tree() : null)
-                ?? (side is Grasshopper2.Components.Side.Input ? parameter.PersistentDataWeak : null) ?? Garden.ITreeEmpty();
-            return new(parameter, tree, mode, focus.IfNone(() => tree.FirstSite(mode)));
-        }
-
-        internal object? Data => Mode switch {
-            Access.Item => Tree.IsCoincidentWith(Site) ? Tree.Pears[Site] : null,
-            Access.Twig => Tree.Paths.Exists(Site.Path) ? Tree.Twigs[Site.Path] : Garden.ITwigEmpty(),
-            Access.Tree => Tree,
-        };
-
-        internal bool Locked => Parameter.IsDriven() || Data switch {
-            IPear pear => pear.Meta.HasReferenceId(),
-            ITwig twig => twig.NonNullPears.Any(static pear => pear.Meta.HasReferenceId()),
-            ITree tree => tree.NonNullPears.Any(static pear => pear.Meta.HasReferenceId()),
-            _ => Site.Item is not 0 && !Tree.IsCoincidentWith(Site),
-        };
-
-        internal DocumentEdit Assign(ITree data, int index, bool preserve, bool compact)
-            => DocumentEdit.SetData(Parameter, Tree.WithData(Site, Mode, data, preserve, compact, index), Some(Tree));
+               from edits in targets.Map((target, index) => target.Written(target.Site.ToSeq()
+                   .Map(at => (Site: at, Data: data, Leaf: index, Preserve: held is not (IPear or ITwig or ITree))), Field.Compact)).Traverse(identity).As()
+               select edits;
     }
 
     private static readonly Key s_input = new Key.Named(nameof(Solved<,>.Input));
@@ -173,8 +151,8 @@ internal static class ObjectState {
         HashMap<Key, Bound> Bindings(ParameterLayout ports, Seq<Field> fields)
             => toHashMap(fields.Choose(field => field.Port.Bind(port => {
                 Option<Site> site = focus?.Invoke(port) ?? Option<Site>.None;
-                Seq<Target> attached = ports.Attached(port, field.Side)
-                    .Map(parameter => Target.Of(parameter, field.Side, port.Placement is Placement.Repeated ? Access.Item : port.Access, site)).Strict();
+                Seq<ParameterBinding> attached = ports.Attached(port, field.Side)
+                    .Map(parameter => ParameterBinding.Of(parameter, field.Side, port.Placement is Placement.Repeated ? Access.Item : port.Access, site)).Strict();
                 return Conversions.Present(!attached.IsEmpty || port.Placement is Placement.Repeated or Placement.Panel or Placement.Pinned,
                     (field.Path, new Bound(owner, field, port, attached)));
             })));

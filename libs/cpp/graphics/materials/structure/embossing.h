@@ -127,7 +127,6 @@ typedef struct ROLE(join, 0.1F) SUBJECT(relief) material_pressing {
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/surfaces/sheets.h"
 #include "roughness.h"
-#include "tool_marks.h"
 
 struct Nearest_shape {
     Dual<2> outside MEANING("Meters to its edge, below 0 inside it") = INFINITY;
@@ -227,7 +226,7 @@ struct Nearest_shape {
         const Dual<2> pressed = slump > 0.0F && draw.x < failing ? sunken() : formed;
 
         const auto trodden = [&] {
-            return (gauge - saturate(undulating({shape.place[0], shape.place[1], false}, traffic, 1.0F, branch(shapes.rows.seed, 1U)) * (0.5F * noise_reach) + 0.5F) * worn) * visible;
+            return (gauge - saturate(undulation(Strand_guide{shape.place[0], shape.place[1], false}.location(), float3(traffic), branch(shapes.rows.seed, 1U)) * 0.5F + 0.5F) * worn) * visible;
         };
         const Dual<2> crest = worn * traffic > 0.0F ? trodden() : Dual<2>(INFINITY);
         const Dual<2> risen = min(pressed, crest);

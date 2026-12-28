@@ -195,12 +195,11 @@ internal sealed class RuiDocument(Guid plugInId, Assembly source) {
         => (from type in plugIn.GetTypes()
             where !type.IsInterface && !type.ContainsGenericParameters
             from contract in type.GetInterfaces()
-            where contract.IsAssignableTo(typeof(IDefined<IPlugInDefinition>))
+            where contract.IsAssignableTo(typeof(IDefined<PlugInDefinition>))
             from getter in type.GetInterfaceMap(contract).TargetMethods
             select getter).DistinctBy(static getter => (getter.DeclaringType, getter.MetadataToken)).ToArray() switch {
                 [] => Option<PlugInDefinition>.None,
-                [var only] => Optional(only.Invoke(obj: null, parameters: null) as IPlugInDefinition).ToFin(Fault.Of(RuiReason.Unloadable, only.DeclaringType))
-                    .Map(static definition => Some(definition.PlugIn)),
+                [var only] => Optional(only.Invoke(obj: null, parameters: null) as PlugInDefinition).ToFin(Fault.Of(RuiReason.Unloadable, only.DeclaringType)).Map(Some),
                 var getters => Fault.Of(RuiReason.Ambiguous, toSeq(getters).Map(static getter => getter.DeclaringType?.FullName)),
             };
 

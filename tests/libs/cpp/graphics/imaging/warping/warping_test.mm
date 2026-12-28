@@ -92,11 +92,12 @@ auto warped(const Image& image, id<MTLTexture> picture, const std::vector<std::b
             .constants = {{.index = warp_constant_contents, .value = std::uint32_t{warp_content_color}}, {.index = warp_constant_followed, .value = false}}});
 }
 
-auto traced(const Image& image, std::string entry, const auto& settings, const std::vector<std::byte>& moment, std::vector<test::metal::Texture_binding> optional = {})
+auto traced(
+    const Image& image, std::string entry, const auto& settings, const std::vector<std::byte>& moment, const Warp_sampling& sampling = clamped, std::vector<test::metal::Texture_binding> optional = {})
     -> std::vector<std::array<float, 4>> {
     return image.pass(
         {.entry = std::move(entry),
-            .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(padded(padded(clamped), moment)))}, {.index = 1, .buffer = image.uniform(settings)}},
+            .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(padded(padded(sampling), moment)))}, {.index = 1, .buffer = image.uniform(settings)}},
             .textures = std::move(optional),
             .constants = {{.index = warp_constant_followed, .value = false}}});
 }
@@ -174,10 +175,12 @@ TEST_CASE("The bound of a tile holds what its pixels read through each kind of m
         chained(listed(warp_map_code_poles, std::array{Warp_pole{.center = {0.25F, 0.3F}, .strength = 0.05F, .circulation = 0.03F, .exponent = 1.0F, .core = 0.1F}}))
     };
     with_image(2, 2, [&](const Image& image) {
-        const Warp_regions regions{.width = side, .height = side, .source_width = side, .source_height = side, .tile = tile, .cuts = tile};
+        const Warp_regions regions{.tile = tile, .cuts = tile};
+        auto sampling = clamped;
+        sampling.whole = {.x = side, .y = side};
         std::ranges::for_each(std::views::enumerate(moments), [&](const auto& row) {
             const auto& [map, moment] = row;
-            image.each_pixel(traced(image, "imaging_warp_regions", regions, moment, {{.index = 1, .texture = nil}}), [&](NSUInteger x, NSUInteger y, const auto& read) {
+            image.each_pixel(traced(image, "imaging_warp_regions", regions, moment, sampling, {{.index = 1, .texture = nil}}), [&](NSUInteger x, NSUInteger y, const auto& read) {
                 constexpr float slack = 0.1F;
                 const std::array low{static_cast<float>(x * tile), static_cast<float>(y * tile)};
                 const auto reach =

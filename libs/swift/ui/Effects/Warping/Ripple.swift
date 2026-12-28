@@ -4,7 +4,7 @@ internal import Encoding
 public import Foundation
 internal import ImagingLayout
 internal import MemberwiseInit
-public import Rendering
+internal import Rendering
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -50,9 +50,9 @@ internal import simd
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let records = records(in: frame)
-        let reach = records.reduce(0) { total, wave in total + abs(wave.held.amplitude) } * frame.bounds.size.extent.min()
+        let height: Float = records.reduce(0) { total, wave in total + abs(wave.held.amplitude) }
         let record = effect_ripples(count: UInt32(records.count), pinned: movesOutline ? 0 : 1)
-        return records.isEmpty ? .unchanged : EffectDraw(record, payload: RecordRows(records), reach: .square(reach))
+        return records.isEmpty ? .unchanged : EffectDraw(record, payload: RecordRows(records), reach: .square(height * frame.bounds.size.extent.min()))
     }
 }
 

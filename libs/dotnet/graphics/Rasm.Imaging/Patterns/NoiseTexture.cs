@@ -177,11 +177,7 @@ public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, i
                ImagingReason.Range, (Contrast, Extinction, Cooling, (Warp, Lean), (Shadow, Lit, Risen, Level)))
            from colors in context.Ramp(Colors)
            from glow in Incandescence.Traverse(emission => emission.Glow(context.Working, radiance: 4f * Cooling)).As()
-           let lighting = double.SinCos(Lighting.Radians)
            select Some<EffectResult>(new EffectResult.Layer(context.Field(new ProceduralField.DensityLayer(
-               Noise, Bend, Warp, Clock.At(context).Held.TotalSeconds, context.Frame(Placement), context.Seeded(Seed), colors, glow, context.Encoding,
-               VortexShape, Envelope, Extinction, Contrast, new Vector2((float)lighting.Cos * Noise.ScaleX, (float)lighting.Sin * Noise.ScaleY), Shadow, Lit, Risen, Level,
-               SourceHeight.Share) {
-               Lean = Lean, Backlight = Sun.Map(sun => (new Vector3(Vector2.Transform(context.Canvas.Point(sun.Place.Vector), Placement.Frame(context.Canvas)), sun.Distance), sun.Light, sun.Gathering)),
-           })) { AddsLight = Incandescence.IsSome });
+               this, Clock.At(context).Held.TotalSeconds, context.Frame(Placement), context.Seeded(Seed), colors, glow, context.Encoding,
+               Sun.Map(sun => Vector2.Transform(context.Canvas.Point(sun.Place.Vector), Placement.Frame(context.Canvas)))))) { AddsLight = Incandescence.IsSome });
 }

@@ -24,7 +24,7 @@ public sealed record Breadcrumbs(Seq<Destination> Path, Func<Key, IO<Unit>> Pres
                 Tabs.Overflow(hidden, new Interaction.Choose(hidden) { Activated = Some(Pressed) }, key => Pressing(path.Find(crumb => crumb.Key == key)
                     .IfNone(() => new Destination(key, new Item<Key>(key.Identifier)))) with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } }, culture),
                 s_separator)) {
-            From = CollapseEnd.Start,
+            FromStart = true,
             Kept = toHashSet(Seq(path.Head, path.Last).Somes().Map(static crumb => crumb.Key)),
             Style = ElementStyle.None with { States = [StyleState.Borderless] },
             Accessibility = new() { Role = AccessibilityRole.Toolbar, Orientation = PhysicalAxis.Horizontal },

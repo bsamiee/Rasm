@@ -57,28 +57,35 @@ public closed record Sizing {
     public static Sizing Content { get; } = new Fit();
     public static Sizing Fill { get; } = new Grow(Factor.Unit);
 
-    public Limits Limits { get; init; } = Limits.Open;
+    public Option<StyleLength> Min { get; init; }
+    public Option<StyleLength> Max { get; init; }
 
     internal bool Stretches => this is Grow;
 
-    internal Option<float> Definite(SolvedTheme theme)
-        => this switch {
-            Fixed { Extent: var extent } => Limits.Clamped(theme.Points(extent), theme),
-            Fit or Grow or Share => None,
-        };
+    internal Option<float> Definite(SolvedTheme theme) => this is Fixed { Extent: var extent } ? Some(Clamped(theme.Points(extent), theme)) : None;
+
+    internal (float Least, float Most) Bounds(SolvedTheme theme) {
+        float least = float.Max(0f, Min.Map(theme.Points).Filter(float.IsFinite).IfNone(0f));
+        return (least, Max.Map(theme.Points).Filter(static value => !float.IsNaN(value)).Map(value => float.Max(least, value)).IfNone(float.PositiveInfinity));
+    }
+
+    internal float Clamped(float value, SolvedTheme theme) {
+        (float least, float most) = Bounds(theme);
+        return float.Min(most, float.MaxNumber(value, least));
+    }
 
     public static Seq<float> Shared(Seq<Sizing> sizes, Seq<float> content, float space, SolvedTheme theme)
-        => Extents.Distributed(sizes.Map((sizing, index) => sizing.Track(content.At(index).IfNone(0f), space, theme)), space);
+        => TrackSize.Distributed(sizes.Map((sizing, index) => sizing.Track(content.At(index).IfNone(0f), space, theme)), space);
 
     public static Seq<float> Shared(Seq<(float Minimum, float Maximum, float Weight)> rows, float space)
-        => Extents.Distributed(rows.Map(static row => {
+        => TrackSize.Distributed(rows.Map(static row => {
             float least = float.IsFinite(row.Minimum) ? float.Max(0f, row.Minimum) : 0f;
             float most = float.IsNaN(row.Maximum) ? least : float.Max(least, row.Maximum);
-            return (Basis: least, Most: most, Weight: float.IsFinite(row.Weight) && row.Weight > 0f ? row.Weight : 0f, Floor: least, Tier: Option<int>.None);
+            return new TrackSize(least, most, float.IsFinite(row.Weight) && row.Weight > 0f ? row.Weight : 0f, least);
         }), space);
 
-    internal (float Basis, float Most, float Weight, float Floor, Option<int> Tier) Track(float fit, float space, SolvedTheme theme, float floor = 0f) {
-        (float least, float most) = Limits.Solved(theme);
+    internal TrackSize Track(float fit, float space, SolvedTheme theme, float floor = 0f) {
+        (float least, float most) = Bounds(theme);
         (float raw, float weight, Option<int> tier) = this switch {
             Fixed { Extent: var extent } => (theme.Points(extent), 0f, Option<int>.None),
             Grow { Weight: var value } => (fit, (float)value, Some(0)),
@@ -86,7 +93,7 @@ public closed record Sizing {
             Fit => (fit, 0f, Some(1)),
         };
         float basis = float.Min(most, float.MaxNumber(raw, least));
-        return (basis, most, weight, float.Min(basis, float.MaxNumber(floor, least)), tier);
+        return new(basis, most, weight, float.Min(basis, float.MaxNumber(floor, least)), tier);
     }
 
     internal float Based(float fit, float space, SolvedTheme theme) => Track(fit, space, theme).Basis;
@@ -100,20 +107,6 @@ public sealed record BoxSizing(Sizing Width, Sizing Height) {
     public Option<PhysicalAxis> Sticks { get; init; }
 
     internal static BoxSizing Fixed(SKSize size) => new(new Sizing.Fixed(new StyleLength(size.Width)), new Sizing.Fixed(new StyleLength(size.Height)));
-}
-
-public sealed record Limits(Option<StyleLength> Min, Option<StyleLength> Max) {
-    public static Limits Open { get; } = new(None, None);
-
-    internal (float Least, float Most) Solved(SolvedTheme theme) {
-        float least = float.Max(0f, Min.Map(theme.Points).Filter(float.IsFinite).IfNone(0f));
-        return (least, Max.Map(theme.Points).Filter(static value => !float.IsNaN(value)).Map(value => float.Max(least, value)).IfNone(float.PositiveInfinity));
-    }
-
-    internal float Clamped(float value, SolvedTheme theme) {
-        (float least, float most) = Solved(theme);
-        return float.Min(most, float.MaxNumber(value, least));
-    }
 }
 
 public sealed record TrackSpan(int Columns, int Rows);

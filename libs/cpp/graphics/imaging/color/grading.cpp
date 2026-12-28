@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <numeric>
 #include <ranges>
 #include <span>
@@ -36,9 +37,9 @@ struct Knot {
 struct Curve {
     std::array<packed_float4, imaging_tone_table_width> texels{};
 
-    auto mode() const -> Zone_curve_code { return static_cast<Zone_curve_code>(texels[0].x); }
+    auto forward() const -> bool { return static_cast<Zone_curve_code>(texels[0].w) == zone_curve_code_forward; }
 
-    auto knots() const -> std::span<const packed_float4> { return std::span{texels}.subspan(3UZ, static_cast<std::size_t>(texels[2].x)); }
+    auto knots() const -> std::span<const packed_float4> { return std::span{texels}.subspan(1UZ, static_cast<std::size_t>(texels[0].x)); }
 };
 
 struct Zone {
@@ -59,12 +60,13 @@ constexpr auto slope_of(const float value) -> float { return std::max(std::min(v
 
 template <std::size_t Count>
 auto curved(const Zone_curve_code mode, std::array<Knot, Count> knots, const float anchor = 0.0F, const float gain = 1.0F, const packed_float4 tail = {}) -> Curve {
-    static_assert(Count + 3UZ <= imaging_tone_table_width);
+    static_assert(Count + 2UZ <= imaging_tone_table_width);
+    const bool forward = mode == zone_curve_code_forward;
     std::partial_sum(knots.begin(), knots.end(), knots.begin(), [](const Knot before, const Knot next) {
         return Knot{.x = next.x, .slope = next.slope, .y = before.y + (0.5F * (before.slope + next.slope) * (next.x - before.x))};
     });
-    Curve curve{{packed_float4{static_cast<float>(mode), anchor, gain, 0.0F}, tail, packed_float4{static_cast<float>(Count), 0.0F, 0.0F, 0.0F}}};
-    std::ranges::transform(knots, std::span{curve.texels}.subspan(3UZ).begin(), [](const Knot knot) { return packed_float4{knot.x, knot.y, knot.slope, 0.0F}; });
+    Curve curve{{packed_float4{static_cast<float>(Count), forward ? 0.0F : anchor, forward ? 0.0F : gain, static_cast<float>(mode)}}};
+    *std::ranges::transform(knots, std::next(curve.texels.begin()), [](const Knot knot) { return packed_float4{knot.x, knot.y, knot.slope, 0.0F}; }).out = tail;
     return curve;
 }
 
@@ -75,7 +77,7 @@ auto eased(const Zone_curve_code mode, const float low, const float high, const 
 auto value_at(const Curve& curve, const float at) -> float {
     const auto solved = [&] {
         const auto knots = curve.knots();
-        const bool forward = curve.mode() == zone_curve_code_forward;
+        const bool forward = curve.forward();
         const auto place = [&](const packed_float4 knot) { return forward ? knot.x : knot.y; };
         const auto after = static_cast<std::size_t>(std::ranges::distance(knots.begin(), std::ranges::find_if(knots, [&](const packed_float4 knot) { return place(knot) > at; })));
         const packed_float4 near = knots[std::max(after, 1UZ) - 1UZ];
@@ -85,7 +87,7 @@ auto value_at(const Curve& curve, const float at) -> float {
         const float steepness = near.z + std::sqrt(std::max((near.z * near.z) + (4.0F * curvature * past), 0.0F));
         return forward ? near.y + (past * (near.z + (past * curvature))) : near.x + (steepness > 0.0F ? 2.0F * past / steepness : 0.0F);
     };
-    return curve.mode() == zone_curve_code_identity ? at : solved();
+    return curve.knots().empty() ? at : solved();
 }
 
 // --- [ZONES]
@@ -178,7 +180,7 @@ auto zones_of(const imaging_tone_zones& zones, const Span span) -> std::array<Zo
 
 extern "C" auto imaging_tone_zones_table(const imaging_tone_zones zones, const Grading_style_code style, packed_float4* const texels) noexcept -> std::uint32_t {
     const auto stated = zones_of(zones, span_of(style));
-    const auto acts = [](const Zone& zone) { return std::ranges::any_of(zone.lanes, [](const Curve& curve) { return curve.mode() != zone_curve_code_identity; }); };
+    const auto acts = [](const Zone& zone) { return std::ranges::any_of(zone.lanes, [](const Curve& curve) { return !curve.knots().empty(); }); };
     const auto rows =
         stated | std::views::filter(acts) | std::views::transform(&Zone::lanes) | std::views::join | std::views::transform(&Curve::texels) | std::views::join | std::ranges::to<std::vector>();
     std::ranges::copy(std::as_bytes(std::span{rows}), reinterpret_cast<std::byte*>(texels));

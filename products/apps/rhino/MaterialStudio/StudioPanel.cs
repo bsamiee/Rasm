@@ -16,6 +16,7 @@ using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
+using Rasm.Skia;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
@@ -44,6 +45,9 @@ internal static class StudioTools {
         Write = Some<Func<StudioState, MaterialFinish, Fin<StudioState>>>(static (state, finish) => state.With(finish)),
     };
 
+    internal static Row<StudioState> Note(string name, Func<StudioState, Option<string>> text)
+        => Row.Show<StudioState>(name, state => new View.Text(text(state).IfNone("")) { Role = TypeRole.Note }) with { Shown = state => text(state).IsSome };
+
     private static readonly Group<StudioState> s_material = new(
         Row.Of<StudioState, string>("Name", static state => Some(state.Title), static (state, name) => state with { Edited = state.Edited with { Name = Conversions.Present(name.Trim()) } }),
         Row.Run<StudioState>("Refresh Images", static state => state.Refresh) with {
@@ -62,7 +66,7 @@ internal static class StudioTools {
         Shown = static state => state.Finish.IsSome,
         Content = static (snapshot, words) => (from state in snapshot.Targets.Head
                                                from finish in state.Finish
-                                               select MaterialEditor.Of(MaterialGrouping.Subject, (field, lane) => state.Measured.Behind(finish.Design, field, lane))
+                                               select MaterialEditor.Of(MaterialGrouping.Subject, state.Measured.Behind)
                                                    .Under(StudioState.Designed).Content(snapshot, words)).IfNone([]),
     };
 
@@ -70,7 +74,7 @@ internal static class StudioTools {
         new Tool<StudioState>(nameof(Find), MaterialGallery.Groups) {
             Help = "Name, trade word or control", Actions = MaterialFiles.Sources, Focus = Some(new Key.Named(nameof(Search)).Under(Find)),
         },
-        new Tool<StudioState>(nameof(Edit), [s_material, StateEditor.Library, StateEditor.States, .. PhysicalEditor.Groups, MixEditor.Mix, Laying.Again, Inlay.Drawing, BondEditor.Bond, JointEditor.Joints, HistoryEditor.Age, Building.Guide, Controls]) {
+        new Tool<StudioState>(nameof(Edit), [s_material, StateEditor.Library, StateEditor.States, .. PhysicalEditor.Groups, MixEditor.Mix, Laying.Again, DrawingEditor.Drawing, BondEditor.Bond, JointEditor.Joints, HistoryEditor.Age, Building.Guide, Controls]) {
             Help = "Find a control", Shown = static state => state.Appearance.IsSome,
         },
         new Tool<StudioState>(nameof(Paint), RepairBrush.Groups) { Shown = static state => state.Stored.IsSome && state.Finish.IsSome },
@@ -91,7 +95,7 @@ internal static class StudioPanel {
         Undocked = new(new Place.Floating(UnitPoint.Trailing, UnitPoint.Leading, UnitPoint.TopTrailing, UnitPoint.Start) { Region = Region.Active, Movable = true }) {
             Lines = s_sheet,
             Gap = Gap.Inset,
-            Width = new Sizing.Share(Fraction.Create(0.45f)) { Limits = new Limits(new StyleLength(240f), new StyleLength(300f)) },
+            Width = new Sizing.Share(Fraction.Create(0.45f)) { Min = new StyleLength(240f), Max = new StyleLength(300f) },
             MaxHeight = Fraction.Create(2f / 3f),
         },
         Collapsed = None,

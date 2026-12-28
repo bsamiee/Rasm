@@ -28,7 +28,7 @@ extension DesignCatalog {
 
     private static let filters: Self = [
         "blur": Blur.self, "backdrop_blur": BackdropBlur.self, "guided_filter": GuidedFilter.self, "local_tone": LocalTone.self, "sharpen": Sharpen.self, "edge_matte": EdgeMatte.self,
-        "debanding": Debanding.self, "edge_antialias": EdgeAntialias.self
+        "debanding": Debanding.self, "edge_antialias": EdgeAntialias.self, "retouch": Retouch.self, "deblurring": Deblurring.self
     ]
 
     private static let camera: Self = [
@@ -36,7 +36,7 @@ extension DesignCatalog {
         "camera_motion_blur": CameraMotionBlur.self, "relight": Relight.self
     ]
 
-    private static let color: Self = ["grade": Grade.self, "gain_map": GainMap.self, "color_match": ColorMatch.self, "field_preview": FieldPreview.self]
+    private static let color: Self = ["grade": Grade.self, "gain_map": GainMap.self, "color_match": ColorMatch.self, "field_preview": FieldPreview.self, "scaled_colors": ScaledColors.self]
 
     private static let warping: Self = [
         "warp": Warp.self, "ripple": Ripple.self, "emboss": Emboss.self, "pixel_sort": PixelSort.self, "warp_radial": Warp.Radial.self, "warp_poles": Warp.Poles.self, "warp_brush": Warp.Brush.self,

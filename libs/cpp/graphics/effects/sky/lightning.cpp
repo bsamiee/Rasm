@@ -329,11 +329,6 @@ auto written(const std::vector<Item>& items, void* _Nullable storage, std::size_
 
 // --- [INTERFACE]
 
-extern "C" auto effect_lightning_grow(const effect_lightning_channel* channel, const field_branch_station* way, std::size_t way_count, field_branch_station* grown, std::size_t capacity) noexcept
-    -> std::size_t {
-    return written(effects::grown(*channel, data::outcomes::borrowed(way, way_count)), grown, capacity);
-}
-
 extern "C" auto effect_lightning_write(const effect_lightning* lightning, void* block, std::size_t size) noexcept -> std::size_t {
     return drawable(*lightning) ? written(block_of(*lightning).bytes, block, size) : 0UZ;
 }

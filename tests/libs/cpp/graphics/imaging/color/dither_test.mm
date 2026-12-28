@@ -11,7 +11,7 @@
 
 extern "C" {
 #include "graphics/imaging/color/dither.h"
-#include "graphics/imaging/color/presets.h"
+#include "graphics/imaging/presets.h"
 }
 
 namespace imaging {

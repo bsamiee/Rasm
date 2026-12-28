@@ -11,6 +11,7 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Skies;
 using Rasm.Imaging.Video;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
@@ -170,7 +171,7 @@ internal static class Filtering {
         => field switch {
             Reprojection.Blur blur => Reprojections.Planned(blur, whole),
             ProceduralField.Weather weather => Storms.Planned(weather, whole),
-            ProceduralField.WetPane pane => Storms.Planned(pane, whole),
+            PaneFrame pane => Storms.Planned(pane, whole),
             ProceduralField.Sea sea => Waters.Planned(sea, whole),
             _ => Fault.Of(ImagingReason.Unsupported, field.GetType()),
         };

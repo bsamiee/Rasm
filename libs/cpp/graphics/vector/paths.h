@@ -36,35 +36,12 @@ typedef struct vector_contour {
     uint32_t closed;
 } vector_contour;
 
-typedef struct vector_span {
-    float distance MEANING("Length of the contour before this curve");
-    float whole MEANING("Length of the contour");
-    uint32_t contour;
-    uint32_t previous MEANING("Curve of some length before this one along the contour, vector_none where there is none");
-    uint32_t next MEANING("Curve of some length after this one along the contour, vector_none where there is none");
-} vector_span;
-
 typedef struct vector_arc {
     packed_float2 start;
     packed_float2 control;
     packed_float2 end;
     uint32_t placed MEANING("Placed shape it belongs to");
 } vector_arc;
-
-typedef struct vector_run {
-    uint32_t contour;
-    packed_float2 along MEANING("Distance along the contour where an arc of the middle of a stroke begins and where it ends, in units of the stroke");
-    packed_float2 half_width MEANING("Half the width of the line there, square to it, in pixels, and below 0 in a view that mirrors it");
-    packed_float2 pressure MEANING("Share the line has there of the width stated");
-} vector_run;
-
-typedef struct vector_piece {
-    uint32_t placed;
-    uint32_t curve;
-    uint32_t dash MEANING("Number of the dash along its contour, 0 for a fill or a solid stroke and vector_none for an arrowhead, at the start of the contour where the piece lies at 0");
-    float start MEANING("Distance along the contour, minus infinity where the line runs on over the seam of a closed path");
-    float end MEANING("Distance along the contour, infinity where the line runs on over the seam");
-} vector_piece;
 
 // --- [STROKES]
 
@@ -114,11 +91,8 @@ typedef struct SUBJECT(form) vector_stroke {
 
 static_assert(sizeof(vector_curve) == 36U && alignof(vector_curve) == 4U);
 static_assert(sizeof(vector_contour) == 12U && alignof(vector_contour) == 4U);
-static_assert(sizeof(vector_span) == 20U && alignof(vector_span) == 4U);
-static_assert(sizeof(vector_piece) == 20U && alignof(vector_piece) == 4U);
 static_assert(sizeof(vector_arc) == 28U && alignof(vector_arc) == 4U);
 static_assert(sizeof(vector_width) == 12U && alignof(vector_width) == 4U);
-static_assert(sizeof(vector_run) == 28U && alignof(vector_run) == 4U);
 static_assert(sizeof(vector_nib) == 8U && sizeof(vector_end) == 28U && alignof(vector_end) == 4U);
 static_assert(sizeof(vector_stroke) == 116U && alignof(vector_stroke) == 4U);
 static_assert(__builtin_offsetof(vector_stroke, start) == 20U && __builtin_offsetof(vector_stroke, first_dash) == 92U);
@@ -182,18 +156,6 @@ extern "C" {
                          "each path and one more, and receives the contours of all paths before it. No path at all comes back where the verbs do not take exactly the points and weights given, "
                          "one draws before its path has moved, or a weight is not a finite number above 0")
 vector_outline vector_paths_outline(vector_paths paths, vector_curve* _Nullable curves, vector_contour* _Nullable contours, uint32_t* _Nullable contours_before);
-
-// --- [LENGTHS]
-
-[[gnu::nothrow]] MEANING("Fills a span for each curve of the contours from the first one named, lengths in the units the transform leads to. Spans start at the first curve of that "
-                         "contour") void
-vector_paths_measure(const vector_curve* _Nullable curves,
-    uint32_t curve_count,
-    const vector_contour* _Nullable contours,
-    uint32_t contour_count,
-    uint32_t first_contour,
-    metal_packed_float3x3 transform,
-    vector_span* _Nullable spans);
 
 #pragma clang assume_nonnull begin
 

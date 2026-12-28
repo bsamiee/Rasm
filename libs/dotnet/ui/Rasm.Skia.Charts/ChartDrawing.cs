@@ -92,7 +92,7 @@ internal sealed class ChartDrawing {
             + Covering(Scrubber.Needle(_chart.Playhead, _primary.Along))
             + _chart.Tools.Bind(tool => tool switch {
                 Brush brush => [brush.Drawn(_plane)],
-                Measurement measurement => [Measured(measurement)],
+                MeasuredPath measurement => [Measured(measurement)],
                 ImageMark mark => [Covered(mark)],
                 null or Interaction or Bound<Vector2> => Seq<Positioned>(),
             })
@@ -100,7 +100,7 @@ internal sealed class ChartDrawing {
         Seq<Interaction.Drag> drags = _chart.Tools.Choose(static tool => tool switch {
             Interaction.Drag drag => Some(drag),
             Bound<Vector2> scrub => Some<Interaction.Drag>(new Interaction.Drag<Vector2>(scrub, s_scrub) { Ground = CursorShape.Crosshair }),
-            null or Interaction or Brush or Measurement or ImageMark => None,
+            null or Interaction or Brush or MeasuredPath or ImageMark => None,
         }).Strict();
         Option<Interaction> pressed = _chart.Tools.Choose(static tool => tool is Interaction held and not (Interaction.Navigate or Interaction.Drag) ? Some(held) : None).Head
             || _navigation.Map<Interaction>(static held => held);
@@ -119,7 +119,6 @@ internal sealed class ChartDrawing {
             Domain = _chart.Sequence,
             Bounds = _navigation.Bind(static held => held.Bounds).Bind(bounds => bounds.Dimension(_primary.Along)).Map(static bound => bound.Domain)
                 || _chart.Sequence.Bind(static held => held.DisplayRange) || Some(Primary(_rest).Axis.Domain),
-            Fine = _chart.Fine,
         }.Stretched(_primary.Along)).ToSeq()
             + Ruled.Filter(_ => _chart.Ruler).Map(track => new View.Plotted(track, new View.Mark(new Figure.Region()) { Inspect = false, Style = StyleRole.Track }) {
                 Style = StyleRole.Hud, Guides = [new Guide(track.Along)],
@@ -326,8 +325,8 @@ internal sealed class ChartDrawing {
         }
     }
 
-    private View Measured(Measurement measurement)
-        => new Interaction.Drag<Seq<Vector2>>(measurement.Points, Grips.Indexed(Lens.identity<Seq<Vector2>>())) { Fine = _chart.Fine }
+    private View Measured(MeasuredPath measurement)
+        => new Interaction.Drag<Seq<Vector2>>(measurement.Points, Grips.Indexed(Lens.identity<Seq<Vector2>>()))
             .Drawn(_plane, measurement.Points.Value.Map(points => {
                 bool closed = measurement.Closed && points.Count > 2;
                 Seq<Vector2> vertices = closed && points.Head != points.Last ? points + points.Head.ToSeq() : points;

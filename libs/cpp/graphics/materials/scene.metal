@@ -204,7 +204,7 @@ struct Scattering_response {
         return response.sample(random, [&](const float3 light) { return scattered(light); });
     }
 
-    [[gnu::noinline]] auto glowing(const thread Exciting_light& light) const thread -> float3 { return response.lit(light).radiance; }
+    [[gnu::noinline]] auto glowing(const thread Exciting_light& light) const thread -> float3 { return response.lobes.lit(light).radiance; }
 };
 
 template <typename Response>
@@ -560,10 +560,7 @@ struct Scene {
             const Environment sky{opens ? view->environment : with<&metal_environment::gain>(view->environment, float3(0.0F))};
             const Masked_room room{sky, Masks{view->masks, opens ? view->mask_count : 0U}, at.patch.point};
             const Surroundings around{room, Lamps<material_shaded_lamps>{lights + before, metal::subsat(view->light_count, before)}, at.patch.point};
-            const auto strand = [&] {
-                const auto fiber = fiber_response(tables->parts[part].fiber, at, at.texel.passage(-ray.direction, view->exterior_ior)).response;
-                return fiber.lit(around) * at.texel.reaching(fiber.lobes.outgoing.mirrored);
-            };
+            const auto strand = [&] { return fiber_response(tables->parts[part].fiber, at, at.texel.passage(-ray.direction, view->exterior_ior)).response.lobes.lit(around); };
             const auto layers = [&] {
                 const Lit_surface surface = opens ? at.texel : with<&Lit_surface::surface>(at.texel, with<&metal_surface_properties::emission>(at.texel.surface, float4(0.0F)));
                 return surface.lit(around, -ray.direction, view->exterior_ior, view->white_luminance);
@@ -689,7 +686,7 @@ struct Scene {
         const Lit_sample above{sky, {sky.radiance, {}}};
         const Lit_sample shining{lamp.light, lamps().lamp_seen(lamp.lamp)};
         const Seen_light direct = illuminated(lit, at, path, above, shining);
-        const float3 found = direct.radiance + float3(path.throughput) * safe_div(lit.response.emitted(), float3(view->white_luminance));
+        const float3 found = direct.radiance + float3(path.throughput) * safe_div(lit.response.lobes.outgoing.emitted, float3(view->white_luminance));
         const bool shown = path.density == INFINITY;
         const material_path lighted = gained(path, {found, shown ? direct.mirrored : float3(path.mirrored) * found});
         const Sampled next = lit.sample(random[2].xyz);

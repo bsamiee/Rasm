@@ -63,7 +63,7 @@ auto workload_of(const Catalog& catalog, const Node& node, float texel) -> std::
                 return std::ranges::fold_left(std::views::indices(words), sum, [&](Digest total, std::size_t index) {
                     return add(total, with_scalar(parameter.scalar, [&]<typename Number> {
                         const auto value = static_cast<double>(got<Number>(own.subspan(index * sizeof(Number))));
-                        return std::floating_point<Number> ? rounded(value) : value;
+                        return std::integral<Number> ? value : rounded(value);
                     }));
                 });
             };
@@ -277,7 +277,7 @@ struct Stages::Tile_run {
         auto placing = stages.supplied(stages.at_points(Recorder::pass({.name = "material_placed"},
             tile,
             {borrowed(bounds.positions), borrowed(bounds.charts), maps.distances, maps.units},
-            {{3U, maps.stock}, {4U, state(step.after)}, {5U, maps.rows}, {6U, maps.outlines}},
+            {{3U, maps.stock}, {4U, state(step.after)}, {5U, maps.rows}, {6U, maps.outlines}, {8U, maps.regions}},
             settings)));
         bind(placing, 7U, range(places(), step.place, stages.place_size_));
         recorder.enqueue(placing);

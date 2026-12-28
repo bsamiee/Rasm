@@ -59,12 +59,11 @@
     STEP(quantized, straight, quantized_applied) \
     STEP(channels, straight, channels_applied) \
     STEP(film, straight, film_applied) \
-    STEP(lens_vignette, premultiplied, lens_vignette_applied)
+    STEP(vignette, premultiplied, vignette_applied)
 
 #define IMAGING_PICTURE_STEPS(STEP) \
     STEP(photoreceptor, straight, photoreceptor_applied) \
     STEP(halftone, straight, halftone_applied) \
-    STEP(shape_vignette, premultiplied, shape_vignette_applied) \
     STEP(difference_shown, premultiplied, difference_applied) \
     STEP(matte, straight, matte_applied) \
     STEP(world_position, straight, world_position_applied) \
@@ -139,21 +138,7 @@ template <auto& Applied, metal_pixel_alpha Alpha, typename Answers = Step_number
         return !maps ? light : premultiplied ? map_unpremultiplied(light, map) : float4(map(light.rgb), light.a);
     };
     const auto worked = [&]() __attribute__((always_inline)) {
-        const float below = 10.0F;
-        const float above = 15.0F;
-        const float slope = 1.0F / (below + above);
-        const float black = 0.18F * metal::exp2(-below);
-        const float offset = -slope * metal::log2(black);
-        const float toe = slope / (black * 0x1.62E430p-1F);
-        const Log_curve_parameters curve = {
-            .log2_slope = {slope, slope, slope},
-            .log_side_offset = {offset, offset, offset},
-            .linear_side_slope = {1.0F, 1.0F, 1.0F},
-            .linear_side_offset = {0.0F, 0.0F, 0.0F},
-            .has_camera = 1U,
-            .linear_side_break = {black, black, black},
-            .linear_slope = {toe, toe, toe},
-        };
+        const Log_curve_parameters curve = shading_working_logarithm;
         const float4 entered =
             mapped(color, [&](const float3 light) { return curve(light, false); }, [](const float3 light) { return metal::select(srgb_encoded(light), 12.92F * light, light < 0.0F); });
         const float4 found = mapped(

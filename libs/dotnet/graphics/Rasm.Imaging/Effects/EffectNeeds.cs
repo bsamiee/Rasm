@@ -54,7 +54,7 @@ public sealed record EffectNeeds {
     public bool Subject { get; init; }
     public bool Time { get; init; }
 
-    [Description("Whether it reads frames of the shot other than the one drawn")]
+    [Description("Whether it reads frames of the shot other than the one drawn, or what those before it have left")]
     public bool Shot { get; init; }
 
     internal static EffectNeeds FromSettings(object state) => Read(state, ImmutableHashSet.Create<object>(ReferenceEqualityComparer.Instance));

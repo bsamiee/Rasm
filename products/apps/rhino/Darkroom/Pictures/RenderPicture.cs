@@ -23,6 +23,7 @@ using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia.AppKit;
 using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
 using Rhino.Display;
 using SkiaSharp;
@@ -120,14 +121,14 @@ internal static class RenderPicture {
                select uploaded)
            select texture;
 
-    public static IO<Rasm.Skia.Media.ImageSource> Film(Workspace workspace, Effect effect, DifferenceGain gain, bool lightTheme, SKSizeI size)
+    public static IO<ImageSource> Film(Workspace workspace, Effect effect, DifferenceGain gain, bool lightTheme, SKSizeI size)
         => from frame in IO.lift(workspace.Picture.RequiredFrame)
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            from chain in IO.lift(workspace.Stack.Applied(new EffectEdit.Replace(effect)))
            from film in Backed(Render(workspace, frame, new PictureKind.Film(chain, effect.Id, gain, lightTheme), extent))
            select film;
 
-    internal static IO<Rasm.Skia.Media.ImageSource> Proof(Workspace workspace, Fin<EffectChain> stack, Effect effect, SKSizeI size, Option<PixelExtent> analysis = default)
+    internal static IO<ImageSource> Proof(Workspace workspace, Fin<EffectChain> stack, Effect effect, SKSizeI size, Option<PixelExtent> analysis = default)
         => from frame in IO.lift(workspace.Picture.RequiredFrame)
            from chain in IO.lift(stack)
            from place in !effect.Kind.Fine && chain.Supplied(frame.Source.Roles).Find(effect.Id).Exists(static ready => ready.Runs)
@@ -138,7 +139,7 @@ internal static class RenderPicture {
            from picture in Frame(workspace, chain, size, PatchArea(frame.Extent, effect.Kind.Fine, place.IfNone(workspace.View.Spot), size), effect.Kind.Fine)
            select picture;
 
-    public static IO<Rasm.Skia.Media.ImageSource> Frame(Workspace workspace, Fin<EffectChain> stack, SKSizeI size, Option<UnitRect> crop = default, bool fine = false)
+    public static IO<ImageSource> Frame(Workspace workspace, Fin<EffectChain> stack, SKSizeI size, Option<UnitRect> crop = default, bool fine = false)
         => from frame in IO.lift(workspace.Picture.RequiredFrame)
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            from chain in IO.lift(stack)
@@ -151,10 +152,10 @@ internal static class RenderPicture {
         bool fine = false)
         => new((workspace.Picture.Frame, workspace.Picture.Revision, stack, crop, pixels, fine), size => Frame(workspace, stack, pixels.IfNone(size), crop, fine));
 
-    internal static IO<Rasm.Skia.Media.ImageSource> Channel(GradedFrame frame, RenderChannel channel, SKSizeI size)
+    internal static IO<ImageSource> Channel(GradedFrame frame, RenderChannel channel, SKSizeI size)
         => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(extent => Backed(frame.Run(channel, extent, output: Some(ColorEncoding.Srgb))));
 
-    public static IO<Rasm.Skia.Media.ImageSource> Entry(Workspace workspace, QueuedRender entry, int moment, IO<Option<KeptGeneration>> print, Option<EffectChain> grade, SKSizeI size) {
+    public static IO<ImageSource> Entry(Workspace workspace, QueuedRender entry, int moment, IO<Option<KeptGeneration>> print, Option<EffectChain> grade, SKSizeI size) {
         PictureCache cache = PictureCache.Of(workspace.Document);
         return from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
                from saved in print
@@ -177,7 +178,7 @@ internal static class RenderPicture {
                select texture;
     }
 
-    public static IO<Rasm.Skia.Media.ImageSource> Loupe(Workspace workspace, GradedFrame frame, PictureKind kind, UnitPoint center)
+    public static IO<ImageSource> Loupe(Workspace workspace, GradedFrame frame, PictureKind kind, UnitPoint center)
         => from extent in IO.lift(PixelExtent.Validated(LoupeSide, LoupeSide))
            let area = frame.Extent.Around(center, new Vector2(LoupeSide))
            from image in Backed(Render(workspace, frame, kind, extent, Some(area)))
@@ -244,7 +245,7 @@ internal static class RenderPicture {
             .Map(static ran => ran.Picture);
     }
 
-    private static IO<Rasm.Skia.Media.ImageSource> Backed(IO<TextureLease> texture) => texture.Bind(static lease => IO.lift(() => MetalImages.Backed(lease.Texture, lease, s_srgb)));
+    private static IO<ImageSource> Backed(IO<TextureLease> texture) => texture.Bind(static lease => IO.lift(() => MetalImages.Backed(lease.Texture, lease, s_srgb)));
 
     // --- [CROPS]
 

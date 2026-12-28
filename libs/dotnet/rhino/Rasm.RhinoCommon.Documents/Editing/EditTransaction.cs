@@ -121,14 +121,11 @@ public sealed class EditTransaction {
 
     public IO<T> Apply<T>(IO<T> write, Func<T, IO<Unit>> restore) => Applied(write, restore, recorded: false, created: false);
 
-    public static IO<T> Recorded<T>(IO<T> write, Func<T, IO<Unit>> restore) => Registered(write, restore, created: false);
+    public static IO<T> Recorded<T>(IO<T> write, Func<T, IO<Unit>> restore) => Registered(unitIO, write, (_, written) => restore(written), created: false);
 
-    public static IO<T> Created<T>(IO<T> create, Func<T, IO<Unit>> remove) => Registered(create, remove, created: true);
+    public static IO<T> Created<T>(IO<T> create, Func<T, IO<Unit>> remove) => Registered(unitIO, create, (_, made) => remove(made), created: true);
 
-    public static IO<T> Recorded<TPrior, T>(IO<TPrior> prior, IO<T> write, Func<TPrior, T, IO<Unit>> restore)
-        => IO.lift(Restoring).Bind(running => running.Match(
-            Some: edit => prior.Scoped(Some(edit._scope)).Bind(held => edit.Applied(write, written => restore(held, written), recorded: true, created: false)),
-            None: () => write));
+    public static IO<T> Recorded<TPrior, T>(IO<TPrior> prior, IO<T> write, Func<TPrior, T, IO<Unit>> restore) => Registered(prior, write, restore, created: false);
 
     public static IO<T> Held<T>(IO<DocumentHold> hold, IO<T> write, bool coversObjects = false) {
         IO<DocumentHold> acquired = Scopes.Acquired(hold, static held => held.Release);
@@ -142,8 +139,10 @@ public sealed class EditTransaction {
 
     private IO<T> Covered<T>(IO<T> write) => (IO.lift(() => { _covers++; }) >> write).Ensuring(IO.lift(() => { _covers--; }));
 
-    private static IO<T> Registered<T>(IO<T> write, Func<T, IO<Unit>> restore, bool created)
-        => IO.lift(Restoring).Bind(running => running.Match(Some: edit => edit.Applied(write, restore, recorded: true, created), None: () => write));
+    private static IO<T> Registered<TPrior, T>(IO<TPrior> prior, IO<T> write, Func<TPrior, T, IO<Unit>> restore, bool created)
+        => IO.lift(Restoring).Bind(running => running.Match(
+            Some: edit => prior.Scoped(Some(edit._scope)).Bind(held => edit.Applied(write, written => restore(held, written), recorded: true, created)),
+            None: () => write));
 
     private IO<T> Applied<T>(IO<T> write, Func<T, IO<Unit>> restore, bool recorded, bool created)
         => (from open in IO.lift(() => Fault.Unless(!_closed, RhinoReason.Unavailable, nameof(EditTransaction)))

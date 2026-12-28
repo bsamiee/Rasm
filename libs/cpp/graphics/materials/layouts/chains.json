@@ -126,7 +126,7 @@
             },
             "stages": [
                 { "stage": "material_plaster", "base": "gypsum", "coats": { "finish": { "mix": { "matrix": { "body": { "color": "gypsum" } } } } } },
-                { "stage": "material_engraving", "base": "scored", "figure": { "outline": { "field": { "stage": "field_combination", "operation": "difference", "first": "rules", "other": 0.001, "share": 1.0 } } } },
+                { "stage": "material_engraving", "base": "scored", "tools": { "point": { "removal": 0.002 } }, "figure": { "outline": { "field": { "stage": "field_combination", "operation": "difference", "first": "rules", "other": 0.001, "share": 1.0 } } } },
                 {
                     "stage": "material_layer",
                     "name": "brickwork",

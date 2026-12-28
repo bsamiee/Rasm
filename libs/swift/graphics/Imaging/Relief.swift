@@ -36,9 +36,10 @@ extension imaging_outline {
     }
 
     public func plan(
-        of mask: any MTLTexture, covered: (any MTLTexture)? = nil, charts: (any MTLTexture)? = nil, continuing rows: [imaging_continuation] = [], into distance: any MTLTexture
+        of mask: any MTLTexture, covered: (any MTLTexture)? = nil, charts: (any MTLTexture)? = nil, positions: (any MTLTexture)? = nil, continuing rows: [imaging_continuation] = [],
+        into distance: any MTLTexture
     ) -> Pass.Plan {
-        let pictures: [imaging_outline_role: (any MTLTexture)?] = [.mask: mask, .coverage: covered, .charts: charts]
+        let pictures: [imaging_outline_role: (any MTLTexture)?] = [.mask: mask, .coverage: covered, .charts: charts, .positions: positions]
         let reading = pictures.mapValues { texture in texture.map { Pass.Plan.Resource.texture($0) } }.merging([.continuations: rows.isEmpty ? nil : .array(rows)]) { held, _ in held }
         var record = self
         record.continuations = UInt32(rows.count)

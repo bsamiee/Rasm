@@ -99,8 +99,8 @@
             "tow_rise": 3e-6
         },
         "strand_mat": {
-            "source": "450 g/m2 mat of 50 mm E glass strands, 1.15 mm a ply at 15 % fiber. Breadth of a strand assumed",
-            "chips": { "length": 0.05, "length_spread": 0.1, "width": 0.0009, "width_spread": 0.6, "depth": 3e-5, "curvature_spread": 22.0, "orientation_spread": 3.1416, "density": 4.0, "density_spread": 0.7, "taper": 0.04, "effaced": 0.7, "seed": 9 },
+            "source": "450 g/m2 mat of 50 mm E glass strands, 1.15 mm a ply at 15 % fiber. Breadth and depth of a bundle estimated from the cut edge in Polymers 10, 992, 2018",
+            "chips": { "length": 0.05, "length_spread": 0.1, "width": 0.00028, "width_spread": 1.0, "depth": 5.2e-5, "depth_spread": 0.7, "curvature_spread": 22.0, "orientation_spread": 3.1416, "density": 4.0, "density_spread": 0.7, "taper": 0.04, "effaced": 0.7, "seed": 9 },
             "fiber": "e_glass",
             "color": [0.88, 0.9, 0.88],
             "tilt": 0.03,
@@ -235,7 +235,7 @@
         },
         "carbon_aramid": { "base": "twill_aramid", "layup": { "plies": [{ "name": "straight", "thickness": 0.000216 }], "adhesive": { "color": [0.05, 0.035, 0.012] }, "seed": 8 }, "cloth": "carbon_aramid_twill", "air": { "seed": 8 } },
         "glass_mat": {
-            "source": "Four mats of 1.15 mm at 15 % fiber, each 23 strands of 0.05 mm deep",
+            "source": "Four mats of 1.15 mm at 15 % fiber, each 23 strands of 0.05 mm deep. Air of 1.74 % by volume, Polymers 10, 992, 2018, its size estimated from the cut edge of that bagged plate. An open mold can trap larger bubbles",
             "layup": { "plies": [{ "name": "mat", "body": "mat", "thickness": 5e-5, "count": 23 }], "repeats": 4, "waves": { "amplitude": 0.00015, "wavelength": 0.018, "finest": 0.006, "hurst": 1.0, "ductility": 1.0 }, "adhesive": { "color": [0.42, 0.47, 0.39], "roughness": 0.6, "ior": 1.555 }, "seed": 9 },
             "chopped": "strand_mat",
             "resin": "laminating_polyester",
@@ -250,11 +250,11 @@
                 "base": "laminate_voids",
                 "grading": {
                     "sieves": [
-                        { "opening": 0.0016, "passing": 1.0 },
-                        { "opening": 0.00048, "passing": 0.0 }
+                        { "opening": 0.00017, "passing": 1.0 },
+                        { "opening": 0.0001, "passing": 0.0 }
                     ]
                 },
-                "volume": 0.02,
+                "volume": 0.0174,
                 "seed": 9
             }
         },

@@ -19,7 +19,6 @@ internal import ShadingLayout
 
 @MemberwiseInit(.public) public struct EffectTextures: Editable, Sendable {
     public var source: (any MTLTexture)? = nil
-    public var picture: (any MTLTexture)? = nil
     public var destination: any MTLTexture
     public var session: ComputeEffectSession
     @Init(.ignore) internal var limit: EffectLimit? = nil
@@ -89,17 +88,6 @@ extension EffectTextures {
         let picture = try graph.effectTexture(like: destination, format: .rgba16Float, label: label, usage: [.shaderRead, .shaderWrite, .renderTarget])
         try draw(light, picture, &graph)
         try present(picture, as: metal_pixel_encoding(encoding: encoding, alpha: .premultiplied), in: frame, into: &graph)
-    }
-
-    internal func standingIn(for made: any PictureSource) throws(RenderingError) -> any MTLTexture {
-        switch picture {
-        case let picture?: picture
-        case nil:
-            throw .refused(
-                .init(
-                    .missing, at: String(describing: type(of: made)),
-                    stating: "SwiftUI alone draws this picture. State it as a CGImage, a file or a texture, or give its texture as EffectTextures.picture"))
-        }
     }
 }
 

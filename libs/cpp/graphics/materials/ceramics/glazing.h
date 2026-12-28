@@ -253,7 +253,8 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
     const Dual<2> raised = section(mark.edge) * thickness * kept;
     const metal_surface_properties under = glazed.surface;
     const float3 seen = metal::saturate(surface_color(under) * metal::mix(float3(1.0F), under.coat.rgb, under.coat.a));
-    const Band_spectrum body = ((color.dissolved(reduction) + color.dispersed(ior)) * (raised.value * load)).over(Band_spectrum::reflecting(seen, under.metamerism));
+    const Band_spectrum ground = Band_spectrum::reflecting(seen, under.metamerism).mapped([&](const float4 shown) { return saunderson_internal(shown, ior); });
+    const Band_spectrum body = ((color.dissolved(reduction) + color.dispersed(ior)) * (raised.value * load)).over(ground).mapped([&](const float4 within) { return saunderson_external(within, ior); });
     const auto enamel = with<&metal_surface_properties::metamerism,
         &metal_surface_properties::ior,
         &metal_surface_properties::conductor,

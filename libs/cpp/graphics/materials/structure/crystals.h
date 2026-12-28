@@ -247,7 +247,7 @@ struct Crystal_growth {
             const auto outrun = [&] { return generation.hidden > 0.0F ? exp(powr(max(along(first.arrival, at), FLT_EPSILON), float(Rank)) * -generation.hidden) : Dual<2>(1.0F); };
             const Dual<2> covered = arrived ? before.open * bounded() * outrun() : Dual<2>(0.0F);
             const Dual<2> nearer = paired ? shape_coverage(along(meeting, at), crystals.merging) : Dual<2>(1.0F);
-            const Dual<2> parts[2]{covered * nearer * (arrived ? drawn(phases(first.phase)) : 0.0F), covered * (1.0F - nearer) * (paired ? drawn(phases(second.phase)) : 0.0F)};
+            const metal::array<Dual<2>, 2> parts{{covered * nearer * (arrived ? drawn(phases(first.phase)) : 0.0F), covered * (1.0F - nearer) * (paired ? drawn(phases(second.phase)) : 0.0F)}};
             const Dual<2> bared =
                 generation.confluent || generation.last < count || before.open.value < 1.0F ? Dual<2>() : max((1.0F - parts[0] - parts[1]) * ((1.0F - generation.covering) * inverse), 0.0F);
 

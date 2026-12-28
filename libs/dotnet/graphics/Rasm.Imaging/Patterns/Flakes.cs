@@ -6,7 +6,6 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
-using UnitsNet;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Patterns;
@@ -57,10 +56,8 @@ public sealed record Flakes(
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Elements.IsEmpty ? Option<EffectResult>.None
             : from look in Fault.Unless(Softness is >= 0f and <= 1f && Additivity is >= 0f and <= 1f && Crowding >= 0f, ImagingReason.Range, (Softness, Additivity, Crowding))
-              from outline in Outline.Traverse(shape => {
-                  Vector2 center = DistanceField.Point(context.Canvas, shape.Placement.Center);
-                  return shape.Field(context.Canvas).Map(field => (Field: (DistanceField)new DistanceField.Placed(field, -center, Angle.Zero), Radius: shape.Reach(context.Canvas, center)));
-              }).As()
+              from outline in Outline.Map(static shape => shape with { Placement = shape.Placement with { Center = UnitPoint.Center } })
+                  .Traverse(shape => shape.Field(context.Canvas).Map(field => (Field: field, Radius: shape.Reach(context.Canvas, Vector2.Zero)))).As()
               from colors in context.Ramp(Colors)
               from placed in context.Populated(input, Elements, Clusters, Clock.At(context).Held)
               select Some<EffectResult>(new EffectResult.Layer(context.Drawn(new ProceduralField.PopulationLayer(placed, colors) {

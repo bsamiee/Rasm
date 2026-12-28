@@ -1,67 +1,43 @@
 #include "paths.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <ranges>
 #include <span>
 
+#include "drawings.hpp"
 #include "graphics/shading/vectors.h"
+#include "paths.hpp"
 
 namespace {
 
+using graphics::vector::Cubic;
+using graphics::vector::met;
+using graphics::vector::Projective;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto met(simd_float2 one, simd_float2 other) -> bool { return std::is_eq(one.x <=> other.x) && std::is_eq(one.y <=> other.y); }
-
-auto extended(const vector_curve& curve) -> bool { return !met(curve.start, curve.end) || !met(curve.start, curve.start_control) || !met(curve.end, curve.end_control); }
-
-auto straight(const vector_curve& curve) -> bool {
-    const simd_float2 start = curve.start;
-    const simd_float2 chord = simd_float2(curve.end) - start;
-    const simd_float2 leaving = simd_float2(curve.start_control) - start;
-    const simd_float2 arriving = simd_float2(curve.end_control) - start;
-    const float limit = 0x1p-20F * simd_length_squared(chord);
-    const auto beside = [&](simd_float2 way) { return __builtin_fabsf(chord.x * way.y - chord.y * way.x) <= limit; };
-    return limit > 0.0F && beside(leaving) && beside(arriving) && simd_dot(leaving, chord) >= 0.0F && simd_dot(chord - arriving, chord) >= 0.0F && simd_dot(arriving - leaving, chord) >= 0.0F;
+auto extended(const vector_curve& curve) -> bool {
+    const auto [start, leaving, arriving, end] = Cubic::of(curve).controls;
+    return !met(start, end) || !met(start, leaving) || !met(end, arriving);
 }
 
-auto placed(simd_float2 at, const simd_float3x3& matrix) -> simd_float3 {
-    const simd_float3 depths{matrix.columns[0].z, matrix.columns[1].z, matrix.columns[2].z};
-    const float steepness = simd_length_squared(depths.xy);
-    const float missing = 0x1p-12F * simd_length(depths) - simd_dot(depths, simd_make_float3(at, 1.0F));
-    const simd_float2 ahead = missing > 0.0F && steepness > 0.0F ? at + depths.xy * (missing / steepness) : at;
-    return simd_mul(matrix, simd_make_float3(ahead, 1.0F));
-}
-
-auto length(const vector_curve& curve, const simd_float3x3& matrix) -> double {
-    const std::array<simd_float3, 4> controls{
-        placed(curve.start, matrix), curve.weight * placed(curve.start_control, matrix), curve.weight * placed(curve.end_control, matrix), placed(curve.end, matrix)
-    };
-    const auto& [start, start_control, end_control, end] = controls;
+auto length(const vector_curve& curve, const Projective& space) -> double {
+    constexpr auto parts = 8.0;
+    const auto [start, leaving, arriving, end] = Cubic::of(curve).controls;
+    const auto chord = end - start;
+    const auto limit = 0x1p-20 * simd_length_squared(chord);
+    const auto beside = [&](simd_double2 way) { return std::abs(chord.x * way.y - chord.y * way.x) <= limit; };
+    const bool straight =
+        limit > 0 && beside(leaving - start) && beside(arriving - start) && simd_dot(leaving - start, chord) >= 0 && simd_dot(end - arriving, chord) >= 0 && simd_dot(arriving - leaving, chord) >= 0;
+    const auto drawn = Cubic::of(curve).placed(space);
     const auto bent = [&] {
-        constexpr simd_float8 middles{0.5F, 1.5F, 2.5F, 3.5F, 4.5F, 5.5F, 6.5F, 7.5F};
-        constexpr std::array<simd_float2, 4> nodes{{{-0.8611363116F, 0.3478548451F}, {-0.3399810436F, 0.6521451549F}, {0.3399810436F, 0.6521451549F}, {0.8611363116F, 0.3478548451F}}};
-        const auto speeds = [&](float node) {
-            const simd_float8 t = 0.125F * (middles + 0.5F * node);
-            const simd_float8 s = 1.0F - t;
-            const auto place = [&](int lane) -> simd_float8 { return s * s * (s * start[lane] + 3.0F * t * start_control[lane]) + t * t * (3.0F * s * end_control[lane] + t * end[lane]); };
-            const auto rate = [&](int lane) -> simd_float8 {
-                return 3.0F * (s * s * (start_control[lane] - start[lane]) + 2.0F * s * t * (end_control[lane] - start_control[lane]) + t * t * (end[lane] - end_control[lane]));
-            };
-            const simd_float8 depth = place(2);
-            const simd_float8 receding = rate(2) / depth;
-            const simd_float8 x = (rate(0) - place(0) * receding) / depth;
-            const simd_float8 y = (rate(1) - place(1) * receding) / depth;
-            return simd_reduce_add(__builtin_elementwise_sqrt(x * x + y * y));
-        };
-        return 0.0625F * std::ranges::fold_left(nodes, 0.0F, [&](float sum, simd_float2 node) { return sum + node.y * speeds(node.x); });
+        return std::ranges::fold_left(std::views::indices(static_cast<int>(parts)), 0.0, [&](double sum, int part) { return sum + drawn.length(part / parts, (part + 1) / parts); });
     };
-    return static_cast<double>(straight(curve) ? simd_distance(start.xy / start.z, end.xy / end.z) : bent());
+    return straight ? simd_distance(drawn.controls.front(), drawn.controls.back()) : bent();
 }
 
 template <typename Item>
@@ -140,7 +116,7 @@ struct Outline_pen {
         case vector_verb_conic:
             return vector_conic(at, points[0], points[1], weights[0]);
         case vector_verb_close:
-            return resting || !met(at, start) ? std::optional{vector_line(at, start)} : std::nullopt;
+            return resting || !met(simd_double(at), simd_double(start)) ? std::optional{vector_line(at, start)} : std::nullopt;
         }
         return std::nullopt;
     }
@@ -187,44 +163,30 @@ vector_outline vector_paths_outline(const vector_paths paths, vector_curve* _Nul
     return pen.sound && verbs.empty() && pen.points.empty() && pen.weights.empty() ? pen.made : vector_outline{};
 }
 
-void vector_paths_measure(const vector_curve* _Nullable const curves,
-    const uint32_t curve_count,
-    const vector_contour* _Nullable const contours,
-    const uint32_t contour_count,
-    const uint32_t first_contour,
-    const metal_packed_float3x3 transform,
-    vector_span* _Nullable const spans) noexcept {
+auto graphics::vector::measure(std::span<const vector_curve> curves, std::span<const vector_contour> contours, std::uint32_t first, const Projective& space, std::span<vector_span> spans) -> void {
     struct Walk {
         double distance;
         std::uint32_t first;
         std::uint32_t last;
     };
 
-    const auto column = [](const packed_float3& held) static { return simd_make_float3(held.x, held.y, held.z); };
-    const auto matrix = simd_matrix(column(transform.c0), column(transform.c1), column(transform.c2));
-    const auto path = std::views::counted(curves, std::ptrdiff_t{curve_count});
-    const auto named = std::views::counted(contours, std::ptrdiff_t{contour_count});
-    const auto first = std::min(first_contour, contour_count);
-    const auto origin = first < contour_count ? named[first].first_curve : 0U;
-    const auto count = first < contour_count ? named.back().first_curve + named.back().curve_count - origin : 0U;
-    const auto measured = std::views::counted(spans, std::ptrdiff_t{count});
-    std::ranges::for_each(std::views::iota(first, contour_count), [&](std::uint32_t index) {
-        const auto& contour = named[index];
+    const auto origin = first < contours.size() ? contours[first].first_curve : 0U;
+    std::ranges::for_each(std::views::iota(first, static_cast<std::uint32_t>(contours.size())), [&](std::uint32_t index) {
+        const auto& contour = contours[index];
         const auto own = std::views::iota(contour.first_curve, contour.first_curve + contour.curve_count);
         const bool closed = contour.closed != 0U;
-        Walk whole{.distance = 0.0, .first = vector_none, .last = vector_none};
+        Walk whole{.distance = 0, .first = vector_none, .last = vector_none};
         std::ranges::for_each(own, [&](std::uint32_t at) {
-            const bool drawn = extended(path[at]);
-            measured[at - origin] = {.distance = static_cast<float>(whole.distance), .whole = 0.0F, .contour = index, .previous = whole.last, .next = vector_none};
-            whole = {.distance = whole.distance + length(path[at], matrix), .first = drawn && whole.first == vector_none ? at : whole.first, .last = drawn ? at : whole.last};
+            const bool drawn = extended(curves[at]);
+            spans[at - origin] = {.distance = static_cast<float>(whole.distance), .whole = 0.0F, .contour = index, .previous = whole.last, .next = vector_none};
+            whole = {.distance = whole.distance + length(curves[at], space), .first = drawn && whole.first == vector_none ? at : whole.first, .last = drawn ? at : whole.last};
         });
-        auto next = closed ? whole.first : uint32_t{vector_none};
-        std::ranges::for_each(own | std::views::reverse, [&](std::uint32_t at) {
-            auto& span = measured[at - origin];
+        std::ranges::for_each(own | std::views::reverse, [&, next = closed ? whole.first : std::uint32_t{vector_none}](std::uint32_t at) mutable {
+            auto& span = spans[at - origin];
             span.whole = static_cast<float>(whole.distance);
             span.previous = closed && span.previous == vector_none ? whole.last : span.previous;
             span.next = next;
-            next = extended(path[at]) ? at : next;
+            next = extended(curves[at]) ? at : next;
         });
     });
 }

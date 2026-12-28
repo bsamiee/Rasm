@@ -1,25 +1,26 @@
 internal import Algorithms
 internal import Color
 internal import CoreGraphics
+internal import Encoding
 public import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Retouch: ComputeEffect {
-    public enum Holes: Sendable {
-        case marked(Following)
-        case defects(imaging_defects = .standard, betweenFrames: Bool = false)
+@DefaultedCodable @MemberwiseInit(.public) public struct Retouch: ComputeEffect {
+    @TaggedCodable(tag: "kind") public enum Holes: Sendable {
+        case marked(_ mask: Following)
+        case defects(_ search: imaging_defects = .standard, betweenFrames: Bool = false)
     }
 
-    public enum Donor: Sendable {
-        case frame(Int)
-        case place(SIMD2<Float>)
-        case picture(any MTLTexture, as: Repair_donor = .init(.repair_evidence_recorded), motion: (any MTLTexture)? = nil)
+    @TaggedCodable(tag: "kind") public enum Donor: Sendable {
+        case frame(_ offset: Int)
+        case place(_ offset: SIMD2<Float>)
+        case picture(_ picture: FieldPicture, as: Repair_donor = .init(.repair_evidence_recorded), motion: FieldPicture? = nil)
     }
 
     private struct Shot {
@@ -138,13 +139,15 @@ extension Retouch {
         default: marks = shown.holes
         }
 
-        let given = donors.compactMap { donor -> (record: Repair_donor, picture: any MTLTexture, motion: (any MTLTexture)?)? in
+        let given = try donors.map { donor throws(RenderingError) -> (record: Repair_donor, picture: any MTLTexture, motion: (any MTLTexture)?)? in
             switch donor {
-            case .frame(let offset): frames[offset].map { frame in (Repair_donor(.repair_evidence_recorded, motion: motion_field_displacement(1)), frame.donor, frame.motion) }
-            case .place(let offset): (Repair_donor(.repair_evidence_copied, offset: (scale * offset).rounded(.toNearestOrAwayFromZero)), shown.picture, nil)
-            case .picture(let picture, let record, let motion): (record, picture, motion)
+            case .frame(let offset): return frames[offset].map { frame in (Repair_donor(.repair_evidence_recorded, motion: motion_field_displacement(1)), frame.donor, frame.motion) }
+            case .place(let offset): return (Repair_donor(.repair_evidence_copied, offset: (scale * offset).rounded(.toNearestOrAwayFromZero)), shown.picture, nil)
+            case .picture(let picture, let record, let motion):
+                let moved = try graph.texture(laying: motion?.holding(.data), over: textures, in: frame)
+                return try graph.texture(laying: picture, as: encoding, over: textures, in: frame).map { picture in (record, picture, moved) }
             }
-        }
+        }.compactMap(\.self)
         let allowed = try source.map { mask throws(RenderingError) in try graph.picture(of: mask, over: textures.with { held in held.source = shown.picture }, in: working) }
         let repaired = try graph.effectTexture(like: light, format: .rgba16Float, label: "Effects.Retouched")
         try graph.encode(filling.taking(given.map(\.record)).plan(of: shown.picture, marked: marks, from: given.map { donor in (donor.picture, donor.motion) }, within: allowed, into: repaired))

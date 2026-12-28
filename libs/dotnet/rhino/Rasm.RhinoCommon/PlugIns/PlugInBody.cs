@@ -14,30 +14,46 @@ namespace Rasm.RhinoCommon.PlugIns;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record HostMembers(
-    Func<LicenseCapabilities, string?, ValidateProductKeyDelegate, OnLeaseChangedDelegate, bool> GetLicense,
-    Func<LicenseBuildType, ValidateProductKeyDelegate, OnLeaseChangedDelegate, bool> GetLicenseByBuildType,
-    Func<bool> ReturnLicense,
-    HostMembers.OwnerReader GetLicenseOwner,
-    Func<LicenseBuildType, bool, string?, object?, ValidateProductKeyDelegate, OnLeaseChangedDelegate, bool> AskUserForLicense,
-    Action<string?, LicenseCapabilities, Guid> SetLicenseCapabilities) {
-    public delegate bool OwnerReader(out string owner, out string organization);
-}
-
 public sealed class PlugInBody {
     private readonly Ref<Option<Func<Fin<Unit>>>> _stop = Ref(Option<Func<Fin<Unit>>>.None);
-    private readonly HostMembers _members;
     private readonly PlugInDefinition _definition;
     private readonly Seq<Registration> _registered;
 
-    public HostSession Owner { get; }
+    internal HostSession Owner { get; }
 
-    public PlugInBody(PlugIn host, Assembly assembly, PlugInDefinition definition, HostMembers members, Seq<Registration> registered) {
-        (_members, _definition, _registered) = (members, definition, registered);
+    public PlugInBody(PlugIn host, Assembly assembly, PlugInDefinition definition, Seq<Registration> registered) {
+        (_definition, _registered) = (definition, registered);
         Owner = SessionLogger.Open(host, assembly, definition.Logger(host, assembly), owner =>
-            Licensing.Held(owner, members, definition.License)
-            >> _stop.Exchange(_ => Some<Func<Fin<Unit>>>(owner.Shutdown)).Map(unit)
+            _stop.Exchange(_ => Some<Func<Fin<Unit>>>(() => SessionLogger.Told(owner, "Closing").Return(owner.Shutdown()))).Map(unit)
             >> RhinoProcess.Ending.Subscribe(_ => ignore(Stop()))).ThrowIfFail();
+    }
+
+    // --- [KINDS]
+
+    public static PlugInBody Of<TDefinition>(PlugIn host, Seq<Registration> registered) where TDefinition : IDefined<PlugInDefinition>
+        => new(host, typeof(TDefinition).Assembly, TDefinition.Definition, registered);
+
+    public static (PlugInBody PlugIn, Func<FileReadOptions, FileTypeList> AddFileTypes, Action<nint, string, string> DisplayOptionsDialog,
+        Func<string, int, RhinoDoc, FileReadOptions, bool> ReadFile) Import<TDefinition>(FileImportPlugIn host, Seq<Registration> registered)
+        where TDefinition : IDefined<FileDefinition<FileReadOptions>> {
+        FileTypes<FileReadOptions> types = FileTypes<FileReadOptions>.Bind<TDefinition>(host, registered);
+        return (types.PlugIn, types.AddFileTypes, types.DisplayOptionsDialog,
+            (filename, index, doc, options) => types.Run(filename, index, doc, options, name => host.MakeReferenceTableName(doc, name)) is WriteFileResult.Success);
+    }
+
+    public static (PlugInBody PlugIn, Func<FileWriteOptions, FileTypeList> AddFileTypes, Action<nint, string, string> DisplayOptionsDialog,
+        bool ShouldDisplayOptionsDialog, Func<string, int, RhinoDoc, FileWriteOptions, WriteFileResult> WriteFile) Export<TDefinition>(
+        FileExportPlugIn host, Seq<Registration> registered) where TDefinition : IDefined<FileDefinition<FileWriteOptions>> {
+        FileTypes<FileWriteOptions> types = FileTypes<FileWriteOptions>.Bind<TDefinition>(host, registered);
+        return (types.PlugIn, types.AddFileTypes, types.DisplayOptionsDialog, types.HasDialogs,
+            (filename, index, doc, options) => types.Run(filename, index, doc, options, identity));
+    }
+
+    public static (PlugInBody PlugIn, UnitSystem DigitizerUnitSystem, double PointTolerance, Func<bool, bool> EnableDigitizer) Digitizer<TDefinition>(
+        DigitizerPlugIn host, Seq<Registration> registered) where TDefinition : IDefined<DigitizerDefinition> {
+        DigitizerDefinition definition = TDefinition.Definition;
+        PlugInBody plugIn = new(host, typeof(TDefinition).Assembly, definition, registered);
+        return (plugIn, definition.Units, definition.PointTolerance, definition.Enabling(host, plugIn.Owner));
     }
 
     // --- [DEFINITION]
@@ -101,9 +117,9 @@ public sealed class PlugInBody {
 
     public (LoadReturnCode Code, string Message) OnLoad()
         => Owner.Run(SessionLogger.Realized, nameof(SessionLogger.Realized)).Bind(_ => Owner.Run(
-            from licensed in _definition.License.Traverse(license => Licensing.Request(_members, license)).As()
+            from licensed in _definition.License.Traverse(Licensing.Request).As()
             from applied in _definition.Apply(_registered)
-            select unit,
+            select SessionLogger.Told(Owner, $"Loaded in Rhino {RhinoApp.Version}"),
             $"{nameof(PlugIn)}.{nameof(OnLoad)}", TraceEnvironment.Parent(Some(Owner.Activities.Name)).Map(static parent => new TraceLink(parent)))).Match(
             Succ: static _ => (LoadReturnCode.Success, ""),
             Fail: error => Stop().Match(
@@ -115,37 +131,4 @@ public sealed class PlugInBody {
     private Fin<Unit> Stop()
         => atomic(() => (Held: _stop.Value, Next: _stop.Swap(static _ => None)).Held)
             .Match(Some: static stop => stop(), None: static () => unit);
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-public static class PlugInShell {
-    public static PlugInBody PlugIn<TDefinition>(PlugIn host, HostMembers members, Seq<Registration> registered) where TDefinition : IDefined<PlugInDefinition>
-        => new(host, typeof(TDefinition).Assembly, TDefinition.Definition, members, registered);
-
-    public static (PlugInBody PlugIn, Func<FileReadOptions, FileTypeList> AddFileTypes, Action<nint, string, string> DisplayOptionsDialog,
-        Func<string, int, RhinoDoc, FileReadOptions, bool> ReadFile) Import<TDefinition>(
-        FileImportPlugIn host, HostMembers members, Func<RhinoDoc, string, string> makeReferenceTableName, Seq<Registration> registered)
-        where TDefinition : IDefined<FileDefinition<FileReadOptions>> {
-        FileTypes<FileReadOptions> types = FileTypes<FileReadOptions>.Bind<TDefinition>(host, members, registered);
-        return (types.PlugIn, types.AddFileTypes, types.DisplayOptionsDialog,
-            (filename, index, doc, options) => types.Run(filename, index, doc, options, name => makeReferenceTableName(doc, name)) is WriteFileResult.Success);
-    }
-
-    public static (PlugInBody PlugIn, Func<FileWriteOptions, FileTypeList> AddFileTypes, Action<nint, string, string> DisplayOptionsDialog,
-        bool ShouldDisplayOptionsDialog, Func<string, int, RhinoDoc, FileWriteOptions, WriteFileResult> WriteFile) Export<TDefinition>(
-        FileExportPlugIn host, HostMembers members, Seq<Registration> registered) where TDefinition : IDefined<FileDefinition<FileWriteOptions>> {
-        FileTypes<FileWriteOptions> types = FileTypes<FileWriteOptions>.Bind<TDefinition>(host, members, registered);
-        return (types.PlugIn, types.AddFileTypes, types.DisplayOptionsDialog, types.HasDialogs,
-            (filename, index, doc, options) => types.Run(filename, index, doc, options, identity));
-    }
-
-    public static (PlugInBody PlugIn, DigitizerBody Digitizer) Digitizer<TDefinition>(DigitizerPlugIn host, HostMembers members, Seq<Registration> registered)
-        where TDefinition : IDefined<DigitizerDefinition> {
-        DigitizerDefinition definition = TDefinition.Definition;
-        PlugInBody plugIn = new(host, typeof(TDefinition).Assembly, definition.PlugIn, members, registered);
-        return (plugIn, new DigitizerBody(definition, host, plugIn.Owner));
-    }
-
-    public static SkinBody Skin<TDefinition>(Skin host, SkinMembers members) where TDefinition : IDefined<SkinDefinition> => new(host, typeof(TDefinition).Assembly, TDefinition.Definition, members);
 }

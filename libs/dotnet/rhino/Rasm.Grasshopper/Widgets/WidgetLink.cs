@@ -64,11 +64,11 @@ public abstract record WidgetLink<TState> where TState : notnull {
 
     // --- [DATA]
 
-    internal abstract Fin<(TState State, WidgetBinding Binding)> Read(Solving solving, Port port, WidgetItem<TState> item, TState state);
+    internal abstract Fin<(TState State, ParameterBinding Binding)> Read(Solving solving, Port port, WidgetItem<TState> item, TState state);
 
     internal abstract bool Same(TState left, TState right);
 
-    internal abstract Fin<DocumentEdit> Stored(Component owner, Port port, WidgetBinding binding, Seq<(Site Site, TState State)> states, Guid gesture);
+    internal abstract Fin<DocumentEdit> Stored(Component owner, Port port, ParameterBinding binding, Seq<(Site Site, TState State)> states, Guid gesture);
 
     // --- [POSES]
 
@@ -113,7 +113,7 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
 
     // --- [DATA]
 
-    internal override Fin<(TState State, WidgetBinding Binding)> Read(Solving solving, Port port, WidgetItem<TState> item, TState state)
+    internal override Fin<(TState State, ParameterBinding Binding)> Read(Solving solving, Port port, WidgetItem<TState> item, TState state)
         => from index in solving.Layout.Located(port, Side.Input)
            from parameter in Conversions.Cast<AbstractParameter>(solving.Layout.Inputs[index], Key)
            from prior in Conversions.Cast<Tree<T>>(parameter.PersistentDataWeak, Key)
@@ -121,27 +121,25 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
            let target = Locate(item, tree)
            let pear = target.Bind(at => PearAt(tree, at))
            from value in pear.Map(held => Property.Written(state, held.Item)).IfNone(() => state)
-           select (value, new WidgetBinding(parameter, Access.Item, target, prior,
-               parameter.IsDriven() || target.Bind(at => PearAt(prior, at)).Exists(static held => held.Meta.HasReferenceId()),
-               pear.Map(static held => held.Meta ?? MetaData.Empty)));
+           select (value, ParameterBinding.Of(parameter, Access.Item, target) with { Meta = pear.Map(static held => held.Meta ?? MetaData.Empty) });
 
     private static Option<Pear<T>> PearAt(Tree<T> tree, Site site)
         => tree.IsCoincidentWith(site) ? Optional(tree.Pears[site]) : None;
 
     internal override bool Same(TState left, TState right) => Property.Read(left) == Property.Read(right);
 
-    internal override Fin<DocumentEdit> Stored(Component owner, Port port, WidgetBinding binding, Seq<(Site Site, TState State)> states, Guid gesture)
+    internal override Fin<DocumentEdit> Stored(Component owner, Port port, ParameterBinding binding, Seq<(Site Site, TState State)> states, Guid gesture)
         => from admitted in states.Traverse(row => Property.Read(row.State)
                .Traverse(value => Property.Domain(row.State).Admitted(value)).As().Map(value => (row.Site, Value: value))).As()
            from edits in toSeq(admitted.GroupBy(static row => row.Site)).Traverse(sites => toSeq(sites.Select(static row => row.Value).Distinct().Take(2)) switch {
                [var value] => value.Match(Some: held => Carried(port, held), None: static () => Fin.Succ<object?>(value: null)).Map(held => (Site: sites.Key, Held: held)),
                _ => Fault.Of(RhinoReason.Mismatched, (Key, sites.Key)),
            }).As()
-           from stored in binding.Parameter.Match(
-               Some: parameter => edits.FoldM(binding.Persistent, (tree, edit) => port.Wire.Packed(binding.Access, edit.Held)
-                       .Map(data => tree.WithData(edit.Site, binding.Access, data, preserve: edit.Held is not (IPear or ITwig or ITree), s_compact))).As()
-                   .Map(tree => DocumentEdit.SetData(parameter, tree, Some(binding.Persistent), gesture)),
-               None: () => edits.Head.ToFin(Fault.Of(RhinoReason.Missing, Key)).Bind(edit => port.Stored(owner, edit.Held)))
+           from stored in binding.Parameter.IsNone
+               ? edits.Head.ToFin(Fault.Of(RhinoReason.Missing, Key)).Bind(edit => port.Stored(owner, edit.Held))
+               : edits.Traverse(edit => port.Wire.Packed(binding.Access, edit.Held)
+                       .Map(data => (edit.Site, Data: data, Leaf: 0, Preserve: edit.Held is not (IPear or ITwig or ITree)))).As()
+                   .Bind(packed => binding.Written(packed, s_compact, gesture))
            select stored;
 
     private static Fin<object?> Carried(Port port, T value)

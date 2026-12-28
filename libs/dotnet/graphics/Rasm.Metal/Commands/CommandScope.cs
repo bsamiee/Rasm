@@ -85,7 +85,7 @@ internal sealed class CommandScope {
 
     [Description("Texture behind a picture in the format it has, for reads that take no image")]
     internal IO<IMTLTexture> Texture(KernelResource read)
-        => read is Picture.Image { Source: ImageSource.Held held }
+        => read is Picture.Image { Source: PixelSource.Held held }
             ? IO.lift(() => held.Resource.Texture(Stream.Resources))
             : Found(read).Bind(found => IO.lift(found.Made switch {
                 MPSImage image => Fin.Succ(image.Texture),
@@ -309,7 +309,7 @@ internal sealed class CommandScope {
     private IO<Made> Encoded(Node node)
         => node.Work switch {
             Work.Supplied supplied => Bound(supplied).Map(static texture => new Made(texture)),
-            Work.Data { Source: ImageSource.Held held } => IO.lift(() => held.Resource.Texture(Stream.Resources)).Map(static texture => new Made(texture)),
+            Work.Data { Source: PixelSource.Held held } => IO.lift(() => held.Resource.Texture(Stream.Resources)).Map(static texture => new Made(texture)),
             Work.Data data => Uploaded(node, data.Source).Map(static texture => new Made(texture)),
             Work.Cached cached => IO.pure(new Made(cached.Texture)),
             Work.FusedChain chain => Image(chain.Source).Bind(source => Published(node, source).Match(
@@ -389,7 +389,7 @@ internal sealed class CommandScope {
 
     private IO<RunOutput> Changed(KernelResource prior) {
         return prior switch {
-            KernelRows.Held or KernelVolume.Held or Picture.Image { Source: ImageSource.Held } => Argument(prior).Bind(argument => IO.lift(Kept(argument))),
+            KernelRows.Held or KernelVolume.Held or Picture.Image { Source: PixelSource.Held } => Argument(prior).Bind(argument => IO.lift(Kept(argument))),
             Picture or KernelVolume.Written or KernelRows => from argument in Argument(prior)
                                                              from changed in Alone(prior) ? IO.lift(Kept(argument)) : Copied(argument)
                                                              select changed,
@@ -520,7 +520,7 @@ internal sealed class CommandScope {
         _made[node.Digest] = made;
         ignore(from texture in made switch { MPSImage image => Some(image.Texture), IMTLTexture held => Some(held), BufferRange or Seq<RunOutput> => None }
                from stated in node.Key.Map(static key => (key.Digest, key.Content))
-                   || (node.Work is Work.Data { Source: ImageSource.Held { Resource.Version: var version } } ? version.Map(static digest => (Digest: digest, Content: UInt128.Zero)) : None)
+                   || (node.Work is Work.Data { Source: PixelSource.Held { Resource.Version: var version } } ? version.Map(static digest => (Digest: digest, Content: UInt128.Zero)) : None)
                select Dated(texture, stated.Digest, stated.Content));
         Optional(_signal).Iter(shared => {
             ulong value = (ulong)(stage + 1);
@@ -562,11 +562,11 @@ internal sealed class CommandScope {
         => IO.lift(() => Stream.Resources.Found(key)).Bind(found => found.Match(Some: static texture => IO.pure(texture), None: () => made.Map(texture =>
             Stream.Resources.Filled(key, texture)))).Map(texture => Dated(texture, key.Digest, key.Content));
 
-    private IO<IMTLTexture> Uploaded(Node node, ImageSource source)
+    private IO<IMTLTexture> Uploaded(Node node, PixelSource source)
         => Content(node.Key.IfNone(TextureKey.Pass(node.Digest)), source switch {
-            ImageSource.Frame held => IO.lift(() => Renderer.Textures.Leased(held.Data)),
-            ImageSource.Deferred when Stream.Purpose is CommandPurpose.Lent => IO.fail<TextureLease>(Fault.Of(MetalReason.Unsupported, nameof(ImageSource.Deferred))),
-            ImageSource.Deferred deferred => deferred.Opened.Bind(pixels => Renderer.Textures.Leased(pixels, Some(deferred.Key))).Bracket(),
+            PixelSource.Frame held => IO.lift(() => Renderer.Textures.Leased(held.Data)),
+            PixelSource.Deferred when Stream.Purpose is CommandPurpose.Lent => IO.fail<TextureLease>(Fault.Of(MetalReason.Unsupported, nameof(PixelSource.Deferred))),
+            PixelSource.Deferred deferred => deferred.Opened.Bind(pixels => Renderer.Textures.Leased(pixels, Some(deferred.Key))).Bracket(),
         });
 
     internal IO<MPSImage> Table(PixelFrame table) => Table(table, table.Digest, held => Renderer.Textures.Leased(held));

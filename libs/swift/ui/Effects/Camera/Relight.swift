@@ -1,13 +1,14 @@
+internal import Encoding
 internal import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Relight: ComputeEffect {
-    public var depth: any MTLTexture
+@DefaultedCodable @MemberwiseInit(.public) public struct Relight: ComputeEffect {
+    public var depth: FieldPicture
     public var camera: Camera
     public var lamps: [Relighting_lamp]
     public var level: SIMD3<Float> = .one
@@ -19,12 +20,12 @@ public import Rendering
     public var discontinuity: Float = 0.01
     public var shadowBias: Float = 0.005
     public var roughness: Float = 0.5
-    public var normals: (any MTLTexture)? = nil
-    public var albedo: (any MTLTexture)? = nil
-    public var light: (any MTLTexture)? = nil
-    public var hidden: (any MTLTexture)? = nil
-    public var open: (any MTLTexture)? = nil
-    public var bounced: (any MTLTexture)? = nil
+    public var normals: FieldPicture? = nil
+    public var albedo: FieldPicture? = nil
+    public var light: FieldPicture? = nil
+    public var hidden: FieldPicture? = nil
+    public var open: FieldPicture? = nil
+    public var bounced: FieldPicture? = nil
     public var shadowRays: Int = 1
 
     private var record: Relighting {
@@ -37,14 +38,13 @@ public import Rendering
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        let given: [relighting_role: (any MTLTexture)?] = [.depth: depth, .normals: normals, .albedo: albedo, .light: light, .hidden: hidden, .open: open, .bounced: bounced]
-        let measures = given.compactMapValues(\.self)
-        try textures.destination.requireExtent(of: Array(measures.values))
-        let view = try camera.view(of: depth)
+        let measures: [relighting_role: any MTLTexture] = try graph.textures(
+            laying: [.depth: depth.holding(.data), .normals: normals?.holding(.data), .albedo: albedo, .light: light, .hidden: hidden?.holding(.data), .open: open?.holding(.data), .bounced: bounced],
+            over: textures, in: frame)
+        let view = try camera.view(of: source)
         let record = record.held.with { record in record.view = view }
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, _ throws(RenderingError) in
-            [.plan(record.plan(of: input, reading: measures, estimating: present.held, under: lamps.map(\.held), into: [.picture: output]))]
+            input, output, _ throws(RenderingError) in [.plan(record.plan(of: input, reading: measures, estimating: present.held, under: lamps.map(\.held), into: [.picture: output]))]
         }
     }
 }

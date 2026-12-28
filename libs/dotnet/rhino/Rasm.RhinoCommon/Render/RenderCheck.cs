@@ -173,7 +173,7 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
                 }) + writable + space);
 
     private static IO<Unit> Brought(RhinoDoc doc, OutputFolder folder, string path)
-        => from target in IO.lift(() => folder.Of(Conversions.Present(doc.Path).Bind(static model => FilePath.From(model).ToOption()))).OnMainThread
+        => from target in IO.lift(() => folder.Of(doc.SavedFile)).OnMainThread
            from file in IO.lift(FilePath.From(Path.Join(target.To(), Path.GetFileName(path))))
            from copied in FilePublication.Write(file, written =>
                use(() => new FileStream(path, new FileStreamOptions { Mode = FileMode.Open, Access = FileAccess.Read, Options = FileOptions.Asynchronous }))

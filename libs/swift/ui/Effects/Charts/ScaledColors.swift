@@ -1,24 +1,24 @@
 internal import ChartsLayout
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 internal import Foundation
 internal import ImagingLayout
 internal import MemberwiseInit
-internal import Rendering
+public import Rendering
 public import ShadingLayout
-public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct ScaledColors: DrawnEffect {
-    public enum Reading: Equatable, Sendable {
-        case light(field_lane)
-        case stored(field_lane)
-        case distance(to: Image, by: Match = Match())
-        case lightness(to: Image, by: Match = Match())
+@DefaultedCodable @MemberwiseInit(.public) public struct ScaledColors: DrawnEffect {
+    @TaggedCodable(tag: "kind") public enum Reading: Equatable, Sendable {
+        case light(_ lane: field_lane)
+        case stored(_ lane: field_lane)
+        case distance(to: FieldPicture, by: Match = Match())
+        case lightness(to: FieldPicture, by: Match = Match())
     }
 
-    @MemberwiseInit(.public) public struct Match: Equatable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Match: Equatable, Sendable {
         public var alignment: CGAffineTransform = .identity
         public var reach: Int = 0
     }
@@ -29,7 +29,7 @@ public import SwiftUI
     public var authoredColors: [EffectColor] { colors.authoredColors }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let (measure, lane, picture, match): (effect_measure, field_lane, Image?, Match) =
+        let (measure, lane, picture, match): (effect_measure, field_lane, FieldPicture?, Match) =
             switch reading {
             case .light(let lane): (.light, lane, nil, Match())
             case .stored(let lane): (.stored, lane, nil, Match())
@@ -43,7 +43,7 @@ public import SwiftUI
             colors: field_response(of: knots, blend: colors.blend), scale: colors.scale, lines: colors.isolines(in: frame.context) ?? chart_isolines(),
             alignment: metal_packed_float3x2(match.alignment), measure: measure, lane: lane, reach: reach, reserved: 0)
         return unsafe EffectDraw(
-            record, payload: RecordRows(knots), picture: picture.map { picture in FieldPicture.image(picture) }, reach: .square(Float(reach + 1) * Float(frame.context.pixelLength)), spread: .zero,
+            record, payload: RecordRows(knots), picture: picture, reach: .square(Float(reach + 1) * Float(frame.context.pixelLength)), spread: .zero,
             refusal: colors.scale.transfer == .ranked ? .textureInputs : nil)
     }
 }

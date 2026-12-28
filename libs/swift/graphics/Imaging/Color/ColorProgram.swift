@@ -38,11 +38,11 @@ public struct ImageColorStep: Sendable {
         bytes = RecordRows([header]).bytes + body + padding
     }
 
-    public init(_ step: ColorStep) throws(RenderingError) {
-        let record = step.authored
-        try RenderingError.require(record.members.isEmpty && record.controls.isEmpty, .parameters)
-        let form = imaging_color_step_alpha(step.code)
-        (function, reads, alpha, refusals) = (step.code.function, [], (form, form), record.refusals)
+    public init(_ step: ColorStep) {
+        let (record, form, name) = (step.authored, imaging_color_step_alpha(step.code), step.code.function)
+        let follows = !record.members.isEmpty || !record.controls.isEmpty
+        let refused = follows ? [RenderingError.Refusal(.unfit, at: name, stating: "The step follows a field, which an effect reads and a program over a texture does not")] : []
+        (function, reads, alpha, refusals) = (name, [], (form, form), record.refusals + refused)
         bytes = record.bytes + Data(count: RecordArena.aligned(record.bytes.count) - record.bytes.count)
     }
 

@@ -12,7 +12,7 @@
             "seed": 71
         },
         "shrunk_box": {
-            "source": "Film of 19 um over a box of 0.25 by 0.18 m. Pull and radius of a sealed corner assumed",
+            "source": "Film of 19 um over a box of 0.25 by 0.18 m. How far folds run estimated from the film on a game carton. Pull and radius of a sealed corner assumed",
             "ties": [
                 { "place": [0.02, 0.02], "radius": 0.003, "pull": 0.3 },
                 { "place": [0.27, 0.02], "radius": 0.003, "pull": 0.3 },
@@ -24,6 +24,7 @@
             "gathering": 1.0,
             "joining": 1.0,
             "stagger": 0.8,
+            "reach": 0.025,
             "seed": 72
         },
         "eyelets": {

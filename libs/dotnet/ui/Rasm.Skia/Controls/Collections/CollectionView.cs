@@ -64,7 +64,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     public Option<Func<Seq<T>, Func<EditPhase, IO<bool>>>> Carried { get; init; }
     public Option<Drop> Dropped { get; init; }
     [Description("Where dragged rows of a list or a table go, once they land beside or inside another. Without it they take that place in the order")]
-    public Option<Func<Seq<Key>, Key, Placement, Fin<IO<Unit>>>> Moved { get; init; }
+    public Option<Func<Seq<Key>, Key, DropPosition, Fin<IO<Unit>>>> Moved { get; init; }
     public Option<IO<Unit>> Cancelled { get; init; }
     public bool Disabled { get; init; }
 
@@ -320,11 +320,11 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
 
     [Description("Takes rows of this list dropped beside or inside one of them")]
     internal Option<Drop> Receiving(CollectionRows<T> rows, Key target)
-        => Moved.Filter(_ => Receives).Map(moved => Drop.Of<Seq<Seq<Key>>>((paths, _, placement) => moved(
-            paths.Filter(static path => !path.IsEmpty).Map(path => Keyed.Address(path, ScopeDescendants)).Strict(), target, placement)) with {
+        => Moved.Filter(_ => Receives).Map(moved => Drop.Of<Seq<Seq<Key>>>((paths, _, position) => moved(
+            paths.Filter(static path => !path.IsEmpty).Map(path => Keyed.Address(path, ScopeDescendants)).Strict(), target, position)) with {
             Nests = Hierarchical,
-            Own = Some<Func<Seq<Key>, Placement, Option<Fin<IO<Unit>>>>>((keys, placement) => Some(keys.Filter(rows.ByKey.ContainsKey).Strict())
-                .Filter(static own => !own.IsEmpty).Map(own => moved(own, target, placement))),
+            Own = Some<Func<Seq<Key>, DropPosition, Option<Fin<IO<Unit>>>>>((keys, position) => Some(keys.Filter(rows.ByKey.ContainsKey).Strict())
+                .Filter(static own => !own.IsEmpty).Map(own => moved(own, target, position))),
         });
 
     internal AccessibilityProperties CollectionSpeech(Interaction.Choose choose, AccessibilityRole role, PhysicalAxis axis)

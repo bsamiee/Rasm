@@ -91,7 +91,7 @@ extension Following {
         let levels = ends.joined().map(\.at).filter(\.isFinite).sorted()
         let knots = levels.map { level in
             let (risen, left): (Float, Float) = (1 + (level - low) / fade, 1 + (high - level) / fade)
-            return FieldResponse.Knot(level.linearized, risen.eased * left.eased)
+            return FieldResponse.Knot(shading_srgb_decoded(level), risen.eased * left.eased)
         }
         return Self(.picture(.content, sampling: .nearest), at: knots.isEmpty ? [.init(0, 1)] : knots, lane: .luminance)
     }
@@ -141,8 +141,6 @@ extension Float {
         let share = Swift.min(Swift.max(self, 0), 1)
         return share * share * (3 - 2 * share)
     }
-
-    fileprivate var linearized: Self { self <= 0.04045 ? self / 12.92 : pow((self + 0.055) / 1.055, 2.4) }
 }
 
 // --- [FORMATS]

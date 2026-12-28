@@ -136,7 +136,7 @@ public sealed record EdgeCurl(
         => new Warp(new WarpMap.Drawn(this)) { Sampler = Sampler }.Result;
 }
 
-public sealed record BrushStroke(
+public sealed record LiquifyStroke(
     [property: Description("Doublings by which the middle shrinks above 0 and grows below")][property: Range(-16f, 16f)] float Pressure = 0f,
     [property: Description("How early the brush softens toward its rim, 0 for a hard one")][property: Range(0f, 100f)] float Falloff = 2f) {
     [Description("Middle of the way the brush went, as a share of the picture")][Usual(0d, 1d)] public Vector2 Center { get; init; } = new(0.5f);
@@ -151,10 +151,10 @@ public sealed record BrushStroke(
 }
 
 public sealed record Liquify : IEffect<Liquify> {
-    [Description("Strokes in the order they were drawn")] public Seq<BrushStroke> Strokes { get; init; }
+    [Description("Strokes in the order they were drawn")] public Seq<LiquifyStroke> Strokes { get; init; }
     public Sampler Sampler { get; init; } = new(Sampling.Linear, WrapMode.Clamp, WrapMode.Clamp);
 
-    public static Liquify Default { get; } = new() { Strokes = [new BrushStroke { Travel = new Vector2(0.06f, 0f) }] };
+    public static Liquify Default { get; } = new() { Strokes = [new LiquifyStroke { Travel = new Vector2(0.06f, 0f) }] };
 
     public bool Idle => Strokes.ForAll(static stroke => stroke.Idle);
 

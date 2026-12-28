@@ -13,11 +13,10 @@
 
 extern "C" {
 #include "graphics/imaging/color/dither.h"
-#include "graphics/imaging/color/presets.h"
 #include "graphics/imaging/painting/glyphs.h"
 #include "graphics/imaging/painting/kuwahara.h"
 #include "graphics/imaging/painting/mosaics.h"
-#include "graphics/imaging/painting/presets.h"
+#include "graphics/imaging/presets.h"
 }
 
 namespace bench::imaging {

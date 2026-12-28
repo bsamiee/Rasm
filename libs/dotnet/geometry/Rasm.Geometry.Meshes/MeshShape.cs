@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.ClangSharp;
+using Rasm.Traversals;
 using static Rasm.Geometry.Meshes.MeshCalls;
 
 namespace Rasm.Geometry.Meshes;
@@ -14,8 +15,11 @@ public sealed unsafe class MeshShape : IDisposable {
 
     public (double X, double Y, double Z) Origin { get; }
 
-    private MeshShape(nint shape, MeshBody body) => (_shape, _corners, Origin) = (
-        new NativeResource(shape, static address => NativeMethods.mesh_shape_destroy((mesh_shape*)address)), body.Triangles.Length, body.Origin);
+    private MeshShape(nint shape, MeshBody body) {
+        _shape = new(shape, static address => NativeMethods.mesh_shape_destroy((mesh_shape*)address));
+        _corners = body.Triangles.Length;
+        Origin = body.Origin;
+    }
 
     public void Dispose() => _shape.Dispose();
 
@@ -28,8 +32,8 @@ public sealed unsafe class MeshShape : IDisposable {
     public static IO<Seq<MeshShape>> Prepared(Seq<MeshBody> bodies, Option<IProgress<double>> progress = default)
         => (from loaded in Loaded
             from token in cancelToken
-            from pinned in bodies.Map(static (body, index) => (Body: body, Index: index)).TraverseM(static row => use(IO.lift(row.Body.Pin()
-                .MapFail(error => Fault.Contextualize(error, MeshReason.Invalid, nameof(MeshBody), row.Index))))).As()
+            from pinned in bodies.Map(static (body, index) => (Body: body, Index: index)).MapM(static row => use(IO.lift(row.Body.Pin()
+                .MapFail(error => Fault.Contextualize(error, MeshReason.Invalid, nameof(MeshBody), row.Index)))))
             from shapes in IO.lift(() => {
                 mesh_body[] stated = Rows(pinned.Map(static mesh => mesh.Body));
                 nint[] made = Rows<nint>(stated.Length);
@@ -84,9 +88,8 @@ internal static unsafe class MeshCalls {
 
     extension(NativeResource native) {
         public IO<T> Walked<T>(Option<IProgress<double>> progress, Walk<T> walk)
-            => from token in cancelToken
-               from walked in IO.lift(() => native.Retained(held => NativeCall.Watched(progress.ValueUnsafe(), (cancelled, share) => walk(held, cancelled, share), token)))
-               select walked;
+            => cancelToken.Bind(token => IO.lift(() => native.Retained(held =>
+                NativeCall.Watched(progress.ValueUnsafe(), (cancelled, share) => walk(held, cancelled, share), token))));
     }
 
     extension(mesh_window window) {

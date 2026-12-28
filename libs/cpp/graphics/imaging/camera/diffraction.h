@@ -65,14 +65,16 @@ MEANING("Distance to the first dark ring in shorter sides of a picture that is s
     return 1.0e-6F * airy_wavelength * airy_zero / 3.14159265F * focus.f_number / (1.0F - focus.focal_length / focus.distance) * height / focus.sensor_height;
 }
 
-MEANING("The star of a lens closed by so many stops, below 0 for one opened. Its spikes grow with the rings. The dust stays where it lies, so it covers more of a smaller "
-        "opening") static inline imaging_diffraction
-imaging_diffraction_stopped(imaging_diffraction star, const float stops) {
-    const float narrowed = __builtin_powf(2.0F, 0.5F * stops);
-    star.radius *= narrowed;
-    star.glass.speck *= narrowed;
+#ifndef __METAL_VERSION__
+MEANING("The star a lamp in focus becomes behind this lens at its f-number, for a picture so many of its shorter sides high") static inline imaging_diffraction imaging_diffraction_through(
+    imaging_diffraction star, const Lens lens, const float height) {
+    const Lens stopped = lens_stopped(lens, 0U, 0U);
+    star.iris = stopped.pupil.iris;
+    star.glass = stopped.glass;
+    star.radius = imaging_diffraction_radius(stopped.focus, height);
     return star;
 }
+#endif
 
 #if __STDC_HOSTED__ || defined(__METAL_VERSION__)
 MEANING("Distance to the first dark ring of the shortest light that is counted, in pixels") static inline float imaging_diffraction_narrowest(const imaging_diffraction star) {

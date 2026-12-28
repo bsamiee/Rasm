@@ -398,6 +398,7 @@ extension parameter_scalar {
     @unsafe fileprivate func number(at place: UnsafeRawPointer) -> Double {
         switch self {
         case parameter_scalar_float32: unsafe Double(place.loadUnaligned(as: Float.self))
+        case parameter_scalar_float16: unsafe Double(place.loadUnaligned(as: Float16.self))
         case parameter_scalar_uint32: unsafe Double(place.loadUnaligned(as: UInt32.self))
         case parameter_scalar_int32: unsafe Double(place.loadUnaligned(as: Int32.self))
         case parameter_scalar_uint16: unsafe Double(place.loadUnaligned(as: UInt16.self))

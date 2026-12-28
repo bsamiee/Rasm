@@ -8,8 +8,8 @@ namespace Rasm.Editing.Fields;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public abstract record Appearance {
-    public virtual Appearance Under<TOuter, TState>(StateScope<TOuter, TState> scope) where TOuter : notnull where TState : notnull => this;
+public abstract record RowAppearance {
+    public virtual RowAppearance Under<TOuter, TState>(StateScope<TOuter, TState> scope) where TOuter : notnull where TState : notnull => this;
 }
 
 public abstract record Row {
@@ -24,7 +24,7 @@ public abstract record Row {
     public Option<Key> Key { get => field || Origin.Map(static held => held.Key) || Name.Map(static Key (name) => new Key.Named(name)); init; }
     public Option<Key> TemplateKey { get => field || Key; init; }
     public Option<(Assembly Assembly, string Name)> Resource { get => field || Name.Map(name => (Assembly: Home, Name: name)); init; }
-    public Option<Appearance> Appearance { get; init; }
+    public Option<RowAppearance> Appearance { get; init; }
 
     private protected Row() { }
 

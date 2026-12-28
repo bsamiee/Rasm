@@ -9,7 +9,7 @@ public import SimulationLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Fluid: SurfaceEffect, ComputeEffect, FieldSource, FieldFollower, Simulated {
+@DefaultedCodable @MemberwiseInit(.public) public struct Fluid: SurfaceEffect, ComputeEffect, FieldSource, FieldFollower, Simulated {
     @DefaultedCodable public struct Look: Equatable, Sendable {
         fileprivate let record: AuthoredRecord
 
@@ -63,7 +63,7 @@ public import SimulationLayout
         (left.sources, left.bodies, left.numbers, left.around, left.tracked) == (right.sources, right.bodies, right.numbers, right.around, right.tracked)
             && (left.space, left.refinement, left.steps, left.parts, left.cycles, left.isEven) == (right.space, right.refinement, right.steps, right.parts, right.cycles, right.isEven)
             && (left.clock, left.id, left.look, left.view) == (right.clock, right.id, right.look, right.view)
-            && left.lamps.map { lamp in AuthoredRecord(lamp.record) } == right.lamps.map { lamp in AuthoredRecord(lamp.record) }
+            && left.lamps == right.lamps
     }
 
     public func hash(into hasher: inout Hasher) {
@@ -101,7 +101,7 @@ public import SimulationLayout
             let matter = unsafe grids.reduce(look.record) { record, grid in unsafe record.setting(grid.member, to: grid.volume) }
             let form = unsafe matter.stated(as: effect_volume.self)
             let pictures = unsafe grids.map { grid in unsafe FieldMember.picture(.texture(grid.texture), at: grid.member.appending(path: \.picture)) }
-            let volumes = unsafe Volumes([Volumes.Volume(form, at: .zero, reading: pictures)], lamps: lamps, drawn: view)
+            let volumes = try unsafe Volumes([Volumes.Volume(form, at: .zero, reading: pictures)], lamps: lamps, drawn: view).settled(by: textures, in: frame, into: &graph)
             try graph.encode(
                 volumes.plan(
                     seen: .flat(over: target, spanning: flown.grid.size), at: frame.context.time, reading: [.scene: light.map { light in .texture(light) }], writing: [.picture: .texture(target)]))

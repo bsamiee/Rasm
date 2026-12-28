@@ -13,6 +13,7 @@ enum : int32_t {
     appearance_echo_side = 128,
     appearance_lightness_steps = 24,
     appearance_chroma_steps = 32,
+    appearance_bins = appearance_lightness_steps * appearance_chroma_steps * appearance_chroma_steps,
     appearance_turns = 24,
     appearance_sides = appearance_most_colors + 1,
     appearance_comparison_workspace = 2 * appearance_sides * appearance_sides + 10 * appearance_sides + 4 * appearance_most_colors
@@ -82,6 +83,7 @@ static_assert(sizeof(Appearance_comparison) == 16U && alignof(Appearance_compari
 static_assert(sizeof(Appearance_color_difference) == 272U && alignof(Appearance_color_difference) == 4U);
 static_assert(sizeof(Appearance_texture_difference) == 36U && alignof(Appearance_texture_difference) == 4U);
 static_assert(sizeof(Appearance_difference) == 308U && alignof(Appearance_difference) == 4U);
+static_assert(appearance_echo_side * appearance_echo_side <= appearance_bins);
 
 #ifndef __METAL_VERSION__
 #pragma clang unsafe_buffer_usage begin
@@ -94,18 +96,13 @@ extern "C" {
 // --- [COLORS]
 
 static inline packed_float3 appearance_lit(const packed_float3 lab, const packed_float3 light) {
-    const packed_float3 cones = {
-        light.x * (lab.x + 0.3963377774F * lab.y + 0.2158037573F * lab.z),
-        light.y * (lab.x - 0.1055613458F * lab.y - 0.0638541728F * lab.z),
-        light.z * (lab.x - 0.0894841775F * lab.y - 1.2914855480F * lab.z)
-    };
-    return shading_oklab_of_cones(cones);
+    const packed_float3 cones = shading_cones_of_oklab(lab);
+    const packed_float3 lit = {light.x * cones.x, light.y * cones.y, light.z * cones.z};
+    return shading_oklab_of_cones(lit);
 }
 
 static inline int32_t appearance_step(const float value, const int32_t steps) {
-    const float held = __builtin_fmaxf(0.0F, __builtin_fminf(value, 1.0F));
-    const int32_t step = STATIC_CAST(int32_t, held* STATIC_CAST(float, steps));
-    return step < steps ? step : steps - 1;
+    return STATIC_CAST(int32_t, __builtin_fminf(__builtin_fmaxf(value, 0.0F) * STATIC_CAST(float, steps), STATIC_CAST(float, steps - 1)));
 }
 
 static inline Appearance_color appearance_grown(const Appearance_color held, const Appearance_color more) {
@@ -131,9 +128,8 @@ static inline int32_t appearance_nearest(const Appearance_color* _Nonnull const 
 }
 
 static inline int32_t appearance_binned(const float* _Nonnull const planes, const int32_t count, Appearance_color* _Nonnull const bins) {
-    const int32_t steps = appearance_lightness_steps * appearance_chroma_steps * appearance_chroma_steps;
     const Appearance_color none = {{0.0F, 0.0F, 0.0F}, 0.0F};
-    for (int32_t at = 0; at < steps; at++) {
+    for (int32_t at = 0; at < appearance_bins; at++) {
         bins[at] = none;
     }
     for (int32_t at = 0; at < count; at++) {
@@ -144,7 +140,7 @@ static inline int32_t appearance_binned(const float* _Nonnull const planes, cons
         bins[bin] = appearance_grown(bins[bin], pixel);
     }
     int32_t kept = 0;
-    for (int32_t at = 0; at < steps; at++) {
+    for (int32_t at = 0; at < appearance_bins; at++) {
         const float share = bins[at].share;
         bins[kept] = appearance_averaged(bins[at]);
         kept = share > 0.0F ? kept + 1 : kept;
@@ -152,25 +148,22 @@ static inline int32_t appearance_binned(const float* _Nonnull const planes, cons
     return kept;
 }
 
-static inline int32_t appearance_farthest(const Appearance_color* _Nonnull const bins, const int32_t count, const Appearance_color* _Nonnull const colors, const int32_t held) {
-    int32_t farthest = 0;
-    float most = -1.0F;
-    for (int32_t at = 0; at < count; at++) {
-        const float apart = held > 0 ? shading_oklab_difference(colors[appearance_nearest(colors, held, bins[at].lab)].lab, bins[at].lab) : 1.0F;
-        const float worth = bins[at].share * apart * apart;
-        farthest = worth > most ? at : farthest;
-        most = worth > most ? worth : most;
-    }
-    return farthest;
-}
-
-static inline int32_t appearance_gathered(const Appearance_color* _Nonnull const bins, const int32_t count, Appearance_color* _Nonnull const colors, Appearance_color* _Nonnull const sums) {
+MEANING("Up to 8 colors that stand for a list of them, by falling share of the whole. Sums has room for as many") static inline int32_t appearance_gathered(
+    const Appearance_color* _Nonnull const bins, const int32_t count, Appearance_color* _Nonnull const colors, Appearance_color* _Nonnull const sums) {
     const Appearance_color none = {{0.0F, 0.0F, 0.0F}, 0.0F};
     const int32_t rounds = 12;
     const float alike = 0.03F;
     int32_t held = 0;
     while (held < appearance_most_colors && held < count) {
-        colors[held] = bins[appearance_farthest(bins, count, colors, held)];
+        int32_t farthest = 0;
+        float most = -1.0F;
+        for (int32_t at = 0; at < count; at++) {
+            const float apart = held > 0 ? shading_oklab_difference(colors[appearance_nearest(colors, held, bins[at].lab)].lab, bins[at].lab) : 1.0F;
+            const float worth = bins[at].share * apart * apart;
+            farthest = worth > most ? at : farthest;
+            most = worth > most ? worth : most;
+        }
+        colors[held] = bins[farthest];
         held++;
     }
     for (int32_t round = 0; round < rounds; round++) {
@@ -204,12 +197,8 @@ static inline int32_t appearance_gathered(const Appearance_color* _Nonnull const
             colors[from] = colors[held];
         }
     }
-    return held;
-}
-
-static inline int32_t appearance_ranked(Appearance_color* _Nonnull const colors, const int32_t count) {
     float total = 0.0F;
-    for (int32_t at = 0; at < count; at++) {
+    for (int32_t at = 0; at < held; at++) {
         total = total + colors[at].share;
         for (int32_t place = at; place > 0 && colors[place].share > colors[place - 1].share; place--) {
             const Appearance_color larger = colors[place];
@@ -218,7 +207,7 @@ static inline int32_t appearance_ranked(Appearance_color* _Nonnull const colors,
         }
     }
     int32_t kept = 0;
-    for (int32_t at = 0; at < count; at++) {
+    for (int32_t at = 0; at < held; at++) {
         colors[at].share = total > 0.0F ? colors[at].share / total : 0.0F;
         kept = colors[at].share > 0.0F ? kept + 1 : kept;
     }
@@ -229,29 +218,23 @@ static inline int32_t appearance_ranked(Appearance_color* _Nonnull const colors,
 
 static inline int32_t appearance_mirrored(const int32_t at, const int32_t count) { return at < 0 ? -at : at >= count ? 2 * count - 2 - at : at; }
 
-static inline void appearance_smoothed(const float* _Nonnull const source, float* _Nonnull const across, float* _Nonnull const target, const int32_t columns, const int32_t rows) {
+static inline void appearance_smoothed(const float* _Nonnull const source, float* _Nonnull const target, const int32_t columns, const int32_t rows, const int32_t upright) {
+    const int32_t stride = upright != 0 ? columns : 1;
+    const int32_t length = upright != 0 ? rows : columns;
     for (int32_t row = 0; row < rows; row++) {
-        const float* const line = source + row * columns;
-        for (int32_t at = 0; at < columns; at++) {
-            const float near = line[appearance_mirrored(at - 1, columns)] + line[appearance_mirrored(at + 1, columns)];
-            const float far = line[appearance_mirrored(at - 2, columns)] + line[appearance_mirrored(at + 2, columns)];
-            across[row * columns + at] = 0.375F * line[at] + 0.25F * near + 0.0625F * far;
-        }
-    }
-    for (int32_t row = 0; row < rows; row++) {
-        const float* const above = across + appearance_mirrored(row - 1, rows) * columns;
-        const float* const below = across + appearance_mirrored(row + 1, rows) * columns;
-        const float* const higher = across + appearance_mirrored(row - 2, rows) * columns;
-        const float* const lower = across + appearance_mirrored(row + 2, rows) * columns;
-        const float* const line = across + row * columns;
-        for (int32_t at = 0; at < columns; at++) {
-            target[row * columns + at] = 0.375F * line[at] + 0.25F * (above[at] + below[at]) + 0.0625F * (higher[at] + lower[at]);
+        for (int32_t column = 0; column < columns; column++) {
+            const int32_t place = upright != 0 ? row : column;
+            const float* const held = source + row * columns + column;
+            const float near = held[(appearance_mirrored(place - 1, length) - place) * stride] + held[(appearance_mirrored(place + 1, length) - place) * stride];
+            const float far = held[(appearance_mirrored(place - 2, length) - place) * stride] + held[(appearance_mirrored(place + 2, length) - place) * stride];
+            target[row * columns + column] = 0.375F * held[0] + 0.25F * near + 0.0625F * far;
         }
     }
 }
 
 static inline float appearance_split(float* _Nonnull const plane, float* _Nonnull const band, float* _Nonnull const across, const int32_t columns, const int32_t rows) {
-    appearance_smoothed(plane, across, band, columns, rows);
+    appearance_smoothed(plane, across, columns, rows, 0);
+    appearance_smoothed(across, band, columns, rows, 1);
     float power = 0.0F;
     for (int32_t row = 0; row < rows; row++) {
         float sum = 0.0F;
@@ -335,11 +318,11 @@ static inline float appearance_persistence(const float* _Nonnull const fine, con
     return spread > 0.0F ? (products - ones * others / count) / __builtin_sqrtf(spread) : 0.0F;
 }
 
-static inline void appearance_transformed(float* _Nonnull const waves, float* _Nonnull const turned, const int32_t side) {
-    for (int32_t row = 0; row < side; row++) {
-        float* source = waves + 2 * row * side;
-        float* target = turned;
-        for (int32_t span = side / 2, stride = 1; span > 0; span = span / 2, stride = stride * 2) {
+static inline float* _Nonnull appearance_transformed(float* _Nonnull const waves, float* _Nonnull const spare, const int32_t side) {
+    float* source = waves;
+    float* target = spare;
+    for (int32_t axis = 0; axis < 2; axis++) {
+        for (int32_t span = side / 2, stride = side; span > 0; span = span / 2, stride = stride * 2) {
             for (int32_t wave = 0; wave < span; wave++) {
                 const float angle = -3.1415927F * STATIC_CAST(float, wave) / STATIC_CAST(float, span);
                 const float cosine = __builtin_cosf(angle);
@@ -357,25 +340,20 @@ static inline void appearance_transformed(float* _Nonnull const waves, float* _N
                     target[rest + 1] = real * sine + imaginary * cosine;
                 }
             }
-            float* const last = source;
+            float* const read = source;
             source = target;
-            target = last;
+            target = read;
         }
-        for (int32_t at = 0; at < 2 * side; at++) {
-            waves[2 * row * side + at] = source[at];
+        for (int32_t at = 0; at < side * side; at++) {
+            const int32_t turned = 2 * (at % side * side + at / side);
+            target[turned] = source[2 * at];
+            target[turned + 1] = source[2 * at + 1];
         }
+        float* const upright = source;
+        source = target;
+        target = upright;
     }
-    for (int32_t row = 0; row < side; row++) {
-        for (int32_t at = row + 1; at < side; at++) {
-            const int32_t one = 2 * (row * side + at);
-            const int32_t other = 2 * (at * side + row);
-            const packed_float2 held = {waves[one], waves[one + 1]};
-            waves[one] = waves[other];
-            waves[one + 1] = waves[other + 1];
-            waves[other] = held.x;
-            waves[other + 1] = held.y;
-        }
-    }
+    return source;
 }
 
 static inline float appearance_regularity(const float* _Nonnull const band, const int32_t columns, const int32_t rows, float* _Nonnull const waves) {
@@ -394,31 +372,25 @@ static inline float appearance_regularity(const float* _Nonnull const band, cons
         waves[2 * at] = corner[at / side * columns + at % side] - mean;
         waves[2 * at + 1] = 0.0F;
     }
-    float* const line = waves + 2 * side * side;
-    appearance_transformed(waves, line, side);
-    appearance_transformed(waves, line, side);
+    float* const spare = waves + 2 * side * side;
+    float* const power = appearance_transformed(waves, spare, side);
     for (int32_t at = 0; at < side * side; at++) {
-        waves[2 * at] = waves[2 * at] * waves[2 * at] + waves[2 * at + 1] * waves[2 * at + 1];
-        waves[2 * at + 1] = 0.0F;
+        power[2 * at] = power[2 * at] * power[2 * at] + power[2 * at + 1] * power[2 * at + 1];
+        power[2 * at + 1] = 0.0F;
     }
-    appearance_transformed(waves, line, side);
-    appearance_transformed(waves, line, side);
+    const float* const echoes = appearance_transformed(power, power == waves ? spare : waves, side);
     float loudest = 0.0F;
     for (int32_t at = 0; at < side * side; at++) {
         const int32_t right = at % side < side / 2 ? at % side : side - at % side;
         const int32_t down = at / side < side / 2 ? at / side : side - at / side;
-        loudest = right * right + down * down > near * near ? __builtin_fmaxf(loudest, waves[2 * at]) : loudest;
+        loudest = right * right + down * down > near * near ? __builtin_fmaxf(loudest, echoes[2 * at]) : loudest;
     }
-    return waves[0] > 0.0F ? loudest / waves[0] : 0.0F;
+    return echoes[0] > 0.0F ? loudest / echoes[0] : 0.0F;
 }
 
 // --- [MEASUREMENT]
 
-static inline uint32_t appearance_workspace(const uint32_t columns, const uint32_t rows) {
-    const int32_t bins = 4 * (appearance_lightness_steps * appearance_chroma_steps * appearance_chroma_steps + 2 * appearance_most_colors);
-    const int32_t waves = 2 * (appearance_echo_side + 1) * appearance_echo_side;
-    return 7U * columns * rows + STATIC_CAST(uint32_t, bins > waves ? bins : waves);
-}
+static inline uint32_t appearance_workspace(const uint32_t columns, const uint32_t rows) { return 7U * columns * rows + 4U * (appearance_bins + 2U * appearance_most_colors); }
 
 static inline packed_float4 appearance_leveled(const packed_float4* _Nonnull const pixels, float* _Nonnull const planes, const int32_t count) {
     packed_float4 sum = {0.0F, 0.0F, 0.0F, 0.0F};
@@ -462,7 +434,7 @@ static inline Appearance_measurement appearance_measured(const packed_float4* _N
     measured.finest = 4.0F / STATIC_CAST(float, columns);
     measured.width = width;
     const packed_float4 mean = appearance_leveled(pixels, planes, count);
-    const int32_t kept = mean.w > 0.0F ? appearance_ranked(colors, appearance_gathered(bins, appearance_binned(planes, count, bins), colors, colors + appearance_most_colors)) : 0;
+    const int32_t kept = mean.w > 0.0F ? appearance_gathered(bins, appearance_binned(planes, count, bins), colors, colors + appearance_most_colors) : 0;
     for (int32_t at = 0; at < kept; at++) {
         measured.colors[at] = colors[at];
     }
@@ -587,19 +559,6 @@ static inline float appearance_moved(const Appearance_color* _Nonnull const lit,
     return total / (1.0F - unmatched);
 }
 
-static inline packed_float3 appearance_solved(const packed_float3 first, const packed_float3 second, const packed_float3 third, const packed_float3 sum) {
-    const packed_float3 across = {second.y * third.z - second.z * third.y, second.z * third.x - second.x * third.z, second.x * third.y - second.y * third.x};
-    const float scale = 1.0F / (first.x * across.x + first.y * across.y + first.z * across.z);
-    const packed_float3 next = {third.y * first.z - third.z * first.y, third.z * first.x - third.x * first.z, third.x * first.y - third.y * first.x};
-    const packed_float3 last = {first.y * second.z - first.z * second.y, first.z * second.x - first.x * second.z, first.x * second.y - first.y * second.x};
-    const packed_float3 solved = {
-        scale * (sum.x * across.x + sum.y * next.x + sum.z * last.x), scale * (sum.x * across.y + sum.y * next.y + sum.z * last.y), scale * (sum.x * across.z + sum.y * next.z + sum.z * last.z)
-    };
-    return solved;
-}
-
-static inline float appearance_joined(const packed_float3 first, const packed_float3 second) { return first.x * second.x + 4.0F * (first.y * second.y + first.z * second.z); }
-
 static inline packed_float3 appearance_light(
     const Appearance_measurement* _Nonnull const first, const Appearance_measurement* _Nonnull const second, const float* _Nonnull const flow, const Appearance_comparison comparison) {
     const float noise = 0.04F;
@@ -607,37 +566,35 @@ static inline packed_float3 appearance_light(
     const float tint = noise * 3.0F / __builtin_fmaxf(comparison.tint, 1.0e-3F);
     const float own = tint * tint;
     const float shared = (exposure * exposure / 3.0F - own) / 3.0F;
-    packed_float3 one = {own + shared, shared, shared};
-    packed_float3 two = {shared, own + shared, shared};
-    packed_float3 three = {shared, shared, own + shared};
-    packed_float3 sum = {own + 3.0F * shared, own + 3.0F * shared, own + 3.0F * shared};
+    const float whole = own + 3.0F * shared;
+    const packed_float3 red = {1.0F, 0.0F, 0.0F};
+    const packed_float3 green = {0.0F, 1.0F, 0.0F};
+    const packed_float3 blue = {0.0F, 0.0F, 1.0F};
+    packed_float3 sides[4] = {red, green, blue, red};
+    float equations[12] = {own + shared, shared, shared, whole, shared, own + shared, shared, whole, shared, shared, own + shared, whole};
     for (int32_t row = 0; row < STATIC_CAST(int32_t, first->color_count); row++) {
-        const packed_float3 lab = first->colors[row].lab;
-        const packed_float3 red = {1.0F, 0.0F, 0.0F};
-        const packed_float3 green = {0.0F, 1.0F, 0.0F};
-        const packed_float3 blue = {0.0F, 0.0F, 1.0F};
-        const packed_float3 x = appearance_lit(lab, red);
-        const packed_float3 y = appearance_lit(lab, green);
-        const packed_float3 z = appearance_lit(lab, blue);
+        sides[0] = appearance_lit(first->colors[row].lab, red);
+        sides[1] = appearance_lit(first->colors[row].lab, green);
+        sides[2] = appearance_lit(first->colors[row].lab, blue);
         for (int32_t column = 0; column < STATIC_CAST(int32_t, second->color_count); column++) {
             const float share = flow[row * appearance_sides + column];
-            const packed_float3 target = second->colors[column].lab;
-            one.x = one.x + share * appearance_joined(x, x);
-            one.y = one.y + share * appearance_joined(x, y);
-            one.z = one.z + share * appearance_joined(x, z);
-            two.y = two.y + share * appearance_joined(y, y);
-            two.z = two.z + share * appearance_joined(y, z);
-            three.z = three.z + share * appearance_joined(z, z);
-            sum.x = sum.x + share * appearance_joined(x, target);
-            sum.y = sum.y + share * appearance_joined(y, target);
-            sum.z = sum.z + share * appearance_joined(z, target);
+            sides[3] = second->colors[column].lab;
+            for (int32_t at = 0; at < 12; at++) {
+                const packed_float3 one = sides[at / 4];
+                const packed_float3 other = sides[at % 4];
+                equations[at] = equations[at] + share * (one.x * other.x + 4.0F * (one.y * other.y + one.z * other.z));
+            }
         }
     }
-    two.x = one.y;
-    three.x = one.z;
-    three.y = two.z;
-    const packed_float3 solved = appearance_solved(one, two, three, sum);
-    const packed_float3 light = {__builtin_fmaxf(solved.x, 0.1F), __builtin_fmaxf(solved.y, 0.1F), __builtin_fmaxf(solved.z, 0.1F)};
+    for (int32_t pivot = 0; pivot < 3; pivot++) {
+        for (int32_t row = 0; row < 3; row++) {
+            const float share = row == pivot ? 0.0F : equations[4 * row + pivot] / equations[5 * pivot];
+            for (int32_t column = pivot; column < 4; column++) {
+                equations[4 * row + column] = equations[4 * row + column] - share * equations[4 * pivot + column];
+            }
+        }
+    }
+    const packed_float3 light = {__builtin_fmaxf(equations[3] / equations[0], 0.1F), __builtin_fmaxf(equations[7] / equations[5], 0.1F), __builtin_fmaxf(equations[11] / equations[10], 0.1F)};
     return light;
 }
 
@@ -692,17 +649,13 @@ static inline Appearance_octave appearance_between(const Appearance_measurement*
     const int32_t below = STATIC_CAST(int32_t, held);
     const Appearance_octave one = picture->octaves[below];
     const Appearance_octave other = picture->octaves[below < last ? below + 1 : last];
-    const float share = held - STATIC_CAST(float, below);
-    const Appearance_octave mixed = {
-        one.contrast + share * (other.contrast - one.contrast),
-        one.chroma + share * (other.chroma - one.chroma),
-        one.sparsity + share * (other.sparsity - one.sparsity),
-        one.asymmetry + share * (other.asymmetry - one.asymmetry),
-        one.persistence + share * (other.persistence - one.persistence),
-        {one.direction.x + share * (other.direction.x - one.direction.x), one.direction.y + share * (other.direction.y - one.direction.y)},
-        {one.crossing.x + share * (other.crossing.x - one.crossing.x), one.crossing.y + share * (other.crossing.y - one.crossing.y)},
-        one.regularity + share * (other.regularity - one.regularity)
-    };
+    Appearance_octave mixed = one;
+    const float* const low = STATIC_CAST(const float*, STATIC_CAST(const void*, &one));
+    const float* const high = STATIC_CAST(const float*, STATIC_CAST(const void*, &other));
+    float* const lanes = STATIC_CAST(float*, STATIC_CAST(void*, &mixed));
+    for (int32_t lane = 0; lane < STATIC_CAST(int32_t, sizeof(Appearance_octave) / sizeof(float)); lane++) {
+        lanes[lane] = low[lane] + (held - STATIC_CAST(float, below)) * (high[lane] - low[lane]);
+    }
     return mixed;
 }
 

@@ -20,108 +20,48 @@
             "distance": 2.5,
             "sky": "none",
             "lamps": [
-                { "base": "softbox", "role": "key", "azimuth": 0.7853982, "elevation": 0.1318073, "size": 0.2613631, "stops": 0, "temperature": 5500 },
-                { "base": "softbox", "role": "fill", "azimuth": -0.9272934, "elevation": -0.0499513, "size": 0.7167195, "stops": -1.2609, "temperature": 6500 },
-                { "base": "softbox", "role": "rim", "azimuth": 2.8387082, "elevation": 0.4452684, "size": 0.2145184, "stops": 1.2808, "temperature": 5000 }
+                { "name": "key", "base": "softbox", "role": "key", "azimuth": 0.7853982, "elevation": 0.1318073, "size": 0.2613631, "stops": 0, "temperature": 5500 },
+                { "name": "fill", "base": "softbox", "role": "fill", "azimuth": -0.9272934, "elevation": -0.0499513, "size": 0.7167195, "stops": -1.2609, "temperature": 6500 },
+                { "name": "rim", "base": "softbox", "role": "rim", "azimuth": 2.8387082, "elevation": 0.4452684, "size": 0.2145184, "stops": 1.2808, "temperature": 5000 }
             ]
         },
         "hard_low_key": {
+            "base": "three_point",
             "illuminance": 18814,
-            "distance": 2.5,
-            "sky": "none",
-            "lamps": [
-                { "base": "softbox", "role": "key", "azimuth": 1.1071496, "elevation": 0.1770113, "size": 0.1756325, "stops": 0, "temperature": 4500 },
-                { "base": "softbox", "role": "fill", "azimuth": -0.9827949, "elevation": -0.1104968, "size": 0.5379628, "stops": -3.6152, "temperature": 7000 },
-                { "base": "softbox", "role": "rim", "azimuth": -2.8809975, "elevation": 0.4758291, "size": 0.1713564, "stops": -0.4108, "temperature": 4200 }
-            ]
+            "lamps": {
+                "key": { "azimuth": 1.1071496, "elevation": 0.1770113, "size": 0.1756325, "temperature": 4500 },
+                "fill": { "azimuth": -0.9827949, "elevation": -0.1104968, "size": 0.5379628, "stops": -3.6152, "temperature": 7000 },
+                "rim": { "azimuth": -2.8809975, "elevation": 0.4758291, "size": 0.1713564, "stops": -0.4108, "temperature": 4200 }
+            }
         },
         "side_key": { "illuminance": 16741.1, "distance": 2.5, "sky": "none", "lamps": [{ "base": "softbox", "role": "key", "azimuth": 1.3258219, "elevation": 0.384147, "size": 0.1123119, "stops": 0, "temperature": 4200 }] },
         "soft_high_key": {
+            "base": "three_point",
             "illuminance": 9749.1,
-            "distance": 2.5,
-            "sky": "none",
-            "lamps": [
-                { "base": "softbox", "role": "key", "azimuth": 0.5404237, "elevation": 0.2111848, "size": 0.7939328, "stops": 0, "temperature": 5500 },
-                { "base": "softbox", "role": "fill", "azimuth": -0.5404237, "elevation": 0.2111848, "size": 0.7939328, "stops": -0.263, "temperature": 5500 },
-                { "base": "softbox", "role": "top", "azimuth": 3.1415926, "elevation": 1.5707963, "size": 0.657099, "stops": -0.4286, "temperature": 5500 }
-            ]
+            "lamps": {
+                "key": { "azimuth": 0.5404237, "elevation": 0.2111848, "size": 0.7939328 },
+                "fill": { "azimuth": -0.5404237, "elevation": 0.2111848, "size": 0.7939328, "stops": -0.263, "temperature": 5500 },
+                "rim": { "role": "top", "azimuth": 3.1415926, "elevation": 1.5707963, "size": 0.657099, "stops": -0.4286, "temperature": 5500 }
+            }
         },
         "rim_only": { "illuminance": 34761.7, "distance": 2.5, "sky": "none", "lamps": [{ "base": "softbox", "role": "rim", "azimuth": 3.1415926, "elevation": 0.6747443, "size": 0.2588323, "stops": 0, "temperature": 5000 }] },
-        "glamour": {
-            "illuminance": 16390.3,
-            "distance": 2.5,
-            "sky": "none",
-            "lamps": [
-                { "base": "softbox", "role": "key", "azimuth": 0, "elevation": 0.7188313, "size": 0.3263242, "stops": 0, "temperature": 5500 },
-                { "base": "softbox", "role": "fill", "azimuth": 0, "elevation": -0.3804992, "size": 1.2165468, "stops": -0.6989, "temperature": 6000 }
-            ]
-        },
+        "glamour": { "base": "three_point", "illuminance": 16390.3, "lamps": { "key": { "azimuth": 0, "elevation": 0.7188313, "size": 0.3263242 }, "fill": { "azimuth": 0, "elevation": -0.3804992, "size": 1.2165468, "stops": -0.6989, "temperature": 6000 }, "rim": null } },
         "rembrandt": {
             "illuminance": 2145.7,
             "distance": 2.4,
             "sky": "none",
             "lamps": [
-                { "base": "softbox", "role": "key", "azimuth": 0.8726646, "elevation": 0.7853982, "size": 0.3490659, "stops": 0, "temperature": 4800 },
-                { "base": "softbox", "role": "fill", "azimuth": -0.3490659, "elevation": 0, "size": 1.0471976, "stops": -3.0589, "temperature": 4800 },
-                { "base": "softbox", "role": "rim", "azimuth": -2.268928, "elevation": 0.6981317, "size": 0.3490659, "stops": -0.3219, "temperature": 4800 }
+                { "name": "key", "base": "softbox", "role": "key", "azimuth": 0.8726646, "elevation": 0.7853982, "size": 0.3490659, "stops": 0, "temperature": 4800 },
+                { "name": "fill", "base": "softbox", "role": "fill", "azimuth": -0.3490659, "elevation": 0, "size": 1.0471976, "stops": -3.0589, "temperature": 4800 },
+                { "name": "rim", "base": "softbox", "role": "rim", "azimuth": -2.268928, "elevation": 0.6981317, "size": 0.3490659, "stops": -0.3219, "temperature": 4800 }
             ]
         },
-        "loop": {
-            "illuminance": 2145.7,
-            "distance": 2.4,
-            "sky": "none",
-            "lamps": [
-                { "base": "softbox", "role": "key", "azimuth": 0.6632251, "elevation": 0.3490659, "size": 0.6108652, "stops": 0, "temperature": 5200 },
-                { "base": "softbox", "role": "fill", "azimuth": -0.3490659, "elevation": 0, "size": 1.0471976, "stops": -1.737, "temperature": 5200 },
-                { "base": "softbox", "role": "rim", "azimuth": -2.4783675, "elevation": 0.6981317, "size": 0.3490659, "stops": -0.5146, "temperature": 5200 }
-            ]
-        },
-        "split": {
-            "illuminance": 2145.7,
-            "distance": 2.4,
-            "sky": "none",
-            "lamps": [
-                { "base": "softbox", "role": "key", "azimuth": 1.5707963, "elevation": 0, "size": 0.5235988, "stops": 0, "temperature": 5600 },
-                { "base": "softbox", "role": "fill", "azimuth": -0.3490659, "elevation": 0, "size": 1.0471976, "stops": -3.6439, "temperature": 5600 }
-            ]
-        },
-        "butterfly": {
-            "illuminance": 2145.7,
-            "distance": 2.4,
-            "sky": "none",
-            "lamps": [
-                { "base": "softbox", "role": "key", "azimuth": 0, "elevation": 0.7853982, "size": 0.5235988, "stops": 0, "temperature": 5600 },
-                { "base": "softbox", "role": "fill", "azimuth": 0, "elevation": -0.3490659, "size": 1.0471976, "stops": -1.152, "temperature": 5600 },
-                { "base": "softbox", "role": "rim", "azimuth": 3.1415926, "elevation": 0.6981317, "size": 0.3490659, "stops": -0.737, "temperature": 5600 }
-            ]
-        },
-        "clamshell": {
-            "illuminance": 2145.7,
-            "distance": 2.4,
-            "sky": "none",
-            "lamps": [
-                { "base": "softbox", "role": "key", "azimuth": 0, "elevation": 0.7853982, "size": 0.8726646, "stops": 0, "temperature": 5600 },
-                { "base": "softbox", "role": "fill", "azimuth": 0, "elevation": -0.6981317, "size": 1.0471976, "stops": -0.5146, "temperature": 5600 }
-            ]
-        },
-        "backlight": {
-            "illuminance": 2145.7,
-            "distance": 2.4,
-            "sky": "none",
-            "lamps": [
-                { "base": "softbox", "role": "key", "azimuth": 3.1415926, "elevation": 0.6108652, "size": 0.4363323, "stops": 0, "temperature": 5600 },
-                { "base": "softbox", "role": "fill", "azimuth": 0, "elevation": 0, "size": 1.0471976, "stops": -2, "temperature": 5600 }
-            ]
-        },
-        "underlight": {
-            "illuminance": 2145.7,
-            "distance": 2.4,
-            "sky": "none",
-            "lamps": [
-                { "base": "spot", "role": "key", "azimuth": 0, "elevation": -0.7853982, "size": 0.1745329, "stops": 0, "temperature": 4800 },
-                { "base": "softbox", "role": "fill", "azimuth": -0.3490659, "elevation": 0, "size": 1.0471976, "stops": -2.737, "temperature": 4800 }
-            ]
-        },
+        "loop": { "base": "rembrandt", "lamps": { "key": { "azimuth": 0.6632251, "elevation": 0.3490659, "size": 0.6108652, "temperature": 5200 }, "fill": { "stops": -1.737, "temperature": 5200 }, "rim": { "azimuth": -2.4783675, "stops": -0.5146, "temperature": 5200 } } },
+        "split": { "base": "rembrandt", "lamps": { "key": { "azimuth": 1.5707963, "elevation": 0, "size": 0.5235988, "temperature": 5600 }, "fill": { "stops": -3.6439, "temperature": 5600 }, "rim": null } },
+        "butterfly": { "base": "rembrandt", "lamps": { "key": { "azimuth": 0, "size": 0.5235988, "temperature": 5600 }, "fill": { "azimuth": 0, "elevation": -0.3490659, "stops": -1.152, "temperature": 5600 }, "rim": { "azimuth": 3.1415926, "stops": -0.737, "temperature": 5600 } } },
+        "clamshell": { "base": "rembrandt", "lamps": { "key": { "azimuth": 0, "size": 0.8726646, "temperature": 5600 }, "fill": { "azimuth": 0, "elevation": -0.6981317, "stops": -0.5146, "temperature": 5600 }, "rim": null } },
+        "backlight": { "base": "rembrandt", "lamps": { "key": { "azimuth": 3.1415926, "elevation": 0.6108652, "size": 0.4363323, "temperature": 5600 }, "fill": { "azimuth": 0, "stops": -2, "temperature": 5600 }, "rim": null } },
+        "underlight": { "base": "rembrandt", "lamps": { "key": { "emitter": "bulb", "azimuth": 0, "elevation": -0.7853982, "size": 0.1745329, "beam": 0.7853982 }, "fill": { "stops": -2.737 }, "rim": null } },
         "gloss": {
             "illuminance": 2145.7,
             "distance": 2.5,

@@ -1,11 +1,12 @@
 internal import Color
-public import CoreGraphics
+internal import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 internal import Foundation
 internal import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 public import ShadingLayout
 public import SwiftUI
@@ -13,10 +14,10 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct PixelSort: RenderedEffect {
-    public enum Path: Equatable, Sendable {
-        case line(Angle)
-        case motion(Warp.Motion.Vectors, field: motion_field)
+@DefaultedCodable @MemberwiseInit(.public) public struct PixelSort: RenderedEffect {
+    @TaggedCodable(tag: "kind") public enum Path: Equatable, Sendable {
+        case line(_ angle: Angle)
+        case motion(_ vectors: Warp.Motion.Vectors, field: motion_field)
 
         fileprivate var angle: Angle? {
             switch self {
@@ -72,7 +73,7 @@ internal import simd
         let headings: (rows: [SIMD4<Float>], columns: Int, refusal: RenderingError?) =
             switch path {
             case .line: ([], 0, nil)
-            case .motion(.texture, _): ([], 0, .textureInputs)
+            case .motion(.picture, _): ([], 0, .textureInputs)
             case .motion(.grid(let texels, let columns), let field) where columns > 0:
                 (field.laid(texels, columns: columns, over: frame.bounds.size.extent) { way, trust in simd_length_squared(way) > 0 ? trust * simd_normalize(way) : .zero }, columns, nil)
             }
@@ -88,13 +89,14 @@ internal import simd
 
     // --- [TEXTURES]
 
-    private func motion(session: ComputeEffectSession, in graph: borrowing PassGraph) throws(RenderingError) -> (picture: any MTLTexture, field: motion_field)? {
+    private func motion(over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (picture: any MTLTexture, field: motion_field)? {
         switch path {
         case .line: nil
-        case .motion(.texture(let picture), let field): (picture, field)
+        case .motion(.picture(let picture), let field):
+            try graph.texture(laying: picture.holding(.data), atAnySize: true, over: textures, in: frame).map { picture in (picture, field) }
         case .motion(.grid(let texels, let columns), let field):
             (
-                try session.instance(ObjectIdentifier(Path.self)).resources(of: Self.self, for: (texels, columns), in: graph) { allocator throws(RenderingError) in
+                try textures.session.instance(ObjectIdentifier(Path.self)).resources(of: Self.self, for: (texels, columns), in: graph) { allocator throws(RenderingError) in
                     let table = try ImageGPU.table(texels, on: allocator.device, rowWidth: columns)
                     allocator.track(table)
                     return table
@@ -112,7 +114,7 @@ internal import simd
         case let record?:
             let runs = try textures.session.resources(of: Self.self, for: (source.width, source.height), in: graph) { _ in TimedStream() }
             let interval = runs.interval(to: frame.context.time, in: &graph)
-            let motion = try motion(session: textures.session, in: graph)
+            let motion = try motion(over: textures, in: frame, into: &graph)
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
                 input, output, _ throws(RenderingError) in
                 [.plan(record.held.plan(of: input, along: motion, share: limit.picture, hold: Float(max(0, hold)), interval: Float(interval), into: output, stream: runs.stream))]

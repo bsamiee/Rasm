@@ -32,7 +32,7 @@
         <PlugInBody>$(_PlugInBodyDir)$(TargetName).dll</PlugInBody>
         <ProjectDepsFileName Condition="'$(ProjectDepsFileName)' == ''">$(TargetName).deps.json</ProjectDepsFileName>
         <ProjectDepsFilePath>$(TargetDir)$(_PlugInBodyDir)$(ProjectDepsFileName)</ProjectDepsFilePath>
-        <PlugInShellTypes>$(PlugInShellTypes)|T:$(MSBuildThisFileName).PlugIns.PlugInShell|T:$(MSBuildThisFileName).Render.RendererShell</PlugInShellTypes>
+        <PlugInShellTypes>$(PlugInShellTypes)|T:$(MSBuildThisFileName).PlugIns.PlugInBody|T:$(MSBuildThisFileName).PlugIns.SkinBody|T:$(MSBuildThisFileName).Render.RendererShell</PlugInShellTypes>
         <_PlugInAssetDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'PlugInAssets'))</_PlugInAssetDir>
         <_RhinoShellExt Condition="'$(_IsRhinoPlugInOutput)' == 'true' and '$(TargetExt)' != '.dll'">$(TargetExt)</_RhinoShellExt>
         <_RhinoShellExt Condition="'$(_IsRhinoPlugInOutput)' == 'true' and '$(_RhinoShellExt)' == ''">.rhp</_RhinoShellExt>
@@ -47,7 +47,7 @@
     <PropertyGroup Label="Rhino Plug-In" Condition="'$(_IsRhinoPlugInOutput)' == 'true'">
         <PublishDocumentationFile>false</PublishDocumentationFile>
         <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
-        <PlugInRegistrationTypes>$(PlugInRegistrationTypes)|T:$(MSBuildThisFileName).PlugIns.Registrations|T:$(MSBuildThisFileName).Render.RenderRegistrations</PlugInRegistrationTypes>
+        <PlugInRegistrationTypes>$(PlugInRegistrationTypes)|T:$(MSBuildThisFileName).PlugIns.Registration|T:$(MSBuildThisFileName).Render.RenderRegistrations</PlugInRegistrationTypes>
         <PlugInToolbarMember>P:$(MSBuildThisFileName).PlugIns.PlugInDefinition.Toolbars</PlugInToolbarMember>
         <_PlugInMark Condition="Exists('icons/mark.svg')">icons/mark.svg</_PlugInMark>
         <_PlugInTonedMark>$(_PlugInAssetDir)mark.svg</_PlugInTonedMark>

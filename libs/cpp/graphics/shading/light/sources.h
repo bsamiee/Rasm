@@ -503,7 +503,7 @@ struct Light {
             const Part part = part_seen(face, lobe.leaving(), sight.heading);
             const float3 whole = 4.0F * part.area() * face.normal();
             const float finest = masks().finest(point, whole, face.at(part.mean), part.area() * metal::max(pictured(), graded() ? graded_points : 0.0F));
-            const Steps<most_points> points(metal::max(finest, float(Response::fewest)));
+            const Steps<most_points> points(metal::max(finest, response.fewest));
             const float share = 1.0F / float(points.count);
             const auto to_cosine = lobe.to_cosine();
             const float middle = metal::length(face.at(part.mean));
@@ -518,7 +518,7 @@ struct Light {
                 const float weight = nearness * nearness * nearness * (covers(at) ? 1.0F : outside);
                 const Incidence met{.outside = toward, .inside = within, .radius = breadth / distance, .density = lobe.density(to_cosine * within)};
                 const float3 passed = patterned(face, at, share * part.area()) * masks().passed(point, share * whole, offset);
-                return Gathered{before.answered + weight * response(met) * passed, before.passed + weight * met.density * passed, before.whole + weight * met.density};
+                return Gathered{before.answered + weight * response.value(met) * passed, before.passed + weight * met.density * passed, before.whole + weight * met.density};
             });
             const float scale = safe_div(sight.share, sum.whole);
             return {scale * sum.answered, scale * sum.passed};
@@ -540,12 +540,12 @@ struct Light {
             const Light_sample step = shone(point, face, steps.count > 1U ? spot(fibonacci_point(index, steps.count, float2(0.5F)).square.yx) : float2(0.0F), share);
             const float seen = safe_div(share, step.density);
             const float3 passed = seen * step.passed;
-            return Lit{sum.answered + passed * response(Incidence{.outside = step.direction, .inside = step.direction, .radius = metal::sqrt(M_1_PI_F * seen)}), sum.passed + passed};
+            return Lit{sum.answered + passed * response.value(Incidence{.outside = step.direction, .inside = step.direction, .radius = metal::sqrt(M_1_PI_F * seen)}), sum.passed + passed};
         };
         return covered > 0.0F ? fold(steps, Lit{}, stepped) : Lit{};
     }
 
-    auto irradiance(const float3 point, const float3 normal) const -> float3 { return M_PI_F * float3(held.radiance) * received(point, Mirror_lobe::lambertian(normal), Cosine_response{}).passed; }
+    auto irradiance(const float3 point, const float3 normal) const -> float3 { return M_PI_F * float3(held.radiance) * received(point, Mirror_lobe::lambertian(normal), cosine_response()).passed; }
 
 private:
     static constexpr constant uint most_corners = 24U;
@@ -741,7 +741,7 @@ struct Lamps {
         return summed(response.metamerism, fluorescence{}, [&](const Light light) { return light.gathered(point, fineness, response); }).radiance;
     }
 
-    auto irradiance(const float3 point, const float3 normal) const -> float3 { return M_PI_F * received(point, Mirror_lobe::lambertian(normal), Cosine_response{}).radiance; }
+    auto irradiance(const float3 point, const float3 normal) const -> float3 { return M_PI_F * received(point, Mirror_lobe::lambertian(normal), cosine_response()).radiance; }
 
     // --- [SPECTRA]
 
@@ -825,7 +825,8 @@ struct Occluded_surroundings {
     template <typename Response>
     auto received(const Mirror_lobe lobe, const Response response, const fluorescence body = {}) const -> Received {
         const Foreground seen = front(lobe);
-        const auto passing = seen_through(response, seen.transmittance, [&](const Incidence at) { return seen.transmittance * response(at); });
+        const auto passed = [&](const Incidence at) { return seen.transmittance * response.value(at); };
+        const Light_response passing{seen.transmittance * response.color, passed, response.metamerism, response.fewest, response.flashing};
         const Received beyond = metal::any(seen.transmittance > 0.0F) ? around.received(seen.lobe, passing, body) : Received{};
         const float3 excited = body.yield > 0.0F ? lamp_emitter{}.fluoresced(body, seen.radiance) + seen.transmittance.b * beyond.glow : float3(0.0F);
         return {response.color * seen.radiance + beyond.radiance, excited};

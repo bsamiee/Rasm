@@ -11,12 +11,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { shading_symmetry_turns = 64, shading_border_sides = 64 };
-
-#ifdef __METAL_VERSION__
-constexpr constant uint pattern_most_moves = 12U;
-constexpr constant uint pattern_most_visits = 1024U;
-#endif
+enum { shading_symmetry_turns = 64 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,34 +32,7 @@ typedef struct SUBJECT(pattern) shading_symmetry {
     uint32_t reversing PARAMETER(parameter_unit_one, 0, 15, "Sum of the moves that change over with under, or one color with the other: 1 a turn, 2 the reflection, 4 the first step, 8 the second");
 } shading_symmetry;
 
-// --- [BORDERS]
-
-typedef enum __attribute__((enum_extensibility(closed))) shading_border_corner : uint32_t {
-    shading_border_corner_mitered MEANING("Both runs reach the diagonal and meet there as mirror images"),
-    shading_border_corner_squared MEANING("Runs stop at a square with a piece of its own"),
-    shading_border_corner_round MEANING("One run bends around every corner")
-} shading_border_corner;
-
-#ifdef __METAL_VERSION__
-template <int N>
-struct Border_place;
-#endif
-
-typedef struct SUBJECT(pattern) shading_border {
-    packed_float2 half_extent PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Half the width and height of the outer edge. An outline with equal sides takes the first, from the middle to a side")
-        SUBJECT(pattern);
-    float width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Breadth of the border, inward from its outer edge, 0 for none") SUBJECT(pattern);
-    float radius PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Radius of the outer edge at a round corner") SUBJECT(pattern);
-    uint32_t sides PARAMETER(parameter_unit_one, 0, shading_border_sides, "Sides of the outline: 4 for a rectangle, 3 or 5 and up for equal sides, fewer for a ring") SUBJECT(pattern);
-    shading_border_corner corner SUBJECT(pattern);
-#ifdef __METAL_VERSION__
-    template <int N>
-    auto operator()(Dual_vector<2, N> at, float period) const -> Border_place<N>;
-#endif
-} shading_border;
-
 static_assert(sizeof(shading_symmetry) == 24U && alignof(shading_symmetry) == 4U);
-static_assert(sizeof(shading_border) == 24U && alignof(shading_border) == 4U);
 
 #ifdef __METAL_VERSION__
 
@@ -133,6 +101,9 @@ struct Pattern_move {
 };
 
 struct Repeating_pattern {
+    static constexpr constant uint most_moves = 12U;
+    static constexpr constant uint most_visits = 1024U;
+
     shading_symmetry symmetry;
     Repeating_lattice lattice;
     metal::float2x2 steps MEANING("Its two steps in the frame it is stated in, where every search runs");
@@ -191,7 +162,7 @@ struct Repeating_pattern {
                 const Pattern_move next = followed(held.made);
                 return Orbit{next, meets(next(middle), other)};
             };
-            return fold(Steps<pattern_most_moves>(most), Orbit{stated(), met}, turned, [](const Orbit held) { return !held.met; });
+            return fold(Steps<most_moves>(most), Orbit{stated(), met}, turned, [](const Orbit held) { return !held.met; });
         };
         const float2 reflection = reflected()(middle);
         const uint own = rosette() ? meets(spin * middle, middle) ? 1U : turns() : until(middle, false, turns()).made.turn;
@@ -262,11 +233,11 @@ struct Repeating_pattern {
             const float2 across = span(from.x, along.x, half_extent.x);
             const float2 above = span(from.y, along.y, half_extent.y);
             const float2 columns = whole(float2(metal::max(across.x, above.x), metal::min(across.y, above.y)), open.x);
-            return Row{made, held.next + uint(!further), held.moves, row, met ? int(rows.y) : row, int(columns.x), met ? Steps<pattern_most_visits>(columns.y - columns.x + 1.0F).count : 0U};
+            return Row{made, held.next + uint(!further), held.moves, row, met ? int(rows.y) : row, int(columns.x), met ? Steps<most_visits>(columns.y - columns.x + 1.0F).count : 0U};
         };
         const auto stepped = [&](const Row held, const uint item, const T state)
                                  __attribute__((always_inline)) { return visit(state, copy(held.made, at.site + counted(float2(float(held.first + int(item)), float(held.row))))); };
-        return fold_sources(Steps<pattern_most_visits>(), Row{stated(), 0U, moves, 0, 0, 0, 0U}, start, entered, stepped);
+        return fold_sources(Steps<most_visits>(), Row{stated(), 0U, moves, 0, 0, 0, 0U}, start, entered, stepped);
     }
 
 private:
@@ -334,7 +305,7 @@ private:
             return with<&Reached::made>(nearer(held, turn, float2(0.0F), move(turn)(figure.middle)), reflected());
         };
         const Reached start{stated(), {0U, float2(0.0F), figure.middle}, INFINITY};
-        return rosette() ? fold(Steps<2U>(figure.moves / figure.turns), start, turned).spot : fold(Steps<pattern_most_moves>(figure.moves), start, stepped).spot;
+        return rosette() ? fold(Steps<2U>(figure.moves / figure.turns), start, turned).spot : fold(Steps<most_moves>(figure.moves), start, stepped).spot;
     }
 
     auto walled(const Pattern_figure figure, const float2 point, const Spot own) const -> Wall {
@@ -375,45 +346,12 @@ private:
         };
         const Wall start{own, float2(0.0F), INFINITY, INFINITY};
         const auto sectors = [&] { return fold(Steps<6U>(figure.turns > 1U || figure.moves > 1U ? 3U * (figure.moves / figure.turns) : 0U), start, swept); };
-        const auto lattices = [&] { return fold(Steps<pattern_most_moves>(figure.moves), Around{stated(), fold(Steps<3U>(), start, stepped)}, turned).wall; };
+        const auto lattices = [&] { return fold(Steps<most_moves>(figure.moves), Around{stated(), fold(Steps<3U>(), start, stepped)}, turned).wall; };
         return rosette() ? sectors() : lattices();
     }
 };
 
-// --- [BORDERS]
-
-template <int N>
-struct Border_place {
-    Dual<N> along MEANING("Repeats along the run from the nearest corner, from its start in a run without corners");
-    Dual<N> across MEANING("Share of the breadth, 0 at the outer edge and 1 at the inner");
-    float mirrored MEANING("-1 on the half of a side whose figure is a mirror image, 1 elsewhere");
-    float fold MEANING("Distance to the nearest line a figure is mirrored in, infinite where none is");
-    uint side;
-    int repeat MEANING("Number of the repeat, counted counterclockwise from the start of its side");
-    bool corner MEANING("In the square of a corner, whose own place runs from 0 to 1 along both sides");
-
-    auto inside() const -> bool { return across.value >= 0.0F && across.value <= 1.0F; }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [PATTERNS]
-
-static inline auto shortest_steps(const metal::float2x2 cell) -> metal::float2x2 {
-    struct Reduced {
-        metal::float2x2 steps;
-        bool settled;
-    };
-
-    const auto reduced = [](const uint, const Reduced held) {
-        const bool ordered = metal::length_squared(held.steps[0]) <= metal::length_squared(held.steps[1]);
-        const float2 shorter = held.steps[int(!ordered)];
-        const float2 longer = held.steps[int(ordered)];
-        const float times = metal::rint(metal::dot(shorter, longer) / metal::length_squared(shorter));
-        return Reduced{metal::float2x2(shorter, longer - times * shorter), times == 0.0F};
-    };
-    return fold(Steps<16U>(), Reduced{cell, false}, reduced, [](const Reduced held) { return !held.settled; }).steps;
-}
 
 [[gnu::always_inline]] static inline auto repeating(const shading_symmetry symmetry, const metal::float2x2 steps, const Pattern_period period = {}, const float angle = 0.0F) -> Repeating_pattern {
     const metal::float2x2 frame = rotation(angle);
@@ -461,75 +399,6 @@ static inline auto shortest_steps(const metal::float2x2 cell) -> metal::float2x2
         open,
         missing
     };
-}
-
-// --- [BORDERS]
-
-template <int N>
-[[gnu::always_inline]] inline auto shading_border::operator()(const Dual_vector<2, N> at, const float period) const -> Border_place<N> {
-    struct Side {
-        Dual<N> depth;
-        Dual<N> tangent;
-        float length;
-        float lean;
-        uint number;
-    };
-
-    const float2 half_size(half_extent);
-    const float2 place = at.value();
-    const auto whole = [&](const float length) { return metal::max(Lattice_repeat::fitted(float2(length, 0.0F), float2(period)).count.x, 1.0F); };
-    const auto boxed = [&] {
-        const bool level = half_size.y - metal::abs(place.y) < half_size.x - metal::abs(place.x);
-        const int lane = int(level);
-        const float outward = place[lane] < 0.0F ? -1.0F : 1.0F;
-        return Side{half_size[lane] - at[lane] * outward, at[1 - lane] * (level ? -outward : outward), 2.0F * half_size[1 - lane], 1.0F, uint(level) + 2U * uint(outward < 0.0F)};
-    };
-    const auto equal = [&] {
-        const float share = float(sides) / math_tau;
-        const float number = metal::rint(metal::any(place != 0.0F) ? metal::precise::atan2(place.y, place.x) * share : 0.0F);
-        const float2 heading = bearing(number / share);
-        const float lean = metal::tan(M_PI_F / float(sides));
-        return Side{half_size.x - dot(at, heading), dot(at, float2(-heading.y, heading.x)), 2.0F * half_size.x * lean, lean, uint(int(number) + int(sides)) % sides};
-    };
-    const auto cornered = [&](const Side side) {
-        const bool squared = corner == shading_border_corner_squared;
-        const float reach = width * side.lean;
-        const float run = side.length - 2.0F * reach;
-        const Dual<N> passed = 0.5F * side.length - abs(side.tangent);
-        const float count = whole(squared ? run : side.length);
-        const float pace = run > 0.0F ? (squared ? count : count - 2.0F * safe_div(reach, period)) / run : safe_div(1.0F, period);
-        const bool near = passed.value < reach;
-        const Dual<N> along = near ? (squared ? passed / reach : passed * safe_div(1.0F, period)) : (passed - reach) * pace + (squared ? 0.0F : safe_div(reach, period));
-        const bool past = side.tangent.value > 0.0F;
-        const float middle = metal::abs(side.tangent.value);
-        const float diagonal = metal::abs(passed.value - side.depth.value * side.lean) * metal::rsqrt(1.0F + side.lean * side.lean);
-        return Border_place<N>{
-            along,
-            side.depth / width,
-            past ? -1.0F : 1.0F,
-            squared ? (near ? INFINITY : metal::min(middle, passed.value - reach)) : metal::min(middle, diagonal),
-            side.number,
-            int(metal::floor(past ? count - along.value : along.value)),
-            squared && near
-        };
-    };
-    const auto ringed = [&] {
-        const float count = whole(math_tau * (half_size.x - 0.5F * width));
-        const Dual<N> along = metal::any(place != 0.0F) ? turn(at[0], at[1]) * count : Dual<N>(0.0F);
-        return Border_place<N>{along, (half_size.x - length(at)) / width, 1.0F, INFINITY, 0U, int(metal::floor(along.value)), false};
-    };
-    const auto rounded = [&](const Side side) {
-        const float reach = metal::clamp(radius, 0.0F, metal::min(half_size.x, half_size.y));
-        const float quarter = half_size.x + half_size.y + (M_PI_2_F - 2.0F) * reach;
-        const Dual<N> past = abs(side.tangent) - (0.5F * side.length - reach);
-        const Dual<N> inner = reach - side.depth;
-        const bool bent = past.value > 0.0F;
-        const Dual<N> run = side.length * 0.5F - reach + (bent ? turn(inner, past) * (math_tau * reach) : past);
-        const float start = float(side.number) * quarter + half_size.y + (M_PI_4_F - 1.0F) * reach;
-        const Dual<N> along = (start + (side.tangent.value < 0.0F ? -run : run)) * (0.25F * whole(4.0F * quarter) / quarter);
-        return Border_place<N>{along, (bent ? reach - length(inner, past) : side.depth) / width, 1.0F, INFINITY, 0U, int(metal::floor(along.value)), false};
-    };
-    return sides < 3U ? ringed() : sides == 4U ? (corner == shading_border_corner_round ? rounded(boxed()) : cornered(boxed())) : cornered(equal());
 }
 
 #endif

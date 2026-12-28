@@ -113,22 +113,26 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
     const Nap_lie lie = lying(0.0F);
 
     const Surface_state bare = held.replaced(dielectric_surface(float3(skin), 0.6F), skinned, held.constituent);
-    const auto wooled = [&] {
+    const auto wooled = [&](const Dual<2> covered) -> Surface_state {
         const float kept = metal::min(cut(wool.strands.length), 1.0F);
         const material_strands turned = with<&material_strands::orientation>(wool.strands, wool.strands.orientation + anatomy.heading);
         const material_hairs own = with<&material_hairs::strands, &material_hairs::lift, &material_hairs::shorn>(wool, turned, wool.lift * kept, 1.0F - kept * (1.0F - wool.shorn));
         const Surface_state laid = own.brushed(bare, bare.surface.opacity).state;
-        return laid.with<&Surface_state::surface>(lie.combed(laid.surface, at));
+        return laid.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(
+            lie.combed(laid.surface, at), mix(laid.height, bare.height, covered), mix(laid.coat, bare.coat, covered));
     };
-    const Surface_state beneath = wool.fuzz > 0.0F || wool.strands.active() ? wooled() : bare;
 
-    const auto covered = [&] {
+    struct Locked {
+        Cloth_sample hair;
+        float lit;
+    };
+
+    const metal::float2x2 texel(at.dx.xy, at.dy.xy);
+    const auto locked = [&]() -> Locked {
         const Lattice_repeat grid = Lattice_repeat::fitted(held.period.on(at), float2(locks.pitch));
         const Tuft_yarn bundle{guard.diameter * metal::sqrt(hairs * grid.pitch.x * grid.pitch.y / packed), 1.0F - guard.clumping, guard.diameter};
         const float reach = whole * left;
-        const float slope = metal::length(lie.lean);
         const Tuft_growth mean = coat.averaged(lie, 0.0F, reach, groomed.looped);
-        const metal::float2x2 texel(at.dx.xy, at.dy.xy);
         const metal::float2x2 inverse = inverted(texel);
         const Tuft_canopy canopy = groomed.canopy(point, texel, grid, mean, reach * metal::rsqrt(1.0F + metal::length_squared(mean.lean)), bundle);
 
@@ -168,10 +172,12 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
             const float inside = safe_div(1.0F, sum.cover);
             const float place = sum.place * inside;
             const float stretch = metal::sqrt(12.0F * metal::max(sum.spread * inside - place * place, 0.0F));
-            const float3 shown = dyed(point - lie.leaning() * (place * reach), place * left, stretch * left, 0U, 0.0F);
+            const float3 shown = dyed(point - Nap_lie{canopy.lean}.leaning() * (place * reach), place * left, stretch * left, 0U, 0.0F);
             const float flatness = 1.0F - groomed.compression;
-            const float2 heading = slope > 0.0F ? lie.lean / slope : float2(1.0F, 0.0F);
-            const float fan = metal::length(float3(guard.disorder, nap.turning * uniform, metal::length(float2(groomed.disorder, nap.disorder)) / metal::max(slope, 1.0F)));
+            const float slope = metal::length(canopy.lean);
+            const float2 heading = slope > 0.0F ? canopy.lean / slope : float2(1.0F, 0.0F);
+            const float2 astray = float2(nap.turning * uniform, nap.disorder / metal::max(slope, 1.0F)) * metal::sqrt(canopy.mingled);
+            const float fan = metal::length(float4(guard.disorder, groomed.disorder / metal::max(slope, 1.0F), astray));
             const Dual<2> stand = canopy.stand * (sum.height * inside) + hidden(Dual<2>(0.0F, float2(-heading.y, heading.x)), 4.0F / 3.0F * flatness * flatness) + hidden(float3(canopy.hidden, 0.0F));
             const Cloth_sample laid = Cloth_sample::lying(
                 with<&material_fiber::disorder>(guard, fan), shown, float3(heading * canopy.lay.x, canopy.lay.y), float3(0.0F, 0.0F, 1.0F), stand, 0.5F * guard.roundness * guard.roundness, 0U);
@@ -224,14 +230,13 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
             return deeper > 0x1p-8F ? front + thatched(safe_div(layers.beneath, canopy.stand.value)) * Dual<2>(deeper) : front;
         };
         const Cloth_sample near = resolution > 0.0F ? parted() * Dual<2>(resolution) : Cloth_sample{};
-        const Cloth_sample seen = resolution < 1.0F ? near + thatched(FLT_MAX) * (thatch * (1.0F - resolution)) : near;
-
-        const Dual<2> area = seen.area().pulled_back(texel);
-        const float shelter = beneath.local_visibility * (1.0F - nap.lost(canopy.layers)) * (1.0F - area.value);
-        return seen.bedded(beneath).with<&Surface_state::local_visibility, &Surface_state::pores>(shelter + bare.local_visibility * seen.open, mix(beneath.pores, 1.0F - packed, area));
+        return {resolution < 1.0F ? near + thatched(FLT_MAX) * (thatch * (1.0F - resolution)) : near, 1.0F - nap.lost(canopy.layers)};
     };
-    const Surface_state furred = metal::min3(nap.length, hairs, float(locks.strands)) > 0.0F && metal::min(locks.pitch.x, locks.pitch.y) > 0.0F ? covered() : beneath;
-    return furred.with<&Surface_state::moisture>(max(held.moisture.field(), wet));
+    const Locked coated = metal::min3(nap.length, hairs, float(locks.strands)) > 0.0F && metal::min(locks.pitch.x, locks.pitch.y) > 0.0F ? locked() : Locked{Cloth_sample{}, 1.0F};
+    const Dual<2> area = saturate(coated.hair.area().pulled_back(texel));
+    const Surface_state beneath = area.value < 1.0F - 0x1p-8F && (wool.fuzz > 0.0F || wool.strands.active()) ? wooled(area) : bare;
+    return coated.hair.bedded(beneath).with<&Surface_state::local_visibility, &Surface_state::pores, &Surface_state::moisture>(
+        beneath.local_visibility * coated.lit * (1.0F - area.value) + bare.local_visibility * coated.hair.open, mix(beneath.pores, 1.0F - packed, area), max(held.moisture.field(), wet));
 }
 
 #endif

@@ -148,7 +148,7 @@ public static class Definitions {
             => (from id in IO.lift(() => definition.Id)
                 from local in Local(doc, id)
                 from members in Conversions.Rows(local.GetObjects()).MapM(member => Member(doc, member))
-                let archive = Conversions.Present(local.IsLinkedType, local.SourceArchive).Bind(path => References.Resolve(Conversions.Present(path), host: Links.Holder(doc)))
+                let archive = Conversions.Present(local.IsLinkedType, local.SourceArchive).Bind(path => References.Resolve(Conversions.Present(path), host: doc.SavedFile))
                     .Map(static path => ContentHash.CreateFromFile(path.To()).Sha1ContentHash).IfNone([])
                 let metadata = DefinitionMetadata.Of(local)
                 let userStrings = toSeq(UserText.Of(local.GetUserStrings()).AsEnumerable<(string Key, string Value)>().OrderBy(static pair => pair.Key, StringComparer.Ordinal))

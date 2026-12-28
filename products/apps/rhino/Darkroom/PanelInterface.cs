@@ -85,8 +85,8 @@ internal static class PanelInterface {
     internal static Fin<Guid> IdOf(Key key) => key is Key.Named { Name: var name } && Guid.TryParseExact(name, "D", out Guid id) ? id : Fault.Of(FinishingReason.Missing, key);
 
     private static IO<Unit> OpenMaterials(RhinoDoc document, CultureInfo culture)
-        => IO.lift(static () => InstalledPlugIns.Identity(Materials).ToOption()).OnMainThread.Bind(plugIn => plugIn.Match(
-            Some: id => InstalledPlugIns.Load(id)
+        => InstalledPlugIns.Find(Materials).Bind(plugIn => plugIn.Match(
+            Some: info => InstalledPlugIns.Load(info.Id)
                 .Bind(_ => new Macro(Materials, []).Completed(document)),
             None: () => Contents.ShowMaterials(document)
                 >> Notify(document, Wording.Write(culture, "Picture.InstallMaterials", ("package", Materials)))));
@@ -104,7 +104,7 @@ internal static class PanelInterface {
         new SKMatrix(0.86f, -0.60f, 0f, 0.19f, 0.36f, 0f, 0.02f, -0.06f, 1f),
         new StyleLength(470f),
         Factor.Unit,
-        new Limits(Some(new StyleLength(36f)), Some(new StyleLength(94f)))) {
+        Sizing.Content with { Min = new StyleLength(36f), Max = new StyleLength(94f) }) {
         Callout = Side.Trailing,
     };
 

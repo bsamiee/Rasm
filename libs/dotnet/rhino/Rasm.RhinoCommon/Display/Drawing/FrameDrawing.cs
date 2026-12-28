@@ -40,6 +40,8 @@ public static class FrameDrawing {
 
         private double Density => pipeline.DpiScale is > 0f and var density ? density : 1d;
 
+        internal double DotsPerPixel => pipeline.Scale.Pixel * pipeline.Density;
+
         [Description("In pixels of 1/96 inch on screen, which Rhino multiplies by the scale of the screen itself for pens and points")]
         public Option<double> PixelsOf(DrawnLength length, Point3d at)
             => length switch {
@@ -66,18 +68,7 @@ public static class FrameDrawing {
                     DrawnLength.Model { Units: var units } => (units, CoordinateSystem.World),
                 },
                 None: () => (stated.Thickness * (stated.ThicknessSpace is CoordinateSystem.Screen ? pixel : 1d), stated.ThicknessSpace));
-            float factor = stated.Thickness > 0f ? (float)(thickness / stated.Thickness) : 1f;
-            DisplayPen pen = stated.Duplicate();
-            pen.ThicknessSpace = space;
-            pen.HaloThickness *= factor;
-            pen.PatternScale *= stated.PatternLengthInWorldUnits ? 1f : (float)pixel;
-            pen.Thickness = stated.Thickness > 0f || width.IsSome ? (float)thickness : 0f;
-            _ = stated.TaperAsArray() switch {
-                [var start, var middle, var end] => fun(() => pen.SetTaper(start.Y * factor, end.Y * factor, new Point2f(middle.X, middle.Y * factor)))(),
-                [var start, var end] => fun(() => pen.SetTaper(start.Y * factor, end.Y * factor, new Point2f(0f, -1f)))(),
-                _ => unit,
-            };
-            return pen;
+            return stated.Sized(thickness, space, pixel);
         }
 
         internal float PixelsOf(DisplayPen stated, Option<DrawnLength> width, Point3d at)
@@ -93,7 +84,7 @@ public static class FrameDrawing {
 
         [Description("Where a flat drawing goes in the picture drawn. The area is stated in pixels of 1/96 inch from the upper left of a view of the size given, so it keeps its place and size on every screen, in a print and across the tiles of a large capture")]
         public RectangleF Placed(Func<SizeF, RectangleF> area) {
-            float scale = (float)(pipeline.Scale.Pixel * pipeline.Density);
+            float scale = (float)pipeline.DotsPerPixel;
             Rectangle whole = pipeline.IsInTiledDraw(out Size full, out Rectangle tile) ? new Rectangle(-tile.X, -tile.Y, full.Width, full.Height)
                 : pipeline.Viewport is { ViewportType: ViewportType.DetailViewport, Bounds: var detail } ? detail
                 : new Rectangle(System.Drawing.Point.Empty, pipeline.FrameSize);
@@ -130,6 +121,25 @@ public static class FrameDrawing {
         public unsafe Fin<Unit> DrawCapturedFrame(ViewportInfo destination, bool refresh = true)
             => Try.lift(pipeline.Flush).Run().Bind(_ => Native.Value<Unit>(destination, _ => HostNative.rhino_frame_draw_captured(
                 (CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), (ON_Viewport*)Interop.NativeNonConstPointer(destination), refresh), pipeline, destination));
+    }
+
+    // --- [PENS]
+
+    extension(DisplayPen pen) {
+        internal DisplayPen Sized(double thickness, CoordinateSystem space, double pattern) {
+            float factor = pen.Thickness > 0f ? (float)(thickness / pen.Thickness) : 1f;
+            DisplayPen sized = pen.Duplicate();
+            sized.ThicknessSpace = space;
+            sized.HaloThickness *= factor;
+            sized.PatternScale *= pen.PatternLengthInWorldUnits ? 1f : (float)pattern;
+            sized.Thickness = (float)thickness;
+            _ = pen.TaperAsArray() switch {
+                [var start, var middle, var end] => fun(() => sized.SetTaper(start.Y * factor, end.Y * factor, new Point2f(middle.X, middle.Y * factor)))(),
+                [var start, var end] => fun(() => sized.SetTaper(start.Y * factor, end.Y * factor, new Point2f(0f, -1f)))(),
+                _ => unit,
+            };
+            return sized;
+        }
     }
 
     // --- [PIXELS]

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -264,6 +265,10 @@ constexpr auto with_scalar(parameter_scalar scalar, Visit visit) {
 #undef PARAMETER_VISIT
     }
     __builtin_verbose_trap("parameter_scalar", "the scalar is no enumerator");
+}
+
+inline auto stored(parameter_scalar scalar, double value) -> double {
+    return with_scalar(scalar, [&]<typename Number> { return std::integral<Number> ? value : static_cast<double>(static_cast<Number>(value)); });
 }
 
 template <typename Value>

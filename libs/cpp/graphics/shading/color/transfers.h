@@ -70,6 +70,14 @@ static_assert(__builtin_offsetof(shading_transfer, power) == 196U && __builtin_o
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+PRESET Log_curve_parameters shading_working_logarithm = {
+    .log2_slope = {0.04F, 0.04F, 0.04F},
+    .log_side_offset = {0.49895725F, 0.49895725F, 0.49895725F},
+    .linear_side_slope = {1.0F, 1.0F, 1.0F},
+    .has_camera = 1U,
+    .linear_side_break = {0.00017578125F, 0.00017578125F, 0.00017578125F},
+    .linear_slope = {328.29327F, 328.29327F, 328.29327F}
+};
 PRESET shading_transfer shading_transfer_acescc = {
     .law = shading_transfer_law_logarithmic,
     .below = shading_transfer_below_clipped,

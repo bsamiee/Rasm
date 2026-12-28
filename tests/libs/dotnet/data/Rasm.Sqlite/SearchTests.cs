@@ -34,7 +34,7 @@ public sealed class SqliteSearchTests(Fixtures fixtures) : SearchTests("unicode6
         SqliteAddress database = new(path, Sheets);
         await using (Store seed = await database.Open(Now).RunAsync(token)) {
             _ = await seed.Run(Tables.Write<Sheet>(WriteMode.Insert, [new(1, "oak", "tree"), new(2, "oak", "wood")])).RunAsync(token);
-            _ = await seed.Run(Tables.Delete(Filter.Compare(static (Sheet row) => row.Id, 2))).RunAsync(token);
+            _ = await seed.Run(Tables.Delete(Filter.Of(static (Sheet row) => row.Id == 2))).RunAsync(token);
         }
 
         await using (SqliteConnection db = new(new SqliteConnectionStringBuilder { DataSource = path.To(), Pooling = false }.ConnectionString)) {
@@ -77,7 +77,7 @@ public sealed class SqliteSearchTests(Fixtures fixtures) : SearchTests("unicode6
         long[] before;
         await using (Store seed = await new SqliteAddress(path, Labels([])).Open(Now).RunAsync(token)) {
             _ = await seed.Run(Tables.Write<Label>(WriteMode.Insert, [new("gone", "wood"), new("kept", "oak")])).RunAsync(token);
-            _ = await seed.Run(Tables.Delete(Filter.Compare(static (Label row) => row.Code, "gone"))).RunAsync(token);
+            _ = await seed.Run(Tables.Delete(Filter.Of(static (Label row) => row.Code == "gone"))).RunAsync(token);
             before = await seed.Run(identities).RunAsync(token);
         }
 
@@ -121,7 +121,7 @@ public sealed class SqliteSearchTests(Fixtures fixtures) : SearchTests("unicode6
         await using Store store = await new SqliteAddress(Schema: Points(VectorIndexKind.Flat, VectorQuantization.Float32, dimensions: 2)).Open(Now).RunAsync(token);
         _ = await store.Run(Tables.Write<Point>(WriteMode.Insert, [new(1, Visible: true, new float[] { 0, 0 }), new(2, Visible: true, new float[] { 1, 0 })])).RunAsync(token);
         _ = await store.Run(Tables.Write<Point>(WriteMode.Upsert, [new(1, Visible: true, new float[] { 3, 4 })])).RunAsync(token);
-        _ = await store.Run(Tables.Delete(Filter.Compare(static (Point row) => row.Id, 2))).RunAsync(token);
+        _ = await store.Run(Tables.Delete(Filter.Of(static (Point row) => row.Id == 2))).RunAsync(token);
         SearchRequest origin = new(Nearest: new ReadOnlyMemory<float>(new float[2]));
         Hit<Point> hit = Assert.Single(await store.Run(SearchIndex.Query<Point>(origin, 2)).RunAsync(token));
         Assert.Equal(1, hit.Value.Id);

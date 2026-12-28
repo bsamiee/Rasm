@@ -82,3 +82,17 @@ struct Swept_line {
     };
     output.write(line.sign != 0.0F ? swept() : line.value(source, position), pixel);
 }
+
+[[kernel]] void imaging_extremum_table(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> source [[texture(1)]],
+    metal::texture2d<float, metal::access::read> table [[texture(2)]],
+    constant float& radius [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    const uint2 extent = texture_extent(table);
+    const float sign = metal::sign(radius);
+    const float4 peak = fold(Steps<uint(extremum_longest_side) * uint(extremum_longest_side)>(extent.x * extent.y), float4(-INFINITY), [&](const uint index, const float4 held) {
+        const uint2 place(index % extent.x, index / extent.x);
+        return metal::max(held, sign * clamped(source, int2(position), int2(place) - int2(extent / 2U)) - table.read(place).r);
+    });
+    output.write(sign * peak, position);
+}

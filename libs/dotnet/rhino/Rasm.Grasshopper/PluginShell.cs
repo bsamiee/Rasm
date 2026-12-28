@@ -96,7 +96,7 @@ public static class Hosting {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public static class PluginShell {
-    public static PluginMembers PlugIn<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<IPlugInDefinition> {
+    public static PluginMembers PlugIn<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<PlugInDefinition> {
         Assembly body = typeof(TDefinition).Assembly;
         return Members(host, body, hosted, hosted.Choose(static item => Optional(item as Hosted.Plugin)), () => Session.Run(
             from id in IO.lift(Conversions.Identified(body))

@@ -1,4 +1,6 @@
+using System.Text.Json.Nodes;
 using CsCheck;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Testing;
@@ -34,5 +36,17 @@ public sealed class PreferenceTests {
 
         Assert.Equal((1, 2), (first.Value, last.Value));
         Assert.Equal(Seq(rejected, rollback), Assert.IsType<ManyErrors>(failure).Errors);
+    }
+
+    [Fact]
+    public async Task ASettingOfAnEarlierVersionTakesItsStepOnceAndKeepsWhatIsWrittenAfterIt() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        Atom<Option<string>> text = Atom(Some("215"));
+        PreferenceSource source = fun((string _) => Preference.Of(text.ValueIO, next => text.SwapIO(_ => next).Map(unit)));
+        Preference<double> thickness = Preference.Of(source, new Key.Named("Thickness"), 0.1d, migrations: [static node => JsonValue.Create(node.GetValue<double>() / 1000d)]);
+
+        Assert.Equal(0.215d, await thickness.Read.RunAsync(token));
+        await thickness.Write(0.3d).RunAsync(token);
+        Assert.Equal(0.3d, await thickness.Read.RunAsync(token));
     }
 }

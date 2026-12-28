@@ -25,19 +25,18 @@ public sealed class MaterialForming(TimeProvider clock) : DesignForming {
     public override IO<Option<PixelFrame>> Picture(MaterialDesign design, DesignPicture asked)
         => (from library in MetalMaterials.For(design)
             from scene in IO.lift(() => Scene(design, asked))
+            let sampling = asked.Samples.Map(static samples => new SceneSampling { Samples = samples }).IfNone(static () => new SceneSampling())
             from drawn in asked.Subject.Match(
-                Some: subject => library.Scenes.Follow(subject, scene, asked.Extent),
-                None: () => library.Scenes.Draw(scene, asked.Extent).Map(static frame => Some(frame)))
+                Some: subject => library.Scenes.Follow(subject, scene, asked.Extent, sampling: sampling),
+                None: () => library.Scenes.Draw(scene, asked.Extent, sampling).Map(static frame => Some(frame)))
             from picture in drawn.Traverse(frame => use(() => frame).Bind(static held => held.Pixels)).As()
             select picture).Bracket();
 
     private static Fin<MaterialScene> Scene(MaterialDesign design, DesignPicture asked) {
-        MaterialScene scene = MaterialScene.Swatch(design, asked.Width, asked.Extent, asked.Margin) with {
-            Sampling = asked.Samples.Map(static samples => new SceneSampling { Samples = samples }).IfNone(static () => new SceneSampling()),
-        };
+        MaterialScene scene = MaterialScene.Swatch(design, asked.Width, asked.Extent, asked.Margin);
         return asked.Orthographic
             ? ViewWindow.Centered((float)asked.Width.Meters.ToDouble(), asked.Extent).Map(window => scene with {
-                Cameras = [new SceneCamera.Placed(new Camera(Matrix4x4.CreateTranslation(Vector3.UnitZ), new Projection.Orthographic(asked.Extent, window), None))],
+                Cameras = [new Camera(Matrix4x4.CreateTranslation(Vector3.UnitZ), new Projection.Orthographic(asked.Extent, window), None)],
             })
             : scene;
     }

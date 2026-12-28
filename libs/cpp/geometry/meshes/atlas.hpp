@@ -171,7 +171,7 @@ struct Places {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto places_of(const mesh_places& places [[clang::lifetimebound]], bool surrounded, std::optional<const Scene&> around [[clang::lifetimebound]] = {}) -> std::expected<Places, mesh_status>;
+auto places_of(const mesh_places& places [[clang::lifetimebound]], bool surrounded, std::optional<const Scene&> around = {}) -> std::expected<Places, mesh_status>;
 
 // --- [WINDOWS]
 

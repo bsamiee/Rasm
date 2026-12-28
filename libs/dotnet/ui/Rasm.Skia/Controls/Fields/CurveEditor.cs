@@ -31,8 +31,6 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
     public Seq<View> Behind { get; init; }
     public Seq<View> Tools { get; init; }
     public Option<Bound<Selection>> Chosen { get; init; }
-    public Option<Factor> Fine { get; init; }
-    public bool Snaps { get; init; }
 
     public CurveEditor(Bound<ResponseCurve> curve) : this(curve.Focused(static held => Some(held.Response), static (_, next) => ResponseCurve.Of(next))) { }
 
@@ -54,8 +52,6 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
         View Edited(Response<double> held, Mark mark) {
             View canvas = new Interaction.Drag<Response<double>>(Value, Grips.Curve(along, up).OnLattice().Through(Projected, Unprojected)) {
                 Chosen = Chosen,
-                Fine = Fine,
-                Snaps = Snaps,
             }.Speaking(key => held.Knots.At(key).Map(knot => format.Listed([format.Write(along.Notation, knot.At), format.Write(up.Notation, knot.Value)]))).Drawn(Plane, Behind
                 + Underlay.Map<View>(underlay => new Mark(new Figure.Curve(Plane.X.Domain, underlay) { Fill = Some<Floor>(Plane.Y.Domain.From) }) { Style = StyleRole.Trace }).ToSeq()
                 + Distribution.Bind(spread => Spread(spread, along)).ToSeq()

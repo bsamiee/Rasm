@@ -58,7 +58,7 @@ struct Pick_sample {
     ON_COMPONENT_INDEX component{};
     bool background{};
 
-    auto rank() const noexcept { return std::tuple{background, distance, -selection_depth}; }
+    auto precedes(const Pick_sample& other) const noexcept -> bool { return std::tuple{background, distance, -selection_depth} < std::tuple{other.background, other.distance, -other.selection_depth}; }
 };
 
 struct Pickbox {

@@ -27,10 +27,8 @@ internal enum CommandPurpose { Own, Lent, Rehearsal }
 internal sealed class CommandStream : MPSCommandBuffer {
     private enum Submission { Open, Submitted, Abandoned }
 
-    private static readonly ConditionalWeakTable<IMTLCommandBuffer, TaskCompletionSource<Fin<Unit>>> s_submissions = [];
-
     private readonly PacedQueue _queue;
-    private readonly List<(IMTLCommandBuffer Buffer, TaskCompletionSource<Fin<Unit>> Completion)> _segments = [];
+    private readonly List<(IMTLCommandBuffer Buffer, Task<Fin<Unit>> Ended)> _segments = [];
     private readonly List<(NativeHandle Source, Seq<KernelResource> Asked, IMTLBuffer Shared, Func<IMTLBuffer, Func<KernelResource, Fin<object>>> Opened)> _readings = [];
     private readonly TaskCompletionSource<Fin<Unit>> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly System.Collections.Generic.HashSet<(IMTLResource Resource, bool Written)[]> _touched = [];
@@ -110,32 +108,22 @@ internal sealed class CommandStream : MPSCommandBuffer {
                : IO.pure(unit);
 
     private IO<Unit> Copied(IMTLTexture source, IMTLTexture target, Rectangle clip, Option<Present_color> color, bool blit) {
-        MTLOrigin origin = new(clip.X, clip.Y, 0);
-        MTLSize size = new(clip.Width, clip.Height, 1);
-        nuint slices = nuint.Min(source.ArrayLength, target.ArrayLength);
         bool layered = source.TextureType is MTLTextureType.k2DArray;
-        bool whole = clip.Location.IsEmpty && (source.Width, source.Height) == (target.Width, target.Height) && ((nuint)clip.Width, (nuint)clip.Height) == (source.Width, source.Height);
-        return (blit, whole) switch {
-            (true, true) => Blit(pass => pass.Copy(source, 0, 0, target, 0, 0, slices, 1)),
-            (true, false) => Blit(pass => toSeq(Range(0, (int)slices)).Iter(slice => pass.CopyFromTexture(source, (nuint)slice, 0, origin, size, target, (nuint)slice, 0, origin))),
-            _ when target.Drawn => Drawn(color.IfNone(static () => new Present_color {
-                source = new metal_pixel_encoding { alpha = metal_pixel_alpha.premultiplied },
-                destination = new metal_pixel_encoding { alpha = metal_pixel_alpha.premultiplied },
-            })),
-            _ => color.Match(
-                Some: conversion => Dispatched(KernelRecord.Of(conversion).Called(layered ? ShaderFunction.ImagingPresentConvertArray : ShaderFunction.ImagingPresentConvert) with { Constants = Alpha(conversion) }),
-                None: () => Dispatched(new KernelRecord(layered ? ShaderFunction.ImagingPresentCopyArray : ShaderFunction.ImagingPresentCopy))),
+        MTLSize size = new(clip.Width, clip.Height, 1);
+        MTLRegion covered = new(new MTLOrigin(clip.X, clip.Y, 0), size with { Depth = (nint)nuint.Min(source.ArrayLength, target.ArrayLength) });
+        return (blit, target.Drawn) switch {
+            (true, _) => Blit(pass => toSeq(Range(0, (int)covered.Size.Depth)).Iter(slice =>
+                pass.CopyFromTexture(source, (nuint)slice, 0, covered.Origin, size, target, (nuint)slice, 0, covered.Origin))),
+            (_, true) when Converting(color.IfNone(static () => new Present_color {
+                source = new metal_pixel_encoding { alpha = metal_pixel_alpha.premultiplied }, destination = new metal_pixel_encoding { alpha = metal_pixel_alpha.premultiplied },
+            }), ShaderFunction.ImagingPresentStep) is var step => (KernelRecord.Stitched([step]) with { Constants = step.Constants }).Draw(this, target, source, coverage: Some(covered)),
+            _ => color.Match(Some: conversion => Converting(conversion, layered ? ShaderFunction.ImagingPresentConvertArray : ShaderFunction.ImagingPresentConvert),
+                    None: () => new KernelRecord(layered ? ShaderFunction.ImagingPresentCopyArray : ShaderFunction.ImagingPresentCopy))
+                .Encode(this, [Some(target), Some(source)], coverage: Some(covered)),
         };
 
-        IO<Unit> Drawn(Present_color conversion) {
-            KernelRecord step = KernelRecord.Stitched([KernelRecord.Of(conversion).Called(ShaderFunction.ImagingPresentStep)]) with { Constants = Alpha(conversion) };
-            return step.Draw(this, target, source, coverage: Some(new MTLRegion(origin, size)));
-        }
-
-        static Seq<(int Index, uint Value)> Alpha(Present_color conversion) => [(InternalMetalTypes.present_constant_alpha, (uint)conversion.destination.alpha)];
-
-        IO<Unit> Dispatched(KernelRecord record)
-            => record.Encode(this, [Some(target), Some(source)], coverage: Some(new MTLRegion(origin, new MTLSize(size.Width, size.Height, (nint)slices))));
+        static KernelRecord Converting(Present_color conversion, ShaderFunction function)
+            => KernelRecord.Of(conversion).Called(function) with { Constants = [(InternalMetalTypes.present_constant_alpha, (uint)conversion.destination.alpha)] };
     }
 
     internal static bool PresentationFormat(MTLPixelFormat format)
@@ -209,7 +197,9 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     internal IO<Lifetime<ComputeProgram>> Kernel(KernelRecord record) => Pipelines.Kernel(record, compiles: Purpose is not CommandPurpose.Lent);
 
-    internal IO<Lifetime<IMTLRenderPipelineState>> Drawing(KernelRecord record, MTLPixelFormat target) => Pipelines.Drawing(record, target, compiles: Purpose is not CommandPurpose.Lent);
+    internal IO<Lifetime<IMTLRenderPipelineState>> Drawing(KernelRecord record, MTLPixelFormat target)
+        => IO.lift(() => Pipelines.Drawing(new RenderKey(new PassAttachments([target]) { Metal4 = true }, KernelRecord.Kernel(ShaderFunction.ImagingPresentVertex).Entry, ProgramKey.Of(record)),
+            compiles: Purpose is not CommandPurpose.Lent));
 
     // --- [ENCODERS]
 
@@ -329,53 +319,25 @@ internal sealed class CommandStream : MPSCommandBuffer {
             .Apply(static (_, _, _) => unit).As());
     }
 
-    internal static Task<Fin<Unit>> SubmitAsync(IMTLCommandBuffer command, CancellationToken cancellationToken = default) {
-        if (command is CommandStream stream) {
-            stream.Commit();
-            return stream._completion.Task.WaitAsync(cancellationToken);
-        }
-
-        if (s_submissions.TryGetValue(command, out TaskCompletionSource<Fin<Unit>>? pending))
-            return pending.Task.WaitAsync(cancellationToken);
-
-        TaskCompletionSource<Fin<Unit>> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        TaskCompletionSource<Fin<Unit>> submission = s_submissions.GetOrAdd(command, completion);
-        if (ReferenceEquals(submission, completion)) {
-            Fin<Unit> started = Try.lift(() => {
-                MTLCommandBufferStatus status = command.Status;
-                if (status is MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued) {
-                    ObserveCompletion(command, completion);
-                    command.Commit();
-                } else {
-                    _ = ObserveExternalAsync(status);
-                }
-            }).Run();
-            if (started is Fin<Unit>.Fail(var error))
-                _ = completion.TrySetResult(error);
-        }
-
-        return submission.Task.WaitAsync(cancellationToken);
-
-        async Task ObserveExternalAsync(MTLCommandBufferStatus status)
-            => _ = completion.TrySetResult((await IO.liftAsync(() => ObserveAsync(command, status)).RunSafeAsync().ConfigureAwait(false)).Flatten());
-    }
-
-    private static Task<Fin<Unit>> ObserveAsync(IMTLCommandBuffer command, MTLCommandBufferStatus status)
-        => status switch {
-            MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued => Task.FromResult<Fin<Unit>>(unit),
-            MTLCommandBufferStatus.Committed or MTLCommandBufferStatus.Scheduled => Task.Run(() => {
+    [Description("How these commands end, asked before they are committed or after. A buffer nobody commits is closed once Metal frees it")]
+    internal static Task<Fin<Unit>> EndAsync(IMTLCommandBuffer command) {
+        return command switch {
+            CommandStream stream => stream._completion.Task,
+            { Status: MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued } => Followed(),
+            { Status: MTLCommandBufferStatus.Completed or MTLCommandBufferStatus.Error } => Task.FromResult(Outcome(command)),
+            _ => Task.Run(() => {
                 using NSAutoreleasePool pool = new();
                 command.WaitUntilCompleted();
                 return Outcome(command);
             }, CancellationToken.None),
-            MTLCommandBufferStatus.Completed or MTLCommandBufferStatus.Error => Task.FromResult(Outcome(command)),
         };
 
-    private static void ObserveCompletion(IMTLCommandBuffer command, TaskCompletionSource<Fin<Unit>> completion)
-        => command.AddCompletedHandler(done => {
-            using NSAutoreleasePool pool = new();
-            _ = completion.TrySetResult(Try.lift(() => Outcome(done)).Run());
-        });
+        Task<Fin<Unit>> Followed() {
+            TaskCompletionSource<Fin<Unit>> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            ignore(WorkEnd.Follow(command, done => _ = completion.TrySetResult(Try.lift(() => done.ToFin(Errors.Closed).Bind(Outcome)).Run())));
+            return completion.Task;
+        }
+    }
 
     internal static Fin<Unit> Outcome(IMTLCommandBuffer buffer)
         => buffer.Status is MTLCommandBufferStatus.Completed
@@ -398,10 +360,9 @@ internal sealed class CommandStream : MPSCommandBuffer {
         using NSAutoreleasePool pool = new();
         ignore(Fault.Unless(Purpose is CommandPurpose.Own, MetalReason.Unsupported, Purpose).ThrowIfFail());
         IMTLCommandBuffer segment = Settled().RootCommandBuffer;
-        TaskCompletionSource<Fin<Unit>> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        ObserveCompletion(segment, completion);
+        Task<Fin<Unit>> ended = EndAsync(segment);
         ignore(_queue.Commit(segment, _work, _added, Pace, Following(base.CommitAndContinue), _cancellation));
-        _segments.Add((segment, completion));
+        _segments.Add((segment, ended));
         (_work, _seconds, _added) = ([], 0d, 0d);
     }
 
@@ -450,7 +411,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     internal IO<Unit> Joined()
         => _segments.Count is 0 ? IO.pure(unit)
-            : IO.liftAsync(environment => Task.WhenAll(_segments.Select(segment => segment.Completion.Task.WaitAsync(environment.Token))))
+            : IO.liftAsync(environment => Task.WhenAll(_segments.Select(segment => segment.Ended.WaitAsync(environment.Token))))
                 .Bind(results => IO.lift(() => Joined(toSeq(results))));
 
     private Fin<Unit> Joined(Seq<Fin<Unit>> results) {

@@ -79,7 +79,7 @@ public sealed partial record Clip([property: Description("The movie, or any one 
               select Sequenced(first.Extent, PicturesPerSecond, files.Length, first.Metadata, index => files[index], index => PictureFile.Streamed(files[index], new()));
 
     internal static PictureSequence Sequenced(PixelExtent extent, double rate, int count, FileMetadata metadata, Func<int, string> file, Func<int, IO<PixelStream>> opened)
-        => new(extent, rate, index => new Picture.Image(new ImageSource.Deferred(
+        => new(extent, rate, index => new Picture.Image(new PixelSource.Deferred(
             new XxHash128().Integer(new ImageLocation(file(index)).Digest(new())).Integer(index).GetCurrentHashAsUInt128(),
             new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.LinearSrgb),
             opened(index).Bind(pixels => IO.lift(Fault.Unless(pixels.Extent == extent, ImagingReason.Mismatch, (file(index), pixels.Extent, extent))

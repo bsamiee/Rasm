@@ -35,7 +35,7 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
         return Frames.Compact.Match(
             Some: compact => context.Width < theme.Points(compact.BelowWidth)
                 ? Composed(compact.Compact)
-                : new View.Fitted(Composed(Frames) with { BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content with { Limits = new Limits(compact.BelowHeight, None) }) },
+                : new View.Fitted(Composed(Frames) with { BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content with { Min = compact.BelowHeight }) },
                     Composed(compact.Compact)) { Along = PhysicalAxis.Vertical },
             None: () => Composed(Frames));
 
@@ -80,7 +80,7 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
         SolvedTheme theme = frame.Theme;
         bool weighed = Collection.Weight.IsSome;
         float rest = float.Max(1f, film.Rest.Based(size.Height, size.Width, theme));
-        float least = float.Max(1f, film.Rest.Limits.Solved(theme).Least);
+        float least = float.Max(1f, film.Rest.Bounds(theme).Least);
         float selected = film.Chosen.Map(theme.Points).IfNone(float.Max(rest, size.Height * (float)Collection.Aspect));
         float hoveredWidth = rest + float.Max(0f, film.Hovered.Map(theme.Points).IfNone((selected - rest) * (float)Fraction.Half));
         float magnifiedWidth = film.Magnified.Map(theme.Points).IfNone(() => film.Hovered.Map(delta => rest + float.Max(0f, theme.Points(delta))).IfNone(rest));
@@ -133,7 +133,7 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
         ImageComparison joined = compared with {
             Pictures = compared.Pictures + frame.Rows.Rows.Map(row => Pictured(row, rules)),
             Shown = compared.Shown is ComparisonMode.Slices slices
-                ? slices with { LeastShare = Fraction.Clamped(float.Max(slices.LeastShare, film.Rest.Limits.Solved(frame.Theme).Least / room)) } : compared.Shown,
+                ? slices with { LeastShare = Fraction.Clamped(float.Max(slices.LeastShare, film.Rest.Bounds(frame.Theme).Least / room)) } : compared.Shown,
             Rules = rules,
             Spacing = new StyleLength(gap),
             Hover = frame.Over.Map(index => frame.Rows.Keys[index]),
@@ -174,9 +174,7 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
             && (piece.IsSome || hovered || frame.Lead == Some(index) || Collection.Weight.IsSome));
         Option<ElementStyle> overlay = film.CaptionMin.Map(_ => new ElementStyle(StyleRole.OverlayCaption) {
             Opacity = captioned ? Fraction.MaxValue : Fraction.MinValue,
-            Rules = frame.Theme.Motion == MotionLevel.None
-                ? StyleSheet.Empty
-                : new([(StyleRole.OverlayCaption, new ViewStyle { Transition = frame.Theme.Timing.Fade })]),
+            Rules = new([(StyleRole.OverlayCaption, new ViewStyle { Transition = frame.Theme.Timing.Fade })]),
         });
         return new Card<T>(Collection, frame.Rows, row) {
             BoxSizing = BoxSizing.Fixed(size),

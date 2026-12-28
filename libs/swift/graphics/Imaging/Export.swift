@@ -187,10 +187,7 @@ func writeFile(at url: URL, _ write: (URL) async throws(RenderingError) -> Void)
 
 private func requireDestination(_ url: URL, as type: UTType, count: Int) throws(RenderingError) {
     try RenderingError.require(url.isFileURL && count > 0, .parameters)
-    switch supportedImageTypes.contains(type.identifier) {
-    case true: ()
-    case false: throw .refused(RenderingError.Refusal(.unsupported, stating: "\(url.lastPathComponent): \(type.identifier) is no format pictures are written in"))
-    }
+    try RenderingError.require(supportedImageTypes.contains(type.identifier), .unsupported, stating: "\(url.lastPathComponent): \(type.identifier) is no format pictures are written in")
 }
 
 func withImageDestination(

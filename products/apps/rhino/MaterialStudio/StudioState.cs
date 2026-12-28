@@ -107,6 +107,8 @@ internal sealed record Workbench {
     public PackOrder Packs { get; init; } = new();
     public DeliverySettings Delivery { get; init; } = new();
     public bool CutsAlone { get; init; } = true;
+    public Option<string> Drawn { get; init; }
+    public bool Clears { get; init; }
     internal int Revision { get; init; }
 
     internal RenderMaterial.AssignToSubFaceChoices Faces => ReplacesFaces ? RenderMaterial.AssignToSubFaceChoices.Remove : RenderMaterial.AssignToSubFaceChoices.Keep;

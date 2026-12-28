@@ -17,9 +17,11 @@
 #ifdef __METAL_VERSION__
 #define DESCRIBED(meaning, ...)
 #define PRESET constant
+#define PARAMETER_HALF half
 #else
 #define DESCRIBED(meaning, ...) [[clang::annotate(meaning, __VA_ARGS__)]]
 #define PRESET static const
+#define PARAMETER_HALF _Float16
 #endif
 
 #define ANNOTATED(name, ...) DESCRIBED("", name, __VA_ARGS__)
@@ -44,7 +46,6 @@
 #define WORD(meaning) DESCRIBED(meaning, "word", meaning)
 #define COUNTS(list) ANNOTATED("counts", list)
 #define RECORD(type) ANNOTATED("record", #type)
-#define KINDS(enumeration) ANNOTATED("kinds", #enumeration)
 #define SUPPLIED(meaning) DESCRIBED(meaning, "supplied", meaning)
 #define SLOT(kind) ANNOTATED("slot", #kind)
 #define UCUM(code) ANNOTATED("ucum", code)
@@ -54,11 +55,13 @@
     APPLY(uint32, uint32_t) \
     APPLY(int32, int32_t) \
     APPLY(uint16, uint16_t) \
-    APPLY(uint8, uint8_t)
+    APPLY(uint8, uint8_t) \
+    APPLY(float16, PARAMETER_HALF)
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#define PARAMETER_SCALAR(name, type) parameter_scalar_##name ANNOTATED("scalar", #type),
+#define PARAMETER_SPELLED(type) #type
+#define PARAMETER_SCALAR(name, type) parameter_scalar_##name ANNOTATED("scalar", PARAMETER_SPELLED(type)),
 
 #define PARAMETER_SIZE(name, type) parameter_size_##name = sizeof(type),
 
@@ -66,6 +69,7 @@ typedef enum parameter_scalar : uint32_t { PARAMETER_SCALARS(PARAMETER_SCALAR) }
 
 enum : uint32_t { PARAMETER_SCALARS(PARAMETER_SIZE) };
 
+#undef PARAMETER_SPELLED
 #undef PARAMETER_SCALAR
 #undef PARAMETER_SIZE
 

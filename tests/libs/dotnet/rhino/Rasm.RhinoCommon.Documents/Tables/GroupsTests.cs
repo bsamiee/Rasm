@@ -48,7 +48,7 @@ public sealed class GroupsTests {
                        Assert.Equal(Seq(Seq(frame), Seq(frame, survey)), Worn(first, second));
                    })
                    from remapped in Groups.RemapObjects(doc, copies)
-                   from text in Groups.Find(doc, remapped[frame]).Bind(static group => UserText.Read(group))
+                   from text in Groups.Find(doc, remapped[frame]).Bind(static worn => UserText.Read(worn))
                    from observed in IO.lift(() => {
                        Assert.Equal(toHashSet(Seq(frame, survey)), toHashSet(remapped.Keys));
                        Assert.Empty(remapped.Values.Intersect([spare, frame, survey]));

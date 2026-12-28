@@ -51,11 +51,6 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
 
     // --- [EFFECTIVE]
 
-    public static IO<System.Drawing.Bitmap> Preview(DimensionStyle style, System.Drawing.Size pixels, bool transparent = false)
-        => IO.lift(() => Fault.Unless(pixels is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, pixels))
-            .Bind(_ => Scopes.Acquired(Calls.Of(() => style.CreatePreviewBitmap(pixels.Width, pixels.Height, transparent))))
-            .OnMainThread;
-
     internal static IO<DimensionStyle> Parent(RhinoDoc doc, AnnotationBase annotation)
         => IO.lift(() => {
             Guid id = annotation.DimensionStyleId;

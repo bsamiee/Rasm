@@ -40,20 +40,19 @@ public sealed record DrawState {
             | (ColorLocked ? rhino_frame_push_flags.disables_color_write : rhino_frame_push_flags.none)
             | (Attributes.IsEmpty ? rhino_frame_push_flags.none : rhino_frame_push_flags.saves_attributes);
 
-    private Seq<Func<DisplayPipeline, Func<DisplayPipeline, Fin<Unit>>, Fin<Unit>>> Pushes => Seq(
+    private Seq<Func<DisplayPipeline, Func<DisplayPipeline, Fin<Unit>>, Fin<Unit>>> Pushes => (Seq(
         Conversions.Present(Projection.IsSome || Lights.IsSome || ClipTesting.IsSome || Side.IsSome || Flags is not rhino_frame_push_flags.none, Pushed<nint>(PushFrame, PopFrame)),
         Conversions.Present(!Attributes.IsEmpty, Pushed(
             pipeline => EditStage.InPlace<DisplayPipelineAttributes>().Apply(pipeline.DisplayPipelineAttributes, Attributes).Map(unit).RunSafe(), static (_, _) => unit)),
         Conversions.Present(Projection2d, Pushed(static pipeline => Try.lift(pipeline.Flush).Run().Bind(_ => Try.lift(pipeline.Push2dProjection).Run()),
-            static (pipeline, _) => (Try.lift(pipeline.Flush).Run(), Try.lift(pipeline.PopProjection).Run()).Apply(static (_, _) => unit).As())),
-        Conversions.Present(!ClippingPlanes.IsEmpty, Pushed(pipeline => Clip(pipeline, ClippingPlanes), Unclip)),
+            static (pipeline, _) => (Try.lift(pipeline.Flush).Run(), Try.lift(pipeline.PopProjection).Run()).Apply(static (_, _) => unit).As()))) + ClippingPlanes.Map(static plane => Some(Clipped(plane))) + Seq(
         ModelTransform.Map(motion => Pushed(pipeline => pipeline.PushModelTransform(pipeline.ModelTransform * motion), static pipeline => pipeline.PopModelTransform())),
         DepthTesting.Map(enabled => Pushed(pipeline => pipeline.PushDepthTesting(enabled), static pipeline => pipeline.PopDepthTesting())),
         DepthWriting.Map(enabled => Pushed(pipeline => pipeline.PushDepthWriting(enabled), static pipeline => pipeline.PopDepthWriting())),
         CullFaceMode.Map(mode => Pushed(pipeline => pipeline.PushCullFaceMode(mode), static pipeline => pipeline.PopCullFaceMode())),
         DepthMode.Map(mode => Replaced(static pipeline => pipeline.DepthMode, static (pipeline, held) => pipeline.DepthMode = held, mode)),
         ZBiasMode.Map(mode => Replaced(static pipeline => pipeline.ZBiasMode, static (pipeline, held) => pipeline.ZBiasMode = held, mode)),
-        Scope).Somes();
+        Scope)).Somes();
 
     // --- [DRAWING]
 
@@ -75,17 +74,10 @@ public sealed record DrawState {
         => Pushed(pipeline => Try.lift(() => read(pipeline)).Run().Bind(prior => Try.lift(() => write(pipeline, value)).Run().Map(_ => prior)),
             (pipeline, prior) => Try.lift(() => write(pipeline, prior)).Run());
 
-    private static Fin<Seq<int>> Clip(DisplayPipeline pipeline, Seq<Plane> planes)
-        => planes.Traverse(static plane => Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane)).As().Bind(_ => {
-            Seq<Fin<int>> added = planes.Map(plane => Try.lift(() => pipeline.AddClippingPlane(plane.Origin, plane.Normal)).Run()
-                .Bind(index => Conversions.Present(index).ToFin(Fault.Of(RhinoReason.Declined, plane)))).Strict();
-            return added.Traverse(identity).As().BindFail(error =>
-                Unclip(pipeline, added.Choose(static result => result.ToOption())).MapFail(failed => Error.Many(Seq(error, failed)))
-                    .Bind(_ => Fin.Fail<Seq<int>>(error)));
-        });
-
-    private static Fin<Unit> Unclip(DisplayPipeline pipeline, Seq<int> indices)
-        => toSeq(indices.Reverse()).Traverse(index => Try.lift(() => pipeline.RemoveClippingPlane(index)).Run()).As().Map(static _ => unit);
+    private static Func<DisplayPipeline, Func<DisplayPipeline, Fin<Unit>>, Fin<Unit>> Clipped(Plane plane)
+        => Pushed(pipeline => Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane).Bind(_ => Try.lift(() => pipeline.AddClippingPlane(plane.Origin, plane.Normal)).Run())
+                .Bind(index => Conversions.Present(index).ToFin(Fault.Of(RhinoReason.Declined, plane))),
+            static (pipeline, index) => Try.lift(() => pipeline.RemoveClippingPlane(index)).Run());
 
     private unsafe Fin<nint> PushFrame(DisplayPipeline pipeline) {
         nint[] replacement = Lights.Map(Pointers).IfNone([]);

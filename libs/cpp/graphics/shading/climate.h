@@ -144,35 +144,15 @@ MEANING("Rain on a face by the driving rain of ISO 15927-3, from winds spread ar
     return rain;
 }
 
-// --- [STORMS]
-
-[[gnu::always_inline]] static inline shading_weather_spell shading_climate_storm_of(const shading_climate climate, const shading_climate_year year, const float season, const uint32_t seed) {
-    const float depth = climate.rain_days > 0.0F ? climate.rain / climate.rain_days : 0.0F;
-    const float air = climate.temperature + season * climate.temperature_season;
-    const float melting = 274.15F;
-    const packed_float3 level = {0.0F, 1.0F, 0.0F};
-    const shading_weather_spell storm = {
-        .wind =
-            {.velocity = {-climate.rain_wind * __builtin_cosf(climate.rain_bearing), 0.0F, -climate.rain_wind * __builtin_sinf(climate.rain_bearing)},
-                .roughness = climate.roughness,
-                .gustiness = 0.2F,
-                .gust_length = 20.0F,
-                .gust_life = 10.0F,
-                .seed = seed},
-        .fall = {.rate = climate.rain_rate, .frozen = 1.0F / (1.0F + __builtin_expf(1.7F * (air - melting) / climate.temperature_spread)), .temperature = 258.0F, .mist = 0.0F, .seed = seed},
-        .seconds = climate.rain_rate > 0.0F ? depth * 3.6e6F / climate.rain_rate : 0.0F,
-        .onset = 0.0F,
-        .drying = shading_climate_drying_on(year, level) * (1.0F + season * year.drying_season) * 1000.0F / 8766.0F,
-        .air = air,
-        .sunshine = 0.0F
-    };
-    return storm;
-}
+// --- [YEARS]
 
 #ifndef __METAL_VERSION__
 
 [[gnu::nothrow]] MEANING("What a year brings to a place, summed over its months: light from every side, how fast water dries, frosts and wet hours") shading_climate_year shading_climate_year_of(
     const shading_climate* _Nonnull climate);
+
+[[gnu::nothrow]] MEANING("The storm of one day of rain in its mean year, at midsummer for a season of 1 and midwinter for -1") shading_weather_spell shading_climate_storm_of(
+    const shading_climate* _Nonnull climate, float season, uint32_t seed);
 
 #endif
 

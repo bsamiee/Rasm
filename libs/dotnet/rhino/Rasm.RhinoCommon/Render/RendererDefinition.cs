@@ -32,8 +32,7 @@ public sealed record SaveType(IterableNE<FileExtension> Extensions, string Descr
 
 public sealed record DecalEditor(Seq<NamedValue> Defaults, Func<Seq<NamedValue>, IO<Seq<NamedValue>>> Edit);
 
-public sealed record RendererDefinition : IPlugInDefinition {
-    public required PlugInDefinition PlugIn { get; init; }
+public sealed record RendererDefinition : PlugInDefinition {
     public required RenderEngine Engine { get; init; }
     public Seq<RenderPlugIn.RenderFeature> Features { get; init; } = [RenderPlugIn.RenderFeature.RenderWindow, RenderPlugIn.RenderFeature.RenderInWindow];
     public Seq<SaveType> SaveTypes { get; init; }
@@ -192,13 +191,13 @@ file sealed class DefinedEngine<TDefinition> : IDefined<RenderEngine> where TDef
 public static class RenderRegistrations {
     private static readonly ConditionalWeakTable<HostSession, Type> s_following = [];
 
-    public static Registration DefinedEffect<T>() where T : PostEffect, IEffectRegistration => Registrations.Effect<T>(T.Prepare() >> Following);
+    public static Registration DefinedEffect<T>() where T : PostEffect, IEffectRegistration => Registration.Effect<T>(T.Prepare() >> Following);
 
     public static Registration Viewport<T>() where T : IDefined<RenderEngine>
         => Registration.Of(static plugIn => IO.lift(static () => T.Definition.Viewport.ToFin(Fault.Of(RhinoReason.Missing, typeof(ViewportMode))))
             .Bind(mode => mode.DrawsObjects && Native.Available
                 ? new NativeViewportMode<T>().Register
-                : Registrations.Register(plugIn, Registrations.DisplayMode<ViewportRendererInfo<T>>())).Scoped().Map(unit));
+                : Registration.Register(plugIn, Registration.DisplayMode<ViewportRendererInfo<T>>())).Scoped().Map(unit));
 
     private static IO<Unit> Following
         => IO.lift(static () => Session.Current).Bind(static session => when(s_following.TryAdd(session, typeof(EffectList)), EffectList.Following).As());
@@ -207,12 +206,12 @@ public static class RenderRegistrations {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public static class RendererShell {
-    public static (PlugInBody PlugIn, RenderBody Render) Render<TDefinition>(RenderPlugIn host, HostMembers members, Seq<Registration> registered)
+    public static (PlugInBody PlugIn, RenderBody Render) Render<TDefinition>(RenderPlugIn host, Seq<Registration> registered)
         where TDefinition : IDefined<RendererDefinition> {
         RendererDefinition definition = TDefinition.Definition;
         host.PerferBasicContent = definition.PreferBasicContent;
-        PlugInBody plugIn = new(host, typeof(TDefinition).Assembly, definition.PlugIn, members,
+        PlugInBody plugIn = new(host, typeof(TDefinition).Assembly, definition,
             registered + definition.Engine.Viewport.Map(static _ => RenderRegistrations.Viewport<DefinedEngine<TDefinition>>()).ToSeq());
-        return (plugIn, new RenderBody(definition, plugIn.Owner));
+        return (plugIn, new RenderBody(definition, Session.For(typeof(TDefinition).Assembly).ThrowIfFail()));
     }
 }

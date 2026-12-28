@@ -25,7 +25,7 @@ public sealed class FileFieldTests(RasterFixture ui) {
         FileField<FileInfo> field = new(new Bound<FileInfo>(new Key.Ordinal(0u), nameof(field), None, Observe(edits)) { Settable = true });
         Drop drop = Assert.Single(field.Build(ui.Context).Behavior.Drop.ToSeq());
 
-        Expect.FailedReason(drop.Accepted(transfer, None, Placement.Inside), reason);
+        Expect.FailedReason(drop.Accepted(transfer, None, DropPosition.Inside), reason);
         Assert.Empty(edits.Value);
     }
 

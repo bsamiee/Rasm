@@ -637,6 +637,7 @@ struct Tuft_canopy {
     Dual<2> ground MEANING("Share of the place that lies within reach of a tuft");
     Dual<2> stand MEANING("Height of the canopy in meters");
     float2 lean MEANING("Slope its tufts lean by, which strays from pixel to pixel until one holds many");
+    float mingled MEANING("Share of the stray from tuft to tuft that a pixel averages. That lean shows the rest");
     float layers MEANING("Strands over a point there");
     float clumping MEANING("Variance of that number over its mean squared, below 0 for tufts laid evenly side by side");
     float gathering MEANING("What it gains toward the tips, where strands draw together into points and loops lie in one bundle");
@@ -834,7 +835,8 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
     const float strand_width = width(yarn.thickness);
     const float2 opened = safe_div(uniform * (spread - (1.0F - gathering) * metal::min(spread, 1.0F)) * spacing, float2(growth.length)) * (1.0F - growth.looped);
     const float cut = 1.0F - growth.looped;
-    const float2 loose = disorder * disorder + opened * opened + growth.disorder * growth.disorder * metal::saturate(1.0F - number.variance);
+    const float mingled = metal::saturate(1.0F - number.variance);
+    const float2 loose = disorder * disorder + opened * opened + growth.disorder * growth.disorder * mingled;
     const float straight = metal::length_squared(lean);
     const float slant = metal::sqrt(straight + loose.x + loose.y);
     const float secant = 1.0F + slant * slant;
@@ -888,6 +890,7 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
         .ground = ground,
         .stand = stand + 0.5F * cut * swing(spacing),
         .lean = lean,
+        .mingled = mingled,
         .layers = layers,
         .clumping = metal::max((0.45F * (1.0F - 1.0F / many) * (1.0F - regular) - 0.9F * regular) / overlapping - evenly, -0.9F / metal::max(layers, 1.0F)),
         .gathering = 2.0F * bunched * cut / overlapping + growth.looped * float(strands > 1U),

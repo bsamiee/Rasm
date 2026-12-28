@@ -1,7 +1,6 @@
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
-using Rasm.Editing.Values;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
@@ -17,7 +16,6 @@ public sealed record Scrubber(PlotPlane.Track Plane, Bound<float> Playhead) : Vi
     public Option<AxisRange> Bounds { get; init; }
     public Option<Interaction.Navigate> Navigation { get; init; }
     public Seq<View> Ground { get; init; }
-    public Option<Factor> Fine { get; init; }
     public Seq<float> Detents { get; init; }
     public Option<Seq<Guide>> Guides { get; init; }
 
@@ -40,7 +38,7 @@ public sealed record Scrubber(PlotPlane.Track Plane, Bound<float> Playhead) : Vi
                     Adjustment.End end => domain.EndOf(current, end.Sign, display, bounds),
                     Adjustment.Number number => Placed(number.Value),
                 })),
-            }) { Fine = Fine, Detents = Detents.Map(at => along.With(Plane.Center, at)).Strict() }.Drawn(Plane, needle)
+            }) { Detents = Detents.Map(at => along.With(Plane.Center, at)).Strict() }.Drawn(Plane, needle)
             : new Layers(needle);
         return new Plotted(Plane, Ground.Add(track.Grown()).Map<Positioned>(static view => view)) {
             Guides = Guides.IfNone(() => [domain.Ruled(along, context.Format)]),

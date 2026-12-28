@@ -1,3 +1,4 @@
+internal import Encoding
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -6,7 +7,7 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct ImagePainting: Ranged, RecordGroup, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct ImagePainting: Ranged, RecordGroup, Sendable {
     public var sheet: imaging_paint_sheet
     public var media: [imaging_paint_medium]
     public var steps: [imaging_paint_step]
