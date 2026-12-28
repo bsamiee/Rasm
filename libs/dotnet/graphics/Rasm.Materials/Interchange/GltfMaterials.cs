@@ -70,7 +70,7 @@ internal sealed class GltfAsset {
         static point => new Vector4(point.visibility, shading_surface_roughness_narrow(point.roughness, point.stretch.Length()), point.metalness, 1f));
     private static readonly SurfacePicture s_coat = SurfacePicture.Coat(SurfaceModel.GltfCoatIndex);
     private static readonly SurfacePicture s_coatNormal = new("clearcoat_normal", [MaterialProperty.CoatSlope], static point => SurfacePicture.Facing(point.coat_slope)) { Whole = true };
-    private static readonly SurfacePicture s_clear = new("transmission", [MaterialProperty.Transmission, MaterialProperty.Thickness, MaterialProperty.TransmissionDepth],
+    private static readonly SurfacePicture s_clear = new("transmission", SurfacePicture.Clear,
         static point => new Vector4(point.transmission, point.thickness, 0f, 1f)) { Second = LaneFit.Peak };
     private static readonly SurfacePicture s_sheen = new("sheen", [MaterialProperty.Fuzz, MaterialProperty.FuzzRoughness], static point => new Vector4(point.sheen, point.sheen_roughness)) { Color = true };
     private static readonly SurfacePicture s_film = new("iridescence", [MaterialProperty.ThinFilmWeight, MaterialProperty.ThinFilmThickness],

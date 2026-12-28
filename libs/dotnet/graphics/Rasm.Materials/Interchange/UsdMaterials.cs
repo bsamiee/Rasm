@@ -79,7 +79,7 @@ internal sealed class UsdAsset {
     private static readonly SurfacePicture s_surface = new("preview_orm", [MaterialProperty.Visibility, MaterialProperty.Conductor, .. SurfacePicture.Highlight],
         static point => new Vector4(point.visibility, point.roughness, point.metalness, 1f));
     private static readonly SurfacePicture s_light = SurfacePicture.Light with { Suffix = "preview_emissive" };
-    private static readonly SurfacePicture s_presence = new("preview_opacity", [MaterialProperty.GeometryOpacity, MaterialProperty.Transmission, MaterialProperty.Conductor],
+    private static readonly SurfacePicture s_presence = new("preview_opacity", [MaterialProperty.GeometryOpacity, MaterialProperty.Conductor, .. SurfacePicture.Clear],
         static point => new Vector4(point.opacity * (1f - (point.transmission * (1f - point.metalness))), 0f, 0f, 1f));
     private static readonly SurfacePicture s_normal = SurfacePicture.Normal with { Suffix = "preview_normal" };
     private static readonly SurfacePicture s_relief = new("preview_height", [MaterialProperty.CoatHeight], static point => new Vector4(0f, point.height, 0f, 1f)) { Second = LaneFit.Span, Wide = true };

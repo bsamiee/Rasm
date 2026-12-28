@@ -41,10 +41,13 @@ internal enum LaneFit { Unit, Peak, Span }
 
 internal sealed record SurfacePicture(string Suffix, Seq<MaterialProperty> Sources, Func<material_exchange, Vector4> Pack) {
     internal static Seq<MaterialProperty> Coated { get; } = [MaterialProperty.Coat, MaterialProperty.CoatIor, MaterialProperty.CoatDarkening];
+    internal static Seq<MaterialProperty> Clear { get; } = [
+        MaterialProperty.Transmission, MaterialProperty.TransmissionDepth, MaterialProperty.Scattering, MaterialProperty.TransmissionScatterAnisotropy, MaterialProperty.Thickness,
+        MaterialProperty.GeometryThinWalled,
+    ];
     internal static Seq<MaterialProperty> Substrate { get; } = [
         MaterialProperty.Base, MaterialProperty.Conductor, MaterialProperty.ConductorWeight, MaterialProperty.Subsurface, MaterialProperty.SubsurfaceScatterAnisotropy,
-        MaterialProperty.GeometryThinWalled, MaterialProperty.Transmission, MaterialProperty.TransmissionDepth, MaterialProperty.Scattering,
-        MaterialProperty.TransmissionScatterAnisotropy, MaterialProperty.Thickness, MaterialProperty.Haze, MaterialProperty.HazeWithin, .. Coated,
+        .. Clear, MaterialProperty.Haze, MaterialProperty.HazeWithin, .. Coated,
     ];
     internal static Seq<MaterialProperty> Highlight { get; } = [
         MaterialProperty.SpecularRoughness, MaterialProperty.SlopeVariance, MaterialProperty.Anisotropy, MaterialProperty.SlopeCovariance, MaterialProperty.Haze,
