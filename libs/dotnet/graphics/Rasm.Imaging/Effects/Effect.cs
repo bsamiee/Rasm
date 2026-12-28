@@ -54,6 +54,9 @@ public interface IEffect<TSelf> : IEffect where TSelf : class, IEffect<TSelf> {
 
     public EffectContext After(float mix, EffectContext context) => context;
 
+    [Description("Looks at the scene from beside the camera that the effect reads at the moment of a picture. It goes without one no host gives")]
+    public Seq<SceneSight> Sights(EffectContext context) => [];
+
     [Description("How far the effect reads around a pixel once what it measures is stated, none when it needs the whole picture")]
     public Option<EffectReach> Reach(EffectContext context) => None;
 
@@ -289,6 +292,8 @@ public abstract record Effect(Guid Id) {
 
     public abstract EffectNeeds Needs { get; }
 
+    internal abstract Seq<SceneSight> Sights(EffectContext context);
+
     public abstract TResult Read<TResult>(EffectReader<TResult> reader);
 
     public abstract Option<Func<Vector3, Fin<Effect>>> AroundHue();
@@ -330,6 +335,9 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
                 .Fold(Where.Needs + Mix.Needs, static (needs, state) => state.Idle ? needs : needs + state.Needs)
                 + Motions.Fold(EffectNeeds.None, static (needs, motion) => needs + motion.Clock.Needs)
             : EffectNeeds.None;
+
+    internal override Seq<SceneSight> Sights(EffectContext context)
+        => Runs ? Motions.FoldM(State, (held, motion) => motion.Moved(held, context)).As().Map(state => state.Idle ? [] : state.Sights(context)).IfFail(Seq<SceneSight>()) : [];
 
     public override TResult Read<TResult>(EffectReader<TResult> reader) => reader.Read(this);
 

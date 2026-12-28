@@ -53,6 +53,16 @@ public sealed partial record WeatherSpell {
         };
 }
 
+public sealed partial record WeatherStorm {
+    [Description("Direction in the world its rain and snow come from at a time since it began, by the wind of the spell that blows then. It is that of their water on average, two meters above the ground")]
+    public Vector3 FallsFrom(NodaTime.Duration time)
+        => Spells.Fold((Begun: NodaTime.Duration.Zero, Spell: Option<WeatherSpell>.None), (held, spell) => held.Begun <= NodaTime.Duration.Max(time, NodaTime.Duration.Zero) ? (held.Begun + spell.Seconds, Some(spell)) : held)
+            .Spell.Map(static spell => ShadingTypes.shading_weather_slant(spell.Wind.Parameters(), spell.Fall.Parameters(), height: 2f).slant)
+            .Map(static slant => Vector3.Normalize(new Vector3(-slant.X, slant.Y, 1f))).IfNone(Vector3.UnitZ);
+
+    internal SceneSight Sight(NodaTime.Duration time) => new(new Vector4(FallsFrom(time), 0f));
+}
+
 [Description("Rain, sleet or snow of a storm between the camera and a scene in meters. Its wind runs along x, y and z, y up and z against the second axis of the world")]
 public sealed record Weather : IEffect<Weather> {
     private static readonly ColorEncoding s_light = ColorEncoding.Linear(Gamut.StandardRgb);
@@ -78,9 +88,14 @@ public sealed record Weather : IEffect<Weather> {
     [Description("Way in meters the camera travels each second in the world. Snow streams toward a moving car")]
     public Vector3 Travel { get; init; }
 
+    [Description("Keeps the air under a roof or a tree of the scene clear of what falls")]
+    public bool Sheltered { get; init; } = true;
+
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     public EffectNeeds Needs => Clock.Needs with { OptionalGuides = [PlaneRole.Depth] };
+
+    public Seq<SceneSight> Sights(EffectContext context) => Sheltered ? [Storm.Sight(Start + Clock.At(context).Time)] : [];
 
     [Description("A drop shows the scene of the whole picture, so a window reads its own pixels alone")]
     public Option<EffectReach> Reach(EffectContext context)
@@ -92,7 +107,7 @@ public sealed record Weather : IEffect<Weather> {
     private Fin<ProceduralField.Weather> Falling(Picture input, EffectContext context, Option<(Picture Input, EffectContext Context)> whole)
         => context.View.Map(camera => new ProceduralField.Weather(this, camera, (Start + Clock.At(context).Time).TotalSeconds) {
             Scene = Some(input.Converted(context.Encoding, s_light)), Depth = context.Guide(PlaneRole.Depth), Window = context.Window, Surroundings = context.Surroundings,
-            Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)),
+            Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)), Shelter = context.Seen(Sights(context)).Head,
         });
 }
 

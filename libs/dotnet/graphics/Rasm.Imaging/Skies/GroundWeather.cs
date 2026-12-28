@@ -43,12 +43,17 @@ public sealed record GroundWeather : IEffect<GroundWeather> {
     [Description("Steps a reflection takes through the scene"), Range(1, 128), Usual(16d, 48d)]
     public int Steps { get; init; } = 32;
 
+    [Description("Keeps the ground under a roof or a tree of the scene dry")]
+    public bool Sheltered { get; init; } = true;
+
     [Description("Places the weather reaches. None for all of them")]
     public Option<Coverage> Cover { get; init; }
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     public EffectNeeds Needs => Cover.Map(static cover => cover.Needs).IfNone(EffectNeeds.None) + (Clock.Needs with { OptionalGuides = [PlaneRole.Depth] });
+
+    public Seq<SceneSight> Sights(EffectContext context) => Sheltered ? [Storm.Sight(Start + Clock.At(context).Time)] : [];
 
     [Description("Wet ground mirrors the scene of the whole picture, so a window reads its own pixels and those the slope of a face is told by")]
     public Option<EffectReach> Reach(EffectContext context)
@@ -66,6 +71,6 @@ public sealed record GroundWeather : IEffect<GroundWeather> {
            from cover in Cover.Traverse(held => held.Plane(input, context)).As()
            select new ProceduralField.GroundWeather(this, input.Converted(context.Encoding, s_light), camera, (Start + Clock.At(context).Time).TotalSeconds) {
                Depth = context.Guide(PlaneRole.Depth), Sunlight = context.Above.Map(sky => context.Sunlight(sky, Level)), Cover = cover.Flatten(), Surroundings = context.Surroundings, Window = context.Window,
-               Whole = whole.Light, WholeDepth = whole.Depth,
+               Whole = whole.Light, WholeDepth = whole.Depth, Shelter = context.Seen(Sights(context)).Head,
            };
 }

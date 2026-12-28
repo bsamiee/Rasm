@@ -35,6 +35,9 @@ public sealed record EffectChain {
     public Seq<StoredEffect> Unread { get; }
     public EffectNeeds Needs { get; }
 
+    [Description("Looks at the scene from beside the camera that its effects read at the moment of a picture, which a host draws into EffectContext.Sights")]
+    public Seq<SceneSight> Sights(EffectContext context) => Effects.Bind(effect => effect.Sights(context)).Distinct().Strict();
+
     [Description("Refuses a chain that would run an entry nothing here can read")]
     public Fin<Unit> Readable => Unread.Find(static stored => stored.Runs).Match<Fin<Unit>>(Some: static stored => stored.Reason, None: static () => unit);
 

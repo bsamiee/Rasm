@@ -18,6 +18,7 @@ using Rasm.Imaging.Reconstruction;
 using Rasm.Metal;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
+using Rasm.RhinoCommon.Capture;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
@@ -76,6 +77,9 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     public Option<HashMap<Guid, ushort>> OwnerIds { get; init; }
     public Option<PipelinePosition> Position { get; init; }
 
+    [Description("Depths of the model drawn for this run, by the document and what they look at, which all its windows and pictures share")]
+    private AtomHashMap<(uint Document, SceneSight Sight), Seq<(Camera Camera, Picture Depth)>> Sighted { get; } = AtomHashMap<(uint Document, SceneSight Sight), Seq<(Camera Camera, Picture Depth)>>();
+
     public Fin<EffectChain> Planned => Position.Map(position => position.Sliced(Stack)).IfNone(Stack);
 
     internal StackRun Over(RenderedView view) => this with {
@@ -130,12 +134,24 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                    .Map((role, plane) => Windowed(plane, source, size, Sampled(role), window, loaded)),
            }
            from entered in IO.lift(Position.Fold(Fin.Succ(started), static (held, position) => held.Bind(context => position.Entered(context))))
+           from sighted in Sighting(chain, entered)
            from sequence in needs.Shot ? Shot : IO.pure(Option<FrameSequence>.None)
-           from shot in sequence.Traverse(frames => FrameArchive.Shot(frames, window.IsSome ? source : size, (frame, asked) => Saved(frame, asked, entered, source, needs, window, meters))).As()
-           from surveyed in IO.lift(overview.Traverse(whole => Overviewed(whole, entered with { Shot = shot, Subject = foreground.Map(Picture.Of) }, view, source, needs, meters)).As())
-           from supplied in Supplied(chain, entered with { Shot = shot, Overview = surveyed })
+           from shot in sequence.Traverse(frames => FrameArchive.Shot(frames, window.IsSome ? source : size, (frame, asked) => Saved(frame, asked, sighted, source, needs, window, meters))).As()
+           from surveyed in IO.lift(overview.Traverse(whole => Overviewed(whole, sighted with { Shot = shot, Subject = foreground.Map(Picture.Of) }, view, source, needs, meters)).As())
+           from supplied in Supplied(chain, sighted with { Shot = shot, Overview = surveyed })
            from noted in toSeq(supplied.Solved.Values).Choose(static made => made.Match(Succ: static _ => Option<Error>.None, Fail: static error => Some(error))).IterM(Noted)
            select supplied;
+
+    [Description("The context with the depths its effects look at the model by. They go without those that cannot be drawn, and the reason is heard")]
+    private IO<EffectContext> Sighting(EffectChain chain, EffectContext context)
+        => (from doc in IO.pure(Document)
+            let sights = doc.Map(held => chain.Sights(context).Map(sight => (Document: held.RuntimeSerialNumber, Sight: sight))).IfNone([]).Strict()
+            from missing in IO.lift(() => sights.Filter(key => !Sighted.ContainsKey(key)).Map(static key => key.Sight).Strict())
+            from drawn in doc.Filter(_ => !missing.IsEmpty).Traverse(held => SightedScene.Read(held, missing).Map(views =>
+                views.AsIterable().Iter(row => Sighted.TryAdd((held.RuntimeSerialNumber, row.Key), row.Value)))).As()
+            from found in IO.lift(() => toHashMap(sights.Choose(key => Sighted.Find(key).Map(views => (key.Sight, views)))))
+            select context with { Sights = found })
+            | @catch(static error => !error.Is(Errors.Cancelled), error => Noted(error).Map(_ => context));
 
     [Description("All of a frame at the size effects read its far light, depth and lamps at, beside a window of it. Other frames of the shot come at that size too")]
     private Fin<(Picture Input, EffectContext Context)> Overviewed(FrameOverview overview, EffectContext context, Option<CameraView> view, PixelExtent source, EffectNeeds needs, Option<float> meters)
