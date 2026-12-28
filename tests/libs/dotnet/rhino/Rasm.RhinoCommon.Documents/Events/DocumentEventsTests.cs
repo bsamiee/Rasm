@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Xunit;
@@ -54,5 +55,17 @@ public sealed class DocumentEventsTests {
              select (kept, gone)).Bracket()));
         Assert.NotEqual(kept, gone);
         Assert.Equal(Seq(kept), finished.Value);
+    }
+
+    [Fact]
+    public async Task AnUndoIsReportedForTheDocumentItStepsAndForNoOther() {
+        Atom<Seq<uint>> stepped = Atom(Seq<uint>());
+        uint edited = await RhinoHost.RunAsync(RhinoHost.Headless(first => RhinoHost.Headless(_ =>
+            (from subscribed in DocumentEvents.UndoRedone.Subscribe(change => Conversions.Present(change.Stepped, change.DocumentSerialNumber)
+                 .Iter(serial => ignore(stepped.Swap(held => held.Add(serial)))))
+             from placed in Commits.Commit(first, "Point", IO.lift(() => first.Objects.AddPoint(Point3d.Origin)), new Redraw.Silent())
+             from undone in UndoRecords.Move(first, -1)
+             select first.RuntimeSerialNumber).Bracket())));
+        Assert.Equal(Seq(edited), stepped.Value);
     }
 }

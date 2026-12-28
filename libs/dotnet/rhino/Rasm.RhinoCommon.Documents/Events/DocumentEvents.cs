@@ -23,6 +23,18 @@ public sealed record TransformedObjects(
     }
 }
 
+public sealed record UndoChange(uint DocumentSerialNumber, UndoRedoEventArgs Change) {
+    public bool Stepped => Change.IsEndUndo || Change.IsEndRedo;
+
+    internal static Seq<UndoChange> Of(UndoRedoEventArgs args) {
+        bool stepping = args.IsBeginUndo || args.IsEndUndo || args.IsBeginRedo || args.IsEndRedo;
+        Seq<(uint Document, uint Record)> open = Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: true))
+            .Map(static doc => (doc.RuntimeSerialNumber, doc.CurrentUndoRecordSerialNumber)).Strict();
+        Seq<(uint Document, uint Record)> recording = open.Filter(row => row.Record == args.UndoSerialNumber || (stepping && row.Record is not 0u)).Strict();
+        return (recording.IsEmpty ? open : recording).Map(row => new UndoChange(row.Document, args)).Strict();
+    }
+}
+
 public sealed record ContentTableChange(RenderContentKind Kind, RhinoDoc.RenderContentTableEventArgs Change);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -112,8 +124,10 @@ public static class DocumentEvents {
     public static DocumentEvent<RhinoDoc.WorksessionFileChangedEventArgs> WorksessionChanged { get; } = Raised<RhinoDoc.WorksessionFileChangedEventArgs>(
         static h => RhinoDoc.WorksessionFileChanged += h, static h => RhinoDoc.WorksessionFileChanged -= h, static args => Conversions.Serial(args.Document));
 
-    public static DocumentEvent<UndoRedoEventArgs> UndoRedone { get; } = Raised<UndoRedoEventArgs>(
-        static h => Command.UndoRedo += h, static h => Command.UndoRedo -= h, static args => Conversions.Present(args.DocumentSerialNumber));
+    public static DocumentEvent<UndoChange> UndoRedone { get; } =
+        HostEvent.Of<UndoRedoEventArgs>(static h => Command.UndoRedo += h, static h => Command.UndoRedo -= h)
+            .Choose(UndoChange.Of)
+            .Documented(static change => Some(change.DocumentSerialNumber));
 
     public static HostEvent<Unit> ModelChanged(RhinoDoc doc)
         => DocumentMark.Touches(doc).Choose(static change => Conversions.Present(change.Rescan || !change.Objects.IsEmpty, unit)) + UnitsChanged.In(doc).Signal();

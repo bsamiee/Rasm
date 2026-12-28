@@ -121,7 +121,7 @@ internal sealed record StudioState {
             + DocumentEvents.MappingChanged.In(doc).Signal() + DocumentEvents.LayersChanged.In(doc).Signal() + DocumentEvents.ObjectMappingChanged.In(doc).Signal()
             + DocumentEvents.ObjectReplaced.In(doc).Signal() + DocumentEvents.ObjectDeleted.In(doc).Signal()
             + DocumentEvents.ContentsChanged.In(doc).Choose(static change => Conversions.Present(change.Kind is RenderContentKind.Material, unit))
-            + DocumentEvents.UndoRedone.In(doc).Choose(static args => Conversions.Present(args.IsEndUndo || args.IsEndRedo, unit));
+            + DocumentEvents.UndoRedone.In(doc).Choose(static change => Conversions.Present(change.Stepped, unit));
 
         internal IO<StudioState> Read
             => (from model in Model

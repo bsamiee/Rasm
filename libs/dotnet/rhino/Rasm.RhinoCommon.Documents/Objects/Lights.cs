@@ -343,7 +343,7 @@ public static class Lights {
     public static StateSource<Seq<LightState>> State(RhinoDoc doc)
         => new(Read(doc).Map(static lights => Seq(lights)),
             (DocumentEvents.LightsChanged.In(doc).Signal() + DocumentEvents.LayersChanged.In(doc).Signal()
-                + DocumentEvents.UndoRedone.In(doc).Choose(static change => Conversions.Present(change.IsEndUndo || change.IsEndRedo, unit))).PerTurn().Signal().Feed,
+                + DocumentEvents.UndoRedone.In(doc).Choose(static change => Conversions.Present(change.Stepped, unit))).PerTurn().Signal().Feed,
             commit => from before in Read(doc)
                       from after in IO.lift(() => commit.Change(before))
                       from written in unless(before == after, Commits.Commit(doc, commit.Name, Rewritten(doc, before, after), new Redraw.AllViews()).Map(unit)).As()

@@ -100,7 +100,7 @@ public static class EffectList {
     private static HostEvent<uint> Changes
         => DocumentEvents.PropertiesChanged.Choose(static args => Optional(args.Document)
                .Filter(static document => !document.UndoActive && !document.RedoActive).Bind(Conversions.Serial))
-           + DocumentEvents.UndoRedone.Choose(static args => Conversions.Present(args.IsEndUndo || args.IsEndRedo, args.DocumentSerialNumber));
+           + DocumentEvents.UndoRedone.Choose(static change => Conversions.Present(change.Stepped, change.DocumentSerialNumber));
 
     public static HostEvent<Unit> Changed(RhinoDoc doc)
         => Changes.Choose(serial => Conversions.Present(serial == doc.RuntimeSerialNumber, unit)).PerTurn().Signal();

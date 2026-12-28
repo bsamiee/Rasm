@@ -114,7 +114,7 @@ public sealed class DocumentMark {
                 .Choose(static change => Conversions.Present(change.EventType is not (MaterialTableEventType.Current or MaterialTableEventType.Sorted), unit)),
             DocumentEvents.BlocksChanged.In(doc)
                 .Choose(static change => Conversions.Present(change.EventType is not InstanceDefinitionTableEventType.Sorted, unit)),
-            DocumentEvents.UndoRedone.In(doc).Choose(static change => Conversions.Present(change.IsEndUndo || change.IsEndRedo, unit)),
+            DocumentEvents.UndoRedone.In(doc).Choose(static change => Conversions.Present(change.Stepped, unit)),
             DocumentEvents.MappingChanged.In(doc).Signal(),
             DocumentEvents.WorksessionChanged.In(doc).Signal(),
             DocumentEvents.LinetypesChanged.In(doc).Signal(),

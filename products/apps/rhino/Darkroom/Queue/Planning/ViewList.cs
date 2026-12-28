@@ -40,7 +40,7 @@ internal sealed record ViewList(Seq<QueuedRender> Entries, OutputCapture Output)
     internal QueuedRender Draft(RenderView view) => QueuedRender.Of(view) with { Size = DocumentSize };
 
     internal static HostEvent<uint> Marks { get; } = RenderingEvent.Events.Of<RenderingEvent>().Marks()
-        + DocumentEvents.UndoRedone.Choose(static args => args.IsEndUndo || args.IsEndRedo ? DocumentEvents.UndoRedone.Document(args) : None)
+        + DocumentEvents.UndoRedone.Choose(static change => Conversions.Present(change.Stepped, change.DocumentSerialNumber))
         + NamedStates.Catalog(s_named).Marks
         + (HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Rename += handler, static handler => RhinoView.Rename -= handler)
             + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Create += handler, static handler => RhinoView.Create -= handler)

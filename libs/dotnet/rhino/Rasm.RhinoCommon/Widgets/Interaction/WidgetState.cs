@@ -102,10 +102,10 @@ internal sealed class WidgetHistory {
 
     internal IO<Unit> Watch(RhinoDoc document) {
         IO<Unit> recorded = UndoRecords.Read(document).Bind(records => Change(held => held with { Undoable = records.Undoable }));
-        return recorded >> DocumentEvents.UndoRedone.In(document).Within(change => change switch {
-            _ when change.IsEndRecording || change.IsEndUndo || change.IsEndRedo => recorded,
-            { IsBeginRecording: true } => Change(held => held with { Before = held.Before.AddOrUpdate(change.UndoSerialNumber, held.Current) }),
-            { IsPurgeRecord: true } => Change(held => held with { Before = held.Before.Remove(change.UndoSerialNumber) }) >> recorded,
+        return recorded >> DocumentEvents.UndoRedone.In(document).Within(raised => raised.Change switch {
+            { IsEndRecording: true } or { IsEndUndo: true } or { IsEndRedo: true } => recorded,
+            { IsBeginRecording: true } begun => Change(held => held with { Before = held.Before.AddOrUpdate(begun.UndoSerialNumber, held.Current) }),
+            { IsPurgeRecord: true } purged => Change(held => held with { Before = held.Before.Remove(purged.UndoSerialNumber) }) >> recorded,
             _ => unitIO,
         });
 
