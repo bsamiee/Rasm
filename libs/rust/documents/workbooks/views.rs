@@ -2,6 +2,7 @@ use core::cmp::Ordering;
 use core::convert::Infallible;
 use core::iter;
 use core::ops::ControlFlow;
+use std::collections::HashSet;
 
 use formualizer_common::LiteralValue;
 use indexmap::{IndexMap, IndexSet};
@@ -14,6 +15,7 @@ use crate::{Content, Field, FieldId, FieldKind, ModelError, Record, RecordId, Re
 
 // --- [MODULES] -------------------------------------------------------------------------
 
+pub mod live;
 pub mod pivot;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -25,7 +27,14 @@ pub enum Filter {
     Any(Vec<Self>),
     Not(Box<Self>),
     Compare { field: FieldId, comparison: Comparison, value: LiteralValue },
+    CompareOrigin { field: FieldId, comparison: Comparison, origin: FieldId },
     Linked { field: FieldId, record: Option<RecordId> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Input {
+    Candidate(FieldId),
+    Origin(FieldId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +47,7 @@ pub enum Comparison {
     Greater,
     GreaterOrEqual,
     Contains,
+    Intersects,
     StartsWith,
     EndsWith,
 }
@@ -103,45 +113,87 @@ impl Default for Filter {
 
 impl Filter {
     pub fn fields(&self) -> impl Iterator<Item = FieldId> + '_ {
-        self.inputs().map(|(field, _)| field).unique()
-    }
-
-    pub(super) fn validate<'schema>(&self, mut binding: impl FnMut(FieldId) -> Result<&'schema Field, ModelError>) -> Result<(), ModelError> {
-        self.inputs().try_for_each(|(field, linked)| match (linked, matches!(binding(field)?.kind, FieldKind::Link { .. })) {
-            (true, false) => Err(ModelError::ExpectedLink(field)),
-            (false, true) => Err(ModelError::Link(field)),
-            _ => Ok(()),
+        self.inputs().filter_map(|input| match input {
+            Input::Candidate(field) => Some(field),
+            Input::Origin(_) => None,
         })
     }
 
-    fn inputs(&self) -> impl Iterator<Item = (FieldId, bool)> + '_ {
-        let mut remaining = vec![self];
+    pub fn inputs(&self) -> impl Iterator<Item = Input> + '_ {
+        self.leaves().flat_map(|leaf| match leaf {
+            Self::CompareOrigin { field, origin, .. } => [Some(Input::Candidate(*field)), Some(Input::Origin(*origin))],
+            Self::Compare { field, .. } | Self::Linked { field, .. } => [Some(Input::Candidate(*field)), None],
+            _ => [None, None],
+        }).flatten().unique()
+    }
+
+    pub(super) fn origin_fields(&self) -> impl Iterator<Item = FieldId> + '_ {
+        self.leaves().filter_map(|leaf| match leaf {
+            Self::CompareOrigin { origin, .. } => Some(*origin),
+            _ => None,
+        }).unique()
+    }
+
+    pub(super) fn validate<'schema>(&self, mut binding: impl FnMut(Input) -> Result<&'schema Field, ModelError>) -> Result<(), ModelError> {
+        self.leaves().try_for_each(|leaf| {
+            let linked = |field: &Field| matches!(field.kind, FieldKind::Link { .. });
+            match leaf {
+                Self::Compare { field, .. } => (!linked(binding(Input::Candidate(*field))?)).then_some(()).ok_or(ModelError::Link(*field)),
+                Self::Linked { field, .. } => linked(binding(Input::Candidate(*field))?).then_some(()).ok_or(ModelError::ExpectedLink(*field)),
+                Self::CompareOrigin { field, comparison, origin } => {
+                    let first = linked(binding(Input::Candidate(*field))?);
+                    let second = linked(binding(Input::Origin(*origin))?);
+                    match (first, second, comparison) {
+                        (false, false, _) | (true, true, Comparison::Equal | Comparison::NotEqual | Comparison::Intersects) => Ok(()),
+                        _ => Err(ModelError::Keys { from: *origin, to: *field }),
+                    }
+                }
+                _ => Ok(()),
+            }
+        })
+    }
+
+    fn leaves(&self) -> impl Iterator<Item = &Self> {
+        let mut first = Some(self);
+        let mut remaining = Vec::new();
         iter::from_fn(move || loop {
-            match remaining.pop()? {
+            match first.take().or_else(|| remaining.pop())? {
                 Self::All(filters) | Self::Any(filters) => remaining.extend(filters.iter().rev()),
                 Self::Not(filter) => remaining.push(filter),
-                Self::Compare { field, .. } => break Some((*field, false)),
-                Self::Linked { field, .. } => break Some((*field, true)),
+                leaf @ (Self::Compare { .. } | Self::CompareOrigin { .. } | Self::Linked { .. }) => break Some(leaf),
             }
         })
     }
 
     #[must_use]
-    pub fn matches<'value, T>(&self, mut read: impl FnMut(FieldId) -> T) -> bool
+    pub fn matches<'value, T>(&self, mut read: impl FnMut(Input) -> T) -> bool
     where T: Into<Content<'value>> {
         self.try_matches(|field| Ok::<_, Infallible>(read(field))).unwrap_or_else(|never| match never {})
     }
 
-    pub fn try_matches<'value, T, E>(&self, mut read: impl FnMut(FieldId) -> Result<T, E>) -> Result<bool, E>
+    pub fn try_matches<'value, T, E>(&self, mut read: impl FnMut(Input) -> Result<T, E>) -> Result<bool, E>
     where T: Into<Content<'value>> {
         self.evaluate(&mut |field| read(field).map(Into::into))
     }
 
-    fn evaluate<'value, E>(&self, read: &mut impl FnMut(FieldId) -> Result<Content<'value>, E>) -> Result<bool, E> {
+    pub(super) fn candidate_matches<'value, T>(&self, mut read: impl FnMut(FieldId) -> T) -> Result<bool, ModelError>
+    where T: Into<Content<'value>> {
+        self.try_matches(|input| match input {
+            Input::Candidate(field) => Ok(read(field)),
+            Input::Origin(field) => Err(ModelError::Origin(field)),
+        })
+    }
+
+    fn evaluate<'value, E>(&self, read: &mut impl FnMut(Input) -> Result<Content<'value>, E>) -> Result<bool, E> {
         match self {
             Self::Not(filter) => filter.evaluate(read).map(core::ops::Not::not),
-            Self::Compare { field, comparison, value } => read(*field).map(|actual| matches!(actual, Content::Value(actual) if comparison.test(actual, value))),
-            Self::Linked { field, record } => read(*field).map(|actual| match actual {
+            Self::Compare { field, comparison, value } => read(Input::Candidate(*field)).map(|actual| matches!(actual, Content::Value(actual) if comparison.test(actual, value))),
+            Self::CompareOrigin { field, comparison, origin } => {
+                let first = read(Input::Candidate(*field))?;
+                let second = read(Input::Origin(*origin))?;
+                Ok(comparison.compare(first, second))
+            }
+            Self::Linked { field, record } => read(Input::Candidate(*field)).map(|actual| match actual {
                 Content::Links(targets) => record.as_ref().map_or_else(|| targets.is_empty(), |record| targets.contains(record)),
                 Content::Value(_) => false,
             }),
@@ -160,6 +212,19 @@ impl Filter {
 }
 
 impl Comparison {
+    fn compare(self, left: Content<'_>, right: Content<'_>) -> bool {
+        match (left, right) {
+            (Content::Value(left), Content::Value(right)) => self.test(left, right),
+            (Content::Links(left), Content::Links(right)) => match self {
+                Self::Equal => left == right,
+                Self::NotEqual => left != right,
+                Self::Intersects => left.iter().any(|record| right.contains(record)),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     fn test(self, left: &LiteralValue, right: &LiteralValue) -> bool {
         match (self, left, right) {
             (Self::Equal, _, _) => same_value(left, right),
@@ -168,7 +233,9 @@ impl Comparison {
             (Self::Contains, LiteralValue::Text(left), LiteralValue::Text(right)) => left.contains(right.as_str()),
             (Self::StartsWith, LiteralValue::Text(left), LiteralValue::Text(right)) => left.starts_with(right.as_str()),
             (Self::EndsWith, LiteralValue::Text(left), LiteralValue::Text(right)) => left.ends_with(right.as_str()),
-            (Self::Contains | Self::StartsWith | Self::EndsWith, _, _) => false,
+            (Self::Intersects, LiteralValue::Array(left), LiteralValue::Array(right)) =>
+                left.iter().flatten().any(|value| right.iter().flatten().any(|other| same_value(value, other))),
+            (Self::Contains | Self::Intersects | Self::StartsWith | Self::EndsWith, _, _) => false,
             (comparison, _, _) => matches!((comparison, scalar_order(left, right)),
                 (Self::Less | Self::LessOrEqual, Some(Ordering::Less))
                 | (Self::Greater | Self::GreaterOrEqual, Some(Ordering::Greater))
@@ -202,20 +269,27 @@ fn scalar_order(left: &LiteralValue, right: &LiteralValue) -> Option<Ordering> {
 
 impl View {
     pub fn select<'workspace>(&self, data: &'workspace Workspace, sheet: SheetId) -> Result<Selection<'workspace>, ModelError> {
-        self.project(data, sheet, data.rows(sheet)?)
+        self.project(data, sheet, data.rows(sheet)?, None)
     }
 
     pub fn select_from<'workspace>(&self, data: &'workspace Workspace, sheet: SheetId, candidates: impl IntoIterator<Item = RecordId>) -> Result<Selection<'workspace>, ModelError> {
-        self.project(data, sheet, candidates.into_iter().unique())
+        self.project(data, sheet, candidates.into_iter().unique(), None)
     }
 
     pub fn select_related<'workspace>(&self, data: &'workspace Workspace, record: RecordId, relation: &Relation) -> Result<Selection<'workspace>, ModelError> {
         let (sheet, rows) = data.related_records(record, relation)?;
-        self.project(data, sheet, rows.into_iter())
+        self.project(data, sheet, rows.into_iter(), Some(record))
+    }
+
+    pub fn candidates<'workspace>(&self, data: &'workspace Workspace, origin: RecordId, link: FieldId) -> Result<Selection<'workspace>, ModelError> {
+        let source = data.record(origin)?;
+        let FieldKind::Link { sheet, .. } = data.field(source.sheet, link)?.kind else { return Err(ModelError::ExpectedLink(link)) };
+        let linked = source.links.get(&link).into_iter().flatten().copied().collect::<HashSet<_>>();
+        self.project(data, sheet, data.rows(sheet)?.filter(|id| !linked.contains(id)), Some(origin))
     }
 
     fn project<'workspace>(
-        &self, data: &'workspace Workspace, sheet: SheetId, candidates: impl Iterator<Item = RecordId>,
+        &self, data: &'workspace Workspace, sheet: SheetId, candidates: impl Iterator<Item = RecordId>, origin: Option<RecordId>,
     ) -> Result<Selection<'workspace>, ModelError> {
         let schema = data.sheet(sheet)?;
         let bind = |field| schema.fields.get(&field).ok_or(ModelError::WrongField { sheet, field });
@@ -226,14 +300,26 @@ impl View {
             }
             None => schema.fields.keys().copied().collect(),
         };
-        self.filter.validate(bind)?;
+        let origin = origin.map(|id| data.record(id).and_then(|row| data.sheet(row.sheet).map(|schema| ((id, row), schema)))).transpose()?;
+        let origins = self.filter.origin_fields().map(|field| {
+            let (row, schema) = origin.ok_or(ModelError::Origin(field))?;
+            let definition = schema.fields.get(&field).ok_or(ModelError::WrongField { sheet: row.1.sheet, field })?;
+            Ok((field, (definition, data.state.content_from(row, (field, definition)))))
+        }).collect::<Result<IndexMap<_, _>, ModelError>>()?;
+        self.filter.validate(|input| match input {
+            Input::Candidate(field) => bind(field),
+            Input::Origin(field) => Ok(origins[&field].0),
+        })?;
         let dimensions = self.group.iter().copied().map(|group| bind(group.field()).map(|definition| (group, definition))).collect::<Result<Vec<_>, _>>()?;
         let sort = self.sort.iter().copied().map(|sort| data.scalar(sheet, sort.field).map(|definition| sort.bind(definition))).collect::<Result<Vec<_>, _>>()?;
         let rows = candidates.map(|id| {
             let row = data.record(id)?;
             (row.sheet == sheet).then_some(()).ok_or(ModelError::WrongSheet { record: id, sheet })?;
             let row = (id, row);
-            Ok(self.filter.matches(|field| data.state.content_from(row, (field, &schema.fields[&field]))).then_some(row))
+            Ok(self.filter.matches(|input| match input {
+                Input::Candidate(field) => data.state.content_from(row, (field, &schema.fields[&field])),
+                Input::Origin(field) => origins[&field].1,
+            }).then_some(row))
         }).filter_map(Result::transpose);
         let (rows, groups) = match sort.as_slice() {
             [] => grouped(data, rows, &dimensions)?,

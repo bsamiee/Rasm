@@ -128,7 +128,7 @@ fn a_single_page_uses_native_xlsx_heights_without_inheriting_other_sheet_setting
 #[case::disappears_on_pixel_rounding(0.15)]
 fn xlsx_refuses_row_heights_it_cannot_preserve(#[case] height: f64) {
     let page = Page { area: Dimensions::new((7, 4), (8, 5)), repeated_rows: 1, printable_height_points: 150.0, scale_percent: 100 };
-    assert_matches!(worksheet(page, &[15.0, height], []), Err(PrintError::Layout(PaginationError::RowHeight { row: 8, .. })));
+    assert_matches!(worksheet(page, &[15.0, height], []).err(), Some(PrintError::Layout(PaginationError::RowHeight { row: 8, .. })));
 }
 
 #[test]
@@ -151,7 +151,7 @@ fn native_page_break_limit_can_refuse_authoring_a_previewable_plan() -> Result<(
     let page = Page { area: Dimensions::new((0, 0), (1024, 1)), repeated_rows: 0, printable_height_points: 30.0, scale_percent: 100 };
     let heights = [30.0; 1025];
     assert_eq!(Pagination::new(page, &heights, [])?.pages().count(), heights.len());
-    assert_matches!(worksheet(page, &heights, []), Err(PrintError::Write(XlsxError::ParameterError(_))));
+    assert_matches!(worksheet(page, &heights, []).err(), Some(PrintError::Write(XlsxError::ParameterError(_))));
     Ok(())
 }
 

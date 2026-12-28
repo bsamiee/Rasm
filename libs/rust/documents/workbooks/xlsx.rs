@@ -15,6 +15,7 @@ pub mod editing;
 pub mod evaluation;
 mod preservation;
 pub mod printing;
+pub mod records;
 mod tables;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -32,6 +33,8 @@ impl IntoExcelData for Value<'_> {
 impl Value<'_> {
     fn writable(self) -> Result<Self, XlsxError> {
         match self.excel()? {
+            Self::Integer(value) => excel_integer(value).map(Self::Number),
+            Self::Date(value) => excel_date(value).map(|_| self),
             Self::DateTime(value) => excel_date(value).map(|_| self),
             Self::Error(CellErrorType::Div0 | CellErrorType::NA | CellErrorType::Name | CellErrorType::Null | CellErrorType::Num | CellErrorType::Ref | CellErrorType::Value | CellErrorType::GettingData) => Ok(self),
             Self::Error(error) => Err(XlsxError::ParameterError(format!("XLSX writer cannot encode the cell error {error}"))),
@@ -40,6 +43,8 @@ impl Value<'_> {
     }
 
     fn put<'sheet>(self, sheet: &'sheet mut Worksheet, (row, col): (RowNum, ColNum), format: Option<&Format>) -> Result<&'sheet mut Worksheet, XlsxError> {
+        static DATE: LazyLock<Format> = LazyLock::new(|| Format::new().set_num_format_index(14));
+        static TIME: LazyLock<Format> = LazyLock::new(|| Format::new().set_num_format_index(21));
         static DATETIME: LazyLock<Format> = LazyLock::new(|| Format::new().set_num_format("yyyy-mm-dd hh:mm:ss"));
         static DURATION: LazyLock<Format> = LazyLock::new(|| Format::new().set_num_format_index(46));
         let at = (row, col);
@@ -48,6 +53,8 @@ impl Value<'_> {
             Self::Number(value) => put(sheet, at, value, format),
             Self::Text(value) => put(sheet, at, value, format),
             Self::Boolean(value) => put(sheet, at, value, format),
+            Self::Date(value) => sheet.write_datetime_with_format(row, col, value, format.unwrap_or_else(|| &DATE)),
+            Self::Time(value) => sheet.write_datetime_with_format(row, col, value, format.unwrap_or_else(|| &TIME)),
             Self::DateTime(value) => sheet.write_datetime_with_format(row, col, value, format.unwrap_or_else(|| &DATETIME)),
             Self::Duration(value) => sheet.write_with_format(row, col, value.div_duration_f64(DAY), format.unwrap_or_else(|| &DURATION)),
             Self::Error(error) => {

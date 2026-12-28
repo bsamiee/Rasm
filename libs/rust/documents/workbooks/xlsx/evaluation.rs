@@ -24,8 +24,11 @@ pub enum Uncached {
     TextTooLong { at: CellReferenceIndex },
 }
 
+#[derive(derive_more::Debug)]
 pub struct Session<'document, 'language> {
+    #[debug(skip)]
     book: &'document mut Workbook,
+    #[debug(skip)]
     model: Model<'language>,
     pending: BTreeMap<usize, BTreeMap<(i32, i32), CellValue>>,
     spills: Vec<Vec<(i32, i32)>>,
@@ -137,7 +140,7 @@ fn publish<'sheet>(
     sheet: u32,
     data: &'sheet SheetData,
     spills: &'sheet mut Vec<(i32, i32)>,
-) -> impl Iterator<Item = Uncached> + use<'sheet> {
+) -> impl Iterator<Item = Uncached> {
     spills.drain(..).filter(|&(row, column)| data.cell(row, column).is_none_or(|cell| matches!(*cell, Cell::EmptyCell { .. }))).for_each(|(row, column)| {
         target.cell_value_mut((column.cast_unsigned(), row.cast_unsigned())).set_blank();
     });

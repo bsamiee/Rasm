@@ -1,12 +1,13 @@
+use core::convert::Infallible;
+use core::fmt;
 use core::iter;
-use std::borrow::Cow;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 
-use calamine::{Cell, CellType, Data, DataType, Range};
-use csv::{Reader, StringRecord, Writer};
+use calamine::{Cell, CellType, Data, DataType, Dimensions, Range};
+use csv::{ByteRecord, Reader, StringRecord, Writer};
 
-use crate::WorkbooksError;
-use crate::cells::Value;
+use crate::cells::{Value, excel_error};
+use crate::{RowError, WorkbooksError};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -34,24 +35,61 @@ fn append(cells: &mut Vec<Cell<Data>>, (row, left): (u64, u64), record: &StringR
 }
 
 pub fn write(writer: &mut Writer<impl Write>, range: &Range<impl CellType + DataType>) -> Result<(), WorkbooksError> {
-    let (top, left) = range.start().unwrap_or_default();
-    let mut record = StringRecord::new();
-    iter::zip(top..=u32::MAX, range.rows()).try_for_each(|(row, cells)| {
+    rows(writer, range.start().unwrap_or_default(), range.rows().map(Ok::<_, Infallible>)).map(drop).map_err(WorkbooksError::from)
+}
+
+pub fn rows<D: DataType, E>(
+    writer: &mut Writer<impl Write>, (top, left): (u32, u32), source: impl IntoIterator<Item = Result<impl AsRef<[D]>, E>>,
+) -> Result<Option<Dimensions>, RowError<E>> {
+    let mut record = ByteRecord::new();
+    let mut scratch = Vec::new();
+    iter::zip(u64::from(top).., source).try_fold(None::<Dimensions>, |extent, (row, cells)| {
+        let row = u32::try_from(row).map_err(|source| WorkbooksError::Coordinate { cell: (row, u64::from(left)), source })?;
+        let cells = cells.map_err(|source| RowError::Source { row, source })?;
+        let cells = cells.as_ref();
+        let right = u64::from(left).saturating_add(cells.len().saturating_sub(1).saturating_cast());
+        let right = u32::try_from(right).map_err(|source| WorkbooksError::Coordinate { cell: (u64::from(row), right), source })?;
         record.clear();
-        iter::zip(left..=u32::MAX, cells).try_for_each(|(column, cell)| {
-            let field = match Value::from_cell((row, column), cell)? {
-                Value::Text(text) => Cow::Borrowed(text),
-                Value::Empty => Cow::Borrowed(""),
-                Value::Integer(value) => Cow::Owned(value.to_string()),
-                Value::Number(value) => Cow::Owned(value.to_string()),
-                Value::Boolean(value) => Cow::Owned(value.to_string()),
-                Value::DateTime(value) => Cow::Owned(value.to_string()),
-                Value::Duration(value) => Cow::Owned(value.to_string()),
-                Value::Error(value) => Cow::Owned(value.to_string()),
-            };
-            record.push_field(&field);
-            Ok::<_, WorkbooksError>(())
-        })?;
-        Ok(writer.write_byte_record(record.as_byte_record())?)
+        match cells {
+            [] => record.push_field(b""),
+            cells => iter::zip(left..=right, cells).try_for_each(|(column, cell)| {
+                let value = Value::from_cell((row, column), cell)?;
+                field(&mut record, &mut scratch, value).map_err(csv::Error::from)?;
+                Ok::<_, WorkbooksError>(())
+            })?,
+        }
+        writer.write_byte_record(&record).map_err(WorkbooksError::from)?;
+        let right = extent.map_or(right, |prior| prior.end.1.max(right));
+        Ok(Some(Dimensions::new((top, left), (row, right))))
     })
+}
+
+fn field(record: &mut ByteRecord, scratch: &mut Vec<u8>, value: Value<'_>) -> io::Result<()> {
+    let mut render = |value: fmt::Arguments<'_>| {
+        scratch.clear();
+        scratch.write_fmt(value)?;
+        record.push_field(scratch);
+        Ok(())
+    };
+    match value {
+        Value::Text(text) => {
+            record.push_field(text.as_bytes());
+            Ok(())
+        }
+        Value::Empty => {
+            record.push_field(b"");
+            Ok(())
+        }
+        Value::Error(error) => {
+            record.push_field(excel_error(error).as_bytes());
+            Ok(())
+        }
+        Value::Integer(value) => render(format_args!("{value}")),
+        Value::Number(value) => render(format_args!("{value}")),
+        Value::Boolean(value) => render(format_args!("{value}")),
+        Value::Date(value) => render(format_args!("{value}")),
+        Value::Time(value) => render(format_args!("{value}")),
+        Value::DateTime(value) => render(format_args!("{value}")),
+        Value::Duration(value) => render(format_args!("{value}")),
+    }
 }

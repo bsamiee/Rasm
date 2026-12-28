@@ -1,6 +1,8 @@
 // --- [MODULES] -------------------------------------------------------------------------
 
 mod application;
+mod live;
+mod sync;
 mod arrow;
 mod pivot;
 mod errors;
@@ -12,6 +14,8 @@ mod printing;
 mod traversal;
 mod transactions;
 mod reading;
+mod register;
+mod roundtrip;
 mod relations;
 mod sequences;
 mod projection;

@@ -175,7 +175,7 @@ impl Edit<'_> {
                 let changed = old.zip(next.as_ref()).is_none_or(|(a, b)| a.values.get(&field) != b.values.get(&field) || a.links.get(&field) != b.links.get(&field));
                 changed.then(|| {
                     changes.cells.entry(field).or_default().insert(id);
-                    old.into_iter().for_each(|record| state.detach(id, field, record));
+                    old.into_iter().for_each(|record| state.detach(id, field, record, next.as_ref()));
                 });
             }
             match (old, next) {
@@ -215,7 +215,7 @@ impl Edit<'_> {
         for (&field, rows) in &changes.cells {
             let definition = schema.definition(field)?;
             for &id in rows.difference(&changes.removed) {
-                state.attach(id, field, definition)?;
+                state.attach(id, field, definition, before.records.get(&id))?;
             }
         }
         schema.calculate(before, &mut state, &mut changes, evaluation, evaluation.date_system != before.evaluation.date_system);

@@ -6,8 +6,9 @@ use calamine::{CellErrorType, DataType};
 #[cfg(any(feature = "xlsx", feature = "ods"))]
 use calamine::{CellType, Range};
 use formualizer_common::{DateSystem, validate_excel_serial};
+use jiff::fmt::temporal::Pieces;
 use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Span, SpanRelativeTo, Timestamp, civil};
+use jiff::{SignedDuration, Span, SpanRelativeTo, civil};
 #[cfg(feature = "xlsx")]
 use rust_xlsxwriter::{ExcelDateTime, IntoExcelDateTime, XlsxError};
 
@@ -28,6 +29,8 @@ pub enum Value<'cell> {
     Text(&'cell str),
     Boolean(bool),
 
+    Date(civil::Date),
+    Time(civil::Time),
     DateTime(civil::DateTime),
     Duration(SignedDuration),
 
@@ -48,7 +51,14 @@ impl<'cell> Value<'cell> {
                 || match (cell.get_datetime(), cell.get_datetime_iso(), cell.get_duration_iso()) {
                     (Some(serial), ..) if serial.is_duration() => SignedDuration::try_from_secs_f64(serial.as_f64() * DAY.as_secs_f64()).map(Self::Duration),
                     (Some(serial), ..) => serial_date(serial).map(Self::DateTime),
-                    (_, Some(text), _) => text.parse::<Timestamp>().map(|instant| TimeZone::UTC.to_datetime(instant)).or_else(|_| text.parse()).map(Self::DateTime),
+                    (_, Some(text), _) => match Pieces::parse(text) {
+                        Ok(parts) => match (parts.time(), parts.to_numeric_offset()) {
+                            (None, _) => Ok(Self::Date(parts.date())),
+                            (Some(time), None) => Ok(Self::DateTime(parts.date().to_datetime(time))),
+                            (Some(time), Some(offset)) => offset.to_timestamp(parts.date().to_datetime(time)).map(|instant| Self::DateTime(TimeZone::UTC.to_datetime(instant))),
+                        },
+                        Err(_) => text.parse().map(Self::Time),
+                    },
                     (_, _, Some(text)) => duration(text),
                     _ => Ok(Self::Empty),
                 },
@@ -61,7 +71,6 @@ impl<'cell> Value<'cell> {
     pub(super) fn excel(self) -> Result<Self, XlsxError> {
         const MAX_TEXT: usize = 32_767;
         match self {
-            Self::Integer(value) => excel_integer(value).map(Self::Number),
             Self::Number(value) if !value.is_finite() => Err(XlsxError::ParameterError(format!("Excel cannot represent the number {value}"))),
             Self::Text(value) if value.len() > MAX_TEXT && value.encode_utf16().nth(MAX_TEXT).is_some() => Err(XlsxError::MaxStringLengthExceeded),
             _ => Ok(self),
@@ -105,7 +114,7 @@ fn serial_date(serial: calamine::ExcelDateTime) -> Result<civil::DateTime, jiff:
 // --- [ENCODING]
 
 #[cfg(feature = "xlsx")]
-pub(super) fn excel_date(datetime: civil::DateTime) -> Result<ExcelDateTime, XlsxError> {
+pub(super) fn excel_date(datetime: impl IntoExcelDateTime) -> Result<ExcelDateTime, XlsxError> {
     ExcelDateTime::from_serial_datetime(datetime.to_excel_serial_date())
 }
 

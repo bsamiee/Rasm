@@ -160,6 +160,8 @@ pub enum ModelError {
     MissingRecord(RecordId),
     #[error("field {field} does not belong to sheet {sheet}")]
     WrongField { sheet: SheetId, field: FieldId },
+    #[error("filter needs an origin record for field {0}")]
+    Origin(FieldId),
     #[error("record {record} does not belong to sheet {sheet}")]
     WrongSheet { record: RecordId, sheet: SheetId },
     #[error("the options or default of field {0} are incompatible with its type")]

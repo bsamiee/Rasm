@@ -29,6 +29,8 @@ pub(super) enum Failure {
     Pivot(rasm_workbooks::views::pivot::PivotError),
     Arrow(arrow_schema::ArrowError),
     Exchange(rasm_workbooks::arrow::ExchangeError),
+    Sync(rasm_workbooks::sync::SyncError),
+    Revision(rasm_workbooks::xlsx::records::RevisionError),
     Crypto(msoffice_crypto::Error),
     Index(core::num::TryFromIntError),
     #[display("missing expected value at {_0}")]

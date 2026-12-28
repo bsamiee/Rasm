@@ -7,7 +7,7 @@ use formualizer_eval::traits::SourceResolver as _;
 use formualizer_parse::parser::parse;
 use rasm_workbooks::formulas::Formula;
 use rasm_workbooks::grid::{Area, Grid, GridError, Source};
-use rasm_workbooks::views::{GroupBy, Sort, View};
+use rasm_workbooks::views::{Comparison, Filter, GroupBy, Sort, View};
 use rasm_workbooks::{Content, Field, FieldId, FieldKind, Link, RecordId, Sheet, SheetId, Workbook, WorkbookId, Workspace};
 use uuid::Uuid;
 
@@ -261,6 +261,8 @@ fn record_projection_recalculates_structured_formulas_in_primary_view_order() ->
     let mut grid = Grid::new(EvalConfig::default());
     grid.bind("Factor", Source { workbook, sheet, area: Area::Cell(Coord::try_from_a1("A1")?) })?;
     grid.engine_mut().set_cell_formula("Summary", 1, 1, parse("=Factor*SUM(Orders[total])")?)?;
+    grid.engine_mut().set_cell_formula("Summary", 2, 1, parse("=INDEX(Orders[Quantity],1,1)")?)?;
+    grid.engine_mut().set_cell_formula("Summary", 3, 1, parse("=SUM(Archive[total])")?)?;
     grid.publish_selection("Orders", 1, &view.select(&workspace, sheet)?)?;
     grid.publish(workbook, 1, |_, _| Ok(LiteralValue::Int(3)))?;
     let earlier = grid.engine().resolve_source_table("Orders")?;
@@ -268,16 +270,36 @@ fn record_projection_recalculates_structured_formulas_in_primary_view_order() ->
     assert_eq!(earlier.data_height(), 2);
     assert_eq!(earlier.get_cell(0, "quantity")?, LiteralValue::Int(8));
     assert_eq!(grid.engine_mut().evaluate_cell("Summary", 1, 1)?, Some(LiteralValue::Number(72.0)));
+    assert_eq!(grid.engine_mut().evaluate_cell("Summary", 2, 1)?, Some(LiteralValue::Number(8.0)));
 
     grid.publish(workbook, 2, |_, _| Ok(LiteralValue::Int(5)))?;
-    grid.publish_selection("Orders", 2, &view.select_from(&workspace, sheet, [first, first])?)?;
+    grid.publish_selection("Archive", 2, &view.select(&workspace, sheet)?)?;
+    let ascending = View { sort: vec![Sort { field: quantity, descending: false, blanks_first: false }], ..view.clone() };
+    grid.publish_selection("Orders", 2, &view.select(&workspace, sheet)?)?;
+    assert_eq!(grid.engine_mut().evaluate_cell("Summary", 2, 1)?, Some(LiteralValue::Number(8.0)));
+    grid.publish_selection("Orders", 2, &ascending.select(&workspace, sheet)?)?;
+    assert_eq!(grid.engine_mut().evaluate_cell("Summary", 2, 1)?, Some(LiteralValue::Number(4.0)));
+
+    let filtered = View {
+        filter: Filter::Compare { field: quantity, comparison: Comparison::Less, value: LiteralValue::Int(8) },
+        ..ascending
+    };
+    grid.publish_selection("Orders", 2, &filtered.select_from(&workspace, sheet, [first, second, first])?)?;
     assert_eq!(grid.engine_mut().evaluate_cell("Summary", 1, 1)?, Some(LiteralValue::Number(40.0)));
     assert_eq!(earlier.data_height(), 2);
-    grid.publish_selection("Orders", 3, &view.select_from(&workspace, sheet, [])?)?;
+    grid.publish_selection("Orders", 2, &view.select_from(&workspace, sheet, [])?)?;
     let empty = grid.engine().resolve_source_table("Orders")?;
     assert_eq!(empty.data_body().map(|body| body.dimensions()), Some((0, 2)));
     assert_eq!(empty.get_column("total")?.dimensions(), (0, 1));
     assert_eq!(grid.engine_mut().evaluate_cell("Summary", 1, 1)?, Some(LiteralValue::Number(0.0)));
+    assert_eq!(grid.engine_mut().evaluate_cell("Summary", 3, 1)?, Some(LiteralValue::Number(24.0)));
+
+    let reordered = View { fields: Some(vec![quantity, total]), ..view.clone() };
+    grid.publish_selection("Orders", 2, &reordered.select_from(&workspace, sheet, [])?)?;
+    assert_eq!(grid.engine().resolve_source_table("Orders")?.columns(), ["Quantity", "Total"]);
+    assert_eq!(empty.columns(), ["Total", "Quantity"]);
+    grid.publish_selection("Orders", 2, &reordered.select(&workspace, sheet)?)?;
+    assert_eq!(grid.engine_mut().evaluate_cell("Summary", 1, 1)?, Some(LiteralValue::Number(120.0)));
 
     grid.disconnect(workbook, 4)?;
     assert_matches!(grid.engine().resolve_source_table("Orders"), Err(error) if error.kind == ExcelErrorKind::Ref);
@@ -332,6 +354,21 @@ fn record_projection_rejects_ambiguous_cells_and_can_retry_the_same_revision_wit
     let published = grid.engine().resolve_source_table("Entries")?;
     assert_eq!(published.get_cell(0, "Related")?, LiteralValue::Text("Estimate".to_owned()));
     assert_eq!(published.get_cell(0, "Related labels")?, LiteralValue::Boolean(true));
+
+    grid.engine_mut().set_cell_formula("Summary", 1, 1, parse("=CONCAT(Entries[Related])")?)?;
+    assert_eq!(grid.engine_mut().evaluate_cell("Summary", 1, 1)?, Some(LiteralValue::Text("Estimate".to_owned())));
+    assert_matches!(grid.publish_selection("Entries", 2, &selected), Err(GridError::Record { field, .. }) if field == link);
+    let mut rendered = Vec::new();
+    grid.publish_selection_with("Entries", 2, &selected, |id, field, _| {
+        rendered.push((id, field));
+        Ok(match field == link {
+            true => LiteralValue::Text("ESTIMATE".to_owned()),
+            false => LiteralValue::Boolean(true),
+        })
+    })?;
+    assert_eq!(rendered, [(record, link), (record, lookup)]);
+    assert_eq!(grid.engine_mut().evaluate_cell("Summary", 1, 1)?, Some(LiteralValue::Text("ESTIMATE".to_owned())));
+    assert_eq!(published.get_cell(0, "Related")?, LiteralValue::Text("Estimate".to_owned()));
     Ok(())
 }
 

@@ -98,14 +98,14 @@ fn table_reports_shape_and_sheet_bounds(#[case] rows: Vec<Vec<Data>>, #[case] or
 }
 
 #[rstest]
-#[case::duplicate_labels(Table::new(), vec![TableColumn::new().set_header("Stock"), TableColumn::new().set_header("sToCk")], false, |error| matches!(error, XlsxError::TableError(_)))]
-#[case::invalid_name(Table::new().set_name("A1"), vec![], false, |error| matches!(error, XlsxError::NameError(..)))]
-#[case::overlap(Table::new(), vec![], true, |error| matches!(error, XlsxError::TableRangeOverlaps(..)))]
+#[case::duplicate_labels(Table::new(), vec![TableColumn::new().set_header("Stock"), TableColumn::new().set_header("sToCk")], false, |error: &XlsxError| matches!(error, XlsxError::TableError(_)))]
+#[case::invalid_name(Table::new().set_name("A1"), vec![], false, |error: &XlsxError| matches!(error, XlsxError::NameError(..)))]
+#[case::overlap(Table::new(), vec![], true, |error: &XlsxError| matches!(error, XlsxError::TableRangeOverlaps(..)))]
 #[case::invalid_total(
-    Table::new().set_total_row(true), vec![TableColumn::new().set_total_label("x".repeat(32_768))], false, |error| matches!(error, XlsxError::MaxStringLengthExceeded),
+    Table::new().set_total_row(true), vec![TableColumn::new().set_total_label("x".repeat(32_768))], false, |error: &XlsxError| matches!(error, XlsxError::MaxStringLengthExceeded),
 )]
 fn native_rejection_discards_worksheet_draft_and_keeps_published_sheet(
-    #[case] spec: Table, #[case] columns: Vec<TableColumn>, #[case] overlaps: bool, #[case] expected: fn(&XlsxError) -> bool,
+    #[case] spec: Table, #[case] columns: Vec<TableColumn>, #[case] overlaps: bool, #[case] expected: impl Fn(&XlsxError) -> bool,
 ) -> Result<(), Failure> {
     let mut published = Workbook::new();
     published.add_worksheet().write(4, 2, 17)?;

@@ -145,7 +145,7 @@ fn failed_import_keeps_calculation_preferences_and_existing_caches() -> Result<(
     let mut book = umya_spreadsheet::new_file();
     book.calculation_properties_mut().set_full_calc_on_load(true);
     book.sheet_mut(0)?.cell_mut("A1").set_formula("1+5").set_formula_result_number(6);
-    assert_matches!(recalculate(&mut book, "invalid-locale", "UTC"), Err(rasm_workbooks::WorkbooksError::Load(_)));
+    assert_matches!(recalculate(&mut book, "invalid-locale", "UTC"), Err(WorkbooksError::Load(_)));
     assert!(book.calculation_properties().full_calc_on_load());
     assert_eq!(book.sheet(0)?.value_number("A1"), Some(6.0));
     Ok(())

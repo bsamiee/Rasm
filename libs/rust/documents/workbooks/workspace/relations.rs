@@ -1,4 +1,5 @@
 use core::{iter, mem};
+use std::collections::HashSet;
 
 use formualizer_common::LiteralValue;
 use indexmap::{IndexMap, IndexSet};
@@ -6,7 +7,7 @@ use itertools::{Either, Itertools};
 
 use super::calculation::Schema;
 use super::{Record, State};
-use crate::views::{Filter, ordered};
+use crate::views::{Filter, Input, ordered};
 use crate::{Field, FieldId, FieldKind, Link, ModelError, RecordId, Relation, SheetId};
 
 // --- [BINDING] -------------------------------------------------------------------------
@@ -52,9 +53,13 @@ impl Schema {
                 }
             }
         })?;
-        relation.filter.validate(|field| {
-            watch(field, relation.via.len());
-            self.field(target, field)
+        relation.filter.validate(|input| {
+            let (scope, field, depth) = match input {
+                Input::Candidate(field) => (target, field, relation.via.len()),
+                Input::Origin(field) => (sheet, field, 0),
+            };
+            watch(field, depth);
+            self.field(scope, field)
         })?;
         relation.sort.iter().try_for_each(|sort| {
             self.scalar(target, sort.field)?;
@@ -114,8 +119,19 @@ impl State {
             (Filter::All(filters), []) if filters.is_empty() => Either::Left(rows),
             (filter, sort) => {
                 let sort = sort.iter().copied().map(|sort| sort.bind(schema.known(sort.field))).collect::<Vec<_>>();
-                let rows = rows.map(move |row| (row, &self.records[&row])).filter(move |&row| {
-                    filter.matches(|field| self.content_from(row, (field, schema.known(field))))
+                let mut fields = filter.origin_fields();
+                let origins = fields.next().map_or_else(IndexMap::new, |first| {
+                    let record: &Record = &self.records[&row];
+                    iter::once(first).chain(fields).map(|field| (field, self.content_from((row, record), (field, schema.known(field))))).collect::<IndexMap<_, _>>()
+                });
+                let rows = rows.map(move |row| {
+                    let record: &Record = &self.records[&row];
+                    (row, record)
+                }).filter(move |&row| {
+                    filter.matches(|input| match input {
+                        Input::Candidate(field) => self.content_from(row, (field, schema.known(field))),
+                        Input::Origin(field) => origins[&field],
+                    })
                 });
                 Either::Right(ordered(rows, &sort, move |row, column| self.value_from(row, column)).map(|(row, _)| row))
             }
@@ -172,14 +188,24 @@ impl State {
 
 // --- [INDEXES] -------------------------------------------------------------------------
 
+fn removed_links<'record>(record: &'record Record, field: FieldId, replacement: Option<&'record Record>) -> impl Iterator<Item = RecordId> + 'record {
+    let old = record.links.get(&field).map_or(&[][..], Vec::as_slice);
+    let new = replacement.and_then(|row| row.links.get(&field)).map_or(&[][..], Vec::as_slice);
+    let retained = match (old, new) {
+        ([_, _, ..], [_, _, ..]) => Some(new.iter().copied().collect::<HashSet<_>>()),
+        _ => None,
+    };
+    old.iter().copied().filter(move |id| !retained.as_ref().map_or_else(|| new.contains(id), |members| members.contains(id)))
+}
+
 impl State {
-    pub(super) fn detach(&mut self, id: RecordId, field: FieldId, record: &Record) {
-        for target in record.links.get(&field).into_iter().flatten() {
-            let Some(fields) = self.incoming.get_mut(target) else { continue };
+    pub(super) fn detach(&mut self, id: RecordId, field: FieldId, record: &Record, next: Option<&Record>) {
+        for target in removed_links(record, field, next) {
+            let Some(fields) = self.incoming.get_mut(&target) else { continue };
             let Some(sources) = fields.get_mut(&field) else { continue };
             sources.remove(&id);
             sources.is_empty().then(|| fields.remove(&field));
-            fields.is_empty().then(|| self.incoming.remove(target));
+            fields.is_empty().then(|| self.incoming.remove(&target));
         }
         let Some(value) = record.values.get(&field) else { return };
         let Some(keys) = self.keys.get_mut(&field) else { return };
@@ -188,10 +214,10 @@ impl State {
         matches.is_empty().then(|| keys.remove(value));
     }
 
-    pub(super) fn attach(&mut self, id: RecordId, field: FieldId, definition: &Field) -> Result<(), ModelError> {
+    pub(super) fn attach(&mut self, id: RecordId, field: FieldId, definition: &Field, previous: Option<&Record>) -> Result<(), ModelError> {
         let record = &self.records[&id];
         match &definition.kind {
-            FieldKind::Link { sheet, .. } => record.links.get(&field).into_iter().flatten().try_for_each(|&target| {
+            FieldKind::Link { sheet, .. } => removed_links(record, field, previous).try_for_each(|target| {
                 let linked = self.records.get(&target).ok_or(ModelError::MissingRecord(target))?;
                 (linked.sheet == *sheet).then_some(()).ok_or(ModelError::WrongSheet { record: target, sheet: *sheet })?;
                 self.incoming.entry(target).or_default().entry(field).or_default().insert(id);

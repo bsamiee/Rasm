@@ -105,8 +105,7 @@ pub fn records<D: DeserializeOwned>(range: Range<Data>, headers: Headers<'_>) ->
 }
 
 pub fn table_records<D: DeserializeOwned>(table: Table<Data>, selection: Option<&[&str]>) -> Result<impl ExactSizeIterator<Item = Result<(u32, D), WorkbooksError>> + use<D>, WorkbooksError> {
-    let range = table.data();
-    let width = range.width();
+    let width = table.data().width();
     let error = |source| WorkbooksError::TableHeader { table: table.name().to_owned(), sheet: table.sheet_name().to_owned(), source };
     let names = table.columns().iter().map(|name| Some(name.trim().to_owned())).collect::<Vec<_>>();
     let columns = select(&names, selection).map_err(&error)?;
@@ -186,6 +185,8 @@ fn worksheet_header(at @ (row, left): (u32, u32), source: HeaderError) -> Workbo
 fn normalized(cell: &Data, at: (u32, u32)) -> Result<Option<Data>, WorkbooksError> {
     match cell {
         Data::DateTime(_) | Data::DateTimeIso(_) | Data::DurationIso(_) => Value::from_cell(at, cell).map(|value| match value {
+            Value::Date(date) => Some(Data::DateTimeIso(date.to_string())),
+            Value::Time(time) => Some(Data::DateTimeIso(time.to_string())),
             Value::DateTime(datetime) => Some(Data::DateTimeIso(datetime.to_string())),
             Value::Duration(duration) => Some(Data::DurationIso(duration.to_string())),
             Value::Integer(_) | Value::Number(_) | Value::Text(_) | Value::Boolean(_) | Value::Error(_) | Value::Empty => None,
@@ -222,7 +223,7 @@ impl<'cell> ToCellDeserializer<'cell> for Checked {
     fn is_empty(&self) -> bool { matches!(self.0, Data::Empty) }
 }
 
-impl<'cell> Scalar<'cell> {
+impl Scalar<'_> {
     fn native<T>(self, decode: impl for<'value> FnOnce(<Data as ToCellDeserializer<'value>>::Deserializer) -> Result<T, DeError>) -> Result<T, DeError> {
         let value = normalized(self.value, self.at).map_err(|error| match error {
             WorkbooksError::Moment { source, .. } => DeError::custom(source),

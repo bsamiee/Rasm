@@ -2,7 +2,7 @@ use core::assert_matches;
 
 use formualizer_common::LiteralValue;
 use rasm_workbooks::formulas::Formula;
-use rasm_workbooks::views::{Comparison, Filter, GroupBy, Sort, View};
+use rasm_workbooks::views::{Comparison, Filter, GroupBy, Input, Sort, View};
 use rasm_workbooks::{Content, Field, FieldId, FieldKind, Link, ModelError, RecordId, Relation, Sheet, SheetId, Workbook, WorkbookId, Workspace};
 use rstest::rstest;
 use uuid::Uuid;
@@ -27,6 +27,7 @@ const THIRD: RecordId = RecordId(Uuid::from_u128(13));
 const FOURTH: RecordId = RecordId(Uuid::from_u128(14));
 const EXTERNAL: RecordId = RecordId(Uuid::from_u128(15));
 const INTAKE: WorkbookId = WorkbookId(Uuid::from_u128(16));
+const CAPACITY: FieldId = FieldId(Uuid::from_u128(21));
 
 fn text(value: &str) -> LiteralValue { LiteralValue::Text(value.to_owned()) }
 
@@ -48,6 +49,7 @@ fn jobs() -> Result<Workspace, Failure> {
     let requests = Sheet::new("Requests", [
         (RELATED, Field::new("Related jobs", FieldKind::Link { sheet: JOBS, many: true })),
         (JOB_STATUSES, Field::new("Job statuses", FieldKind::Lookup { relation: Link::Forward(RELATED).into(), field: STATUS })),
+        (CAPACITY, Field::new("Available hours", FieldKind::Integer)),
     ]);
     let mut workspace = Workspace::new([
         (WORKBOOK, Workbook::new("Field service", [(JOBS, jobs)])),
@@ -80,7 +82,7 @@ fn jobs() -> Result<Workspace, Failure> {
             (STATUS, text("Urgent")),
             (LABELS, choices([])),
         ])?;
-        edit.insert(REQUESTS, EXTERNAL, [])?;
+        edit.insert(REQUESTS, EXTERNAL, [(CAPACITY, LiteralValue::Int(5))])?;
         edit.set_links(EXTERNAL, RELATED, [FIRST, FOURTH])?;
         Ok(())
     })?;
@@ -99,8 +101,8 @@ fn filter_orders_mixed_numbers_without_converting_wide_integers_and_short_circui
     let saved = serde_json::to_vec(&filter)?;
     let restored = serde_json::from_slice::<Filter>(&saved)?;
     assert_eq!(restored.fields().collect::<Vec<_>>(), [EFFORT, STATUS]);
-    assert_eq!(restored.try_matches(|field| (field == EFFORT).then_some(&number).ok_or(field)), Ok(true));
-    assert_eq!(restored.try_matches(|field| (field == EFFORT).then_some(&LiteralValue::Empty).ok_or(field)), Err(STATUS));
+    assert_eq!(restored.try_matches(|input| (input == Input::Candidate(EFFORT)).then_some(&number).ok_or(input)), Ok(true));
+    assert_eq!(restored.try_matches(|input| (input == Input::Candidate(EFFORT)).then_some(&LiteralValue::Empty).ok_or(input)), Err(Input::Candidate(STATUS)));
     Ok(())
 }
 
@@ -112,6 +114,8 @@ fn filter_orders_mixed_numbers_without_converting_wide_integers_and_short_circui
 #[case::substring(text("Early shift"), text("ly sh"), Comparison::Contains, true)]
 #[case::case_sensitive_prefix(text("Early shift"), text("early"), Comparison::StartsWith, false)]
 #[case::full_list_member(choices(["South West", "North"]), text("South"), Comparison::Contains, false)]
+#[case::intersecting_lists(choices(["South West", "North"]), choices(["North", "South"]), Comparison::Intersects, true)]
+#[case::distinct_lists(choices(["South West", "North"]), choices(["South"]), Comparison::Intersects, false)]
 fn typed_filter_comparisons(#[case] input: LiteralValue, #[case] operand: LiteralValue, #[case] comparison: Comparison, #[case] matches: bool) {
     let filter = Filter::Compare { field: SUMMARY, comparison, value: operand };
     assert_eq!(filter.matches(|_| &input), matches);
@@ -313,5 +317,66 @@ fn related_sort_fields_change_lookup_and_rollup_without_changing_links_or_projec
 
     let invalid = Relation { sort: vec![Sort { field: RELATED, descending: false, blanks_first: false }], ..relation };
     assert_matches!(View::default().select_related(&workspace, EXTERNAL, &invalid), Err(ModelError::WrongField { sheet: JOBS, field: RELATED }));
+    Ok(())
+}
+
+#[test]
+fn origin_dependent_predicate_powers_link_picker_and_calculated_fields_across_workbooks() -> Result<(), Failure> {
+    let mut workspace = jobs()?;
+    let [count, totals] = [17, 18].map(|id| FieldId(Uuid::from_u128(id)));
+    let filter = Filter::All(vec![
+        Filter::CompareOrigin { field: EFFORT, comparison: Comparison::LessOrEqual, origin: CAPACITY },
+        Filter::Not(Box::new(Filter::Compare { field: EFFORT, comparison: Comparison::Equal, value: LiteralValue::Int(0) })),
+    ]);
+    let view = View { filter: filter.clone(), ..View::default() };
+    assert_matches!(view.select_from(&workspace, JOBS, []), Err(ModelError::Origin(CAPACITY)));
+    assert_matches!(view.candidates(&workspace, EXTERNAL, CAPACITY), Err(ModelError::ExpectedLink(CAPACITY)));
+    assert_eq!(filter.inputs().collect::<Vec<_>>(), [Input::Candidate(EFFORT), Input::Origin(CAPACITY)]);
+
+    let view: View = serde_json::from_slice(&serde_json::to_vec(&view)?)?;
+    let picker = view.candidates(&workspace, EXTERNAL, RELATED)?;
+    assert_eq!(picker.rows, [SECOND]);
+    assert_eq!(workspace.related(EXTERNAL, &Link::Forward(RELATED).into())?, [FIRST, FOURTH]);
+    assert_eq!(view.select_related(&workspace, EXTERNAL, &Link::Forward(RELATED).into())?.rows, [FIRST]);
+
+    let relation = Relation { filter, ..Link::Forward(RELATED).into() };
+    let hours = Formula { expression: "=SUM(Hours)".to_owned(), bindings: [("Hours".to_owned(), EFFORT)].into() };
+    workspace.revise(|snapshot| {
+        snapshot.books[&INTAKE].sheets[&REQUESTS].fields.extend([
+            (count, Field::new("Assignable jobs", FieldKind::Count(relation.clone()))),
+            (totals, Field::new("Assignable hours", FieldKind::Rollup { relation: relation.clone(), formula: hours })),
+        ]);
+    })?;
+    assert_eq!(workspace.value(EXTERNAL, count)?, &LiteralValue::Int(1));
+    assert_eq!(workspace.value(EXTERNAL, totals)?.as_serial_number(), Some(4.0));
+    let changes = workspace.edit(|edit| edit.set(FOURTH, EFFORT, LiteralValue::Int(3)))?;
+    assert_eq!(workspace.value(EXTERNAL, count)?, &LiteralValue::Int(2));
+    assert_eq!(workspace.value(EXTERNAL, totals)?.as_serial_number(), Some(7.0));
+    assert!(changes.cells[&count].contains(&EXTERNAL));
+
+    let changes = workspace.edit(|edit| edit.set(EXTERNAL, CAPACITY, LiteralValue::Int(3)))?;
+    assert_eq!(workspace.value(EXTERNAL, count)?, &LiteralValue::Int(1));
+    assert_eq!(workspace.value(EXTERNAL, totals)?.as_serial_number(), Some(3.0));
+    assert!(changes.cells[&totals].contains(&EXTERNAL));
+    assert_eq!(workspace.related(EXTERNAL, &relation)?, [FOURTH]);
+    Ok(())
+}
+
+#[test]
+fn linked_candidate_comparison_uses_record_id_intersection() -> Result<(), Failure> {
+    let mut workspace = jobs()?;
+    let similar = FieldId(Uuid::from_u128(19));
+    workspace.revise(|snapshot| {
+        snapshot.books[&WORKBOOK].sheets[&JOBS].fields.insert(similar, Field::new("Similar jobs", FieldKind::Link { sheet: JOBS, many: true }));
+    })?;
+    workspace.edit(|edit| {
+        edit.link(SECOND, similar, FIRST)?;
+        edit.link(THIRD, similar, SECOND)?;
+        edit.set(SECOND, SUMMARY, text("Inspect wiring"))
+    })?;
+    let view = View { filter: Filter::CompareOrigin { field: similar, comparison: Comparison::Intersects, origin: RELATED }, ..View::default() };
+    assert_eq!(view.candidates(&workspace, EXTERNAL, RELATED)?.rows, [SECOND]);
+    let comparison = View { filter: Filter::CompareOrigin { field: similar, comparison: Comparison::Greater, origin: RELATED }, ..view };
+    assert_matches!(comparison.candidates(&workspace, EXTERNAL, RELATED), Err(ModelError::Keys { from: RELATED, to }) if to == similar);
     Ok(())
 }

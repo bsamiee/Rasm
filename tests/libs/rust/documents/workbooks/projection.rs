@@ -189,8 +189,8 @@ fn iso_clock_times_keep_their_type_and_chrono_leap_seconds_cannot_be_written_as_
     assert_eq!(times, [(4, vec![(field, LiteralValue::Time(clock))]), (5, vec![(field, LiteralValue::Time(leap))])]);
     let to_cell = |value| Cell { record, field, content: Content::Value(value) };
     let value = to_cell(&times[0].1[0].1).to_data()?;
-    let as_duration = grid((4, 6), [[value]])?;
-    assert_eq!(import.range(&as_duration, Coverage::Overlay(None)).next().transpose()?, Some((4, vec![(field, LiteralValue::Duration(clock.signed_duration_since(NaiveTime::MIN)))])));
+    let published = grid((4, 6), [[value]])?;
+    assert_eq!(import.range(&published, Coverage::Overlay(None)).next().transpose()?, Some((4, vec![(field, LiteralValue::Time(clock))])));
     assert_matches!(to_cell(&times[1].1[0].1).to_data(), Err(ProjectionError::Export { source: Refusal::Civil(_), .. }));
     Ok(())
 }

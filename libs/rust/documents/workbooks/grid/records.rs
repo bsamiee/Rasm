@@ -1,6 +1,8 @@
+use std::sync::Arc;
+
 use formualizer_common::{ExcelError, ExcelErrorKind, LiteralValue};
 
-use super::{Area, Binding, Grid, GridError, Headings, Input, Shape, Source, single_value};
+use super::{Area, Binding, Grid, GridError, Input, LinkedTable, Shape, Source, index_headings, single_value};
 use crate::views::Selection;
 use crate::{Content, FieldId, RecordId};
 
@@ -20,16 +22,15 @@ impl Grid {
         let workbook = workspace.owner(sheet)?;
         let source = Source { workbook, sheet, area: Area::Records };
         self.check_revision(workbook, revision, true)?;
-        let binding = match self.bindings.get(symbol) {
+        match self.sources.read().get(symbol) {
             Some(binding) if binding.shape != Shape::Table => return Err(GridError::SourceKind(symbol.to_owned())),
-            Some(binding) if binding.source.as_ref() == Some(&source) && binding.revision == Some(revision) => return Ok(()),
-            binding => binding,
-        };
+            _ => (),
+        }
         let width = selection.fields.len();
         (width != 0).then_some(()).ok_or(GridError::Fields)?;
         self.check_budget(workbook, selection.rows.len().max(1).saturating_cast::<u64>().saturating_mul(width.saturating_cast::<u64>()))?;
         let fields = selection.fields.iter().map(|&id| Ok((id, workspace.field(sheet, id)?))).collect::<Result<Vec<_>, GridError>>()?;
-        let headings = Headings::new(fields.iter().map(|(_, field)| field.name.as_str()))?;
+        let headings = Arc::new(index_headings(fields.iter().map(|(_, field)| field.name.as_str()))?);
         let rows = selection.rows.iter().map(|&record| {
             let row = workspace.record(record)?;
             fields.iter().map(|&(field, definition)| {
@@ -40,18 +41,9 @@ impl Grid {
                 }.and_then(single_value).map_err(|source| GridError::Record { record, field, source })
             }).collect()
         }).collect::<Result<Vec<_>, GridError>>()?;
-        let input = Input::table(headings, rows, width);
-        match binding {
-            Some(binding) if binding.source.as_ref() == Some(&source) => (),
-            other => {
-                match other {
-                    Some(binding) if binding.revision == Some(revision) => self.engine.invalidate_source(symbol)?,
-                    Some(_) => (),
-                    None => Shape::Table.define(&mut self.engine, symbol)?,
-                }
-                let _ = self.bindings.insert(symbol.to_owned(), Binding { shape: Shape::Table, source: Some(source), revision: None, headings: Headings::default() });
-            }
-        };
-        self.install(workbook, revision, true, vec![(symbol.to_owned(), Some(input))])
+        let input = Input::Table(LinkedTable { headings, rows: rows.into(), column: None });
+        self.replace(symbol, Binding { shape: Shape::Table, source: Some(source), revision: Some(revision), headings: Arc::default(), input: Some(input) })?;
+        let _ = self.revisions.insert(workbook, (revision, true));
+        Ok(())
     }
 }

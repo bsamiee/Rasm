@@ -13,6 +13,7 @@ path = "workbooks.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
+arrow            = { workspace = true }
 formualizer-workbook = { workspace = true, features = ["xlsx-recalc"] }
 arrow-array      = { workspace = true }
 arrow-schema     = { workspace = true }

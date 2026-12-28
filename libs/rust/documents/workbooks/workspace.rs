@@ -8,6 +8,7 @@ use imbl::{HashMap, OrdSet, Vector};
 use indexmap::{IndexMap, IndexSet};
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::formulas::{Compiled, Evaluation};
 use crate::{Field, FieldId, FieldKind, ModelError, RecordId, Relation, Sheet, SheetId, Workbook, WorkbookId};
@@ -47,6 +48,8 @@ pub struct Snapshot {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Changes {
+    pub before: Uuid,
+    pub after: Uuid,
     pub inserted: IndexSet<RecordId>,
     pub removed: IndexSet<RecordId>,
     pub cells: IndexMap<FieldId, IndexSet<RecordId>>,
@@ -55,6 +58,7 @@ pub struct Changes {
 
 #[derive(Debug, Clone)]
 pub struct Workspace {
+    revision: Uuid,
     schema: Arc<Schema>,
     pub(super) state: State,
 }
@@ -78,10 +82,12 @@ impl Workspace {
         let schema = Schema::compile(definitions)?;
         let rows = schema.sheets.keys().map(|&sheet| (sheet, Vector::new())).collect();
         let keys = schema.indexed.iter().map(|&field| (field, HashMap::new())).collect();
-        Ok(Self { schema: Arc::new(schema), state: State { rows, keys, ..State::default() } })
+        Ok(Self { revision: Uuid::new_v4(), schema: Arc::new(schema), state: State { rows, keys, ..State::default() } })
     }
 
     pub fn books(&self) -> &IndexMap<WorkbookId, Workbook> { &self.schema.books }
+
+    pub fn revision(&self) -> Uuid { self.revision }
 
     pub fn evaluation(&self) -> Evaluation { self.state.evaluation }
 
@@ -169,7 +175,10 @@ impl Workspace {
         Ok(self.commit(draft.finish(evaluation)?))
     }
 
-    fn commit(&mut self, (state, changes): (State, Changes)) -> Changes {
+    fn commit(&mut self, (state, mut changes): (State, Changes)) -> Changes {
+        changes.before = self.revision;
+        changes.after = Uuid::new_v4();
+        self.revision = changes.after;
         self.state = state;
         changes
     }
@@ -189,8 +198,7 @@ impl Workspace {
         let mut next = self.state.clone();
         self.schema.calculate(&self.state, &mut next, &mut changes, evaluation, true);
         next.evaluation = *evaluation;
-        self.state = next;
-        changes
+        self.commit((next, changes))
     }
 
     #[must_use]

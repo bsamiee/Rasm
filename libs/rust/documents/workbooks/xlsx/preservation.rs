@@ -49,6 +49,8 @@ fn encode(at @ (row, column): (u32, u32), data: &impl DataType) -> Result<CellVa
         Value::Number(value) => CellValue::Number(value),
         Value::Text(value) => CellValue::Text(value.to_owned()),
         Value::Boolean(value) => CellValue::Bool(value),
+        Value::Date(value) => CellValue::DateTime(excel_date(value).map_err(write)?.to_excel()),
+        Value::Time(value) => CellValue::Number(excel_date(value).map_err(write)?.to_excel()),
         Value::DateTime(value) => CellValue::DateTime(excel_date(value).map_err(write)?.to_excel()),
         Value::Duration(value) => CellValue::Number(value.div_duration_f64(DAY)),
         Value::Error(value) => CellValue::Error(excel_error(value).parse().map_err(|source: xlsx_intact::Error| source.context(format!("source row {row}, column {column}")))?),
@@ -86,7 +88,7 @@ where D: 'source + CellType + DataType {
 
 fn replacements<'range, D>(
     (system, epoch): (DateSystem, f64), sheet: &'range str, (top, left): (u32, u32), data: &'range Range<D>,
-) -> impl Iterator<Item = Result<XlsxCellEdit, WorkbooksError>> + use<'range, D>
+) -> impl Iterator<Item = Result<XlsxCellEdit, WorkbooksError>>
 where D: CellType + DataType {
     let (source_row, source_column) = data.start().unwrap_or_default();
     data.cells().map(move |(down, across, data)| {
@@ -95,15 +97,18 @@ where D: CellType + DataType {
         let (row, col) = u32::try_from(target.0).and_then(|row| u32::try_from(target.1).map(|col| (row, col))).map_err(|source| WorkbooksError::Coordinate { cell: target, source })?;
         let write = |error| with_cell_context(error, sheet, row, col);
         let value = Value::from_cell((source_row + down, source_column + across), data)?.excel().map_err(write)?;
+        let date = |serial: f64| {
+            let serial = serial - epoch;
+            validate_excel_serial(system, serial).map(|()| XlsxCellContent::Number(serial)).map_err(|error| with_cell_context(error, sheet, row, col))
+        };
         let content = match value {
             Value::Integer(value) => excel_integer(value).map(XlsxCellContent::Number).map_err(write),
             Value::Number(value) => Ok(XlsxCellContent::Number(value)),
             Value::Text(value) => Ok(XlsxCellContent::Text(value.to_owned())),
             Value::Boolean(value) => Ok(XlsxCellContent::Boolean(value)),
-            Value::DateTime(value) => {
-                let serial = excel_date(value).map_err(write)?.to_excel() - epoch;
-                validate_excel_serial(system, serial).map(|()| XlsxCellContent::Number(serial)).map_err(|error| with_cell_context(error, sheet, row, col))
-            }
+            Value::DateTime(value) => date(excel_date(value).map_err(write)?.to_excel()),
+            Value::Date(value) => date(excel_date(value).map_err(write)?.to_excel()),
+            Value::Time(value) => Ok(XlsxCellContent::Number(excel_date(value).map_err(write)?.to_excel())),
             Value::Duration(value) => Ok(XlsxCellContent::Number(value.div_duration_f64(DAY))),
             Value::Error(error) => Err(IoError::Unsupported {
                 feature: "literal error edit".to_owned(),

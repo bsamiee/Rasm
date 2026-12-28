@@ -3,7 +3,8 @@ use core::fmt;
 use core::mem;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::sync::{Arc, RwLock};
+use std::collections::btree_map::Entry;
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use formualizer_common::{CellAddress, Coord, ExcelError, ExcelErrorKind, LiteralValue};
 use formualizer_eval::builtins::load_builtins;
@@ -61,10 +62,10 @@ enum Shape {
 }
 
 impl Shape {
-    fn define(self, engine: &mut Engine<Sources>, symbol: &str) -> Result<(), ExcelError> {
+    fn define(self, engine: &mut Engine<Sources>, symbol: &str, revision: Option<u64>) -> Result<(), ExcelError> {
         match self {
-            Self::Scalar => engine.define_source_scalar(symbol, None),
-            Self::Table => engine.define_source_table(symbol, None),
+            Self::Scalar => engine.define_source_scalar(symbol, revision),
+            Self::Table => engine.define_source_table(symbol, revision),
         }
     }
 
@@ -108,21 +109,29 @@ pub enum GridError {
 pub struct Grid {
     engine: Engine<Sources>,
     sources: Sources,
-    bindings: BTreeMap<String, Binding>,
     revisions: BTreeMap<WorkbookId, (u64, bool)>,
 }
 
-#[derive(Debug)]
 struct Binding {
     shape: Shape,
     source: Option<Source>,
     revision: Option<u64>,
-    headings: Headings,
+    headings: Arc<IndexMap<String, String>>,
+    input: Option<Input>,
+}
+
+impl Binding {
+    fn refresh(&self, engine: &mut Engine<Sources>, symbol: &str, revision: Option<u64>) -> Result<(), ExcelError> {
+        match self.revision == revision {
+            true => engine.invalidate_source(symbol),
+            false => self.shape.set_version(engine, symbol, revision),
+        }
+    }
 }
 
 impl fmt::Debug for Grid {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("Grid").field("bindings", &self.bindings).field("revisions", &self.revisions).finish_non_exhaustive()
+        formatter.debug_struct("Grid").field("sources", &self.sources).field("revisions", &self.revisions).finish_non_exhaustive()
     }
 }
 
@@ -130,7 +139,7 @@ impl Grid {
     pub fn new(config: EvalConfig) -> Self {
         load_builtins();
         let sources = Sources::default();
-        Self { engine: Engine::new(sources.clone(), config), sources, bindings: BTreeMap::new(), revisions: BTreeMap::new() }
+        Self { engine: Engine::new(sources.clone(), config), sources, revisions: BTreeMap::new() }
     }
 
     pub fn engine(&self) -> &Engine<Sources> { &self.engine }
@@ -155,27 +164,19 @@ impl Grid {
                 (headings.is_empty() || headings.len() == width.saturating_cast::<usize>()).then_some(())
                     .ok_or(GridError::Headings { width, count: headings.len() })?;
                 headings.iter_mut().for_each(|name| *name = name.trim().to_owned());
-                Headings::new(headings.iter().map(String::as_str))?
+                Arc::new(index_headings(headings.iter().map(String::as_str))?)
             }
-            _ => Headings::default(),
+            _ => Arc::default(),
         };
-        let shape = source.area.shape();
-        match self.bindings.get(symbol) {
-            Some(binding) if binding.shape != shape => return Err(GridError::SourceKind(symbol.to_owned())),
-            Some(binding) if binding.source.as_ref() == Some(&source) => return Ok(()),
-            Some(_) => shape.set_version(&mut self.engine, symbol, None),
-            None => shape.define(&mut self.engine, symbol),
-        }?;
-        drop(self.sources.0.write().unwrap_or_else(std::sync::PoisonError::into_inner).remove(symbol));
-        drop(self.bindings.insert(symbol.to_owned(), Binding { shape, source: Some(source), revision: None, headings }));
-        Ok(())
+        self.replace(symbol, Binding { shape: source.area.shape(), source: Some(source), revision: None, headings, input: None })
     }
 
     pub fn unbind(&mut self, symbol: &str) -> Result<Option<Source>, GridError> {
-        let Some(binding) = self.bindings.get_mut(symbol) else { return Ok(None) };
-        binding.shape.set_version(&mut self.engine, symbol, None)?;
-        drop(self.sources.0.write().unwrap_or_else(std::sync::PoisonError::into_inner).remove(symbol));
+        let mut sources = self.sources.write();
+        let Some(binding) = sources.get_mut(symbol).filter(|binding| binding.source.is_some()) else { return Ok(None) };
+        binding.refresh(&mut self.engine, symbol, None)?;
         binding.revision = None;
+        binding.input = None;
         Ok(binding.source.take())
     }
 
@@ -183,15 +184,11 @@ impl Grid {
         &mut self, workbook: WorkbookId, revision: u64, mut read: impl FnMut(SheetId, Coord) -> Result<LiteralValue, ExcelError>,
     ) -> Result<(), GridError> {
         self.check_revision(workbook, revision, true)?;
-        let entries = self.bindings.iter().filter_map(|(symbol, binding)| {
-            let source = binding.source.as_ref()?;
-            let coordinates = source.area.coordinates()?;
-            (source.workbook == workbook && binding.revision != Some(revision))
-                .then_some(((source.sheet, coordinates), (symbol, binding)))
-        });
         let mut captures = IndexMap::<_, Vec<_>>::new();
-        for (capture, entry) in entries {
-            captures.entry(capture).or_default().push(entry);
+        for (symbol, binding) in self.sources.read().iter() {
+            let source = binding.source.as_ref().filter(|source| source.workbook == workbook && binding.revision != Some(revision));
+            let Some((sheet, coordinates)) = source.and_then(|source| source.area.coordinates().map(|coordinates| (source.sheet, coordinates))) else { continue };
+            captures.entry((sheet, coordinates)).or_default().push((symbol.clone(), binding.shape, binding.headings.clone()));
         }
         (!captures.is_empty() || self.revisions.contains_key(&workbook)).then_some(()).ok_or(GridError::Workbook(workbook))?;
         let count = captures.keys().map(|(_, [first, last])| {
@@ -202,23 +199,22 @@ impl Grid {
         for ((sheet, [first, last]), bindings) in captures {
             let mut cell = |at| read(sheet, at).and_then(single_value)
                 .map_err(|source| GridError::Read { workbook, sheet, at, source });
-            match bindings.iter().any(|(_, binding)| binding.shape == Shape::Table) {
+            match bindings.iter().any(|(_, shape, _)| *shape == Shape::Table) {
                 false => {
                     let value = Arc::new(cell(first)?);
-                    staged.extend(bindings.into_iter().map(|(symbol, _)| (symbol.clone(), Some(Input::Scalar(Arc::clone(&value))))));
+                    staged.extend(bindings.into_iter().map(|(symbol, _, _)| (symbol, Some(Input::Scalar(Arc::clone(&value))))));
                 }
                 true => {
-                    let rows = (first.row()..=last.row()).map(|row| {
+                    let rows: Arc<[_]> = (first.row()..=last.row()).map(|row| {
                         (first.col()..=last.col()).map(|column| cell(Coord::new(row, column))).collect()
-                    }).collect::<Result<Vec<_>, _>>()?;
-                    let width = (last.col() - first.col() + 1).saturating_cast::<usize>();
-                    let rows = Values { rows: rows.into(), width, column: None };
-                    for (symbol, binding) in bindings {
-                        let input = match binding.shape {
-                            Shape::Scalar => Input::Scalar(Arc::new(rows.get(0, 0)?)),
-                            Shape::Table => Input::Table(LinkedTable { headings: binding.headings.clone(), rows: rows.clone() }),
+                    }).collect::<Result<Vec<Vec<_>>, _>>()?.into();
+                    let scalar = bindings.iter().any(|(_, shape, _)| *shape == Shape::Scalar).then(|| Arc::new(rows[0][0].clone()));
+                    for (symbol, shape, headings) in bindings {
+                        let input = match shape {
+                            Shape::Scalar => Input::Scalar(Arc::clone(scalar.as_ref().expect("scalar source covers a cell"))),
+                            Shape::Table => Input::Table(LinkedTable { headings, rows: Arc::clone(&rows), column: None }),
                         };
-                        staged.push((symbol.clone(), Some(input)));
+                        staged.push((symbol, Some(input)));
                     }
                 }
             }
@@ -228,11 +224,32 @@ impl Grid {
 
     pub fn disconnect(&mut self, workbook: WorkbookId, revision: u64) -> Result<(), GridError> {
         self.check_revision(workbook, revision, false)?;
-        let staged = self.bindings.iter().filter(|(_, binding)| {
+        let staged = self.sources.read().iter().filter(|(_, binding)| {
             binding.source.as_ref().is_some_and(|source| source.workbook == workbook) && binding.revision != Some(revision)
         }).map(|(symbol, _)| (symbol.clone(), None)).collect::<Vec<_>>();
         (self.revisions.contains_key(&workbook) || !staged.is_empty()).then_some(()).ok_or(GridError::Workbook(workbook))?;
         self.install(workbook, revision, false, staged)
+    }
+
+    fn replace(&mut self, symbol: &str, binding: Binding) -> Result<(), GridError> {
+        match self.sources.write().entry(symbol.to_owned()) {
+            Entry::Occupied(entry) if entry.get().shape != binding.shape => return Err(GridError::SourceKind(symbol.to_owned())),
+            Entry::Occupied(mut entry) => {
+                let current = entry.get_mut();
+                match (&current.input, &binding.input) {
+                    (_, None) if current.source == binding.source => return Ok(()),
+                    (Some(old), Some(new)) if current.source == binding.source && current.revision == binding.revision && old == new => return Ok(()),
+                    _ => (),
+                }
+                current.refresh(&mut self.engine, symbol, binding.revision)?;
+                *current = binding;
+            }
+            Entry::Vacant(entry) => {
+                binding.shape.define(&mut self.engine, symbol, binding.revision)?;
+                entry.insert(binding);
+            }
+        }
+        Ok(())
     }
 
     fn check_revision(&self, workbook: WorkbookId, revision: u64, available: bool) -> Result<(), GridError> {
@@ -250,12 +267,15 @@ impl Grid {
     }
 
     fn install(&mut self, workbook: WorkbookId, revision: u64, available: bool, staged: Vec<(String, Option<Input>)>) -> Result<(), GridError> {
+        let mut sources = self.sources.write();
         for (symbol, _) in &staged {
-            let binding = self.bindings.get_mut(symbol).ok_or_else(|| GridError::SourceKind(symbol.clone()))?;
-            binding.shape.set_version(&mut self.engine, symbol, Some(revision))?;
-            binding.revision = Some(revision);
+            sources[symbol].refresh(&mut self.engine, symbol, Some(revision))?;
         }
-        self.sources.0.write().unwrap_or_else(std::sync::PoisonError::into_inner).extend(staged);
+        for (symbol, input) in staged {
+            let binding = sources.get_mut(&symbol).expect("staged source remains bound");
+            binding.revision = Some(revision);
+            binding.input = input;
+        }
         let _ = self.revisions.insert(workbook, (revision, available));
         Ok(())
     }
@@ -311,25 +331,33 @@ fn single_value(value: LiteralValue) -> Result<LiteralValue, ExcelError> {
 
 // --- [RESOLVER] ------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Default)]
-pub struct Sources(Arc<RwLock<BTreeMap<String, Option<Input>>>>);
+#[derive(Clone, Default)]
+pub struct Sources(Arc<RwLock<BTreeMap<String, Binding>>>);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 enum Input {
     Scalar(Arc<LiteralValue>),
     Table(LinkedTable),
 }
 
-impl Input {
-    fn table(headings: Headings, rows: Vec<Vec<LiteralValue>>, width: usize) -> Self {
-        Self::Table(LinkedTable { headings, rows: Values { rows: rows.into(), width, column: None } })
+impl Sources {
+    fn read(&self) -> RwLockReadGuard<'_, BTreeMap<String, Binding>> {
+        self.0.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn write(&self) -> RwLockWriteGuard<'_, BTreeMap<String, Binding>> {
+        self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn get(&self, name: &str) -> Result<Input, ExcelError> {
+        self.read().get(name).and_then(|binding| binding.input.clone())
+            .ok_or_else(|| ExcelError::new(ExcelErrorKind::Ref).with_message(format!("unavailable workbook source {name:?}")))
     }
 }
 
-impl Sources {
-    fn get(&self, name: &str) -> Result<Input, ExcelError> {
-        self.0.read().unwrap_or_else(std::sync::PoisonError::into_inner).get(name).and_then(Clone::clone)
-            .ok_or_else(|| ExcelError::new(ExcelErrorKind::Ref).with_message(format!("unavailable workbook source {name:?}")))
+impl fmt::Debug for Sources {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Sources").field("count", &self.read().len()).finish_non_exhaustive()
     }
 }
 
@@ -380,66 +408,66 @@ impl SourceResolver for Sources {
 
 // --- [TABLES] --------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Default)]
-struct Headings(Arc<IndexMap<String, String>>);
-
-impl Headings {
-    fn new<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<Self, GridError> {
-        let names = names.into_iter();
-        let mut indexed = IndexMap::with_capacity(names.size_hint().0);
-        for name in names {
-            let trimmed = name.trim();
-            match indexed.entry(trimmed.to_lowercase()) {
-                indexmap::map::Entry::Vacant(entry) if !trimmed.is_empty() => { let _ = entry.insert(trimmed.to_owned()); }
-                _ => return Err(GridError::Heading(name.to_owned())),
-            }
+fn index_headings<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<IndexMap<String, String>, GridError> {
+    let names = names.into_iter();
+    let mut indexed = IndexMap::with_capacity(names.size_hint().0);
+    for name in names {
+        let trimmed = name.trim();
+        match indexed.entry(trimmed.to_lowercase()) {
+            indexmap::map::Entry::Vacant(entry) if !trimmed.is_empty() => { let _ = entry.insert(trimmed.to_owned()); }
+            _ => return Err(GridError::Heading(name.to_owned())),
         }
-        Ok(Self(Arc::new(indexed)))
     }
+    Ok(indexed)
 }
 
 #[derive(Debug, Clone)]
 struct LinkedTable {
-    headings: Headings,
-    rows: Values,
+    headings: Arc<IndexMap<String, String>>,
+    rows: Arc<[Vec<LiteralValue>]>,
+    column: Option<usize>,
+}
+
+impl PartialEq for LinkedTable {
+    fn eq(&self, other: &Self) -> bool {
+        self.column == other.column && self.headings.iter().eq(other.headings.iter()) && self.rows.len() == other.rows.len()
+            && self.rows.iter().zip(other.rows.iter()).all(|(left, right)| left.len() == right.len()
+                && left.iter().zip(right).all(|(left, right)| match (left, right) {
+                    (LiteralValue::Number(left), LiteralValue::Number(right)) => left.to_bits() == right.to_bits(),
+                    _ => left == right,
+                }))
+    }
 }
 
 impl LinkedTable {
     fn column(&self, name: &str) -> Result<usize, ExcelError> {
-        self.headings.0.get_index_of(&name.trim().to_lowercase()).ok_or_else(|| ExcelErrorKind::Ref.into())
+        self.headings.get_index_of(&name.trim().to_lowercase()).ok_or_else(|| ExcelErrorKind::Ref.into())
     }
 }
 
 impl Table for LinkedTable {
-    fn get_cell(&self, row: usize, column: &str) -> Result<LiteralValue, ExcelError> { self.rows.get(row, self.column(column)?) }
+    fn get_cell(&self, row: usize, column: &str) -> Result<LiteralValue, ExcelError> { self.get(row, self.column(column)?) }
 
     fn get_column(&self, column: &str) -> Result<Box<dyn Range>, ExcelError> {
-        Ok(Box::new(Values { rows: Arc::clone(&self.rows.rows), width: 1, column: Some(self.column(column)?) }))
+        Ok(Box::new(Self { column: Some(self.column(column)?), ..self.clone() }))
     }
 
-    fn columns(&self) -> Vec<String> { self.headings.0.values().cloned().collect() }
+    fn columns(&self) -> Vec<String> { self.headings.values().cloned().collect() }
 
-    fn data_height(&self) -> usize { self.rows.rows.len() }
+    fn data_height(&self) -> usize { self.rows.len() }
 
-    fn has_headers(&self) -> bool { !self.headings.0.is_empty() }
+    fn has_headers(&self) -> bool { !self.headings.is_empty() }
 
     fn headers_row(&self) -> Option<Box<dyn Range>> {
-        self.has_headers().then(|| -> Box<dyn Range> { Box::new(InMemoryRange::new(vec![self.headings.0.values().cloned().map(LiteralValue::Text).collect()])) })
+        self.has_headers().then(|| -> Box<dyn Range> { Box::new(InMemoryRange::new(vec![self.headings.values().cloned().map(LiteralValue::Text).collect()])) })
     }
 
-    fn data_body(&self) -> Option<Box<dyn Range>> { Some(Box::new(self.rows.clone())) }
+    fn data_body(&self) -> Option<Box<dyn Range>> { Some(Box::new(self.clone())) }
 
     fn clone_box(&self) -> Box<dyn Table> { Box::new(self.clone()) }
 }
 
-#[derive(Debug, Clone)]
-struct Values {
-    rows: Arc<[Vec<LiteralValue>]>,
-    width: usize,
-    column: Option<usize>,
-}
-
-impl Range for Values {
+impl Range for LinkedTable {
     fn get(&self, row: usize, col: usize) -> Result<LiteralValue, ExcelError> {
         let index = match self.column {
             Some(index) if col == 0 => index,
@@ -450,7 +478,11 @@ impl Range for Values {
     }
 
     fn dimensions(&self) -> (usize, usize) {
-        (self.rows.len(), self.width)
+        let width = match self.column {
+            Some(_) => 1,
+            None => self.rows.first().map_or(self.headings.len(), Vec::len),
+        };
+        (self.rows.len(), width)
     }
 
     fn materialise(&self) -> Cow<'_, [Vec<LiteralValue>]> {

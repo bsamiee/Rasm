@@ -153,8 +153,7 @@ impl Cell<'_> {
             Content::Value(LiteralValue::DateTime(value)) => date(value.date())
                 .and_then(|date| time(value.time()).map(|time| date.to_datetime(time)))
                 .map(|value| Data::DateTimeIso(value.to_string())),
-            Content::Value(LiteralValue::Time(value)) => time(*value)
-                .map(|_| Data::DurationIso(value.signed_duration_since(NaiveTime::MIN).to_string())),
+            Content::Value(LiteralValue::Time(value)) => time(*value).map(|value| Data::DateTimeIso(value.to_string())),
             Content::Value(LiteralValue::Duration(value)) => Ok(Data::DurationIso(value.to_string())),
             Content::Value(LiteralValue::Error(value)) => Ok(Data::Error(match value.kind {
                 ExcelErrorKind::Div => CellErrorType::Div0,
@@ -309,6 +308,8 @@ fn decode((row, column): (u32, u32), cell: &impl DataType) -> Result<LiteralValu
                 let code = excel_error(value);
                 ExcelErrorKind::try_parse(&code).map(|kind| ExcelError::new(kind).into()).ok_or_else(|| Refusal::ErrorCode(code.into_owned()))
             }
+            Value::Date(value) => NaiveDate::from_ymd_opt(i32::from(value.year()), value.month().saturating_cast(), value.day().saturating_cast()).map(LiteralValue::Date).ok_or(Refusal::Moment),
+            Value::Time(value) => NaiveTime::from_hms_nano_opt(value.hour().saturating_cast(), value.minute().saturating_cast(), value.second().saturating_cast(), value.subsec_nanosecond().cast_unsigned()).map(LiteralValue::Time).ok_or(Refusal::Moment),
             Value::DateTime(value) => NaiveDate::from_ymd_opt(
                 i32::from(value.year()), value.month().saturating_cast(), value.day().saturating_cast(),
             ).and_then(|date| date.and_hms_nano_opt(

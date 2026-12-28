@@ -4,10 +4,12 @@ use core::num::NonZero;
 use core::panic::Location;
 use std::sync::Arc;
 
+use arrow::ipc::reader::StreamReader;
+use arrow::ipc::writer::StreamWriter;
 use arrow_array::cast::AsArray;
 use arrow_array::types::Int64Type;
 use arrow_array::{ArrayRef, FixedSizeBinaryArray, Int32Array, RecordBatch, RecordBatchReader, StringArray, TimestampMillisecondArray, UInt64Array};
-use arrow_schema::extension::Uuid;
+use arrow_schema::extension::{Json, Uuid};
 use arrow_schema::{DataType, Schema, TimeUnit};
 use chrono::{NaiveDate, NaiveTime, TimeDelta};
 use formualizer_common::LiteralValue;
@@ -34,6 +36,7 @@ const FIELDS: [FieldId; 10] = [
 ];
 const EARLIER: RecordId = RecordId(uuid::Uuid::from_u128(12));
 const LATER: RecordId = RecordId(uuid::Uuid::from_u128(13));
+const WORKBOOK: WorkbookId = WorkbookId(uuid::Uuid::from_u128(14));
 
 fn fixture() -> Result<Workspace, Failure> {
     let [label, quantity, elapsed, date, time, moment, choices, links, anchor, count] = FIELDS;
@@ -51,7 +54,7 @@ fn fixture() -> Result<Workspace, Failure> {
         Field::new("Count", FieldKind::Count(relation)),
     ];
     let sheet = Sheet::new("Events", FIELDS.into_iter().zip(fields).collect::<indexmap::IndexMap<_, _>>());
-    let mut workspace = Workspace::new([(WorkbookId(uuid::Uuid::from_u128(14)), Workbook::new("Events", [(SHEET, sheet)]))])?;
+    let mut workspace = Workspace::new([(WORKBOOK, Workbook::new("Events", [(SHEET, sheet)]))])?;
     let day = NaiveDate::from_ymd_opt(1959, 11, 5).ok_or(Location::caller())?;
     let time_of_day = NaiveTime::from_hms_nano_opt(13, 43, 57, 123_456_789).ok_or(Location::caller())?;
     workspace.edit(|edit| {
@@ -85,8 +88,13 @@ fn ordered_batches_round_trip_record_identity_links_choices_and_temporal_values(
         ..View::default()
     };
     let selection = view.select(&source, SHEET)?;
-    let mut reader = batches(&selection, NonZero::<usize>::MIN)?;
-    let schema = reader.schema();
+    let mut exports = batches(&selection, NonZero::<usize>::MIN)?;
+    let schema = exports.schema();
+    let mut writer = StreamWriter::try_new(Vec::new(), &schema)?;
+    exports.try_for_each(|batch| writer.write(&batch?))?;
+    let bytes = writer.into_inner()?;
+    let mut reader = StreamReader::try_new(bytes.as_slice(), None)?;
+    assert_eq!(reader.schema(), schema);
     let field = |index| schema.field(index);
     assert!(field(0).try_extension_type::<Uuid>().is_ok());
     assert_matches!(field(1).data_type(), DataType::LargeList(items) if items.try_extension_type::<Uuid>().is_ok());
@@ -126,6 +134,23 @@ fn an_empty_selection_keeps_its_schema_and_field_order() -> Result<(), Failure> 
     let mut reader = batches(&selection, NonZero::<usize>::MIN)?;
     assert_eq!(reader.schema().fields().iter().skip(1).map(|field| field.name().as_str()).collect::<Vec<_>>(), ["Quantity", "Label"]);
     assert_matches!(reader.next(), None);
+    Ok(())
+}
+
+#[test]
+fn dynamic_calculation_preserves_the_shape_and_values_in_canonical_json() -> Result<(), Failure> {
+    let mut source = fixture()?;
+    let lookup = FieldId(uuid::Uuid::from_u128(15));
+    let linked = Link::Forward(FIELDS[7]).into();
+    source.revise(|snapshot| {
+        snapshot.books[&WORKBOOK].sheets[&SHEET].fields.insert(lookup, Field::new("Labels", FieldKind::Lookup { relation: linked, field: FIELDS[0] }));
+    })?;
+    let selection = View { fields: Some(vec![lookup]), ..View::default() }.select_from(&source, SHEET, [EARLIER])?;
+    let batch = batches(&selection, NonZero::<usize>::MIN)?.next().transpose()?.ok_or(Location::caller())?;
+    assert!(batch.schema().field(1).try_extension_type::<Json>().is_ok());
+    let value = serde_json::from_str::<LiteralValue>(batch.column(1).as_string::<i64>().value(0))?;
+    assert_eq!(value, *source.value(EARLIER, lookup)?);
+    assert_matches!(value, LiteralValue::Array(rows) if rows == [vec![LiteralValue::Empty], vec![LiteralValue::Text(String::new())]]);
     Ok(())
 }
 

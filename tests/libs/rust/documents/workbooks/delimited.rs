@@ -1,13 +1,21 @@
 use core::assert_matches;
+use core::convert::Infallible;
+use core::iter;
+use core::panic::Location;
 
-use calamine::{CellErrorType, Data, ExcelDateTime, ExcelDateTimeType, Range};
+use calamine::{CellErrorType, Data, DataRef, Dimensions, ExcelDateTime, ExcelDateTimeType, Range};
+use chrono::{NaiveDate, NaiveTime};
 use csv::{ErrorKind, ReaderBuilder, Terminator, Writer, WriterBuilder};
+use formualizer_common::LiteralValue;
 use jiff::{SignedDuration, civil};
-use rasm_workbooks::WorkbooksError;
-use rasm_workbooks::delimited::{read, write};
+use rasm_workbooks::delimited::{read, rows, write};
+use rasm_workbooks::projection::{Cell, Columns};
 use rasm_workbooks::reading::{Headers, records};
+use rasm_workbooks::views::{Sort, View};
+use rasm_workbooks::{Field, FieldId, FieldKind, RecordId, RowError, Sheet, SheetId, Workbook, WorkbookId, WorkbooksError, Workspace};
 use rstest::rstest;
 use serde::Deserialize;
+use uuid::Uuid;
 
 use crate::errors::Failure;
 use crate::fixtures::grid;
@@ -100,6 +108,68 @@ fn write_preserves_prior_records_without_emitting_a_partial_record_for_a_bad_mom
     write(&mut writer, &grid((0, 0), [["valid".into(), "next".into()]])?)?;
     drop(writer);
     assert_eq!(bytes, b"ok,first\nvalid,next\n");
+    Ok(())
+}
+
+#[test]
+fn rows_streams_a_sorted_workbook_view_with_distinct_date_and_clock_values() -> Result<(), Failure> {
+    let [due, time] = [1, 2].map(|id| FieldId(Uuid::from_u128(id)));
+    let [first, second] = [3, 4].map(|id| RecordId(Uuid::from_u128(id)));
+    let sheet = SheetId(Uuid::from_u128(5));
+    let definition = Sheet::new("Visits", [(due, Field::new("Due", FieldKind::Date)), (time, Field::new("Time", FieldKind::Time))]);
+    let book = Workbook::new("Dispatch", [(sheet, definition)]);
+    let mut workspace = Workspace::new([(WorkbookId(Uuid::from_u128(6)), book)])?;
+    let visit = |day, hour, minute| {
+        let day = NaiveDate::from_ymd_opt(2026, 12, day).ok_or(Location::caller())?;
+        let time = NaiveTime::from_hms_opt(hour, minute, 0).ok_or(Location::caller())?;
+        Ok::<_, Failure>([LiteralValue::Date(day), LiteralValue::Time(time)])
+    };
+    let [later, earlier] = [visit(16, 12, 0)?, visit(15, 8, 15)?];
+    workspace.edit(|edit| {
+        edit.insert(sheet, first, iter::zip([due, time], later))?;
+        edit.insert(sheet, second, iter::zip([due, time], earlier))?;
+        Ok(())
+    })?;
+    let view = View { sort: vec![Sort { field: due, descending: false, blanks_first: false }], fields: Some(vec![time, due]), ..View::default() };
+    let selection = view.select(&workspace, sheet)?;
+    let columns = Columns::new(&workspace, selection.sheet, selection.fields.iter().copied())?;
+    let headers = columns.headers().map(Data::from).collect::<Vec<_>>();
+    let data = iter::once(Ok(headers)).chain(columns.rows(selection.rows.iter().copied(), Cell::to_data));
+    let mut bytes = Vec::new();
+    let mut writer = WriterBuilder::new().delimiter(b'\t').from_writer(&mut bytes);
+    assert_matches!(rows(&mut writer, (15, 4), data), Ok(Some(area)) if area == Dimensions::new((15, 4), (17, 5)));
+    writer.flush()?;
+    drop(writer);
+    assert_eq!(bytes, b"Time\tDue\n08:15:00\t2026-12-15\n12:00:00\t2026-12-16\n");
+    Ok(())
+}
+
+#[test]
+fn rows_reports_a_source_failure_without_reading_ahead_and_can_resume_output() -> Result<(), Failure> {
+    let initial = [DataRef::SharedString("record"), DataRef::Int(12)];
+    let recovered = [DataRef::SharedString("recovered"), DataRef::Int(15)];
+    let mut source = [Ok(&initial), Err("source unavailable"), Ok(&recovered)].into_iter();
+    let mut bytes = Vec::new();
+    let mut writer = Writer::from_writer(&mut bytes);
+    assert_matches!(rows(&mut writer, (41, 3), source.by_ref()), Err(RowError::Source { row: 42, source: "source unavailable" }));
+    assert_matches!(rows(&mut writer, (42, 3), source), Ok(Some(area)) if area == Dimensions::new((42, 3), (42, 4)));
+    writer.flush()?;
+    drop(writer);
+    assert_eq!(bytes, b"record,12\nrecovered,15\n");
+    Ok(())
+}
+
+#[test]
+fn rows_keeps_ragged_widths_and_preserves_zero_width_rows_as_empty_records() -> Result<(), Failure> {
+    let wide = [Data::Int(5), Data::Empty];
+    let narrow = [Data::Int(8)];
+    let source = [wide.as_slice(), &[], narrow.as_slice()].map(Ok::<_, Infallible>);
+    let mut bytes = Vec::new();
+    let mut writer = WriterBuilder::new().flexible(true).from_writer(&mut bytes);
+    assert_matches!(rows(&mut writer, (0, 7), source), Ok(Some(area)) if area == Dimensions::new((0, 7), (2, 8)));
+    writer.flush()?;
+    drop(writer);
+    assert_eq!(bytes, b"5,\n\"\"\n8\n");
     Ok(())
 }
 

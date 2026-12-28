@@ -87,6 +87,8 @@ fn encode(value: Value<'_>) -> Result<spreadsheet_ods::Value, Refusal> {
         Value::Number(value) => value.is_finite().then_some(spreadsheet_ods::Value::Number(value)).ok_or(Refusal::Number(value)),
         Value::Text(value) => text(value),
         Value::Boolean(value) => Ok(value.into()),
+        Value::Date(value) => encode(Value::DateTime(value.at(0, 0, 0, 0))),
+        Value::Time(value) => encode(Value::Duration(value.duration_since(civil::Time::MIN))),
         Value::DateTime(value) => NaiveDate::from_ymd_opt(i32::from(value.year()), u32::from(value.month().cast_unsigned()), u32::from(value.day().cast_unsigned()))
             .and_then(|date| date.and_hms_nano_opt(value.hour().cast_unsigned().into(), value.minute().cast_unsigned().into(), value.second().cast_unsigned().into(), value.subsec_nanosecond().cast_unsigned()))
             .map(spreadsheet_ods::Value::DateTime)
