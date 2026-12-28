@@ -969,7 +969,7 @@ template <typename Distort>
         const Surface_location upright = tolerance.drift * tolerance.span > 0.0F ? drifted() : still;
         const auto panelled = [&](const uint index, const Panel before) {
             const material_zone found = zone(index, belongings, first, upright.point.xy, whole);
-            return found.panel != 0U && found.placed(upright).outward.value < 0.0F ? Panel{found.station(0.0F).place, found.turn, index + 1U} : before;
+            return found.panel != 0U && found.sides() > 0U && found.placed(upright).outward.value < 0.0F ? Panel{found.station(0.0F).place, found.turn, index + 1U} : before;
         };
         const Panel panel = fold(Steps<field_rows_limit>(coursed() ? zones.count + belongings.zones.count : 0U), Panel{}, panelled);
         const metal::float2x2 turned = rotation(panel.turn);

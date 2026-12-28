@@ -44,7 +44,7 @@ typedef struct SUBJECT(pattern) material_zone {
     material_curve_corner_rows curve MEANING("Corners the soffit runs through in turn, from the left springing to the right, clockwise where it closes");
     material_ring_rows rings MEANING("Rings on the curve, from the soffit out. The units around are cut to the back of the last");
     packed_float2 place PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Middle of its springing line on the wall, y up");
-    float span PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Clear span, which the places of the curve count") USUAL(0.6F, 6.0F);
+    float span PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Clear span, which the places of the curve count, 0 for no zone at all") USUAL(0.6F, 6.0F);
     float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the zone on the wall");
     float jamb PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Height of the opening below the springing line, 0 for an arch inlaid in its wall. Any height opens a curve that closes");
     uint32_t closed PARAMETER(parameter_unit_one, 0, 1, "1 where the last corner joins the first");
@@ -57,7 +57,7 @@ typedef struct SUBJECT(pattern) material_zone {
 #ifdef __METAL_VERSION__
     auto struck() const -> bool { return curve.count == 0U && haunch > 0.0F; }
 
-    auto sides() const -> uint { return struck() ? 4U : curve.count - metal::min(curve.count, closed != 0U ? 0U : 1U); }
+    auto sides() const -> uint { return span <= 0.0F ? 0U : struck() ? 4U : curve.count - metal::min(curve.count, closed != 0U ? 0U : 1U); }
 
     auto corner(const uint index) const -> float3 {
         const auto stated = [&] { return float3(float2(curve.first[index % curve.count].place), curve.first[index % curve.count].bulge); };
@@ -291,7 +291,7 @@ inline auto material_zone::cut(const Surface_location wall, const float2 pitch) 
     const Dual<2> under = closed != 0U || above.value >= 0.0F ? at.outward : abs(plane_axis(local, float2(1.0F, 0.0F))) - 0.5F * span;
     const Dual<2> past = closed != 0U ? Dual<2>(-INFINITY) : max(-at.along, at.along - at.length);
     const Dual<2> band = max(max(at.outward - laid.built(rings.count, at.along), -at.outward), past);
-    return {at, laid, band, jamb <= 0.0F ? Dual<2>(INFINITY) : closed != 0U ? under : max(under, -above - jamb)};
+    return {at, laid, band, jamb <= 0.0F || sides() == 0U ? Dual<2>(INFINITY) : closed != 0U ? under : max(under, -above - jamb)};
 }
 
 #endif

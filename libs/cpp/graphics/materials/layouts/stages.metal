@@ -308,7 +308,8 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
     each(Steps<field_rows_limit>(count), [&](const uint index) {
         const material_zone zone = zoned(index, middle);
         const Zone_cut own = cut(zone);
-        each(Steps<field_rows_limit>(zone.rings.count), [&](const uint ring) {
+        const bool stands = zone.sides() > 0U;
+        each(Steps<field_rows_limit>(stands ? zone.rings.count : 0U), [&](const uint ring) {
             const material_ring row = zone.rings.first[ring];
             const uint voussoirs = own.rings.voussoirs(ring, own.at.turned);
             const float2 joint(laid.bond.between(row.joint, laid.joint).width);
@@ -331,7 +332,7 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
                 return line.corner(next);
             });
         };
-        each(Steps<9U>(metal::any(frame.square != 0) ? 0U : index < shared && metal::any(grid.tile.period > 0.0F) ? 9U : 1U), [&](const uint copy) { lined((copy + 4U) % 9U); });
+        each(Steps<9U>(!stands || metal::any(frame.square != 0) ? 0U : index < shared && metal::any(grid.tile.period > 0.0F) ? 9U : 1U), [&](const uint copy) { lined((copy + 4U) % 9U); });
     });
 }
 
@@ -341,7 +342,9 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
     const bool rounds = fold(Steps<field_rows_limit>(laid.bond.tiling.outlines.count), false, rounded);
     const bool aslant = laid.angle != 0.0F || !laid.coursed();
     const auto enclosing = [](const material_zone_rows zones) {
-        return fold(Steps<field_rows_limit>(zones.count), false, [&](const uint index, const bool found) { return found || (zones.first[index].closed != 0U && zones.first[index].jamb <= 0.0F); });
+        return fold(Steps<field_rows_limit>(zones.count), false, [&](const uint index, const bool found) {
+            return found || (zones.first[index].closed != 0U && zones.first[index].span > 0.0F && zones.first[index].jamb <= 0.0F);
+        });
     };
     const bool zoned = laid.zones.count + wall.zones.count > 0U;
     const bool loose = wall.edges.count > 0U || zoned || (aslant && metal::any(ended)) || (!laid.coursed() && rounds);
