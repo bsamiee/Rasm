@@ -148,20 +148,19 @@ internal static partial class QueueRun {
            from selected in panel.Arrange(static layout => layout with { Tool = PanelInterface.Views })
            select unit;
 
-    [Description("Renders views again that failed or lost their pictures. One goes on from the frame it stopped at while its settings and the model are as they were, and else starts over")]
+    [Description("Renders views again that failed or lost their pictures. One goes on from the frame it stopped at while its settings, the model and the place of its files are as they were, and else starts over")]
     internal static IO<Unit> Retry(RhinoDoc doc, params Seq<Guid> entries)
         => from reading in Read(doc)
            from run in IO.lift(reading.Work.Filter(_ => entries.Exists(reading.CanRetry)).ToFin(Fault.Of(FinishingReason.Missing, entries)))
-           from views in ViewList.Read(doc)
+           from views in ViewList.Read(doc).Map(static held => held with { Starts = None, Target = new QueueTarget.Here() })
+           from set in Stated(doc, views)
            from model in DocumentStamp.Of(doc)
            let asked = run.Jobs.Filter(job => entries.Exists(id => id == job.Entry.Id) && reading.CanRetry(job.Entry.Id))
                .Map(job => (Job: job, Entry: views.Entries.Find(held => held.Id == job.Entry.Id).IfNone(job.Entry)))
-               .Partition(row => row.Job.Unfinished && row.Job.Renders(row.Entry) && row.Job.Renders(model))
+               .Partition(row => row.Job.Unfinished && row.Job.Renders(row.Entry) && row.Job.Renders(model, set.Output))
            from resumed in unless(asked.First.IsEmpty, ViewRendering.Resume(run with { Jobs = asked.First.Map(static row => row.Job).Strict() })).As()
            from started in unless(asked.Second.IsEmpty, Started(doc, views with {
                Entries = asked.Second.Map(static row => row.Entry with { Active = true }).Strict(),
-               Starts = None,
-               Target = new QueueTarget.Here(),
            }, Some(run.Id))).As()
            select unit;
 
@@ -172,9 +171,7 @@ internal static partial class QueueRun {
     private static IO<Unit> Started(RhinoDoc doc, ViewList views, Option<Guid> run = default)
         => from camera in CameraNavigation.Stop(doc)
            from settings in QueueSettings.Read
-           from draft in ViewSet.Of(doc, views)
-           from folder in IO.lift(!draft.Output.Delivers ? draft.Output.Folder : draft.Output.Folder.Of(draft.Document).Map<OutputFolder>(static held => new OutputFolder.Absolute(held)))
-           let set = draft with { Output = draft.Output with { Folder = folder } }
+           from set in Stated(doc, views)
            from shared in settings.Queue
            from running in RenderWorker.Running
            let busy = views.Target is not QueueTarget.OtherRhino { Quits: true } && !running.IsEmpty
@@ -192,6 +189,12 @@ internal static partial class QueueRun {
                QueueTarget.OtherRhino other => HandedOver(shared, other, submitted(shared)),
            }
            select unit;
+
+    [Description("The views as they are queued, with their files in one folder whichever Mac writes them")]
+    private static IO<ViewSet> Stated(RhinoDoc doc, ViewList views)
+        => from set in ViewSet.Of(doc, views)
+           from folder in IO.lift(!set.Output.Delivers ? set.Output.Folder : set.Output.Folder.Of(set.Document).Map<OutputFolder>(static held => new OutputFolder.Absolute(held)))
+           select set with { Output = set.Output with { Folder = folder } };
 
     private static IO<Unit> Packed(RhinoDoc doc, ViewSet set, QueueTarget.JobFile file, Func<RenderQueue, IO<Unit>> submitted)
         => from folder in IO.lift(file.Folder.Of(set.Document))

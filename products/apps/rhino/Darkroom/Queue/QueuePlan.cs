@@ -72,9 +72,8 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
         => toSeq(set.Entries.Map(static (entry, index) => (Entry: entry, Index: index)).OrderBy(row => refused.Contains(row.Index))).MapM(row => {
             Option<PlannedView> planned = Entries.Find(held => held.Index == row.Index);
             ViewWork work = new(run, row.Entry, planned.Map(static held => held.FrozenGrade), set.Output) { Document = set.Document, Date = set.Date };
-            return planned.Filter(_ => !refused.Contains(row.Index)).Match(
-                Some: held => Extent(held).Map(size => (work, (double)size.Width * size.Height)),
-                None: () => IO.pure((work, 1d)));
+            return planned.Match(Some: held => Recover(Extent(held).Map(static size => (double)size.Width * size.Height), static _ => 1d), None: static () => IO.pure(1d))
+                .Map(weight => (work, weight));
         });
 
     public static IO<QueuePlan> Inspect(RhinoDoc doc, ViewSet set, QueueSettings settings, Retention? retention = null)

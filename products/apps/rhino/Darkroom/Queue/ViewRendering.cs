@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using Darkroom.Looks;
+using Darkroom.Output;
 using Darkroom.Output.Delivery;
 using NodaTime;
 using Rasm.Processes;
@@ -38,8 +39,9 @@ internal sealed record ViewJob(QueuedJob Job, ViewWork Work, HashMap<int, KeptGe
     [Description("Whether it renders the view as it is set now, apart from its name")]
     internal bool Renders(QueuedRender entry) => (Entry.RenderIdentity() with { Name = entry.Name, Active = entry.Active }) == entry.RenderIdentity();
 
-    [Description("Whether the model is as it was when the view was queued with its look")]
-    internal bool Renders(DocumentStamp model) => Work.Grade.IsSome && Work.Key(model).Exists(key => Job.Key == Some(key));
+    [Description("Whether the model is as it was when the view was queued, and the files it writes as it renders go where they went")]
+    internal bool Renders(DocumentStamp model, OutputCapture output)
+        => Work.Grade.IsSome && (Work with { Output = Work.Output.Delivers || output.Delivers ? output : Work.Output }).Key(model).Exists(key => Job.Key == Some(key));
 
     internal Option<Instant> EndedAt
         => Job.State switch {
@@ -95,6 +97,7 @@ internal static partial class ViewRendering {
     private static readonly Atom<long> s_changes = Atom(0L);
     private static readonly Atom<Option<PushAttachment>> s_picture = Atom(Option<PushAttachment>.None);
     private static readonly Ref<Option<ForkIO<Unit>>> s_power = Ref(Option<ForkIO<Unit>>.None);
+    private static readonly Ref<bool> s_unwritable = Ref(value: false);
 
     internal static RenderProgram<ViewWork, ViewFrames> Program { get; } = new(nameof(Darkroom), 1, Opened);
 
@@ -201,13 +204,15 @@ internal static partial class ViewRendering {
         => QueueSettings.Read.Bind(settings => happened switch {
             QueueEvent.Started started => Told(settings, started.Job, Run(started.Queue, started.Job).Filter(static run => run.Started.IsNone)
                 .Map<QueueNotice>(static run => new QueueNotice.Started(run.Jobs.Count, run.Jobs.Sum(static job => (long)job.Job.Frames)))),
-            QueueEvent.Saved { Job: var job, Forecast: var forecast } => IO.lift(() => Session.Logger.Filter(static logger => logger.IsEnabled(LogLevel.Information))
+            QueueEvent.Saved { Job: var job, Forecast: var forecast } => s_unwritable.Exchange(static _ => false).Map(unit) >> IO.lift(() => Session.Logger.Filter(static logger => logger.IsEnabled(LogLevel.Information))
                     .Iter(logger => job.Rendered.Last.Iter(frame => Rendered(logger, job.Title, job.Saved, job.Frames, frame.Setup, frame.Render, frame.Save))))
                 >> queue.Now.Bind(now => Told(settings, job, forecast.Bind(jobs => Run(jobs, job)).Bind(static run => run.Finishes)
                     .Map<QueueNotice>(finish => new QueueNotice.Estimate(finish - now, finish)))),
             QueueEvent.Settled settled => Run(settled.Queue, settled.Job).Filter(static run => run.Ended).Traverse(run => Ended(queue, settings, settled, run)).As().Map(unit),
             QueueEvent.Failed { Again: true, Reason: var reason } lost when StorageReason.Fenced.IsCauseOf(reason) => Told(settings, lost.Job, Some<QueueNotice>(
                 new QueueNotice.Failed(Error.New(Wording.Write(LocalText.Culture, "Notice.Queue.TakenOver", ("view", lost.Job.Title)), reason)))),
+            QueueEvent.Failed { Again: true, Reason: var reason } held when StorageReason.Full.IsCauseOf(reason) || reason.Only(RhinoReason.Unwritable) =>
+                s_unwritable.Exchange(static _ => true).Bind(known => Told(settings, held.Job, Conversions.Present<QueueNotice>(!known, new QueueNotice.Held(held.Job.Title)))),
             QueueEvent.Rendering or QueueEvent.Failed => unitIO,
         }).Ensuring(Signal);
 
