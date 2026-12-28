@@ -2,9 +2,8 @@ using System.Numerics;
 using BenchmarkDotNet.Attributes;
 using MathNet.Numerics;
 using Rasm.Benchmarking;
-using Rasm.Geometry.Statics;
 
-namespace Rasm.Geometry.Benchmarks.Statics;
+namespace Rasm.Geometry.Statics.Benchmarks;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

@@ -12,8 +12,6 @@ public sealed partial class GeometryReason : IFaultReason {
     public static readonly GeometryReason Degenerate = new("is degenerate");
     public static readonly GeometryReason Singular = new("has no finite inverse");
     public static readonly GeometryReason Distorted = new("stretches its axes by different amounts");
-    public static readonly GeometryReason Unstable = new("has no line of thrust in compression");
-    public static readonly GeometryReason Unsolved = new("left the solver without an answer");
 
     public string Message { get; }
 }

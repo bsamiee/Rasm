@@ -20,6 +20,7 @@
     </Folder>
     <Folder Name="/libs/dotnet/geometry/">
         <Project Path="libs/dotnet/geometry/Rasm.Geometry.Meshes/Rasm.Geometry.Meshes.csproj" />
+        <Project Path="libs/dotnet/geometry/Rasm.Geometry.Statics/Rasm.Geometry.Statics.csproj" />
         <Project Path="libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
     </Folder>
     <Folder Name="/libs/dotnet/graphics/">
@@ -66,6 +67,7 @@
         <Project Path="products/developer/roslyn/taraz/Taraz.Rhino/Taraz.Rhino.csproj" />
     </Folder>
     <Folder Name="/tests/benchmarks/dotnet/geometry/">
+        <Project Path="tests/benchmarks/dotnet/geometry/Rasm.Geometry.Statics/Rasm.Geometry.Statics.Benchmarks.csproj" />
         <Project Path="tests/benchmarks/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.Benchmarks.csproj" />
     </Folder>
     <Folder Name="/tests/benchmarks/dotnet/graphics/">
@@ -99,6 +101,7 @@
         <Project Path="tests/libs/dotnet/data/Rasm.Storage/Rasm.Storage.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/geometry/">
+        <Project Path="tests/libs/dotnet/geometry/Rasm.Geometry.Statics/Rasm.Geometry.Statics.Tests.csproj" />
         <Project Path="tests/libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/graphics/">

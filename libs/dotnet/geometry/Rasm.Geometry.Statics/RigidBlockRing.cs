@@ -154,7 +154,7 @@ public sealed record RigidBlockRing {
     private Fin<Option<ThrustLine>> LeastThrust(HighsLpSolver solver, ThrustBand band, CancellationToken token)
         => PoseThrust(solver, band, token)
             .Bind(_ => Extreme(solver, HighsObjectiveSense.kMinimize, band, token))
-            .BindFail(static error => error.HasReason(GeometryReason.Unstable) ? Option<ThrustLine>.None : error);
+            .BindFail(static error => error.HasReason(StaticsReason.Unstable) ? Option<ThrustLine>.None : error);
 
     public Fin<ThrustLine> Closest(double accuracy = 1e-7, CancellationToken token = default)
         => WithSolver(solver => Narrowest(solver, accuracy, token).Bind(narrowest => Resolved(narrowest.State)), token);
@@ -166,9 +166,8 @@ public sealed record RigidBlockRing {
             let factor = ThrustLine.Factor(narrowest.Band)
             from assessed in least.Match(
                 Some: held => Range(solver, ThrustBand.Ring, held.Band == ThrustBand.Ring ? Some(held.Line) : None, token).Bind(full =>
-                    full.Least.ToFin(Fault.Of(GeometryReason.Unsolved, ThrustBand.Ring)).Map<ThrustAssessment>(low =>
-                        new ThrustAssessment.Compression(held.Line, held.Band, low, full.Greatest, factor))),
-                None: () => Resolved(narrowest.State).Map<ThrustAssessment>(line => new ThrustAssessment.Departure(line, factor)))
+                    full.Least.ToFin(Fault.Of(StaticsReason.Unsolved, ThrustBand.Ring)).Map(low => new ThrustAssessment(held.Line, factor, Some((held.Band, low, full.Greatest))))),
+                None: () => Resolved(narrowest.State).Map(line => new ThrustAssessment(line, factor, None)))
             select assessed, token);
 
     public Fin<Option<(double Factor, ThrustLine Line)>> Capacity(Seq<Seq<Load>> live, Option<ThrustBand> band = default, CancellationToken token = default)
@@ -194,7 +193,7 @@ public sealed record RigidBlockRing {
                    from critical in start switch {
                        >= 0d => Fin.Succ(span.Start),
                        _ => from end in MarginAt(span.End)
-                            from stable in Fault.Unless(end >= 0d, GeometryReason.Unstable, span)
+                            from stable in Fault.Unless(end >= 0d, StaticsReason.Unstable, span)
                             from found in Root(MarginAt, (At: span.Start, Value: start), (At: span.End, Value: end), accuracy, token)
                             select found,
                    }
@@ -263,7 +262,7 @@ public sealed record RigidBlockRing {
            let reaction = polygon.Start.Force / _loading.Weight
            let joints = Crossings((reaction, _loading.Local(start).Cross(reaction)))
            from crossed in Fault.Unless(joints.ForAll(static crossing => crossing.Joint.Contacts.ForAll(static contact => Complex.IsFinite(contact.At))),
-               GeometryReason.Unsolved, Joints.Count)
+               StaticsReason.Unsolved, Joints.Count)
            select new ThrustLine(polygon, joints, _sides.Span, Precision);
 
     private Seq<(JointThrust Joint, int Before)> Crossings((Complex Reaction, double Moment) state)
@@ -276,20 +275,20 @@ public sealed record RigidBlockRing {
     private Fin<ThrustLine> Resolved((Complex Reaction, double Moment) state) {
         Seq<(JointThrust Joint, int Before)> joints = Crossings(state);
         return from compressed in Fault.Unless(joints.ForAll(static crossing => crossing.Joint.Contacts.ForAll(static contact => contact.IsCompressed)),
-                   GeometryReason.Unsolved, Joints.Count)
+                   StaticsReason.Unsolved, Joints.Count)
                from polygon in Funicular.Balanced(_loading, joints[0].Joint.At, joints[^1].Joint.At, state.Reaction, state.Moment)
                select new ThrustLine(polygon, joints, _sides.Span, Precision);
     }
 
     private Fin<ThrustLine> Fitted((Complex Reaction, double Moment) state, ThrustBand band)
         => from line in Resolved(state)
-           from fitted in Fault.Unless(line.Joints.ForAll(joint => line.Contains(joint, band)), GeometryReason.Unsolved, band)
+           from fitted in Fault.Unless(line.Joints.ForAll(joint => line.Contains(joint, band)), StaticsReason.Unsolved, band)
            select line;
 
     private Fin<(double Factor, ThrustLine Line)> Collapse(HighsLpSolver solver, Seq<Seq<Load>> live, ThrustBand band)
         => from state in Equilibrium(solver)
            let factor = -solver.getObjectiveValue()
-           from finite in Fault.Unless(factor is >= 0d and < double.PositiveInfinity, GeometryReason.Unsolved, factor)
+           from finite in Fault.Unless(factor is >= 0d and < double.PositiveInfinity, StaticsReason.Unsolved, factor)
            from ring in Validated(Joints, Blocks.Zip(live, (dead, added) => dead + added.Map(load => load with { Force = load.Force * factor })).Strict(), Tolerance, Faces, Friction)
            let ratio = _loading.Weight / ring._loading.Weight
            from line in ring.Fitted((state.Reaction * ratio, state.Moment * ratio), band)
@@ -337,10 +336,10 @@ public sealed record RigidBlockRing {
     private Fin<Trial> Margin(HighsLpSolver solver, double band, CancellationToken token)
         => from posed in Pose(solver, band, (0d, -1d, double.NegativeInfinity, 1d), static _ => (0d, 0d, 0d, 1d), token)
            from status in Solve(solver, token)
-           from optimal in Fault.Unless(status is HighsModelStatus.kOptimal, GeometryReason.Unsolved, status)
+           from optimal in Fault.Unless(status is HighsModelStatus.kOptimal, StaticsReason.Unsolved, status)
            from state in Equilibrium(solver)
            let margin = -solver.getObjectiveValue()
-           from finite in Fault.Unless(double.IsFinite(margin), GeometryReason.Unsolved, margin)
+           from finite in Fault.Unless(double.IsFinite(margin), StaticsReason.Unsolved, margin)
            select new Trial(margin, _sections.Max(section => (_sides.Sense * section.Normal(state.Reaction)) switch {
                > 0d and var normal => double.Abs(section.Bending(state)) / normal,
                _ => double.PositiveInfinity,
@@ -369,14 +368,14 @@ public sealed record RigidBlockRing {
         };
 
     private static Fin<Unit> Accepted(HighsStatus status, CancellationToken token)
-        => token.IsCancellationRequested ? Errors.Cancelled : Fault.Unless(status is not HighsStatus.kError, GeometryReason.Unsolved, status);
+        => token.IsCancellationRequested ? Errors.Cancelled : Fault.Unless(status is not HighsStatus.kError, StaticsReason.Unsolved, status);
 
     private Fin<HighsModelStatus> Solve(HighsLpSolver solver, CancellationToken token)
         => Accepted(solver.run(token), token).Bind<HighsModelStatus>(_ => solver.GetModelStatus() switch {
             HighsModelStatus.kInterrupt or HighsModelStatus.kHighsInterrupt => Errors.Cancelled,
-            HighsModelStatus.kInfeasible => Fault.Of(GeometryReason.Unstable, Joints.Count),
+            HighsModelStatus.kInfeasible => Fault.Of(StaticsReason.Unstable, Joints.Count),
             (HighsModelStatus.kOptimal or HighsModelStatus.kUnbounded) and var status => status,
-            var status => Fault.Of(GeometryReason.Unsolved, status),
+            var status => Fault.Of(StaticsReason.Unsolved, status),
         });
 
     private static Fin<T> WithSolver<T>(Func<HighsLpSolver, Fin<T>> solve, CancellationToken token) {

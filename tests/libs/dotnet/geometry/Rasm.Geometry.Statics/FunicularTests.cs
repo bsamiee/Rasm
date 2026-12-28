@@ -1,10 +1,9 @@
-using Rasm.Geometry.Statics;
 using System.Numerics;
 using CsCheck;
 using Rasm.Testing;
 using Xunit;
 
-namespace Rasm.Geometry.Tests.Statics;
+namespace Rasm.Geometry.Statics.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

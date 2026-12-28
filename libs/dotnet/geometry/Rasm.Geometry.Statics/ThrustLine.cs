@@ -95,8 +95,4 @@ public sealed record ThrustLine {
             .Strict();
 }
 
-public closed record ThrustAssessment(double SafetyFactor) {
-    public sealed record Compression(ThrustLine Line, ThrustBand Band, ThrustLine Least, Option<ThrustLine> Greatest, double SafetyFactor)
-        : ThrustAssessment(SafetyFactor);
-    public sealed record Departure(ThrustLine Trial, double SafetyFactor) : ThrustAssessment(SafetyFactor);
-}
+public sealed record ThrustAssessment(ThrustLine Line, double SafetyFactor, Option<(ThrustBand Band, ThrustLine Least, Option<ThrustLine> Greatest)> Compression);

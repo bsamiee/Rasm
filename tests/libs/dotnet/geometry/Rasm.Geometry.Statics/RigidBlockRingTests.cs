@@ -1,12 +1,11 @@
-using Rasm.Geometry.Curves;
-using Rasm.Geometry.Statics;
 using System.Numerics;
 using CsCheck;
 using MathNet.Numerics;
+using Rasm.Geometry.Curves;
 using Rasm.Testing;
 using Xunit;
 
-namespace Rasm.Geometry.Tests.Statics;
+namespace Rasm.Geometry.Statics.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -63,7 +62,7 @@ public sealed class RigidBlockRingTests {
             [new(new(0, -1), new(0, 1)), new(new(2, -4), new(2, -2)), new(new(4, -1), new(4, 1))],
             [[new(new(1, -1), -Complex.ImaginaryOne)], [new(new(3, -1), -Complex.ImaginaryOne)]], 1e-9).ThrowIfFail();
 
-        Expect.FailedReason(inverted.Range(token: token), GeometryReason.Unstable);
+        Expect.FailedReason(inverted.Range(token: token), StaticsReason.Unstable);
         ThrustLine closest = inverted.Closest(token: token).ThrowIfFail();
         Assert.Equal(3d / 2d, closest.Eccentricity, 1e-5);
         Assert.Equal(2d / 3d, closest.SafetyFactor, 1e-5);
@@ -90,7 +89,7 @@ public sealed class RigidBlockRingTests {
         Assert.True(factor > 0d);
         Assert.Empty(collapse.Departures(ThrustBand.Ring));
         Assert.True(loaded(0.99d * factor).Bind(ring => ring.Range(token: token)).ThrowIfFail().Least.IsSome);
-        Expect.FailedReason(loaded(1.01d * factor).Bind(ring => ring.Range(token: token)), GeometryReason.Unstable);
+        Expect.FailedReason(loaded(1.01d * factor).Bind(ring => ring.Range(token: token)), StaticsReason.Unstable);
     }
 
     [Fact]
@@ -139,8 +138,8 @@ public sealed class RigidBlockRingTests {
             angles.Zip(angles.Tail, static (first, next) => Seq(new Load(Complex.FromPolarCoordinates(1d, (first + next) / 2d), -Complex.ImaginaryOne))),
             1e-9).ThrowIfFail();
 
-        Expect.FailedReason(hanging.Range(token: token), GeometryReason.Unstable);
-        Expect.FailedReason(hanging.Closest(token: token), GeometryReason.Unstable);
+        Expect.FailedReason(hanging.Range(token: token), StaticsReason.Unstable);
+        Expect.FailedReason(hanging.Closest(token: token), StaticsReason.Unstable);
     }
 
     [Fact]

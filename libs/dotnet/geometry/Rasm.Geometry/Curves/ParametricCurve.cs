@@ -417,15 +417,13 @@ public closed record ParametricCurve {
                     Swept(center, x, y, angle, 1, static at => (double.Sinh(at), double.Cosh(at)))));
 
         public static Fin<Spline> Arcs(ArcChain chain)
-            => Quadratic(0d, Raised(chain.Start), chain.Arcs.Zip(0d.Cons(chain.Stations).Zip(chain.Stations)).Bind(static row => {
+            => Quadratic(0d, chain.Start.Raised, chain.Arcs.Zip(0d.Cons(chain.Stations).Zip(chain.Stations)).Bind(static row => {
                 (CircularArc arc, (double from, double to)) = row;
                 Complex radial = arc.Start - arc.Center;
                 double sweep = double.Abs(arc.Sweep);
-                return Swept(Raised(arc.Center), Raised(radial), Raised(Complex.ImaginaryOne * double.Sign(arc.Sweep) * radial), ParameterSpan.Of(0d, sweep), Quarters(sweep), double.SinCos)
+                return Swept(arc.Center.Raised, radial.Raised, (Complex.ImaginaryOne * double.Sign(arc.Sweep) * radial).Raised, ParameterSpan.Of(0d, sweep), Quarters(sweep), double.SinCos)
                     .Map(piece => (double.Lerp(from, to, piece.At / sweep), piece.Apex, piece.End));
             }).Strict());
-
-        private static Vector3D<double> Raised(Complex point) => new(point.Real, point.Imaginary, 0d);
 
         private static int Quarters(double sweep) => int.Max(1, int.CreateSaturating(double.Ceiling(sweep / (double.Pi / 2d) - Beside)));
 
