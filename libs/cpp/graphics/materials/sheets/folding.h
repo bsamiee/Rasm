@@ -305,7 +305,7 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
     };
     const Puncture hole = metal::all(float2(flap.size) > 0.0F) ? bent() : Puncture{};
     const float thickness = held.surface.thickness * depth;
-    const Sheet_roll strip = roll.turned(held, at, thickness, years, branch(seed, 5U));
+    const Sheet_roll strip = roll.turned(held, at, thickness, years, safe_div(stray, roll.sizes.most), branch(seed, 5U));
     const Dual<2> nearest = min(min(strip.outside, hole.outside), share > 0.0F && sizes.most > 0.0F ? min(line, around()) : line);
 
     const auto torn = [&]() __attribute__((always_inline)) -> Surface_state {

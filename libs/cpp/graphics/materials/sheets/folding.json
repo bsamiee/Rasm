@@ -216,7 +216,7 @@
             "fingering": 6.0,
             "bevel": 0.0006,
             "fringe": 0.0003,
-            "roll": { "sizes": { "least": 0.013, "most": 0.086, "exponent": 0.32 }, "spacing": 0.34, "radius": 18, "length": 320, "direction": 1.5708, "bias": 0.92 },
+            "roll": { "sizes": { "least": 0.013, "most": 0.086, "exponent": 0.25, "reach": 0.53, "contrast": 0.92, "bare": 0.67 }, "spacing": 0.84, "radius": 8, "length": 320, "direction": 1.5708, "bias": 0.92 },
             "seed": 2
         },
         "deckle_torn": { "source": "Wet-torn rag paper with a long feathered edge. An estimate", "base": "torn_copy", "fingering": 1.2, "stray": 0.0016, "reach": 0.03, "bevel": 0.0045, "pull": 1.0, "fringe": 0.0028, "fibers": { "base": "torn_fibers", "length": 0.004, "density": 1.4 }, "seed": 3 },

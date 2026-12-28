@@ -521,7 +521,8 @@ template <typename Body, typename Top>
         const uint last = metal::max(coats.count, 1U) - 1U;
         const uint back = undercoat >= 1.0F ? 0U : last;
         const float caliper = (back == 0U ? stack : coats.first[back].film.total()) * (1.0F - spared) - laying.worn.value;
-        const Sheet_roll flap = roll.turned(bare, laying.place, caliper, metal::max(loss.age, coats.first[last].loss.age), branch(loss.seed, coats.first[last].seed));
+        const Sheet_roll flap =
+            roll.turned(bare, laying.place, caliper, metal::max(loss.age, coats.first[last].loss.age), loss.fronts.sites.raggedness * 0.5F, branch(loss.seed, coats.first[last].seed));
         const Dual<2> removed = metal::isfinite(flap.outside.value) ? shape_coverage(flap.outside) : Dual<2>();
         const Painted all = fold(laid, Painted{bare, bare, through, through, 0.0F}, [&](const uint index, const Painted below) __attribute__((always_inline)) -> Painted {
             const material_coating stated = coats.first[index];
@@ -529,7 +530,7 @@ template <typename Body, typename Top>
             const auto coated = [&]() __attribute__((always_inline)) -> Painted {
                 const float depth = below.depth + coat.film.total();
                 const Layer_loss failed_coat = torn(top, last - index);
-                const Layer_loss gone = index >= back && removed.value > 0.0F ? failed_coat.joined({.share = removed}) : failed_coat;
+                const Layer_loss gone = index >= back && removed.value > 0.0F ? failed_coat.joined({.share = removed, .inside = flap.outside}) : failed_coat;
                 const Film_laying flowed = index > 0U ? laid_over(below.sealed, coat.film) : laying;
                 const Coating_sample own = coat.applied(
                     below.sealed,
@@ -550,7 +551,8 @@ template <typename Body, typename Top>
             const material_coating coat = coats.first[back];
             const Layer_section strip{1.0F, coat.film.total()};
             const Surface_state shown = coat.filmed(all.sealed, {}, strip, flap.rise, [&](const Dual<2> depth) __attribute__((always_inline)) { return coat.pigments.mixture(coat.film.ior, depth); });
-            return flap.over(ground, shown.surface, caliper, 1.0F - through);
+            return ground.raised(flap.lip * (1.0F - through))
+                .supporting(shown.surface, all.sealed.surface, laying.level.value + stack + flap.rise.value, caliper, flap.share.value * (1.0F - through.value));
         };
         return flap.share.value > 0.0F ? rolled() : ground.raised(flap.lip * (1.0F - through));
     });

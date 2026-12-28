@@ -372,7 +372,7 @@
                 { "name": "color", "base": "oil_paint", "film": { "coats": 4, "roughness": 0.55, "haze": 0.4 }, "pigments": "white_lead", "cracks": { "base": "aged_paint", "pattern": { "network": { "length": 7.0, "turn": 0.2 } }, "depth": 0.0, "spacing": 0.3, "closest": 20.0, "curl": 0.6 } }
             ],
             "loss": "weathering_off",
-            "roll": { "sizes": { "least": 0.011, "most": 0.078, "exponent": 0.32 }, "spacing": 0.31, "radius": 12, "length": 221, "direction": 1.5708, "bias": 0.78, "relaxation": 2.4 },
+            "roll": { "sizes": { "least": 0.011, "most": 0.078, "exponent": 0.26, "reach": 0.34, "contrast": 0.64, "bare": 0.29 }, "spacing": 0.39, "radius": 12, "length": 221, "direction": 1.5708, "bias": 0.78, "relaxation": 2.4 },
             "undercoat": 0.95
         },
         "peeling_plaster": {
