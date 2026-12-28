@@ -240,7 +240,7 @@ internal static class Filmstrip {
 
     private static Command<Workspace> Lay(StripSource source)
         => Row.Run<Workspace>(Wording.Write(LocalText.Culture, source is StripSource.Strengths ? "Strip.Steps" : "Strip.RenderLooks"),
-            workspace => TestStrip.Open(workspace, source, source is StripSource.Looks ? SelectedLook(workspace) : None)).Styled(icon: Overlays.IconFor("Strip")) with {
+            workspace => TestStrip.Open(workspace, source)).Styled(icon: Overlays.IconFor("Strip")) with {
             Help = Wording.Write(LocalText.Culture, source is StripSource.Strengths ? "Strip.CompareSteps" : "Strip.Compare"),
         };
 
@@ -257,42 +257,26 @@ internal static class Filmstrip {
 
     // --- [COLLECTIONS]
 
-    private static CollectionView<Option<Looks.Look.Stack>> Looks(Workspace workspace, StripLayout layout, Option<Key> hover) {
+    private static CollectionView<TestBand> Looks(Workspace workspace, StripLayout layout, Option<Key> hover) {
         CultureInfo culture = LocalText.Culture;
-        Option<Guid> active = SelectedLook(workspace);
-        Key original = new Key.Named(nameof(PictureReading.Frame));
-        Seq<Option<Looks.Look.Stack>> saved = workspace.Looks.Stacks.Map(static look => Some(look));
-        Seq<Option<Looks.Look.Stack>> cards = active.IsSome ? saved : [None, .. saved];
-        Key Identity(Option<Looks.Look.Stack> item) => item.Map(static look => PanelInterface.KeyOf(look.Id)).IfNone(original);
-        return Frames(
-            new Key.Named(nameof(StripSource.Looks)), cards, Identity, active.Map(PanelInterface.KeyOf) || Some(original), hover,
-            Face,
-            item => item.Map(look => ChooseLook(workspace, look)).IfNone(() => Workspace.Write(workspace.Document,
-                static view => view with { ModelReference = None, Preview = None })),
-            item => Preview(workspace, item.Flatten().Filter(held => workspace.ShowingModel || active != Some(held.Id))
-                .Bind(look => workspace.Picture.Frame.Bind(frame => LookLibrary.ForFrame(look, workspace.Stack, frame).ToOption()))
-                .Map<PicturePreview>(static stack => new PicturePreview.Chain(stack)) ||
-                Conversions.Present<PicturePreview>(workspace.ShowingModel && item.Exists(static look => look.IsNone), new PicturePreview.Chain(workspace.Stack))),
-            Some<Func<Option<Looks.Look.Stack>, Edit<string>, IO<Unit>>>((item, edit) => item.Filter(look => look.Location.IsSome && edit.Phase == EditPhase.Commit)
+        return Shelf(workspace, nameof(StripSource.Looks), TestStrip.LooksFor(workspace, workspace.View.Held<PictureTool.Sheet>().Bind(static sheet => sheet.Target), workspace.Looks.Stacks, culture).Strict(), hover,
+            band => new Item<TestBand>(band.Label) {
+                Note = band.Look.Bind(look => look.Description(culture)),
+                Actions = band.Look.Map(Actions).IfNone([]),
+            }.Styled(picture: workspace.Picture.Frame.Map<ItemPicture>(_ => Frame(RenderPicture.Thumbnail(workspace,
+                band.Grade.Map(chain => chain.IfNone(workspace.Stack)), pixels: layout.Rendered(workspace)), band.Current))),
+            Some<Func<TestBand, Edit<string>, IO<Unit>>>((band, edit) => band.Look.Filter(look => look.Location.IsSome && edit.Phase == EditPhase.Commit)
                 .Map(look => IO.lift(edit.From(Some(look.Name))).Bind(name => LookLibrary.Edit(workspace.Document, look, held => held with { Name = name }))).IfNone(unitIO)));
 
-        Item<Option<Looks.Look.Stack>> Face(Option<Looks.Look.Stack> item) => new Item<Option<Looks.Look.Stack>>(item.Map(look => look.DisplayName(culture))
-            .IfNone(() => Wording.Write(culture, workspace.Stack == EffectChain.Empty ? "Light.AsRendered" : "Strip.Edits"))) {
-            Note = item.Bind(look => look.Description(culture)),
-            Actions = item.Map(Actions).IfNone([]),
-        }.Styled(picture: workspace.Picture.Frame.Map<ItemPicture>(frame => Frame(RenderPicture.Thumbnail(workspace,
-            item.Map(look => LookLibrary.ForFrame(look, workspace.Stack, frame)).IfNone(workspace.Stack), pixels: layout.Rendered(workspace)),
-            active == item.Map(static look => look.Id))));
-
-        Seq<Command<Option<Looks.Look.Stack>>> Actions(Looks.Look.Stack held) => [
-                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.Apply"), _ => ChooseLook(workspace, held)),
-                    .. workspace.Chosen.Map(entry => Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.ThisView", ("view", entry.Label)),
+        Seq<Command<TestBand>> Actions(Looks.Look.Stack held) => [
+                    Row.Run<TestBand>(Wording.Write(culture, "Strip.Apply"), static band => band.Offered),
+                    .. workspace.Chosen.Map(entry => Row.Run<TestBand>(Wording.Write(culture, "Strip.ThisView", ("view", entry.Label)),
                         _ => ViewRows.Dressed(workspace, entry.Id, Some(held)))).ToSeq(),
-                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.CompareSteps"), _ => TestStrip.Open(workspace, new StripSource.LookSettings(held.Id))),
-                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.Compare"), _ => TestStrip.Open(workspace, new StripSource.Looks(), Some(held.Id))),
-                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.All"), _ => EffectGallery.ApplyLook(workspace, held)
+                    Row.Run<TestBand>(Wording.Write(culture, "Strip.CompareSteps"), _ => TestStrip.Open(workspace, new StripSource.LookSettings(held.Id))),
+                    Row.Run<TestBand>(Wording.Write(culture, "Strip.Compare"), _ => TestStrip.Open(workspace, new StripSource.Looks(), Some(held.Id))),
+                    Row.Run<TestBand>(Wording.Write(culture, "Strip.All"), _ => EffectGallery.ApplyLook(workspace, held)
                         >> workspace.Write(static live => live.Tooled(Some<PictureTool>(new PictureTool.Sheet())))),
-                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.Copy"), _ =>
+                    Row.Run<TestBand>(Wording.Write(culture, "Strip.Copy"), _ =>
                         from page in FinishingPanel.Page(workspace, PanelInterface.Picture)
                         from applied in EffectGallery.ApplyLook(workspace, held)
                         from snapshot in DocumentGrade.Read(workspace.Document)
@@ -301,35 +285,22 @@ internal static class Filmstrip {
                                 RenderSettingsSource.Stored, snapshot.Stack) { Controls = held.Controls }),
                         })
                         select unit),
-                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Look.Export"), _ => GradeCommands.Export(workspace.Document, held)),
+                    Row.Run<TestBand>(Wording.Write(culture, "Look.Export"), _ => GradeCommands.Export(workspace.Document, held)),
                     .. Writable(held),
         ];
 
-        Seq<Command<Option<Looks.Look.Stack>>> Writable(Looks.Look.Stack held)
-            => held.Location.Match<Seq<Command<Option<Looks.Look.Stack>>>>(Some: current => [
-                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Look.Rename"), _ => FinishingPanel.Interface.Ask(workspace.Document,
+        Seq<Command<TestBand>> Writable(Looks.Look.Stack held)
+            => held.Location.Match<Seq<Command<TestBand>>>(Some: current => [
+                    Row.Run<TestBand>(Wording.Write(culture, "Look.Rename"), _ => FinishingPanel.Interface.Ask(workspace.Document,
                             new Question<string>(Wording.Write(culture, "Look.Rename"), held.Name) { Accept = Wording.Write(culture, "Look.Rename") },
                             name => LookLibrary.Edit(workspace.Document, held, look => look with { Name = name }))),
-                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Look.MoveTo"), _ => FinishingPanel.Interface.Ask(workspace.Document,
+                    Row.Run<TestBand>(Wording.Write(culture, "Look.MoveTo"), _ => FinishingPanel.Interface.Ask(workspace.Document,
                         new Question<PresetLocation>(Wording.Write(culture, "Look.MoveTo"), current,
                             new Group<PresetLocation>(LookRows.Placed<PresetLocation>(Wording.Write(culture, "Command.Place"), workspace.Looks, static (_, place) => place))),
                         place => LookLibrary.Edit(workspace.Document, held, look => look with { Location = place }))),
-                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Look.Delete"), _ => LookLibrary.Delete(workspace.Document, held)) with { Emphasis = Emphasis.Destructive },
+                    Row.Run<TestBand>(Wording.Write(culture, "Look.Delete"), _ => LookLibrary.Delete(workspace.Document, held)) with { Emphasis = Emphasis.Destructive },
         ], None: static () => []);
     }
-
-    private static IO<Unit> ChooseLook(Workspace workspace, Looks.Look.Stack look) {
-        bool own = !workspace.BaseLook.Exists(held => held.Id == look.Id);
-        IO<Unit> chosen = Compared(workspace).Map(id => ViewRows.Dressed(workspace, id, Conversions.Present(own, look)))
-            .IfNone(() => when(own || workspace.LookChanged, EffectGallery.ApplyLook(workspace, look)).As());
-        return (chosen >> Workspace.Write(workspace.Document, static view => view with { ModelReference = None })).Ensuring(Preview(workspace, None));
-    }
-
-    private static Option<Guid> SelectedLook(Workspace workspace)
-        => Compared(workspace).Bind(id => workspace.Queue.Entries.Find(entry => entry.Id == id)).Bind(static entry => entry.Look)
-            || workspace.BaseLook.Filter(_ => !workspace.LookChanged).Map(static look => look.Id);
-
-    private static Option<Guid> Compared(Workspace workspace) => workspace.View.Held<PictureTool.Sheet>().Bind(static sheet => sheet.Target);
 
     private static CollectionView<QueuedRender> Views(Workspace workspace, Items<Workspace, QueuedRender> views,
         Snapshot<Workspace> snapshot, float aspect = 0f) {
@@ -375,8 +346,7 @@ internal static class Filmstrip {
         Option<Effect> effect = workspace.Stack.Find(source.Effect);
         Option<UnitRect> crop = effect.Bind(held => StrengthCrop(workspace, layout, held));
         Option<string> name = effect.Map(static held => held.Kind.Name);
-        return Frames(new Key.Named(nameof(StripSource.Strengths)), bands, static band => band.Id,
-            bands.Find(static band => band.Current).Map(static band => band.Id), hover,
+        return Shelf(workspace, nameof(StripSource.Strengths), bands, hover,
             band => new Item<TestBand>(name.Filter(_ => band.Current).Map(effect =>
                 Wording.Write(LocalText.Culture, "Strip.Current", ("effect", effect), ("value", band.Label))).IfNone(band.Label)) {
                 Actions = [
@@ -384,10 +354,14 @@ internal static class Filmstrip {
                     Row.Run<TestBand>(Wording.Write(LocalText.Culture, "Strip.CompareSteps"), _ => TestStrip.Open(workspace, source)),
                 ],
             }.Styled(picture: band.Chain.Map<ItemPicture>(stack => Frame(RenderPicture.Thumbnail(workspace, stack, crop, layout.Rendered(workspace),
-                effect.Exists(static held => held.Kind.Fine)), band.Current))),
-            band => IO.lift(band.Offered).Bind(static pick => pick).Ensuring(Preview(workspace, None)),
-            band => Preview(workspace, band.Filter(static held => !held.Current).Bind(static held => held.Chain).Map<PicturePreview>(static stack => new PicturePreview.Chain(stack))));
+                effect.Exists(static held => held.Kind.Fine)), band.Current))));
     }
+
+    private static CollectionView<TestBand> Shelf(Workspace workspace, string name, Seq<TestBand> bands, Option<Key> hover, Func<TestBand, Item<TestBand>> face,
+        Option<Func<TestBand, Edit<string>, IO<Unit>>> rename = default)
+        => Frames(new Key.Named(name), bands, static band => band.Id, bands.Find(static band => band.Current).Map(static band => band.Id), hover, face,
+            band => IO.lift(band.Offered).Bind(static pick => pick).Ensuring(Preview(workspace, None)),
+            band => Preview(workspace, band.Filter(held => workspace.ShowingModel || !held.Current).Bind(static held => held.Chain).Map<PicturePreview>(static stack => new PicturePreview.Chain(stack))), rename);
 
     private static ItemPicture.Drawn Frame(ItemPicture.Live picture, bool selected)
         => new(new View.Layers([

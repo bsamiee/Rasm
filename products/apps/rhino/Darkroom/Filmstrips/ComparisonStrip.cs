@@ -41,6 +41,7 @@ internal closed record StripSource {
 
 internal sealed record TestBand(Key Id, string Label, Fin<Option<EffectChain>> Grade, IO<Unit> Pick) {
     internal bool Current { get; init; }
+    internal Option<Look.Stack> Look { get; init; }
     internal Option<EffectChain> Chain => Grade.ToOption().Flatten();
     internal Fin<IO<Unit>> Offered => Grade.Map(_ => Pick);
 }
@@ -65,7 +66,7 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
 
     internal static IO<Unit> Open(Workspace workspace, StripSource source, Option<Guid> look = default)
         => workspace.Write(live => live.Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(source) {
-            Page = look.Bind(id => live.Looks.Stacks.Map(static (saved, index) => (saved.Id, Index: index)).Find(item => item.Id == id))
+            Page = (source is StripSource.Looks ? look || live.WornLook : None).Bind(id => live.Looks.Stacks.Map(static (saved, index) => (saved.Id, Index: index)).Find(item => item.Id == id))
                 .Map(static item => item.Index / ComparisonPage.Length).IfNone(0),
         }))));
 
@@ -108,28 +109,27 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
         };
     }
 
-    private Seq<TestBand> LookBands(Workspace workspace, CultureInfo culture) {
-        bool edited = workspace.LookChanged;
-        Option<QueuedRender> target = Target.Bind(id => workspace.Queue.Entries.Find(entry => entry.Id == id));
-        return new TestBand(new Key.Named(nameof(WorkspaceView.ModelReference)), Wording.Write(culture, "Strip.Model"), Option<EffectChain>.None, Referred(Some(workspace.Picture.SourceId))) {
+    private Seq<TestBand> LookBands(Workspace workspace, CultureInfo culture)
+        => new TestBand(new Key.Named(nameof(WorkspaceView.ModelReference)), Wording.Write(culture, "Strip.Model"), Option<EffectChain>.None, Referred(workspace, Some(workspace.Picture.SourceId))) {
             Current = workspace.ShowingModel,
-        }.Cons(Conversions.Present(edited || target.IsSome, new TestBand(new Key.Named(nameof(Workspace.Stack)), Wording.Write(culture, target.IsSome ? "Views.DocumentLook" : "Strip.Edits"), Some(workspace.Stack),
-            target.Map(view => ViewRows.Dressed(workspace, view.Id, None)).IfNone(unitIO) >> Referred(None)) {
-            Current = !workspace.ShowingModel && target.ForAll(static view => view.Look.IsNone),
-        }).ToSeq()) + ComparisonPage.Of(workspace.Looks.Stacks, Page).Map(look => {
-            bool based = !edited && workspace.BaseLook.Exists(held => held.Id == look.Id);
-            bool worn = target.Match(Some: view => view.Look == Some(look.Id), None: () => based);
-            Fin<EffectChain> grade = based ? workspace.Stack : workspace.Picture.Frame.Match(
-                Some: frame => LookLibrary.ForFrame(look, workspace.Stack, frame),
-                None: () => workspace.Looks.Resolve(Some(look.Id), workspace.Stack));
-            return new TestBand(PanelInterface.KeyOf(look.Id), look.DisplayName(culture), grade.Map(Some),
-                when(!worn, target.Map(view => ViewRows.Dressed(workspace, view.Id, Some(look))).IfNone(() => LookLibrary.Apply(workspace.Document, look))).As() >> Referred(None)) {
-                Current = worn && !workspace.ShowingModel,
-            };
-        });
+        }.Cons(LooksFor(workspace, Target, ComparisonPage.Of(workspace.Looks.Stacks, Page), culture).Map(band => band with { Current = band.Current && !workspace.ShowingModel }));
 
-        IO<Unit> Referred(Option<Guid> model) => Workspace.Write(workspace.Document, view => view with { ModelReference = model, Preview = None });
+    [Description("Looks a person chooses from for a view, or without one for the document. The grade of the document comes first where a view can follow it, or where it is no saved look")]
+    internal static Seq<TestBand> LooksFor(Workspace workspace, Option<Guid> view, Seq<Look.Stack> looks, CultureInfo culture) {
+        Option<QueuedRender> target = view.Bind(id => workspace.Queue.Entries.Find(entry => entry.Id == id));
+        Option<Guid> worn = target.Match(Some: static entry => entry.Look, None: () => workspace.WornLook);
+        return Conversions.Present(target.IsSome || worn.IsNone, new TestBand(new Key.Named(nameof(Workspace.Stack)),
+            Wording.Write(culture, target.IsSome ? "Views.DocumentLook" : workspace.Stack == EffectChain.Empty ? "Light.AsRendered" : "Strip.Edits"), Some(workspace.Stack),
+            target.Map(entry => ViewRows.Dressed(workspace, entry.Id, None)).IfNone(unitIO) >> Referred(workspace, None)) { Current = worn.IsNone }).ToSeq()
+            + looks.Map(look => new TestBand(PanelInterface.KeyOf(look.Id), look.DisplayName(culture), (workspace.WornLook == Some(look.Id) ? workspace.Stack : workspace.Picture.Frame.Match(
+                    Some: frame => LookLibrary.ForFrame(look, workspace.Stack, frame),
+                    None: () => workspace.Looks.Resolve(Some(look.Id), workspace.Stack))).Map(Some),
+                when(worn != Some(look.Id), target.Map(entry => ViewRows.Dressed(workspace, entry.Id, Some(look))).IfNone(() => LookLibrary.Apply(workspace.Document, look))).As() >> Referred(workspace, None)) {
+                Look = Some(look), Current = worn == Some(look.Id),
+            });
     }
+
+    private static IO<Unit> Referred(Workspace workspace, Option<Guid> model) => Workspace.Write(workspace.Document, view => view with { ModelReference = model, Preview = None });
 
     private Seq<TestBand> SettingsBands(Workspace workspace, Look.Stack look, QuantityFormat format) {
         LookControls controls = workspace.Looks.Controls(look);
