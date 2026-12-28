@@ -28,14 +28,14 @@ struct Bindings {
     static constexpr std::size_t texture_slots = 128U;
     static constexpr std::size_t buffer_slots = 31U;
     static constexpr std::size_t memory_slots = 8U;
-    static constexpr std::size_t constant_slots = 16U;
+    static constexpr std::size_t constant_slots = 64U;
     static constexpr std::size_t origin_slot = 30U;
 
     std::array<const Image*, texture_slots> textures{};
     std::array<void*, buffer_slots> buffers{};
     std::array<std::size_t, memory_slots> memory{};
     std::array<std::uint32_t, constant_slots> constants{};
-    std::uint32_t stated{};
+    std::uint64_t stated{};
     std::array<std::uint32_t, 3U> grid{1U, 1U, 1U};
     std::array<std::uint32_t, 3U> origin{};
     std::array<std::uint32_t, 3U> group{1U, 1U, 1U};
@@ -43,7 +43,7 @@ struct Bindings {
 
     auto state(std::size_t index, std::uint32_t value) -> void {
         constants[index] = value;
-        stated |= 1U << index;
+        stated |= std::uint64_t{1U} << index;
     }
 };
 
