@@ -63,16 +63,15 @@ public sealed record ModifierConvention {
             bool forward = toward.Sign > 0;
             bool horizontal = toward.Along == PhysicalAxis.Horizontal;
             TextMove document = forward ? TextMove.DocumentEnd : TextMove.DocumentStart;
-            TextMove line = forward ? TextMove.LineEnd : TextMove.LineStart;
             TextMove step = (horizontal, normalized.Includes(Line), normalized.Includes(Word)) switch {
-                (true, true, _) => line,
+                (true, true, _) => forward ? TextMove.LineRight : TextMove.LineLeft,
                 (true, false, true) => forward ? TextMove.WordRight : TextMove.WordLeft,
                 (true, false, false) => forward ? TextMove.Right : TextMove.Left,
                 (false, true, _) => document,
                 (false, false, _) => forward ? TextMove.Down : TextMove.Up,
             };
             return (toward.Granularity.Map(step: step, page: forward ? TextMove.PageDown : TextMove.PageUp,
-                end: horizontal && !normalized.Includes(KeyModifiers.Primary) ? line : document), normalized.Includes(Extend));
+                end: horizontal && !normalized.Includes(KeyModifiers.Primary) ? forward ? TextMove.LineEnd : TextMove.LineStart : document), normalized.Includes(Extend));
         });
     }
 

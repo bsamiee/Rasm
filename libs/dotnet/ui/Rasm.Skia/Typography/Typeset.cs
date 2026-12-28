@@ -193,6 +193,8 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
 
     private Lazy<float> PathCache => field ??= new(() => GlyphGeometry.PathOutset(this));
 
+    internal TextDirection DirectionAt(int sourceOffset) => paragraph.DirectionAt(paragraph.ToDisplay(sourceOffset));
+
     internal Option<float> At(Baseline baseline)
         => Lines.At(baseline.Line.GetOffset(Lines.Count)).Map(line => line.Baseline - paragraph.CapHeight * (float)baseline.Rise);
 
