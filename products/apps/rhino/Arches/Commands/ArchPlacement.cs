@@ -41,7 +41,7 @@ internal sealed record ArchSnap(bool Enabled = true, SnapSize SnapSize = SnapSiz
 
     internal static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_current).Signal();
 
-    internal static CommandDefinition Definition { get; } = new(nameof(ArchSnap), static run =>
+    internal static CommandDefinition Definition { get; } = new CommandDefinition(nameof(ArchSnap), static run =>
         from current in s_stored.Read
         from next in Prompt.Choose("Arch snap", IO.pure(current with { Enabled = !current.Enabled }),
             PromptOptions.Of([s_size], current, change => IO.lift(() => change.Change(current)), [
@@ -56,23 +56,22 @@ internal sealed record ArchSnap(bool Enabled = true, SnapSize SnapSize = SnapSiz
             (true, _) => "Arch snap on, in document units",
             (false, _) => "Arch snap off",
         })
-        select unit, CommandProperties.Of(Some(new ArchSnap()), [s_size])) {
+        select unit) {
         Presentation = new(nameof(ArchSnap)) {
             Caption = "Snap", Help = "Snap the parts of an arch to steps of a length or of its span while grid snap is off", Icon = ArchesPlugIn.Icon("Grid"),
         },
-    };
+    }.Offering(s_size);
 
     internal static ArchSnap Current => s_current.Value;
 
     internal static IO<Unit> Load => s_stored.Read.Bind(Applied);
 
-    internal static CommandItem<Macro>.Run Item => Definition.Item with {
-        Action = Macro.Of(Definition, ScriptWord.Create("Toggle")),
+    internal static CommandItem<Macro> Item => Definition.Item(MacroStep.Word("Toggle")) with {
         Marked = new Condition<Option<RhinoDoc>>(static _ => IO.lift(static () => Current.Enabled)) {
             Menus = true,
             Changed = static _ => Changed,
         },
-        Alternate = new CommandItem<Macro>.Run(Definition.Presentation with { Caption = "Snap to units or span" }, Macro.Of(Definition, ScriptWord.Create(nameof(SnapSize)))),
+        Alternate = Definition.Item(MacroStep.Word(nameof(SnapSize))) with { Presentation = Definition.Presentation with { Caption = "Snap to units or span" } },
     };
 
     private static IO<Unit> Applied(ArchSnap next) => s_current.SwapMaybeIO(prior => prior == next ? None : Some(next)).Map(unit);
@@ -369,19 +368,16 @@ internal static class ArchPlacement {
 
     private static readonly PlacementSession s_first = PlacementSession.First(ArchType.Semicircular);
 
-    public static CommandDefinition Definition { get; } = new(nameof(Arch), Run, CommandProperties.Of(Some(s_first),
+    public static CommandDefinition Definition { get; } = CommandDefinition.Of(nameof(Arch), s_first, Run,
         s_options.Map(static option => option.Value) + ArchEditing.Values.Filter(static value => !s_options.Exists(option => option.Value.Key == value.Key))
-            .Map(static value => value.Under<PlacementSession>(static placing => placing.Shown, static (placing, _) => placing)))) {
+            .Map(static value => value.Under<PlacementSession>(static placing => placing.Shown, static (placing, _) => placing)),
+        remembered: Some(s_remembered)) with {
         Presentation = new(nameof(Arch)) { Help = "Draw an arch by its traditional construction, in a wall or free, or edit arches already drawn", Icon = ArchesPlugIn.Icon(nameof(ArchType.Semicircular)) },
     };
 
-    private static IO<Unit> Run(CommandRun run)
+    private static IO<Unit> Run(CommandRun run, Preference<PlacementSession> memory)
         => from read in ArchState.Read(run.Document, includeSelected: true)
-           let memory = run.Stored(s_remembered, s_first)
-           from start in run.Mode switch {
-               RunMode.Scripted => IO.pure(s_first with { Plane = ArchPlane.CPlane }),
-               RunMode.Interactive => memory.Read,
-           }
+           from start in memory.Read.Map(held => run.Mode is RunMode.Scripted ? held with { Plane = ArchPlane.CPlane } : held)
            from placed in new Stages<PlacementSession, Option<PlacedArch>>(start with { Named = false, Metres = read.Metres, Beside = read.All }, stage => Next(run, stage)) {
                Properties = stage => stage.Site.Exists(static site => site is PlacementSite.Review)
                    ? Conversions.Present<Property<PlacementSession>>(stage.Wall.IsSome, s_opening).ToSeq()
@@ -390,7 +386,7 @@ internal static class ArchPlacement {
                Changed = (stage, change) => Changed(run, stage, change),
            }.Ask(run.Document)
            from done in placed.Match(
-               Some: arch => Added(run, arch, read.Metres) >> when(run.Mode is RunMode.Interactive, memory.Write(arch.Settings.Remembered(arch.Arch))).As(),
+               Some: arch => Added(run, arch, read.Metres) >> memory.Write(arch.Settings.Remembered(arch.Arch)),
                None: () => ArchEditing.Edit(run))
            select done;
 

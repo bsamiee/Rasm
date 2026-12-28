@@ -2,6 +2,7 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.UI.Notices;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Input;
@@ -45,7 +46,7 @@ public sealed record Stages<TState, T>(TState Start, Func<TState, Prompt<StageSt
             StageStep<TState, T>.Next { Rewound: true } undone
                 => IO.pure(Next.Loop<(TState Current, Seq<TState> Earlier), T>((undone.State, trail.Earlier.Tail))),
             StageStep<TState, T>.Next next
-                => next.Refusal.Map(static reason => RhinoApp.IsRunningUnattended ? IO.fail<Unit>(reason) : IO.lift(() => RhinoApp.WriteLine(reason.Message))).IfNone(unitIO)
+                => next.Refusal.Map(static reason => RhinoApp.IsRunningUnattended ? IO.fail<Unit>(reason) : Notice.Tell(reason.Message)).IfNone(unitIO)
                     .Map(_ => Next.Loop<(TState Current, Seq<TState> Earlier), T>((next.State, next.Undoable ? trail.Current.Cons(trail.Earlier) : trail.Earlier))),
             StageStep<TState, T>.Done { Value: var value } => IO.pure(Next.Done<(TState Current, Seq<TState> Earlier), T>(value)),
         });

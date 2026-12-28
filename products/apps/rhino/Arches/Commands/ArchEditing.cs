@@ -49,9 +49,7 @@ internal static class ArchEditing {
     private static readonly Prompt<Seq<ObjRef>, Seq<Guid>> s_arches = Prompt.Of("Select arches", s_pickArches,
         static picks => IO.lift(() => ArchState.OwnersOf(picks.Choose(static pick => Optional(pick.Object()))).Map(static owner => owner.Id).Strict()));
 
-    private static Prompt<StageStep<TState, (Seq<Guid> Ids, TState Settings)>> Arches<TState>(CommandRun run, TState settings) where TState : notnull
-        => (s_arches with { Request = s_pickArches with { HoldsPreselectedObjects = run.Mode is RunMode.Scripted } })
-            .Bind(ids => IO.pure<StageStep<TState, (Seq<Guid> Ids, TState Settings)>>(new StageStep<TState, (Seq<Guid> Ids, TState Settings)>.Done((ids, settings))));
+    private static Prompt<Seq<Guid>> Arches(CommandRun run) => s_arches with { Request = s_pickArches with { HoldsPreselectedObjects = run.Mode is RunMode.Scripted } };
 
     // --- [VALUES]
 
@@ -152,7 +150,8 @@ internal static class ArchEditing {
     // --- [THRUST]
 
     public static CommandDefinition Thrust { get; } = new("ArchThrust", static run =>
-        from request in new Stages<ThrustVisibility, (Seq<Guid> Ids, ThrustVisibility Shown)>(ThrustVisibility.Toggle, shown => Arches(run, shown) with {
+        from request in new Stages<ThrustVisibility, (Seq<Guid> Ids, ThrustVisibility Shown)>(ThrustVisibility.Toggle, shown => Arches(run)
+            .Bind(ids => IO.pure<StageStep<ThrustVisibility, (Seq<Guid>, ThrustVisibility)>>(new StageStep<ThrustVisibility, (Seq<Guid>, ThrustVisibility)>.Done((ids, shown)))) with {
             Options = PromptOptions.Choose(toSeq(Enum.GetValues<ThrustVisibility>()).Map(choice => (choice.ToString(),
                 fun((RhinoDoc _) => IO.pure<StageStep<ThrustVisibility, (Seq<Guid>, ThrustVisibility)>>(
                     new StageStep<ThrustVisibility, (Seq<Guid>, ThrustVisibility)>.Next(choice) { Undoable = false })))).Strict()),
@@ -182,19 +181,18 @@ internal static class ArchEditing {
 
     internal static Property<StoneOutput, bool> DeleteInput { get; } = Property.Of(static (StoneOutput settings) => settings.DeleteInput);
 
-    public static CommandDefinition Stones { get; } = new("ArchStones", static run =>
-        (from request in new Stages<StoneOutput, (Seq<Guid> Ids, StoneOutput Output)>(new StoneOutput(), settings => Arches(run, settings)) {
-            Properties = [DeleteInput],
-        }.Ask(run.Document)
+    public static CommandDefinition Stones { get; } = CommandDefinition.Of("ArchStones", new StoneOutput(), static (run, output) =>
+        (from ids in run.Ask(Arches(run))
+         from chosen in output.Read
          from tolerances in Tolerances.Read(run.Document, Space.Model)
          let format = RhinoQuantities.Of(run.Document, coordinates: true)
          let volume = new Notation.Spatial { Power = 3 }
-         from prepared in request.Ids.MapM(id => Cut(run.Document, tolerances, id, !request.Output.DeleteInput, value => format.Write(volume, value)))
+         from prepared in ids.MapM(id => Cut(run.Document, tolerances, id, !chosen.DeleteInput, value => format.Write(volume, value)))
          let said = Said(prepared.Sum(static held => held.Members.Count))
          from placed in run.Commit(said, prepared.MapM(held => Loosened(run.Document, held.Source, held.Name, held.Members))
              .Bind(pieces => Selected(run.Document, pieces.Flatten().Strict())))
          from told in Notice.Tell(said)
-         select unit).Bracket(), CommandProperties.Of(Some(new StoneOutput()), [DeleteInput])) {
+         select unit).Bracket()) with {
         Presentation = new("ArchStones") { Caption = "Stones", Help = "Make every stone its own solid, numbered from the left foot", Icon = ArchesPlugIn.Icon("Stones") },
     };
 

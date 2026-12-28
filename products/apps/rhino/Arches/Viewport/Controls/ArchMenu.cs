@@ -319,16 +319,16 @@ internal static class ArchMenu {
                 Run(WallOpening.For(state.Document, current.Owner, restore: cut)), _ => GuideDrawing.Plan(current.Arch)),
             Action(new Key.Named(ArchEditing.Stones.EnglishName), keep ? "Copy stones" : "Split stones",
                 keep ? "Make numbered stone solids and keep the arches that cut the wall" : "Make each stone a solid, numbered from the left foot", split,
-                Run(keep ? (Macro.Of(ArchEditing.Stones, MacroStep.Of(ArchEditing.DeleteInput, value: false), ScriptWord.Enter) with { Scripted = true })
+                Run(keep ? (Macro.Of(ArchEditing.Stones, MacroStep.Of(ArchEditing.DeleteInput, value: false), MacroStep.Enter) with { Scripted = true })
                     .Run(state.Document, fromMenu: true) : Menu(ArchEditing.Stones)),
                 _ => Monoid.combine(state.Targets.Map(static held => s_numbers.GetValue(held.Arch, Numbered)))),
             current.Arch.Row.Rail.IsSome
                 ? Action(new Key.Named(ArchEditing.Straight), "Straighten row", "Lay the bays on a straight baseline", None,
                     state.Press("Straighten row", held => held.Arch.Rowed(held.Arch.Row with { Rail = None }).Map(held.With)), static _ => Widget.Empty)
                 : Action(new Key.Named(ArchEditing.AlongCurve), "Along curve", "Set a guide curve for the bays", None,
-                    Run(Menu(ArchPlacement.Definition, ScriptWord.Create(nameof(ArchEditing.Edit)), ScriptWord.Create(ArchEditing.AlongCurve))), static _ => Widget.Empty),
+                    Run(Menu(ArchPlacement.Definition, MacroStep.Word(nameof(ArchEditing.Edit)), MacroStep.Word(ArchEditing.AlongCurve))), static _ => Widget.Empty),
             Action(new Key.Named(nameof(ArchEditing.Edit)), "Edit values", "Enter dimensions, change one arch of a row or set a curve for the bays", None,
-                Run(Menu(ArchPlacement.Definition, ScriptWord.Create(nameof(ArchEditing.Edit)))), static _ => Widget.Empty),
+                Run(Menu(ArchPlacement.Definition, MacroStep.Word(nameof(ArchEditing.Edit)))), static _ => Widget.Empty),
         ];
         return [
             Change(ArchParameters.Ring, stone ? "Line only" : "Add stones", stone ? "Take the stones away" : "Lay stones on this line", None, Stones),

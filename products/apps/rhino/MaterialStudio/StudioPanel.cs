@@ -113,12 +113,10 @@ internal static class StudioPanel {
 
     internal static HostView.Panel Definition { get; } = Interface.Panel;
 
-    internal static CommandDefinition Command { get; } = Interface.Open with {
-        Input = new CommandInput.Document(static run => run.Mode switch {
-            RunMode.Interactive => Toggle(run.Document),
-            RunMode.Scripted => Prompt.Choose("Tool to open", Toggle(run.Document), PromptOptions.Choose(Options)).Ask(run.Document),
-        }),
-    };
+    internal static CommandDefinition Command { get; } = new(nameof(MaterialStudio), static run => run.Mode switch {
+        RunMode.Interactive => Toggle(run.Document),
+        RunMode.Scripted => Prompt.Choose("Tool to open", Toggle(run.Document), PromptOptions.Choose(Options)).Ask(run.Document),
+    }) { Presentation = Definition.Presentation };
 
     private static Seq<(string Name, Func<RhinoDoc, IO<Unit>> Chosen)> Options
         => StudioTools.All.Map(static tool => (tool.Name, Chosen: (Func<RhinoDoc, IO<Unit>>)(doc => Open(doc, tool.Key))))

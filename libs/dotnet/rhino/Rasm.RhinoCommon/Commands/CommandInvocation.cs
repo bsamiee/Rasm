@@ -24,33 +24,32 @@ internal static class CommandInvocation {
 
     private static IO<Result> Completed(RhinoDoc open, Macro macro, IO<Unit> submit, bool plain) {
         Option<Guid> target = Conversions.Present(Command.LookupCommandId(macro.Command, searchForEnglishName: true));
-        IO<Result> Pending(CommandPending reason) => submit >> IO.fail<Result>(Fault.Of(RhinoReason.Unfinished, (macro.Command, reason)));
-        return (target.ToNullable(), macro) switch {
-            (Guid id, _) when plain && (!Command.InCommand() || (macro.Entry != MacroEntry.Cancelling && Command.GetCommandStyle(id).HasFlag(Style.Transparent)))
+        bool waits = macro.Then.IsSome || macro.Steps.Exists(static step => step == MacroStep.Pause || step == MacroStep.MultiPause) || !Command.InScriptRunnerCommand();
+        IO<Result> Unseen(RhinoReason reason) => submit >> IO.fail<Result>(Fault.Of(reason, macro.Command));
+        return target.ToNullable() switch {
+            Guid id when plain && (!Command.InCommand() || (macro.Entry != MacroEntry.Cancelling && Command.GetCommandStyle(id).HasFlag(Style.Transparent)))
                 => RunDirect(open, macro.Command, macro.Scripted),
-            (_, { Then.IsSome: true }) => Pending(CommandPending.Chained),
-            _ when macro.Steps.Exists(static step => step.Value is ScriptWord word && (word == ScriptWord.Pause || word == ScriptWord.MultiPause)) => Pending(CommandPending.Paused),
-            (null, _) => Pending(CommandPending.Unknown),
-            _ when !Command.InScriptRunnerCommand() => Pending(CommandPending.Queued),
-            (Guid id, _) => Observed(open, id, macro.Command, submit),
+            null => Unseen(RhinoReason.Unknown),
+            Guid when waits => Unseen(RhinoReason.Unfinished),
+            Guid id => Observed(open, id, macro.Command, submit),
         };
     }
 
     private static IO<Result> Observed(RhinoDoc open, Guid id, string name, IO<Unit> submit)
         => (from state in atomIO<Correlation>(new Correlation.Tracking(0))
             from closing in DocumentEvents.Closing.In(open).Subscribe(_ => ignore(state.Swap(static held => held is Correlation.Finished ? held : new Correlation.Closed())))
-            from events in RhinoCommands.Events.In(open).Choose(notice => Conversions.Present(notice.Command.Id == id, notice)).Subscribe(notice =>
-                ignore(state.Swap(held => (held, notice.Result.ToNullable()) switch {
-                    (Correlation.Tracking { Depth: var depth }, null) => new Correlation.Tracking(depth + 1),
-                    (Correlation.Tracking { Depth: 1 }, Result ended) => new Correlation.Finished(ended),
-                    (Correlation.Tracking { Depth: > 1 and var depth }, _) => new Correlation.Tracking(depth - 1),
-                    (Correlation.Tracking or Correlation.Finished or Correlation.Closed, _) => held,
-                })))
+            from began in RhinoCommands.Began.In(open).Subscribe(args => ignore(state.Swap(held => held is Correlation.Tracking { Depth: var depth } && args.CommandId == id
+                ? new Correlation.Tracking(depth + 1) : held)))
+            from ended in RhinoCommands.Ended.In(open).Subscribe(args => ignore(state.Swap(held => (args.CommandId == id, held) switch {
+                (true, Correlation.Tracking { Depth: 1 }) => new Correlation.Finished(args.CommandResult),
+                (true, Correlation.Tracking { Depth: > 1 and var depth }) => new Correlation.Tracking(depth - 1),
+                _ => held,
+            })))
             from submitted in submit | @catch(_ => state.Value is Correlation.Closed, static _ => unitIO)
             from result in IO.lift(Fin<Result> () => state.Value switch {
                 Correlation.Closed => Fault.Of(RhinoReason.Unavailable, open.RuntimeSerialNumber),
-                Correlation.Finished { Result: var ended } => ended,
-                Correlation.Tracking { Depth: var depth } => Fault.Of(RhinoReason.Unfinished, (name, depth > 0 ? CommandPending.Running : CommandPending.NotBegun)),
+                Correlation.Finished { Result: var result } => result,
+                Correlation.Tracking => Fault.Of(RhinoReason.Unfinished, name),
             })
             select result).Bracket();
 

@@ -39,7 +39,7 @@ public sealed class CommandSession : IAsyncLifetime {
 
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IClassFixture<CommandSession> {
-    private static readonly MacroStep s_edit = ScriptWord.Create(nameof(ArchEditing.Edit));
+    private static readonly MacroStep s_edit = MacroStep.Word(nameof(ArchEditing.Edit));
 
     private static RhinoObject Live(RhinoDoc doc, Guid id) => Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false);
 
@@ -172,9 +172,9 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             let metre = LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits)
             let command = Macro.Of(ArchPlacement.Definition,
                 MacroStep.Of(ArchPlacement.Type, ArchType.Semicircular),
-                new MacroStep(nameof(PlacementSession.Stones), ScriptWord.Yes),
-                new MacroStep(nameof(ArchParameters.StoneCount), (double)Count),
-                new MacroStep(nameof(ArchRing.Depth), depth * metre)) with { Scripted = true, Entry = MacroEntry.Input }
+                MacroStep.Of(nameof(PlacementSession.Stones), value: true),
+                MacroStep.Of(nameof(ArchParameters.StoneCount), (double)Count),
+                MacroStep.Of(nameof(ArchRing.Depth), depth * metre)) with { Scripted = true, Entry = MacroEntry.Input }
             let history = RhinoApp.CommandHistoryWindowText.Length
             let script = string.Create(CultureInfo.InvariantCulture, $"{command.Text.ThrowIfFail()} 0,0,0 {span * metre},0,0")
             from drawn in Calls.Script(doc, script)
@@ -196,9 +196,9 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
         await RhinoHost.RunAsync(RhinoHost.Native(
             from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
             from drawn in (Macro.Of(ArchPlacement.Definition,
-                new MacroStep(nameof(PlacementSession.Stones), ScriptWord.Yes),
-                new MacroStep(nameof(ArchParameters.Rings), 2d), new MacroStep(nameof(ArchParameters.RingStep), 0.1 * metre),
-                new MacroStep(nameof(ArchParameters.WholeBricks), ScriptWord.Yes),
+                MacroStep.Of(nameof(PlacementSession.Stones), value: true),
+                MacroStep.Of(nameof(ArchParameters.Rings), 2d), MacroStep.Of(nameof(ArchParameters.RingStep), 0.1 * metre),
+                MacroStep.Of(nameof(ArchParameters.WholeBricks), value: true),
                 Point3d.Origin, new Point3d(4d * metre, 0d, 0d)) with { Scripted = true }).Run(doc)
             from placed in ArchObjects.Definition.FindAll(doc)
             from laid in IO.lift(() => {
@@ -218,8 +218,8 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             let arch = new Arch(ArchShape.First(ArchType.Semicircular), span) { Ring = Some(new ArchRing(metre, 2d * metre) { Count = 5 }) }
             from id in ArchObjects.Definition.Add(doc, arch)
             from selected in Calls.Accepted(() => doc.Objects.Select(id))
-            let edit = Macro.Of(ArchPlacement.Definition, s_edit, new MacroStep(nameof(ArchRing.LeftJamb), -45d),
-                new MacroStep(nameof(ArchRing.RightJamb), 45d), ScriptWord.Enter) with { Scripted = true, Entry = MacroEntry.Input }
+            let edit = Macro.Of(ArchPlacement.Definition, s_edit, MacroStep.Of(nameof(ArchRing.LeftJamb), -45d),
+                MacroStep.Of(nameof(ArchRing.RightJamb), 45d), MacroStep.Enter) with { Scripted = true, Entry = MacroEntry.Input }
             from edited in edit.Run(doc)
             from measured in IO.lift(() => {
                 Seq<Brep> stones = ArchObjects.Definition.ObjectIds(Live(doc, id)).Map(stone => Assert.IsType<Brep>(Live(doc, stone).Geometry)).Strict();
@@ -241,8 +241,8 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from row in IO.lift(new Arch(ArchShape.First(ArchType.Semicircular), span).Rowed(new Arcade(3) { Piers = [metre] }))
             from id in ArchObjects.Definition.Add(doc, row)
             from selected in Calls.Accepted(() => doc.Objects.Select(id))
-            from edited in (Macro.Of(ArchPlacement.Definition, s_edit, ScriptWord.Create("OneArch"), 2d,
-                MacroStep.Of(ArchPlacement.Type, ArchType.Segmental), ScriptWord.Enter, ScriptWord.Enter) with { Scripted = true, Entry = MacroEntry.Input }).Run(doc)
+            from edited in (Macro.Of(ArchPlacement.Definition, s_edit, MacroStep.Word("OneArch"), 2d,
+                MacroStep.Of(ArchPlacement.Type, ArchType.Segmental), MacroStep.Enter, MacroStep.Enter) with { Scripted = true, Entry = MacroEntry.Input }).Run(doc)
             from altered in IO.lift(() => ArchObjects.Definition.State(Live(doc, id)))
             from alone in IO.lift(() =>
                 Assert.Equal([ArchType.Semicircular, ArchType.Segmental, ArchType.Semicircular], altered.Stood.Map(static bay => bay.Shape.Type)))
@@ -404,7 +404,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from moved in Calls.Script(doc, "! _Move w0,0,0 w3,0,0")
             from kept in IO.lift(() => Assert.Equal((false, false), (Filled(doc, wall, first), Filled(doc, wall, second))))
             from freed in IO.lift(doc.Objects.UnselectAll)
-            from restored in (Macro.Of(WallOpening.Definition, ScriptWord.Create("Restore"), ScriptValue.Of(wall)) with { Scripted = true }).Run(doc)
+            from restored in (Macro.Of(WallOpening.Definition, MacroStep.Word("Restore"), MacroStep.Of(wall)) with { Scripted = true }).Run(doc)
             from whole in IO.lift(() => Assert.Equal((true, true), (Filled(doc, wall, first), Filled(doc, wall, second))))
             select whole));
     }
@@ -473,9 +473,9 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             let volume = Solid(doc, wall, static whole => whole.GetVolume())
             let records = doc.GetUndoRecords().Length
             let command = Macro.Of(ArchPlacement.Definition,
-                ScriptWord.Create("Wall"), ScriptValue.Of(wall), MacroStep.Of(ArchPlacement.Type, ArchType.Lancet),
-                new MacroStep(nameof(Arcade.Bays), 7d), new MacroStep(nameof(Arcade.Piers), string.Create(CultureInfo.InvariantCulture, $"{metre / 2d},{metre / 2d},{metre}")),
-                new MacroStep(nameof(ArchState.Rise), 3.2 * metre), new Point3d(2d * metre, 0d, 0d), new Point3d(5d * metre, 0d, 0d)) with { Scripted = true }
+                MacroStep.Word("Wall"), MacroStep.Of(wall), MacroStep.Of(ArchPlacement.Type, ArchType.Lancet),
+                MacroStep.Of(nameof(Arcade.Bays), 7d), MacroStep.Of(nameof(Arcade.Piers), string.Create(CultureInfo.InvariantCulture, $"{metre / 2d},{metre / 2d},{metre}")),
+                MacroStep.Of(nameof(ArchState.Rise), 3.2 * metre), new Point3d(2d * metre, 0d, 0d), new Point3d(5d * metre, 0d, 0d)) with { Scripted = true }
             from drawn in command.Run(doc)
             from placed in ArchObjects.Definition.FindAll(doc)
             from standing in IO.lift(() => {
@@ -534,7 +534,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             select (first, middle, last, doc.GetUndoRecords().Select(static record => record.SerialNumber).ToArray())).OnMainThread);
         Seq<Guid> laid = await RhinoHost.RunAsync(IO.lift(() => Present(doc)).OnMainThread);
 
-        Assert.Equal(Result.Failure, await CompletedAsync(doc, Macro.Of(ArchEditing.Stones, ScriptWord.Enter) with { Scripted = true }));
+        Assert.Equal(Result.Failure, await CompletedAsync(doc, Macro.Of(ArchEditing.Stones, MacroStep.Enter) with { Scripted = true }));
         _ = await Expect.FailReasonAsync(
             IO.lift(() => ArchObjects.Definition.State(Assert.IsType<RhinoObject>(doc.Objects.FindId(line), exactMatch: false))).OnMainThread
                 .Bind(static held => ArchGeometry.Stones(ModelGrid.Model, held)), ArchReason.Line);
@@ -558,7 +558,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             let arch = new Arch(ArchShape.First(ArchType.Semicircular), span) { Ring = Some(new ArchRing(metre, metre / 2d) { Count = 5, KeyWidth = 2d, Keystone = true, Projection = 1d }) }
             from id in ArchObjects.Definition.Add(doc, arch)
             from selected in Calls.Accepted(() => doc.Objects.Select(id))
-            from separated in (Macro.Of(ArchEditing.Stones, ScriptWord.Enter) with { Scripted = true }).Run(doc)
+            from separated in (Macro.Of(ArchEditing.Stones, MacroStep.Enter) with { Scripted = true }).Run(doc)
             from numbered in IO.lift(() => {
                 Assert.Null(doc.Objects.FindId(id));
                 RhinoObject[] stones = [.. doc.Objects.GetObjectList(new ObjectEnumeratorSettings()).OrderBy(static stone => stone.Geometry.GetBoundingBox(accurate: true).Center.X)];

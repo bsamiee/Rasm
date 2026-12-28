@@ -227,8 +227,8 @@ internal static class WallOpening {
                from styled in DocumentEvents.AttributesChanged.In(doc).Subscribe(change =>
                    ignore(Conversions.Present(!change.RhinoObject.IsInstanceDefinitionGeometry, WallsOf(change.RhinoObject)).Filter(static walls => !walls.IsEmpty)
                        .Iter(walls => Mark(walls, doc.UndoActive || doc.RedoActive || doc.GetRedoRecords().Length > 0))))
-               from ended in RhinoCommands.Events.In(doc)
-                   .Choose(static notice => Conversions.Present(notice.Result.IsSome && notice.Stack.ForAll(notice.Command.Id.Equals), unit)).Within(_ => Settled(doc))
+               from ended in RhinoCommands.Ended.In(doc)
+                   .Choose(static args => Conversions.Present(Command.GetCommandStack().All(args.CommandId.Equals), unit)).Within(_ => Settled(doc))
                from idle in HostEvent.Of(changes).PerTurn().Within(_ => IO.lift(Command.InCommand).Bind(busy => busy ? unitIO : Settled(doc)))
                select unit;
 
@@ -302,7 +302,7 @@ internal static class WallOpening {
     };
 
     public static IO<Unit> For(RhinoDoc document, Guid arch, bool restore = false)
-        => (Macro.Of(Definition, ScriptWord.Create(restore ? RestoreWall : nameof(Arch)), ScriptValue.Of(arch)) with { Scripted = true }).Run(document, fromMenu: true);
+        => (Macro.Of(Definition, MacroStep.Word(restore ? RestoreWall : nameof(Arch)), MacroStep.Of(arch)) with { Scripted = true }).Run(document, fromMenu: true);
 
     private static bool IsArch(RhinoObject found) => ArchObjects.Definition.OwnerOf(found).IsSome;
 

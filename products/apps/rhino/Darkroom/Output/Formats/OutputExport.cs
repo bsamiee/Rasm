@@ -222,7 +222,7 @@ internal closed record OutputExport {
 
     public static CommandDefinition Command { get; } = new("DarkroomExport", static run => {
         Property<ExportEdit> type = Property.Of(static (ExportEdit edit) => edit.Type);
-        Preference<ExportEdit> stored = run.Stored(type.Cons(toSeq(ExportKind.Items).Bind(static kind => kind.Settings())),
+        Preference<ExportEdit> stored = Preference.Of(SettingsNode.Of(run.Command), type.Cons(toSeq(ExportKind.Items).Bind(static kind => kind.Settings())),
             new ExportEdit(ExportKind.Lut, Lut.Default.Table, new LegendChoice()));
         return from held in stored.Read
                from chosen in (Stages.Edit(held, Wording.Write(LocalText.Culture, "Export.Prompt"), static edit => edit) with {

@@ -85,24 +85,24 @@ public static class Notice {
 
     public static IO<Unit> Badge(string label) => s_badges.Held(Some(label)).OnMainThread;
 
-    public static IO<Unit> Tray(CommandPresentation presentation, Seq<Seq<CommandItem<IO<Unit>>>> items, Option<CommandItem<IO<Unit>>.Run> primary = default)
+    public static IO<Unit> Tray(CommandPresentation presentation, Seq<Seq<CommandItem<IO<Unit>>>> items, Option<CommandItem<IO<Unit>>> primary = default)
         => Scopes.Owned(Trayed(presentation, items, primary)).Map(static _ => unit).OnMainThread;
 
-    private static IO<Unit> Trayed(CommandPresentation presentation, Seq<Seq<CommandItem<IO<Unit>>>> items, Option<CommandItem<IO<Unit>>.Run> pressed)
+    private static IO<Unit> Trayed(CommandPresentation presentation, Seq<Seq<CommandItem<IO<Unit>>>> items, Option<CommandItem<IO<Unit>>> pressed)
         => from indicator in Scopes.Acquired(IO.lift(() => new TrayIndicator { Title = presentation.Text }), static held => IO.lift(held.Dispose).OnMainThread)
            from themed in presentation.Drawn.Traverse(icon => Icons.Themed(icon, IconSlot.Small, None, frames => indicator.Image = frames)).As()
            let primary = pressed.Filter(static run => run.Presentation.Platforms.IsCurrent)
            let configured = new CommandMenu<IO<Unit>>(items, static (_, action) => action)
            let hasMenu = !configured.Entries.IsEmpty
            let inMenu = hasMenu && OperatingSystem.IsMacOS()
-           let arranged = inMenu ? configured with { Groups = primary.Map<CommandItem<IO<Unit>>>(static run => run).ToSeq().Cons(items) } : configured
+           let arranged = inMenu ? configured with { Groups = primary.ToSeq().Cons(items) } : configured
            from menu in Conversions.Present(hasMenu, arranged).Traverse(static menu => menu.Create).As()
            from assigned in menu.Match(
                Some: held => Scopes.Changed(() => indicator.Menu, next => indicator.Menu = next, held),
                None: static () => unitIO)
            from activated in primary.Filter(_ => !inMenu).Match(
                Some: run => HostEvent.Of<EventArgs>(h => indicator.Activated += h, h => indicator.Activated -= h)
-                   .Within(_ => configured.Document.Bind(doc => when(Condition.Applies(run.Enabled, doc), run.Action).As()).OnMainThread, Delivery.Started),
+                   .Within(_ => CommandMenu.ActiveDocument.Bind(doc => when(Condition.Applies(run.Enabled, doc), run.Action.IfNone(unitIO)).As()).OnMainThread, Delivery.Started),
                None: static () => unitIO)
            from shown in IO.lift(indicator.Show)
            select unit;

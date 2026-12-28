@@ -176,7 +176,7 @@ internal static class CameraCommands {
             new ValueRequest<int>(new Domain<int>.Measured(Scale.Count.Within(1d, series.Count))) {
                 Default = workspace.View.CameraFrame.Filter(held => held.Entry == entry.Id).Map(static held => held.Frame + 1),
             }).Ask(workspace.Document).Bind(entered => CameraNavigation.Seek(workspace.Document, entry, entered.Value - 1)))),
-        ("Remove", Moving(run, static (workspace, entry, _) => CameraRows.Stilled(workspace.Document, entry.Id)))));
+        ("Remove", Moving(run, static (workspace, entry, _) => CameraRows.Stilled(workspace.Document, entry.Id))))) { Refusal = GradeCommands.Refused };
 
     private static IO<Unit> Moving(CommandRun run, Func<Workspace, QueuedRender, AnimationSeries, IO<Unit>> act)
         => from workspace in Workspace.Read(run.Document)

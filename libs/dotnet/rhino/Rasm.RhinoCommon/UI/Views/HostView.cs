@@ -97,7 +97,7 @@ public closed record HostView {
     }
 
     public sealed record Section : HostView {
-        public Seq<CommandItem<IO<Unit>>.Run> Actions { get; init; }
+        public Seq<CommandItem<IO<Unit>>> Actions { get; init; }
     }
 
     public sealed record Page : HostView {
