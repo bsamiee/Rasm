@@ -1,8 +1,8 @@
 using System.Collections.Generic;
 using System.ComponentModel;
+using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.Traversals;
 using Rhino;

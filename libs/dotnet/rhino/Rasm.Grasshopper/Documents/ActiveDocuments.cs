@@ -6,8 +6,9 @@ using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.PlugIns;
+using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Events;
 using Rasm.Traversals;
 using Rhino;
 

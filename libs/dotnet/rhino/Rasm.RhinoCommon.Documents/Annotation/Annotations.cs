@@ -1,11 +1,11 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Text;
-using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
-using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Units;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;

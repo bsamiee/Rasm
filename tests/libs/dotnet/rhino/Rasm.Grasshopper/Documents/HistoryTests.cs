@@ -10,8 +10,7 @@ using Grasshopper2.UI;
 using Grasshopper2.Undo.Actions;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Tests.Components;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Documents;

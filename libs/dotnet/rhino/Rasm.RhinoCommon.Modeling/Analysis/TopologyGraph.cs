@@ -2,10 +2,9 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using QuikGraph;
 using QuikGraph.Collections;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.Modeling.Solids;
+using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
 using SuperLinq;
 

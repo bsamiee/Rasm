@@ -5,7 +5,7 @@ using Grasshopper2.Display;
 using Grasshopper2.Doc;
 using Rasm.Grasshopper.Solutions;
 using Rasm.Grasshopper.Widgets;
-using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon;
 
 namespace Rasm.Grasshopper.Components;
 

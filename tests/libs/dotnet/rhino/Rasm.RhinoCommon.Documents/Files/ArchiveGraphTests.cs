@@ -1,5 +1,4 @@
 using Rasm.RhinoCommon.Documents.Files;
-using Rasm.RhinoCommon.Documents.Host;
 using Rhino.DocObjects;
 using Rhino.FileIO;
 using Xunit;

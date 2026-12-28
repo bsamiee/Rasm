@@ -1,9 +1,7 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Units;
 using RectangleBinPacking;
 
 namespace Rasm.RhinoCommon.Modeling.Placement;

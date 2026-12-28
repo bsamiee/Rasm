@@ -1,10 +1,11 @@
 using Rasm.Geometry;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Layouts;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.Render.Materials;
+using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Render;

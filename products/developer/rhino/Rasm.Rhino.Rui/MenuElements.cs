@@ -1,6 +1,6 @@
 using System.Xml.Linq;
-using Rasm.RhinoCommon.Commands;
-using Rasm.RhinoCommon.Toolbars;
+using Rasm.RhinoCommon.PlugIns.Commands;
+using Rasm.RhinoCommon.PlugIns.Toolbars;
 using SuperLinq;
 
 namespace Rasm.Rhino.Rui;

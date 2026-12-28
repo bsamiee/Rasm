@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using MathNet.Numerics.RootFinding;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Units;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Modeling.Placement;

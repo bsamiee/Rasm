@@ -1,8 +1,7 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Documents.Blocks;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;

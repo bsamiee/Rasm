@@ -1,13 +1,13 @@
 using Arches.Viewport.Controls;
 using Arches.Viewport.Drawing;
 using Arches.Viewport.Inspection;
-using Rasm.RhinoCommon.Input;
-using Rasm.RhinoCommon.Settings;
-using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Documents.Settings;
+using Rasm.RhinoCommon.Documents.Views;
+using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Callouts;
 using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.RhinoCommon.Widgets.Interaction;
+using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.Skia.Media;
 using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;

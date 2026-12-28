@@ -1,13 +1,10 @@
 using System.ComponentModel;
 using Rasm.Geometry;
 using Rasm.Geometry.Curves;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Placement;
+using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling.Solids;

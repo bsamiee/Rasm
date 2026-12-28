@@ -1,9 +1,7 @@
 using System.Collections.Concurrent;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Deformation;
+using Rasm.RhinoCommon.Units;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests;

@@ -9,9 +9,9 @@ using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.Skinning;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Styling;
-using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Events;
 using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Canvases;

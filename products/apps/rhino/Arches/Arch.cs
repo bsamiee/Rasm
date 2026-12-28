@@ -8,7 +8,7 @@ using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.Geometry.Curves;
 using Rasm.Masonry;
-using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;

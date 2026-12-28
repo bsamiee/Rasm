@@ -1,6 +1,6 @@
 using System.Runtime.CompilerServices;
 using QuikGraph;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.Traversals;
 using Rhino;

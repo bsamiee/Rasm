@@ -1,5 +1,4 @@
 using System.Drawing;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;

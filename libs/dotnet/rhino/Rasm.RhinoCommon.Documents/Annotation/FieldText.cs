@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Events;
 using Rasm.Traversals;
 using Rasm.Unicode;
 using Rhino;

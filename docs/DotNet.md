@@ -466,7 +466,7 @@ Other hosts and benchmarks:
 
 Release projects state `Version` in their project file and are packable or publishable:
 - Libraries default to packable. Embedded generators opt out. The Rhino application plug-ins are publishable
-- `Taraz.CSharp` holds its code fixes inside its analyzer assembly, and `Rasm.RhinoCommon` packs `Rasm.RhinoCommon.Shells`
+- `Taraz.CSharp` holds its code fixes inside its analyzer assembly, and `Rasm.RhinoCommon.PlugIns` packs `Rasm.RhinoCommon.Shells`
 - Root props supply authors, license, project URL, and repository, and leave every other project unpackable and unpublishable
 - `pack` writes `.artifacts/dotnet/package/<project>/<version>/`, and `build/` and `buildTransitive/` folders pack at their own paths
 - Rhino SDK packages pass their compile assets to consumers of a packed library, and the host supplies their assemblies
@@ -489,7 +489,7 @@ Release projects state `Version` in their project file and are packable or publi
 - Version actions of `@rasm/nx-dotnet` write `Version` in the project file and move `AnalyzerReleases.Unshipped.md` rows under a release
 
 Rhino plug-ins:
-- Plug-ins build a `.rhp` shell beside `lib/<Name>.dll` and its dependencies, with native assets of each runtime `Rasm.RhinoCommon.targets` lists
+- Plug-ins build a `.rhp` shell beside `lib/<Name>.dll` and its dependencies, with native assets of each runtime `Rasm.RhinoCommon.PlugIns.targets` lists
 - `icons/mark.svg` becomes the plug-in icon and package icon, and `icons/*.svg` become light and dark command icons
 - `usvg`, `resvg` and `svg_to_ico` paint those SVG files
 - `icons/mark.ico` and `icons/mark.png` stand in for the mark on machines without those programs, and a plug-in without a mark has no icon
@@ -498,7 +498,7 @@ Rhino plug-ins:
 - `LibraryScope="System"` leaves resolution to the runtime
 - Rhino bindings use `LibraryScope="Process"` because plug-ins register classes and commands in the same host. On macOS the resolver tries the library’s install name before the adjacent file, and each binding checks its headers against the loaded image
 - A managed library that registers Objective-C classes declares `<AssemblyMetadata Include="ObjectiveCClasses" Value="true" />`. Mac shells share the library and its packaged dependencies only when their module identities match. Install matching builds of plug-ins that share the library. Each shell still loads its own product body
-- `Rasm.RhinoCommon.targets` writes the Yak manifest from project properties, and `YAK_TOKEN` pushes it
+- `Rasm.RhinoCommon.PlugIns.targets` writes the Yak manifest from project properties, and `YAK_TOKEN` pushes it
 - Yak archives target `mac`, `win`, or `any` from the plug-in's `SupportedPlatform` items
 - `nx install` replaces the entire Yak package directory and removes case-insensitive duplicates
 - For first use on macOS the installed fixture starts Rhino with `-batchmode -nosplash` in its own profile. A name in the preparation dialog means Rhino queued the file. Confirm registration from the plug-in record and command execution from the command history

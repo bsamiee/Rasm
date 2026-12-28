@@ -1,11 +1,8 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.RhinoCommon.Modeling.Surfaces;
+using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling.Solids;

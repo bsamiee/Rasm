@@ -2,10 +2,10 @@ using System.ComponentModel.DataAnnotations;
 using System.Runtime.CompilerServices;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
+using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Settings;
-using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.Traversals;
 
 namespace Darkroom.Styles;

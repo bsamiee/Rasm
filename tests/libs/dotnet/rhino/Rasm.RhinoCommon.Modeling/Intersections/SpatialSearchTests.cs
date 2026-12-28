@@ -1,7 +1,5 @@
 using System.Collections.Concurrent;
 using CsCheck;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Xunit;
 

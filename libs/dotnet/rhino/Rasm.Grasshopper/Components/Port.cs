@@ -16,8 +16,7 @@ using Rasm.Editing.Properties;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Widgets;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 
 namespace Rasm.Grasshopper.Components;
 

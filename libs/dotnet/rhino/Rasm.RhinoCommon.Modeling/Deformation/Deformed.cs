@@ -1,9 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Units;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Modeling.Deformation;

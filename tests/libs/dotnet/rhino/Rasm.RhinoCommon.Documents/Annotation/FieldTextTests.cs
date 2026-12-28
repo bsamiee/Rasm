@@ -1,10 +1,8 @@
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Blocks;
-using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Events;
 using Rasm.Storage.Files;
 using Rhino.DocObjects;
 using Rhino.Runtime;

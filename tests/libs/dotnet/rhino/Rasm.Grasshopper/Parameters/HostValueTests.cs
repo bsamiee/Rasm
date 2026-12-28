@@ -7,8 +7,7 @@ using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Solutions;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Parameters;

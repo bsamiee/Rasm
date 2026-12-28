@@ -10,8 +10,7 @@ using GrasshopperIO;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Grasshopper.Parameters;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Modeling;
 
 namespace Rasm.Grasshopper.Components;

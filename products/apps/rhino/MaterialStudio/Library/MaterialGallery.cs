@@ -11,16 +11,19 @@ using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Materials;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.RhinoCommon.Input;
+using Rasm.RhinoCommon.Events;
+using Rasm.RhinoCommon.Materials;
+using Rasm.RhinoCommon.Panels;
+using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
-using Rasm.RhinoCommon.Settings;
-using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.Widgets.Interaction;
+using Rasm.RhinoCommon.Units;
+using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
@@ -446,9 +449,9 @@ internal static class MaterialGallery {
         return from place in Place.Read
                from restored in StudioState.Bring(doc, bench => bench with { Gallery = place })
                from first in listed >> looked
-               from relisted in HostEvent.Of(saved.Changed).PerTurn().Within(_ => listed >> StudioState.Read(doc).Bind(Cataloged), Rasm.RhinoCommon.Documents.Events.Delivery.Started)
+               from relisted in HostEvent.Of(saved.Changed).PerTurn().Within(_ => listed >> StudioState.Read(doc).Bind(Cataloged), Rasm.RhinoCommon.Events.Delivery.Started)
                from measured in MaterialLooks.Changed.PerTurn().Within(_ => looked)
-               from settled in moved.PerTurn().Within(_ => Settled(doc, contents), Rasm.RhinoCommon.Documents.Events.Delivery.Started)
+               from settled in moved.PerTurn().Within(_ => Settled(doc, contents), Rasm.RhinoCommon.Events.Delivery.Started)
                from opened in Scopes.Forked(Settled(doc, contents))
                select unit;
     }

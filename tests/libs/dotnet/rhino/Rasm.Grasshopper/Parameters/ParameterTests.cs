@@ -11,7 +11,7 @@ using Grasshopper2.Undo.Actions;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Tests.Components;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 using Rhino;
 using Rhino.Display;
 using Xunit;

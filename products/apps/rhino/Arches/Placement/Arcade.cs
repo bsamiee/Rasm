@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Text.Json.Serialization;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino.FileIO;
 using Rhino.Runtime;

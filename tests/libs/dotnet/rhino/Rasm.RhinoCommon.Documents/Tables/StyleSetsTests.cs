@@ -1,5 +1,4 @@
 using Rasm.RhinoCommon.Documents.Tables;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rhino.DocObjects;
 using Xunit;
 

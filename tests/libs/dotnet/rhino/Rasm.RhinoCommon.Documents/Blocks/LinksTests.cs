@@ -1,14 +1,14 @@
 #if !WINDOWS
-using System.Runtime.Versioning;
-using Rasm.RhinoCommon.Documents.Host;
-using Rhino.FileIO;
 #endif
+
+using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.Storage.Files;
 using Rhino;
 using Rhino.DocObjects;
+using Rhino.FileIO;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Blocks;

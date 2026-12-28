@@ -1,8 +1,8 @@
 using System.Drawing;
 using LanguageExt.ClassInstances;
+using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rhino;
 using Rhino.Display;

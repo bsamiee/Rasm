@@ -1,7 +1,6 @@
-using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents.Blocks;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.Storage.Files;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.FileIO;

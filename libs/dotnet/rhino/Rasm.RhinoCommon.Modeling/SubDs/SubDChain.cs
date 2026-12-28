@@ -1,6 +1,3 @@
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.RhinoCommon.Modeling.SubDs;
 

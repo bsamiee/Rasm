@@ -5,7 +5,7 @@ using Grasshopper2.Parameters.Standard;
 using GrasshopperIO.DataBase;
 using Rasm.Benchmarking;
 using Rasm.Grasshopper.Files;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 
 namespace Rasm.Grasshopper.Benchmarks.Files;
 

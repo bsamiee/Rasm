@@ -7,7 +7,7 @@ using System.IO.Hashing;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using LanguageExt.ClassInstances;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.Storage.Digests;

@@ -1,5 +1,4 @@
 using CsCheck;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.Modeling.Surfaces;

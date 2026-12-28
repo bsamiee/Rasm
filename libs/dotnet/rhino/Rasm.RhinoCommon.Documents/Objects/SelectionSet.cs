@@ -1,6 +1,5 @@
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Blocks;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;

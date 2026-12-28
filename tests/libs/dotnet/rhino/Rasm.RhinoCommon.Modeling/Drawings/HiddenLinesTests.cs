@@ -1,7 +1,5 @@
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Drawings;
+using Rasm.RhinoCommon.Units;
 using Rhino.DocObjects;
 using Xunit;
 

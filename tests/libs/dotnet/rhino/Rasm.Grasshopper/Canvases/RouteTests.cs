@@ -2,8 +2,7 @@ using CsCheck;
 using Eto.Drawing;
 using Grasshopper2.UI.Canvas;
 using Rasm.Grasshopper.Canvases;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Canvases;

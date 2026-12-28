@@ -12,8 +12,8 @@ using GrasshopperIO.DataBase;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Files;
 using Rasm.Grasshopper.Tests.Components;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Bindings;
 using Rasm.Storage.Files;
 using Xunit;
 

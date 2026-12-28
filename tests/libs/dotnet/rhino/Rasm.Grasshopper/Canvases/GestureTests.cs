@@ -6,7 +6,7 @@ using Grasshopper2.UI.Flex;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Documents;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Canvases;

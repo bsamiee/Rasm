@@ -8,7 +8,7 @@ using Rasm.Imaging.Film;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Print;
 using Rasm.Imaging.Skies;
-using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.Storage.Digests;
 using Wacton.Unicolour;
 

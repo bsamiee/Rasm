@@ -1,0 +1,27 @@
+using Rasm.RhinoCommon.PlugIns.Commands;
+using Rasm.Testing;
+using Xunit;
+
+namespace Rasm.RhinoCommon.PlugIns.Pure.Tests.Commands;
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+public sealed class MacroTests {
+    [Fact]
+    public void AQuotedArgumentCannotSplitTheCommandOrRestartItsNestedContinuation() {
+        Macro next = new("Zoom", [MacroStep.Word("Extents")]) { Entry = MacroEntry.Nested };
+        Macro macro = new("SaveAs", ["study 2 ! _Delete.3dm", MacroStep.Enter]) { Scripted = true, Then = Some(next) };
+
+        Assert.Equal("! _-SaveAs \"study 2 ! _Delete.3dm\" _Enter '_Zoom _Extents", macro.Text.ThrowIfFail());
+    }
+
+    public static TheoryData<string> Unquotable => ["", "a\"b", "a\rb", "a\nb", "a\0b"];
+
+    [Theory]
+    [MemberData(nameof(Unquotable))]
+    public void AnUnquotableArgumentInALaterCommandRejectsTheEntireMacro(string name) {
+        Macro save = new("SaveAs", [name, MacroStep.Enter]) { Scripted = true };
+        Macro chain = new("SelAll", []) { Then = Some(save) };
+        Assert.Equal(name, Expect.FailedReason(chain.Text, RhinoReason.Unqualified).Subject);
+    }
+}

@@ -1,7 +1,6 @@
 using System.ComponentModel;
-using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Storage.Files;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Custom;

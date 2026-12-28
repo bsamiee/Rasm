@@ -4,8 +4,9 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
-using Rasm.RhinoCommon.Settings;
-using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Settings;
+using Rasm.RhinoCommon.Panels;
 using Rasm.Skia.Panels;
 
 namespace Darkroom.Looks;

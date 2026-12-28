@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.Storage.Files;
 using Rasm.Traversals;

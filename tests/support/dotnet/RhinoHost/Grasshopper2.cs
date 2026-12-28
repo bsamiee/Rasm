@@ -1,8 +1,6 @@
 using Grasshopper2.Doc;
 using Grasshopper2.Framework;
 using Rasm.Grasshopper;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
 
 namespace Rasm.RhinoCommon.Host;

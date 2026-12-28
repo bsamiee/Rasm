@@ -25,8 +25,7 @@ using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Files;
 using Rasm.Grasshopper.Parameters;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 
 namespace Rasm.Grasshopper.Documents;
 

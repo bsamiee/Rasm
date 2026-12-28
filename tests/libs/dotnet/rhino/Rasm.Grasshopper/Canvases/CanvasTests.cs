@@ -7,8 +7,7 @@ using Grasshopper2.UI.Skinning;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Styling;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Canvases;

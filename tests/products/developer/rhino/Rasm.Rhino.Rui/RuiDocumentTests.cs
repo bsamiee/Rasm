@@ -1,7 +1,7 @@
 using System.Xml.Linq;
-using Rasm.RhinoCommon.Commands;
-using Rasm.RhinoCommon.Toolbars;
-using Rasm.RhinoCommon.UI.Styling;
+using Rasm.RhinoCommon.PlugIns;
+using Rasm.RhinoCommon.PlugIns.Commands;
+using Rasm.RhinoCommon.PlugIns.Toolbars;
 using Rasm.Storage.Files;
 using Rasm.Testing;
 using Xunit;

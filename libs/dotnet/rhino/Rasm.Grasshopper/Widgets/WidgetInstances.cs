@@ -10,14 +10,13 @@ using Rasm.Editing;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Solutions;
-using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Documents.Views;
+using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.RhinoCommon.Widgets.Hosts;
-using Rasm.RhinoCommon.Widgets.Interaction;
+using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.Traversals;
 using Rhino;
 

@@ -13,8 +13,7 @@ using GrasshopperIO;
 using Rasm.Editing;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Widgets;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 
 namespace Rasm.Grasshopper.Components;
 

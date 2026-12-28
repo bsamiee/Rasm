@@ -5,14 +5,13 @@ using Rasm.Editing;
 using Rasm.Geometry.Curves;
 using Rasm.Geometry.Statics;
 using Rasm.Masonry;
-using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents.Attachments;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Solids;
+using Rasm.RhinoCommon.Units;
 using Rhino.Collections;
 using Rhino.DocObjects;
 

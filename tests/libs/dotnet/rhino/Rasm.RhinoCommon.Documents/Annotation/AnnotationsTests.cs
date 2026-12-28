@@ -1,8 +1,9 @@
 #if !WINDOWS
-using System.Runtime.Versioning;
-using Rasm.RhinoCommon.Documents.Tables;
 #endif
+
+using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents.Annotation;
+using Rasm.RhinoCommon.Documents.Tables;
 using Rhino.DocObjects;
 using Xunit;
 

@@ -1,13 +1,11 @@
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using QuikGraph.Collections;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.Modeling.Surfaces;
+using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling.Booleans;

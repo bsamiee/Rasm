@@ -1,8 +1,8 @@
 using System.Globalization;
 using System.Xml.Linq;
-using Rasm.RhinoCommon.Commands;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Toolbars;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.PlugIns.Commands;
+using Rasm.RhinoCommon.PlugIns.Toolbars;
 using Rhino;
 using SuperLinq;
 using UUIDNext;

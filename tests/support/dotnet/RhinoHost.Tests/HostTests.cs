@@ -1,10 +1,10 @@
-using System.Drawing;
 #if WINDOWS
-using System.Reflection;
 #endif
+
+using System.Drawing;
+using System.Reflection;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Events;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;

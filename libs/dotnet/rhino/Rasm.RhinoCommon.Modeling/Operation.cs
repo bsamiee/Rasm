@@ -1,9 +1,6 @@
 using System.ComponentModel;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Curves;
+using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
 using Rhino;
 

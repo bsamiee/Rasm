@@ -1,8 +1,7 @@
 using System.ComponentModel;
+using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Tables;
-using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;

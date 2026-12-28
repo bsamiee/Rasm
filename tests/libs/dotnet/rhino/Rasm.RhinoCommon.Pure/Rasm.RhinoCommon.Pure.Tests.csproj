@@ -1,27 +1,21 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+    <!-- [PROPERTIES] ────────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
-        <Description>Rasm.RhinoCommon commands, settings, widgets, and viewport models without a running Rhino</Description>
+        <Description>Rasm.RhinoCommon without a running Rhino</Description>
     </PropertyGroup>
 
-    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+    <!-- [ITEMS] ─────────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
         <PackageReference Include="CsCheck" />
-        <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
         <PackageReference Include="NodaTime" />
-        <PackageReference Include="UnitsNet" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 </Project>

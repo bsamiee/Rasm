@@ -1,10 +1,8 @@
 using System.Drawing;
 using System.Runtime.CompilerServices;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Modeling.Analysis;
+using Rasm.RhinoCommon.Units;
 using Rhino.FileIO;
 using Rhino.Runtime;
 

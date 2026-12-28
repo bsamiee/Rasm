@@ -4,7 +4,7 @@ using Arches.Viewport.Controls;
 using Arches.Walls;
 using CsCheck;
 using Rasm.Masonry;
-using Rasm.RhinoCommon.Input;
+using Rasm.RhinoCommon.PlugIns.Input;
 using Xunit;
 
 namespace Arches.Tests;

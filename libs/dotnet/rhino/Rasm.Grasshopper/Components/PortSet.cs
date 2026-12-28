@@ -9,8 +9,7 @@ using PolyType.Abstractions;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Grasshopper.Widgets;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 using Rasm.Unicode;
 
 namespace Rasm.Grasshopper.Components;

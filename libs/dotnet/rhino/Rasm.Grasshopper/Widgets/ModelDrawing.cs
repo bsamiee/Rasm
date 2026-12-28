@@ -1,7 +1,6 @@
 using Rasm.Grasshopper.Solutions;
+using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Drawing;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Traversals;

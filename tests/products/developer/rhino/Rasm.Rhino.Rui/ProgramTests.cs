@@ -2,11 +2,10 @@ using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Xml;
-using Rasm.RhinoCommon.Commands;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.PlugIns;
-using Rasm.RhinoCommon.Toolbars;
-using Rasm.RhinoCommon.UI.Styling;
+using Rasm.RhinoCommon.PlugIns.Commands;
+using Rasm.RhinoCommon.PlugIns.Toolbars;
 using Rasm.Testing;
 using Xunit;
 

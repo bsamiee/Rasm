@@ -1,8 +1,7 @@
 using System.Runtime.CompilerServices;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Modeling.Placement;
+using Rasm.RhinoCommon.Units;
 using Rhino;
 using Rhino.Runtime;
 

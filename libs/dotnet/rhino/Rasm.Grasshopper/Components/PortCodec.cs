@@ -11,8 +11,7 @@ using Grasshopper2.Types.Shapes;
 using Grasshopper2.UI;
 using GrasshopperIO;
 using Rasm.Grasshopper.Parameters;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 using Rhino.DocObjects;
 
 namespace Rasm.Grasshopper.Components;

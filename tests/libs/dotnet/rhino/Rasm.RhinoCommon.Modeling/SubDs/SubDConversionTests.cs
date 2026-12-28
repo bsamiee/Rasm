@@ -1,9 +1,9 @@
 #if !WINDOWS
+#endif
+
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-#endif
 using CsCheck;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.SubDs;
 using Xunit;
 

@@ -10,7 +10,7 @@ using Rasm.Editing.Properties;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Styling;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 
 namespace Rasm.Grasshopper;
 

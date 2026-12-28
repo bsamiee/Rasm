@@ -1,7 +1,6 @@
 using System.Collections.Generic;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Surfaces;
+using Rasm.RhinoCommon.Units;
 
 namespace Rasm.RhinoCommon.Modeling.Solids;
 

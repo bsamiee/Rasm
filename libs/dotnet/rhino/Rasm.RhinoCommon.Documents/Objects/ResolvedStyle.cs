@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Drawing;
 using Rasm.RhinoCommon.Documents.Blocks;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rhino;
 using Rhino.Display;

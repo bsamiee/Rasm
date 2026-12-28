@@ -5,8 +5,7 @@ using Grasshopper2.Undo;
 using Grasshopper2.Undo.Actions;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Solutions;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 using static Rasm.Traversals.Effects;
 
 namespace Rasm.Grasshopper.Documents;

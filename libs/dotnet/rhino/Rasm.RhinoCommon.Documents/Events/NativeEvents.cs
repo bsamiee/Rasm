@@ -1,7 +1,8 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Bindings;
+using Rasm.RhinoCommon.Events;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Documents.Events;

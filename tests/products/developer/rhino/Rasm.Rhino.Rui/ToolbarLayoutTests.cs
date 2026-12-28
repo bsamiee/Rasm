@@ -1,8 +1,8 @@
 using System.Globalization;
 using System.Xml.Linq;
 using Rasm.Editing.Properties;
-using Rasm.RhinoCommon.Commands;
-using Rasm.RhinoCommon.Toolbars;
+using Rasm.RhinoCommon.PlugIns.Commands;
+using Rasm.RhinoCommon.PlugIns.Toolbars;
 using Rasm.Testing;
 using Rhino;
 using Xunit;

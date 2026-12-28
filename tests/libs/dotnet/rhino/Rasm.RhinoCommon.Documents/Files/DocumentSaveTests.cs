@@ -1,10 +1,10 @@
 #if !WINDOWS
-using System.Runtime.Versioning;
-using Rhino.FileIO;
 #endif
-using Rasm.Storage.Files;
+
+using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents.Files;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Storage.Files;
+using Rhino.FileIO;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Files;

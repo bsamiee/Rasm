@@ -1,4 +1,3 @@
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Xunit;
 

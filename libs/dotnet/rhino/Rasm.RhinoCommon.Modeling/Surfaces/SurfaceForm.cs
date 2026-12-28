@@ -1,11 +1,9 @@
 using System.ComponentModel.DataAnnotations;
 using Rasm.Geometry.Curves;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.RhinoCommon.Modeling.Placement;
+using Rasm.RhinoCommon.Units;
 using Rhino;
 using SuperLinq;
 

@@ -2,10 +2,8 @@ using System.Runtime.CompilerServices;
 using MathNet.Numerics;
 using Rasm.Geometry;
 using Rasm.Geometry.Curves;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Placement;
+using Rasm.RhinoCommon.Units;
 using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling.Curves;

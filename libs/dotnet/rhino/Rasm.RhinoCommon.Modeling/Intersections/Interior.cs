@@ -1,9 +1,7 @@
 using System.ComponentModel;
 using Rasm.Geometry;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Placement;
+using Rasm.RhinoCommon.Units;
 using Rhino;
 using Rhino.Geometry.Intersect;
 using SuperLinq;

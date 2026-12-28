@@ -14,9 +14,8 @@ using Rasm.Grasshopper.Files;
 using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Solutions;
 using Rasm.Grasshopper.Tests.Components;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Events;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Solutions;

@@ -4,7 +4,7 @@ using Grasshopper2.Data;
 using Grasshopper2.Types.Assistant;
 using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Solutions;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 using Rhino.FileIO;
 using Xunit;
 

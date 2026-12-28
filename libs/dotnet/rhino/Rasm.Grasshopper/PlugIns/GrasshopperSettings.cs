@@ -3,11 +3,10 @@ using System.Runtime.CompilerServices;
 using Grasshopper2;
 using Grasshopper2.Localisation;
 using Grasshopper2.UI.TabbedPanel;
+using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Settings;
-using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.Documents.Settings;
+using Rasm.RhinoCommon.Events;
 using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.PlugIns;

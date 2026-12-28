@@ -1,7 +1,7 @@
 #if !WINDOWS
-using System.Runtime.Versioning;
 #endif
-using Rasm.RhinoCommon.Documents.Host;
+
+using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rhino;
 using Rhino.ApplicationSettings;

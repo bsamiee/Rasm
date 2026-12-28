@@ -6,7 +6,7 @@ using Grasshopper2.Undo;
 using QuikGraph;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Tests.Components;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 using Rasm.Traversals;
 using Xunit;
 

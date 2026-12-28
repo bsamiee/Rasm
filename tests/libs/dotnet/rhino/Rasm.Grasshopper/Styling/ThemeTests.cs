@@ -9,9 +9,8 @@ using Grasshopper2.UI.Icon.Vector;
 using Grasshopper2.UI.Skinning;
 using Rasm.Grasshopper.PlugIns;
 using Rasm.Grasshopper.Styling;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.UI.Styling;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Widgets.Styling;
 using Wacton.Unicolour;
 using Xunit;
 

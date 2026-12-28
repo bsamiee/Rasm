@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;

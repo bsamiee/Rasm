@@ -1,5 +1,4 @@
 using Rasm.RhinoCommon.Documents.Attachments;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.Storage.Serialization;
 using Rasm.Traversals;

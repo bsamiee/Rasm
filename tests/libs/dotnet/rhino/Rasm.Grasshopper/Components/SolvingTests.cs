@@ -9,9 +9,8 @@ using Grasshopper2.Parameters.Standard;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Solutions;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Units;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Components;

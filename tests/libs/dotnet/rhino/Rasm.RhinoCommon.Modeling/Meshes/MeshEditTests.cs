@@ -1,7 +1,5 @@
 using System.Collections.Generic;
 using CsCheck;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Meshes;
 using Rhino.Geometry.MeshRefinements;
 using Xunit;

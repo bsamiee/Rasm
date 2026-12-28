@@ -9,12 +9,12 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.UI.Styling;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Imaging;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.RhinoCommon.Widgets.Interaction;
+using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using Wacton.Unicolour;
 

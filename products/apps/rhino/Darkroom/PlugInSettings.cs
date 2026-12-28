@@ -2,10 +2,10 @@ using System.ComponentModel.DataAnnotations;
 using Darkroom.Queue;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
+using Rasm.RhinoCommon.Documents.Settings;
+using Rasm.RhinoCommon.Panels;
+using Rasm.RhinoCommon.PlugIns.HostViews;
 using Rasm.RhinoCommon.Render;
-using Rasm.RhinoCommon.Settings;
-using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.UI.Views;
 using Rasm.Storage.Files;
 
 namespace Darkroom;

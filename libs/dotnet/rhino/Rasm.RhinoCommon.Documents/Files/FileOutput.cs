@@ -5,7 +5,6 @@ using System.Runtime.Versioning;
 using AppKit;
 using Foundation;
 using Rasm.Storage.Files;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino;
 

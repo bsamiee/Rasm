@@ -1,12 +1,12 @@
 using System.ComponentModel;
 using System.Drawing;
 using QuikGraph;
-using Rasm.Storage.Files;
+using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Attachments;
-using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.ApplicationSettings;

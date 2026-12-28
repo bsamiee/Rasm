@@ -2,10 +2,9 @@ using Rasm.Editing;
 using Rasm.Imaging.Analysis;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
+using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.Events;
 using Rasm.Traversals;
 using Rhino;
 

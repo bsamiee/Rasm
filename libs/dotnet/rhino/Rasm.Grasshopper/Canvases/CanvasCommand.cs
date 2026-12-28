@@ -13,10 +13,9 @@ using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.Slider;
 using Rasm.Editing;
 using Rasm.Grasshopper.Documents;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Documents.Settings;
+using Rasm.RhinoCommon.Events;
 using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Canvases;

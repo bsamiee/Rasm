@@ -8,8 +8,7 @@ using Grasshopper2.Parameters.Standard;
 using Grasshopper2.Undo;
 using GrasshopperIO;
 using Rasm.Grasshopper.Parameters;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 
 namespace Rasm.Grasshopper.Components;
 

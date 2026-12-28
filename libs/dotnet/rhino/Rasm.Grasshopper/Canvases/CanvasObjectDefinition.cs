@@ -7,7 +7,7 @@ using Grasshopper2.UI.Skinning;
 using GrasshopperIO;
 using Rasm.Editing;
 using Rasm.Grasshopper.Documents;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 
 namespace Rasm.Grasshopper.Canvases;
 

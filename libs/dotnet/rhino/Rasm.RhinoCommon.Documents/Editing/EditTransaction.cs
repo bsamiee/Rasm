@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.Traversals;
 using Rhino;

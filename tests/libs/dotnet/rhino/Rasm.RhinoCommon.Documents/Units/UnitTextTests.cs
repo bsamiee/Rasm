@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using CsCheck;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Units;
 using Rhino;
 using Rhino.UI;
 using Xunit;

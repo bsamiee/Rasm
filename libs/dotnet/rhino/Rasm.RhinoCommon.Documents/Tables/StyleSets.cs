@@ -6,7 +6,6 @@ using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;

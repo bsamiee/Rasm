@@ -1,6 +1,6 @@
 using QuikGraph.Collections;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Intersections;
+using Rasm.RhinoCommon.Units;
 
 namespace Rasm.RhinoCommon.Modeling.Analysis;
 

@@ -10,8 +10,7 @@ using Grasshopper2.Parameters.Standard;
 using Grasshopper2.SpecialObjects;
 using GrasshopperIO.DataBase;
 using Rasm.Grasshopper.Files;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 using Rasm.Storage.Files;
 using Xunit;
 

@@ -1,10 +1,9 @@
 using System.ComponentModel;
 using Rasm.ClangSharp;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.RhinoCommon.Modeling.Meshes;
+using Rasm.RhinoCommon.Units;
 using Rhino.Commands;
 using Rhino.Runtime;
 

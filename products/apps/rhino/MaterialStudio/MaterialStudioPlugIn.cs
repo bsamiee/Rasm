@@ -2,13 +2,15 @@ using System.Runtime.Versioning;
 using MaterialStudio.Editing;
 using MaterialStudio.Library;
 using MaterialStudio.Surfaces;
+using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Materials;
+using Rasm.RhinoCommon.Materials.Metal;
 using Rasm.RhinoCommon.PlugIns;
+using Rasm.RhinoCommon.PlugIns.Toolbars;
 using Rasm.RhinoCommon.Render;
-using Rasm.RhinoCommon.Render.Materials;
-using Rasm.RhinoCommon.Toolbars;
+using Rasm.RhinoCommon.Telemetry;
 
 namespace MaterialStudio;
 

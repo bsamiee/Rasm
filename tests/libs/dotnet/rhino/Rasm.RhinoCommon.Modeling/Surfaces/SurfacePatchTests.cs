@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 using Xunit;
 

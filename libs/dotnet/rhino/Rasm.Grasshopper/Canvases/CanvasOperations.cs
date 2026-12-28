@@ -16,9 +16,8 @@ using Grasshopper2.UI.Skinning;
 using Rasm.Editing;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Parameters;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Events;
 using Rasm.Skia.Panels;
 using Rasm.Traversals;
 

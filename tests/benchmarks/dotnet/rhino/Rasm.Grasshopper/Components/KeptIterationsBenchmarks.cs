@@ -7,7 +7,7 @@ using Rasm.Benchmarking;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Solutions;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 
 namespace Rasm.Grasshopper.Benchmarks.Components;
 

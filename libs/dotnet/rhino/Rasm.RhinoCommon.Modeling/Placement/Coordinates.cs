@@ -1,7 +1,6 @@
 using System.Runtime.Intrinsics;
 using Rasm.Geometry;
 using Rasm.Geometry.Curves;
-using Rasm.RhinoCommon.Documents;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Modeling.Placement;

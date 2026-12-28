@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
+using Rasm.RhinoCommon.Imaging;
 using Rasm.RhinoCommon.Render.Frames;
 using Rhino.Render;
 

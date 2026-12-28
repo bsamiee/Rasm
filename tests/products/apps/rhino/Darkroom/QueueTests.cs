@@ -4,7 +4,7 @@ using Darkroom.Output;
 using Darkroom.Queue;
 using NodaTime;
 using Rasm.Imaging.Effects;
-using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Queues;

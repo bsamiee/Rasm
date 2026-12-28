@@ -3,7 +3,7 @@ using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
 using Rasm.Editing;
 using Rasm.Grasshopper.Parameters;
-using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Parameters;

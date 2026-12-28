@@ -6,7 +6,7 @@ using System.Net.Mime;
 using System.Text;
 using Darkroom.Queue;
 using NodaTime;
-using Rasm.RhinoCommon.UI.Notices;
+using Rasm.RhinoCommon.PlugIns.Notices;
 using Rhino.Runtime.Notifications;
 using SkiaSharp;
 using Xunit;

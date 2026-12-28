@@ -1,4 +1,3 @@
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Storage.Documents;
 using Rasm.Traversals;
 using Rhino;

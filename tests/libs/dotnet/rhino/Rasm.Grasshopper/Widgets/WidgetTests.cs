@@ -13,8 +13,8 @@ using Rasm.Grasshopper.Files;
 using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Tests.Components;
 using Rasm.Grasshopper.Widgets;
-using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.Widgets;
 using Xunit;
 

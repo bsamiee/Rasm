@@ -2,8 +2,8 @@ using BenchmarkDotNet.Attributes;
 using Grasshopper2.Data;
 using Rasm.Benchmarking;
 using Rasm.Grasshopper.Solutions;
+using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.DocObjects;
 

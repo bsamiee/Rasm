@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using Microsoft.VisualStudio.Threading;
 using Rasm.Editing;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Events;
 using Rasm.Traversals;
 using Rhino;
 

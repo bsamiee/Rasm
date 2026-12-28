@@ -7,8 +7,7 @@ using Grasshopper2.UI.Animation;
 using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.Icon.Vector;
 using Grasshopper2.UI.Skinning;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 
 namespace Rasm.Grasshopper.Styling;
 

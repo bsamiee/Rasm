@@ -1,9 +1,9 @@
 using System.ComponentModel;
 using Rasm.Editing;
+using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Blocks;
-using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Events;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;

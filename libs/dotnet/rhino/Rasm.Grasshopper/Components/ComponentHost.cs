@@ -19,9 +19,10 @@ using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Solutions;
 using Rasm.Grasshopper.Widgets;
-using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Events;
 using Rasm.Traversals;
 using Rhino;
 

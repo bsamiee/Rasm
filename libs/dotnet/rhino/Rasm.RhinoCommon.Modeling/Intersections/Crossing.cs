@@ -1,12 +1,11 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.Versioning;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Meshes;
 using Rasm.RhinoCommon.Modeling.Solids;
+using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
 using Rhino.FileIO;
 using Rhino.Geometry.Intersect;

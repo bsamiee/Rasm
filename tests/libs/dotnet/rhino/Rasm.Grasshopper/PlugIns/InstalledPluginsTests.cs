@@ -1,6 +1,6 @@
 using Grasshopper2.Framework;
 using Rasm.Grasshopper.PlugIns;
-using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.PlugIns;

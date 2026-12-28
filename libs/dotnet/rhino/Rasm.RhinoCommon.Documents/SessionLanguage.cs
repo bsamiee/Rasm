@@ -5,7 +5,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using Foundation;
 using Rasm.Editing;
-using Rasm.RhinoCommon.Documents.Host;
 using Rhino.Runtime;
 using Rhino.Runtime.InteropWrappers;
 using Rhino.UI;

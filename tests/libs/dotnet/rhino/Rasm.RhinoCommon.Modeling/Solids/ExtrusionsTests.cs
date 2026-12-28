@@ -1,6 +1,5 @@
 using CsCheck;
 using Rasm.Geometry.Curves;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Xunit;
 

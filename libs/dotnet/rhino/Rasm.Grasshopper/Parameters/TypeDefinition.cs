@@ -15,8 +15,7 @@ using Grasshopper2.UI.Slider;
 using Grasshopper2.Undo;
 using Rasm.Editing.Properties;
 using Rasm.Grasshopper.Solutions;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 using Rhino;
 using SuperLinq;
 

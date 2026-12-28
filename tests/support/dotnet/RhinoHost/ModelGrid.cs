@@ -1,7 +1,8 @@
 #if CSCHECK
-using CsCheck;
 #endif
-using Rasm.RhinoCommon.Documents.Units;
+
+using CsCheck;
+using Rasm.RhinoCommon.Units;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Host;

@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Events;
 using Rasm.Storage.Digests;
 using Rhino;
 using Rhino.DocObjects;

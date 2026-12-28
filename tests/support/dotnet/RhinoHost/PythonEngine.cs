@@ -1,5 +1,3 @@
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino.PlugIns;
 using Rhino.Runtime;

@@ -1,9 +1,8 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.Versioning;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Bindings;
+using Rasm.RhinoCommon.Units;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.Intersections;

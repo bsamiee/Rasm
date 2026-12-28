@@ -3,15 +3,14 @@ using System.Globalization;
 using System.Reflection;
 using Grasshopper2.Data;
 using Grasshopper2.Parameters;
-using static Grasshopper2.Prose;
 using Grasshopper2.Types;
 using Grasshopper2.UI;
 using GrasshopperIO;
 using PolyType.Abstractions;
-using Rasm.Grasshopper.Parameters;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Editing.Properties;
+using Rasm.Grasshopper.Parameters;
+using Rasm.RhinoCommon;
+using static Grasshopper2.Prose;
 
 namespace Rasm.Grasshopper.Components;
 

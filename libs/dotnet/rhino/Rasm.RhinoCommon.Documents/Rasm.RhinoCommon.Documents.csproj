@@ -1,30 +1,30 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+    <!-- [PROPERTIES] ────────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Rhino documents, files, sessions, and edits as typed effects</Description>
-        <InterfaceLibrary>rasm-rhino</InterfaceLibrary>
-        <NativeRuntimeIdentifiers>$(MacOSRuntimeIdentifier)</NativeRuntimeIdentifiers> <!-- Rhino elsewhere runs without it -->
+        <Description>Rhino documents read, edited, watched and stored as typed effects, with a plug-in's settings</Description>
     </PropertyGroup>
 
-    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+    <!-- [ITEMS] ─────────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Streaming" />
-        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+        <PackageReference Include="MathNet.Numerics" />
+        <PackageReference Include="Microsoft.Extensions.Configuration" />
+        <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
         <PackageReference Include="NodaTime" />
-        <PackageReference Include="PolyType" />
         <PackageReference Include="QuikGraph" />
         <PackageReference Include="SuperLinq" />
         <PackageReference Include="System.IO.Hashing" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
         <PackageReference Include="UnitsNet" />
+        <PackageReference Include="UUIDNext" />
         <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>
 
@@ -32,14 +32,35 @@
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
         <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
+        <ProjectReference Include="../Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
         <ProjectReference Include="../../data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="../../typography/Rasm.Unicode/Rasm.Unicode.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeSources)document/*.h;$(NativeSources)events/*.h;$(NativeSources)session.h"
-            MethodClassName="DocumentNative" />
-        <BindingHeader Include="$(NativeSources)*.h" Exclude="$(NativeSources)session.h;$(NativeSources)views.h" MethodClassName="NativeValues" Access="Public" LibraryPath="" />
+        <BindingHeader Include="$(NativeSources)document/annotation.h;$(NativeSources)document/components.h;$(NativeSources)document/documents.h;$(NativeSources)document/history.h;$(NativeSources)document/objects.h;$(NativeSources)events/watchers.h;$(NativeSources)viewport/picks.h;$(NativeSources)viewport/views.h;$(NativeSources)session.h"
+            MethodClassName="DocumentNative" Using="Rasm.RhinoCommon.Bindings" />
+        <BindingRemap Include="PickStyle;PickMode" Namespace="Rhino.Input.Custom" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino SDK Internals">
+        <Publicize Include="RhinoCommon:Rhino.FileIO.BinaryArchiveReader..ctor" />
+        <Publicize Include="RhinoCommon:Rhino.PersistentSettings.GetValue" />
+        <Publicize Include="RhinoCommon:Rhino.PersistentSettings.TryGetSettingsValue" />
+        <Publicize Include="RhinoCommon:Rhino.RhinoApp.add_SettingsSaved" />
+        <Publicize Include="RhinoCommon:Rhino.RhinoApp.remove_SettingsSaved" />
+        <Publicize Include="RhinoCommon:Rhino.SettingValue" />
+        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.Controls.BasePanel" />
+        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.Controls.BaseTabControlItem" />
+        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.Controls.DockSiteResizer" />
+        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.Controls.StatusBar" />
+        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.IToolbarSettings" />
+        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.OldCodeExtensions" />
+        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.TabPanelDockSites" />
+        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.TabPanelSettings" />
+        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.ToolbarButtonSettings" />
+        <Publicize Include="Rhino.UI:Rhino.UI.Internal.TabPanels.ToolbarSettings" />
+        <Publicize Include="Rhino.UI:Rhino.UI.ThemeSettings.GetPaintColorHook" />
     </ItemGroup>
 </Project>

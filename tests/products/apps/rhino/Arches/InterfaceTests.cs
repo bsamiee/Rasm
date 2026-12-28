@@ -8,12 +8,12 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Geometry.Curves;
 using Rasm.Masonry;
-using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Documents.Views;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Hosts;
-using Rasm.RhinoCommon.Widgets.Interaction;
+using Rasm.RhinoCommon.Widgets.Interactions;
 using Rhino;
 using Xunit;
 

@@ -6,7 +6,7 @@ using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Grasshopper2.Types.Assistant;
 using Rasm.Grasshopper.Solutions;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Components;

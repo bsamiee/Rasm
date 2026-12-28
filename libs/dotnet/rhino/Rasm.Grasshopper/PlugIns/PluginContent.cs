@@ -2,9 +2,8 @@ using Eto.Drawing;
 using Grasshopper2;
 using Grasshopper2.Documentation;
 using Grasshopper2.Framework;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Events;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 

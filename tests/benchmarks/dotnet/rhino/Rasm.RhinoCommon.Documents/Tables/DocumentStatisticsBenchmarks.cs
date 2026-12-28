@@ -1,7 +1,6 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Documents.Tables;
-using Rasm.RhinoCommon.Documents.Host;
 using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Documents.Benchmarks.Tables;

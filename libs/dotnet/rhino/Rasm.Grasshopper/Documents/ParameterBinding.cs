@@ -9,8 +9,7 @@ using Grasshopper2.Parameters.Special;
 using Grasshopper2.Types.Conversion;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Parameters;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 
 namespace Rasm.Grasshopper.Documents;
 

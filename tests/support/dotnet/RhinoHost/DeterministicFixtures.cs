@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Drawing;
-using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.DocObjects;
 

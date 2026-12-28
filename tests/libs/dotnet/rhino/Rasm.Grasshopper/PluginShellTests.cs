@@ -1,8 +1,7 @@
 using System.Reflection;
 using Grasshopper2.Framework;
 using Rasm.Grasshopper.Tests.Components;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests;

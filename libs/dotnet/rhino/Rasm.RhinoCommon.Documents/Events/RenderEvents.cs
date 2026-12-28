@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Bindings;
+using Rasm.RhinoCommon.Events;
 using Rhino;
 using Rhino.Render;
 

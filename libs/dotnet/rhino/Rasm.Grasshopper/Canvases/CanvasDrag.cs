@@ -9,8 +9,8 @@ using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
 using Grasshopper2.Undo.Actions;
 using Rasm.Grasshopper.Documents;
-using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Events;
 using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Canvases;

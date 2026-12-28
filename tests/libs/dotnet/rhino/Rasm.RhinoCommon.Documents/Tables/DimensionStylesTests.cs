@@ -1,6 +1,5 @@
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Tables;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rhino.DocObjects;
 using Xunit;
 
