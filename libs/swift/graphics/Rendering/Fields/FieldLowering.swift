@@ -186,7 +186,7 @@ extension AuthoredRecord {
         let laid = unsafe packed(record, from: start, pictures: bound)
         return unsafe LoweredRecord(
             heading: laid.prefix(start), bytes: Data(laid.dropFirst(start)), chain: Data(bytes: chain, count: Int(lowered.bytes)), pictures: bound.elements, reach: Double(lowered.reach),
-            isMoving: lowered.moving != 0, readsContent: lowered.content != 0 || pictures.contains { picture in picture.source == .content })
+            isMoving: lowered.moving != 0 || bound.contains(where: \.isMoving), readsContent: lowered.content != 0 || pictures.contains { picture in picture.source == .content })
     }
 
     fileprivate static func numbered(_ fields: OrderedSet<Field>) -> [Field: UInt32] { Dictionary(uniqueKeysWithValues: zip(fields, UInt32(1)...)) }

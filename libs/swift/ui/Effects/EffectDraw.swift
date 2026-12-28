@@ -235,7 +235,9 @@ extension EffectDraw {
         let placed = try placed(in: frame, passes: passes, encoding: encoding, limit: textures.limit) { field throws(RenderingError) in
             frame.laid(try graph.picture(of: field, over: textures, format: .rgba16Float, in: frame))
         }
-        let held = try placed.pictures.map { picture throws(RenderingError) in try picture.texture(on: destination.device, made: textures.standingIn) }
+        let held = try placed.pictures.map { picture throws(RenderingError) in
+            try picture.texture(on: destination.device) { made throws(RenderingError) in try graph.standing(for: made, in: textures, of: frame) }
+        }
         let parts = zip(held, placed.pictures).map { texture, picture in PicturePart(of: texture, in: picture.region) }
         let palette = (colors.isEmpty ? [.zero] : colors).map { color in SIMD4<Float16>(Self.stored(color, in: frame.context, for: destination.pixelFormat)) }
         let read = { (textures: [any MTLTexture]) in textures.map { texture in PassResourceUsage(resource: texture, access: .read(stages: .dispatch)) } }

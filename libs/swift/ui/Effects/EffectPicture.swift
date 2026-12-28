@@ -151,7 +151,9 @@ extension PassGraph {
         let content = try read.map { source throws(RenderingError) in try FieldPicture.texture(lightened(source, in: frame.context), holds: .color) }
         let (size, margin) = (frame.bounds.size.extent, frame.margin)
         let box = FieldBox(size + margin.lowHalf + margin.highHalf, at: -margin.lowHalf)
-        let passes = try Pass.fields([FieldTarget(field, into: target)], over: box, extent: size, time: frame.context.time, content: content, made: textures.standingIn).passes
+        let passes = try Pass.fields([FieldTarget(field, into: target)], over: box, extent: size, time: frame.context.time, content: content) { made throws(RenderingError) in
+            try standing(for: made, in: textures, of: frame)
+        }.passes
         try EffectLibrary.encode(passes, into: &self, label: "Effects.Field")
         return target
     }
