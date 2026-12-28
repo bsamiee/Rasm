@@ -92,8 +92,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     render: Renderer = NATIVE_RENDERER
     override: ClassVar[Attachment[RenderOverride]] = Attachment(key="render_override", form=RenderOverride, owner=bpy.types.Scene)
     presets: ClassVar[Preset[Snapshot]] = Preset(key="render_override", decoder=msgspec.json.Decoder(Snapshot))
-    bakes: ClassVar[Preset[Snapshot]] = Preset(key="bake", decoder=msgspec.json.Decoder(Snapshot))
-    bake_presets: ClassVar[Menu] = PresetList.settings(bakes, Scenes(), ("render.bake",)).menu()
+    bake_presets: ClassVar[Menu] = PresetList.settings(Preset(key="bake", decoder=msgspec.json.Decoder(Snapshot)), Scenes(), ("render.bake",)).menu()
     prerequisites: ClassVar[tuple[Declaration, ...]] = (override, RENDER_HISTORY, RENDERS, *FileOutputs.prerequisites)
 
     # --- [COMMANDS]

@@ -344,11 +344,6 @@ class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
     def declarations(addon: Addon) -> Generator[Declarations]:
         """Returns the commands and what recomposes the paths: a load, a save, and a renamed layer or folder."""
         with addon.scheduler.deferred(lambda: _refreshed(addon).map(lambda _: NOTHING)) as schedule:
-
-            def queued() -> Outcome[None]:
-                schedule()
-                return Ok(None)
-
             yield (
                 output_replace,
                 output_version,
@@ -357,7 +352,10 @@ class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
                 Handler(bpy.app.handlers.load_post, lambda _: _refreshed(addon)),
                 Handler(bpy.app.handlers.save_pre, lambda path: _refreshed(addon, Path(path) if path else None)),
                 Handler(bpy.app.handlers.save_post, lambda _: _refreshed(addon)),
-                *(Subscription(owner, (key,), queued) for owner, key in ((bpy.types.ViewLayer, "name"), (bpy.types.Scene, "view_layers"), (bpy.types.PreferencesFilePaths, "render_output_directory"))),
+                *(
+                    Subscription(owner, (key,), lambda: Ok(schedule()))
+                    for owner, key in ((bpy.types.ViewLayer, "name"), (bpy.types.Scene, "view_layers"), (bpy.types.PreferencesFilePaths, "render_output_directory"))
+                ),
             )
 
 
