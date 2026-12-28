@@ -77,8 +77,8 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
             let parentId = parentRow.Map(static row => row.Id).IfNone(Guid.Empty)
             from cloned in (from copy in use(() => template.Duplicate(newName, Guid.NewGuid(), parentId))
                             from staged in Scopes.Retained(copy, EditStage.InPlace<DimensionStyle>().Apply(copy, edits))
-                            from index in IO.lift(() => Conversions.Present(doc.DimStyles.Add(staged, reference: false)).ToFin(Fault.Of(RhinoReason.Declined, newName)))
-                            from added in Table.Find(doc, new ComponentRef<DimensionStyle>.ByIndex(index))
+                            from added in Table.Inserted(doc, IO.lift(() =>
+                                Conversions.Present(doc.DimStyles.Add(staged, reference: false)).ToFin(Fault.Of(RhinoReason.Declined, newName))))
                             select added).Bracket()
             select cloned,
             new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
@@ -246,8 +246,14 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
             select assigned).Bracket().OnMainThread;
 
     public static IO<Unit> ModifyAnnotation(RhinoDoc doc, DimensionStyle style, AnnotationBase annotation)
-        => Commits.Commit(doc, nameof(ModifyAnnotation), Calls.Accepted(() => doc.DimStyles.Modify(style, annotation) is not ModifyType.NotSaved), new Redraw.Silent())
-            .Map(static _ => unit).OnMainThread;
+        => Commits.Commit(doc, nameof(ModifyAnnotation),
+            Parent(doc, annotation).Bind(parent => Rewritten(doc, parent, Calls.Accepted(() => doc.DimStyles.Modify(style, annotation) is not ModifyType.NotSaved))),
+            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+
+    private static IO<Unit> Rewritten(RhinoDoc doc, DimensionStyle row, IO<Unit> write) {
+        int index = row.Index;
+        return EditTransaction.Recorded(Scopes.Acquired(IO.lift(() => Table.Copy(row))), write, (prior, _) => Calls.Accepted(() => Table.Write(doc, prior, index)));
+    }
 
     public static IO<Unit> Saved(RhinoDoc doc, AnnotationBase annotation)
         => IO.lift(() => annotation.HasPropertyOverrides).Bind(overridden => when(overridden,
@@ -260,7 +266,7 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
                      staged.CopyFrom(effective);
                      staged.ParentId = parent.ParentId;
                  })
-                 from saved in Calls.Accepted(() => doc.DimStyles.Modify(staged, parent.Index, quiet: true))
+                 from saved in Rewritten(doc, parent, Calls.Accepted(() => doc.DimStyles.Modify(staged, parent.Index, quiet: true)))
                  from cleared in Calls.Accepted(annotation.ClearPropertyOverrides)
                  select cleared).Bracket(),
                 new Redraw.Silent()).Map(static _ => unit)).As()).OnMainThread;

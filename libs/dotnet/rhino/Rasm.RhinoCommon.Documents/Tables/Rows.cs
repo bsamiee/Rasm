@@ -17,12 +17,6 @@ public sealed partial class Prune {
     public static readonly Prune Purge = new();
 }
 
-public closed record PrunePolicy {
-    public sealed record SkipInUse : PrunePolicy;
-
-    public sealed record FailInUse : PrunePolicy;
-}
-
 public closed record ComponentRef<T> where T : ModelComponent {
     public sealed record ById(Guid Id) : ComponentRef<T>;
 
@@ -66,8 +60,6 @@ public closed record RowPlan<TRow, TSpec> {
 
     public sealed record Order(Seq<string> Keys) : RowPlan<TRow, TSpec>;
 }
-
-public sealed record TablePlan<TRow, TSpec>(Seq<RowPlan<TRow, TSpec>> Steps, PrunePolicy Policy);
 
 public sealed record RowChanges {
     public Seq<ComponentIdentity> Created { get; init; }

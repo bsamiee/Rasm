@@ -49,14 +49,13 @@ public sealed class Markups : Table<Markup> {
     public static IO<Markup> Duplicate(RhinoDoc doc, ComponentRef<Markup> address)
         => Commits.Commit(doc, nameof(Duplicate),
             from source in Table.Find(doc, address)
-            from index in IO.lift(() => Conversions.Present(doc.Markups.Duplicate(source.Index)).ToFin(Fault.Of(RhinoReason.Declined, source.Id)))
-            from added in Table.Find(doc, new ComponentRef<Markup>.ByIndex(index))
+            from added in Table.Inserted(doc, IO.lift(() => Conversions.Present(doc.Markups.Duplicate(source.Index)).ToFin(Fault.Of(RhinoReason.Declined, source.Id))))
             select added, new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
 
     public static IO<Markup> Create(RhinoDoc doc, RhinoView view, Seq<GeometryPair> members)
         => GeometryPair.WithAttributes(doc.CreateDefaultAttributes, members, (geometries, attributes) =>
-            IO.lift(() => Conversions.Present(doc.Markups.Create(view, geometries, attributes)).ToFin(Fault.Of(RhinoReason.Declined, view.MainViewport.Id)))
-                .Bind(index => Table.Find(doc, new ComponentRef<Markup>.ByIndex(index)))).OnMainThread;
+            Table.Inserted(doc, IO.lift(() =>
+                Conversions.Present(doc.Markups.Create(view, geometries, attributes)).ToFin(Fault.Of(RhinoReason.Declined, view.MainViewport.Id))))).OnMainThread;
 
     public static IO<Unit> View(RhinoDoc doc, ComponentRef<Markup> address)
         => Table.Find(doc, address).Bind(markup => Calls.Accepted(() => doc.Markups.View(markup.Index))).OnMainThread;

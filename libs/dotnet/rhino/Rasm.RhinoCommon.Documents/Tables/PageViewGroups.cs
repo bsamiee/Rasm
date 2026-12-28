@@ -36,6 +36,15 @@ public sealed class PageViewGroups : Table<PageViewGroup> {
 
     protected override bool Write(RhinoDoc doc, PageViewGroup row, int index) => doc.PageViewGroups.Modify(row, index, quiet: true);
 
+    protected override Option<Func<RhinoDoc, int, bool>> Restore => Some<Func<RhinoDoc, int, bool>>(static (doc, index) => doc.PageViewGroups.Undelete(index));
+
+    protected override Option<Func<RhinoDoc, Seq<int>, Fin<Unit>>> Sort
+        => Conversions.Present<Func<RhinoDoc, Seq<int>, Fin<Unit>>>(Native.Available, Reordered);
+
+    private static unsafe Fin<Unit> Reordered(RhinoDoc doc, Seq<int> indices)
+        => Native.Pinned(indices, order => Native.Value<byte>(
+            nameof(Reorder), _ => DocumentNative.rhino_page_view_groups_sort(doc.RuntimeSerialNumber, order, (nuint)indices.Count))).Map(static _ => unit);
+
     protected override Option<Func<RhinoDoc, int>> Unused
         => Some<Func<RhinoDoc, int>>(static doc => doc.Purge(PurgeFilter.LayoutGroups).PurgedCount(PurgeFilter.LayoutGroups));
 
@@ -44,48 +53,34 @@ public sealed class PageViewGroups : Table<PageViewGroup> {
     public static IO<Seq<RhinoPageView>> Members(RhinoDoc doc, ComponentRef<PageViewGroup> address)
         => Table.Find(doc, address).Map(static group => Conversions.Rows(group.GetMembers())).OnMainThread;
 
-    public static IO<Unit> Assign(RhinoDoc doc, ComponentRef<PageViewGroup> address, Seq<RhinoPageView> pages)
-        => Commits.Commit(doc, nameof(Assign),
+    public static IO<Unit> Assign(RhinoDoc doc, ComponentRef<PageViewGroup> address, Seq<RhinoPageView> pages) {
+        return Commits.Commit(doc, nameof(Assign),
             from owner in Table.Find(doc, address)
             from unique in IO.lift(() => Conversions.Unique(pages, static page => page.RuntimeSerialNumber))
             from local in IO.lift(Calls.Each(unique, (page, index) =>
                 Fault.Unless(page.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber, RhinoReason.Mismatched, page.RuntimeSerialNumber, index)))
-            let wanted = toHashSet(unique.Map(static page => page.RuntimeSerialNumber))
             let index = owner.Index
-            from removed in IO.lift(() => Calls.Each(Conversions.Rows(owner.GetMembers()).Filter(page => !wanted.Contains(page.RuntimeSerialNumber)), (page, at) => {
-                page.RemoveFromPageViewGroup(index);
-                return Fault.Unless(!page.IsInPageViewGroup(index), RhinoReason.Declined, page.RuntimeSerialNumber, at);
-            }))
-            from ordered in unique.Map(static (page, position) => (Page: page, Position: position)).MapM(item =>
-                unless(item.Page.IsInPageViewGroup(index), IO.lift(() => item.Page.AddToPageViewGroup(index))).As()
-                    >> IO.lift(() => {
-                        item.Page.SetPageViewGroupSortIndex(index, item.Position);
-                        return Fault.Unless(item.Page.IsInPageViewGroup(index) && item.Page.PageViewGroupSortIndex(index) == item.Position,
-                            RhinoReason.Declined, item.Page.RuntimeSerialNumber, item.Position);
-                    }))
-            select unit, new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+            let prior = toSeq(Conversions.Rows(owner.GetMembers()).OrderBy(page => page.PageViewGroupSortIndex(index))).Strict()
+            from held in EditTransaction.Recorded(unitIO, _ => Assigned(index, prior))
+            from assigned in Assigned(index, unique)
+            select assigned, new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
 
-    // --- [ORDER]
-
-    public static IO<Seq<PageViewGroup>> Sorted(RhinoDoc doc) => IO.lift(() => Table.Live(doc)).OnMainThread;
-
-    public static unsafe IO<Unit> Reorder(RhinoDoc doc, Seq<ComponentRef<PageViewGroup>> order)
-        => Native.Available
-            ? Commits.Commit(doc, nameof(Reorder),
-                from groups in order.MapM(address => Table.Find(doc, address))
-                from unique in IO.lift(() => Conversions.Unique(groups, static row => row.Id))
-                let indices = unique.Map(static row => row.Index).Strict()
-                from sorted in IO.lift(() => Native.Pinned(indices, ptr => Native.Value<byte>(
-                    nameof(Reorder), _ => DocumentNative.rhino_page_view_groups_sort(doc.RuntimeSerialNumber, ptr, (nuint)indices.Count))))
-                select unit, new Redraw.Silent()).Map(static _ => unit).OnMainThread
-            : IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, nameof(Reorder))).OnMainThread;
+        IO<Unit> Assigned(int index, Seq<RhinoPageView> wanted)
+            => from owner in Table.Find(doc, new ComponentRef<PageViewGroup>.ByIndex(index))
+               let kept = toHashSet(wanted.Map(static page => page.RuntimeSerialNumber))
+               from removed in IO.lift(() => Calls.Each(Conversions.Rows(owner.GetMembers()).Filter(page => !kept.Contains(page.RuntimeSerialNumber)), (page, at) => {
+                   page.RemoveFromPageViewGroup(index);
+                   return Fault.Unless(!page.IsInPageViewGroup(index), RhinoReason.Declined, page.RuntimeSerialNumber, at);
+               }))
+               from ordered in IO.lift(() => Calls.Each(wanted, (page, at) => {
+                   if (!page.IsInPageViewGroup(index)) page.AddToPageViewGroup(index);
+                   page.SetPageViewGroupSortIndex(index, at);
+                   return Fault.Unless(page.IsInPageViewGroup(index) && page.PageViewGroupSortIndex(index) == at, RhinoReason.Declined, page.RuntimeSerialNumber, at);
+               }))
+               select unit;
+    }
 
     // --- [HISTORY]
-
-    public static IO<Unit> Undelete(RhinoDoc doc, ComponentRef<PageViewGroup> address)
-        => IO.lift(() => doc.PageViewGroups).Bind(table => address.Find(table, deleted: true))
-            .Bind(group => Calls.Accepted(() => doc.PageViewGroups.Undelete(group.Id)))
-            .OnMainThread;
 
     public static IO<Unit> UndoModify(RhinoDoc doc, ComponentRef<PageViewGroup> address, Option<uint> undoRecordSerialNumber = default)
         => Table.Find(doc, address).Bind(group => Calls.Accepted(() => undoRecordSerialNumber.Match(

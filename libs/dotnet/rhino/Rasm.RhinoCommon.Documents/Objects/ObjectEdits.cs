@@ -37,23 +37,22 @@ public static unsafe class ObjectEdits {
 
     // --- [LIFECYCLE]
 
-    public static IO<Seq<Guid>> Add(RhinoDoc doc, Seq<GeometryPair> members, Option<HistoryRecord> history = default, Option<RowOrigin> origin = default) {
-        bool reference = origin.Exists(static held => held == RowOrigin.Reference);
+    public static IO<Seq<Guid>> Add(RhinoDoc doc, Seq<GeometryPair> members, Option<HistoryRecord> history = default, bool reference = false) {
         HistoryRecord? record = history.ValueUnsafe();
-        IO<Seq<Guid>> additions = EditTransaction.Run(transaction =>
-            members.Map(static (member, index) => (Member: member, Index: index)).MapM(row =>
+        return Commits.Commit(doc, nameof(Add),
+            EditTransaction.Run(transaction => members.Map(static (member, index) => (Member: member, Index: index)).MapM(row =>
                 GeometryPair.WithAttributes(doc.CreateDefaultAttributes, row.Member.Attributes, attributes => {
                     IO<Guid> write = IO.lift(() => Conversions.Present(doc.Objects.Add(row.Member.Geometry, attributes, record, reference))
                         .ToFin(Fault.Of(RhinoReason.Declined, row.Member.Geometry.ObjectType, row.Index)))
                         .MapFail(error => error.HasException<NotImplementedException>() || error.HasException<NotSupportedException>()
                             ? Fault.Of(RhinoReason.Unsupported, row.Member.Geometry.ObjectType, row.Index, error)
                             : error);
-                    return transaction.Apply(write, id => IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id))
-                        .Bind(found => Calls.Accepted(() => doc.Objects.Delete(found, quiet: true, ignoreModes: true))));
-                })));
-        return Commits.Commit(doc, nameof(Add), additions, new Redraw.Silent())
-            .Map(static committed => committed.Value)
-            .OnMainThread;
+                    return reference
+                        ? transaction.Apply(write, id => IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id))
+                            .Bind(found => Calls.Accepted(() => doc.Objects.Delete(found, quiet: true, ignoreModes: true))))
+                        : write;
+                }))),
+            new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
     }
 
     public static IO<Seq<Guid>> Remove(RhinoDoc doc, ObjectTarget target, Prune prune, Option<ObjectModes> modes = default) {
@@ -84,7 +83,7 @@ public static unsafe class ObjectEdits {
             var edits => Some(
                 from live in IO.lift(() => Conversions.Cast<T>(found.Geometry, found.Id))
                 from made in Scopes.Retained(live, Staging<T>(doc).Apply(live, edits))
-                from written in ReferenceEquals(live, made) ? IO.pure(found.Id) : Replace(doc, found.Id, made, mode, preserveGrips)
+                from written in ReferenceEquals(live, made) ? IO.pure(found.Id) : Rewritten(doc, found, made, mode, preserveGrips)
                 select written),
         });
 
@@ -99,7 +98,7 @@ public static unsafe class ObjectEdits {
             let stage = Staging<T>(doc)
             from written in stage.Unchanged(live, owned)
                 ? IO.pure(found.Id)
-                : Parented(doc, live, owned).Bind(staged => stage.Commit(live, staged)).Bind(made => Replace(doc, found.Id, made, mode, preserveGrips))
+                : Parented(doc, live, owned).Bind(staged => stage.Commit(live, staged)).Bind(made => Rewritten(doc, found, made, mode, preserveGrips))
             select (Id: written, edited.Result)));
 
     public static IO<Seq<Guid>> Attributes(
@@ -114,6 +113,10 @@ public static unsafe class ObjectEdits {
                 .Map(_ => found.Id)),
         });
 
+    private static IO<Guid> Rewritten(RhinoDoc doc, RhinoObject found, GeometryBase made, ObjectModes modes, bool preserveGrips)
+        => IO.lift(() => Fault.Unless(doc.Objects.FindId(found.Id)?.RuntimeSerialNumber == found.RuntimeSerialNumber, RhinoReason.Mismatched, found.Id))
+            .Bind(_ => Replace(doc, found.Id, made, modes, preserveGrips));
+
     private static IO<Seq<T>> Each<T>(RhinoDoc doc, ObjectTarget target, Option<ObjectModes> modes, Func<RhinoObject, ObjectModes, Option<IO<T>>> edit,
         [CallerMemberName] string operation = "") {
         ObjectModes mode = modes.IfNone(ObjectModes.Respected);
@@ -122,7 +125,7 @@ public static unsafe class ObjectEdits {
                 .Filter(row => mode.Admits(doc, row.Object))
                 .Choose(row => edit(row.Object, mode).Map(run => (row.Object.Id, row.Index, Run: run))).Strict())
             .Bind(rows => rows.IsEmpty ? IO.pure(Seq<T>()) : Commits.Commit(doc, operation,
-                rows.MapM(static row => row.Run.Bracket().MapFail(error => Error.Many(error.FoldM(leaf => Seq(
+                EditTransaction.Keep(doc, rows.Map(static row => row.Id)) >> rows.MapM(static row => row.Run.Bracket().MapFail(error => Error.Many(error.FoldM(leaf => Seq(
                     leaf is { IsExceptional: true } or { IsCancellation: true }
                         ? leaf
                         : new Fault<RhinoReason>(row.Id, leaf is Fault<RhinoReason> fault ? fault.Reason : None, row.Index, leaf))).As()))),
@@ -160,13 +163,11 @@ public static unsafe class ObjectEdits {
             select written).OnMainThread;
 
     private static IO<Guid> Readded(RhinoDoc doc, RhinoObject found, GeometryBase geometry, ObjectModes modes)
-        => Commits.Commit(doc, nameof(Replace), EditTransaction.Run(transaction =>
-                from attributes in Scopes.Acquired(IO.lift(() => Conversions.Required(found.Attributes.Duplicate(), subject: found.Id)))
-                from deleted in transaction.Apply(
-                    Calls.Accepted(() => doc.Objects.Delete(found, modes.Quiet, modes.Ignores)), _ => Calls.Accepted(() => doc.Objects.Undelete(found)))
-                from added in IO.lift(() => Conversions.Present(doc.Objects.Add(geometry, attributes)).ToFin(Fault.Of(RhinoReason.Declined, found.Id)))
-                select added), new Redraw.Silent())
-            .Map(static committed => committed.Value);
+        => Commits.Commit(doc, nameof(Replace),
+            (from attributes in Scopes.Acquired(Calls.Of(found.Attributes.Duplicate))
+             from deleted in Calls.Accepted(() => doc.Objects.Delete(found, modes.Quiet, modes.Ignores))
+             from added in IO.lift(() => Conversions.Present(doc.Objects.Add(geometry, attributes)).ToFin(Fault.Of(RhinoReason.Declined, found.Id)))
+             select added).Bracket(), new Redraw.Silent()).Map(static committed => committed.Value);
 
     private static EditStage<T> Staging<T>(RhinoDoc doc) where T : GeometryBase {
         EditStage<T> stage = EditStage.Geometry<T>();
@@ -213,7 +214,7 @@ public static unsafe class ObjectEdits {
                 return target.In(doc).Bind(found => found.IsEmpty
                     ? IO.pure(Seq<Guid>())
                     : Commits.Commit(doc, nameof(SetMode),
-                        IO.lift(() => Calls.Each(found, (item, index) => {
+                        EditTransaction.Keep(doc, found.Map(static item => item.Id)) >> IO.lift(() => Calls.Each(found, (item, index) => {
                             bool ok = mode switch {
                                 ObjectMode.Normal => (!item.IsLocked || doc.Objects.Unlock(item, policy.Ignores)) && (!item.IsHidden || doc.Objects.Show(item, policy.Ignores)),
                                 ObjectMode.Locked => item.IsLocked || doc.Objects.Lock(item, policy.Ignores),
@@ -239,7 +240,7 @@ public static unsafe class ObjectEdits {
             from updated in parts.IsEmpty
                 ? IO.pure(Seq<Guid>())
                 : Commits.Commit(doc, nameof(SetMaterial),
-                    IO.lift(() => Calls.Each(parts, (part, index) => {
+                    EditTransaction.Keep(doc, parts.Map(static part => part.ObjectId)) >> IO.lift(() => Calls.Each(parts, (part, index) => {
                         using ObjRef reference = new(doc, part.ObjectId, part.Component);
                         return Fault.Unless(doc.Objects.ModifyRenderMaterial(reference, material), RhinoReason.Declined, (part.ObjectId, part.Component), index)
                             .Map(_ => part.ObjectId);

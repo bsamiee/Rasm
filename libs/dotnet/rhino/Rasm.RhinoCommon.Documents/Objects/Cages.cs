@@ -17,7 +17,7 @@ public enum CaptiveChange {
 }
 
 public closed record CagePlace {
-    public sealed record Control(Option<ObjectAttributes> Attributes = default, Option<HistoryRecord> History = default, Option<RowOrigin> Origin = default) : CagePlace;
+    public sealed record Control(Option<ObjectAttributes> Attributes = default, Option<HistoryRecord> History = default, bool Reference = false) : CagePlace;
 
     public sealed record Cage : CagePlace;
 
@@ -38,7 +38,7 @@ public static unsafe class Cages {
                 control,
                 add.Attributes.ValueUnsafe(),
                 add.History.ValueUnsafe(),
-                add.Origin.Exists(static origin => origin == RowOrigin.Reference))).ToFin(Fault.Of(RhinoReason.Declined, place)),
+                add.Reference)).ToFin(Fault.Of(RhinoReason.Declined, place)),
             CagePlace.Cage => Placed(doc, control, place, Guid.Empty),
             CagePlace.Replacing { Id: var id } => Conversions.Present(id).ToFin(Fault.Of(RhinoReason.Invalid, place)).Bind(held => Placed(doc, control, place, held)),
         }).OnMainThread;

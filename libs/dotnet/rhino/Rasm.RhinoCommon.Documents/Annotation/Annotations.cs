@@ -83,7 +83,7 @@ public static class Annotations {
 
     public static IO<Guid> Add(
         RhinoDoc doc, AnnotationBase annotation, Option<Guid> viewport = default, Option<ObjectAttributes> attributes = default,
-        Option<HistoryRecord> history = default, Option<RowOrigin> origin = default)
+        Option<HistoryRecord> history = default, bool reference = false)
         => (from held in use(() => attributes.Match(Some: static source => source.Duplicate(), None: doc.CreateDefaultAttributes))
             from target in IO.lift(() => viewport.Traverse(id => Optional(RhinoViewport.FromId(id))
                 .Filter(view => view.ParentView is RhinoPageView parent && parent.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber)
@@ -98,7 +98,7 @@ public static class Annotations {
                     });
                 row.Iter(found => held.LayerIndex = found.Index);
             })
-            from ids in ObjectEdits.Add(doc, [new GeometryPair(annotation, Some(held))], history, origin)
+            from ids in ObjectEdits.Add(doc, [new GeometryPair(annotation, Some(held))], history, reference)
             from id in IO.lift(Conversions.Required(ids.Head))
             select id).Bracket().OnMainThread;
 

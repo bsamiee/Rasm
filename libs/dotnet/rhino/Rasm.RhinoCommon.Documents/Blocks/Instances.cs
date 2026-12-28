@@ -163,13 +163,12 @@ public static class Instances {
 
     public static IO<Seq<Guid>> Place(
         RhinoDoc doc, Guid definition, Seq<Transform> xforms, HashMap<string, string> fields = default, Option<ObjectAttributes> attributes = default,
-        Option<HistoryRecord> history = default, Option<RowOrigin> origin = default)
+        Option<HistoryRecord> history = default, bool reference = false)
         => (from local in Definitions.Local(doc, definition)
             from valid in IO.lift(Calls.Each(xforms, static (xform, index) => Fault.Unless(xform.IsValid, RhinoReason.Invalid, xform, index)))
             from steps in IO.lift(Filled(fields))
             from staged in use(() => attributes.Match(Some: static held => held.Duplicate(), None: doc.CreateDefaultAttributes))
             from filled in EditStage.InPlace<ObjectAttributes>().Apply(staged, steps)
-            let reference = origin == Some(RowOrigin.Reference)
             from placed in Commits.Commit(doc, nameof(Place), IO.lift(() => Calls.Each(xforms, (xform, index) =>
                 Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(local.Index, xform, filled, history.ValueUnsafe(), reference)), index, definition))),
                 new Redraw.Silent())

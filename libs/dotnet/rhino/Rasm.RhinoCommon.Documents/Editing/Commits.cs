@@ -22,7 +22,7 @@ public closed record Redraw {
 public closed record Recording {
     public sealed record Own(uint SerialNumber) : Recording;
 
-    public sealed record Joined(Option<Func<RhinoDoc, IO<DocumentHold>>> Savepoint = default) : Recording;
+    public sealed record Joined : Recording;
 
     public sealed record Empty : Recording;
 
@@ -38,16 +38,13 @@ public static class Commits {
     // --- [RECORDS]
 
     public static IO<Committed<T>> Commit<T>(
-        RhinoDoc doc, string name, IO<T> edit, Option<Redraw> redraw = default, bool echo = false, Option<Func<RhinoDoc, IO<DocumentHold>>> savepoint = default)
+        RhinoDoc doc, string name, IO<T> edit, Option<Redraw> redraw = default, bool echo = false)
         => IO.lift(() => (doc.UndoRecordingEnabled, doc.UndoRecordingIsActive)).Bind(state => state switch {
-            (false, _) => Drawn(doc, redraw.IfNone(static () => new Redraw.AllViews()), edit).Map(static value => new Committed<T>(value, new Recording.Unrecorded())),
-            (true, true) => redraw.Fold(
-                    savepoint.Match(
-                        Some: acquire => DocumentHold.Scoped(doc, acquire(doc), edit, static (_, _, outcome, hold) => outcome.IsFail ? hold.Revert : unitIO),
-                        None: () => edit),
-                    (body, policy) => Drawn(doc, policy, body))
-                .Map(value => new Committed<T>(value, new Recording.Joined(savepoint))),
-            (true, false) => Drawn(doc, redraw.IfNone(static () => new Redraw.AllViews()), Recorded(doc, name, edit)),
+            (false, _) => Drawn(doc, redraw.IfNone(static () => new Redraw.AllViews()), EditTransaction.Run(doc, restoresRecorded: true, edit))
+                .Map(static value => new Committed<T>(value, new Recording.Unrecorded())),
+            (true, true) => redraw.Fold(EditTransaction.Run(doc, restoresRecorded: true, edit), (body, policy) => Drawn(doc, policy, body))
+                .Map(static value => new Committed<T>(value, new Recording.Joined())),
+            (true, false) => Drawn(doc, redraw.IfNone(static () => new Redraw.AllViews()), Recorded(doc, name, EditTransaction.Run(doc, restoresRecorded: false, edit))),
         }).Bind(committed => when(echo && committed.Recording is Recording.Own, IO.lift(() => RhinoApp.WriteLine(name))).As().Map(_ => committed)).OnMainThread;
 
     private static IO<Committed<T>> Recorded<T>(RhinoDoc doc, string name, IO<T> edit) {

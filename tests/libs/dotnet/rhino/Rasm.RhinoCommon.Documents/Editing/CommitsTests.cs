@@ -1,5 +1,6 @@
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rhino.DocObjects;
 using Xunit;
@@ -32,23 +33,35 @@ public sealed class CommitsTests {
     }
 
     [Fact]
-    public async Task AFailedJoinedEditLeavesRollbackToTheOuterOwner() {
-        Error failure = Error.New(nameof(AFailedJoinedEditLeavesRollbackToTheOuterOwner));
-        (uint record, uint current, Fin<Committed<Unit>> result, Guid pending, RhinoObject? remaining) =
+    public async Task ARefusedJoinedEditPutsBackItsMaterialLayerAndObjectWritesAndKeepsTheCallersEarlierWrite() {
+        Error refusal = Error.New(nameof(ARefusedJoinedEditPutsBackItsMaterialLayerAndObjectWritesAndKeepsTheCallersEarlierWrite));
+        (uint record, uint current, Fin<Committed<Unit>> result, Guid kept, Guid[] present, Point3d location, string? stroke, int layer, bool added) =
             await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                 from record in IO.lift(() => doc.BeginUndoRecord("Survey"))
-                from attempt in Commits.Commit(doc, "Add mark", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
-                    .Bind(_ => IO.fail<Unit>(failure))).Try().Run().As()
+                from kept in IO.lift(() => doc.Objects.AddPoint(new Point3d(2, 3, 5)))
+                let layer = Assert.IsType<PointObject>(doc.Objects.FindId(kept)).Attributes.LayerIndex
+                from attempt in Commits.Commit(doc, "Finish",
+                    from finish in Layers.Table.Put(doc, Some<ComponentRef<Layer>>(new ComponentRef<Layer>.ByName("Finish")), [])
+                    from mark in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
+                    from styled in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([kept]), _ => [Step.Of<ObjectAttributes>(attributes => {
+                        attributes.LayerIndex = finish.Index;
+                        return attributes.SetUserString("Stroke", "Bold");
+                    })])
+                    from moved in ObjectEdits.Edit<Point>(doc, new ObjectTarget.Ids([kept]), static _ => [Step.Transformed<Point>(Transform.Translation(7, 0, 0))])
+                    from refused in IO.fail<Unit>(refusal)
+                    select refused, new Redraw.Silent()).Try().Run().As()
                 let current = doc.CurrentUndoRecordSerialNumber
-                let pending = Assert.Single(doc.Objects).Id
+                let live = Assert.IsType<PointObject>(doc.Objects.FindId(kept))
+                let present = doc.Objects.GetObjectList(new ObjectEnumeratorSettings()).Select(static found => found.Id).ToArray()
+                from finish in Layers.Table.TryFind(doc, new ComponentRef<Layer>.ByName("Finish"))
                 from ended in Calls.Accepted(() => doc.EndUndoRecord(record))
-                from undone in UndoRecords.Undo(doc)
-                select (record, current, attempt, pending, doc.Objects.FindId(pending))));
+                select (record, current, attempt, kept, present, live.PointGeometry.Location, live.Attributes.GetUserString("Stroke"),
+                    live.Attributes.LayerIndex - layer, finish.IsSome)));
 
-        Assert.Same(failure, result.RequireFailure());
+        Assert.Same(refusal, result.RequireFailure());
         Assert.Equal(record, current);
-        Assert.NotEqual(Guid.Empty, pending);
-        Assert.Null(remaining);
+        Assert.Equal([kept], present);
+        Assert.Equal((new Point3d(2, 3, 5), (string?)null, 0, false), (location, stroke, layer, added));
     }
 
     [Fact]

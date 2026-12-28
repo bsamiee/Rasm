@@ -197,7 +197,7 @@ public closed record ObjectTarget {
 
     public IO<Seq<Guid>> IdList(RhinoDoc doc)
         => (this is InMarkup markup ? Markups.ObjectIds(doc, markup.Address)
-            : Project(doc, static rows => toSeq(rows.Select(static row => row.Id)), static (table, settings) => toSeq(table.GetObjectIdList(settings)))
+            : Project(doc, static rows => toSeq(rows.Select(static row => row.Id)))
                 .Map(ids => (this is All ? ids.Distinct() : ids).Strict())).OnMainThread;
 
     public static IO<(TObject Object, TGeometry Geometry)> Resolve<TObject, TGeometry>(RhinoDoc doc, Guid id) where TObject : RhinoObject where TGeometry : GeometryBase

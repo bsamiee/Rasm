@@ -44,11 +44,15 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
         return row => row.InUse || row.Index == doc.HatchPatterns.CurrentHatchPatternIndex || styled(row);
     }
 
-    public static IO<Unit> Rename(RhinoDoc doc, ComponentRef<HatchPattern> address, string name)
+    public static IO<Unit> Rename(RhinoDoc doc, ComponentRef<HatchPattern> pattern, string name)
         => Commits.Commit(doc, nameof(Rename),
             from valid in IO.lift(() => Fault.Unless(ModelComponent.IsValidComponentName(name), RhinoReason.Unqualified, name))
-            from row in Table.Find(doc, address)
-            from renamed in Calls.Accepted(() => doc.HatchPatterns.Rename(row, name))
+            from row in Table.Find(doc, pattern)
+            let prior = row.Name
+            let address = new ComponentRef<HatchPattern>.ById(row.Id)
+            from renamed in EditTransaction.Recorded(
+                Calls.Accepted(() => doc.HatchPatterns.Rename(row, name)),
+                _ => Table.Find(doc, address).Bind(live => Calls.Accepted(() => doc.HatchPatterns.Rename(live, prior))))
             select renamed,
             new Redraw.Silent()).Map(static _ => unit).OnMainThread;
 

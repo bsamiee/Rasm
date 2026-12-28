@@ -61,10 +61,16 @@ public static class Groups {
 
     public static IO<Unit> WriteText(RhinoDoc doc, ComponentRef<Group> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
         => Commits.Commit(doc, nameof(WriteText),
-            Find(doc, address).Bind(group => IO.lift(() => Calls.Each(edits.ToSeq(), (entry, index) => entry.Value.Match(
-                Some: value => Fault.Unless(group.SetUserString(entry.Key, value), RhinoReason.Unwritable, entry.Key, index),
-                None: () => Fault.Unless(group.GetUserString(entry.Key) is null || group.DeleteUserString(entry.Key), RhinoReason.Unwritable, entry.Key, index))))).Map(unit),
-            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+            Find(doc, address).Bind(group => {
+                Guid id = group.Id;
+                Seq<(string Key, Option<string> Value)> prior = edits.ToSeq().Map(entry => (entry.Key, Optional(group.GetUserString(entry.Key)))).Strict();
+                return EditTransaction.Recorded(unitIO, _ => Find(doc, new ComponentRef<Group>.ById(id)).Bind(live => Texts(live, prior))) >> Texts(group, edits.ToSeq());
+            }), new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+
+    private static IO<Unit> Texts(Group group, Seq<(string Key, Option<string> Value)> edits)
+        => IO.lift(() => Calls.Each(edits, (entry, index) => entry.Value.Match(
+            Some: value => Fault.Unless(group.SetUserString(entry.Key, value), RhinoReason.Unwritable, entry.Key, index),
+            None: () => Fault.Unless(group.GetUserString(entry.Key) is null || group.DeleteUserString(entry.Key), RhinoReason.Unwritable, entry.Key, index)))).Map(unit);
 
     // --- [WRITES]
 
@@ -77,36 +83,51 @@ public static class Groups {
 
     public static IO<ComponentIdentity> Remove(RhinoDoc doc, ComponentRef<Group> address)
         => Commits.Commit(doc, nameof(Remove),
-            Find(doc, address).Bind(group => IO.lift(() => {
-                ComponentIdentity identity = ComponentIdentity.Of(group);
-                return Fault.Unless(doc.Groups.Delete(group.Index), RhinoReason.Declined, identity).Map(_ => identity);
-            })), new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+            Find(doc, address).Bind(group => {
+                (ComponentIdentity identity, int index) = (ComponentIdentity.Of(group), group.Index);
+                return EditTransaction.Keep(doc, Members(doc.Groups, group))
+                    >> EditTransaction.Recorded(
+                        IO.lift(() => Fault.Unless(doc.Groups.Delete(index), RhinoReason.Declined, identity)), _ => Calls.Accepted(() => doc.Groups.Undelete(index)))
+                    .Map(_ => identity);
+            }), new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
 
     public static IO<Unit> Undelete(RhinoDoc doc, ComponentRef<Group> address)
         => Commits.Commit(doc, nameof(Undelete),
             IO.lift(() => doc.Groups).Bind(table => address.Find(table, deleted: true))
-                .Bind(group => Calls.Accepted(() => doc.Groups.Undelete(group.Index))),
+                .Bind(group => {
+                    int index = group.Index;
+                    return EditTransaction.Created(Calls.Accepted(() => doc.Groups.Undelete(index)), _ => Dropped(doc, [index]));
+                }),
             new Redraw.Silent()).Map(static _ => unit).OnMainThread;
 
     public static IO<HashMap<int, int>> RemapObjects(RhinoDoc doc, ObjectTarget targets)
         => Commits.Commit(doc, nameof(RemapObjects),
-            targets.In(doc).Bind(found => IO.lift(Fin<HashMap<int, int>> () =>
-                doc.Groups.RemapObjects(found, out System.Collections.Generic.Dictionary<int, int> map) >= 0
+            from found in targets.In(doc)
+            from kept in EditTransaction.Keep(doc, found.Map(static item => item.Id))
+            from remapped in EditTransaction.Created(
+                IO.lift(Fin<HashMap<int, int>> () => doc.Groups.RemapObjects(found, out System.Collections.Generic.Dictionary<int, int> map) >= 0
                     ? toHashMap(map.Select(static entry => (entry.Key, entry.Value)))
-                    : Fault.Of(RhinoReason.Declined, targets))),
+                    : Fault.Of(RhinoReason.Declined, targets)),
+                map => Dropped(doc, toSeq(map.Values)))
+            select remapped,
             new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
 
     public static IO<int> Act(RhinoDoc doc, ComponentRef<Group> address, GroupAct act)
-        => Find(doc, address).Map(group => act.Run(doc.Groups, group.Index)).OnMainThread;
+        => Find(doc, address).Bind(group => EditTransaction.Keep(doc, Members(doc.Groups, group)) >> IO.lift(() => act.Run(doc.Groups, group.Index))).OnMainThread;
 
     public static IO<int> PurgeUnused(RhinoDoc doc) => IO.lift(doc.Groups.PurgeUnused).OnMainThread;
 
     private static IO<Group> Added(RhinoDoc doc, string name, Seq<Guid> members)
-        => from index in IO.lift(() => Conversions.Present(doc.Groups.Add(name, members)).ToFin(Fault.Of(RhinoReason.Taken, name)))
+        => from kept in EditTransaction.Keep(doc, members)
+           from index in EditTransaction.Created(
+               IO.lift(() => Conversions.Present(doc.Groups.Add(name, members)).ToFin(Fault.Of(RhinoReason.Taken, name))), index => Dropped(doc, [index]))
            from added in Find(doc, new ComponentRef<Group>.ByIndex(index))
            let missing = toSeq(members.Except(Members(doc.Groups, added))).Strict()
            from joined in IO.lift(Fault.Unless(missing.IsEmpty, RhinoReason.Declined, (name, missing)))
            select added;
+
+    private static IO<Unit> Dropped(RhinoDoc doc, Seq<int> indices)
+        => IO.lift(() => Calls.Each(indices, (index, at) => Fault.Unless(doc.Groups.IsDeleted(index) || doc.Groups.Delete(index), RhinoReason.Declined, index, at))).Map(unit);
 
     private static Option<IO<Group>> Change(RhinoDoc doc, Group group, string name, Seq<Guid> members) {
         ComponentRef<Group> address = new ComponentRef<Group>.ById(group.Id);
@@ -117,10 +138,13 @@ public static class Groups {
         Seq<Guid> extras = toSeq(current - wanted);
         return Conversions.Present(rename || !missing.IsEmpty || !extras.IsEmpty,
             from live in Find(doc, address)
-            from renamed in when(rename, Calls.Accepted(() => doc.Groups.ChangeGroupName(live.Index, name))).As()
-            from added in when(!missing.IsEmpty, Calls.Accepted(() => doc.Groups.AddToGroup(live.Index, missing))).As()
+            let index = live.Index
+            let prior = live.Name
+            from renamed in when(rename, EditTransaction.Recorded(
+                Calls.Accepted(() => doc.Groups.ChangeGroupName(index, name)), _ => Calls.Accepted(() => doc.Groups.ChangeGroupName(index, prior)))).As()
+            from added in when(!missing.IsEmpty, EditTransaction.Keep(doc, missing) >> Calls.Accepted(() => doc.Groups.AddToGroup(index, missing))).As()
             from dropped in when(!extras.IsEmpty, ObjectEdits.Attributes(doc, new ObjectTarget.Ids(extras),
-                _ => [Step.Write<ObjectAttributes>(attributes => IO.lift(() => attributes.RemoveFromGroup(live.Index)))], Some(ObjectModes.Ignored)).Map(unit)).As()
+                _ => [Step.Write<ObjectAttributes>(attributes => IO.lift(() => attributes.RemoveFromGroup(index)))], Some(ObjectModes.Ignored)).Map(unit)).As()
             from updated in Find(doc, address)
             select updated);
     }
