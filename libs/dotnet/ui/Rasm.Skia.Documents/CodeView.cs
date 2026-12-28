@@ -109,11 +109,9 @@ internal sealed class CodeLines(CodeView view, BuildContext context, Reader read
         string source = Source[at];
         Seq<LineMark> marks = (_marks.Find(at).IfNone([]) + view.MarksAt(at) + changes).Strict();
         Option<string> help = AccessibilityProperties.Joined(marks.Choose(static mark => mark.Help));
-        Seq<View> gutter = numbers.Map<View>(number => new View.Text(number.Map(line => reader.Culture.Figure(line + 1)).IfNone("")) {
-            Role = TypeRole.Note,
-            Alignment = TextAlignment.End,
-            Width = new Sizing.Fixed(new StyleLength(Figures)),
-        }) + (_glyphs ? Seq<View>(new View.Layers {
+        Seq<View> gutter = numbers.Map(number => number.Map<View>(line => new View.Text(reader.Culture.Figure(line + 1)) {
+            Role = TypeRole.Note, Alignment = TextAlignment.End,
+        }).IfNone(View.Empty) with { Width = new Sizing.Fixed(new StyleLength(Figures)) }) + (_glyphs ? Seq<View>(new View.Layers {
             Style = marks.Find(static mark => mark.Glyph.IsSome).Match(
             Some: static mark => new ElementStyle(mark.Glyph) { States = mark.States },
             None: static () => new ElementStyle(StyleRole.Status) { Opacity = Fraction.MinValue })

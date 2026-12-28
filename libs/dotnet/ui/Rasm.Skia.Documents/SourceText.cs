@@ -132,14 +132,14 @@ internal sealed class Reader {
             None: () => _layout.Map(layout => layout.Unfolded(Named(row)).Write(EditPhase.Commit, !turned.Contains(Named(row)))));
     }
 
-    internal static Seq<View> Chevron(Folding folding, int row, Func<int, string> label)
+    internal static Seq<View> Chevron(Folding folding, int row, Func<int, Option<string>> label)
         => folding.Folds.IsEmpty ? [] : [Buttons.Disclosure(folding.Folds.Find(row).Map(_ => folding.Closed.Find(row).IsNone), folding.Toggle(row),
-            label: folding.Folds.Find(row).Map(end => label(end - row)))];
+            label: folding.Folds.Find(row).Bind(end => label(end - row)))];
 
     internal Seq<View> Hidden(Folding folding, int row)
         => folding.Closed.Find(row).Map(end => Badge($"\u2026 +{Culture.Figure(end - row - 1)}", folding.Toggle(row), Say("Lines.Hidden", ("count", end - row - 1)))).ToSeq();
 
-    internal static View Badge(string text, Option<IO<Unit>> run, string label)
+    internal static View Badge(string text, Option<IO<Unit>> run, Option<string> label)
         => Buttons.Pressable([new View.Text(text) { MaxLines = 1 }], run.Map<Interaction>(static act => new Interaction.Press(_ => act)), new() { Label = label }, role: StyleRole.Badge);
 
     // --- [SEARCH]

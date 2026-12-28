@@ -95,7 +95,7 @@ public sealed record DocumentView(string Source) : View.Component {
         View Row(Key key) {
             int row = page.RowOf(key);
             Option<int> target = seen.Filter(part => page.RowOf(part) == row);
-            string heading = folding.Folds.Find(row).Bind(_ => page.PartIn(row)).Map(part => reader.Say("Section", ("heading", page.Leaves[part].Content))).IfNone("");
+            Option<string> heading = folding.Folds.Find(row).Bind(_ => page.PartIn(row)).Map(part => reader.Say("Section", ("heading", page.Leaves[part].Content)));
             View drawn = new Layers(Drawn(page.Rows[row])) {
                 Behavior = Behavior.None with { Interaction = target.Map<Interaction>(static part => new Interaction.Choose([PartKey(part)]) { Anchor = PartKey(part) }) },
             }.Stretched(PhysicalAxis.Horizontal);
