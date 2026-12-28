@@ -136,7 +136,7 @@ static inline auto sample_crystal_section(const material_granite_phase phase, co
     const float tone = exponential_draw(mineral.spread * metal::rsqrt(crystal.population), crystal.draw.x) * metal::exp(grain.mottle * mottle.value) * tones.x * tones.y * tones.z * tones.w;
     const float inward = 1.0F - metal::saturate(crystal.arrival.value * crystal.arrival.value);
     const auto zoned = [&](const material_crystal_tint tint, const float weight) { return metal::mix(float3(tint.rim), float3(tint.core), metal::saturate(2.0F * weight * tint.zoning) * inward); };
-    const float3 color = metal::saturate(zoned({mineral.body.color, mineral.core, mineral.zoning}, cores.x) * tone);
+    const float3 color = metal::saturate(zoned({mineral.body.solved().color, mineral.core, mineral.zoning}, cores.x) * tone);
     const float ior = mineral.body.index();
     const auto rock = with<&material_constituent::color>(mineral.body, packed_float3(color)).surface(blank);
 
