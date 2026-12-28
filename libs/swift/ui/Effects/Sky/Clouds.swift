@@ -65,11 +65,11 @@ struct SkyTextures: Sendable {
 
         public init(from decoder: any Decoder) throws(any Error) {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
-            held = try unsafe fields.decode(forKey: .held)
+            unsafe held = try fields.decode(forKey: .held)
             path = try fields.decode(forKey: .path, default: path)
             inks = try fields.decode(forKey: .inks, default: inks)
             glow = try fields.decode(forKey: .glow, default: glow)
-            members = try unsafe fields.decode(forKey: .members, default: [])
+            unsafe members = try fields.decode(forKey: .members, default: [])
             cells = try fields.decode(forKey: .cells, default: cells)
             isGeographic = try fields.decode(forKey: .isGeographic, default: isGeographic)
         }
@@ -98,7 +98,7 @@ struct SkyTextures: Sendable {
     public init(from decoder: any Decoder) throws(any Error) {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         decks = try fields.decode(forKey: .decks)
-        held = try unsafe fields.decode(forKey: .held, default: held)
+        unsafe held = try fields.decode(forKey: .held, default: held)
         textures = try fields.decode(forKey: .textures, default: textures)
         lamps = try fields.decode(forKey: .lamps, default: lamps)
     }

@@ -42,7 +42,7 @@ internal import simd
 
         public init(from decoder: any Decoder) throws(any Error) {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
-            held = try unsafe fields.decode(forKey: .held)
+            unsafe held = try fields.decode(forKey: .held)
             colors = try fields.decode(forKey: .colors)
             glow = try fields.decode(forKey: .glow, default: glow)
             follows = try fields.decode(forKey: .follows, default: follows)

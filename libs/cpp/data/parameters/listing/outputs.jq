@@ -125,14 +125,14 @@ def controls: . as $book | ($ARGS.named.protocols | split(" ")) as [$stored, $li
       ($book.enumerations | keys | shown as $enum | "\nextension \($enum)\(conforming($chosen; ["Decodable", "Encodable"])) {", ($book.enumerations[$enum].cases | stated_cases | text),
           (if $chosen == null then empty else "    public init(from decoder: any Decoder) throws(any Error) { self = try .read(from: decoder) }", "    public func encode(to encoder: any Encoder) throws(any Error) { try write(to: encoder) }" end), "}");
 
-def swift: . as $book | (modules[] | select(.kind == "module") | "public import \(.name)"), $ARGS.named.imports,
+def swift: (modules[] | select(.kind == "module") | "public import \(.name)"), $ARGS.named.imports,
     "\nprivate func chosen<Raw, Choice>(_ raw: Raw) -> Choice { unsafe unsafeBitCast(raw, to: Choice.self) }",
     "\nprivate func kept<Row>(_ rows: [Row]) -> UnsafePointer<Row> {\n    let held = UnsafeMutablePointer<Row>.allocate(capacity: rows.count)\n    unsafe held.initialize(from: rows, count: rows.count)\n    return unsafe UnsafePointer(held)\n}",
     controls,
     (.constants |= with_entries(.key as $type | (.value[].symbol | select(startswith("\($type)_"))) |= "\($type).\(short($type))")
      | [shipped((.name | gsub("_(?<letter>[a-z])"; .letter | ascii_upcase)) as $name
          | {record, title, source, $name, property: (if any(.book.records[.record].fields[]; .name == $name) then $name + "Preset" else $name end), mark: (.book as $book | .record | marked($book)), lines: [swift_lines(.book; .record; "value")]})] | group_by(.record)[]
-        | .[0].record as $record | .[0].mark as $mark | (if $mark == "" or any($book.records[$record].fields[]; .either) then "public" else "public nonisolated(unsafe)" end) as $access
+        | .[0].record as $record | .[0].mark as $mark | (if $mark == "" then "public" else "public nonisolated(unsafe)" end) as $access
         | "\nextension \($record) {", "    private enum Looks {", (.[] | "        static func `\(.name)`() -> \($record) {", "            \(if .lines == [] then "let" else "var" end) value = \($mark)\($record)()", "            \(.lines[])", "            return \($mark)value", "        }"), "    }", (.[] | "    \($access) static let `\(.property)`: \($record) = \($mark)Looks.`\(.name)`()"),
           "    \($access) static let presets: [(name: String, title: String, source: String?, value: \($record))] = \($mark)[\n        \(map("(\(.name | tojson), \(.title | tojson), \(.source | tojson | if . == "null" then "nil" else . end), `\(.property)`)") | join(",\n        "))\n    ]", "}");
 

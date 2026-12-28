@@ -20,8 +20,8 @@ public final class ComputeEffectSession: Sendable {
         public func track(_ allocation: any MTLAllocation) { track([allocation]) }
 
         public func track(_ allocations: some Sequence<any MTLAllocation>) {
-            let allocations = Array(allocations)
-            held.withLock { held in held += allocations }
+            let retained = SubmissionRetentions(allocations: Array(allocations))
+            held.withLock { held in held.append(contentsOf: retained.allocations) }
         }
 
         public func texture(

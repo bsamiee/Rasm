@@ -294,11 +294,11 @@ public import SimulationLayout
             into: &graph,
             make: { allocator throws(RenderingError) in
                 let stream = try sleep > 0 ? Pass.Plan.Stream() : allocator.stream { stream throws(RenderingError) in try steady.plan(on: stream) }
-                return (stream: stream, designs: [StepNote<FluidDesign>(), StepNote<FluidDesign>()], activity: StepNote<[UInt32]>())
+                return unsafe (stream: stream, designs: [StepNote<FluidDesign>(), StepNote<FluidDesign>()], activity: StepNote<[UInt32]>())
             },
             step: { state, step, graph throws(RenderingError) in
                 let shown = frame.context.looped(step)
-                step.states(in: state.designs).after.keep(steady.at(shown), at: step.index)
+                unsafe step.states(in: state.designs).after.keep(steady.at(shown), at: step.index)
                 let across = SIMD2(grid.cells.x, grid.cells.y)
                 let sides = (across &* max(1, refinement)).replacing(with: 1, where: across .== 1)
                 let laid = try graph.lay(framed, cells: sides, over: extent, at: step, showing: content, of: textures, in: frame)
@@ -309,8 +309,8 @@ public import SimulationLayout
                 return [.plan(try design.plan(on: state.stream, showing: graph.commandQueue.device, measures: measures))]
             })
         let notes = run.last.states(in: run.state.designs)
-        let kept = notes.after.value(at: run.last.index)
-        return Flown(
+        let kept = unsafe notes.after.value(at: run.last.index)
+        return unsafe Flown(
             grid: grid, design: kept ?? steady.at(frame.context.looped(run.last)), stream: run.state.stream.recorded(in: graph), last: run.last, share: run.share, rate: played.rate,
             earlier: notes.before.value(at: run.last.index - 1))
     }
