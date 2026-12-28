@@ -1,10 +1,21 @@
 #include "kernel.hpp"
 
+#ifdef _WIN32
+#define NOMINMAX 1
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <functional>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -14,17 +25,17 @@
 
 namespace graphics::emulation {
 
-namespace {
-
 // --- [VALUES] --------------------------------------------------------------------------
 
-constinit const Kernel* registered = nullptr;
+constinit Kernel_list emulation_kernels{.layout = kernel_layout, .first = nullptr};
+
+namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [ROWS]
 
-auto dispatch_rows(const Kernel& kernel, const Bindings& bindings, std::uint32_t workers) -> void {
+auto dispatch_rows(const Kernel& kernel, const Bindings& bindings, std::uint32_t workers) -> bool {
     struct Pass {
         const Kernel& kernel;
         const Bindings& bindings;
@@ -39,6 +50,7 @@ auto dispatch_rows(const Kernel& kernel, const Bindings& bindings, std::uint32_t
             held.run(bound, {.first = {0U, row % bound.grid[1], row / bound.grid[1]}, .size = {bound.grid[0], 1U, 1U}});
         },
         &pass);
+    return true;
 }
 
 // --- [GROUPS]
@@ -93,20 +105,50 @@ auto dispatch_groups(const Kernel& kernel, const Bindings& bindings, std::uint32
         &grouping);
 }
 
+auto dispatch_own(const Kernel& kernel, const Bindings& bindings, std::uint32_t workers) -> bool {
+    return kernel.grouped ? dispatch_groups(kernel, bindings, workers) : dispatch_rows(kernel, bindings, workers);
+}
+
+// --- [LIBRARIES]
+
+auto kernel_list(const std::filesystem::path& library, const std::string& name) -> std::optional<const Kernel_list&> {
+#ifdef _WIN32
+    const HMODULE held = LoadLibraryW(library.c_str());
+    const FARPROC found = held != nullptr ? GetProcAddress(held, name.c_str()) : nullptr;
+    return data::outcomes::borrowed(reinterpret_cast<const Kernel_list*>(found));
+#else
+    void* const held = dlopen(library.c_str(), RTLD_NOW | RTLD_LOCAL);
+    return data::outcomes::borrowed(static_cast<const Kernel_list*>(held != nullptr ? dlsym(held, name.c_str()) : nullptr));
+#endif
+}
+
 }
 
 Registration::Registration(std::string_view name, bool grouped, std::array<std::uint32_t, 3U> group, void (*run)(const Bindings& bindings, const Threads& threads))
-    : kernel{.name = name, .grouped = grouped, .group = group, .run = run, .next = std::exchange(registered, &kernel)} {}
+    : kernel{.name = name, .grouped = grouped, .group = group, .run = run, .dispatch = dispatch_own, .next = std::exchange(emulation_kernels.first, &kernel)} {}
 
-auto kernel_named(std::string_view name) -> std::optional<const Kernel&> {
-    return data::outcomes::iterate(
-        data::outcomes::borrowed(registered), [name](const auto& item) { return item.has_value() && item->name != name ? std::make_optional(data::outcomes::borrowed(item->next)) : std::nullopt; });
+auto kernels_in(const std::filesystem::path& library) -> std::expected<std::reference_wrapper<const Kernel>, std::string> {
+    const auto list = kernel_list(library, "emulation_kernels");
+    return !list                           ? std::unexpected{library.string() + " cannot be opened as a native library with kernels"}
+           : list->layout != kernel_layout ? std::unexpected{library.string() + " was built from other headers than this library"}
+           : list->first == nullptr        ? std::unexpected{library.string() + " holds no kernels"}
+                                           : std::expected<std::reference_wrapper<const Kernel>, std::string>{*list->first};
 }
 
-auto run(const Kernel& kernel, const Bindings& bindings) -> bool { return kernel.grouped ? dispatch_groups(kernel, bindings, 1U) : (kernel.run(bindings, {.size = bindings.grid}), true); }
-
-auto dispatch(const Kernel& kernel, const Bindings& bindings, std::uint32_t workers) -> bool {
-    return kernel.grouped ? dispatch_groups(kernel, bindings, workers) : (dispatch_rows(kernel, bindings, workers), true);
+auto kernel_named(std::string_view name, std::optional<const Kernel&> first) -> std::optional<const Kernel&> {
+    return data::outcomes::iterate(first, [name](const auto& item) { return item.has_value() && item->name != name ? std::make_optional(data::outcomes::borrowed(item->next)) : std::nullopt; });
 }
+
+auto kernel_named(std::string_view name) -> std::optional<const Kernel&> { return kernel_named(name, data::outcomes::borrowed(emulation_kernels.first)); }
+
+auto run(const Kernel& kernel, const Bindings& bindings) -> bool {
+    const auto whole = [&] {
+        kernel.run(bindings, {.size = bindings.grid});
+        return true;
+    };
+    return kernel.grouped ? kernel.dispatch(kernel, bindings, 1U) : whole();
+}
+
+auto dispatch(const Kernel& kernel, const Bindings& bindings, std::uint32_t workers) -> bool { return kernel.dispatch(kernel, bindings, workers); }
 
 }

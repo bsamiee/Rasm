@@ -196,8 +196,8 @@ typedef struct material_shaders {
         material_status, \
         (uint64_t interface_digest, \
             void* _Nullable queue MEANING("MTL4CommandQueue of the caller, whose order and share of the GPU every library on it keeps to. Null to read and edit designs without compiling them"), \
-            const material_shaders* _Nullable shaders \
-            MEANING("Shader libraries with their listings. One that forms on the processor reads the listings alone, and refuses a stage it was built without where a design is compiled"), \
+            const material_shaders* _Nullable shaders MEANING("Shader libraries with their listings. One that forms on the processor reads each listing and opens the native library beside it, " \
+                                                              "plaster.so or libplaster.so for plaster.metallib, and refuses a stage none of them holds where a design is compiled"), \
             size_t count, \
             const scheduling_opening* _Nullable opening MEANING("Null for no folder of pipelines and the memory the device recommends. It usually keeps nothing between calls"), \
             material_library* _Nullable* _Nonnull library, \
