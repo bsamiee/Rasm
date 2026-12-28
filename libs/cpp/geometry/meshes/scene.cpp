@@ -40,7 +40,7 @@ struct Rows {
     std::span<const packed_float3> positions;
     std::span<const std::uint32_t> triangles;
     std::span<const packed_float3> normals;
-    std::span<const packed_float2> coordinates;
+    std::span<const std::array<float, 2>> coordinates;
     std::span<const std::uint32_t> slots;
     std::span<const std::uint32_t> parts;
 };
@@ -131,7 +131,7 @@ auto rows_of(const mesh_body& body, const mesh_frame& frame) -> std::optional<Ro
             .positions = *positions,
             .triangles = *triangles,
             .normals = wanted(body.normals, corner_count),
-            .coordinates = wanted(body.coordinates, corner_count),
+            .coordinates = wanted<2>(body.coordinates, corner_count),
             .slots = wanted(body.slots, body.triangle_count),
             .parts = wanted(body.parts, body.triangle_count)
         };
@@ -236,7 +236,7 @@ auto fill(Shape& shape, const Rows& rows, const mesh_frame& frame) -> void {
     });
     shape.normals.resize(rows.normals.size());
     each(rows.normals.size(), sites_per_task, [&](std::size_t corner) { shape.normals[corner] = (covariant * vector_of(rows.normals[corner])).stableNormalized(); });
-    shape.coordinates = rows.coordinates | std::views::transform([](packed_float2 place) static { return Eigen::Vector2f{place.x, place.y}; }) | std::ranges::to<std::vector>();
+    shape.coordinates = rows.coordinates | std::views::transform([](const std::array<float, 2>& place) static { return Eigen::Vector2f{place[0], place[1]}; }) | std::ranges::to<std::vector>();
     shape.slots.assign_range(rows.slots);
     shape.parts.assign_range(rows.parts);
 }
@@ -350,7 +350,7 @@ auto struck(RTCScene _Nonnull tree, const RTCRay& ray) -> std::optional<Hit> {
     rtcIntersect1(tree, &found, nullptr);
     const auto& hit = found.hit;
     return hit.geomID != RTC_INVALID_GEOMETRY_ID
-               ? std::optional{Hit{.site = {.body = hit.geomID, .triangle = hit.primID, .weights = {.x = hit.u, .y = hit.v}, .coverage = 1.0F}, .distance = found.ray.tfar}}
+               ? std::optional{Hit{.site = {.body = hit.geomID, .triangle = hit.primID, .weights = {hit.u, hit.v}, .coverage = 1.0F}, .distance = found.ray.tfar}}
                : std::nullopt;
 }
 
@@ -593,7 +593,7 @@ auto Scene::nearest(const Eigen::Vector3f& point, std::uint32_t body, std::uint3
         const Eigen::Vector3f weights = nearest_weights(corners, point);
         const float distance = (corners * weights - point).norm();
         const bool counts = distance <= radius && index != except && (body == absent || body == index);
-        const Hit here{.site = {.body = index, .triangle = triangle, .weights = {.x = weights.y(), .y = weights.z()}, .coverage = 1.0F}, .distance = counts ? distance : found.distance};
+        const Hit here{.site = {.body = index, .triangle = triangle, .weights = {weights.y(), weights.z()}, .coverage = 1.0F}, .distance = counts ? distance : found.distance};
         found = std::ranges::min(found, here, {}, &Hit::distance);
         return counts ? distance : radius;
     };
@@ -707,20 +707,20 @@ extern "C" mesh_status mesh_sites_read(const mesh_scene* scene,
     uint32_t* _Nullable parts) noexcept {
     return geometry::meshes::boundary([&] {
         const auto rows = elements(sites, count);
-        const auto places = wanted(positions, count);
-        const auto facings = wanted(normals, count);
-        const auto ways = wanted(tangents, count);
+        const auto places = wanted<4>(positions, count);
+        const auto facings = wanted<4>(normals, count);
+        const auto ways = wanted<4>(tangents, count);
         const auto names = wanted(parts, count);
         const auto read = [&](std::size_t index) {
             const auto& site = (*rows)[index];
             const auto point = scene->held->at(site);
             put(places, index, [&] {
                 return point.transform([&](const geometry::meshes::Surface_point& at) { return geometry::meshes::packed(space == mesh_space_body ? at.within() : at.place(), site.coverage); })
-                    .value_or(packed_float4{});
+                    .value_or(std::array<float, 4>{});
             });
             put(facings, index, [&] {
                 return point.transform([&](const geometry::meshes::Surface_point& at) { return geometry::meshes::packed(at.axes(space) * at.normal(), site.coverage); })
-                    .value_or(packed_float4{0.0F, 0.0F, 1.0F, 0.0F});
+                    .value_or(std::array{0.0F, 0.0F, 1.0F, 0.0F});
             });
             put(ways, index, [&] {
                 return point
@@ -728,7 +728,7 @@ extern "C" mesh_status mesh_sites_read(const mesh_scene* scene,
                         const Eigen::Matrix3f held = at.axes(space) * at.textured().transpose();
                         return geometry::meshes::packed(held.col(0), held.col(2).cross(held.col(0)).dot(held.col(1)) < 0.0F ? -1.0F : 1.0F);
                     })
-                    .value_or(packed_float4{1.0F, 0.0F, 0.0F, 0.0F});
+                    .value_or(std::array{1.0F, 0.0F, 0.0F, 0.0F});
             });
             put(names, index, [&] { return point.transform(&geometry::meshes::Surface_point::part).value_or(0U); });
         };
@@ -741,8 +741,8 @@ extern "C" mesh_status mesh_sites_face(const mesh_scene* scene, const mesh_site*
         const Eigen::Vector3f above = geometry::meshes::vector_of(up).stableNormalized();
         const auto face = [&](const geometry::meshes::Surface_point& point, const mesh_site& site) {
             const Eigen::Vector3f risen = point.axes(mesh_space_raster) * above;
-            return packed_float4{-risen.x(), -risen.y(), risen.z(), site.coverage};
+            return std::array{-risen.x(), -risen.y(), risen.z(), site.coverage};
         };
-        return !above.isZero() ? geometry::meshes::measured(*scene->held, elements(sites, count), elements(facings, count), packed_float4{0.0F, 1.0F, 0.0F, 0.0F}, face) : mesh_status_invalid;
+        return !above.isZero() ? geometry::meshes::measured(*scene->held, elements(sites, count), elements<4>(facings, count), std::array{0.0F, 1.0F, 0.0F, 0.0F}, face) : mesh_status_invalid;
     });
 }

@@ -201,6 +201,21 @@ auto wanted(Item* _Nullable first [[clang::lifetimebound]], std::size_t count) n
     return *elements(first, first != nullptr ? count : 0UZ);
 }
 
+template <std::size_t Lanes>
+auto elements(void* _Nullable first [[clang::lifetimebound]], std::size_t count) noexcept -> std::optional<std::span<std::array<float, Lanes>>> {
+    return elements(static_cast<std::array<float, Lanes>*>(first), count);
+}
+
+template <std::size_t Lanes>
+auto wanted(void* _Nullable first [[clang::lifetimebound]], std::size_t count) noexcept -> std::span<std::array<float, Lanes>> {
+    return wanted(static_cast<std::array<float, Lanes>*>(first), count);
+}
+
+template <std::size_t Lanes>
+auto wanted(const void* _Nullable first [[clang::lifetimebound]], std::size_t count) noexcept -> std::span<const std::array<float, Lanes>> {
+    return wanted(static_cast<const std::array<float, Lanes>*>(first), count);
+}
+
 template <typename Item, std::invocable Make>
 auto put(std::span<Item> rows, std::size_t index, const Make& make) -> void {
     std::ranges::for_each(rows.subspan(std::min(index, rows.size())) | std::views::take(1), [&](Item& row) { row = std::invoke(make); });
@@ -221,7 +236,7 @@ inline auto vector_of(packed_float3 value) -> Eigen::Vector3f { return {value.x,
 
 inline auto packed(const Eigen::Vector3f& value) -> packed_float3 { return {.x = value.x(), .y = value.y(), .z = value.z()}; }
 
-inline auto packed(const Eigen::Vector3f& value, float fourth) -> packed_float4 { return {value.x(), value.y(), value.z(), fourth}; }
+inline auto packed(const Eigen::Vector3f& value, float fourth) -> std::array<float, 4> { return {value.x(), value.y(), value.z(), fourth}; }
 
 inline auto weights_of(const mesh_site& site) -> Eigen::Vector3f { return {1.0F - site.weights.x - site.weights.y, site.weights.x, site.weights.y}; }
 

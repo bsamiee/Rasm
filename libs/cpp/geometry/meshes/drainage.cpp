@@ -980,9 +980,9 @@ auto drained(const std::shared_ptr<const Scene>& scene, const mesh_rain& rain, c
     return status == mesh_status_done ? std::expected<std::shared_ptr<const Drainage>, mesh_status>{finish()} : std::unexpected{status};
 }
 
-auto on_raster(const Flow& flow, const Shape& shape, std::uint32_t triangle, const Eigen::Vector3f& weights) -> packed_float2 {
+auto on_raster(const Flow& flow, const Shape& shape, std::uint32_t triangle, const Eigen::Vector3f& weights) -> std::array<float, 2> {
     const Eigen::Vector3f lanes = shape.texture_axes(triangle, shape.normal(triangle, weights)) * flow.run;
-    return {.x = lanes.x(), .y = -lanes.y()};
+    return {lanes.x(), -lanes.y()};
 }
 
 auto changed(const mesh_atlas& atlas, const Drainage& before, const Drainage& after, std::uint32_t body) -> std::vector<mesh_window> {
@@ -1040,7 +1040,7 @@ extern "C" mesh_status mesh_drainage_measure(
     return geometry::meshes::boundary([&] {
         const auto& water = *drainage->held;
         const auto rows = elements(sites, count);
-        const auto flows = wanted(runoff, count);
+        const auto flows = wanted<2>(runoff, count);
         const auto depths = wanted(arriving, count);
         const auto thrown = wanted(splash, count);
         const auto read = [&](std::size_t index) {
@@ -1049,7 +1049,7 @@ extern "C" mesh_status mesh_drainage_measure(
             const auto flow = point.transform([&](const geometry::meshes::Surface_point& at) { return water.at(site.body, at.triangle, at.weights); });
             put(flows, index, [&] {
                 return point.transform([&](const geometry::meshes::Surface_point& at) { return geometry::meshes::on_raster(*flow, *at.body.get().shape, at.triangle, at.weights); })
-                    .value_or(packed_float2{});
+                    .value_or(std::array<float, 2>{});
             });
             put(depths, index, [&] { return flow.transform([](const geometry::meshes::Flow& held) static { return held.arriving; }).value_or(1.0F); });
             put(thrown, index, [&] { return point.transform([&](const geometry::meshes::Surface_point& at) { return water.splashed(at); }).value_or(0.0F); });
@@ -1072,7 +1072,7 @@ extern "C" mesh_status mesh_atlas_drainage_measure(const mesh_atlas* atlas,
     return geometry::meshes::boundary([&] {
         const auto& water = *drainage->held;
         const auto count = std::size_t{window->width} * window->height;
-        const auto flows = wanted(runoff, count);
+        const auto flows = wanted<2>(runoff, count);
         const auto depths = wanted(arriving, count);
         const auto thrown = wanted(splash, count);
         const auto cells = atlas->cells(*window);
@@ -1093,7 +1093,7 @@ extern "C" mesh_status mesh_atlas_drainage_measure(const mesh_atlas* atlas,
                 const auto weights = geometry::meshes::weights_of(site);
                 const bool shown = patch.regions[texel] != 0U;
                 const auto flow = shown && (!flows.empty() || !depths.empty()) ? water.at(body, site.triangle, weights) : geometry::meshes::Flow{.arriving = 1.0F};
-                put(flows, place, [&] { return shown ? geometry::meshes::on_raster(flow, *atlas->shape, site.triangle, weights) : packed_float2{}; });
+                put(flows, place, [&] { return shown ? geometry::meshes::on_raster(flow, *atlas->shape, site.triangle, weights) : std::array<float, 2>{}; });
                 put(depths, place, [&] { return flow.arriving; });
                 put(thrown, place, [&] { return splashed[texel][0]; });
             });

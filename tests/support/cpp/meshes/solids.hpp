@@ -102,7 +102,7 @@ inline auto box(packed_float3 low, packed_float3 high) -> Solid {
 
 inline auto sheet(std::uint32_t columns, std::uint32_t rows, const std::function<packed_float3(float, float)>& place) -> Solid {
     const auto at = [&](std::uint32_t index) {
-        return packed_float2{.x = static_cast<float>(index % (columns + 1U)) / static_cast<float>(columns), .y = static_cast<float>(index / (columns + 1U)) / static_cast<float>(rows)};
+        return packed_float2{static_cast<float>(index % (columns + 1U)) / static_cast<float>(columns), static_cast<float>(index / (columns + 1U)) / static_cast<float>(rows)};
     };
     auto triangles = std::views::indices(columns * rows)
                      | std::views::transform([&](std::uint32_t cell) {

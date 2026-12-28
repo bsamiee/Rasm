@@ -81,7 +81,7 @@ auto exposure(const Scene& scene, const Look& look, mesh_space space, const Surf
     return made;
 }
 
-auto opened(const Eigen::Vector<float, 5>& found) -> packed_float4 { return packed(found.head<3>().stableNormalized(), found[3]); }
+auto opened(const Eigen::Vector<float, 5>& found) -> std::array<float, 4> { return packed(found.head<3>().stableNormalized(), found[3]); }
 
 auto depth(const Shape& shape, const Look& look, std::uint32_t triangle, const Eigen::Vector3f& weights) -> Depth {
     const Eigen::Vector3f inward = -shape.face(triangle).stableNormalized();
@@ -151,13 +151,13 @@ extern "C" mesh_status mesh_openness_measure(
     const mesh_scene* scene, const mesh_site* _Nullable sites, size_t count, const mesh_openness* openness, packed_float4* _Nullable open, float* _Nullable received) noexcept {
     return geometry::meshes::boundary([&] {
         const auto rows = elements(sites, count);
-        const auto shares = wanted(open, count);
+        const auto shares = wanted<4>(open, count);
         const auto arrivals = wanted(received, count);
         const auto look = geometry::meshes::look_of(*openness);
         const auto measure = [&](std::size_t index) {
             const auto found =
                 scene->held->at((*rows)[index]).transform([&](const geometry::meshes::Surface_point& point) { return geometry::meshes::exposure(*scene->held, look, openness->space, point); });
-            put(shares, index, [&] { return found.transform(geometry::meshes::opened).value_or(packed_float4{0.0F, 0.0F, 1.0F, 1.0F}); });
+            put(shares, index, [&] { return found.transform(geometry::meshes::opened).value_or(std::array{0.0F, 0.0F, 1.0F, 1.0F}); });
             put(arrivals, index, [&] { return found.transform([](const Eigen::Vector<float, 5>& held) static { return held[4]; }).value_or(1.0F); });
         };
         return rows && geometry::meshes::valid(*openness) ? geometry::meshes::each(count, 1UZ, geometry::meshes::Progress{}, measure) : mesh_status_invalid;
@@ -177,7 +177,7 @@ extern "C" mesh_status mesh_atlas_openness_measure(const mesh_atlas* atlas,
     return geometry::meshes::boundary([&] {
         const auto& held = *scene->held;
         const auto count = std::size_t{window->width} * window->height;
-        const auto shares = wanted(open, count);
+        const auto shares = wanted<4>(open, count);
         const auto arrivals = wanted(received, count);
         const auto look = geometry::meshes::look_of(*openness);
         const std::array accuracy{geometry::meshes::Accuracy{.error = openness->error, .stride = geometry::meshes::stride_of(detail, atlas->pitch)}};
@@ -185,7 +185,7 @@ extern "C" mesh_status mesh_atlas_openness_measure(const mesh_atlas* atlas,
             return geometry::meshes::exposure(held, look, openness->space, {.body = held.bodies[body], .triangle = triangle, .weights = weights});
         };
         const auto write = [&](std::size_t place, const std::optional<Eigen::Vector<float, 5>>& found) {
-            put(shares, place, [&] { return found.transform(geometry::meshes::opened).value_or(packed_float4{0.0F, 0.0F, 1.0F, 1.0F}); });
+            put(shares, place, [&] { return found.transform(geometry::meshes::opened).value_or(std::array{0.0F, 0.0F, 1.0F, 1.0F}); });
             put(arrivals, place, [&] { return found.transform([](const Eigen::Vector<float, 5>& lanes) static { return lanes[4]; }).value_or(1.0F); });
         };
         return geometry::meshes::valid(*openness) && detail >= 0.0F && atlas->lies_on(held, body) && atlas->contains(*window)

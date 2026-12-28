@@ -43,7 +43,7 @@ TEST_CASE("half the sky is open beside an endless wall") {
     const auto site = site_near(*stage.scene, {.x = -0.01F, .y = 0.0F, .z = 0.0F});
     packed_float4 open{};
     REQUIRE(mesh_openness_measure(stage.scene.get(), &site, 1UZ, &sky, &open, nullptr) == mesh_status_done);
-    CHECK_THAT(open.w, Catch::Matchers::WithinAbs(0.5, 0.02));
+    CHECK_THAT(float{open.w}, Catch::Matchers::WithinAbs(0.5, 0.02));
     CHECK(open.x < -0.3F);
 }
 
@@ -104,7 +104,7 @@ TEST_CASE("a plate gives its own thickness at any spread, and an open sheet none
     CHECK(ends[1].body == none);
     packed_float4 across{};
     REQUIRE(mesh_sites_read(stage.scene.get(), ends.data(), 1UZ, mesh_space_scene, &across, nullptr, nullptr, nullptr) == mesh_status_done);
-    CHECK_THAT(across.z, Catch::Matchers::WithinAbs(0.0, 1.0e-5));
+    CHECK_THAT(float{across.z}, Catch::Matchers::WithinAbs(0.0, 1.0e-5));
 }
 
 }

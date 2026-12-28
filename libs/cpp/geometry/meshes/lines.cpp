@@ -74,7 +74,7 @@ auto drawn(std::span<const mesh_line_point> points, bool closed, std::uint32_t l
     std::partial_sum(lengths.begin(), lengths.end(), std::ranges::next(starts.begin()));
     return std::views::indices(steps) | std::views::transform([&](std::size_t index) {
         return Piece{
-            .segment = {.start = points[index], .end = after(index), .along = {.x = starts[index], .y = starts[index + 1UZ]}, .line = line},
+            .segment = {.start = points[index], .end = after(index), .along = {starts[index], starts[index + 1UZ]}, .line = line},
             .facings = {Eigen::Vector3f::Zero(), Eigen::Vector3f::Zero()}
         };
     }) | std::ranges::to<std::vector>();
@@ -85,7 +85,7 @@ auto bare_piece(const Eigen::Vector3f& start, const Eigen::Vector3f& end, std::u
         .segment =
             {.start = {.place = packed(start), .width = 0.0F, .pressure = 1.0F},
                 .end = {.place = packed(end), .width = 0.0F, .pressure = 1.0F},
-                .along = {.x = 0.0F, .y = (end - start).norm()},
+                .along = {0.0F, (end - start).norm()},
                 .line = line},
         .facings = {first, second}
     };
@@ -398,7 +398,7 @@ extern "C" mesh_status mesh_atlas_lines_measure(const mesh_atlas* atlas,
         const auto count = std::size_t{window->width} * window->height;
         const auto distances = geometry::meshes::wanted(planes->distances, count);
         const auto heights = geometry::meshes::wanted(planes->heights, count);
-        const auto strokes = geometry::meshes::wanted(planes->strokes, count);
+        const auto strokes = geometry::meshes::wanted<4>(planes->strokes, count);
         const auto numbers = geometry::meshes::wanted(planes->lines, count);
         const Eigen::Vector3f above = geometry::meshes::vector_of(up).stableNormalized();
         const auto cells = atlas->cells(*window);
@@ -431,7 +431,7 @@ extern "C" mesh_status mesh_atlas_lines_measure(const mesh_atlas* atlas,
                 const auto& held = readings[texel];
                 geometry::meshes::put(distances, place, [&] { return held.distance; });
                 geometry::meshes::put(heights, place, [&] { return held.height; });
-                geometry::meshes::put(strokes, place, [&] { return packed_float4{held.along, held.side, held.width, held.pressure}; });
+                geometry::meshes::put(strokes, place, [&] { return std::array{held.along, held.side, held.width, held.pressure}; });
                 geometry::meshes::put(numbers, place, [&] { return held.line; });
             });
         };

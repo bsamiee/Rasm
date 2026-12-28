@@ -120,7 +120,7 @@ auto together(std::span<const Half_edge> halves, std::uint32_t index) -> std::ra
     const auto same = [&](std::uint32_t other) { return halves[other].ends == halves[index].ends; };
     const auto before = std::ranges::distance(std::views::indices(index) | std::views::reverse | std::views::take_while(same));
     const auto after = std::ranges::distance(std::views::iota(index, static_cast<std::uint32_t>(halves.size())) | std::views::take_while(same));
-    return {index - static_cast<std::uint32_t>(before), index + static_cast<std::uint32_t>(after)};
+    return std::views::iota(index - static_cast<std::uint32_t>(before), index + static_cast<std::uint32_t>(after));
 }
 
 auto lying(const Shape& shape, const Topology& made, const Half_edge& half) -> Fold {

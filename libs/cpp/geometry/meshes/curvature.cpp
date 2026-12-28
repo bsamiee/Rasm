@@ -71,7 +71,7 @@ struct Clusters {
 namespace {
 
 struct Principal {
-    packed_float2 convexity{};
+    Eigen::Vector2f convexity{Eigen::Vector2f::Zero()};
     Eigen::Vector3f way{Eigen::Vector3f::Zero()};
 };
 
@@ -282,7 +282,7 @@ auto principal(const Bending& found) -> Principal {
         plane << across, facing.cross(across);
         const Eigen::Matrix2d crossed = plane.transpose() * found.bend * plane / found.area;
         const Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> axes = Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d>{}.computeDirect(0.5 * (crossed + crossed.transpose()));
-        return Principal{.convexity = {.x = static_cast<float>(axes.eigenvalues().y()), .y = static_cast<float>(axes.eigenvalues().x())}, .way = (plane * axes.eigenvectors().col(0)).cast<float>()};
+        return Principal{.convexity = axes.eigenvalues().reverse().cast<float>(), .way = (plane * axes.eigenvectors().col(0)).cast<float>()};
     };
     return found.area > 0.0 && !found.facing.isZero() ? solved() : Principal{};
 }
@@ -318,7 +318,7 @@ extern "C" mesh_status mesh_curvature_measure(const mesh_scene* scene,
     return geometry::meshes::boundary([&] {
         const auto rows = geometry::meshes::elements(sites, count);
         const auto sizes = geometry::meshes::elements(radii, radius_count);
-        const auto values = geometry::meshes::wanted(convexities, count * radius_count);
+        const auto values = geometry::meshes::wanted<2>(convexities, count * radius_count);
         const auto ways = geometry::meshes::wanted(directions, count * radius_count);
         const auto measure = [&] {
             const auto& bodies = scene->held->bodies;
@@ -330,7 +330,10 @@ extern "C" mesh_status mesh_curvature_measure(const mesh_scene* scene,
                     const auto found = point.transform([&](const geometry::meshes::Surface_point& at) {
                         return geometry::meshes::principal(geometry::meshes::clusters_of(*at.body.get().shape), at.triangle, at.weights, (*sizes)[scale]);
                     });
-                    geometry::meshes::put(values, place, [&] { return found.value_or(geometry::meshes::Principal{}).convexity; });
+                    geometry::meshes::put(values, place, [&] {
+                        const auto held = found.value_or(geometry::meshes::Principal{}).convexity;
+                        return std::array{held.x(), held.y()};
+                    });
                     geometry::meshes::put(ways, place, [&] {
                         return point.transform([&](const geometry::meshes::Surface_point& at) { return geometry::meshes::packed(at.axes(space) * (at.body.get().turn * found->way)); })
                             .value_or(packed_float3{});
@@ -354,15 +357,14 @@ extern "C" mesh_status mesh_atlas_curvature_measure(const mesh_atlas* atlas,
     packed_float2* _Nullable convexities) noexcept {
     return geometry::meshes::boundary([&] {
         const auto sizes = geometry::meshes::elements(radii, radius_count);
-        const auto values = geometry::meshes::elements(convexities, std::size_t{window->width} * window->height * radius_count);
+        const auto values = geometry::meshes::elements<2>(convexities, std::size_t{window->width} * window->height * radius_count);
         const auto measure = [&] {
             const auto& clusters = geometry::meshes::clusters_of(*atlas->shape);
             const auto layers = *sizes | std::views::transform([&](float radius) {
                 return geometry::meshes::Accuracy{.error = error, .stride = geometry::meshes::stride_of(0.5F * (detail > 0.0F ? std::min(radius, 2.0F * detail) : radius), atlas->pitch)};
             }) | std::ranges::to<std::vector>();
             const auto bent = [&](std::size_t layer, std::uint32_t triangle, const Eigen::Vector3f& weights) -> Eigen::Vector2f {
-                const auto found = geometry::meshes::principal(clusters, triangle, weights, (*sizes)[layer]).convexity;
-                return (*sizes)[layer] * Eigen::Vector2f{found.x, found.y};
+                return (*sizes)[layer] * geometry::meshes::principal(clusters, triangle, weights, (*sizes)[layer]).convexity;
             };
             const auto level = [&](std::size_t layer, const geometry::meshes::Ball& ball) -> std::optional<Eigen::Vector2f> {
                 const bool even = geometry::meshes::flat({.center = ball.center, .facing = ball.facing, .radius = ball.radius + (*sizes)[layer]}, *clusters.root);
@@ -370,7 +372,7 @@ extern "C" mesh_status mesh_atlas_curvature_measure(const mesh_atlas* atlas,
             };
             const auto write = [&](std::size_t place, const std::optional<Eigen::Vector2f>& found) {
                 const Eigen::Vector2f held = found.value_or(Eigen::Vector2f::Zero()) / (*sizes)[place / (values->size() / radius_count)];
-                (*values)[place] = {.x = held.x(), .y = held.y()};
+                (*values)[place] = {held.x(), held.y()};
             };
             return geometry::meshes::built(clusters) ? geometry::meshes::mapped<2>(*atlas, *window, layers, {.cancelled = cancelled, .share = share}, bent, level, write) : mesh_status_out_of_memory;
         };

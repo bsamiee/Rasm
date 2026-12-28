@@ -81,7 +81,7 @@ TEST_CASE("a texel past the border goes on in the turned chart, in this tile pai
     std::size_t covered{};
     REQUIRE(mesh_shape_tiles_read(stage.shapes.front().get(), none, tiles.data(), tiles.size(), &covered) == mesh_status_done);
     CHECK(covered == 1UZ + tile);
-    CHECK_THAT(tiles[tile].x, Catch::Matchers::WithinAbs(tile, 0.0));
+    CHECK_THAT(float{tiles[tile].x}, Catch::Matchers::WithinAbs(tile, 0.0));
 
     const auto atlas = required(charted(*stage.shapes.front(), 64U, 64U, 3U)).atlas;
     const mesh_window all{.x = 0U, .y = 0U, .width = 64U, .height = 64U};
@@ -93,10 +93,10 @@ TEST_CASE("a texel past the border goes on in the turned chart, in this tile pai
     const auto at = [&](std::uint32_t column, std::uint32_t row) { return std::ranges::find_if(rows, [&](const mesh_continuation& held) { return held.column == column && held.row == row; }); };
     const auto next = at(20U, 40U);
     REQUIRE(next != rows.end());
-    CHECK_THAT(next->texel.x, Catch::Matchers::WithinAbs(48.5 + 64.0 * tile, 0.01));
-    CHECK_THAT(next->texel.y, Catch::Matchers::WithinAbs(47.5, 0.01));
-    CHECK_THAT(next->right.y, Catch::Matchers::WithinAbs(-1.0, 1.0e-3));
-    CHECK_THAT(next->down.x, Catch::Matchers::WithinAbs(1.0, 1.0e-3));
+    CHECK_THAT(float{next->texel.x}, Catch::Matchers::WithinAbs(48.5 + 64.0 * tile, 0.01));
+    CHECK_THAT(float{next->texel.y}, Catch::Matchers::WithinAbs(47.5, 0.01));
+    CHECK_THAT(float{next->right.y}, Catch::Matchers::WithinAbs(-1.0, 1.0e-3));
+    CHECK_THAT(float{next->down.x}, Catch::Matchers::WithinAbs(1.0, 1.0e-3));
     constexpr auto left = 1U << 3U;
     CHECK(((mutual[static_cast<std::size_t>(std::ranges::distance(rows.begin(), next))] & left) != 0U) == (tile == 0U));
     CHECK(at(30U, 40U) == rows.end());
@@ -105,8 +105,8 @@ TEST_CASE("a texel past the border goes on in the turned chart, in this tile pai
     REQUIRE(mesh_atlas_sites_read(atlas.get(), &all, 0U, sites.data(), nullptr) == mesh_status_done);
     packed_float4 place{};
     REQUIRE(mesh_sites_read(stage.scene.get(), &sites[40UZ * 64UZ + 20UZ], 1UZ, mesh_space_scene, &place, nullptr, nullptr, nullptr) == mesh_status_done);
-    CHECK_THAT(place.x, Catch::Matchers::WithinAbs(1.03125, 1.0e-4));
-    CHECK_THAT(place.y, Catch::Matchers::WithinAbs(0.46875, 1.0e-4));
+    CHECK_THAT(float{place.x}, Catch::Matchers::WithinAbs(1.03125, 1.0e-4));
+    CHECK_THAT(float{place.y}, Catch::Matchers::WithinAbs(0.46875, 1.0e-4));
     CHECK(place.w < 0.0F);
 }
 

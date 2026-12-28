@@ -111,6 +111,10 @@ struct mesh_atlas {
         return window.x <= raster.width && window.width <= raster.width - window.x && window.y <= raster.height && window.height <= raster.height - window.y;
     }
 
+    auto lies_within(const Eigen::Vector2f& texel) const -> bool {
+        return texel.x() >= 0.0F && texel.x() < static_cast<float>(raster.width) && texel.y() >= 0.0F && texel.y() < static_cast<float>(raster.height);
+    }
+
     auto lies_on(const geometry::meshes::Scene& scene, std::uint32_t body) const -> bool { return body < scene.bodies.size() && scene.bodies[body].shape == shape; }
 
     auto shows(std::uint32_t triangle) const -> bool;
