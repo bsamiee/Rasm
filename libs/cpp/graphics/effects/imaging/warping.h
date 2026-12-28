@@ -1,0 +1,189 @@
+#pragma once
+
+#include "graphics/effects/coverage.h"
+#include "graphics/imaging/warping/maps.h"
+#include "graphics/imaging/warping/pixel_sort.h"
+#include "graphics/imaging/warping/resampling.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#ifdef __METAL_VERSION__
+#include "graphics/effects/effect.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/textures.h"
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct effect_warp {
+    shader_varying share MEANING("Strength of the whole chain, 1 for the whole move and below 0 the other way");
+    Warp_sampling sampling;
+} effect_warp;
+
+typedef enum effect_plane_source : uint32_t {
+    effect_plane_source_rows MEANING("Four numbers a texel, which follow the record row by row"),
+    effect_plane_source_image MEANING("Picture bound to the effect"),
+    effect_plane_source_light MEANING("Light of the content as a height"),
+    effect_plane_source_coverage MEANING("Coverage as a height, whose record follows")
+} effect_plane_source;
+
+typedef struct effect_plane {
+    uint32_t width MEANING("Texels across the layer. Wide ones pass over what is finer. An image has its own");
+    uint32_t height;
+    effect_plane_source source;
+    uint32_t reserved;
+} effect_plane;
+
+typedef struct effect_ripples {
+    uint32_t count PARAMETER(parameter_unit_one, 0, warp_most_rows, "Ripples that follow the record");
+    uint32_t pinned MEANING("1 holds the edges of the picture still, 0 lets them ride the waves");
+} effect_ripples;
+
+typedef struct effect_emboss {
+    packed_float2 facing MEANING("Unit direction, right and down, in which a rise in light turns bright");
+    float strength MEANING("Light added for each unit of that rise, below 0 to press in") USUAL(0.0F, 4.0F);
+    float gray PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture's color that gives way to the middle");
+    float radius PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points on each side at which the light is compared") USUAL(0.5F, 4.0F);
+    float midpoint PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of that middle");
+} effect_emboss;
+
+static_assert(sizeof(effect_warp) == 176U && alignof(effect_warp) == 16U && __builtin_offsetof(effect_warp, sampling) == 64U);
+static_assert(sizeof(effect_plane) == 16U && alignof(effect_plane) == 4U);
+static_assert(sizeof(effect_ripples) == 8U && alignof(effect_ripples) == 4U);
+static_assert(sizeof(effect_emboss) == 24U && alignof(effect_emboss) == 4U);
+
+#ifdef __METAL_VERSION__
+template <typename Layer>
+struct Layer_plane {
+    const thread Layer_site<Layer>* at;
+    const device uchar* rows;
+    effect_plane record;
+
+    auto get_width() const -> uint { return record.source == effect_plane_source_image ? at->site.image.get_width() : record.width; }
+
+    auto get_height() const -> uint { return record.source == effect_plane_source_image ? at->site.image.get_height() : record.height; }
+
+    auto read(const uint2 texel) const -> float4 {
+        const Site site = with<&Site::position>(at->site, at->site.bounds.xy + (float2(texel) + 0.5F) / float2(record.width, record.height) * at->site.extent());
+        const auto raised = [](const float height) { return float4(0.0F, 0.0F, height, 1.0F); };
+        switch (record.source) {
+        case effect_plane_source_rows:
+            return float4(reinterpret_cast<const device packed_float4*>(rows)[texel.y * record.width + texel.x]);
+        case effect_plane_source_image:
+            return float4(site.image.read(texel));
+        case effect_plane_source_light:
+            return raised(straight_luma(site.linear(at->clamped(site.position))));
+        case effect_plane_source_coverage:
+            return raised(load_record<shader_coverage>(
+                rows, int(sizeof(shader_coverage)), [] { return 0.0F; }, [&](const shader_coverage field) { return covered(field, site, [&] { return at->clamped(site.position); }); }));
+        }
+    }
+};
+
+template <typename Layer>
+struct Layer_planes {
+    const thread Layer_site<Layer>* at;
+
+    auto operator()(const device uchar* const record) const -> Layer_plane<Layer> {
+        const device uchar* const plane = payload_after<Warp_picture>(record);
+        return {at, step_after<effect_plane>(plane), plane < next_record(record) ? *reinterpret_cast<const device effect_plane*>(plane) : effect_plane{}};
+    }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [CHAINS]
+
+template <typename Layer, typename Trace>
+[[gnu::always_inline]] static inline auto layer_place(const Layer_site<Layer> at, const Trace trace, const float2 start, const float2 period) -> Warp_place {
+    const Warp_point center = trace(start);
+    const float2 across = metal::dfdx(start);
+    const float2 down = metal::dfdy(start);
+    const metal::float2x2 moved(nearest_way(metal::dfdx(center.at), period), nearest_way(metal::dfdy(center.at), period));
+    const metal::float2x2 turned(float2(down.y, -across.y), float2(-down.x, across.x));
+    return {center.at, center.coverage, center.delay, moved * turned * safe_div(at.site.pixel, wedge(across, down)), metal::float2x2(0.0F)};
+}
+
+template <typename Trace>
+[[gnu::always_inline]] static inline auto layer_place(const Layer_site<Texture_layer> at, const Trace trace, const float2 start, const float2 period) -> Warp_place {
+    return warp_place(trace, start, float2(at.site.pixel), period);
+}
+
+template <typename Layer, typename Read>
+[[gnu::always_inline]] static inline auto drawn(const thread effect_warp& record, const Layer_site<Layer> at, const Effect_mask<Read> mask) -> float4 {
+    const Site site = at;
+    const Warp_sampling sampling = record.sampling;
+    const float2 extent = site.extent();
+    const float2 start = site.position - site.bounds.xy;
+    const float2 period = extent * float2(sampling.across == metal_wrap_mode_code_periodic, sampling.down == metal_wrap_mode_code_periodic);
+    const Layer_planes<Layer> planes{&at};
+    const auto strength = [&](const float2 point) __attribute__((always_inline)) {
+        const Site place = with<&Site::position>(site, site.bounds.xy + point);
+        return mask(place.position) * varied(sampling.share, point / extent) * varied(record.share, place, [&] { return at.clamped(place.position); });
+    };
+    const auto light = [&](const float2 point) { return site.linear(at.clamped(site.bounds.xy + point)); };
+    const auto content = [&](const float2 point) {
+        const float3 place = sampling.filter().wrapped(point / site.pixel, extent / site.pixel);
+        const float2 local = site.pixel * place.xy;
+        const float inset = 0.5F * site.pixel;
+        const float beyond = local.x - extent.x * metal::rint(local.x / extent.x);
+        const auto joined = [&] { return metal::mix(light(float2(extent.x - inset, local.y)), light(float2(inset, local.y)), 0.5F + 0.5F * beyond / inset); };
+        return place.z * (period.x > 0.0F && metal::abs(beyond) < inset ? joined() : light(local));
+    };
+    const auto read = [&](const float2 point, const float)
+                          __attribute__((always_inline)) { return period.x > 0.0F && sampling.feather > 0.0F ? joined_seam(point, extent.x, sampling.feather, content) : content(point); };
+    const auto chain = warp_chain_of(warp_moment_at(site.payload, metal::max(sampling.moments, 1U) / 2U), extent, period, planes);
+    const Warp_place place = layer_place(at, [&](const float2 point) __attribute__((always_inline)) { return warp_traced(chain, point, strength); }, start, period);
+    return site.shown(warp_exposed(sampling, site.payload, start, extent, period, site.pixel, place, planes, strength, read).light);
+}
+
+// --- [CRESTS]
+
+template <typename Layer, typename Read>
+[[gnu::always_inline]] static inline auto drawn(const effect_ripples record, const Layer_site<Layer> at, const Effect_mask<Read> mask) -> float4 {
+    const Site site = at;
+    const auto ripples = site.items<Warp_ripple>();
+    const float3 crest = fold(Steps<uint(warp_most_rows)>(record.count), float3(0.0F), [&](const uint index, const float3 held) {
+        const Warp_ripple ripple = ripples[index];
+        const float3 wave = warp_rippled(ripple, site.position - site.bounds.xy, site.extent());
+        return held + float3(wave.xy, ripple.light * metal::max(wave.z, 0.0F));
+    });
+    const float2 seen = site.position - mask.amount * crest.xy;
+    return lit_surface(site.encoding, record.pinned != 0U ? at.clamped(seen) : at.sample(seen), float3(mask.amount * crest.z));
+}
+
+// --- [LINES]
+
+template <typename Layer, typename Read>
+[[gnu::always_inline]] static inline auto drawn(const thread Spans_parameters& record, const Layer_site<Layer> at, const Effect_mask<Read> mask) -> float4 {
+    const Site site = at;
+    const uint2 picture = uint2(metal::max(metal::ceil(site.extent() / site.pixel), 1.0F));
+    const int2 pixel = int2(metal::floor(site.texel()));
+    const float2 heading = metal::abs(bearing(record.angle));
+    const auto lines = sorting::Lines::over(record.angle, picture, heading.y > heading.x ? picture.yx : picture);
+    const int2 place = lines.place(pixel);
+    const int line = lines.line(place);
+    const auto way = [&](const int index) { return site.pixel * float2(lines.pixel(int2(index, place.y)) - pixel); };
+    const auto light = [&](const int index) __attribute__((always_inline)) { return lines.line(int2(index, place.y)) == line ? site.linear(at.tap(way(index))) : float4(0.0F); };
+    const bool moves = mask.amount != 0.0F && metal::all(pixel >= 0 && pixel < int2(picture));
+    const int chosen = moves ? sorting::Spans::of(record, lines.reversed).sorted_place(int2(place.x, line), int(lines.upright ? picture.y : picture.x), light) : place.x;
+    return chosen == place.x ? at.center() : at.tap(mask.amount * way(chosen));
+}
+
+// --- [RELIEF]
+
+template <typename Layer>
+[[gnu::always_inline]] static inline auto drawn(const effect_emboss record, const Layer_site<Layer> at) -> float4 {
+    const Site site = at;
+    const auto relief = [&] {
+        const auto light = at.clamped_linear();
+        const float2 shift = record.radius * float2(record.facing);
+        const float4 high = light(site.position + shift);
+        const float4 low = light(site.position - shift);
+        return record.strength * (straight_luma(high) - straight_luma(low)) * metal::min(high.a, low.a);
+    };
+    const float shade = record.radius > 0.0F && record.strength != 0.0F ? relief() : 0.0F;
+    const float4 source = at.center();
+    const auto shaded = [&] { return site.shown(map_unpremultiplied(site.linear(source), [&](const float3 rgb) { return metal::mix(rgb, record.midpoint, record.gray) + shade; })); };
+    return source.a > 0.0F && (shade != 0.0F || record.gray > 0.0F) ? shaded() : source;
+}
+#endif

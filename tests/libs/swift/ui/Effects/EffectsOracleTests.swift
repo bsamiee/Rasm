@@ -21,7 +21,7 @@ struct EffectsOracleTests {
 
     @EffectChain private static func layeredBackdrop(withRelief: Bool) -> EffectChain {
         EffectChain(BlurEffect.Backdrop(radius: 14), id: "background")
-        withRelief ? EffectChain.buildExpression(WarpEffect.Emboss()) : EffectChain.buildBlock()
+        withRelief ? EffectChain.buildExpression(Emboss()) : EffectChain.buildBlock()
         EffectChain(BlurEffect.Backdrop(radius: 14), id: "foreground")
     }
 
@@ -60,7 +60,7 @@ struct EffectsOracleTests {
     }
 
     @Test func aCountOfACallerStaysWithinOneFrame() throws {
-        let waves = WarpEffect.WaveEquation(waves: WarpEffect.Wave(count: .max), rate: 1).layout(at: 0).count
+        let waves = Warp.Waves(count: .max, rate: 1).record(at: 0).count
         expectNoDifference(EffectBudget(maxBlurTaps: .max).maxBlurTaps, 256)
         expectNoDifference(waves, 64)
         #expect(throws: RenderingError.unmet(.capacity(255, limit: 64))) { try FinishingEffect.Stipple(dotCount: 10, radius: 1...2, rounds: 255, ink: .black, paper: .white).validate() }
@@ -167,10 +167,10 @@ struct EffectsOracleTests {
 
     // --- [RIPPLES]
 
-    @Test(arguments: [WarpEffect.Ripple.Style.water, .shockwave, .init(damping: 0)]) func aRippleEndsWhenItHasLeftTheView(_ style: WarpEffect.Ripple.Style) throws {
+    @Test(arguments: [Ripple.Style.water, .shockwave, .init(damping: 0)]) func aRippleEndsWhenItHasLeftTheView(_ style: Ripple.Style) throws {
         let size = CGSize(width: 320, height: 200)
-        let wave = WarpEffect.Ripple.Wave(style: style, origin: CGPoint(x: size.width / 2, y: size.height / 2), startTime: 2)
-        let window = try #require(WarpEffect.Ripple(waves: [wave]).animationWindows(in: EffectFrame(size: size))?.first)
+        let wave = Ripple.Wave(style: style, origin: CGPoint(x: size.width / 2, y: size.height / 2), startTime: 2)
+        let window = try #require(Ripple(waves: [wave]).animationWindows(in: EffectFrame(size: size))?.first)
         func strongest(after elapsed: Double) -> Double {
             let front = Double(style.speed) * elapsed
             let farthest = hypot(Double(size.width), Double(size.height)) / 2
@@ -183,12 +183,12 @@ struct EffectsOracleTests {
         #expect(strongest(after: duration + 0.1) < Double(style.threshold))
     }
 
-    @Test(arguments: [WarpEffect.Ripple.Style(wavelength: 0), .init(threshold: 0), .init(wavelength: -4, trail: 0, threshold: -1)]) func aRippleOfNoLengthOrLimitStillEndsAndDraws(
-        _ style: WarpEffect.Ripple.Style
+    @Test(arguments: [Ripple.Style(wavelength: 0), .init(threshold: 0), .init(wavelength: -4, trail: 0, threshold: -1)]) func aRippleOfNoLengthOrLimitStillEndsAndDraws(
+        _ style: Ripple.Style
     ) throws {
-        let wave = WarpEffect.Ripple.Wave(style: style, origin: CGPoint(x: 160, y: 100))
+        let wave = Ripple.Wave(style: style, origin: CGPoint(x: 160, y: 100))
         let window = try #require(wave.lifetime(in: CGSize(width: 320, height: 200)))
-        let record = wave.record(at: 0.1)
+        let record = wave.record(at: 0.1, over: SIMD2(320, 200))
         #expect(window.upperBound < 60)
         #expect(record.frequency.isFinite && record.amplitude.isFinite)
     }

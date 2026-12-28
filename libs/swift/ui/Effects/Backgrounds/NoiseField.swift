@@ -11,7 +11,7 @@ internal import simd
 
 @MemberwiseInit(.public) public struct NoiseField: ColorEffect {
     @MemberwiseInit(.public) public struct Bend: Equatable, Sendable {
-        public var noise: WarpEffect.Noise = .init()
+        public var noise: Noise = .init()
         public var reach: CGFloat = 0.05
     }
 
@@ -34,7 +34,7 @@ internal import simd
         public var bank: Float = 0
     }
 
-    public var noise: WarpEffect.Noise = .init()
+    public var noise: Noise = .init()
     public var cell: CGSize = CGSize(width: 0.2, height: 0.2)
     public var opacity: CGFloat = 0.5
     public var colors: [Color] = [.clear, Color(.sRGBLinear, white: 0.5, opacity: 0.25), .white]

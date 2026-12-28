@@ -142,7 +142,7 @@ public protocol BackgroundEffect: DrawnEffect {}
     public var flow: Float = 0.21
     public var rays: Float = 6
     public var rayDepth: Float = 0.88
-    public var octaves: WarpEffect.Octaves = .init(detail: 2, roughness: 0.52, lacunarity: 2.13)
+    public var octaves: Octaves = .init(detail: 2, roughness: 0.52, lacunarity: 2.13)
 
     public var drivers: EffectDriver { speed != 0 ? .clock : [] }
     public var authoredColors: Set<Color> { [sky, lower, upper] }
