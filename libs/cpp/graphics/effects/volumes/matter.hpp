@@ -110,6 +110,7 @@ struct Volume_fire {
 
 struct Volume_frame {
     effect_volume_view view;
+    shading_camera_view seen MEANING("Camera of the picture whose surfaces cut shafts, this one or the whole it is a tile of");
     uint32_t volumes;
     uint32_t lamps;
     uint32_t masks;
@@ -120,7 +121,7 @@ struct Volume_frame {
 };
 
 static_assert(sizeof(Volume_box) == 48U && sizeof(Volume_matter) == sizeof(effect_volume) + 304U && alignof(Volume_matter) == 8U);
-static_assert(sizeof(Volume_emitter) == 32U && sizeof(Volume_fire) == 120U && sizeof(Volume_frame) == 344U);
+static_assert(sizeof(Volume_emitter) == 32U && sizeof(Volume_fire) == 120U && sizeof(Volume_frame) == 504U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }

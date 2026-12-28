@@ -831,7 +831,9 @@ auto starry(Plan& plan, const Seen_sky& above, const effect_sky_night& night, co
     drawing.view = lens.view;
     const auto sprites = plan.run({.function = "effect_star_sprites", .grid = {drawing.capacity, 1U, 1U}, .cut = scheduling_axis_flags_x},
         buffer(std::uint64_t{drawing.capacity} * sizeof(effect_sprite)),
-        {.resources = {stars_of(plan, night, drawing.capacity), reads.depths, reads.cover}, .records = {Record{night}, Record{above.medium}, Record{above.sight}, Record{lens}}, .reach = {Reach{}}});
+        {.resources = {stars_of(plan, night, drawing.capacity), reads.depths, reads.cover},
+            .records = {Record{night}, Record{above.medium}, Record{above.sight}, Record{lens}},
+            .reach = {Reach{}, Reach{}, turned_reach(lens.view.camera.lens, effect_sky_star_support * night.spread + effect_sky_star_trail(night))}});
     const auto target = plan.wants(effect_sky_role_sky) ? plan.result(effect_sky_role_sky, plan.picture(scheduling_format_any)) : Resource::none;
     return drawn(plan, drawing, request, {.sprites = sprites, .scene = reads.sky}, {.picture = target}).picture;
 }
