@@ -52,7 +52,9 @@ typedef struct SUBJECT(form) material_clay {
     float hardening PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Natural logarithm of hardness gained for each share of its volume that closed") USUAL(1.0F, 4.0F);
     float bow PARAMETER(parameter_unit_per_meter, -5.0F, 5.0F, "Bend along and across its face once its skin has melted whole") USUAL(0.0F, 1.0F);
 #ifdef __METAL_VERSION__
-    auto open(const float kelvin) const -> float { return pores.knots.count > 0U ? pores(kelvin).x : 1.0F; }
+    [[gnu::noinline]] auto open(const float kelvin) const -> float { return pores.knots.count > 0U ? pores(kelvin).x : 1.0F; }
+
+    [[gnu::noinline]] auto shade(const float3 ground) const -> float3 { return body.matrix.body.stated() ? float3(body.matrix.body.solved().color) : ground; }
 
     auto length(const float left) const -> float {
         const auto solid = [&](const float share) { return 1.0F - metal::min(share * body.matrix.porosity, 0.9F); };
@@ -236,7 +238,7 @@ template <typename Entry, typename Rows>
     return row_at(rows, found < rows.count ? found + 1U : 1U);
 }
 
-inline auto material_kiln::exposure(const Unit_identity unit) const -> Kiln_exposure {
+[[gnu::noinline]] inline auto material_kiln::exposure(const Unit_identity unit) const -> Kiln_exposure {
     const uint named = row_where(lots, [&](const uint index) { return lots.first[index].name == unit.lot || lots.first[index].name == unit.kind; });
     const material_fired_lot lot = row_at(lots, named < lots.count ? named + 1U : 1U);
     const float4 departure = normal_draws(int2(as_type<int>(unit.element), 1), seed);
@@ -245,9 +247,9 @@ inline auto material_kiln::exposure(const Unit_identity unit) const -> Kiln_expo
     return {with<&material_fired_lot::mixture>(lot, mixture), temperature + lot.temperature + gradient * (unit.standing - 0.5F) + lot.spread * departure.w, departure};
 }
 
-inline auto material_kiln::distorted(const Unit_identity unit, const material_clay_rows& clays) const -> Unit_distortion {
+[[gnu::noinline]] inline auto material_kiln::distorted(const Unit_identity unit, const material_clay_rows& clays) const -> Unit_distortion {
     const Kiln_exposure piece = exposure(unit);
-    const auto response = [&](const uint name) {
+    const auto response = [&](const uint name) __attribute__((noinline)) {
         const material_clay clay = entry_named<material_clay>(clays, name);
         const float own = clay.open(piece.temperature);
         const float middle = clay.open(temperature);
@@ -344,9 +346,8 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
     return by_reference([&]() __attribute__((always_inline)) -> Fired_body {
         const Dual<2> kelvin = heat.temperature;
         const float lost = kelvin.variance + metal::length_squared(kelvin.slope) / 12.0F;
-        const auto shaded = [&](const field_response answer, const float3 over) {
-            return Band_spectrum::reflecting(tinted(own, answer.knots.count > 0U ? over * answer(kelvin.value, lost).rgb : over));
-        };
+        const auto shaded = [&](const field_response& answer, const float3 over)
+                                __attribute__((noinline)) { return Band_spectrum::reflecting(tinted(own, answer.knots.count > 0U ? over * answer(kelvin.value, lost).rgb : over)); };
         const Band_spectrum clean = shaded(tint, metal::any(float3(band) > 0.0F) ? metal::mix(float3(1.0F), float3(band), heat.band) : float3(1.0F));
         const Dual<2> left = pores.knots.count > 0U ? pores(kelvin) : Dual<2>(1.0F);
         const Fired_body aired{clean, porosity * left, hardness * hardened(left), melted(left)};
@@ -361,14 +362,13 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
         constexpr float glass_index = 1.52F;
         const material_fired_lot lot = piece.lot;
         const Kiln_heat heat = reached(held, piece);
-        const auto shade = [&](const material_clay& clay) { return clay.body.matrix.body.stated() ? float3(clay.body.matrix.body.solved().color) : held.surface.base.rgb; };
-        const float3 base = shade(first);
+        const float3 base = first.shade(held.surface.base.rgb);
         const Fired_body own = first.fired(base, held.pores, held.hardness, heat);
         const auto kneaded = [&]() __attribute__((always_inline)) {
             const bool even = lot.streak <= 0.0F;
             const Dual<2> share = even ? Dual<2>(lot.mixture) : patches(rough(held.stock, lot.streak, heat_hurst, branch(seed, 3U)), lot.mixture, 1.0F);
             const material_clay second = entry_named<material_clay>(clays, lot.second);
-            return own.joined(second.fired(shade(second), second.body.matrix.porosity, second.body.matrix.body.resistance(held.hardness), heat), share, even);
+            return own.joined(second.fired(second.shade(held.surface.base.rgb), second.body.matrix.porosity, second.body.matrix.body.resistance(held.hardness), heat), share, even);
         };
         const Fired_body body = lot.mixture > 0.0F ? kneaded() : own;
         const Band_spectrum grain = Pigment::from(held.bands()).absorption;
@@ -377,7 +377,7 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
         const Fired_body grained = with<&Fired_body::color>(body, Pigment{grain * burnt, 1.0F}.opaque());
         const auto figured = [&]() __attribute__((always_inline)) {
             const material_clay clay = entry_named<material_clay>(clays, drawing.clay);
-            return grained.joined(clay.fired(shade(clay), clay.body.matrix.porosity, clay.body.matrix.body.resistance(held.hardness), heat), drawing.share);
+            return grained.joined(clay.fired(clay.shade(held.surface.base.rgb), clay.body.matrix.porosity, clay.body.matrix.body.resistance(held.hardness), heat), drawing.share);
         };
         const Fired_body clay = drawing.share.value > 0.0F ? figured() : grained;
         const Dual<2> glass = clay.glass * heat.skin;

@@ -186,8 +186,8 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
 
     auto quoin(const int4 place, const material_unit_object& wall) const -> uint;
 
-    [[gnu::always_inline]] auto drawn(
-        const struct Unit_place& unit, const material_unit_object& wall, const uint object, const uint instance, const struct Unit_module& grid, const float2 middle) const -> struct Unit_draw;
+    [[gnu::noinline]] auto drawn(const struct Unit_place& unit, const material_unit_object& wall, const uint object, const uint instance, const struct Unit_module& grid, const float2 middle) const
+        -> struct Unit_draw;
 
     auto steps() const -> shading_pattern_steps;
 
