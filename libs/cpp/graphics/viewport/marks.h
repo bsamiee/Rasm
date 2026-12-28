@@ -1,7 +1,7 @@
 #pragma once
 
 #include "graphics/shading/camera.h"
-#include "graphics/shading/fields/hatch.h"
+#include "graphics/shading/fields/strokes.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "view.h"
@@ -149,7 +149,7 @@ template <typename Records>
             return fold(Steps<viewport_most_marks>(marks.count), premultiply(float4(marks.ground)), [&](const uint index, const float4 held) {
                 const viewport_mark mark = rows[index];
                 const bool chosen = (mark.material == viewport_every_surface || mark.material == surface.identity.material) && (mark.cut == viewport_every_surface || mark.cut == surface.identity.cut);
-                const auto inked = [&] { return source_over(held, premultiply(float4(mark.ink), shading::hatch_coverage(started(mark, axis, grown), at, across, darkness, branch(marks.seed, index)))); };
+                const auto inked = [&] { return source_over(held, premultiply(float4(mark.ink), hatch_coverage(started(mark, axis, grown), at, across, darkness, branch(marks.seed, index)))); };
                 return chosen ? inked() : held;
             });
         });

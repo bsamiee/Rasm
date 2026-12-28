@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #include "graphics/scheduling/plan.h"
-#include "graphics/shading/fields/hatch.h"
+#include "graphics/shading/fields/strokes.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

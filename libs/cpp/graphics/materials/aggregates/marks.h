@@ -10,7 +10,7 @@
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/gathering.h"
+#include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -127,7 +127,7 @@ template <typename Rich>
         const auto one = [&](const thread Impression& before, const Boolean_element<2> mark) -> Impression {
             const float3 middle(at.point.xy - mark.local.value() * mark.radius, at.point.z);
             const auto lying = [&] {
-                const float drawn = gathered_draw(mark.draw.w, middle.xy, float3(clustering.reach).xy, clustering.likeness, float2(0.0F), leans);
+                const float drawn = correlated_draw(mark.draw.w, middle.xy, float3(clustering.reach).xy, clustering.likeness, float2(0.0F), leans);
                 const auto local = rotation(-lay - turn * (2.0F * drawn - 1.0F)) * mark.local;
                 return squared(local[0]) + squared(local[1]) * (narrowing * narrowing);
             };
