@@ -47,24 +47,7 @@ from rasm.lighting_design.references.presets import DISTRIBUTIONS, GELS, read_se
 from rasm.lighting_design.references.setups import ReferenceLighting
 from rasm.lighting_design.rigs.placement import Rig
 from rasm.lighting_design.rigs.presets import Matched, RIGS
-from rasm.lights.linking import LINK_SETS, RECEIVERS
-from rasm.lights.placement import (
-    CARD_MATERIAL,
-    CARD_MESH,
-    LIGHT_DATA,
-    match_rig,
-    place_rig,
-    remove_rig,
-    RIG_CARDS,
-    RIG_COLLECTION,
-    RIG_EMPTY,
-    rig_frame,
-    RIG_LIGHTS,
-    RIG_WORLD,
-    RigAxes,
-    RigFocus,
-    StandingRig,
-)
+from rasm.lights.placement import match_rig, place_rig, remove_rig, RIG_EMPTY, rig_frame, RIG_OWNERSHIPS, RigAxes, RigFocus, StandingRig
 from rasm.rasters.color.processors import applied, REC709_SCENE, space_processor
 from rasm.rasters.sampling.noise import SEED_BOUND
 from rasm.records.faults import combined, Fault, Outcome, Reason, typed
@@ -143,22 +126,7 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
 
                 return RIG_SETTINGS.bound(addon).map(placed)
 
-            yield (
-                RIG_SETTINGS,
-                RIG_EMPTY,
-                RIG_LIGHTS,
-                LIGHT_DATA,
-                RIG_CARDS,
-                CARD_MESH,
-                CARD_MATERIAL,
-                RIG_COLLECTION,
-                RIG_WORLD,
-                LINK_SETS[RECEIVERS],
-                REFERENCE_IMAGE,
-                Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.Image,), referenced)),
-                self.panel,
-                self.references,
-            )
+            yield (RIG_SETTINGS, *RIG_OWNERSHIPS, REFERENCE_IMAGE, Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.Image,), referenced)), self.panel, self.references)
 
     @property
     def panel(self) -> Panel:
@@ -212,12 +180,6 @@ def rig_state(addon: Addon, holder: bpy.types.Object) -> Outcome[tuple[RecordPro
     return store.read(holder).map(lambda found: (store, found.default_with(RigState)))
 
 
-def keep_or_reset(addon: Addon, holder: bpy.types.Object) -> Outcome[bool]:
-    """Gives a rig the default settings where its own can't be read, and returns whether it kept its own."""
-    store = rig_store(addon)
-    return store.read(holder).map(lambda _: True).or_else_with(lambda _: store.write(holder, RigState()).map(lambda _: False))
-
-
 def stated_rig(state: RigState, reference: bpy.types.Image | None) -> Outcome[Rig]:
     """Returns the lamps a rig states, or those a matched rig takes from its reference image."""
     match state.rig, reference:
@@ -246,8 +208,8 @@ def place_from_settings(target: bpy.types.Object, existing: Option[bpy.types.Obj
             return rig_frame(depsgraph, members, target=target, focus=RigFocus(setup.focus), bone=setup.bone, axes=RigAxes(setup.axes), view=view)
 
         def stand(rig: Rig, at: tuple[Matrix, float]) -> Outcome[StandingRig]:
-            pose, reach = at
-            return place_rig(scene, rig, namespace=namespace, target=target, reach=reach, pose=pose, receivers=members if setup.linked else None, center=existing.to_optional(), scope=rollback)
+            pose, radius = at
+            return place_rig(scene, rig, namespace=namespace, target=target, radius=radius, pose=pose, receivers=members if setup.linked else None, center=existing.to_optional(), scope=rollback)
 
         def keep(standing: StandingRig) -> Outcome[tuple[bpy.types.Object, ...]]:
             if existing.is_some():
@@ -343,9 +305,14 @@ def rig_place(call: Call) -> Outcome[Finished]:
 
     def placed(target: bpy.types.Object) -> Outcome[Finished]:
         existing = RIG_EMPTY.find(call.addon.manifest.id, source=target)
-        kept = keep_or_reset(call.addon, existing.default_value(target))
-        lost = kept.map(lambda held: () if held else (("WARNING", "The settings of the rig could not be read, so it starts from the default ones"),))
-        return lost.bind(lambda notes: place_from_settings(target, existing, call.context, call.addon).map(lambda lights: Finished(reports=(("INFO", f"Placed {len(lights)} lights"), *notes))))
+        store, holder = rig_store(call.addon), existing.default_value(target)
+        readable = store.read(holder).is_ok()
+        notes = () if readable else (("WARNING", "The settings of the rig could not be read, so it starts from the default ones"),)
+        return (
+            (Ok(None) if readable else store.write(holder, RigState()))
+            .bind(lambda _: place_from_settings(target, existing, call.context, call.addon))
+            .map(lambda lights: Finished(reports=(("INFO", f"Placed {len(lights)} lights"), *notes)))
+        )
 
     return context_member(call.context, bpy.types.ViewLayer).bind(active_object).bind(lambda item: rig_target(call.addon, item)).bind(placed)
 

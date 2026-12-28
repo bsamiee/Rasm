@@ -5,7 +5,7 @@ from types import MappingProxyType
 from typing import Annotated, Final
 
 import bpy
-from expression import Ok, option
+from expression import Ok
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -21,6 +21,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import BpyStruct, context_member, struct_at
 from rasm.lights.linking import BLOCKERS, LINK_SETS, LINK_STATE, RECEIVERS
+from rasm.lights.panels.lists import active_item
 from rasm.records.faults import Outcome
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -54,7 +55,7 @@ class LightLinks(msgspec.Struct, frozen=True, kw_only=True):
     @staticmethod
     def _draw_set(link: Descriptor, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
         """Draws the collection of a set on the active object beside the buttons that link and unlink the selected ones."""
-        for emitter in context_member(context, bpy.types.ViewLayer).to_option().bind(lambda layer: option.of_optional(layer.objects.active)).to_list():
+        for emitter in active_item(addon, context).to_list():
             row = layout.row()
             row.column().template_light_linking_collection(row, emitter.light_linking, link.prop.identifier)
             buttons = row.column(align=True)

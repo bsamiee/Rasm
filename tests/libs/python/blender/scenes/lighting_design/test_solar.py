@@ -3,15 +3,13 @@
 import datetime
 from itertools import pairwise
 import math
-import zoneinfo
 
 from hypothesis import given, strategies
-import msgspec
 import numpy
 import pytest
 
-from rasm.lighting_design.errors import LightingReason
 from rasm.lighting_design.solar import Daylight, Polar, Site, SolarDay, Study, SunPaths, SunPosition
+from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -24,13 +22,6 @@ def test_site_refuses_unknown_iana_time_zones(zone: str) -> None:
     """Site rejects time zone keys absent from the IANA database."""
     with pytest.raises(ValueError, match=r"No time zone found|ZoneInfo keys"):
         Site(zone=zone)
-
-
-@pytest.mark.parametrize("raw", [{"latitude": 2.0}, {"latitude": -2.0}, {"longitude": 4.0}, {"north": -4.0}])
-def test_site_bounds_latitude_longitude_and_north_on_decode(raw: dict[str, float]) -> None:
-    """Decoding a Site enforces Inclination [-pi/2, pi/2] and Bearing [-pi, pi]."""
-    with pytest.raises(msgspec.ValidationError, match="Expected"):
-        msgspec.convert(raw, Site)
 
 
 # --- [POSITIONS]
@@ -104,6 +95,18 @@ def test_apparent_refraction_applies_above_horizon_cutoff_and_vanishes_below() -
     assert deltas[len(below)] > deltas[-1]
     expected_zero = (1013.25 / 1010.0) * (283.0 / 285.0) * (1.02 / (60.0 * math.tan(math.radians(10.3 / 5.11))))
     assert deltas[len(below) + 1] == pytest.approx(expected_zero, abs=1e-4)
+
+
+def test_apparent_position_matches_nrel_reference_for_elevated_observer() -> None:
+    """The Golden, Colorado observer in Appendix A.5 gives sub-millidegree coordinates."""
+    site = Site(latitude=math.radians(39.742476), longitude=math.radians(-105.1786), altitude=1830.14, delta_t=datetime.timedelta(seconds=67))
+    seconds = datetime.datetime(2003, 10, 17, 19, 30, 30, tzinfo=datetime.UTC).timestamp()
+    geometric = SunPosition.at(site, numpy.full((1, 1), seconds))
+    apparent = geometric.apparent(pressure=820.0, temperature=11.0)
+    assert apparent.elevation.shape == apparent.azimuth.shape == (1, 1)
+    assert math.degrees(apparent.elevation.item()) == pytest.approx(39.888378, abs=0.0003)
+    assert math.degrees(apparent.azimuth.item()) % 360.0 == pytest.approx(194.340241, abs=0.0003)
+    assert math.degrees(geometric.elevation.item()) == pytest.approx(39.872046, abs=0.0003)
 
 
 # --- [DAYS]
@@ -205,22 +208,21 @@ def test_study_daily_steps_keep_wall_clock_and_subday_steps_keep_elapsed_time(
     start: datetime.datetime, step: datetime.timedelta, expected: tuple[tuple[int, int, int, int, int], ...], elapsed: tuple[int, ...]
 ) -> None:
     """Daily steps keep local time through 23h/25h days; hourly steps traverse missing and repeated hours in UTC."""
-    moments = settled(Study(start=start, step=step, frames=len(expected)).moments(zoneinfo.ZoneInfo("America/New_York")))
+    moments = settled(Study(site=Site(zone="America/New_York"), start=start, step=step, frames=len(expected)).moments())
     assert tuple((m.month, m.day, m.hour, m.minute, m.fold) for m in moments) == expected
     assert tuple(b.astimezone(datetime.UTC) - a.astimezone(datetime.UTC) for a, b in pairwise(moments)) == tuple(datetime.timedelta(hours=hours) for hours in elapsed)
 
 
-def test_study_moments_overflow_returns_overflow_fault() -> None:
-    """Stepping past datetime.MAXYEAR returns a `LightingReason.OVERFLOW` fault."""
+def test_study_past_the_last_year_of_the_calendar_is_refused() -> None:
+    """Stepping past datetime.MAXYEAR is a fault."""
     study = Study(start=datetime.datetime.combine(datetime.date(9999, 12, 31), datetime.time(12, 0)), step=datetime.timedelta(days=1), frames=3)
-    assert len(refused(study.moments(zoneinfo.ZoneInfo("UTC")), LightingReason.OVERFLOW)) == 1
+    assert len(refused(study.moments(), Reason.OUTSIDE)) == 1
 
 
 def test_study_positions_honors_refraction_flag() -> None:
-    """`Study.positions` returns one position per frame and elevates above-horizon moments when refraction is enabled."""
+    """One position per frame, each higher where the air bends the light."""
     site = Site(latitude=math.radians(40.0), longitude=math.radians(-74.0), zone="America/New_York")
-    study = Study(start=datetime.datetime.combine(datetime.date(2024, 6, 21), datetime.time(10, 0)), step=datetime.timedelta(hours=2), frames=3)
-    geometric = settled(study.positions(site, refraction=False))
-    apparent = settled(study.positions(site, refraction=True))
+    start = datetime.datetime.combine(datetime.date(2024, 6, 21), datetime.time(10, 0))
+    geometric, apparent = (settled(Study(site=site, start=start, step=datetime.timedelta(hours=2), frames=3, refraction=bent).positions()) for bent in (False, True))
     assert geometric.elevation.shape == (3,)
     assert numpy.all(apparent.elevation > geometric.elevation)

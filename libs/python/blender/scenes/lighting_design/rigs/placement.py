@@ -13,7 +13,6 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.lighting_design.errors import LightingReason
 from rasm.lighting_design.rigs.emitters import AmbientLight, Angle, Area, Card, Emitter, Light, LightRole, Radii
 from rasm.rasters.color.colorimetry import Rgb
 from rasm.rasters.color.processors import luma, processor, WorkingSpace
@@ -38,21 +37,6 @@ class PlacedLight(msgspec.Struct, frozen=True, kw_only=True):
     distance: Positive
     irradiance: NonNegative
 
-    @classmethod
-    def from_power(cls, light: Light, distance: float, power: float, /) -> Outcome[Self]:
-        """Places a lamp of known watts, or watts per square meter for a sun, before its stops."""
-        return _finite(light, "watts per square meter", lambda: power * math.exp2(light.stops) / light.flux(distance)).map(lambda held: cls(light=light, distance=distance, irradiance=held))
-
-    @property
-    def location(self) -> tuple[float, float, float]:
-        """Meters from the target to its right, up, and back toward the camera."""
-        return self.light.location(self.distance)
-
-    @property
-    def width(self) -> float:
-        """Meters across the lamp."""
-        return self.light.width(self.distance)
-
     @property
     def power(self) -> Outcome[float]:
         """Radiant watts before the lamp's stops, or watts per square meter for a sun."""
@@ -65,16 +49,6 @@ class PlacedCard(msgspec.Struct, frozen=True, kw_only=True):
     card: Card
     distance: Positive
 
-    @property
-    def location(self) -> tuple[float, float, float]:
-        """Meters from the target to its right, up, and back toward the camera."""
-        return self.card.location(self.distance)
-
-    @property
-    def width(self) -> float:
-        """Meters across the card."""
-        return self.card.width(self.distance)
-
 
 class Background(msgspec.Struct, frozen=True, kw_only=True):
     """Uniform world radiance."""
@@ -85,22 +59,11 @@ class Background(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class PlacedRig(msgspec.Struct, frozen=True, kw_only=True):
-    """Lamps, cards and sky around a target of a radius in meters."""
+    """Lamps, cards and sky around a target."""
 
-    radius: Positive
     lights: tuple[PlacedLight, ...] = ()
     cards: tuple[PlacedCard, ...] = ()
     background: Background | None = None
-
-    def filtered(self, gel: Rgb, /) -> Self:
-        """Puts a color over every lamp and the sky, each primary multiplied by its own number."""
-
-        def through(color: Rgb) -> Rgb:
-            return color[0] * gel[0], color[1] * gel[1], color[2] * gel[2]
-
-        lights = tuple(msgspec.structs.replace(held, light=msgspec.structs.replace(held.light, color=through(held.light.color))) for held in self.lights)
-        sky = self.background
-        return msgspec.structs.replace(self, lights=lights, background=None if sky is None else msgspec.structs.replace(sky, color=through(sky.color)))
 
 
 # --- [RIGS]
@@ -111,27 +74,19 @@ class Fixture(msgspec.Struct, frozen=True, kw_only=True):
 
     role: LightRole
     offset: tuple[Finite, Finite, Finite]
-    power: NonNegative
+    power: Positive
     width: NonNegative
     temperature: Positive | None = None
     emitter: Emitter = Area()
 
-    @property
-    def distance(self) -> float:
-        """Meters from the target."""
-        return math.hypot(*self.offset)
-
-    @property
-    def light(self) -> Light:
-        """Lamp by its angle and the angular diameter its width spans."""
-        right, away, up = self.offset
-        ratio = self.width / 2.0 / self.distance
-        half = math.atan(ratio) if isinstance(self.emitter, Area) else math.asin(min(1.0, ratio))
-        return Light(role=self.role, emitter=self.emitter, azimuth=math.atan2(right, -away), elevation=math.atan2(up, math.hypot(right, away)), size=2.0 * half, temperature=self.temperature)
-
     def placed(self) -> Outcome[PlacedLight]:
-        """Places the lamp where and as bright as it was measured."""
-        return PlacedLight.from_power(self.light, self.distance, self.power)
+        """Places the lamp where and as bright as it was measured, by its angle and the angular diameter its width spans."""
+        right, away, up = self.offset
+        distance = math.hypot(*self.offset)
+        ratio = self.width / 2.0 / distance
+        half = math.atan(ratio) if isinstance(self.emitter, Area) else math.asin(min(1.0, ratio))
+        light = Light(role=self.role, emitter=self.emitter, azimuth=math.atan2(right, -away), elevation=math.atan2(up, math.hypot(right, away)), size=2.0 * half, temperature=self.temperature)
+        return _finite(light, "watts per square meter", lambda: self.power / light.flux(distance)).map(lambda delivered: PlacedLight(light=light, distance=distance, irradiance=delivered))
 
 
 class Rig(Case, frozen=True, kw_only=True):
@@ -150,13 +105,14 @@ class Rig(Case, frozen=True, kw_only=True):
     cards: tuple[Card, ...] = ()
 
     @classmethod
-    def measured(cls, key: Fixture, /, *others: Fixture) -> Self:
+    def measured(cls, key: Fixture, /, *others: Fixture) -> Outcome[Self]:
         """Returns the rig of measured lamps at the lux the key delivers, every other lamp in stops against it."""
-        lights = tuple(fixture.light for fixture in (key, *others))
-        delivered = tuple(fixture.power / light.flux(fixture.distance) for fixture, light in zip((key, *others), lights, strict=True))
-        return cls(
-            illuminance=delivered[0] * LUMENS_PER_WATT, lights=tuple(msgspec.structs.replace(light, stops=math.log2(share / delivered[0])) for light, share in zip(lights, delivered, strict=True))
-        )
+
+        def stated(placed: tuple[PlacedLight, ...]) -> Self:
+            delivered = placed[0].irradiance
+            return cls(illuminance=delivered * LUMENS_PER_WATT, lights=tuple(msgspec.structs.replace(held.light, stops=math.log2(held.irradiance / delivered)) for held in placed))
+
+        return accumulated(fixture.placed() for fixture in (key, *others)).map(stated)
 
     # --- [ANGLES]
 
@@ -191,8 +147,8 @@ class Rig(Case, frozen=True, kw_only=True):
 
     # --- [PLACEMENT]
 
-    def place(self, radius: float, config: PyOpenColorIO.Config, /, *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[PlacedRig]:
-        """Places the rig around a target of a radius in meters, with its colors graded in the working space."""
+    def place(self, radius: float, config: PyOpenColorIO.Config, /, *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR, gel: Rgb = (1.0, 1.0, 1.0)) -> Outcome[PlacedRig]:
+        """Places the rig around a target of a radius in meters, the colors of its lamps and sky graded in the working space and then seen through a gel."""
         sky = self.ambient
         colors = numpy.asarray((*(light.color for light in self.lights), *(() if sky is None else (sky.color,))), dtype=numpy.float32).reshape(-1, 3)
 
@@ -201,6 +157,7 @@ class Rig(Case, frozen=True, kw_only=True):
                 PyOpenColorIO.MatrixTransform.Fit(newMin=[max(0.0, 1.0 - self.color_strength)] * 3 + [0.0]),
                 PyOpenColorIO.MatrixTransform.Sat(max(self.color_strength, 1.0) * self.color_saturation, weights.tolist()),
                 PyOpenColorIO.RangeTransform(minInValue=0.0, minOutValue=0.0),
+                PyOpenColorIO.MatrixTransform.Scale([*gel, 1.0]),
             ])
             return processor(config, grade).bind(
                 lambda built: catch(msgspec.convert, exception=msgspec.ValidationError)(applied(built.getDefaultCPUProcessor(), colors).tolist(), type=tuple[Rgb, ...]).map_error(
@@ -208,31 +165,30 @@ class Rig(Case, frozen=True, kw_only=True):
                 )
             )
 
-        def placed(held: tuple[Rgb, ...], distance: float, cards: tuple[PlacedCard, ...]) -> Outcome[PlacedRig]:
-            lights = accumulated(
-                self.irradiance(light).map(lambda irradiance: PlacedLight(light=msgspec.structs.replace(light, color=color), distance=distance, irradiance=irradiance))
-                for light, color in zip(self.lights, held)
-            )
-            if sky is None:
-                return lights.map(lambda lamps: PlacedRig(radius=radius, lights=lamps, cards=cards))
-            strength = _finite(sky, "world radiance", lambda: self.illuminance / LUMENS_PER_WATT / math.pi * math.exp2(sky.stops))
-            return combined(lights, strength).map(
-                lambda lamps, radiance: PlacedRig(radius=radius, lights=lamps, cards=cards, background=Background(color=held[-1], temperature=sky.temperature, strength=radiance))
-            )
-
-        def standing(radii: float) -> Outcome[float]:
+        def meters(radii: float) -> Outcome[float]:
             return _finite(self, "meters", lambda: radii * radius)
 
-        cards = accumulated(standing(card.distance).map(lambda meters: PlacedCard(card=card, distance=meters)) for card in self.cards)
-        return combined(luma(config, working).bind(graded), standing(self.distance), cards).bind(placed)
+        def placed(tints: tuple[Rgb, ...], distance: float, cards: tuple[PlacedCard, ...]) -> Outcome[PlacedRig]:
+            lights = accumulated(
+                self.irradiance(light).map(lambda irradiance: PlacedLight(light=msgspec.structs.replace(light, color=tint), distance=distance, irradiance=irradiance))
+                for light, tint in zip(self.lights, tints)
+            )
+            strength: Outcome[float] = Ok(0.0) if sky is None else _finite(sky, "world radiance", lambda: self.illuminance / LUMENS_PER_WATT / math.pi * math.exp2(sky.stops))
+            return combined(lights, strength).map(
+                lambda lamps, radiance: PlacedRig(lights=lamps, cards=cards, background=None if sky is None else Background(color=tints[-1], temperature=sky.temperature, strength=radiance))
+            )
+
+        cards = accumulated(meters(card.distance).map(lambda distance: PlacedCard(card=card, distance=distance)) for card in self.cards)
+        return combined(luma(config, working).bind(graded), meters(self.distance), cards).bind(placed)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _finite(subject: object, unit: str, value: Callable[[], float], /) -> Outcome[float]:
-    overflowed = partial(Fault.of, LightingReason.OVERFLOW, subject, member=unit)
-    return catch(value, exception=ArithmeticError)().map_error(overflowed).filter_with(math.isfinite, overflowed)
+    """Returns a number float64 holds, or a fault over the subject that asks for more."""
+    refused = partial(Fault.of, Reason.OUTSIDE, subject, member=f"finite {unit}")
+    return catch(value, exception=ArithmeticError)().map_error(refused).filter_with(math.isfinite, refused)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

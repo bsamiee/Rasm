@@ -15,9 +15,9 @@ from rasm.blender_host.windows import drawn_texts, Window
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.writes import write
-from rasm.lights.groups import light_groups_assign, light_split, light_split_toggle, light_unsplit
+from rasm.lights.panels.groups import light_groups_assign, light_split, light_split_toggle, light_unsplit
 from rasm.lights.panels.lists import light_bulk, light_solo, light_unsolo, LightList
-from rasm.lights.panels.sun import sun_place, sun_remove, SUN_SETTINGS
+from rasm.lights.panels.world import sun_place, sun_remove, SUN_SETTINGS
 from rasm.records.faults import Reason
 from rasm.render.cameras.framing import framed, widened
 from rasm.testing.outcomes import refused, settled

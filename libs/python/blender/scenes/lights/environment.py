@@ -1,20 +1,34 @@
-"""What a world shows to light, camera, reflection and transmission rays, with the sky models it can show and the angles of their suns."""
+"""What a world shows to light, camera, reflection and transmission rays, and the nodes that show it."""
 
+from collections.abc import Mapping
+from contextlib import ExitStack
 from enum import Enum
+from functools import reduce
+from itertools import starmap
+from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Final
 
 import bpy
-from expression import Option, Some
+from expression import NOTHING, option, Some
 from mathutils import Color
+import numpy
 
+from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.definitions import redeclared
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
-from rasm.lights.photometry import TEMPERATURE
-from rasm.nodes.expressions.values import Expr
+from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import write
+from rasm.lighting_design.solar import SunPosition
+from rasm.lights.emitters import TEMPERATURE, tinted
+from rasm.nodes.expressions.values import Expr, Input, mix
 from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.settings.images import FileImage
+from rasm.nodes.trees.reconciliation import reconcile_tree
+from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
+from rasm.records.transactions import commit
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -72,6 +86,7 @@ class RaySlot(Enum):
 
 
 SKY_TYPE: Final = Descriptor.of(bpy.types.ShaderNodeTexSky, "sky_type", bpy.types.EnumProperty).prop
+SUN_SIZE: Final = Descriptor.of(bpy.types.ShaderNodeTexSky, "sun_size", bpy.types.FloatProperty).prop
 
 MODES: Final = enum_items((*SKY_TYPE.enum_items, *((source.name, *source.value) for source in BackdropSource)))
 
@@ -97,9 +112,9 @@ class Backdrop(bpy.types.PropertyGroup):
     sky: Annotated[Sky, bpy.props.PointerProperty(type=Sky, name="Sky")]
 
     @property
-    def sky_model(self) -> Option[str]:
-        """Native sky model when the source renders an atmosphere."""
-        return Some(self.source).filter(SKY_FIELDS.__contains__)
+    def sky_model(self) -> str:
+        """Native sky model the source renders, Blender's own choice for a source without an atmosphere."""
+        return self.source if self.source in SKY_FIELDS else SKY_TYPE.default
 
 
 class Environment(bpy.types.PropertyGroup):
@@ -113,12 +128,6 @@ class Environment(bpy.types.PropertyGroup):
     use_transmission: Annotated[bool, bpy.props.BoolProperty(name="Transmission", description="Show another source through transmissive materials")]
     transmission: Annotated[Backdrop, bpy.props.PointerProperty(type=Backdrop, name="Transmission")]
 
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-SKY_DEFAULT: Final = SKY_TYPE.default
-
-SUN_SIZE: Final = Descriptor.of(bpy.types.ShaderNodeTexSky, "sun_size", bpy.types.FloatProperty).prop
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -137,6 +146,64 @@ def active_slots(environment: Environment) -> tuple[tuple[RaySlot, Backdrop], ..
         (RaySlot.CAMERA, environment.use_camera, environment.camera),
     )
     return tuple((slot, backdrop) for slot, shown, backdrop in slots if shown)
+
+
+def write_environment(world: bpy.types.World, environment: Environment, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[None]:
+    """Brings the nodes of a world to its environment settings, and the sun EEVEE takes from it to the disc of its sky."""
+    primary = environment.lighting
+    angle: dict[str, Value] = {"sun_angle": primary.sky.sun_size} if angular_sky(primary.source) and primary.sky.sun_disc else {}
+    with ExitStack() as rollback:
+        return commit(reconcile_tree(_world_output(environment), world, namespace, scope=rollback).bind(lambda _: write(world, angle, scope=rollback)).map(lambda _: None), rollback, scope)
+
+
+def _world_output(environment: Environment, /) -> Expr:
+    """Builds the output of a world from its switched-on ray slots, each source node under its slot key."""
+    window = Expr(kind=bpy.types.ShaderNodeTexCoord, socket="Window", socket_type=bpy.types.NodeSocketVector)
+
+    def image(kind: type[bpy.types.Node], key: Identifier, backdrop: Backdrop, inputs: tuple[tuple[str, Input], ...], members: Mapping[str, Value]) -> Expr:
+        path = NOTHING if backdrop.image is not None else option.of_optional(backdrop.path or None)
+        held: dict[str, Value] = {"image": None if backdrop.image is None else IdName.of(backdrop.image)} if path.is_none() else {}
+        content = path.map(lambda chosen: FileImage(path=Path(bpy.path.abspath(chosen))))
+        return Expr(kind=kind, inputs=inputs, members={**members, **held}, content=content, socket="Color", socket_type=bpy.types.NodeSocketColor, key=Some(key))
+
+    def sourced(key: Identifier, backdrop: Backdrop) -> Input:
+        match BackdropSource.__members__.get(backdrop.source):
+            case BackdropSource.COLOR:
+                return (*backdrop.color[:], 1.0)
+            case BackdropSource.HDRI:
+                rotated: dict[str, Value] = dict[str, Value]() if backdrop.use_sun else {"texture_mapping.rotation": (0.0, 0.0, backdrop.rotation)}
+                return image(bpy.types.ShaderNodeTexEnvironment, key, backdrop, (), {"projection": backdrop.projection, **rotated})
+            case BackdropSource.GRADIENT:
+                return mix(window["Y"], (*backdrop.bottom[:], 1.0), (*backdrop.top[:], 1.0)).keyed(key)
+            case BackdropSource.IMAGE:
+                return image(bpy.types.ShaderNodeTexImage, key, backdrop, (("Vector", window),), {})
+            case None:
+                model, sky = backdrop.sky_model, backdrop.sky
+                scattering = {field: Descriptor(root=Sky, prop=SKY[field]).read(sky) for field in SKY_FIELDS[model]}
+                legacy = (
+                    {"sun_direction": tuple(map(float, SunPosition.toward(numpy.asarray(-sky.sun_rotation), numpy.asarray(sky.sun_elevation))))}
+                    if "sun_direction" in scattering and not sky.is_property_set("sun_direction")
+                    else {}
+                )
+                members: dict[str, Value] = {"sky_type": model, "texture_mapping.rotation": (0.0, 0.0, 0.0), **scattering, **legacy}
+                return Expr(kind=bpy.types.ShaderNodeTexSky, members=members, socket="Color", socket_type=bpy.types.NodeSocketColor, key=Some(key))
+
+    def background(source: Input, backdrop: Backdrop) -> Expr:
+        color = tinted(mix(1.0, source, (*backdrop.tint[:], 1.0), blend="MULTIPLY"), backdrop.temperature if backdrop.use_temperature else None)
+        return Expr.of(bpy.types.ShaderNodeBackground, color, backdrop.strength, socket_type=bpy.types.NodeSocketShader)
+
+    def override(slot: RaySlot, backdrop: Backdrop) -> tuple[Input, Input]:
+        source = sourced(slot.source, backdrop)
+        mask = slot.mask * source.at("Alpha", bpy.types.NodeSocketFloat) if backdrop.use_alpha and isinstance(source, Expr) and source.kind is bpy.types.ShaderNodeTexImage else slot.mask
+        return mask, background(source, backdrop)
+
+    def joined_ray(shader: Expr, shown: tuple[Input, Input]) -> Expr:
+        mask, alternate = shown
+        return Expr.of(bpy.types.ShaderNodeMixShader, mask, shader, alternate, socket_type=bpy.types.NodeSocketShader)
+
+    (first, lighting), *overrides = active_slots(environment)
+    surface = reduce(joined_ray, starmap(override, overrides), background(sourced(first.source, lighting), lighting))
+    return Expr(kind=bpy.types.ShaderNodeOutputWorld, inputs=(("Surface", surface),), members={"is_active_output": True})
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

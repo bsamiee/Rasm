@@ -1,6 +1,5 @@
-"""Light group membership by rule, member selection, and lobe split children."""
+"""Light groups in panels: membership by rule, the selection of a group, and lights split into a group for each kind of ray."""
 
-from collections import defaultdict
 from contextlib import ExitStack
 from enum import StrEnum
 from functools import partial
@@ -9,7 +8,6 @@ from typing import Annotated, ClassVar, Final
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
-from expression.collections import seq
 from mathutils import Matrix
 import msgspec
 
@@ -22,7 +20,7 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.ids.blocks import remove_ids
-from rasm.datablocks.ids.ownership import Ownership, OwnershipTag, Persistence
+from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.scopes import active_object, Scenes
 from rasm.datablocks.objects.collections import change_members
 from rasm.datablocks.objects.creation import create_object
@@ -36,9 +34,10 @@ from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.recovery import RevertibleEdit
 from rasm.lights.emitters import effective_worlds, emitting, light_group, Lobe, objects_in
-from rasm.lights.panels.lists import select_only
+from rasm.lights.panels.lists import active_item, select_only
 from rasm.records.faults import accumulated, combined, completed, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Name
+from rasm.records.iterables import grouped
 from rasm.records.names import label
 from rasm.records.transactions import commit
 
@@ -110,7 +109,7 @@ class LightGroups(msgspec.Struct, frozen=True, kw_only=True):
         return Panel(
             key="light_groups",
             items=(
-                Property(DataPath(bpy.types.Object, "lightgroup", owner=_active_object), search=DataPath(bpy.types.ViewLayer, "lightgroups")),
+                Property(DataPath(bpy.types.Object, "lightgroup", owner=active_item), search=DataPath(bpy.types.ViewLayer, "lightgroups")),
                 *(Button(command) for command in (light_groups_assign, light_group_select, light_split, light_split_toggle, light_unsplit)),
             ),
             default_closed=True,
@@ -122,28 +121,15 @@ class LightGroups(msgspec.Struct, frozen=True, kw_only=True):
 # --- [LOOKUPS]
 
 
-def _active_object(_addon: Addon, context: bpy.types.Context) -> Option[bpy.types.Object]:
-    return context_member(context, bpy.types.ViewLayer).to_option().bind(lambda layer: option.of_optional(layer.objects.active))
-
-
-def selected_lights(view_layer: bpy.types.ViewLayer) -> dict[bpy.types.Object, bpy.types.Light]:
-    """Returns selected objects with light data."""
-    return {item: light for item in view_layer.objects.selected if isinstance(light := item.data, bpy.types.Light)}
+def selected_lights(view_layer: bpy.types.ViewLayer, addon: Addon) -> dict[bpy.types.Object, dict[bpy.types.Object, int | None]]:
+    """Returns the selected lights, each with its split children by the slot of their lobe."""
+    children = grouped((tag.source, (item, tag.slot)) for item, tag in LightGroups.children.blocks(addon.manifest.id))
+    return {item: dict(children.get(item, ())) for item in view_layer.objects.selected if isinstance(item.data, bpy.types.Light)}
 
 
 def selected_splits(view_layer: bpy.types.ViewLayer, addon: Addon) -> dict[bpy.types.Object, tuple[bpy.types.Object, ...]]:
-    """Returns selected split lights in selection order with children."""
-    selected = selected_lights(view_layer)
-    children = _split_children(selected, addon)
-    return {master: tuple(item for item, _ in children[master]) for master in selected if master in children}
-
-
-def _split_children(selected: dict[bpy.types.Object, bpy.types.Light], addon: Addon, /) -> dict[bpy.types.Object, list[tuple[bpy.types.Object, OwnershipTag]]]:
-    """Indexes selected masters' marked children in data-block order."""
-    children: defaultdict[bpy.types.Object, list[tuple[bpy.types.Object, OwnershipTag]]] = defaultdict(list)
-    held = LightGroups.children.blocks(addon.manifest.id) if selected else ()
-    seq.iter(lambda row: children[row[0]].append(row[1]))((master, (item, mark)) for item, mark in held if isinstance(master := mark.source, bpy.types.Object) and master in selected)
-    return children
+    """Returns the selected lights that are split, each with its children."""
+    return {master: tuple(children) for master, children in selected_lights(view_layer, addon).items() if children}
 
 
 # --- [COMMANDS]
@@ -203,7 +189,7 @@ def light_split(call: Call[Split]) -> Outcome[OperatorResult]:
     visibility = RevertibleEdit.of(addon.manifest.id, owner.key)
     hidden = Snapshot.of(bpy.types.Object, {"hide_render": True})
 
-    def split(view_layer: bpy.types.ViewLayer, master: bpy.types.Object, light: bpy.types.Light, stale: tuple[bpy.types.Object, ...]) -> Outcome[int]:
+    def split(view_layer: bpy.types.ViewLayer, master: bpy.types.Object, stale: tuple[bpy.types.Object, ...]) -> Outcome[int]:
         group, holders = light_group(master.lightgroup or master.name), tuple(master.users_collection)
 
         def child(home: bpy.types.Collection, links: Snapshot, lobe: Lobe) -> Outcome[bpy.types.Object]:
@@ -217,7 +203,7 @@ def light_split(call: Call[Split]) -> Outcome[OperatorResult]:
             state = ObjectState(values={"parent": master, **values}, placement=Matrix.Identity(4), hidden=True)
             return (
                 owner
-                .acquire(addon.manifest.id, lambda: create_object(f"{master.name} {lobe.label}", light, home), source=master, slot=lobe.slot, scope=rollback)
+                .acquire(addon.manifest.id, lambda: create_object(f"{master.name} {lobe.label}", master.data, home), source=master, slot=lobe.slot, scope=rollback)
                 .bind(lambda item: accumulated(change_members(collection, link=(item,), scope=rollback) for collection in holders).map(lambda _: item))
                 .bind(lambda item: accumulated((state.apply(item, (view_layer,)).map(lambda _: None), links.apply(item.light_linking).outcome)).map(lambda _: item))
             )
@@ -232,11 +218,9 @@ def light_split(call: Call[Split]) -> Outcome[OperatorResult]:
             )
 
     def selected(layer: bpy.types.ViewLayer) -> Outcome[OperatorResult]:
-        masters = selected_lights(layer)
-        if not masters:
-            return Ok(Cancelled(reason="No light selected"))
-        children = _split_children(masters, addon)
-        return accumulated(split(layer, master, light, tuple(item for item, mark in children.get(master, ()) if mark.slot not in kept)) for master, light in masters.items()).map(lambda _: Finished())
+        lights = selected_lights(layer, addon)
+        parts = (split(layer, master, tuple(item for item, slot in children.items() if slot not in kept)) for master, children in lights.items())
+        return accumulated(parts).map(lambda _: Finished()) if lights else Ok(Cancelled(reason="No light selected"))
 
     return context_member(call.context, bpy.types.ViewLayer).bind(selected)
 
@@ -258,15 +242,11 @@ def light_unsplit(call: Call) -> Outcome[OperatorResult]:
     """Removes split children and renders selected lights again."""
 
     def removed(view_layer: bpy.types.ViewLayer) -> Outcome[OperatorResult]:
-        match selected_splits(view_layer, call.addon):
-            case held if held:
-                addon = call.addon
-                recovery = RevertibleEdit.of(addon.manifest.id, LightGroups.children.key)
-                with ExitStack() as rollback:
-                    changes = completed(recovery.revert(item, scope=rollback, report=addon.log.faults) for item in held)
-                    return commit(changes.bind(lambda _: remove_ids(tuple(chain.from_iterable(held.values())))), rollback).map(lambda count: Finished(reports=(("INFO", f"Removed {count} children"),)))
-            case _:
-                return Ok(Cancelled(reason="No split light selected"))
+        addon, held = call.addon, selected_splits(view_layer, call.addon)
+        recovery = RevertibleEdit.of(addon.manifest.id, LightGroups.children.key)
+        with ExitStack() as rollback:
+            changes = completed(recovery.revert(item, scope=rollback, report=addon.log.faults) for item in held).bind(lambda _: remove_ids(tuple(chain.from_iterable(held.values()))))
+            return commit(changes, rollback).map(lambda count: Finished(reports=(("INFO", f"Removed {count} children"),)) if held else Cancelled(reason="No split light selected"))
 
     return context_member(call.context, bpy.types.ViewLayer).bind(removed)
 

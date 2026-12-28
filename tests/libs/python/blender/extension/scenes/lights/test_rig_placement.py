@@ -87,7 +87,7 @@ def test_a_level_gray_card_shows_the_stated_light_under_any_rig(rig: Rig, white:
     image.file_format, image.color_depth = "OPEN_EXR", "32"
     camera_scene.render.filepath = str(tmp_path / "card.exr")
 
-    settled(place_rig(camera_scene, metered, namespace="studio", reach=0.1))
+    settled(place_rig(camera_scene, metered, namespace="studio", radius=0.1))
     assert bpy.ops.render.render(write_still=True) == {"FINISHED"}
 
     shown = read_exr(tmp_path / "card.exr")[..., :3].mean((0, 1)) * 2.0**metered.exposure / GRAY
@@ -104,11 +104,11 @@ def test_a_later_call_changes_the_rig_that_stands_there(scene: bpy.types.Scene) 
     key = Light(azimuth=0.5, elevation=0.5)
     first = Rig(lights=(key, Light(role=LightRole.FILL, azimuth=-0.5)), ambient=AmbientLight(), cards=(Card(),))
 
-    lamp, _ = settled(place_rig(scene, first, namespace="studio", reach=1.0)).lights
+    lamp, _ = settled(place_rig(scene, first, namespace="studio", radius=1.0)).lights
     placed = {item.name for item in scene.objects}
     assert scene.world != home
     for turn in (0.4, 0.8):
-        assert settled(place_rig(scene, first.turned(turn), namespace="studio", reach=1.0)).lights[0] == lamp
+        assert settled(place_rig(scene, first.turned(turn), namespace="studio", radius=1.0)).lights[0] == lamp
     assert {item.name for item in scene.objects} == placed
     scene.view_layers[0].update()
     right, up, back = key.turned(0.8).direction
@@ -116,7 +116,7 @@ def test_a_later_call_changes_the_rig_that_stands_there(scene: bpy.types.Scene) 
     assert (lamp.matrix_world.to_3x3() @ Vector((0.0, 0.0, 1.0)))[:] == pytest.approx((right, -back, up), abs=1e-6)
 
     sun = Rig(lights=(Light(emitter=Sun(), elevation=0.5),))
-    assert settled(place_rig(scene, sun, namespace="studio", reach=1.0)).lights == (lamp,)
+    assert settled(place_rig(scene, sun, namespace="studio", radius=1.0)).lights == (lamp,)
     assert isinstance(lamp.data, bpy.types.SunLight)
     assert scene.world == home
 
@@ -157,12 +157,12 @@ def test_skies_of_two_rigs_lie_over_one_another_and_over_the_scene_world(scene: 
         scene.collection.objects.link(item)
     lit, dark = Rig(ambient=AmbientLight()), Rig()
 
-    settled(place_rig(scene, lit, namespace="studio", target=first, reach=1.0))
+    settled(place_rig(scene, lit, namespace="studio", target=first, radius=1.0))
     sky = scene.world
-    settled(place_rig(scene, dark, namespace="studio", target=second, reach=1.0))
+    settled(place_rig(scene, dark, namespace="studio", target=second, radius=1.0))
     assert scene.world == sky
 
-    settled(place_rig(scene, lit, namespace="studio", target=second, reach=1.0))
+    settled(place_rig(scene, lit, namespace="studio", target=second, radius=1.0))
     over = scene.world
     assert over not in {sky, home}
     settled(remove_rig(scene, namespace="studio", target=first))
