@@ -28,6 +28,7 @@
 #include <numeric>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -162,15 +163,19 @@ struct Lighting {
     metal_environment environment;
 };
 
+struct Surface_key {
+    std::vector<std::byte> whole;
+    std::vector<std::byte> domain;
+};
+
 struct Surface_rows {
-    std::vector<std::byte> key{};
+    Surface_key key{};
     std::shared_ptr<const Program> program{};
     std::vector<id<MTLTexture>> inputs{};
     material_texel texel;
     std::uint64_t row_mask;
     id<MTLTexture> _Nullable rows;
     packed_float2 extent;
-    std::vector<std::byte> domain{};
     std::optional<Sampled_surface> source{};
 
     auto forms() const -> bool { return source && rows != nil; }
@@ -353,10 +358,9 @@ struct material_scene {
     std::vector<std::shared_ptr<Picture>> pictures{};
     std::vector<Held_bake> bakes{};
     std::vector<Held_sampler> samplers{};
-    std::shared_ptr<const Lighting> usual{};
+    material_lighting usual{library};
     std::mutex editing{};
     std::mutex forming{};
-    std::mutex lighting{};
     mutable std::mutex turn{};
 };
 
@@ -381,11 +385,6 @@ struct Lamps {
 struct Drawn_part {
     material_scene::Drawn_shot shown;
     bool whole;
-};
-
-struct Clip_matrices {
-    metal_packed_float4x4 world_to_view;
-    metal_packed_float4x4 view_to_clip;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -476,20 +475,18 @@ auto particular(const material_instance& instance) -> std::vector<std::byte> {
     return key;
 }
 
-auto domain_key(const material_shape& shape, const material_surface& surface, std::size_t slot, packed_float2 extent) -> std::vector<std::byte> {
-    auto key = facts(extent, surface.corner, surface.texels, repeats(shape, extent));
-    key.append_range(data::outcomes::borrowed(surface.environment).transform([&](const material_environment& around) { return surrounded(shape, around, slot); }).value_or(std::vector<std::byte>{}));
-    return key;
-}
-
-auto surface_key(const material_shape& shape, const material_surface& surface, std::size_t slot, packed_float2 extent) -> std::vector<std::byte> {
+auto surface_key(const material_shape& shape, const material_surface& surface, std::size_t slot, packed_float2 extent) -> Surface_key {
     const auto baked = [&] {
-        auto key = facts(surface.program->state.get());
-        key.append_range(domain_key(shape, surface, slot, extent));
-        key.append_range(data::outcomes::borrowed(surface.instance).transform(particular).value_or(std::vector<std::byte>{}));
-        return key;
+        auto domain = facts(extent, surface.corner, surface.texels, repeats(shape, extent));
+        domain.append_range(
+            data::outcomes::borrowed(surface.environment).transform([&](const material_environment& around) { return surrounded(shape, around, slot); }).value_or(std::vector<std::byte>{}));
+        auto whole = facts(surface.program->state.get());
+        whole.append_range(domain);
+        whole.append_range(data::outcomes::borrowed(surface.instance).transform(particular).value_or(std::vector<std::byte>{}));
+        return Surface_key{.whole = std::move(whole), .domain = std::move(domain)};
     };
-    return surface.program != nullptr ? baked() : facts(surface.texel, shape.contents == 0U ? surface.rows : nullptr, shape.contents, shape.contents == 0U ? 0UZ : slot, surface.row_mask, extent);
+    const auto given = [&] { return facts(surface.texel, shape.contents == 0U ? surface.rows : nullptr, shape.contents, shape.contents == 0U ? 0UZ : slot, surface.row_mask, extent); };
+    return surface.program != nullptr ? baked() : Surface_key{.whole = given(), .domain = {}};
 }
 
 // --- [BAKES]
@@ -565,8 +562,7 @@ auto form_surface(const Library& library,
     const material_shape& shape,
     const material_surface& surface,
     packed_float2 extent,
-    std::vector<std::byte> key,
-    std::vector<std::byte> domain_facts,
+    Surface_key key,
     const std::optional<Bake_place>& place,
     std::vector<Held_bake>& bakes,
     const std::uint32_t* _Nullable cancelled) -> std::expected<std::shared_ptr<const Surface_rows>, Failure> {
@@ -587,7 +583,6 @@ auto form_surface(const Library& library,
             return delivered(library.queue->memory(), *bake, domain, cancelled).transform([&](Surface_rows rows) {
                 rows.program = program.state;
                 rows.inputs = bake->inputs();
-                rows.domain = std::move(domain_facts);
                 rows.source = bake->environment.outline
                                   ? std::nullopt
                                   : std::optional{Sampled_surface{.program = bake->stages.program, .owner = bake->domain.owner, .domain = finest_of(domain), .environment = bake->environment}};
@@ -702,7 +697,7 @@ auto form_key(const material_shape& shape, std::span<const std::shared_ptr<const
         const auto topology = facts(relief.form, relief.columns, relief.rows, relief.thickness > 0.0F, surface.is_opaque(is_sheet(relief)));
         auto key = facts(relief, positions, shape.contents);
         key.append_range(topology);
-        key.append_range(surface.varies(material_property_coat_height) ? surface.key : std::vector<std::byte>{});
+        key.append_range(surface.varies(material_property_coat_height) ? surface.key.whole : std::vector<std::byte>{});
         return Form_key{.shape = std::move(key), .topology = topology};
     };
     const auto triangles = [&] {
@@ -746,7 +741,10 @@ auto pend_relief(const Library& library, const material_shape& shape, const Plac
     const auto nodes = std::size_t{relief.columns} * relief.rows;
     const auto cells = (std::size_t{relief.columns} - 1U) * (relief.rows - 1U);
     const auto corners = std::saturating_mul(2U * triangle_corners, cells + 1U);
-    const auto meshed = [&](id<MTLBuffer> vertices, id<MTLBuffer> indices) {
+    Storing storing{.memory = library.queue->memory()};
+    const id<MTLBuffer> vertices = storing.room<material_vertex>(nodes, MTLResourceStorageModeShared);
+    const id<MTLBuffer> indices = storing.room<std::uint32_t>(corners);
+    const auto meshed = [&] {
         auto* const geometry = triangles_of(vertices.gpuAddress, sizeof(material_vertex) * nodes, corners / triangle_corners, surface.is_opaque(is_sheet(placed.relief)));
         geometry.indexBuffer = MTL4BufferRange{indices.gpuAddress, sizeof(std::uint32_t) * corners};
         geometry.indexType = MTLIndexTypeUInt32;
@@ -763,9 +761,7 @@ auto pend_relief(const Library& library, const material_shape& shape, const Plac
             .outline = vertices
         };
     };
-    return buffer(library.queue->memory(), sizeof(material_vertex) * nodes, MTLResourceStorageModeShared).and_then([&](id<MTLBuffer> vertices) {
-        return buffer(library.queue->memory(), sizeof(std::uint32_t) * corners).transform([&](id<MTLBuffer> indices) { return meshed(vertices, indices); });
-    });
+    return std::move(storing.outcome).transform(meshed);
 }
 
 auto pend_mesh(const Library& library, const material_shape& shape, const Placed_shape& placed) -> std::expected<Pending_form, Failure> {
@@ -779,7 +775,7 @@ auto pend_mesh(const Library& library, const material_shape& shape, const Placed
     std::ranges::for_each(std::views::indices(static_cast<std::uint32_t>(mesh.triangle_count)), [&](std::uint32_t triangle) { groups[slot_of(triangle)].push_back(triangle); });
     const auto order = groups | std::views::join | std::ranges::to<std::vector>();
     const auto named = parts.empty() ? std::vector<std::uint32_t>{} : order | std::views::transform([&](std::uint32_t triangle) { return parts[triangle]; }) | std::ranges::to<std::vector>();
-    graphics::scheduling::Storing storing{.memory = library.queue->memory()};
+    Storing storing{.memory = library.queue->memory()};
     const auto supply = [&](const auto* _Nullable first, std::size_t count) { return first != nullptr ? storing.copy(data::outcomes::borrowed(first, count)) : nil; };
     const id<MTLBuffer> positions = supply(mesh.positions, mesh.vertex_count);
     const id<MTLBuffer> triangles = supply(mesh.triangles, corner_count);
@@ -828,7 +824,7 @@ auto pend_mesh(const Library& library, const material_shape& shape, const Placed
 }
 
 auto pend_strands(const Library& library, const material_shape& shape, const Placed_shape& placed) -> std::expected<Pending_form, Failure> {
-    graphics::scheduling::Storing storing{.memory = library.queue->memory()};
+    Storing storing{.memory = library.queue->memory()};
     const auto controls = data::outcomes::borrowed(shape.points, shape.point_count);
     const auto starts = data::outcomes::borrowed(shape.segments, shape.segment_count);
     const id<MTLBuffer> points = storing.copy(controls);
@@ -933,7 +929,7 @@ auto make_tables(const Library& library, std::span<const Placed_shape> placed, s
         parts.append_range(sections | std::views::transform([&](const Section& section) { return part_of(shape, section); }));
         reached.append_range(shape.surfaces | std::views::transform([](const auto& surface) static { return filled(surface->rows); }) | std::views::join);
     });
-    graphics::scheduling::Storing storing{.memory = library.queue->memory()};
+    Storing storing{.memory = library.queue->memory()};
     const id<MTLBuffer> placement = storing.copy(instances);
     const id<MTLBuffer> table = storing.copy(parts);
     return std::move(storing.outcome)
@@ -1097,6 +1093,18 @@ auto Surface_rows::is_opaque(bool sheet) const -> bool { return texel.surface.op
 
 auto traces_rays(id<MTLDevice> device) -> bool { return device.supportsRaytracing && [device supportsFamily:MTLGPUFamilyApple9]; }
 
+auto with_rays(Shapes shapes, std::span<const material_shape> stated) -> std::expected<std::shared_ptr<const Shapes>, Failure> {
+    const auto library = shapes.library;
+    const auto traced = [&](std::shared_ptr<const Rays> rays) {
+        shapes.bounds = spread_bounds(shapes.placed, *rays);
+        shapes.rays = std::move(rays);
+        shapes.earlier.clear();
+        return std::make_shared<const Shapes>(std::move(shapes));
+    };
+    return !traces_rays(library->device()) ? failure(Cause::unsupported, "this device draws one plane alone, as it has no intersection function buffers")
+                                           : make_rays(*library, stated, shapes.placed, shapes.earlier).transform(traced);
+}
+
 auto formed_shapes(const Library& library, std::span<const material_shape> stated, std::optional<const Shapes&> former, std::vector<Held_bake>& bakes, const std::uint32_t* _Nullable cancelled)
     -> std::expected<std::shared_ptr<const Shapes>, Failure> {
     const auto edit = former.transform([](const Shapes& before) static { return before.edit + 1U; }).value_or(1U);
@@ -1108,23 +1116,21 @@ auto formed_shapes(const Library& library, std::span<const material_shape> state
         const auto found = same.begin();
         return found != same.end() ? std::optional<const Placed_shape&>{*found} : std::nullopt;
     };
-    const auto place_of = [&](std::size_t index, const material_surface& surface, std::size_t slot, packed_float2 extent) {
+    const auto place_of = [&](std::size_t index, std::size_t slot, const Surface_key& key) {
         const auto changed = former_of(index).transform([&](const Placed_shape& before) { return slot < before.surfaces.size() && before.surfaces[slot]->program != nullptr; }).value_or(false);
-        return changed && surface.program != nullptr
-                   ? std::optional{Bake_place{.object = stated[index].object, .ordinal = ordinals[index], .slot = slot, .domain = domain_key(stated[index], surface, slot, extent)}}
-                   : std::nullopt;
+        return changed && !key.domain.empty() ? std::optional{Bake_place{.object = stated[index].object, .ordinal = ordinals[index], .slot = slot, .domain = key.domain}} : std::nullopt;
     };
     const auto surfaced = [&](std::size_t index, const material_surface& surface, std::size_t slot) {
         const auto& shape = stated[index];
         const auto extent = extent_of(shape, surface);
         auto key = surface_key(shape, surface, slot, extent);
-        const auto held = std::ranges::find(known, key, [](const auto& rows) static { return rows->key; });
+        const auto held = std::ranges::find_if(known, [&](const auto& rows) { return rows->key.whole == key.whole; });
         const auto formed = [&] {
-            return form_surface(library, shape, surface, extent, std::move(key), domain_key(shape, surface, slot, extent), place_of(index, surface, slot, extent), bakes, cancelled)
-                .transform([&](auto made) {
-                    known.push_back(made);
-                    return made;
-                });
+            const auto place = place_of(index, slot, key);
+            return form_surface(library, shape, surface, extent, std::move(key), place, bakes, cancelled).transform([&](auto made) {
+                known.push_back(made);
+                return made;
+            });
         };
         return held != known.end() ? std::expected<std::shared_ptr<const Surface_rows>, Failure>{*held} : formed();
     };
@@ -1179,15 +1185,7 @@ auto formed_shapes(const Library& library, std::span<const material_shape> state
             made.bounds = flat_bounds(made.placed.front());
             return std::make_shared<const Shapes>(std::move(made));
         };
-        const auto traced = [&](std::shared_ptr<const Rays> rays) {
-            made.bounds = spread_bounds(made.placed, *rays);
-            made.rays = std::move(rays);
-            made.earlier.clear();
-            return std::make_shared<const Shapes>(std::move(made));
-        };
-        return flat                             ? make_tables(library, made.placed, {}).transform(level)
-               : !traces_rays(library.device()) ? failure(Cause::unsupported, "this device draws one plane alone, as it has no intersection function buffers")
-                                                : make_rays(library, stated, made.placed, made.earlier).transform(traced);
+        return flat ? make_tables(library, made.placed, {}).transform(level) : with_rays(std::move(made), stated);
     };
     const auto formed = [&] {
         auto shapes = traverse(std::views::enumerate(stated), placed);
@@ -1195,18 +1193,6 @@ auto formed_shapes(const Library& library, std::span<const material_shape> state
         return std::move(shapes).and_then(assembled);
     };
     return stated.empty() || stated.size() > UINT32_MAX / material_ray_kinds ? failure(Cause::invalid, "a scene needs one or more shapes") : formed();
-}
-
-auto with_rays(const Shapes& shapes) -> std::expected<std::shared_ptr<const Shapes>, Failure> {
-    const std::array stated{material_shape{.form = material_form_plane}};
-    return !traces_rays(shapes.library->device()) ? failure(Cause::unsupported, "this device has no intersection function buffers")
-                                                  : make_rays(*shapes.library, stated, shapes.placed, shapes.earlier).transform([&](std::shared_ptr<const Rays> rays) {
-                                                        auto traced = shapes;
-                                                        traced.bounds = spread_bounds(shapes.placed, *rays);
-                                                        traced.rays = std::move(rays);
-                                                        traced.earlier.clear();
-                                                        return std::make_shared<const Shapes>(std::move(traced));
-                                                    });
 }
 
 // --- [LIGHTING]
@@ -1219,14 +1205,7 @@ auto halved(id<MTLTexture> image) -> Command {
 
 auto leveled(const Library& library, Schedule& schedule, id<MTLTexture> image) -> std::expected<id<MTLTexture>, Failure> {
     const auto longest = static_cast<std::size_t>(std::max(image.width, image.height));
-    const auto copied = [&](id<MTLTexture> made) {
-        const auto copy = [=](id<MTL4ComputeCommandEncoder> encoder) {
-            [encoder copyFromTexture:image sourceSlice:0U sourceLevel:0U toTexture:made destinationSlice:0U destinationLevel:0U sliceCount:1U levelCount:1U];
-        };
-        return schedule.run(Command{.touched = {{.resource = image}, {.resource = made, .written = true}}, .encode = copy}).and_then([&] { return schedule.run(halved(made)); }).transform([&] {
-            return made;
-        });
-    };
+    const auto copied = [&](id<MTLTexture> made) { return schedule.copy(image, made).and_then([&] { return schedule.run(halved(made)); }).transform([&] { return made; }); };
     const auto shape = Shape{
         .format = image.pixelFormat,
         .extent = MTLSizeMake(image.width, image.height, 1U),
@@ -1427,13 +1406,17 @@ auto make_lighting(const Library& library, const material_light_rig& wanted, std
     rig.filtered_side = wanted.filtered_side != 0U ? wanted.filtered_side : usual_filtered_side;
     const auto key = facts(rig.panorama, rig.backdrop, rig.side, rig.filtered_side);
     const bool surrounded = former != nullptr && former->maps.key == key;
-    const auto map = [&](std::uint32_t side, std::size_t levels) { return texture(library.queue->memory(), {.format = MTLPixelFormatRGBA32Float, .extent = square(side), .levels = levels}); };
-    const auto opened = [&]() -> std::expected<Surrounding_maps, Failure> {
-        return map(rig.side, static_cast<std::size_t>(std::bit_width(rig.side))).and_then([&](id<MTLTexture> radiance) {
-            return map(rig.filtered_side, filtered_levels).and_then([&](id<MTLTexture> filtered) {
-                return surround(library, rig, {.key = key, .panorama = borrowed(rig.panorama), .sun = std::nullopt, .radiance = radiance, .filtered = filtered});
-            });
-        });
+    const auto opened = [&] {
+        Storing storing{.memory = library.queue->memory()};
+        const auto map = [&](std::uint32_t side, std::size_t levels) { return storing.image({.format = MTLPixelFormatRGBA32Float, .extent = square(side), .levels = levels}); };
+        Surrounding_maps maps{
+            .key = key,
+            .panorama = borrowed(rig.panorama),
+            .sun = std::nullopt,
+            .radiance = map(rig.side, static_cast<std::size_t>(std::bit_width(rig.side))),
+            .filtered = map(rig.filtered_side, filtered_levels)
+        };
+        return std::move(storing.outcome).and_then([&] { return surround(library, rig, std::move(maps)); });
     };
     const auto lit = [&](Surrounding_maps maps) {
         const auto lights = rows_of(rig.lights);
@@ -1449,7 +1432,7 @@ auto make_lighting(const Library& library, const material_light_rig& wanted, std
             .sources = rows_of(rig.emitters) | std::views::transform([](const lamp_emitter& emitter) static {
                 return lamp_source{.emitter = emitter, .rendering = shading_lamp_rendering(emitter)};
             }) | std::ranges::to<std::vector>(),
-            .textures = {},
+            .textures = former != nullptr ? former->textures : std::vector<Leveled_texture>{},
             .reached = {maps.radiance, maps.filtered},
             .maps = maps,
             .environment = {.radiance = {handle(maps.radiance)}, .filtered = {handle(maps.filtered)}, .turn = rig.turn, .gain = rig.gain}
@@ -1458,21 +1441,10 @@ auto make_lighting(const Library& library, const material_light_rig& wanted, std
         lighting->rig.lights.first = lighting->stated.data();
         lighting->rig.masks.first = lighting->stated_masks.data();
         lighting->rig.emitters.first = lighting->emitters.data();
-        const auto known = former != nullptr ? std::span<const Leveled_texture>{former->textures} : std::span<const Leveled_texture>{};
         const auto held = [&](Schedule& schedule, id<MTLTexture> image) -> std::expected<id<MTLTexture>, Failure> {
-            const auto among = [&](std::span<const Leveled_texture> textures) {
-                const auto found = std::ranges::find(textures, image, &Leveled_texture::given);
-                return found != textures.end() ? std::optional{*found} : std::nullopt;
-            };
-            const auto here = among(lighting->textures);
-            const auto kept = [&](const Leveled_texture& texture) {
-                lighting->textures.push_back(texture);
-                return texture.ready;
-            };
-            const auto before = here ? std::nullopt : among(known);
-            return here     ? std::expected<id<MTLTexture>, Failure>{here->ready}
-                   : before ? std::expected<id<MTLTexture>, Failure>{kept(*before)}
-                            : leveled(library, schedule, image).transform([&](id<MTLTexture> ready) { return kept({.given = image, .ready = ready}); });
+            const auto known = std::ranges::find(lighting->textures, image, &Leveled_texture::given);
+            const auto made = [&](id<MTLTexture> ready) { return lighting->textures.emplace_back(image, ready).ready; };
+            return known != lighting->textures.end() ? std::expected<id<MTLTexture>, Failure>{known->ready} : leveled(library, schedule, image).transform(made);
         };
         const auto linked = [&](Schedule& schedule, metal_filtered_texture& map) {
             return each(filled(supplied(map)), [&](id<MTLTexture> image) {
@@ -1487,7 +1459,10 @@ auto make_lighting(const Library& library, const material_light_rig& wanted, std
             const auto masked = [&](light_mask& mask) { return linked(schedule, mask.picture); };
             return each(lighting->lights, mapped).and_then([&] { return each(lighting->masks, masked); });
         };
-        return library.queue->submit(encoded).transform([&] { return std::shared_ptr<const Lighting>{std::move(lighting)}; });
+        return library.queue->submit(encoded).transform([&] {
+            std::erase_if(lighting->textures, [&](const Leveled_texture& texture) { return !std::ranges::contains(lighting->reached, static_cast<id<MTLAllocation>>(texture.ready)); });
+            return std::shared_ptr<const Lighting>{std::move(lighting)};
+        });
     };
     const auto relit = [&] { return (surrounded ? std::expected<Surrounding_maps, Failure>{former->maps} : opened()).and_then(lit); };
     return former != nullptr && alike(*former, rig) ? std::expected<std::shared_ptr<const Lighting>, Failure>{former} : accepted(library, rig).and_then(relit);
@@ -1505,20 +1480,8 @@ auto planes_of(const material_picture& picture) -> std::array<id<MTLTexture> _Nu
 
 // --- [CAMERA]
 
-auto is_parallel(const shading_camera_view& view) -> bool { return view.camera.lens.kind == shading_camera_projection_orthographic; }
-
-auto is_flat(const shading_camera_view& view) -> bool {
-    return is_parallel(view) || (view.camera.lens.kind == shading_camera_projection_rectilinear && !shading_camera_bends(view.camera.lens.distortion));
-}
-
-auto placement(const shading_camera_view& view) -> simd_float4x4 {
-    const auto& rows = view.camera.view_to_world.rows;
-    const auto column = [](packed_float4 row) static { return simd_float4{row.x, row.y, row.z, row.w}; };
-    return simd_matrix(column(rows[0]), column(rows[1]), column(rows[2]), column(rows[3]));
-}
-
 auto usable(const shading_camera_view& view) -> bool {
-    const auto volume = simd_determinant(placement(view));
+    const auto volume = simd_determinant(std::bit_cast<simd_float4x4>(view.camera.view_to_world));
     auto lens = view.camera.lens;
     lens.width = std::max(lens.width, 1U);
     lens.height = std::max(lens.height, 1U);
@@ -1531,15 +1494,6 @@ auto sized(shading_camera_view view, MTLSize size) -> shading_camera_view {
     view.camera.lens.width = static_cast<std::uint32_t>(size.width);
     view.camera.lens.height = static_cast<std::uint32_t>(size.height);
     return view;
-}
-
-auto clip_matrices(const shading_camera_view& view) -> Clip_matrices {
-    const auto turned = [](metal_packed_float4x4 matrix) static {
-        const auto& [x, y, z, w] = matrix.rows;
-        return metal_packed_float4x4{.rows = {{x.x, y.x, z.x, w.x}, {x.y, y.y, z.y, w.y}, {x.z, y.z, z.z, w.z}, {x.w, y.w, z.w, w.w}}};
-    };
-    const auto matrices = shading_camera_matrices_of(view);
-    return {.world_to_view = turned(matrices.world_to_view), .view_to_clip = turned(matrices.view_to_clip)};
 }
 
 auto framed(const material_bounds& bounds, const material_view& view, float aspect) -> shading_camera_view {
@@ -1612,7 +1566,7 @@ auto openings_of(const Library& library, const Rays& rays, const Kernel& kernel)
     });
 }
 
-auto arguments_of(const Drawing& drawing, const material_path_view& view, id<MTLBuffer> _Nullable openings) -> std::vector<Argument> {
+auto arguments_of(const Drawing& drawing, const material_path_view& view, id<MTLBuffer> _Nullable openings, id<MTLBuffer> _Nullable held) -> std::vector<Argument> {
     const auto& shapes = drawing.shapes;
     const auto traced = [&] {
         const MTLIntersectionFunctionBufferArguments linked{
@@ -1623,6 +1577,7 @@ auto arguments_of(const Drawing& drawing, const material_path_view& view, id<MTL
     const auto flat = [&] { return std::vector<Argument>{{.slot = 1U, .value = Range{.buffer = shapes.plane->record}}, {.slot = 6U, .value = bytes(shapes.placed.front().relief)}}; };
     auto arguments = openings != nil ? traced() : flat();
     arguments.append_range(std::vector<Argument>{{.slot = 2U, .value = bytes(view)}, {.slot = 3U, .value = drawing.lamps}});
+    arguments.append_range(filled(held) | std::views::transform([](id<MTLBuffer> table) static { return Argument{.slot = 5U, .value = Range{.buffer = table}}; }));
     return arguments;
 }
 
@@ -1643,13 +1598,11 @@ auto shade(
         view.round = round;
         view.rounds = rounds;
         const auto& lens = view.view.camera.lens;
-        auto arguments = arguments_of(drawing, view, openings);
-        arguments.append_range(filled(corners) | std::views::transform([](id<MTLBuffer> table) static { return Argument{.slot = 5U, .value = Range{.buffer = table}}; }));
         return schedule.run(Pass{
             .kernel = openings != nil ? shaded_kernel() : Kernel{.name = "material_shaded_plane"},
             .grid = MTLSizeMake(lens.width, lens.height, 1U),
             .textures = planes,
-            .arguments = std::move(arguments),
+            .arguments = arguments_of(drawing, view, openings, corners),
             .reached = drawing.reached
         });
     });
@@ -1679,7 +1632,7 @@ auto sampler_for(material_scene& scene, std::span<const std::shared_ptr<const Su
     auto& held = scene.samplers;
     const auto known = std::ranges::find(held, surface, &Held_sampler::surface);
     const auto idle = std::ranges::find_if(
-        held, [&](const Held_sampler& row) { return !std::ranges::contains(standing, row.surface) && row.surface->domain == surface->domain && row.surface->extent.x == surface->extent.x; });
+        held, [&](const Held_sampler& row) { return !std::ranges::contains(standing, row.surface) && row.surface->key.domain == surface->key.domain && row.surface->extent.x == surface->extent.x; });
     const auto edited = [&] {
         return graphics::materials::edit_sampler(*idle->sampler, *surface->source).transform([&] {
             idle->surface = surface;
@@ -1703,9 +1656,7 @@ auto form_picture(material_scene& scene, const Drawing& drawing, const material_
     const auto forms = [](const std::shared_ptr<const Surface_rows>& surface) static { return surface->forms(); };
     const auto mask = std::ranges::fold_left(
         standing | std::views::filter(forms), std::uint64_t{0U}, [](std::uint64_t held, const std::shared_ptr<const Surface_rows>& surface) static { return held | surface->row_mask; });
-    auto distinct = standing | std::views::filter(forms) | std::ranges::to<std::vector>();
-    std::ranges::sort(distinct);
-    distinct.erase(std::ranges::unique(distinct).begin(), distinct.end());
+    const auto distinct = standing | std::views::filter(forms) | std::ranges::to<std::set>();
     Storing storing{.memory = scene.library->queue->memory()};
     const auto image = [&](MTLPixelFormat format, std::size_t slices = 0U) { return storing.image({.format = format, .extent = size, .slices = slices}); };
     const auto formed = [&]() -> std::expected<Formed_picture, Failure> {
@@ -1775,14 +1726,12 @@ auto trace(const Drawing& drawing,
         view.row = static_cast<std::uint32_t>(row);
         view.round = static_cast<std::uint32_t>(index % rounds);
         view.rounds = static_cast<std::uint32_t>(rounds);
-        auto arguments = arguments_of(drawing, view, drawing.traced_openings);
-        arguments.push_back({.slot = 5U, .value = Range{.buffer = paths}});
         return schedule.run(Pass{
             .kernel = traced_kernel(),
             .grid = MTLSizeMake(lens.width, std::min(rows, height - row), 1U),
             .origin = MTLSizeMake(0U, row, 0U),
             .textures = planes,
-            .arguments = std::move(arguments),
+            .arguments = arguments_of(drawing, view, drawing.traced_openings, paths),
             .reached = drawing.reached,
             .group = square(traced_side),
             .weight = static_cast<double>(rays_at_surface * std::min(steps, std::size_t{material_path_steps}))
@@ -1842,7 +1791,8 @@ auto make_denoiser(const Library& library, MTLSize traced, MTLSize shown, id<MTL
 auto denoise(const Drawing& drawing, Schedule& schedule, const material_path_view& view, std::uint32_t samples, bool follows, const material_scene::Denoiser& denoiser, id<MTLTexture> output)
     -> std::expected<void, Failure> {
     const auto guide = [&](std::size_t at) { return denoiser.guides.texture(at); };
-    const auto matrices = clip_matrices(view.view);
+    const auto matrices = shading_camera_matrices_of(view.view);
+    const auto turned = [](metal_packed_float4x4 columns) static { return std::bit_cast<metal_packed_float4x4>(simd_transpose(std::bit_cast<simd_float4x4>(columns))); };
     const auto shown = denoiser.staged != nil ? denoiser.staged : output;
     const reconstruction_guides guides{.diffuse_albedo = guide(2U), .specular_albedo = guide(3U), .normal = guide(1U), .roughness = guide(6U), .hit_distance = guide(7U)};
     const reconstruction_frame frame{
@@ -1852,8 +1802,8 @@ auto denoise(const Drawing& drawing, Schedule& schedule, const material_path_vie
         .depth = guide(4U),
         .reactive = guide(8U),
         .guides = &guides,
-        .world_to_view = matrices.world_to_view,
-        .view_to_clip = matrices.view_to_clip,
+        .world_to_view = turned(matrices.world_to_view),
+        .view_to_clip = turned(matrices.view_to_clip),
         .jitter = view.view.jitter,
         .depth_reversed = view.view.depth.empty == 0.0F ? 1U : 0U,
         .reset = follows ? 0U : 1U
@@ -1929,7 +1879,8 @@ auto accepted(const Library& library, std::span<const material_shot> shots, std:
                    ? refused(place, "takes up to 64 bounces and 1 to 256 scattering events")
                : !(shot.sampling.scale >= 0.0F) || !std::isfinite(shot.sampling.scale)                      ? refused(place, "has a negative or endless scale")
                : !coded && (planes[depth_plane] != nil || shot.sampling.method == material_method_denoised) ? refused(place, "codes no depth, which its picture needs")
-               : shot.sampling.method == material_method_denoised && (!is_flat(shot.view) || is_parallel(shot.view) == (shot.view.depth.reciprocal != 0U))
+               : shot.sampling.method == material_method_denoised
+                       && (shading_camera_matrices_of(shot.view).exact == 0U || (shot.view.camera.lens.kind == shading_camera_projection_orthographic) == (shot.view.depth.reciprocal != 0U))
                    ? refused(place, "has a lens or depth coding no projection matrix can state, which a denoised picture needs", Cause::unsupported)
                : shot.sampling.method == material_method_denoised && reconstruction_support_read(library.device()).denoised_enlargement.metal4 == 0U
                    ? refused(place, "asks for denoising, which this device lacks", Cause::unsupported)
@@ -2228,13 +2179,7 @@ auto material_scene_render(material_scene* scene,
         const auto& library = *scene->library;
         const auto stated = data::outcomes::borrowed(shots, count);
         const auto planes = planes_of(*picture);
-        const auto usual = [&] {
-            const std::unique_lock held{scene->lighting};
-            return make_lighting(library, usual_rig(library), scene->usual).transform([&](std::shared_ptr<const Lighting> made) {
-                scene->usual = made;
-                return made;
-            });
-        };
+        const auto usual = [&] { return scene->usual.edit(usual_rig(library)).transform([&] { return scene->usual.standing(); }); };
         const auto lit = [&] -> std::expected<std::shared_ptr<const Lighting>, Failure> {
             return lighting == nullptr                               ? usual()
                    : lighting->library.get() != scene->library.get() ? failure(Cause::invalid, "the lighting belongs to another material library")
@@ -2245,7 +2190,8 @@ auto material_scene_render(material_scene* scene,
             const auto traced = [&]() -> std::expected<std::shared_ptr<const Shapes>, Failure> {
                 const std::unique_lock editing{scene->editing};
                 const auto latest = scene->standing();
-                return latest->rays ? std::expected<std::shared_ptr<const Shapes>, Failure>{latest} : with_rays(*latest).transform([&](std::shared_ptr<const Shapes> built) {
+                const std::array plane{material_shape{.form = material_form_plane}};
+                return latest->rays ? std::expected<std::shared_ptr<const Shapes>, Failure>{latest} : with_rays(*latest, plane).transform([&](std::shared_ptr<const Shapes> built) {
                     const std::unique_lock turn{scene->turn};
                     scene->shapes = built;
                     return built;
