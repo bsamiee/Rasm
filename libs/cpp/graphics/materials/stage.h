@@ -298,7 +298,7 @@ struct Surface_state {
     Dual<2> bed MEANING("Height of the ground under the last layer, the lowest where none lies") = -INFINITY;
     Differential ice
         MEANING("Share of the matter lying loose on that ground that is ice, as it lay before feet pressed it, 0 for dust, sand and bare ground, and below 0 where a later thaw left none of it"){};
-    Differential overburden MEANING("Meters laid over or into loose matter since it came to lie, as leaves on snow and between two falls of it"){};
+    Differential overburden MEANING("Meters laid over ice, or over or into loose matter, since it came to lie, as grit on a frozen puddle and leaves on snow or between two falls of it"){};
     MATERIAL_PROPERTIES(HELD_MEMBER, NOTHING, NOTHING)
     float4 spread MEANING("Variance over the texel of oxide, deposit, wear and heat, where a mixture averaged them") = 0.0F;
     float gap_depth MEANING("Meters the joint lies below the faces, above 0 where it waits to be cut and below 0 once it was");

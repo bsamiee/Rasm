@@ -55,6 +55,9 @@ typedef struct ROLE(wear, 1.0F) SUBJECT(age) material_liquid {
     float frozen PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it that froze, on which later snow lies, from which a broom takes nothing and which a thaw takes. 0 for a liquid");
     uint32_t seed SEED("Draw of the waves");
     STAGE
+#ifdef __METAL_VERSION__
+    auto counts() const -> bool { return frozen > 0.0F; }
+#endif
 } material_liquid;
 
 typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_condensation {

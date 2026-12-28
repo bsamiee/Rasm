@@ -229,6 +229,16 @@ template <typename Own>
     return false;
 }
 
+MEANING("Whether a stage states itself what lies on the ground after it") template <typename Own>
+[[gnu::always_inline]] static inline auto counting(const Own own, const int) -> decltype(own().counts()) {
+    return own().counts();
+}
+
+template <typename Own>
+[[gnu::always_inline]] static inline auto counting(const Own, const long) -> bool {
+    return false;
+}
+
 template <typename Stage, typename Form>
 [[gnu::always_inline]] static inline auto formed_following(const Stage_controls<Stage> controls, device Surface_state& after, const Form form) -> void {
     const bool leans = leaning([&] { return controls.at(~0U, 0.0F); }, 0);
@@ -303,7 +313,8 @@ template <bool Loses, typename Stage, auto... Part>
             }
         };
         material_is_varied ? formed_following(Stage_controls<Stage>{record, following, index}, state[index], form) : void(state[index] = form(record));
-        Loses ? void() : bury(ground, bed, held.surroundings.loose, state[index]);
+        const auto followed = [&]() -> Stage { return material_is_varied ? Stage_controls<Stage>{record, following, index}.at(~0U, 0.0F) : Stage(record); };
+        Loses || counting(followed, 0) ? void() : bury(ground, bed, held.surroundings.loose, state[index]);
         material_has_losses ? past().settle(stock, ground, held.stock, state[index]) : void();
     };
     const bool skips = material_has_losses ? past().skipped() : false;
