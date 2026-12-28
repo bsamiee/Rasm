@@ -238,7 +238,7 @@
         "hex_heads": { "source": "Heads 8 mm across flats. The height is an estimate", "shapes": { "rows": "crest_rows", "extent": [0.008, 0.008], "corner": 0.0002, "spin": 1.0, "sides": 6, "ground": "wall" }, "section": "head", "gauge": 0.0034, "attached": 1 },
         "countersunk_heads": { "source": "Trim heads 18 mm across. Sizes are estimates", "shapes": { "rows": "plate_rows", "extent": [0.018, 0.018], "ground": "unit" }, "section": "countersunk", "gauge": 0.00144, "attached": 1 },
         "head_slots": { "source": "Slots of those heads, each stopped at its own angle", "shapes": { "rows": "plate_rows", "extent": [0.0167, 0.0016], "spin": 1.0, "ground": "unit" }, "section": "slot", "gauge": 0.0016 },
-        "rivets": { "source": "Button heads 44 mm across. Sizes are estimates", "shapes": { "rows": "band_rows", "extent": [0.044, 0.044], "ground": "wall" }, "section": "button", "gauge": 0.0136, "attached": 1 },
+        "rivets": { "source": "Large button heads, 1.75 shanks wide and 0.75 high (ASME B18.1.2), here on a shank of 25.4 mm. Rows are estimates", "shapes": { "rows": "band_rows", "extent": [0.044, 0.044], "ground": "wall" }, "section": "button", "gauge": 0.019, "attached": 1 },
         "upholstery_nails": {
             "synonyms": ["brass tacks", "nailhead trim"],
             "source": "Domed heads 11 mm across, set nearly touching along both long sides of a panel. Sizes are estimates, the color that of brass with 30% zinc",
