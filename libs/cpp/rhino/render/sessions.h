@@ -19,7 +19,11 @@ extern "C" {
 
 // --- [SESSIONS]
 
-typedef enum rhino_render_region_output : uint32_t { rhino_render_region_output_window, rhino_render_region_output_viewport, rhino_render_region_output_enlarged } rhino_render_region_output;
+typedef enum __attribute__((enum_extensibility(closed))) rhino_render_region_output : uint32_t {
+    rhino_render_region_output_window,
+    rhino_render_region_output_viewport,
+    rhino_render_region_output_enlarged
+} rhino_render_region_output;
 
 typedef struct rhino_render_request {
     rhino_uuid renderer;
@@ -74,7 +78,7 @@ typedef struct rhino_render_session_request {
     uint8_t reserved[2];
 } rhino_render_session_request;
 
-typedef enum rhino_render_session_command : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) rhino_render_session_command : uint32_t {
     rhino_render_session_command_pause,
     rhino_render_session_command_resume,
     rhino_render_session_command_stop,

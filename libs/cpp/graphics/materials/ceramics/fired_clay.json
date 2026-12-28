@@ -417,7 +417,7 @@
         "rubbed_arch": {
             "base": "handmade",
             "source": "Arch bricks of a soft washed clay, cut and rubbed, in a wall of common brick. Estimates",
-            "units": { "bond": "running", "arch": "segmental" },
+            "units": { "bond": "running", "zones": ["segmental"] },
             "clays": ["red", "rubbing"],
             "formings": ["handmade", "rubbed"],
             "kiln": { "lots": [{ "name": "voussoir", "clay": "rubbing", "forming": "rubbed", "spread": 8.0, "stray": 0.03 }, { "name": "red" }, { "name": "salmon" }, { "name": "brown" }, { "name": "burnt" }] }

@@ -157,6 +157,12 @@ struct Corrosion_layers {
     Deposit outer;
 };
 
+struct Precipitate {
+    Deposit deposit;
+    float4 places;
+    float seen;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [KINETICS]
@@ -226,6 +232,43 @@ inline auto material_corrosion_product::expansion(const float metal_density) con
 
 // --- [MORPHOLOGY]
 
+[[gnu::always_inline]] static inline auto precipitated(const material_corrosion_system& system, const Surface_state held, const Dual<2> years, const Dual<2> laid) -> Precipitate {
+    const material_crust crust = system.crust;
+    const Front site = system.attack.within(crust.sites, 3U)(held, years);
+    const auto [radius, inward] = sample_front_extent(site, 0.5F * site.size);
+    const float gathering = crust.gathering;
+    const float order = 1.0F + 2.0F * gathering;
+    const float resolved = radius.value > 0.0F ? frequency_clamp(held.site.footprint() * metal::sqrt(order) / (2.0F * radius.value)) : 0.0F;
+    const Dual<2> crown = domed(inward);
+    const float skin = crust.renewal > 0.0F ? saturating_growth(years, crust.renewal).value : years.value;
+    const float age = metal::mix(skin, metal::max(site.since, 0.0F), metal::mix(0.5F * site.covered.value, crown.value, resolved));
+    const auto drawn_over = [&](const float size, const float hurst, const uint stream) {
+        const float wavelength = patch_wavelength * size;
+        return collected<4U>([&](const uint lane) { return rough(held.site, wavelength, hurst, branch(branch(system.attack.seed, stream), lane), 0x1p-7F * wavelength); });
+    };
+    const float crumbs = metal::min(crust.crystal, crust.crumble) > 0.0F ? 0.5F : 0.0F;
+    const auto places = crust.patch > 0.0F ? drawn_over(crust.patch, 0.0F, 6U) : metal::array<Dual<2>, 4>{};
+    const auto grains = crumbs > 0.0F ? drawn_over(crust.crystal, growth_hurst, 4U) : metal::array<Dual<2>, 4>{};
+    const Dual<2> tips = grains[0].without_unresolved_variance();
+    const float2 bounds = unit_draws(uint2(0U, UINT_MAX));
+    const float drawn = normal_quantile(metal::clamp(metal::mix(0.5F, site.draws.z, resolved), bounds.x, bounds.y));
+    const Dual<2> ageing = (places[0].without_unresolved_variance() + crown * drawn) * (crust.variation * M_SQRT1_2_F);
+
+    const Dual<2> peak = saturating_growth(radius * crust.relief, laid * gathering);
+    const float slope = safe_div(peak.value, radius.value);
+    const float power = 2.0F * (order + 4.0F) / (2.0F * order - 1.0F) * slope * slope;
+    const Dual<2> rise = peak * safe_div(resolved, gathering) * ((1.0F + gathering) * powr(crown, order) - crown) + held.site.hidden(site.covered.value * power, resolved);
+    const float surplus = metal::precise::tanh(0.5F * ageing.value);
+    const float rate = 0.5F * (1.0F - surplus * surplus);
+    const Dual<2> gathered = laid + rise + saturating_growth(laid + rise, crust.crystal * crust.crumble) * ageing.mapped(surplus, rate, -surplus * rate);
+    const Dual<2> depth = max(gathered + saturating_growth(gathered, crust.crystal) * crust.crumble * tips, 0.0F);
+
+    const float seen = metal::mix(1.0F - places[0].variance, 1.0F - grains[0].variance, crumbs);
+    const float unit = safe_div(1.0F, metal::sqrt(seen));
+    const float2 exposure = (float2(places[1].value, places[2].value) * metal::sqrt(1.0F - crumbs) + float2(grains[1].value, -tips.value) * metal::sqrt(crumbs)) * unit;
+    return {{depth, age, {ageing.value, exposure.x, exposure.y}, metal::max(rise.value, 0.0F)}, float4(places[0].value, places[1].value, places[2].value, places[3].value) * unit, seen};
+}
+
 [[gnu::always_inline]] static inline auto pitted(
     const material_corrosion_system& system, const Surface_state held, const Corrosion_balance spent, const Dual<2> age, const float vigor, const Corrosion_layers under) -> Corrosion_layers {
     constexpr float heaped = 0.35F;
@@ -279,18 +322,24 @@ inline auto material_corrosion_product::expansion(const float metal_density) con
 
 // --- [APPEARANCE]
 
-[[gnu::always_inline]] static inline auto crust_matter(const material_corrosion_system& system, const float4 shares, const float4 places, const float seen, const Deposit layer) -> material_deposit {
+static inline auto parted(const material_deposit matter, const float seen) -> material_deposit {
+    const float spread = matter.separation;
+    return with<&material_deposit::separation>(matter, spread * metal::sqrt(seen / (1.0F + spread * spread * (1.0F - seen))));
+}
+
+[[gnu::always_inline]] static inline auto crust_matter(const material_corrosion_system& system, const float4 shares, const Precipitate crust, const Deposit layer) -> material_deposit {
     struct Shown {
         material_deposit matter{};
         float whole = 0.0F;
     };
 
     constexpr float certain = 1.0F - FLT_EPSILON;
+    const float4 places = crust.places;
     const float4 draws = float4(0.0F, places.w, (places.x - places.y) * M_SQRT1_2_F, (places.z - places.w) * M_SQRT1_2_F);
     return fold(Steps<material_corrosion_products>(), Shown{}, [&](const uint row, const Shown held) {
         const float share = shares[row];
         const auto joined = [&] {
-            const material_deposit matter = system.outer[row].matter.parted(seen);
+            const material_deposit matter = parted(system.outer[row].matter, crust.seen);
             const float whole = held.whole + share;
             const float part = held.whole > 0.0F ? phase_progress(-metal::log(1.0F - metal::min(share / whole, certain)), 1.0F, draws[row], matter.separation) : 1.0F;
             const auto mean = [&](const auto member) { return metal::mix(held.matter.*member, matter.*member, part); };
@@ -316,8 +365,8 @@ inline auto material_corrosion_product::expansion(const float metal_density) con
         const Front started = system.attack(held.with<&Surface_state::edge>(max(held.edge, -held.contact)), opened.age);
         const Dual<2> since = max(started.age, 0.0F);
         const Corrosion_balance spent = balanced(system, air, since);
-        const Grown_crust crust = system.crust(system.attack, held, since, {spent.crust, since.value, {}, 0.0F}, 0.0F);
-        const Corrosion_layers mounded{spent.loss, 0.0F, {spent.film, since.value, crust.layer.mottle, 0.0F}, crust.layer};
+        const Precipitate crust = precipitated(system, held, since, spent.crust);
+        const Corrosion_layers mounded{spent.loss, 0.0F, {spent.film, since.value, crust.deposit.mottle, 0.0F}, crust.deposit};
         const float vigor = taken_up(climate.chloride, system.pitting.chloride);
         const bool pits = metal::min3(system.pitting.depth, system.pitting.sites.spacing, system.pitting.sites.speed) * vigor > 0.0F;
         const Corrosion_layers dug = pits ? pitted(system, held, spent, since, vigor, mounded) : mounded;
@@ -332,9 +381,8 @@ inline auto material_corrosion_product::expansion(const float metal_density) con
         const float burial = made.inner.mound + metal::max(made.outer.mound, 0.0F);
         const Deposit outer = with<&Deposit::mound>(made.outer.worn(rubbed), burial);
         const Deposit inner = with<&Deposit::mound>(made.inner.worn(max(rubbed - made.outer.depth, 0.0F)), burial);
-        const float4 places(crust.places, system.crust.place(held.site, system.attack.seed, 3U).value * safe_div(1.0F, metal::sqrt(crust.seen)));
-        const material_deposit matter = crust_matter(system, spent.shares, places, crust.seen, outer);
-        const metal_surface_properties ground = shade_deposit(held.surface, system.inner.matter.parted(crust.seen), inner, held.metal_bands());
+        const material_deposit matter = crust_matter(system, spent.shares, crust, outer);
+        const metal_surface_properties ground = shade_deposit(held.surface, parted(system.inner.matter, crust.seen), inner, held.metal_bands());
         const float reach = system.crust.crystal * system.crust.crumble;
         const float open = metal::min(reach, outer.depth.value) > 0.0F ? matter.porosity * metal::exp(-outer.depth.value / reach) : 0.0F;
         const auto solid = with<&Deposit::depth>(outer, outer.depth * safe_div(1.0F, 1.0F - open));

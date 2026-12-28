@@ -93,7 +93,7 @@
     "material_greying": {
         "silver": {
             "source": "Oak over two years on a rack in Prague, 45 degrees to the south, which gets 1.6 of open daylight and 0.37 m of rain: 1.4 CIELAB units off five dates, and one brown for five species. Forests 9(9) 557 2018. Erosion of Douglas-fir over 16 years on a wall to the south in Wisconsin at 1.45 of that light, 1.4 mm of its soft wood and 0.5 of its dense: Wood Handbook, chapter 16",
-            "checks": { "pitch": 0.05, "height": 0.019, "width": 0.0009, "spread": 1.0 },
+            "checks": { "pitch": 0.03, "height": 0.055, "width": 0.0004, "spread": 1.0 },
             "color": [0.56, 0.48, 0.414],
             "roughness": 0.82,
             "browned": [0.264, 0.113, 0.051],
@@ -117,7 +117,7 @@
         "north": { "synonyms": ["shaded side"], "base": "south", "brightness": 0.48, "rain": 0.07, "mildew_share": 0.36 },
         "sheltered": { "synonyms": ["under an eave"], "base": "silver", "years": 10.0, "brightness": 0.32, "rain": 0.0 },
         "of_its_place": {
-            "source": "Mildew by how fast a side dries, from the walls in Portugal and the rack in Prague. Checks open with every wetting that dries, 0.1 mm wide after half a year near Vancouver: JMMP 2(4) 67 2018. Those of old faces are assumed",
+            "source": "Mildew by how fast a side dries, from the walls in Portugal and the rack in Prague. Checks between 0.1 mm after half a year near Vancouver, JMMP 2(4) 67 2018, and 2.5 mm on logs of 1806 at the Hermitage, Tennessee, seen in 1999, HABS TN-52-B-2, growing by the power 0.57 of the days of rain",
             "base": "silver",
             "checks": {
                 "width": {
@@ -126,7 +126,18 @@
                     "knots": [
                         [0.0, 0.0],
                         [84.0, 0.0001],
-                        [900.0, 0.0009]
+                        [900.0, 0.0004],
+                        [4500.0, 0.001],
+                        [22800.0, 0.0025]
+                    ]
+                },
+                "height": {
+                    "field": { "stage": "material_setting", "base": "years" },
+                    "lane": "z",
+                    "knots": [
+                        [84.0, 0.02],
+                        [900.0, 0.055],
+                        [22800.0, 0.25]
                     ]
                 }
             },
@@ -156,13 +167,18 @@
         },
         "seasoned": { "source": "Fresh color, split along the rays by drying", "checks": { "pitch": 0.045, "height": 0.16, "width": 0.0011, "spread": 1.4 }, "mildew": [0.05, 0.035, 0.025], "opening": 6.0 }
     },
-    "material_nailing": {
-        "iron_in_oak": {
-            "head": { "color": [0.09, 0.05, 0.03], "roughness": 0.85, "ior": 1.5, "hardness": 0.5 },
-            "rise": -0.0004,
-            "fixings": { "spacing": [0.6, 0.0], "margin": [0.0, 0.025], "stray": 0.003, "supported": 1, "seed": 61 },
-            "radius": 0.0035,
-            "stain": [0.028, 0.031, 0.042],
+    "material_fixings": { "stud_rows": { "spacing": [0.6, 0.0], "margin": [0.0, 0.025], "stray": 0.003, "supported": 1, "seed": 61 }, "joist_rows": { "base": "stud_rows", "spacing": [0.4, 0.0], "margin": [0.0, 0.02] } },
+    "material_stamping": {
+        "iron_nails": { "shapes": { "rows": "stud_rows", "extent": [0.007, 0.007], "ground": "unit" }, "section": "slot", "gauge": 0.0004, "attached": 1, "piece": { "color": [0.09, 0.05, 0.03], "roughness": 0.85, "ior": 1.5, "hardness": 0.5 } },
+        "floor_brads": { "base": "iron_nails", "shapes": { "rows": "joist_rows", "extent": [0.0032, 0.0032] } },
+        "stainless_nails": { "base": "iron_nails", "section": "head", "gauge": 0.0003, "piece": { "color": [0.62, 0.6, 0.57], "roughness": 0.3, "metalness": 1.0, "hardness": 0.6 } },
+        "sheathing_screws": { "source": "Countersunk zinc screws 150 mm apart on studs 0.625 m apart", "base": "stainless_nails", "shapes": { "rows": { "spacing": [0.15, 0.625], "margin": [0.012, 0.012] }, "extent": [0.009, 0.009] }, "section": "slot", "gauge": 0.0008 }
+    },
+    "material_iron_stain": {
+        "oak": {
+            "synonyms": ["blue-black nail stain", "tannin stain"],
+            "fixings": "stud_rows",
+            "color": [0.028, 0.031, 0.042],
             "strength": 1.2,
             "strength_spread": 0.8,
             "halo": 0.011,
@@ -171,10 +187,8 @@
             "run": { "length": 0.18, "width": 0.004, "spreading": 0.04, "fall": 1.5708, "filling": 3.0 },
             "years": 10.0
         },
-        "iron_in_larch": { "base": "iron_in_oak", "stain": [0.16, 0.07, 0.03], "strength": 0.9 },
-        "floor_brads": { "base": "iron_in_oak", "fixings": { "spacing": [0.4, 0.0], "margin": [0.0, 0.02] }, "radius": 0.0016, "strength": 0.8, "halo": 0.006, "washed": 0.0 },
-        "stainless": { "base": "iron_in_oak", "head": { "color": [0.62, 0.6, 0.57], "roughness": 0.3, "ior": 1.5, "metalness": 1.0, "hardness": 0.6 }, "rise": 0.0003, "strength": 0.0 },
-        "sheathing_screws": { "base": "stainless", "source": "Countersunk zinc screws 150 mm apart on studs 0.625 m apart", "fixings": { "spacing": [0.15, 0.625], "margin": [0.012, 0.012] }, "rise": -0.0008, "radius": 0.0045 }
+        "larch": { "base": "oak", "color": [0.16, 0.07, 0.03], "strength": 0.9 },
+        "oak_floor": { "base": "oak", "fixings": "joist_rows", "strength": 0.8, "halo": 0.006, "washed": 0.0 }
     },
     "material_abrasive": {
         "wire_on_wood": { "tool": "wire", "roughness": 0.75 },

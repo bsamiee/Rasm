@@ -680,7 +680,11 @@
         },
         "charred_brushed_oak": { "synonyms": ["yakisugi oak", "burnt then brushed oak"], "width": 1.0, "stages": [{ "chain": "oak_cladding" }, { "stage": "material_charring", "base": "alligator" }, { "stage": "material_abrasion", "base": "wire_brushed" }, { "stage": "material_oiling", "base": "linseed" }] },
         "brushed_charred_oak": { "synonyms": ["brushed then burnt oak"], "width": 1.0, "stages": [{ "chain": "oak_cladding" }, { "stage": "material_abrasion", "base": "wire_brushed" }, { "stage": "material_charring", "base": "alligator" }, { "stage": "material_oiling", "base": "linseed" }] },
-        "weathered_oak_cladding": { "synonyms": ["silvered oak with iron stains"], "width": 1.0, "stages": [{ "chain": "oak_cladding" }, { "stage": "material_oiling", "base": "linseed" }, { "stage": "material_greying", "base": "south" }, { "stage": "material_nailing", "base": "iron_in_oak" }] },
+        "weathered_oak_cladding": {
+            "synonyms": ["silvered oak with iron stains"],
+            "width": 1.0,
+            "stages": [{ "chain": "oak_cladding" }, { "stage": "material_oiling", "base": "linseed" }, { "stage": "material_greying", "base": "south" }, { "stage": "material_iron_stain", "base": "oak" }, { "stage": "material_stamping", "base": "iron_nails" }]
+        },
         "waxed_walnut_stain": {
             "synonyms": ["walnut-stained oak", "waxed stained oak"],
             "width": 1.0,
@@ -701,7 +705,7 @@
             "stages": [
                 { "stage": "material_units", "base": "sheathing" },
                 { "stage": "material_panel", "base": "oriented" },
-                { "stage": "material_nailing", "base": "sheathing_screws" },
+                { "stage": "material_stamping", "base": "sheathing_screws" },
                 { "stage": "material_pointing", "base": "cladding_dirt" }
             ]
         },

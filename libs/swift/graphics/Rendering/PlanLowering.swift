@@ -368,9 +368,11 @@ extension TransientPool {
 
 // --- [DECODING] ------------------------------------------------------------------------
 
-private func listed<Item>(_ first: UnsafePointer<Item>?, _ count: Int) -> [Item] { unsafe Array(UnsafeBufferPointer(start: first, count: first == nil ? 0 : count)) }
+@unsafe private func listed<Item>(_ first: UnsafePointer<Item>?, _ count: Int) -> [Item] {
+    unsafe Array(UnsafeBufferPointer(start: first, count: first == nil ? 0 : count))
+}
 
-private func texts(_ first: UnsafePointer<UnsafePointer<CChar>>?, _ count: Int) -> [String] { unsafe listed(first, count).map { name in unsafe String(cString: name) } }
+@unsafe private func texts(_ first: UnsafePointer<UnsafePointer<CChar>>?, _ count: Int) -> [String] { unsafe listed(first, count).map { name in unsafe String(cString: name) } }
 
 private func statedResources(of plan: scheduling_plan) -> [PlanResource] { unsafe listed(plan.resources, plan.resource_count).map { resource in unsafe PlanResource(resource) } }
 

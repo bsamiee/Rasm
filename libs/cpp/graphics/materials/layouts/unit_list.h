@@ -3,6 +3,7 @@
 #include "graphics/materials/slots.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "zones.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -70,6 +71,7 @@ typedef struct SUBJECT(pattern) material_unit_object {
     uint32_t object MEANING("Number of the object it belongs to. A single row serves every object");
     material_unit_choice_rows choices MEANING("Units the object keeps or exchanges");
     material_set_corner_rows edges MEANING("Outline of its face and then each opening in it, as the corners of a unit and its holes. None for the whole box. Openings lie apart from each other");
+    material_zone_rows zones MEANING("Openings of this wall with an arch over them, and rings laid into it");
 } material_unit_object;
 
 ROWS(material_unit_object);
@@ -99,7 +101,7 @@ typedef struct material_unit_totals {
 typedef enum __attribute__((enum_extensibility(closed))) material_unit_listing : uint32_t {
     material_unit_listing_whole MEANING("Every unit can be listed"),
     material_unit_listing_undivided MEANING("The stage lays one undivided piece"),
-    material_unit_listing_arched MEANING("An arch cuts the pattern"),
+    material_unit_listing_enclosed MEANING("A closed ring stands in the pattern with units inside it"),
     material_unit_listing_loose MEANING("Every unit can be listed, the edges of the wall and the lines its setts end at still to be cut into them")
 } material_unit_listing;
 
@@ -116,4 +118,4 @@ typedef struct material_unit_measure {
 static_assert(sizeof(material_unit_search) == 44U && sizeof(material_unit_totals) == 8U && sizeof(material_unit_measure) == 64U && sizeof(material_unit_site) == 16U);
 static_assert(sizeof(material_set_corner) == 16U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 32U);
 static_assert(sizeof(material_set_unit) == 92U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 52U);
-static_assert(sizeof(material_unit_object) == 80U && alignof(material_unit_object) == 8U);
+static_assert(sizeof(material_unit_object) == 96U && alignof(material_unit_object) == 8U);

@@ -806,7 +806,7 @@
         },
         "barsian": {
             "synonyms": ["khofte va raste", "خفته و راسته"],
-            "source": "Minaret of the Friday mosque at Barsian, 1097: Smith 1936, Manars, figs 207-208, and Smith 1937, Barsian, Ars Islamica 4, p. 16, which prints the brick, its joints and the module they make. The figures show how the bricks follow one another",
+            "source": "Smith 1937, Barsian, Ars Islamica 4, p. 16, brick and joint dimensions. Original repeat on sixteen courses. Three steps of stretchers between a soldier frame around each sunk cross and the crossing bands of soldiers",
             "joints": ["wide_perpend", "wide_bed"],
             "kinds": ["stretcher", "soldier", "sunk"],
             "drawings": [
@@ -822,7 +822,7 @@
                         { "name": "|", "kind": "soldier", "joined": "up" },
                         { "name": "o", "kind": "sunk", "joined": "along" }
                     ],
-                    "marks": ["oo||---|||---||o", "o||---||-||---||", "||---||---||---|", "|---||-----||---", "---||---|---||--", "--||---|||---||-", "-||---||o||---||", "||---||ooo||---|", "-||---||o||---||", "--||---|||---||-", "---||---|---||--", "|---||-----||---", "||---||---||---|", "o||---||-||---||"]
+                    "marks": ["oo||---|||---||o", "o||---|||||---||", "||---|||-|||---|", "|---|||---|||---", "---|||-----|||--", "--|||---|---|||-", "-|||---|||---|||", "|||---||o||---||", "||---||ooo||---|", "|||---||o||---||", "-|||---|||---|||", "--|||---|---|||-", "---|||-----|||--", "|---|||---|||---", "||---|||-|||---|", "o||---|||||---||"]
                 }
             ],
             "divisions": [{ "drawing": "lozenges" }]

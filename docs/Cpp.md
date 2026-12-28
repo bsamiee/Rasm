@@ -183,8 +183,9 @@ Functions a manifest calls:
 |  [07]   | `package_listing(<output> PACKAGES <folders>…)`                    | Generates a listing or preset source from package folders, with optional dependencies in `FROM` |
 |  [08]   | `target_listing(<target> PACKAGES <targets>… EXPORTS <prefixes>…)` | Writes and installs `<target>.json` with the package records, C interface and digest            |
 |  [09]   | `target_presets(<target> <folder>…)`                               | Adds `<folder>/presets.h` with one `<record>_<look>` constant per fixed look                    |
-|  [10]   | `target_metal_sources(<target> SOURCES <files>…)`                  | Lowers shaders to C++ and links the emulation library                                           |
-|  [11]   | `target_metal_host_sources(<target> <files>…)`                     | Compiles host sources as C++ for emulation                                                      |
+|  [10]   | `target_limits(<target> <folder>…)`                                | Compiles the ranges a folder states with `PARAMETER` into a library, for its plans to refuse by |
+|  [11]   | `target_metal_sources(<target> SOURCES <files>…)`                  | Lowers shaders to C++ and links the emulation library                                           |
+|  [12]   | `target_metal_host_sources(<target> <files>…)`                     | Compiles host sources as C++ for emulation                                                      |
 
 - Leave `LANGUAGES` out of `project()`, as the root enables the languages of each system and Linux has no `OBJCXX`
 - Name the target in each `add_library` itself, as Nx reads a loop variable there as one target called `${library}`
@@ -460,6 +461,7 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - Cases run under API and shader validation. Tag a case `[native]` where validation changes what it measures or takes minutes
 - Cases tagged `[ends]` run before every other case of their suite, which wait for them to pass. Use one where a shader can run without end
 - `target_metallib` writes `<target>.metallib` under `CMAKE_RUNTIME_OUTPUT_DIRECTORY`. A `LISTING` function receives the output path, both digests and the published `INTERFACE` sources
+- Plans refuse a member past the limits `target_limits` compiled with `within_limits(record, record.member)`, and an entry of a list with `entry_within_limits<&Record::list>(entry, row, entry.member)`, both in `scheduling/limits.hpp`. Naming no member checks every limit of the record
 - `presets.h` ends in a list of its looks, `<FOLDER>_PRESETS(APPLY)`. An output named `*.swift` holds them as static members, and the controls of each annotated record as text of its extension
 - Looks that follow a field or hold a picture stay out of both, with a line in the build output
 - Faults name their file and line, all in one run. Those of a listed package stop its build, and one of a package it draws from warns and leaves out that look or limit

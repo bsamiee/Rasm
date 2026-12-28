@@ -582,9 +582,7 @@ inline auto Gas_wall::turned(const Dual<2> rim) const -> float {
 
 MEANING("Stirs matter into the body, by the light it scatters and absorbs over what the body scattered") [[gnu::always_inline]] static inline auto turbid(
     const metal_surface_properties surface, const float scattering, const Band_spectrum absorption = 0.0F) -> metal_surface_properties {
-    const auto opaque = [&] {
-        return shading::repigmented(surface, [&](const Pigment own) { return Pigment{own.absorption + absorption * own.scattering, own.scattering * (1.0F + scattering)}; });
-    };
+    const auto opaque = [&] { return shading::repigmented(surface, [&](const Pigment own) { return Pigment{own.absorption + absorption * own.scattering, own.scattering * (1.0F + scattering)}; }); };
     const auto clear = [&] {
         const float passed = surface.transmission.a * metal::exp(-scattering);
         const float clouding = safe_div(surface.transmission.a - passed, 1.0F - passed);
