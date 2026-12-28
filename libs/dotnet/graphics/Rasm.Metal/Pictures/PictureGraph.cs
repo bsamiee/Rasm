@@ -302,11 +302,11 @@ internal sealed class PictureGraph {
                 _ => None,
             };
 
+        static Seq<Picture> Named(Seq<LaidPicture<Picture>> laid) => laid.Bind(static layer => layer.Named + layer.Followed).Strict();
+
         bool Binds(KernelRecord step) => step.Record.Handles.Exists(handle => handle.Source is Picture pass && Reads(pass));
 
         static bool Told(Seq<KernelRecord> before, Seq<KernelRecord> after)
-        static Seq<Picture> Named(Seq<LaidPicture<Picture>> laid) => laid.Bind(static layer => layer.Named + layer.Followed).Strict();
-
             => !before.Exists(step => after.Exists(next => next.Library != step.Library && string.Equals(next.Function, step.Function, StringComparison.Ordinal)));
 
         bool Reads(Picture pass) => _digests.TryGetValue(pass, out UInt128 digest) && digest == inner.Digest;
