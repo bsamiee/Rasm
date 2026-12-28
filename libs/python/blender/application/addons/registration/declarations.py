@@ -167,9 +167,8 @@ class Registration:
         declared: list[Declaration] = []
         expanding: set[int] = set()
 
-        def waiting(stage: _Stage, entry: _Entry) -> Outcome[None]:
+        def waiting(stage: _Stage, entry: _Entry) -> None:
             stages[stage][1][entry] = None
-            return Ok(None)
 
         def expanded(declarations: Iterable[Declaration]) -> Outcome[None]:
             held = tuple(declarations)
@@ -181,9 +180,12 @@ class Registration:
                 return settings.enter_context(item)
             match item:
                 case type() as kind:
-                    return Ok(None) if issubclass(kind, bpy.types.PropertyGroup) else waiting(_Stage.of(kind), kind)
+                    if not issubclass(kind, bpy.types.PropertyGroup):
+                        waiting(_Stage.of(kind), kind)
+                    return Ok(None)
                 case Interface():
-                    return waiting(_Stage.INTERFACE, item)
+                    waiting(_Stage.INTERFACE, item)
+                    return Ok(None)
                 case _ if item in declared:
                     return Ok(None)
                 case _ if id(item) in expanding:

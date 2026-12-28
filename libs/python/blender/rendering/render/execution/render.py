@@ -1,7 +1,7 @@
 """Renders of any part of a scene, the files each one wrote, and what may take the place of Blender alone for them."""
 
 from collections import Counter
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import AbstractContextManager, contextmanager, ExitStack
 from contextvars import Context, copy_context
 from functools import partial
@@ -25,7 +25,7 @@ from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.records.iterables import reachable
 from rasm.records.progress import continued, each, replied, run_steps, within
-from rasm.records.transactions import marked
+from rasm.records.transactions import marked, unwrap
 from rasm.render.capture.slots import active_slot
 from rasm.render.compositor_effects import render_trees
 from rasm.render.execution.replay import hold_settings, LayerPasses, PassSource, replaying, ScenePasses
@@ -148,13 +148,13 @@ class _Listener(msgspec.Struct, frozen=True, eq=False):
 
     scene: int
     body: Callable[[bpy.types.Scene], Outcome[object]]
-    faults: list[Fault]
+    keep: Callable[[Iterable[Fault]], object]
     held: Context
 
     def __call__(self, scene: bpy.types.Scene, *_: object) -> None:
         """Keeps the faults of the function for an event of its scene."""
         if scene.session_uid == self.scene:
-            self.faults.extend(self.held.copy().run(bpy_call, self.body, self.body, scene).bind(lambda answer: answer).swap().default_value(()))
+            self.keep(self.held.copy().run(bpy_call, self.body, self.body, scene).bind(lambda answer: answer).swap().default_value(()))
 
 
 _PRIVATE: Final = Counter[int]()
@@ -236,17 +236,30 @@ def awaited[T](steps: RenderSteps[T], /) -> Generator[float, None, Outcome[T]]:
 def _closed(going: Generator[float], scope: ExitStack, /) -> None:
     """Closes a render over the main loop, then its scope, once no run of Blender's own reads what it holds of the scene.
 
-    Blender ends such a run ahead of an undo and as it replaces the file, which comes after `load_pre`, and offers no script a way to. What went with a file is not put back.
+    Blender ends such a run ahead of an undo and as it replaces the file, which comes after `load_pre`, and offers no script a way to. What went with a file is not put back,
+    and what Blender refuses in the one it held is raised.
     """
+    events, replaced = bpy.app.handlers, Counter[str]()
+
+    def opened(path: str, *_: object) -> None:
+        replaced.update((path,))
+
+    def closed() -> None:
+        with scope:
+            going.close()
 
     def ended() -> float | None:
         if bpy.app.is_job_running("RENDER"):
             return 0.0
-        bpy_call("Render", going.close)
-        bpy_call("Render", scope.close)
+        given = bpy_call("Render", closed)
+        if not replaced:
+            unwrap(given)
         return None
 
     if (wait := ended()) is not None:
+        events.persistent(opened)
+        events.load_post.append(opened)
+        scope.callback(events.load_post.remove, opened)
         bpy.app.timers.register(ended, first_interval=wait, persistent=True)
 
 
@@ -328,7 +341,7 @@ def listening(scene: bpy.types.Scene, /, *hooks: tuple[list[Callable[..., None]]
     faults: list[Fault] = []
     with ExitStack() as scope:
         for event, body in hooks:
-            listener = _Listener(scene.session_uid, body, faults, copy_context())
+            listener = _Listener(scene.session_uid, body, faults.extend, copy_context())
             event.append(listener)
             scope.callback(event.remove, listener)
         yield faults
