@@ -296,7 +296,7 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
         return self._held(place).map(lambda _: self._siblings(beside, grown))
 
     def _free(self, layer: StackLayer, /) -> StackLayer:
-        return unkeyed(layer) if any(held.key == layer.key for held in self.layers) else layer
+        return duplicated(layer) if any(held.key == layer.key for held in self.layers) else layer
 
     def removed(self, place: StackPlace, /) -> Outcome[Self]:
         """Returns the stack without a layer, an effect or a mask."""
@@ -315,6 +315,11 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
             return Error(Fault.of(Reason.OUTSIDE, type(self), place, member="an effect"))
         return self._held(place).bind(lambda _: self.removed(place)).bind(lambda rest: rest.added(StackPlace(layer), self.effects[str(place.effect)][1], index))
 
+    def duplicated(self) -> Self:
+        """Returns the stack a copy of its own takes, every key kept and each effect as a copy beside it takes it. A nested stack stays the one it names."""
+        layers = (msgspec.structs.replace(layer, _effects=tuple(msgspec.structs.replace(entry, record=entry.record.duplicated()) for entry in layer.effects)) for layer in self.layers)
+        return msgspec.structs.replace(self, _layers=tuple(layers))
+
     def copied(self, place: StackPlace, /, *, source: "LayerStack | None" = None, onto: StackPlace | None = None) -> Outcome[tuple[Self, Mapping[StackPlace, StackPlace]]]:
         """Returns the stack with a copy of a layer, an effect or a mask, of this stack or of `source`, and the new place of everything the copy holds.
 
@@ -323,7 +328,7 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
         origin, beside = self if source is None else source, source is None and onto is None
 
         def added(item: StackLayer | Entry | BlendMask) -> Outcome[Self]:
-            return self.added(place, unkeyed(item), self.siblings(place).index(place.leaf) + 1) if beside else self.added(onto, unkeyed(item))
+            return self.added(place, duplicated(item), self.siblings(place).index(place.leaf) + 1) if beside else self.added(onto, duplicated(item))
 
         def paired(stack: Self) -> tuple[Self, Mapping[StackPlace, StackPlace]]:
             known = frozenset(self.places())
@@ -336,11 +341,13 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def unkeyed[T: StackLayer | Entry | BlendMask](item: T, /) -> T:
-    """Returns a layer with its effects, an effect, or a mask without the keys a stack gave them. Masks inside it keep theirs, as those are free in its own blend."""
+def duplicated[T: StackLayer | Entry | BlendMask](item: T, /) -> T:
+    """Returns a layer with its effects, an effect, or a mask as a copy beside it takes them, without the keys a stack gave them. Masks inside it keep theirs, as those are free in its own blend."""
     match item:
         case StackLayer():
-            return msgspec.structs.replace(item, key="", _effects=tuple(map(unkeyed, item.effects)))
+            return msgspec.structs.replace(item, key="", _effects=tuple(map(duplicated, item.effects)))
+        case Entry():
+            return msgspec.structs.replace(item, key="", record=item.record.duplicated())
         case _:
             return msgspec.structs.replace(item, key="")
 

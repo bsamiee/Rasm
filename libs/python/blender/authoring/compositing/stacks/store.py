@@ -322,6 +322,7 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
                     self
                     .write(stack, scope=rollback)
                     .bind(lambda _: accumulated(copy_group(theirs, tree, old, new, self.namespace, scope=rollback) for old, new in leads.items()))
+                    .bind(lambda _: self.rebuild(scope=rollback))
                     .bind(lambda _: self.copy_keyframes(self, leads) if source is None else self.copy_keyframes(source, leads))
                 )
                 return commit(made.map(lambda _: pairs[place]), rollback, scope)
@@ -443,7 +444,15 @@ class SceneStacks(msgspec.Struct, frozen=True, dict=True):
 
         def copied(held: PlacedStack, rollback: ExitStack) -> Outcome[PlacedStack]:
             made = duplicate_effect(self.effects.scene, held.owner, scope=rollback).map(self._held)
-            return made.bind(lambda copy: copy.rebuild(scope=rollback).bind(lambda _: self._run(copy, Enabled.read(held.owner) or frozenset(Enabled), rollback)).map(lambda _: copy))
+            return made.bind(
+                lambda copy: (
+                    copy
+                    .rebuild(scope=rollback)
+                    .bind(lambda _: copy.change(lambda stack: Ok(stack.duplicated()), scope=rollback))
+                    .bind(lambda _: self._run(copy, Enabled.read(held.owner) or frozenset(Enabled), rollback))
+                    .map(lambda _: copy)
+                )
+            )
 
         with ExitStack() as rollback:
             return commit(self.find(name).bind(lambda held: copied(held, rollback)), rollback, scope)

@@ -33,7 +33,7 @@ from rasm.compositing.panels.effect_commands import EffectCommands
 from rasm.compositing.panels.effects import draw_inputs
 from rasm.compositing.panels.layer_commands import Edit, LayerCommands, selected_layer
 from rasm.compositing.stacks import documents
-from rasm.compositing.stacks.layers import LayerStack, OWNERSHIP, StackLayer, StackPlace, TITLE, unkeyed
+from rasm.compositing.stacks.layers import duplicated, LayerStack, OWNERSHIP, StackLayer, StackPlace, TITLE
 from rasm.compositing.stacks.looks import Look
 from rasm.compositing.stacks.store import PlacedStack, SceneStacks
 from rasm.datablocks.ids.references import IdReference
@@ -110,10 +110,10 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Presets of the stack, of the selected layer, and of the last effect in it, one that is applied going on top of the others."""
 
         def layered(stack: PlacedStack, content: StackLayer) -> Outcome[bool]:
-            return selected_layer(stack).bind(lambda layer: stack.change(lambda held: Ok(held.replaced(StackPlace(layer.key), msgspec.structs.replace(unkeyed(content), key=layer.key)))))
+            return selected_layer(stack).bind(lambda layer: stack.change(lambda held: Ok(held.replaced(StackPlace(layer.key), msgspec.structs.replace(duplicated(content), key=layer.key)))))
 
         def effected(stack: PlacedStack, content: Entry) -> Outcome[bool]:
-            return selected_layer(stack).bind(lambda layer: stack.change(lambda held: held.added(StackPlace(layer.key), unkeyed(content))))
+            return selected_layer(stack).bind(lambda layer: stack.change(lambda held: held.added(StackPlace(layer.key), duplicated(content))))
 
         def layer_of(stack: PlacedStack) -> Outcome[StackLayer]:
             return combined(selected_layer(stack), stack.read()).bind(lambda layer, held: held.layer(layer.key))
