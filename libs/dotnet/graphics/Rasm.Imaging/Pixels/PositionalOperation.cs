@@ -115,7 +115,7 @@ public closed record PositionalOperation {
     }
     public sealed record Channels(Picture Source, ChannelSource Red, ChannelSource Green, ChannelSource Blue, ChannelSource Alpha) : PositionalOperation;
     [Description("Color held with its alpha another way, whatever the picture says of it")]
-    public sealed record Alpha(AlphaConvention Convention) : PositionalOperation;
+    public sealed record AlphaConversion(AlphaConvention Convention) : PositionalOperation;
     public sealed record EdgeSource(EdgeChannel Channel, Gamut Working) : PositionalOperation;
     public sealed record Reciprocal : PositionalOperation;
 }

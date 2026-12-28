@@ -115,7 +115,7 @@ public sealed partial class EdgeOperator {
         : this(key, kernels, strongest, 1f / kernels.Map(static kernel => kernel.Weights.Sum(static weight => float.Max(weight, 0f))).Max(0f)) { }
 
     public Picture Detected(Picture input, EdgeChannel channel, Gamut working, double sigma, ImageFilter.Canny? canny = null) {
-        Picture plane = new Picture.Positional(new Picture.Positional(input, new PositionalOperation.Alpha(AlphaConvention.Straight)), new PositionalOperation.EdgeSource(channel, working)).Opaque;
+        Picture plane = new Picture.Positional(new Picture.Positional(input, new PositionalOperation.AlphaConversion(AlphaConvention.Straight)), new PositionalOperation.EdgeSource(channel, working)).Opaque;
         return this == Canny
             ? new Picture.Filtered(plane, canny ?? new ImageFilter.Canny(Sigma: Some((float)sigma)))
             : Convolved();

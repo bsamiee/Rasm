@@ -192,7 +192,7 @@ public closed class Picture : KernelResource {
                     && pass.Input.Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque
                     => pass.Input.Content.WithAlpha(AlphaConvention.Straight),
                 PositionalOperation.Channels => pass.Input.Content,
-                PositionalOperation.Alpha { Convention: var held } => pass.Input.Content.WithAlpha(held),
+                PositionalOperation.AlphaConversion { Convention: var held } => pass.Input.Content.WithAlpha(held),
             },
             Generated { Field: ProceduralField.Slice slice } => slice.Table.Content,
             Generated { Field: VectorView view } => view.Reading switch {
@@ -227,11 +227,11 @@ public closed class Picture : KernelResource {
     // --- [ADJUSTMENTS]
 
     public Picture Opaque => Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque
-        ? this : new Positional(this, new PositionalOperation.Alpha(AlphaConvention.Opaque));
+        ? this : new Positional(this, new PositionalOperation.AlphaConversion(AlphaConvention.Opaque));
 
     public Picture Straight => Content switch {
         PixelContent.Values => this,
-        PixelContent.Colors { Alpha: var alpha } when alpha == AlphaConvention.Associated => new Positional(this, new PositionalOperation.Alpha(AlphaConvention.Straight)).Opaque,
+        PixelContent.Colors { Alpha: var alpha } when alpha == AlphaConvention.Associated => new Positional(this, new PositionalOperation.AlphaConversion(AlphaConvention.Straight)).Opaque,
         PixelContent.Colors => Opaque,
     };
 
@@ -259,7 +259,7 @@ public closed class Picture : KernelResource {
             _ => BlendingMode.Normal.Mixed(this, new Point(this, grade), amount, []).IfNone(this),
         };
 
-    public Picture Recolored(Picture color) => new Positional(color.WithAlpha(this), new PositionalOperation.Alpha(AlphaConvention.Associated));
+    public Picture Recolored(Picture color) => new Positional(color.WithAlpha(this), new PositionalOperation.AlphaConversion(AlphaConvention.Associated));
 
     public Picture Drawn(PixelKernel kernel) => new KernelRun(kernel with { Reads = ((KernelResource)this).Cons(kernel.Reads) }, new KernelOutput.Picture()).Picture();
 

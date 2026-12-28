@@ -126,7 +126,7 @@ public sealed record MapDisplacement(
         Fin<Warp> Followed(PictureSequence held, int index, float pace) {
             Picture motion = new Picture.Generated(held.Extent, new Reprojection.Flow(held.Picture(index), held.Picture(held.Count.Fold(index + 1, static (next, count) => int.Min(next, count - 1))), FlowSettings.Default));
             Picture trusted = new Picture.Positional(new Picture.Positional(motion, new PositionalOperation.Channels(
-                motion, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceBlue)), new PositionalOperation.Alpha(AlphaConvention.Associated)).Opaque;
+                motion, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceBlue)), new PositionalOperation.AlphaConversion(AlphaConvention.Associated)).Opaque;
             Picture smooth = (float)Softness is 0f ? trusted : new Picture.Filtered(trusted, new ImageFilter.Gaussian(Softness.Pixels(held.Extent), WrapMode.Clamp));
             return new Warp(new WarpMap.Offsets(smooth, new Matrix4x4(gain * Matrix3x2.CreateScale(pace / held.Extent.ShortSide)) with { M33 = 0f }));
         }

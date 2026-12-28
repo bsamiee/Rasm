@@ -90,7 +90,7 @@ internal static class PixelKernels {
             PositionalOperation.Channels channels => KernelRecord.Of(bind => new imaging_channels {
                 source = bind(channels.Source), red = channels.Red.Code(), green = channels.Green.Code(), blue = channels.Blue.Code(), alpha = channels.Alpha.Code(),
             }),
-            PositionalOperation.Alpha { Convention: var held } => held.Map(straight: Unpremultiply, associated: Premultiply, opaque: new KernelRecord(ShaderFunction.ImagingOpaque)),
+            PositionalOperation.AlphaConversion { Convention: var held } => held.Map(straight: Unpremultiply, associated: Premultiply, opaque: new KernelRecord(ShaderFunction.ImagingOpaque)),
             PositionalOperation.EdgeSource edge => KernelRecord.Of(new imaging_edge_source {
                 measure = edge.Channel.Measure, light = edge.Channel == EdgeChannel.Luma ? edge.Working.Weights : default,
             }),

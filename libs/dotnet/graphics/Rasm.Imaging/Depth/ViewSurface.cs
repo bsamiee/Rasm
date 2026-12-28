@@ -84,14 +84,14 @@ public sealed record ViewSurface(Camera Camera, [property: Description("Meters t
             DepthRelight relight => scene.Map(input => relight.Lit(input, this)).IfNone(() => Field(work)),
             SurfaceReading.Shade => (this with { Points = Distances, Located = false, Frame = 0u }).Field(work),
             TriplanarTexture { Picture.Content: PixelContent.Colors { Alpha: var alpha } } texture when alpha == AlphaConvention.Associated =>
-                Drawn(texture with { Picture = new Picture.Positional(texture.Picture, new PositionalOperation.Alpha(AlphaConvention.Straight)) }, scene),
+                Drawn(texture with { Picture = new Picture.Positional(texture.Picture, new PositionalOperation.AlphaConversion(AlphaConvention.Straight)) }, scene),
             AmbientOcclusion or SunShadow when Before.IsSome => scene.Match(Some: input => input.Weighed(Gathered(work), start: 1f, red: -1f), None: () => Gathered(work)),
             AmbientOcclusion or SunShadow => Field(work, scene),
             SurfaceReading.Openness or SurfaceReading.Bounce => Gathered(work),
             SurfaceReading.Exposure => (this with { Points = Positions, Located = true, Frame = 0u }).Field(work),
             ModelLayers layers => (this with { Frame = 0u }).Field(layers with { Nearest = layers.Nearest || Some(Distances) }, scene),
             SurfaceBoard { Picture.Content: PixelContent.Colors { Alpha: var alpha } } board when alpha == AlphaConvention.Straight =>
-                Drawn(board with { Picture = new Picture.Positional(board.Picture, new PositionalOperation.Alpha(AlphaConvention.Associated)) }, scene),
+                Drawn(board with { Picture = new Picture.Positional(board.Picture, new PositionalOperation.AlphaConversion(AlphaConvention.Associated)) }, scene),
             _ => (this with { Frame = 0u }).Field(work, scene, table),
         };
 
