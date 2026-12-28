@@ -16,8 +16,9 @@ from rasm.addons.panels import EditorRegion, Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.materials.designs.baking import export_material_atlas, export_material_textures, import_material_atlas
+from rasm.materials.designs.commands import open_material_design, save_material_design
 from rasm.materials.designs.definitions import Offered
-from rasm.materials.designs.rows import DesignRows, open_material_design, save_material_design
+from rasm.materials.designs.rows import DesignRows
 from rasm.materials.forming.menus import ProcessMenu
 from rasm.materials.interchange.commands import DOCUMENT, export_materialx, import_materialx
 from rasm.materials.texture_maps.imports import import_texture_set, make_repeating_material

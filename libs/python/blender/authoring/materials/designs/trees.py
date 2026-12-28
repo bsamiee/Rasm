@@ -2,168 +2,63 @@
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import ExitStack
-from functools import cache, cached_property, reduce
-from itertools import chain, count, starmap
+from functools import partial
 from pathlib import Path
+import secrets
 from typing import Annotated, Final, override, Self
 
 import bpy
-from expression import Error, Ok, option, Some
+from expression import Error, NOTHING, Ok, option, Some
 from expression.collections import seq
 import msgspec
 import numpy
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id
-from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.rna.structs import bpy_type, PropertyCollection
-from rasm.materials.designs.controls import document_sizes, outline, stated
-from rasm.materials.designs.documents import distinct_names, Element, Laying, name_key, Run, Text
+from rasm.materials.designs.controls import list_lengths, outline, stated
 from rasm.materials.designs.nodes import (
-    CONSTANT,
     ControlSocket,
     FieldSocket,
+    GAP,
     GroupNode,
-    GroupSettings,
-    input_identifier,
+    InputSocket,
+    MaterialDesignSlot,
     MaterialDesignSource,
     MeasuredTree,
     OutputNode,
+    Pointer,
     StageNode,
     StageSettings,
     SurfaceSocket,
     TREE,
+    writing,
 )
 from rasm.materials.designs.sources import draw_strokes, open_picture, picture_of, read_strokes, Receiver, WAYPOINT
+from rasm.materials.designs.wiring import distinct_names, Laying, Text, Wiring
 from rasm.nodes.groups.graphs import End, Graph, Link, Node
+from rasm.nodes.trees.chains import Chain
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.fields import Identifier
+from rasm.records.faults import completed, Fault, keyed, Outcome, Reason, typed
 from rasm.records.iterables import reachable
-from rasm.records.names import label
-from rasm.records.transactions import commit
+from rasm.records.transactions import commit, unwrap
 from rasm.textures.materials.designs import Design, Step
 from rasm.textures.materials.library import MaterialLibrary
-from rasm.textures.materials.listing import Listing, Role, Value
+from rasm.textures.materials.listing import Role, SlotKind, Value
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 NAMESPACE: Final = "material_design"
 _OUTPUT: Final = "output"
-_GAP: Final = 80.0
+_CHAIN: Final = Chain(
+    carries=lambda socket: isinstance(socket, SurfaceSocket) and not isinstance(socket, FieldSocket),
+    end=lambda tree: max((node.inputs["surface"] for node in tree.nodes if isinstance(node, OutputNode)), key=lambda socket: socket.is_linked, default=None),
+    follows=lambda socket: socket.identifier != "relief",
+    gap=GAP,
+)
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-
-class _Relations(msgspec.Struct, frozen=True, eq=False, dict=True):
-    """What each node of a tree stands on, through reroutes and past muted nodes."""
-
-    tree: "DesignTree"
-
-    @cached_property
-    def _incoming(self) -> Mapping[bpy.types.NodeSocket, bpy.types.NodeLink]:
-        return {link.to_socket: link for link in self.tree.links if link.to_socket is not None}
-
-    def _behind(self, link: bpy.types.NodeLink | None, /) -> "StageNode | GroupNode | None":
-        """Follows a link to the stage, field or shared design it comes from."""
-        outlet, node = (None, None) if link is None else (link.from_socket, link.from_node)
-        match node:
-            case bpy.types.NodeReroute():
-                inlet = node.inputs[0]
-            case StageNode() | GroupNode() if not node.mute:
-                return node
-            case bpy.types.Node():
-                inlet = next((held.from_socket for held in node.internal_links if held.to_socket == outlet), None)
-            case _:
-                return None
-        before = self._incoming.get(inlet) if inlet is not None else None
-        return None if before is None or before.is_muted else self._behind(before)
-
-    @cached_property
-    def _read(self) -> Mapping[bpy.types.Node, Mapping[str, tuple["StageNode | GroupNode", bool]]]:
-        """Node behind every linked input with whether it waits, by the input's identifier.
-
-        A link that joins a surface to a control, or a field to a surface, has no meaning and is left
-        out, as is a muted link to anything but a control.
-        """
-
-        def rows(node: bpy.types.Node, /) -> Iterator[tuple[str, tuple["StageNode | GroupNode", bool]]]:
-            for socket in node.inputs:
-                link = self._incoming.get(socket)
-                found = None if link is None or (link.is_muted and not isinstance(socket, ControlSocket)) else self._behind(link)
-                if link is not None and found is not None and _gives_field(found) is not isinstance(socket, SurfaceSocket):
-                    yield socket.identifier, (found, link.is_muted)
-
-        return {node: dict(rows(node)) for node in self.tree.nodes if isinstance(node, StageNode | GroupNode | OutputNode)}
-
-    @cached_property
-    def sources(self) -> Mapping[bpy.types.Node, Mapping[str, "StageNode | GroupNode"]]:
-        """Node behind every linked input, those a control only keeps for later included."""
-        return {node: {socket: source for socket, (source, _) in held.items()} for node, held in self._read.items()}
-
-    def paused(self, node: bpy.types.Node, /) -> frozenset[str]:
-        """Controls that keep their field and hold their own value, by a muted link."""
-        return frozenset(socket for socket, (_, muted) in self._read[node].items() if muted)
-
-    @cached_property
-    def output(self) -> OutputNode | None:
-        """The output that shows a surface, the first of several."""
-        return next((node for node, held in self.sources.items() if isinstance(node, OutputNode) and "surface" in held), None)
-
-    @cached_property
-    def steps(self) -> tuple["StageNode | GroupNode", ...]:
-        """Stages and shared designs of the shown surface, each after those it stands on, and what a stage joins just before it."""
-
-        def visited(seen: Mapping["StageNode | GroupNode", None], node: "StageNode | GroupNode", /) -> Mapping["StageNode | GroupNode", None]:
-            held = self.sources[node]
-            return seen if node in seen else {**reduce(visited, (held[name] for name in ("on", "with") if name in held), seen), node: None}
-
-        return () if self.output is None else tuple(visited({}, self.sources[self.output]["surface"]))
-
-    @cached_property
-    def main(self) -> tuple["StageNode | GroupNode", ...]:
-        """Steps that follow each other to the shown surface."""
-        return self.run(self.steps[-1]) if self.steps else ()
-
-    def run(self, last: "StageNode | GroupNode", /) -> tuple["StageNode | GroupNode", ...]:
-        """Steps that follow each other up to one."""
-        before = self.sources[last].get("on")
-        return (last,) if before is None else (*self.run(before), last)
-
-    @cached_property
-    def fields(self) -> tuple[StageNode, ...]:
-        """Fields the surface follows, those named for others to set, and those beside them that wait for no source."""
-        followed = self.followed(self.steps)
-        fields = (node for node in self.sources if isinstance(node, StageNode) and node.is_field and not node.mute)
-        return tuple(node for node in fields if node in followed or node.label or not (len(node.pictures) or node.strokes))
-
-    def followed(self, steps: Iterable["StageNode | GroupNode"], /) -> frozenset[StageNode]:
-        """Fields some steps follow, through the fields those read."""
-        walked = reachable(steps, lambda node: (source for source in self.sources[node].values() if _gives_field(source)))
-        return frozenset(node for node in walked if isinstance(node, StageNode) and node.is_field)
-
-    @cached_property
-    def shared(self) -> frozenset[StageNode]:
-        """Fields the design states by name: every named one, and every one that not exactly one input reads."""
-        readers = [source for node in (*self.steps, *self.fields) for source in self.sources[node].values() if _gives_field(source)]
-        return frozenset(node for node in self.fields if node.label or readers.count(node) != 1)
-
-    @cached_property
-    def names(self) -> Mapping["StageNode | GroupNode", str]:
-        """Name of every step and field."""
-        return self.tree.names
-
-    @cached_property
-    def relief(self) -> "StageNode | GroupNode | None":
-        """Step somebody chose to measure the relief on."""
-        return None if self.output is None else self.sources[self.output].get("relief")
-
-    @cached_property
-    def formation(self) -> int:
-        """Steps whose relief is measured, those before the wear where nobody chose."""
-        usual = next((node for node in reversed(self.main) if not _wears(node)), None)
-        last = self.relief if self.relief in self.steps else usual
-        return 0 if last is None else self.steps.index(last) + 1
 
 
 class DesignTree(MeasuredTree):
@@ -173,10 +68,8 @@ class DesignTree(MeasuredTree):
     bl_label = "Material Design"
     bl_icon = "MATERIAL"
     bl_use_group_interface = False
-    source: Annotated[str, bpy.props.StringProperty(name="Source", description="Where the design comes from")]
-    variants: Annotated[str, bpy.props.StringProperty(options={"HIDDEN"})]
+    notes: Annotated[str, bpy.props.StringProperty(description="What the design states beside its stages, fields and chains, as its source and its variants", options={"HIDDEN"}, default="{}")]
     reads: Annotated[PropertyCollection[MaterialDesignSource], bpy.props.CollectionProperty(type=MaterialDesignSource, options={"HIDDEN"})]
-    inputs_made: Annotated[int, bpy.props.IntProperty(description="Inputs ever offered, so that a number is never given to another field", min=0, options={"HIDDEN"})]
 
     @override
     def update(self) -> None:
@@ -188,39 +81,32 @@ class DesignTree(MeasuredTree):
         """
         if self.library is not None:
             return
-        taken = set[int]()
-        for node in (node for node in self.nodes if isinstance(node, StageNode)):
-            named = bool(node.label) and node.is_field
-            number = node.input_number if named and node.input_number not in taken else 0
-            if named and not number:
-                self.inputs_made += 1
-                number = self.inputs_made
-            if node.input_number != number:
-                node.input_number = number
+        stages, taken = tuple(node for node in self.nodes if isinstance(node, StageNode)), {0}
+        for node in stages:
+            number = 0 if not node.label or node.role is not Role.FIELD else secrets.randbits(31) if node.number in taken else node.number
             taken.add(number)
-        reads = tuple(dict.fromkeys((*self.laid, *_pointed(self))))
+            if node.number != number:
+                node.number = number
+        shown = (pointer for node in stages for pointer in node.pointers.values())
+        reads = tuple(dict.fromkeys((*self.laid, *(pointer[0] if isinstance(pointer, tuple) else pointer for pointer in shown if not isinstance(pointer, str)))))
         if tuple(row.item for row in self.reads) != reads:
             self.reads.clear()
             for block in reads:
                 self.reads.add().item = block
         self.update_tag()
-        seq.iter(GroupNode.arrange)(
-            node for tree in bpy.data.node_groups if isinstance(tree, DesignTree) and tree.library is None for node in tree.nodes if isinstance(node, GroupNode) and node.node_tree == self
-        )
+        seq.iter(GroupNode.arrange)(node for tree in design_trees() if tree.library is None for node in tree.nodes if isinstance(node, GroupNode) and node.node_tree == self)
 
     @classmethod
     def new(cls, name: str, unit: float, scope: ExitStack | None = None, /) -> Outcome["DesignTree"]:
         """Creates an empty design, its lengths at `unit` meters each, removed again when a given scope unwinds."""
 
-        def measured(tree: bpy.types.NodeTree, /) -> Outcome[DesignTree]:
-            if not isinstance(tree, DesignTree):
-                return Error(Fault.of(Reason.OUTSIDE, name, type(tree), member=DesignTree))
+        def measured(tree: DesignTree, /) -> Outcome[DesignTree]:
             tree.unit = unit
             return Ok(tree)
 
-        absent = f"No enabled extension offers {cls.bl_label} trees"
-        made = bpy_call(name, bpy.data.node_groups.new, name, TREE).map_error(lambda _: Fault.of(Reason.ABSENT, "Blender", absent, member=TREE))
-        return build_id(made, measured, scope)
+        absent = Fault.of(Reason.ABSENT, "Blender", f"No enabled extension offers {cls.bl_label} trees", member=TREE)
+        made = bpy_call(name, lambda: bpy.data.node_groups.new(name, TREE))  # ty: ignore[invalid-argument-type]
+        return build_id(made.bind(partial(typed, DesignTree, name)).map_error(lambda _: absent), measured, scope)
 
     # --- [READING]
 
@@ -230,14 +116,58 @@ class DesignTree(MeasuredTree):
         return Ok(self) if self.library is None else Error(Fault.of(Reason.UNWRITABLE, self, f"It belongs to {self.library.filepath}. Vary it on this object, or change it there"))
 
     @property
+    def wiring(self) -> Wiring[StageNode | GroupNode]:
+        """What each step and field hands to the next, through reroutes and past muted nodes.
+
+        A link that joins a surface to a control, or a field to a surface, has no meaning and is left
+        out, as is a muted link to anything but a control.
+        """
+        feeding = {link.to_socket: link for link in self.links}
+        nodes = tuple(node for node in self.nodes if isinstance(node, StageNode | GroupNode) and not node.mute)
+
+        def role(node: StageNode | GroupNode, /) -> Role | None:
+            if isinstance(node, StageNode):
+                return node.role
+            laid = node.node_tree.wiring if isinstance(node.node_tree, DesignTree) else None
+            return Role.WEAR if laid is not None and all(laid.roles[step] is Role.WEAR for step in laid.steps) else Role.SUBSTANCE
+
+        def origin(link: bpy.types.NodeLink, passed: frozenset[bpy.types.Node] = frozenset(), /) -> StageNode | GroupNode | None:
+            node = link.from_node
+            if node is None or node in passed or (isinstance(node, StageNode | GroupNode) and not node.mute):
+                return node if node not in passed and isinstance(node, StageNode | GroupNode) else None
+            bypassed = next((held.from_socket for held in node.internal_links if held.to_socket == link.from_socket), None)
+            before = feeding.get(node.inputs[0] if isinstance(node, bpy.types.NodeReroute) else bypassed)
+            return None if before is None or before.is_muted else origin(before, passed | {node})
+
+        def taken(node: bpy.types.Node, /) -> Iterator[tuple[str, StageNode | GroupNode, bool]]:
+            for socket in node.inputs:
+                link = feeding.get(socket)
+                source = None if link is None or (link.is_muted and not isinstance(socket, ControlSocket)) else origin(link)
+                if link is not None and source is not None and (roles[source] is Role.FIELD) is isinstance(socket, FieldSocket):
+                    yield socket.identifier, source, link.is_muted
+
+        roles = {node: role(node) for node in nodes}
+        held, names = {node: tuple(taken(node)) for node in nodes}, self.names
+        ends = ({path: source for path, source, _ in taken(node)} for node in self.nodes if isinstance(node, OutputNode))
+        shown = next((end for end in ends if "surface" in end), {})
+        return Wiring(
+            roles=roles,
+            names={node: names[node] for node in nodes},
+            sources={node: {path: source for path, source, _ in rows} for node, rows in held.items()},
+            paused=frozenset((node, path) for node, rows in held.items() for path, _, muted in rows if muted),
+            surface=shown.get("surface"),
+            relief=shown.get("relief"),
+        )
+
+    @property
     def nested(self) -> tuple["DesignTree", ...]:
-        """This tree and every shared design it lays, each once."""
-        return tuple(reachable((self,), lambda tree: (node.node_tree for node in _Relations(tree).steps if isinstance(node, GroupNode) and isinstance(node.node_tree, DesignTree))))
+        """This tree and every shared design its surface lays, each once."""
+        return tuple(reachable((self,), lambda tree: (node.node_tree for node in tree.wiring.steps if isinstance(node, GroupNode) and isinstance(node.node_tree, DesignTree))))
 
     @property
     def attributes(self) -> frozenset[str]:
         """Attributes of the mesh the design reads."""
-        return frozenset(slot.attribute for tree in self.nested for node in _Relations(tree).fields for slot in node.pictures if slot.attribute)
+        return frozenset(slot.attribute for tree in self.nested for node in tree.wiring.fields if isinstance(node, StageNode) for slot in node.pictures if slot.attribute)
 
     @property
     def sources(self) -> frozenset[bpy.types.ID]:
@@ -254,27 +184,30 @@ class DesignTree(MeasuredTree):
         Returns:
             Design, or a fault for a picture or curve that cannot be read or a value the library refuses.
         """
-        return self._read(library, receiver, whole=False).map(lambda read: read[0])
-
-    def _read(self, library: MaterialLibrary, receiver: Receiver | None, /, *, whole: bool) -> Outcome[tuple[Design, Mapping[tuple[StageNode, str], object]]]:
-        trees = self.nested
-        relations = {tree: _Relations(tree) for tree in trees}
-        if not relations[self].steps:
-            return Error(Fault.of(Reason.ABSENT, self, member="surface at its output"))
-        missing = next((node for tree in trees for node in relations[tree].steps if isinstance(node, GroupNode) and not isinstance(node.node_tree, DesignTree)), None)
-        if missing is not None:
-            return Error(Fault.of(Reason.ABSENT, missing, member="shared design"))
         world = receiver or Receiver(frame=numpy.diag((self.unit, self.unit, self.unit, 1.0)), unit=self.unit)
-        nodes = tuple(node for tree in trees for node in (*relations[tree].fields, *relations[tree].steps) if isinstance(node, StageNode))
-        pictures = (((node, slot.name), Ok(None) if slot.held is None else picture_of(slot.held, _folder(node.id_data), receiver)) for node in nodes for slot in node.pictures)
         drawn = world.strokes or (lambda source, relative: read_strokes(source, world, NAMESPACE, relative=relative))
-        strokes = (((node, held.name), Ok(None) if held.drawn is None else drawn(held.drawn, held.relative)) for node in nodes for held in node.strokes)
 
-        def read(supplied: Mapping[tuple[StageNode, str], object], /) -> Outcome[tuple[Design, Mapping[tuple[StageNode, str], object]]]:
-            text = _Writer(relations=relations, titles=_titles(trees), supplied=supplied, listing=library.listing, whole=whole).document(self)
-            return Design.read(library, text, folder=_folder(self)).map(lambda design: (design, supplied))
+        def supplied(tree: DesignTree, slot: MaterialDesignSlot, /) -> Outcome[object]:
+            match slot.shown:
+                case None:
+                    return Ok(None)
+                case (source, relative):
+                    return drawn(source, relative)
+                case picture:
+                    return picture_of(picture, tree.folder, receiver)
 
-        return accumulated(outcome.map(lambda value, place=place: (place, value)) for place, outcome in chain(pictures, strokes)).map(dict).bind(read)
+        return self._read(library, supplied, whole=False)
+
+    def _read(self, library: MaterialLibrary, supplied: Callable[["DesignTree", MaterialDesignSlot], Outcome[object]], /, *, whole: bool) -> Outcome[Design]:
+        """States the trees as one design, every slot by what `supplied` answers for it."""
+        wirings = {tree: tree.wiring for tree in self.nested}
+        lacking = next((node for held in wirings.values() for node in held.steps if isinstance(node, GroupNode) and not isinstance(node.node_tree, DesignTree)), None)
+        if lacking is not None or not wirings[self].steps:
+            return Error(Fault.of(Reason.ABSENT, self if lacking is None else lacking, member="surface at its output" if lacking is None else "shared design"))
+        nodes = ((tree, node) for tree, held in wirings.items() for node in (*held.fields, *held.steps) if isinstance(node, StageNode))
+        slots = keyed(((node, slot.name), supplied(tree, slot)) for tree, node in nodes for slot in (*node.pictures, *node.strokes))
+        writer = slots.map(lambda held: _Writer(wirings=wirings, titles=_titles(wirings), supplied=held, whole=whole))
+        return writer.bind(lambda held: Design.read(library, held.document(self), folder=self.folder))
 
     # --- [WRITING]
 
@@ -287,7 +220,8 @@ class DesignTree(MeasuredTree):
         Returns:
             Whether anything changed, or a fault naming a stage nothing defines or the library a tree belongs to.
         """
-        return self._placed(design, None, _Sources())
+        pointers = _Pointers()
+        return self._placed(design, self._read(design.library, pointers.supplied, whole=True).to_option().to_optional(), pointers)
 
     def edit(self, library: MaterialLibrary, change: Mapping[str, object] | Callable[[Design], Outcome[Design]], /) -> Outcome[bool]:
         """Changes the design by places and values, or through its own operations, and brings the nodes to the result in one step.
@@ -298,172 +232,106 @@ class DesignTree(MeasuredTree):
         Returns:
             Whether anything changed, or the fault of the change with every node as it was.
         """
-        given = list[tuple[object, bpy.types.Image]]()
-
-        def stated_picture(value: object, /) -> Outcome[object]:
-            match value:
-                case bpy.types.Image():
-                    source = picture_of(value, _folder(self), None)
-                    seq.iter(lambda held: given.append((held, value)))(source.to_list())
-                    return source.map(lambda held: _picture_text(library.listing, held, value))
-                case bpy.types.Attribute():
-                    return Ok(value.name)
-                case Mapping():
-                    return accumulated(stated_picture(held).map(lambda shown, name=name: (name, shown)) for name, held in value.items()).map(dict)
-                case list() | tuple():
-                    return accumulated(map(stated_picture, value)).map(list)
-                case _:
-                    return Ok(value)
+        pointers = _Pointers()
 
         def changed(design: Design, /) -> Outcome[Design]:
-            if callable(change):
-                return change(design)
-            return accumulated(stated_picture(value).map(lambda shown, place=place: (place, shown)) for place, value in change.items()).bind(lambda rows: design.edited(dict(rows)))
+            return design.edited({place: pointers.stated(value) for place, value in change.items()}) if isinstance(change, Mapping) else change(design)
 
-        return self._read(library, None, whole=True).bind(lambda read: changed(read[0]).bind(lambda design: self._placed(design, read[0], _Sources(slots=read[1], images=tuple(given)))))
+        return self._read(library, pointers.supplied, whole=True).bind(lambda before: changed(before).bind(lambda after: self._placed(after, before, pointers)))
 
-    def _placed(self, design: Design, before: Design | None, supplied: "_Sources", /) -> Outcome[bool]:
+    def _placed(self, design: Design, before: Design | None, pointers: "_Pointers", /) -> Outcome[bool]:
+        """Brings this tree and one for every chain to a design, in place of the one they were read into."""
         chains = {title: tree for tree, title in _titles(self.nested).items() if tree != self}
+        trees = dict[str, DesignTree]()
 
-        def unchanged(name: str, /) -> bool:
-            now, then = (None if held is None else msgspec.convert(held.document.get("chains", {}), dict[str, object]).get(name) for held in (design, before))
-            return name in chains and before is not None and now == then
+        def filled(texts: Mapping[str, Text], prior: Mapping[str, Text], scope: ExitStack, /) -> Outcome[bool]:
+            def fill(name: str, text: Text, /) -> Outcome[bool]:
+                made = Ok(self) if not name else Ok(chains[name]) if name in chains else DesignTree.new(name, self.unit, scope)
 
-        def filled(text: Text, scope: ExitStack, /) -> Outcome[bool]:
-            trees, changes = dict[str, DesignTree](), list[bool]()
-            for name, run in text.chains.items():
-                made = Ok(chains[name]) if name in chains else DesignTree.new(name, self.unit, scope)
-
-                def fill(tree: DesignTree, name: str = name, run: Run = run, /) -> Outcome[bool]:
+                def brought(tree: DesignTree, /) -> Outcome[bool]:
                     trees[name] = tree
-                    return Ok(False) if unchanged(name) else tree._filled(design, run, text.chains, trees, supplied, scope)
+                    same = bool(name) and before is not None and before.value(f"chains.{name}") == design.value(f"chains.{name}")
+                    return Ok(False) if name in chains and same else tree._filled(design, text, prior.get(name), trees, pointers, scope)
 
-                outcome = made.bind(fill)
-                if isinstance(outcome, Error):
-                    return outcome
-                changes.append(outcome.ok)
-            return self._filled(design, text.run, text.chains, trees, supplied, scope).map(lambda done: done or any(changes))
+                return made.bind(brought)
+
+            return completed(fill(name, text) for name, text in texts.items()).map(any)
 
         with ExitStack() as scope:
-            placed = commit(Text.read(design).bind(lambda text: filled(text, scope)), scope)
-        if placed.is_ok():
-            source, variants = design.document.get("source"), design.document.get("variants")
-            self.source = source if isinstance(source, str) else ""
-            self.variants = msgspec.json.encode(variants).decode() if variants else ""
+            prior = Ok(dict[str, Text]()) if before is None else Text.read(before)
+            placed = commit(Text.read(design).bind(lambda texts: prior.bind(lambda held: filled(texts, held, scope))), scope)
+        for _ in placed.to_list():
+            self.notes = msgspec.json.encode({name: part for name, part in design.document.items() if name not in {"formed", "weathered", "fields", "chains"}}).decode()
         return placed
 
-    def _filled(self, design: Design, run: Run, chains: Mapping[str, Run], trees: Mapping[str, "DesignTree"], supplied: "_Sources", scope: ExitStack, /) -> Outcome[bool]:
-        """Brings the nodes of this one tree to a run."""
+    def _filled(self, design: Design, text: Text, prior: Text | None, trees: Mapping[str, "DesignTree"], pointers: "_Pointers", scope: ExitStack, /) -> Outcome[bool]:
+        """Brings the nodes of this one tree to a text, those whose step says what it said before as they are."""
         if self.library is not None:
             return self.editable.map(lambda _: False)
-        held = _Relations(self)
+        live, wiring = self.wiring, text.wiring
+        nodes = wiring.matched(live, text.fits)
+        stood = {} if prior is None else {node: prior.holds[place] for place, node in prior.wiring.matched(live, prior.fits).items()}
+        keys = {place: f"step_{index}" for index, place in enumerate(text.holds)}
 
-        def constant(element: Element | None, /) -> bool:
-            return element is not None and isinstance(element.holds, Step) and element.holds.stage.name == CONSTANT
+        def node(place: str, held: Step | Laying, /) -> Outcome[Node]:
+            found, name = nodes.get(place), wiring.names[place]
+            label = {} if not name or (found is not None and live.names[found] == name) else {"label": name}
+            if isinstance(held, Laying):
+                members = {**label, "node_tree": trees[held.chain], "times": held.times, "counter": held.counter}
+                return Ok(Node(kind=_registered(GroupNode), members=members))
+            before = None if found is None else stood.get(found)
+            content = Ok(NOTHING) if isinstance(before, Step) and before.document == held.document else pointers.resolved(design, held, self.unit, scope).map(lambda shown: Some(StageSettings(step=held, pointers=shown)))
+            return content.map(lambda settings: Node(kind=_registered(StageNode), members=label, content=settings))
 
-        varied = {
-            (joint.target, joint.socket): element.holds.values["value"]
-            for joint in run.joints
-            for element, laying in ((run.elements[joint.source], run.elements[joint.target].holds),)
-            if isinstance(laying, Laying) and not element.name and constant(element) and constant(chains[laying.chain].elements.get(f"chains.{laying.chain}.fields.{joint.socket}"))
-            if isinstance(element.holds, Step) and "value" in element.holds.values
-        }
-        inside = {joint.source for joint in run.joints if (joint.target, joint.socket) in varied}
-        elements = {place: element for place, element in run.elements.items() if place not in inside}
-        joints = tuple(joint for joint in run.joints if joint.source not in inside)
-        used = dict.fromkeys((*held.fields, *held.steps))
-        nodes = _matched(run, elements, held, used)
-        keys = _keys(elements, nodes)
+        def graph(placed: Mapping[str, Node], /) -> Graph:
+            usual = msgspec.structs.replace(wiring, relief=None)
+            chosen = next((place for place, node in nodes.items() if node == live.relief), None) if wiring.relief is None else None if usual.formation == wiring.formation else wiring.relief
+            links = (
+                Link(source=End(node=keys[source], socket="out"), target=End(node=keys[place], socket=path), muted=(place, path) in wiring.paused)
+                for place, sources in wiring.sources.items()
+                for path, source in sources.items()
+            )
+            ends = (Link(source=End(node=keys[place], socket="out"), target=End(node=_OUTPUT, socket=path)) for path, place in (("surface", wiring.surface), ("relief", chosen)) if place is not None)
+            return Graph(kind=type(self), nodes={**{keys[place]: held for place, held in placed.items()}, _OUTPUT: Node(kind=_registered(OutputNode))}, links=(*links, *ends))
 
-        def content(element: Element, /) -> Outcome[StageSettings | GroupSettings]:
-            match element.holds:
-                case Step() as step:
-                    live = nodes.get(element.place)
-                    return _settings(design, step, live if isinstance(live, StageNode) else None, supplied, self.unit, scope)
-                case Laying(chain=name, times=times, counter=counter):
-                    values = {socket: value for (place, socket), value in varied.items() if place == element.place}
-                    return Ok(GroupSettings(tree=trees[name], values=values, times=times, counter=counter))
+        def varied(changed: bool, /) -> Outcome[bool]:  # ruff: ignore[boolean-type-hint-positional-argument]
+            owned = KeyedTree.of(self, NAMESPACE).nodes
+            laid = tuple((made, held.values) for place, held in text.holds.items() if isinstance(held, Laying) and isinstance(made := owned[keys[place]], GroupNode) and made.varied != held.values)
+            for made, values in laid:
+                scope.callback(made.vary, {**dict.fromkeys(values), **made.varied})
+            return completed(made.vary({**dict.fromkeys(made.varied), **values}) for made, values in laid).map(lambda _: changed or bool(laid))
 
-        def node(element: Element, settings: StageSettings | GroupSettings, /) -> Node:
-            live = nodes.get(element.place)
-            named = live is not None and held.names[live] == element.name
-            return Node(kind=_registered(StageNode if isinstance(settings, StageSettings) else GroupNode), members={} if named else {"label": element.name}, content=Some(settings))
-
-        def end(place: str, socket: str, /, *, output: bool) -> End:
-            holds = elements[place].holds
-            inside = isinstance(holds, Laying) and not output and socket != "on"
-            return End(node=keys[place], socket="out" if output else trees[holds.chain].offered[socket] if inside else socket)
-
-        def graph(contents: tuple[StageSettings | GroupSettings, ...], /) -> Graph:
-            wears = {place: element.holds.stage.role is Role.WEAR if isinstance(element.holds, Step) else _wears(trees[element.holds.chain]) for place, element in elements.items()}
-            usual = next((element.place for element in reversed(run.main) if not wears[element.place]), None)
-            chosen = next((place for place, node in nodes.items() if node == held.relief), None) if run.relief is None else run.relief if run.relief != usual else None
-            shown = (("surface", run.surface), ("relief", chosen))
-            links = (Link(source=end(joint.source, "", output=True), target=end(joint.target, joint.socket, output=False), muted=joint.paused) for joint in joints)
-            ends = (Link(source=end(place, "", output=True), target=End(node=_OUTPUT, socket=name)) for name, place in shown if place is not None)
-            placed = {keys[place]: node(element, settings) for (place, element), settings in zip(elements.items(), contents, strict=True)}
-            return Graph(kind=type(self), nodes={**placed, _OUTPUT: Node(kind=_registered(OutputNode))}, links=(*links, *ends))
-
-        def installed(desired: Graph, /) -> Outcome[bool]:
-            idle = (node for node in self.nodes if isinstance(node, StageNode | GroupNode) and node not in used)
-            seq.iter(lambda node: node.pop(NAMESPACE, None))(idle)
-            gone = {f"gone_{index}": node for index, node in enumerate(used) if node not in nodes.values()}
-            shown = {} if held.output is None else {_OUTPUT: held.output}
-            return reconcile_tree(desired, self, NAMESPACE, adopt={**{keys[place]: node for place, node in nodes.items()}, **gone, **shown}, scope=scope)
-
-        placed = accumulated(map(content, elements.values())).map(graph).bind(installed)
+        used = tuple(dict.fromkeys((*live.fields, *live.steps)))
+        seq.iter(lambda node: node.pop(NAMESPACE, None))(node for node in self.nodes if node not in used)
+        gone = {f"gone_{index}": node for index, node in enumerate(used) if node not in nodes.values()}
+        shown = _CHAIN.end(self)
+        adopt = {**{keys[place]: node for place, node in nodes.items()}, **gone, **({_OUTPUT: shown.node} if shown is not None and shown.node is not None else {})}
+        placed = keyed((place, node(place, held)) for place, held in text.holds.items()).map(graph).bind(lambda desired: reconcile_tree(desired, self, NAMESPACE, adopt=adopt, scope=scope)).bind(varied)
         self.update()
         return placed
 
-    @property
-    def offered(self) -> Mapping[str, str]:
-        """Input behind every named field, by the name of the field."""
-        names = self.names
-        return {names[node]: input_identifier(node) for node in self.nodes if isinstance(node, StageNode) and node.input_number}
-
-    # --- [RUNS]
+    # --- [STEPS]
 
     @property
-    def runs(self) -> tuple[tuple[StageNode | GroupNode, ...], ...]:
+    def runs(self) -> tuple[tuple[bpy.types.Node, ...], ...]:
         """Steps in unbroken runs, the shown surface first and each surface joined to it after."""
-        held = _Relations(self)
-
-        def joined(runs: tuple[tuple[StageNode | GroupNode, ...], ...], last: StageNode | GroupNode, /) -> tuple[tuple[StageNode | GroupNode, ...], ...]:
-            taken = frozenset(chain.from_iterable(runs))
-            return runs if last in taken else (*runs, tuple(node for node in held.run(last) if node not in taken))
-
-        return reduce(joined, (*held.main[-1:], *(source for node in reversed(held.steps) for name, source in held.sources[node].items() if name == "with")), ())
-
-    def run_of(self, node: StageNode | GroupNode, /) -> tuple[StageNode | GroupNode, ...]:
-        """The run a step stands in, itself alone where the shown surface does not use it."""
-        return next((run for run in self.runs if node in run), (node,))
-
-    def reorder(self, old: tuple[StageNode | GroupNode, ...], new: tuple[StageNode | GroupNode, ...], /) -> None:
-        """Joins the steps of one run in a new order, on what the run stood on and feeding what it fed."""
-        start = next((link.from_socket for link in self.links if old and link.to_socket == old[0].inputs["on"]), None)
-        fed = tuple(link.to_socket for link in self.links if old and link.from_node == old[-1] and link.to_socket is not None and link.to_socket.identifier != "relief")
-        output = _Relations(self).output or next((node for node in self.nodes if isinstance(node, OutputNode)), None) or self.nodes.new(OutputNode.bl_idname)
-        inlets = {node.inputs["on"] for node in (*old, *new)}
-        seq.iter(self.links.remove)(tuple(link for link in self.links if link.to_socket in inlets))
-        outlets = (*((start,) if start is not None else ()), *(node.outputs["out"] for node in new))
-        seq.iter(lambda pair: self.links.new(*pair))(zip(outlets, (node.inputs["on"] for node in (new if start is not None else new[1:]))))
-        seq.iter(lambda inlet: self.links.new(outlets[-1], inlet))((fed or (output.inputs["surface"],)) if outlets else ())
+        wiring = self.wiring
+        joined = (wiring.sources[node]["with"] for node in reversed(wiring.steps) if "with" in wiring.sources[node])
+        return tuple(filter(None, dict.fromkeys((_CHAIN.nodes(self), *map(_CHAIN.run, joined)))))
 
     def add(self, stage: str, base: str = "", /, *, after: StageNode | GroupNode | None = None) -> StageNode:
-        """Adds a stage at the end of the shown surface or after another step, or a field beside the rest."""
+        """Adds a stage at the end of the shown surface or after another step, or a field beside the rest, with the fields its preset follows."""
         made = self.nodes.new(StageNode.bl_idname)
         if not isinstance(made, StageNode):
             raise TypeError(made)
-        made.stage = stage
-        if base:
-            made.base = base
-        if made.is_field:
-            left = min((node.location_absolute.x for node in self.nodes if node != made), default=0.0)
-            top = max((node.location_absolute.y for node in self.nodes if node != made), default=0.0)
-            made.location_absolute = (left - made.width - _GAP, top)
-        else:
-            self._insert(made, after)
-        return made
+        with writing():
+            made.stage, made.base = stage, base
+        made.refresh()
+        if made.role is Role.FIELD:
+            others = tuple(node.location_absolute for node in self.nodes if node != made)
+            made.location_absolute = (min((place.x for place in others), default=0.0) - made.width - GAP, max((place.y for place in others), default=0.0))
+            return made
+        return self._inserted(made, after)
 
     def lay(self, tree: "DesignTree", /, *, after: StageNode | GroupNode | None = None) -> GroupNode:
         """Lays another design as one node, its named fields open to this one and the rest following it."""
@@ -471,34 +339,25 @@ class DesignTree(MeasuredTree):
         if not isinstance(made, GroupNode):
             raise TypeError(made)
         made.node_tree = tree
-        self._insert(made, after)
+        return self._inserted(made, after)
+
+    def _inserted[N: StageNode | GroupNode](self, made: N, after: StageNode | GroupNode | None, /) -> N:
+        """Puts a step into the surface, the fields it follows beside it."""
+        if _CHAIN.end(self) is None:
+            self.nodes.new(OutputNode.bl_idname)
+        x, y = made.location_absolute
+        unwrap(_CHAIN.insert(made, after=after))
+        for field in self.wiring.followed((made,)):
+            field.location_absolute = (field.location_absolute.x + made.location_absolute.x - x, field.location_absolute.y + made.location_absolute.y - y)
         return made
 
-    def _insert(self, made: StageNode | GroupNode, after: StageNode | GroupNode | None, /) -> None:
-        run = next(iter(self.runs), ()) if after is None else self.run_of(after)
-        at = len(run) if after is None else run.index(after) + 1
-        beside = run[at - 1] if at else next((node for node in self.nodes if isinstance(node, OutputNode)), None)
-        if beside is not None:
-            shift = made.width + _GAP
-            x, y = beside.location_absolute.x + (beside.width + _GAP if at else -shift), beside.location_absolute.y
-            for node in tuple(node for node in self.nodes if at and node != made and node.location_absolute.x >= x and not isinstance(node, bpy.types.NodeFrame)):
-                node.location_absolute.x += shift
-            made.location_absolute = (x, y)
-        self.reorder(run, (*run[:at], made, *run[at:]))
-
-    def remove(self, node: StageNode | GroupNode, /) -> None:
+    def remove(self, node: StageNode | GroupNode, /) -> Outcome[None]:
         """Removes a step and joins what stood on either side of it, or removes a field."""
-        if not _gives_field(node):
-            run = self.run_of(node)
-            self.reorder(run, tuple(held for held in run if held != node))
-        self.nodes.remove(node)
+        return Ok(self.nodes.remove(node)) if isinstance(node, StageNode) and node.role is Role.FIELD else _CHAIN.remove(node)
 
-    def move(self, node: StageNode | GroupNode, offset: int, /) -> None:
+    def move(self, node: StageNode | GroupNode, offset: int, /) -> Outcome[object]:
         """Moves a step within its run, with the relief measured where it was measured before."""
-        run = self.run_of(node)
-        others = tuple(held for held in run if held != node)
-        at = min(max(run.index(node) + offset, 0), len(others))
-        self.reorder(run, (*others[:at], node, *others[at:]))
+        return _CHAIN.move(node, offset)
 
     def follow(self, node: StageNode | GroupNode, control: str, field: StageNode, /) -> Outcome[None]:
         """Has a control of a stage, a field that combines others or an input of a shared design follow a field.
@@ -514,7 +373,7 @@ class DesignTree(MeasuredTree):
                 socket.begin()
             self.links.new(field.outputs["out"], socket)
 
-        return _inlet(node, control).map(linked) if field.is_field else Error(Fault.of(Reason.INVALID, field, "It forms the surface, and a control follows a field"))
+        return _inlet(node, control).map(linked) if field.role is Role.FIELD else Error(Fault.of(Reason.INVALID, field, "It forms the surface, and a control follows a field"))
 
     def release(self, node: StageNode | GroupNode, control: str, /) -> Outcome[None]:
         """Returns a control or an input to its own value, and takes the socket of a control off the node."""
@@ -522,7 +381,7 @@ class DesignTree(MeasuredTree):
         def freed(socket: FieldSocket, /) -> None:
             seq.iter(self.links.remove)(tuple(link for link in self.links if link.to_socket == socket))
             if isinstance(socket, ControlSocket) and isinstance(node, StageNode) and not control.endswith("]"):
-                node.hide_control(control)
+                node.hide(control)
 
         return _inlet(node, control).map(freed)
 
@@ -533,186 +392,187 @@ class DesignTree(MeasuredTree):
 
     def rescale(self, unit: float, /) -> None:
         """Holds every length anew at a number of meters per unit, the design itself unchanged."""
-        held = {node: StageSettings.of(node) for node in self.nodes if isinstance(node, StageNode)}
-        laid = {node: GroupSettings.of(node) for node in self.nodes if isinstance(node, GroupNode)}
+        held = {node: (node.step, node.pointers) for node in self.nodes if isinstance(node, StageNode) and node.listed is not None}
         self.unit = unit
-        for node, settings in (*held.items(), *laid.items()):
-            settings.write(node)
+        for node, (step, pointers) in held.items():
+            node.write(step, pointers)
+
+    @property
+    def folder(self) -> Path:
+        """Folder the images of its text are relative to."""
+        return Path(bpy.path.abspath("//", library=self.library))
 
 
-class _Sources(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """What stands behind the pictures and strokes of a design on its way to the nodes.
+class _Pointers:
+    """What the slots of some nodes point to while their design is edited as text, so an edit reads no picture and no curve and each comes back as it was, on a copy of its step too."""
 
-    - `slots`: What the slot of each live node gave the design it was read into
-    - `images`: Blender images an edit handed in, each with what the design states for it
+    def __init__(self) -> None:
+        self.images, self.strokes = dict[str, bpy.types.Image](), list[tuple[bpy.types.Object, bool]]()
+
+    def stated(self, value: object, /) -> object:
+        """States an image by a word that stands for it, an attribute by its name, and strokes by one place that follows none there is."""
+        match value:
+            case bpy.types.Image():
+                word = f"image://{value.name_full}"
+                self.images[word] = value
+                return word
+            case bpy.types.Attribute():
+                return value.name
+            case (bpy.types.Object() as source, bool() as relative):
+                self.strokes.append((source, relative))
+                return [{"position": [0.0, 0.0, 0.0], "from": len(self.strokes)}]
+            case Mapping():
+                return {name: self.stated(held) for name, held in value.items()}
+            case list() | tuple():
+                return list(map(self.stated, value))
+            case _:
+                return value
+
+    def supplied(self, _tree: DesignTree, slot: MaterialDesignSlot, /) -> Outcome[object]:
+        """States what a slot points to."""
+        return Ok(self.stated(slot.shown))
+
+    def resolved(self, design: Design, step: Step, unit: float, scope: ExitStack, /) -> Outcome[dict[str, Pointer]]:
+        """Finds what each slot of a step points to, a picture or strokes that are new opened or drawn."""
+        document, name = step.document, step.name or step.stage.name
+
+        def pointer(path: str, kind: SlotKind, /) -> Outcome[Pointer]:
+            held = stated(document, path)
+            if kind is SlotKind.PICTURE:
+                file, data = (str(held.get("path", "")), held.get("content") == "data") if isinstance(held, Mapping) else (str(held or ""), False)
+                return Ok(self.images[file]) if file in self.images else open_picture(file, design.planes.get(file), design.folder, name, scope, data=data)
+            match held:
+                case [{"from": int(index)}] if 0 < index <= len(self.strokes):
+                    return Ok(self.strokes[index - 1])
+                case list() as rows if rows:
+                    return draw_strokes(rows, name, unit, scope).map(lambda item: (item, True))
+                case _:
+                    return Ok("")
+
+        slots = outline(step.stage, list_lengths(step.stage, document)).slots.items()
+        shown = keyed((path, pointer(path, slot.kind)) for path, slot in slots if slot.kind is SlotKind.PICTURE or slot.part == WAYPOINT)
+        return shown.map(lambda held: {path: found for path, found in held.items() if found})
+
+
+class _Writer(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """Writes trees as the text of one design. `whole` keeps every shared design in one chain with every step named, for an edit that comes back to the nodes.
+
+    A field without the picture or curve it reads waits: the controls that follow it hold their own values. `given`
+    names the fields of a shared design that the node laying it hands another in place of, so those wait for nothing.
     """
 
-    slots: Mapping[tuple[StageNode, str], object] = {}
-    images: tuple[tuple[object, bpy.types.Image], ...] = ()
-
-    def before(self, node: StageNode | None, path: str, /) -> object:
-        """What a slot of a live node gave, none for a new node."""
-        return None if node is None else self.slots.get((node, path))
-
-    def image(self, stated: object, /) -> bpy.types.Image | None:
-        """Image an edit handed in for what a design states."""
-        return next((image for held, image in self.images if held is stated or (isinstance(held, str) and held == stated)), None)
-
-
-class _Writer(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
-    """Writes trees as the text of one design. `whole` keeps every shared design in one chain with every step named, for an edit that comes back to the nodes."""
-
-    relations: Mapping[DesignTree, _Relations]
+    wirings: Mapping[DesignTree, Wiring[StageNode | GroupNode]]
     titles: Mapping[DesignTree, str]
     supplied: Mapping[tuple[StageNode, str], object]
-    listing: Listing
     whole: bool
+    chains: dict[str, object] = msgspec.field(default_factory=dict)
 
-    @cached_property
-    def marked(self) -> bool:
-        """Whether the library tells what somebody set from what a preset gave."""
-        node = self.listing.interface.records.get("material_node")
-        return node is not None and "stated" in node.members
-
-    def document(self, tree: DesignTree, /) -> Mapping[str, object]:
+    def document(self, tree: DesignTree, /) -> dict[str, object]:
         """States a tree as a design, with a chain for every shared design it lays."""
-        held = self.relations[tree]
-        chains = dict[str, Mapping[str, object]]()
-        rows, formed = self._rows(held, frozenset(), chains)
-        fields = {held.names[node]: self._stage(held, node, frozenset()) for node in held.fields if node in held.shared and self._bound(held, node, frozenset())}
-        variants = msgspec.json.decode(tree.variants or "{}", type=dict[str, object])
-        parts = {"formed": rows[:formed], "weathered": rows[formed:], "fields": fields, "chains": chains, "variants": variants, "source": tree.source}
-        return {name: part for name, part in parts.items() if part or name == "formed"}
+        rows, formed = self.rows(tree, frozenset())
+        parts = {"formed": rows[:formed], "weathered": rows[formed:], "fields": self.fields(tree, frozenset()), "chains": self.chains}
+        return {**msgspec.json.decode(tree.notes, type=dict[str, object]), **{name: part for name, part in parts.items() if part or name == "formed"}}
 
     # --- [STEPS]
 
-    def _rows(self, held: _Relations, given: frozenset[str], chains: dict[str, Mapping[str, object]], /) -> tuple[list[Mapping[str, object]], int]:
-        """States the steps of a tree in order, and how many of the rows come before the wear.
+    def rows(self, tree: DesignTree, given: frozenset[str], /) -> tuple[list[dict[str, object]], int]:
+        """States the steps of a tree in order, and counts the rows before the wear.
 
         A shared design that holds its own wear, last before the wear of this one, is laid as two chains, so
         that the relief is measured inside it.
-
-        Returns:
-            One row for each step, two for a design laid in two, and the count of rows before the wear.
         """
-        steps = tuple(zip((None, *held.steps), held.steps))
-        named = (source for node in (*held.steps, *held.fields) for socket, source in held.sources[node].items() if socket != "on" and not _gives_field(source))
-        reused = {*named, *(source for previous, node in steps for source in (held.sources[node].get("on"),) if source is not None and source != previous)}
-        rows, formed = list[Mapping[str, object]](), 0
-        for index, (previous, node) in enumerate(steps, 1):
-            before, second = (held.sources[node].get(name) for name in ("on", "with"))
-            head = {**({} if before == previous else {"on": [] if before is None else held.names[before]}), **({} if second is None else {"with": held.names[second]})}
-            title = {"name": held.names[node]} if self.whole or node.label or node in reused else {}
-            last = index == held.formation
-            first, *rest = (self._stage(held, node, given),) if isinstance(node, StageNode) else self._laid(held, node, given, chains, split=last and held.relief is None and not self.whole)
-            rows.extend(({**first, **head, **({} if rest else title)}, *({**row, **title} for row in rest)))
-            formed = len(rows) - len(rest) if last else formed
+        held, rows, formed = self.wirings[tree], list[dict[str, object]](), 0
+        for index, (before, node, behind) in enumerate(zip((None, *held.steps), held.steps, (*held.steps[1:], None)), 1):
+            taken, last = held.sources[node], index == held.formation
+            parts = [self.stage(tree, node, given)] if isinstance(node, StageNode) else self.laid(tree, node, given, split=last and held.relief is None and not self.whole)
+            if (stands := taken.get("on")) != before:
+                parts[0]["on"] = [] if stands is None else held.names[stands]
+            if "with" in taken:
+                parts[0]["with"] = held.names[taken["with"]]
+            if self.whole or node.label or any((reader, path) != (behind, "on") for reader, path in held.readers[node]):
+                parts[-1]["name"] = held.names[node]
+            formed = len(rows) + 1 if last else formed
+            rows.extend(parts)
         return rows, formed
 
-    def _laid(self, held: _Relations, node: GroupNode, given: frozenset[str], chains: dict[str, Mapping[str, object]], /, *, split: bool) -> tuple[Mapping[str, object], ...]:
+    def laid(self, tree: DesignTree, node: GroupNode, given: frozenset[str], /, *, split: bool) -> list[dict[str, object]]:
         """States a shared design as the chains it is laid as, and what this node hands to its fields."""
-        tree = node.node_tree
-        if not isinstance(tree, DesignTree):
-            raise TypeError(tree)
-        inner, varied = self.relations[tree], node.varied
-        named = {inner.names[field]: (identifier, field) for identifier, field in node.fields.items()}
-        sources = {name: source for name, (identifier, _) in named.items() if (source := held.sources[node].get(identifier)) is not None and self._bound(held, source, given)}
-        handed = frozenset(name for name in sources if not self._bound(inner, named[name][1], frozenset()))
-        rows, formed = self._rows(inner, handed, chains)
-        fields = {inner.names[field]: self._stage(inner, field, handed) for field in inner.fields if field in inner.shared and self._bound(inner, field, handed)}
-        earlier, later = inner.steps[: inner.formation], inner.steps[inner.formation - (len(rows) > len(inner.steps)) :]
-        crossing = (source for step in (*later, *inner.followed(later)) for socket, source in inner.sources[step].items() if socket != "on" or step != later[0])
+        inner, outer = node.node_tree, self.wirings[tree]
+        if not isinstance(inner, DesignTree):
+            raise TypeError(inner)
+        held = self.wirings[inner]
+        offered = {held.names[field]: (field, outer.sources[node].get(identifier)) for identifier, field in node.fields.items() if field in held.names}
+        sources = {name: source for name, (_, source) in offered.items() if source is not None and not self.waits(tree, source, given)}
+        handed = frozenset(name for name in sources if self.waits(inner, offered[name][0], frozenset()))
+        rows, formed = self.rows(inner, handed)
+        fields = self.fields(inner, handed)
+        values = {**{name: self.stage(inner, offered[name][0], handed, value) for name, value in node.varied.items() if name in offered}, **{name: self.field(tree, source, given) for name, source in sources.items()}}
+        earlier, later = held.steps[: held.formation], held.steps[held.formation - (len(rows) > len(held.steps)) :]
+        crossing = (source for step in (*later, *held.followed(later)) for path, source in held.sources[step].items() if path != "on" or step != later[0])
         divided = split and node.times == 1 and 0 < formed < len(rows) and not any(source in earlier for source in crossing)
-        beside = fields.keys() - {inner.names[field] for field in inner.followed(inner.steps)}
 
-        def laid(part: list[Mapping[str, object]], steps: tuple[StageNode | GroupNode, ...], suffix: tuple[str, ...], extra: frozenset[str], /) -> Mapping[str, object]:
-            title = " ".join((self.titles[tree], *sorted(handed), *suffix))
-            needed = {*(inner.names[field] for field in inner.followed(steps)), *extra}
-            chains[title] = {"fields": {name: field for name, field in fields.items() if name in needed}, "stages": part}
-            offered = {
-                **{name: self._stage(inner, named[name][1], handed, value) for name, value in varied.items() if name in named},
-                **{name: self._field(held, source, given) for name, source in sources.items()},
-            }
-            repeat = {"repeat": {"times": node.times, **({"field": node.counter} if node.counter in needed else {})}} if node.times > 1 else {}
-            return {"chain": title, "fields": {name: field for name, field in offered.items() if name in needed}, **repeat}
+        def lay(part: list[dict[str, object]], needed: Iterable[str], suffix: str, /) -> dict[str, object]:
+            title, names = " ".join((self.titles[inner], *sorted(handed), *filter(None, (suffix,)))), frozenset(needed)
+            self.chains[title] = {"fields": {name: field for name, field in fields.items() if name in names}, "stages": part}
+            repeat = {"repeat": {"times": node.times, **({"field": node.counter} if node.counter in names else {})}} if node.times > 1 else {}
+            return {"chain": title, "fields": {name: field for name, field in values.items() if name in names}, **repeat}
 
-        counted = frozenset(beside | ({node.counter} & fields.keys()))
-        return (laid(rows[:formed], earlier, (), counted), laid(rows[formed:], later, ("wear",), frozenset())) if divided else (laid(rows, inner.steps, (), counted),)
+        if not divided:
+            return [lay(rows, fields, "")]
+        return [lay(part, (held.names[field] for field in held.followed(steps)), suffix) for part, steps, suffix in ((rows[:formed], earlier, ""), (rows[formed:], later, "wear"))]
 
-    def _stage(self, held: _Relations, node: StageNode, given: frozenset[str], value: Value | None = None, /) -> Mapping[str, object]:
+    def stage(self, tree: DesignTree, node: StageNode | GroupNode, given: frozenset[str], value: Value | None = None, /) -> dict[str, object]:
         """States a stage or field, each control by what it follows and the number it returns to, or a constant field at another value."""
-        settings = StageSettings.of(node)
-        varied = settings if value is None else msgspec.structs.replace(settings, values={**settings.values, "value": value}, author=(settings.author or frozenset()) | {"value"})
-        read = {path: source for path, source in held.sources[node].items() if path not in {"on", "with"}}
-        named = {path: held.names[source] for path, source in read.items() if not _gives_field(source)}
-        fields = {path: self._field(held, source, given) for path, source in read.items() if _gives_field(source) and self._bound(held, source, given)}
-        supplied = {path: shown for (owner, path), source in self.supplied.items() if owner == node and (shown := self._supply(node, path, source)) is not None}
-        reads = {path: fields[path] for path in node.reads if path in fields}
-        following = {path: field for path, field in fields.items() if path not in reads}
-        return varied.document(following, {**supplied, **named, **reads}, paused=held.paused(node), marked=self.marked)
-
-    def _supply(self, node: StageNode, path: str, source: object, /) -> object:
-        """States a picture with whether it holds color, where the library asks, and drawn places as they are."""
-        slot = next((slot for slot in node.pictures if slot.name == path), None)
-        return source if slot is None else _picture_text(self.listing, "" if source is None else source, None if slot.attribute else slot.image)
+        if not isinstance(node, StageNode):
+            raise TypeError(node)
+        held, slots = self.wirings[tree], node.outline.slots
+        taken = {path: source for path, source in held.sources[node].items() if path not in {"on", "with"}}
+        waiting = frozenset(path for path, source in taken.items() if held.is_field(source) and self.waits(tree, source, given))
+        named = {path: self.field(tree, source, given) if held.is_field(source) else held.names[source] for path, source in taken.items()}
+        shown = {slot.name: _picture(slot, self.supplied.get((node, slot.name))) for slot in node.pictures}
+        drawn = {slot.name: self.supplied.get((node, slot.name)) or [] for slot in node.strokes}
+        following = {path: field for path, field in named.items() if path not in slots or (slots[path].kind is SlotKind.GUIDE and path not in waiting)}
+        read = {path: field for path, field in named.items() if path in slots and slots[path].kind is not SlotKind.GUIDE}
+        return node.document(following, {**shown, **drawn, **read}, paused=waiting.union(path for owner, path in held.paused if owner == node), value=value)
 
     # --- [FIELDS]
 
-    def _bound(self, held: _Relations, node: StageNode | GroupNode, given: frozenset[str], /) -> bool:
-        """Whether a field has every source it reads, those of the fields it combines included, or another is handed in its place."""
-        ready = all(source is not None for (owner, _), source in self.supplied.items() if owner == node)
-        combined = (held.sources[node][path] for path in (node.reads if isinstance(node, StageNode) else ()) if path in held.sources[node])
-        return self.whole or held.names[node] in given or (node in held.fields and ready and all(self._bound(held, source, given) for source in combined))
+    def fields(self, tree: DesignTree, given: frozenset[str], /) -> dict[str, object]:
+        """States the fields a design holds by name: every named one, and every one that not exactly one input reads."""
+        held = self.wirings[tree]
+        return {held.names[field]: self.stage(tree, field, given) for field in held.fields if field.label or len(held.readers[field]) != 1}
 
-    def _field(self, held: _Relations, node: StageNode | GroupNode, given: frozenset[str], /) -> object:
+    def field(self, tree: DesignTree, node: StageNode | GroupNode, given: frozenset[str], /) -> object:
         """States a field by its name, or in line where one control alone reads it."""
-        return self._stage(held, node, given) if isinstance(node, StageNode) and node not in held.shared else held.names[node]
+        held = self.wirings[tree]
+        return held.names[node] if node.label or len(held.readers[node]) != 1 else self.stage(tree, node, given)
+
+    def waits(self, tree: DesignTree, node: StageNode | GroupNode, given: frozenset[str], /) -> bool:
+        """Whether a field, or one it combines, reads a picture or curve that is not there."""
+        held = self.wirings[tree]
+        if self.whole or held.names[node] in given or not isinstance(node, StageNode):
+            return False
+        lacking = any(self.supplied.get((node, slot.name)) is None for slot in (*node.pictures, *node.strokes))
+        read = (source for path, source in held.sources[node].items() if path in node.outline.slots)
+        return lacking or any(self.waits(tree, source, given | {held.names[node]}) for source in read)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _folder(tree: bpy.types.NodeTree, /) -> Path:
-    return Path(bpy.path.abspath("//", library=tree.library))
+def design_trees() -> tuple[DesignTree, ...]:
+    """Every design of the open file, as a list of its own that an edit can add to."""
+    return tuple(tree for tree in bpy.data.node_groups if isinstance(tree, DesignTree))
 
 
 def _registered(kind: type[bpy.types.Node], /) -> type[bpy.types.Node]:
-    match bpy_type(bpy.types.Node, kind.bl_idname):
-        case Ok(found):
-            return found
-        case Error(faults):
-            raise LookupError("\n".join(fault.message for fault in faults))
-
-
-# --- [RELATIONS]
-
-
-def _gives_field(node: bpy.types.Node, /) -> bool:
-    return isinstance(node, StageNode) and node.is_field
+    return unwrap(bpy_type(bpy.types.Node, kind.bl_idname))
 
 
 def _inlet(node: StageNode | GroupNode, control: str, /) -> Outcome[FieldSocket]:
     """Finds what takes a field on a node: a control by its path, or an input of a shared design by its name."""
-    found = next((socket for socket in node.inputs if isinstance(socket, FieldSocket) and control in {socket.identifier, socket.name if isinstance(node, GroupNode) else ""}), None)
-    held = node.control(control).to_optional() if found is None and isinstance(node, StageNode) else found
-    return option.of_optional(held).to_result_with(lambda: Fault.of(Reason.ABSENT, node, member=control))
-
-
-def _pointed(tree: DesignTree, /) -> tuple[bpy.types.ID, ...]:
-    """Images and drawn curves the nodes of one tree point to."""
-    nodes = tuple(node for node in tree.nodes if isinstance(node, StageNode))
-    return (*(slot.image for node in nodes for slot in node.pictures if slot.image and not slot.attribute), *(held.drawn for node in nodes for held in node.lists if held.drawn))
-
-
-def _wears(step: StageNode | GroupNode | DesignTree, /) -> bool:
-    """Whether a step only removes or deposits matter, as a shared design does whose every step is wear."""
-    match step:
-        case StageNode():
-            return step.listed.map(lambda stage: stage.role is Role.WEAR).default_value(value=False)
-        case DesignTree():
-            return all(map(_wears, _Relations(step).main))
-        case _:
-            return isinstance(step.node_tree, DesignTree) and _wears(step.node_tree)
+    found = node.socket(control) if isinstance(node, StageNode) else next((socket for socket in node.inputs if isinstance(socket, InputSocket) and control in {socket.identifier, socket.name}), None)
+    return option.of_optional(found).to_result_with(lambda: Fault.of(Reason.ABSENT, node, member=control))
 
 
 def _titles(trees: Iterable[DesignTree], /) -> Mapping[DesignTree, str]:
@@ -720,144 +580,10 @@ def _titles(trees: Iterable[DesignTree], /) -> Mapping[DesignTree, str]:
     return distinct_names((tree, tree.name) for tree in trees)
 
 
-# --- [PLACING]
-
-
-def _picture_text(listing: Listing, source: object, image: bpy.types.Image | None, /) -> object:
-    """States a picture as a design does, with whether it holds color where the library asks."""
-    color = image is not None and not image.colorspace_settings.is_data
-    return {"path": source, "content": "color" if color else "data"} if "field_picture_content" in listing.interface.cases else source
-
-
-def _settings(design: Design, step: Step, live: StageNode | None, supplied: _Sources, unit: float, scope: ExitStack, /) -> Outcome[StageSettings]:
-    """Reads what the node of a step holds, a control that follows a field by the number it returns to.
-
-    An image or drawn curve the live node already shows stays on it.
-
-    Returns:
-        Settings in the units of the listing, or the fault of a picture that cannot be opened.
-    """
-    listing, document = design.library.listing, step.document
-    strokes = tuple(path for path, part in outline(step.stage, listing, document_sizes(step.stage, listing, document)).lists.items() if part == WAYPOINT)
-    sizes = tuple((path, 0 if path in strokes else size) for path, size in document_sizes(step.stage, listing, document))
-    held = outline(step.stage, listing, sizes)
-    name = step.name or label(step.stage.name)
-
-    def picture(path: str, /) -> Outcome[tuple[str, bpy.types.Image | str]]:
-        value = stated(document, path)
-        file, data = (str(value.get("path", "")), value.get("content") == "data") if isinstance(value, Mapping) else (value if isinstance(value, str) else "", False)
-        place = f"{step.place}.{path}"
-        plane = design.pictures.get(place, design.pictures.get(f"{place}.path"))
-        slot = next((slot for slot in live.pictures if slot.name == path), None) if live is not None else None
-        before, given = supplied.before(live, path), supplied.image(file if plane is None else plane)
-        same = before is not None and (before is plane if plane is not None else before == file)
-        held = given or (slot.held if same and slot is not None else None)
-        return open_picture(file, plane, design.folder, name, scope, data=data).map(lambda image: (path, image)) if held is None else Ok((path, held))
-
-    def drawn(path: str, /) -> Outcome[tuple[str, tuple[bpy.types.Object, bool]]]:
-        rows = stated(document, path)
-        listed = next((row for row in live.lists if row.name == path), None) if live is not None else None
-        same = listed is not None and listed.drawn is not None and _alike(supplied.before(live, path), rows)
-        return Ok((path, (listed.drawn, listed.relative))) if same else draw_strokes(rows, name, unit, scope).map(lambda item: (path, (item, True)))
-
-    answers = {
-        path: {name: value for name, value in (answer if isinstance(answer, Mapping) else {"knots": answer}).items() if name not in {"field", "value", "follows"}}
-        for path in (*held.controls, *(f"{path}[{lane}]" for path, control in held.controls.items() for lane in range(control.lanes)), *held.guides, *held.responses)
-        for answer in (stated(document, path),)
-        if isinstance(answer, Mapping | list) and not (path in held.controls and isinstance(answer, list))
-    }
-    usual = held.usual({path: entry.base for path, entry in step.entries.items() if entry.base is not None})
-
-    def value(path: str, standard: Value, /) -> Value:
-        """Number, lanes or name a control holds, one number standing for all of its lanes."""
-
-        def own(row: object, otherwise: Value, /) -> Value:
-            row = row.get("value") if isinstance(row, Mapping) else row
-            return otherwise if row is None else row if isinstance(row, str) else held.controls[path].number(msgspec.convert(row, float))
-
-        match stated(document, path), standard:
-            case list() as lanes, tuple():
-                return tuple(starmap(own, zip(lanes, standard, strict=True)))
-            case Mapping(value=list() as lanes), tuple():
-                return tuple(starmap(own, zip(lanes, standard, strict=True)))
-            case row, tuple():
-                return tuple(own(row, lane) for lane in standard)
-            case row, _:
-                return own(row, standard)
-
-    places = document.get("stated")
-    entries = {path: {key: text for key, text in msgspec.structs.asdict(entry).items() if text} for path, entry in step.entries.items() if path}
-    filled = tuple(path for path in strokes if stated(document, path))
-    return accumulated(map(picture, held.pictures)).bind(
-        lambda images: accumulated(map(drawn, filled)).map(
-            lambda curves: StageSettings(
-                stage=step.stage.name,
-                base=step.entries[""].base or "",
-                source=step.entries[""].source or "",
-                values={path: value(path, standard) for path, standard in usual.items()},
-                author=frozenset(map(str, places)) & held.controls.keys() if isinstance(places, list) else None,
-                entries={path: entry for path, entry in entries.items() if entry},
-                sizes=dict(sizes),
-                drawn=dict(curves),
-                pictures={path: image for path, image in images if image},
-                answers=answers,
-            )
-        )
-    )
-
-
-def _alike(before: object, rows: object, /) -> bool:
-    """Whether two lists of places along strokes agree at the precision a shader reads."""
-    if not isinstance(before, tuple | list) or not isinstance(rows, tuple | list) or len(before) != len(rows):
-        return False
-    first, second = (numpy.array([(*row["position"], row.get("width", 0.0), row.get("pressure", 1.0)) for row in held], numpy.float32) for held in (before, rows))
-    return numpy.allclose(first, second, rtol=1e-5, atol=1e-6)
-
-
-def _matched(run: Run, elements: Mapping[str, Element], held: _Relations, used: Iterable[StageNode | GroupNode], /) -> Mapping[str, StageNode | GroupNode]:
-    """Finds the live node of each element: by name, then by what reads it, then the first free one of its kind."""
-    by_name = {(_gives_field(node), held.names[node]): node for node in used}
-    found = {place: node for place, element in elements.items() if element.name and (node := by_name.get((element.is_field, element.name))) is not None}
-    readers = {joint.source: joint for joint in run.joints}
-
-    def alike(element: Element, node: bpy.types.Node, /) -> bool:
-        return node.stage == element.holds.stage.name if isinstance(element.holds, Step) and isinstance(node, StageNode) else isinstance(element.holds, Laying) and isinstance(node, GroupNode)
-
-    def reading(place: str, /) -> StageNode | GroupNode | None:
-        """Node that hands the reader of an element what the element hands it."""
-        joint = readers.get(place)
-        reader = None if joint is None else found.get(joint.target) or reading(joint.target)
-        return None if reader is None or joint is None else held.sources[reader].get(joint.socket)
-
-    for place, element in elements.items():
-        node = reading(place) if place not in found else None
-        if node is not None and node not in found.values() and alike(element, node):
-            found[place] = node
-    free = [node for node in used if node not in found.values()]
-    for place, element in elements.items():
-        node = next((node for node in free if place not in found and alike(element, node)), None)
-        if node is not None:
-            free.remove(node)
-            found[place] = node
-    return found
-
-
-def _keys(elements: Mapping[str, Element], nodes: Mapping[str, bpy.types.Node], /) -> Mapping[str, Identifier]:
-    """Gives each element the key its node has, or a new one read from its name."""
-    held = {place: OwnershipTag.read(NAMESPACE, node).map(lambda mark: mark.key).to_optional() for place, node in nodes.items()}
-    taken = {key for key in held.values() if key is not None} | {_OUTPUT}
-
-    @cache
-    def keyed(place: str, /) -> Identifier:
-        present, element = held.get(place), elements[place]
-        if present is not None:
-            return present
-        stem = name_key(element.name or (element.holds.stage.name if isinstance(element.holds, Step) else element.holds.chain))
-        key = next(key for index in count(1) if (key := stem if index == 1 else f"{stem}_{index}") not in taken)
-        taken.add(key)
-        return key
-
-    return {place: keyed(place) for place in elements}
+def _picture(slot: MaterialDesignSlot, source: object, /) -> dict[str, object]:
+    """States a picture with whether it holds color."""
+    color = slot.image is not None and not slot.attribute and not slot.image.colorspace_settings.is_data
+    return {"path": "" if source is None else source, "content": "color" if color else "data"}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
