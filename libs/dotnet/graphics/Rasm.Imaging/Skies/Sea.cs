@@ -32,6 +32,9 @@ public sealed record Sea : IEffect<Sea> {
     [Description("Color, clearness and foam of the water")]
     public WaterLook Look { get; init; } = WaterLook.Sea;
 
+    [Description("Light the waves focus on the bed and in shafts above it. The center lies on the first two axes of the world")]
+    public WaterGathering Gathering { get; init; } = WaterGathering.Net;
+
     [Description("Number of the sea that raises it, among those given with the picture, counted from 1. The water is level without one")]
     public Option<int> Waves { get; init; }
 

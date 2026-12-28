@@ -23,12 +23,14 @@ internal static class Waters {
 
     private static unsafe effect_water_scene Scene(SeaView sea, PinnedMemory pins) {
         Sea stated = sea.Settings;
+        effect_water_gathering gathering = stated.Gathering.Parameters();
         return new() {
             look = stated.Look.Parameters(working: Gamut.StandardRgb), bands = sea.Relief.Map(static relief => relief.Bands).IfNone(default(effect_water_bands)),
             window = sea.Relief.Bind(static relief => relief.Foam).Map(static foam => foam.Region).IfNone(default(effect_water_window)),
             ripples = sea.Relief.Bind(static relief => relief.Ripples).Map(static ripples => new effect_water_ripples {
                 corner = ripples.Heights.Reading.place.origin.AsVector2() * s_across, size = ripples.Heights.Reading.extent.AsVector2() * s_across, highest = (float)ripples.Highest.Meters,
             }).IfNone(default(effect_water_ripples)),
+            gathering = gathering with { center = gathering.center * s_across },
             view = Atmospheres.Upright(sea.Camera), whole = Atmospheres.Whole(sea.Camera, sea.Window), surroundings = Atmospheres.Around(sea.Surroundings.Map(static around => around.Environment)),
             lamps = pins.Of<shading_light>(stated.Lamps.Map(Atmospheres.Upright).ToArray()), lamp_count = (uint)stated.Lamps.Count, level = (float)stated.Level.Meters,
             steps = (uint)stated.Steps, samples = (uint)stated.Samples,
